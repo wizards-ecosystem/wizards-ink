@@ -3,12 +3,13 @@ use std::convert::Infallible;
 use std::fmt;
 use std::hash::Hash;
 
-use super::Ty;
-use super::unify::OwnedPair;
-use super::walk::{Build, PrepaidTy, Print};
 use crate::compiler_control::allocation::prepare_box;
 use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES, logical_capacity_growth};
+
+use super::Ty;
+use super::unify::OwnedPair;
+use super::walk::{Build, PrepaidTy, Print};
 
 #[must_use]
 pub(in crate::check) struct PrepaidText(String);
@@ -128,32 +129,20 @@ pub(in crate::check) trait Producer: Materializer {
     fn box_prepaid_ty(&self, value: PrepaidTy) -> Result<Box<Ty>, Self::Error>;
 }
 
-mod workspace_entry {
-    pub(in crate::check::types) trait Sealed {}
-}
-
 pub(super) trait WorkspaceEntry: workspace_entry::Sealed {}
 
-impl workspace_entry::Sealed for PrepaidTy {}
 impl WorkspaceEntry for PrepaidTy {}
 
-impl workspace_entry::Sealed for &Ty {}
 impl WorkspaceEntry for &Ty {}
 
-impl workspace_entry::Sealed for (&Ty, &Ty) {}
 impl WorkspaceEntry for (&Ty, &Ty) {}
 
-impl workspace_entry::Sealed for Build<'_> {}
 impl WorkspaceEntry for Build<'_> {}
 
-impl workspace_entry::Sealed for Print<'_> {}
 impl WorkspaceEntry for Print<'_> {}
 
-impl workspace_entry::Sealed for OwnedPair {}
 impl WorkspaceEntry for OwnedPair {}
 
-#[cfg(test)]
-impl workspace_entry::Sealed for u32 {}
 #[cfg(test)]
 impl WorkspaceEntry for u32 {}
 
@@ -492,6 +481,28 @@ impl Producer for Ordinary {
     }
 }
 
+impl workspace_entry::Sealed for PrepaidTy {}
+
+impl workspace_entry::Sealed for &Ty {}
+
+impl workspace_entry::Sealed for (&Ty, &Ty) {}
+
+impl workspace_entry::Sealed for Build<'_> {}
+
+impl workspace_entry::Sealed for Print<'_> {}
+
+impl workspace_entry::Sealed for OwnedPair {}
+
+#[cfg(test)]
+impl workspace_entry::Sealed for u32 {}
+
+pub(in crate::check) fn ordinary<T>(result: Result<T, Infallible>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => match error {},
+    }
+}
+
 fn ordinary_growth(length: usize, capacity: u64, additional: usize) -> (u64, usize) {
     let required = length
         .checked_add(additional)
@@ -506,11 +517,8 @@ fn ordinary_growth(length: usize, capacity: u64, additional: usize) -> (u64, usi
     (next, additional)
 }
 
-pub(in crate::check) fn ordinary<T>(result: Result<T, Infallible>) -> T {
-    match result {
-        Ok(value) => value,
-        Err(error) => match error {},
-    }
+mod workspace_entry {
+    pub(in crate::check::types) trait Sealed {}
 }
 
 #[cfg(test)]

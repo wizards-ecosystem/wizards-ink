@@ -130,38 +130,6 @@ pub(crate) fn merge_with_request(
     Ok(Outcome::Merged(merged))
 }
 
-fn unique_clause<'clauses>(clauses: &'clauses [Clause], name: &str) -> Option<&'clauses Clause> {
-    let mut found = clauses.iter().filter(|clause| clause.name == name);
-    let clause = found.next()?;
-    found.next().is_none().then_some(clause)
-}
-
-fn merge_effects(
-    base: &Clause,
-    ours: &Clause,
-    theirs: &Clause,
-) -> Result<BTreeSet<String>, &'static str> {
-    let public = ours.public;
-    let base_effects: BTreeSet<String> = base.effects.iter().cloned().collect();
-    let our_effects: BTreeSet<String> = ours.effects.iter().cloned().collect();
-    let their_effects: BTreeSet<String> = theirs.effects.iter().cloned().collect();
-    let added_ours: BTreeSet<String> = our_effects.difference(&base_effects).cloned().collect();
-    let added_theirs: BTreeSet<String> = their_effects.difference(&base_effects).cloned().collect();
-    let added: BTreeSet<String> = added_ours.union(&added_theirs).cloned().collect();
-    if public && added != added_ours && added != added_theirs {
-        return Err("both sides added different public effect headroom");
-    }
-    let removed: BTreeSet<String> = base_effects
-        .difference(&our_effects)
-        .chain(base_effects.difference(&their_effects))
-        .cloned()
-        .collect();
-    let mut merged = base_effects;
-    merged.retain(|effect| !removed.contains(effect));
-    merged.extend(added);
-    Ok(merged)
-}
-
 fn analyze(
     request: &CompilerRequest,
     db: &RootDatabase,
@@ -228,6 +196,48 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
     out
 }
 
+/// The file with every clause cut out, so two sides can be compared on the
+/// code alone.
+fn skeleton(source: &str, clauses: &[Clause]) -> String {
+    let mut out = source.to_string();
+    for clause in clauses.iter().rev() {
+        out.replace_range(clause.span.start as usize..clause.span.end as usize, "");
+    }
+    out
+}
+
+fn unique_clause<'clauses>(clauses: &'clauses [Clause], name: &str) -> Option<&'clauses Clause> {
+    let mut found = clauses.iter().filter(|clause| clause.name == name);
+    let clause = found.next()?;
+    found.next().is_none().then_some(clause)
+}
+
+fn merge_effects(
+    base: &Clause,
+    ours: &Clause,
+    theirs: &Clause,
+) -> Result<BTreeSet<String>, &'static str> {
+    let public = ours.public;
+    let base_effects: BTreeSet<String> = base.effects.iter().cloned().collect();
+    let our_effects: BTreeSet<String> = ours.effects.iter().cloned().collect();
+    let their_effects: BTreeSet<String> = theirs.effects.iter().cloned().collect();
+    let added_ours: BTreeSet<String> = our_effects.difference(&base_effects).cloned().collect();
+    let added_theirs: BTreeSet<String> = their_effects.difference(&base_effects).cloned().collect();
+    let added: BTreeSet<String> = added_ours.union(&added_theirs).cloned().collect();
+    if public && added != added_ours && added != added_theirs {
+        return Err("both sides added different public effect headroom");
+    }
+    let removed: BTreeSet<String> = base_effects
+        .difference(&our_effects)
+        .chain(base_effects.difference(&their_effects))
+        .cloned()
+        .collect();
+    let mut merged = base_effects;
+    merged.retain(|effect| !removed.contains(effect));
+    merged.extend(added);
+    Ok(merged)
+}
+
 /// Whether a clause holds a comment, which is text one side wrote and the
 /// other did not: cutting the clause out would hide that difference.
 fn clause_has_comment(lexed: &Lexed, tree: &SyntaxTree, clause: NodeId) -> bool {
@@ -289,16 +299,6 @@ fn signature_end(lexed: &Lexed, tree: &SyntaxTree, item: NodeId) -> Option<u32> 
         }
     }
     end
-}
-
-/// The file with every clause cut out, so two sides can be compared on the
-/// code alone.
-fn skeleton(source: &str, clauses: &[Clause]) -> String {
-    let mut out = source.to_string();
-    for clause in clauses.iter().rev() {
-        out.replace_range(clause.span.start as usize..clause.span.end as usize, "");
-    }
-    out
 }
 
 #[cfg(test)]

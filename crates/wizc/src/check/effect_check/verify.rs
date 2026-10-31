@@ -1,5 +1,3 @@
-use super::report::{join_names, retire_names, retire_text};
-use super::{EffectAnalysis, tables_of};
 use crate::check::ModuleTables;
 use crate::check::effects::EffectSet;
 use crate::check::infer::TableStorage;
@@ -14,27 +12,16 @@ use crate::compiler_control::materialize::{Budget, format_text, reserve_vec, tex
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
-#[cfg(test)]
-mod tests;
+use super::report::{join_names, retire_names, retire_text};
+use super::{EffectAnalysis, tables_of};
 
-/// Whether a function's body still has a hole in it.
-pub(super) fn has_hole(
-    budget: &dyn Budget,
-    tables: &ModuleTables,
-    info: &world::FnInfo,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    for hole in &tables.holes {
-        budget.work(2)?;
-        if info.span.start <= hole.span.start {
-            budget.work(1)?;
-            if hole.span.end <= info.span.end {
-                return Ok(true);
-            }
-        }
-    }
-    budget.poll()?;
-    Ok(false)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mismatch {
+    Canonical,
+    Missing,
+    Dead,
+    Unperformable,
+    Wrong,
 }
 
 /// Private clauses describe the current body exactly. Public clauses are
@@ -104,127 +91,24 @@ pub(super) fn clauses(
     budget.poll()
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "keeps each borrowed effect fact explicit at the diagnostic boundary"
-)]
-fn verify_function(
+/// Whether a function's body still has a hole in it.
+pub(super) fn has_hole(
     budget: &dyn Budget,
-    world: &World,
+    tables: &ModuleTables,
     info: &world::FnInfo,
-    ground: &EffectSet,
-    actual: &EffectSet,
-    declared_set: &EffectSet,
-    carriable: &[&str],
-    effects_erased: bool,
-) -> Result<Transferred<Option<Diagnostic>>, CompilerError> {
-    let producer = prepare_optional_diagnostic(budget)?;
-    let declared = &info.declared_effects;
-    producer.try_create(|| {
-        let diagnostic = if info.is_pub {
-            if !declared.equal_in(budget, declared_set)? {
-                Some(public_canonical(budget, world, info, declared_set)?)
-            } else {
-                public_missing(budget, world, info, ground)?
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    for hole in &tables.holes {
+        budget.work(2)?;
+        if info.span.start <= hole.span.start {
+            budget.work(1)?;
+            if hole.span.end <= info.span.end {
+                return Ok(true);
             }
-        } else if actual.equal_in(budget, declared)? {
-            None
-        } else {
-            private_clause(
-                budget,
-                world,
-                info,
-                actual,
-                declared_set,
-                carriable,
-                effects_erased,
-            )?
-        };
-        Ok(diagnostic)
-    })
-}
-
-fn edit_span(info: &world::FnInfo) -> Span {
-    Span::new(
-        info.sig_end,
-        info.uses_span.map_or(info.sig_end, |span| span.end),
-    )
-}
-
-fn add_fixit(
-    budget: &dyn Budget,
-    diagnostic: &mut Diagnostic,
-    info: &world::FnInfo,
-    wanted: &str,
-    help: std::fmt::Arguments<'_>,
-    applicability: Applicability,
-) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    let mut edits = diagnostics::new_edits(budget)?;
-    let mut edit_capacity = 0;
-    budget.work(1)?;
-    if wanted.is_empty() {
-        diagnostics::push_edit(
-            budget,
-            &mut edits,
-            &mut edit_capacity,
-            edit_span(info),
-            format_args!(""),
-        )?;
-    } else {
-        diagnostics::push_edit(
-            budget,
-            &mut edits,
-            &mut edit_capacity,
-            edit_span(info),
-            format_args!(" {wanted}"),
-        )?;
+        }
     }
-    diagnostics::push_fixit(budget, diagnostic, &mut 0, help, edits, applicability)
-}
-
-fn public_canonical(
-    budget: &dyn Budget,
-    world: &World,
-    info: &world::FnInfo,
-    declared: &EffectSet,
-) -> Result<Transferred<Diagnostic>, CompilerError> {
-    budget.nodes(1)?;
-    Controlled(budget).prepay_retirement(1)?;
-    let mut wanted = None;
-    let diagnostic = prepare_diagnostic(
-        budget,
-        Severity::Error,
-        "uncanonical-effects",
-        info.uses_span.unwrap_or(info.span),
-    )?
-    .try_create(|| {
-        let clause = world.effects.clause_in(budget, declared)?;
-        let message = format_text(
-            budget,
-            format_args!(
-                "`{}` spells its public authority ceiling the long way: write `{clause}`",
-                info.name
-            ),
-        )?;
-        wanted = Some(clause);
-        Ok(message)
-    })?;
-    let wanted = wanted.expect("a prepared clause");
-    diagnostic.try_continue(budget, |diagnostic| {
-        budget.work(1)?;
-        budget.poll()?;
-        add_fixit(
-            budget,
-            diagnostic,
-            info,
-            &wanted,
-            format_args!("write the one canonical ceiling, `{wanted}`"),
-            Applicability::MachineApplicable,
-        )?;
-        retire_text(budget, wanted)
-    })
+    budget.poll()?;
+    Ok(false)
 }
 
 /// Holds each implementation's inferred authority under its requirement's
@@ -344,6 +228,89 @@ pub(in crate::check) fn outside_ceiling(
     Ok(missing)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "keeps each borrowed effect fact explicit at the diagnostic boundary"
+)]
+fn verify_function(
+    budget: &dyn Budget,
+    world: &World,
+    info: &world::FnInfo,
+    ground: &EffectSet,
+    actual: &EffectSet,
+    declared_set: &EffectSet,
+    carriable: &[&str],
+    effects_erased: bool,
+) -> Result<Transferred<Option<Diagnostic>>, CompilerError> {
+    let producer = prepare_optional_diagnostic(budget)?;
+    let declared = &info.declared_effects;
+    producer.try_create(|| {
+        let diagnostic = if info.is_pub {
+            if !declared.equal_in(budget, declared_set)? {
+                Some(public_canonical(budget, world, info, declared_set)?)
+            } else {
+                public_missing(budget, world, info, ground)?
+            }
+        } else if actual.equal_in(budget, declared)? {
+            None
+        } else {
+            private_clause(
+                budget,
+                world,
+                info,
+                actual,
+                declared_set,
+                carriable,
+                effects_erased,
+            )?
+        };
+        Ok(diagnostic)
+    })
+}
+
+fn public_canonical(
+    budget: &dyn Budget,
+    world: &World,
+    info: &world::FnInfo,
+    declared: &EffectSet,
+) -> Result<Transferred<Diagnostic>, CompilerError> {
+    budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
+    let mut wanted = None;
+    let diagnostic = prepare_diagnostic(
+        budget,
+        Severity::Error,
+        "uncanonical-effects",
+        info.uses_span.unwrap_or(info.span),
+    )?
+    .try_create(|| {
+        let clause = world.effects.clause_in(budget, declared)?;
+        let message = format_text(
+            budget,
+            format_args!(
+                "`{}` spells its public authority ceiling the long way: write `{clause}`",
+                info.name
+            ),
+        )?;
+        wanted = Some(clause);
+        Ok(message)
+    })?;
+    let wanted = wanted.expect("a prepared clause");
+    diagnostic.try_continue(budget, |diagnostic| {
+        budget.work(1)?;
+        budget.poll()?;
+        add_fixit(
+            budget,
+            diagnostic,
+            info,
+            &wanted,
+            format_args!("write the one canonical ceiling, `{wanted}`"),
+            Applicability::MachineApplicable,
+        )?;
+        retire_text(budget, wanted)
+    })
+}
+
 fn public_missing(
     budget: &dyn Budget,
     world: &World,
@@ -407,87 +374,6 @@ fn public_missing(
     Ok(Some(diagnostic))
 }
 
-fn difference<'world>(
-    budget: &dyn Budget,
-    world: &'world World,
-    left: &EffectSet,
-    right: &EffectSet,
-) -> Result<Vec<&'world str>, CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    Controlled(budget).prepay_retirement(1)?;
-    let mut names = Vec::new();
-    let mut capacity = 0;
-    let mut ids = left.iter();
-    loop {
-        budget.work(1)?;
-        let Some(id) = ids.next() else { break };
-        if !right.contains_in(budget, id)? {
-            budget.work(2)?;
-            let required = names
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut names, &mut capacity, required)?;
-            Controlled(budget).prepay_retirement(1)?;
-            names.push(world.effects.path(id));
-        }
-    }
-    budget.poll()?;
-    Ok(names)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mismatch {
-    Canonical,
-    Missing,
-    Dead,
-    Unperformable,
-    Wrong,
-}
-
-fn dead_kind(
-    budget: &dyn Budget,
-    dead: &[&str],
-    carriable: &[&str],
-) -> Result<Mismatch, CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    Controlled(budget).prepay_retirement(1)?;
-    let mut unreachable = Vec::new();
-    let mut capacity = 0;
-    for path in dead {
-        budget.work(1)?;
-        let mut reachable = false;
-        for candidate in carriable {
-            budget.work(1)?;
-            if text_eq(budget, path, candidate)? {
-                reachable = true;
-                break;
-            }
-        }
-        if !reachable {
-            budget.work(1)?;
-            let required = unreachable
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut unreachable, &mut capacity, required)?;
-            Controlled(budget).prepay_retirement(1)?;
-            unreachable.push(*path);
-        }
-    }
-    budget.work(1)?;
-    let result = if unreachable.len() == dead.len() {
-        Mismatch::Unperformable
-    } else {
-        Mismatch::Dead
-    };
-    budget.poll()?;
-    retire_names(budget, unreachable)?;
-    Ok(result)
-}
-
 fn private_clause(
     budget: &dyn Budget,
     world: &World,
@@ -532,6 +418,111 @@ fn private_clause(
             budget.poll()
         })
         .map(Some)
+}
+
+fn add_fixit(
+    budget: &dyn Budget,
+    diagnostic: &mut Diagnostic,
+    info: &world::FnInfo,
+    wanted: &str,
+    help: std::fmt::Arguments<'_>,
+    applicability: Applicability,
+) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    let mut edits = diagnostics::new_edits(budget)?;
+    let mut edit_capacity = 0;
+    budget.work(1)?;
+    if wanted.is_empty() {
+        diagnostics::push_edit(
+            budget,
+            &mut edits,
+            &mut edit_capacity,
+            edit_span(info),
+            format_args!(""),
+        )?;
+    } else {
+        diagnostics::push_edit(
+            budget,
+            &mut edits,
+            &mut edit_capacity,
+            edit_span(info),
+            format_args!(" {wanted}"),
+        )?;
+    }
+    diagnostics::push_fixit(budget, diagnostic, &mut 0, help, edits, applicability)
+}
+
+fn difference<'world>(
+    budget: &dyn Budget,
+    world: &'world World,
+    left: &EffectSet,
+    right: &EffectSet,
+) -> Result<Vec<&'world str>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
+    let mut names = Vec::new();
+    let mut capacity = 0;
+    let mut ids = left.iter();
+    loop {
+        budget.work(1)?;
+        let Some(id) = ids.next() else { break };
+        if !right.contains_in(budget, id)? {
+            budget.work(2)?;
+            let required = names
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_vec(budget, &mut names, &mut capacity, required)?;
+            Controlled(budget).prepay_retirement(1)?;
+            names.push(world.effects.path(id));
+        }
+    }
+    budget.poll()?;
+    Ok(names)
+}
+
+fn dead_kind(
+    budget: &dyn Budget,
+    dead: &[&str],
+    carriable: &[&str],
+) -> Result<Mismatch, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
+    let mut unreachable = Vec::new();
+    let mut capacity = 0;
+    for path in dead {
+        budget.work(1)?;
+        let mut reachable = false;
+        for candidate in carriable {
+            budget.work(1)?;
+            if text_eq(budget, path, candidate)? {
+                reachable = true;
+                break;
+            }
+        }
+        if !reachable {
+            budget.work(1)?;
+            let required = unreachable
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_vec(budget, &mut unreachable, &mut capacity, required)?;
+            Controlled(budget).prepay_retirement(1)?;
+            unreachable.push(*path);
+        }
+    }
+    budget.work(1)?;
+    let result = if unreachable.len() == dead.len() {
+        Mismatch::Unperformable
+    } else {
+        Mismatch::Dead
+    };
+    budget.poll()?;
+    retire_names(budget, unreachable)?;
+    Ok(result)
 }
 
 fn private_diagnostic(
@@ -659,3 +650,13 @@ fn private_diagnostic(
         retire_text(budget, wanted)
     })
 }
+
+fn edit_span(info: &world::FnInfo) -> Span {
+    Span::new(
+        info.sig_end,
+        info.uses_span.map_or(info.sig_end, |span| span.end),
+    )
+}
+
+#[cfg(test)]
+mod tests;

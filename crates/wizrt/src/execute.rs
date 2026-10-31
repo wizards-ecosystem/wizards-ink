@@ -72,6 +72,157 @@ pub trait Platform {
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Outcome;
 
+struct ExecutionBudget {
+    limits: ExecutionLimits,
+    remaining_steps: u64,
+    live_registers: usize,
+    remaining_output_bytes: usize,
+}
+
+impl ExecutionBudget {
+    fn step(&mut self) -> Result<(), Trap> {
+        if self.remaining_steps == 0 {
+            return Err(Trap::StepLimitExceeded);
+        }
+        self.remaining_steps -= 1;
+        Ok(())
+    }
+
+    fn output(&mut self, bytes: usize) -> Result<(), Trap> {
+        self.remaining_output_bytes = self
+            .remaining_output_bytes
+            .checked_sub(bytes)
+            .ok_or(Trap::OutputLimitExceeded)?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Value {
+    Uninitialized,
+    Int(i64),
+    Bool(bool),
+    String(u32),
+    Unit,
+}
+
+struct Frame {
+    body: u32,
+    pc: usize,
+    registers: Vec<Value>,
+    return_to: Option<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CallSite {
+    pub body: u32,
+    pub pc: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ResourceLimit {
+    pub limit: usize,
+    pub attempted: u64,
+    pub site: Option<CallSite>,
+    pub callee: u32,
+}
+
+impl ResourceLimit {
+    pub const fn budget(&self) -> &'static str {
+        "guest-call-depth"
+    }
+}
+
+impl fmt::Display for ResourceLimit {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "resource limit reached: {} (limit {}, attempted {})",
+            self.budget(),
+            self.limit,
+            self.attempted,
+        )?;
+        match self.site {
+            Some(site) => write!(
+                formatter,
+                "\n  at body {}, pc {} (callee body {})",
+                site.body, site.pc, self.callee,
+            ),
+            None => write!(formatter, "\n  at host entry (callee body {})", self.callee),
+        }
+    }
+}
+
+impl core::error::Error for ResourceLimit {}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Trap {
+    InvalidImage,
+    InvalidState,
+    AllocationFailed,
+    UninitializedRegister,
+    TypeMismatch,
+    ArithmeticOverflow,
+    DivisionByZero,
+    StepLimitExceeded,
+    LiveRegisterLimitExceeded,
+    OutputLimitExceeded,
+    EntryReturnedValue,
+    Panic(String),
+}
+
+impl fmt::Display for Trap {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidImage => formatter.write_str("artifact image is invalid"),
+            Self::InvalidState => formatter.write_str("artifact reached an invalid runtime state"),
+            Self::AllocationFailed => formatter.write_str("runtime allocation failed"),
+            Self::UninitializedRegister => {
+                formatter.write_str("artifact read an uninitialized register")
+            }
+            Self::TypeMismatch => formatter.write_str("artifact used a value with the wrong type"),
+            Self::ArithmeticOverflow => formatter.write_str("integer arithmetic overflowed"),
+            Self::DivisionByZero => formatter.write_str("integer division by zero"),
+            Self::StepLimitExceeded => {
+                formatter.write_str("artifact exceeded the instruction-step bound")
+            }
+            Self::LiveRegisterLimitExceeded => {
+                formatter.write_str("artifact exceeded the live-register bound")
+            }
+            Self::OutputLimitExceeded => {
+                formatter.write_str("artifact exceeded the platform-output bound")
+            }
+            Self::EntryReturnedValue => {
+                formatter.write_str("artifact entry returned a non-unit value")
+            }
+            Self::Panic(message) => write!(formatter, "program panicked: {message}"),
+        }
+    }
+}
+
+impl core::error::Error for Trap {}
+
+#[derive(Debug)]
+pub enum ExecutionError<E> {
+    Decode(DecodeError),
+    ResourceLimit(ResourceLimit),
+    Trap(Trap),
+    Platform(E),
+}
+
+impl<E: fmt::Display> fmt::Display for ExecutionError<E> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Decode(error) => write!(formatter, "cannot decode artifact: {error}"),
+            Self::ResourceLimit(error) => error.fmt(formatter),
+            Self::Trap(error) => write!(formatter, "runtime trap: {error}"),
+            Self::Platform(error) => write!(formatter, "platform operation failed: {error}"),
+        }
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> core::error::Error for ExecutionError<E> {}
+
 pub fn run<P: Platform>(
     bytes: &[u8],
     platform: &mut P,
@@ -280,6 +431,27 @@ pub fn execute_with_limits<P: Platform>(
     }
 }
 
+fn admit_call<E>(
+    limits: ExecutionLimits,
+    depth: usize,
+    callee: u32,
+    site: Option<CallSite>,
+) -> Result<(), ExecutionError<E>> {
+    if depth >= limits.max_frames {
+        let attempted = u64::try_from(depth)
+            .ok()
+            .and_then(|depth| depth.checked_add(1))
+            .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+        return Err(ExecutionError::ResourceLimit(ResourceLimit {
+            limit: limits.max_frames,
+            attempted,
+            site,
+            callee,
+        }));
+    }
+    Ok(())
+}
+
 fn blank_registers(count: u32) -> Result<Vec<Value>, Trap> {
     let count = count as usize;
     let mut registers = Vec::new();
@@ -288,6 +460,13 @@ fn blank_registers(count: u32) -> Result<Vec<Value>, Trap> {
         .map_err(|_| Trap::AllocationFailed)?;
     registers.resize(count, Value::Uninitialized);
     Ok(registers)
+}
+
+fn set<E>(frames: &mut [Frame], register: u32, value: Value) -> Result<(), ExecutionError<E>> {
+    let frame = frames
+        .last_mut()
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    write_register(frame, register, value)
 }
 
 fn read<E>(frames: &[Frame], register: u32) -> Result<Value, ExecutionError<E>> {
@@ -312,40 +491,6 @@ fn take<E>(frames: &mut [Frame], register: u32) -> Result<Value, ExecutionError<
         return Err(ExecutionError::Trap(Trap::UninitializedRegister));
     }
     Ok(value)
-}
-
-fn set<E>(frames: &mut [Frame], register: u32, value: Value) -> Result<(), ExecutionError<E>> {
-    let frame = frames
-        .last_mut()
-        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-    write_register(frame, register, value)
-}
-
-fn write_register<E>(
-    frame: &mut Frame,
-    register: u32,
-    value: Value,
-) -> Result<(), ExecutionError<E>> {
-    let slot = frame
-        .registers
-        .get_mut(register as usize)
-        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-    *slot = value;
-    Ok(())
-}
-
-fn integer<E>(value: Value) -> Result<i64, ExecutionError<E>> {
-    match value {
-        Value::Int(value) => Ok(value),
-        _ => Err(ExecutionError::Trap(Trap::TypeMismatch)),
-    }
-}
-
-fn boolean<E>(value: Value) -> Result<bool, ExecutionError<E>> {
-    match value {
-        Value::Bool(value) => Ok(value),
-        _ => Err(ExecutionError::Trap(Trap::TypeMismatch)),
-    }
 }
 
 fn integer_binary<E>(
@@ -398,6 +543,20 @@ fn integer_immediate_division<E>(
         return Err(ExecutionError::Trap(Trap::DivisionByZero));
     }
     integer_immediate(frames, dst, src, immediate, operation)
+}
+
+fn integer<E>(value: Value) -> Result<i64, ExecutionError<E>> {
+    match value {
+        Value::Int(value) => Ok(value),
+        _ => Err(ExecutionError::Trap(Trap::TypeMismatch)),
+    }
+}
+
+fn boolean<E>(value: Value) -> Result<bool, ExecutionError<E>> {
+    match value {
+        Value::Bool(value) => Ok(value),
+        _ => Err(ExecutionError::Trap(Trap::TypeMismatch)),
+    }
 }
 
 fn equal<E>(image: &Image, lhs: Value, rhs: Value) -> Result<bool, ExecutionError<E>> {
@@ -518,52 +677,6 @@ fn call_body<E>(
     Ok(())
 }
 
-fn admit_call<E>(
-    limits: ExecutionLimits,
-    depth: usize,
-    callee: u32,
-    site: Option<CallSite>,
-) -> Result<(), ExecutionError<E>> {
-    if depth >= limits.max_frames {
-        let attempted = u64::try_from(depth)
-            .ok()
-            .and_then(|depth| depth.checked_add(1))
-            .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-        return Err(ExecutionError::ResourceLimit(ResourceLimit {
-            limit: limits.max_frames,
-            attempted,
-            site,
-            callee,
-        }));
-    }
-    Ok(())
-}
-
-struct ExecutionBudget {
-    limits: ExecutionLimits,
-    remaining_steps: u64,
-    live_registers: usize,
-    remaining_output_bytes: usize,
-}
-
-impl ExecutionBudget {
-    fn step(&mut self) -> Result<(), Trap> {
-        if self.remaining_steps == 0 {
-            return Err(Trap::StepLimitExceeded);
-        }
-        self.remaining_steps -= 1;
-        Ok(())
-    }
-
-    fn output(&mut self, bytes: usize) -> Result<(), Trap> {
-        self.remaining_output_bytes = self
-            .remaining_output_bytes
-            .checked_sub(bytes)
-            .ok_or(Trap::OutputLimitExceeded)?;
-        Ok(())
-    }
-}
-
 fn call_builtin<P: Platform>(
     frames: &mut [Frame],
     image: &Image,
@@ -610,128 +723,15 @@ fn call_builtin<P: Platform>(
     set(frames, dst, Value::Unit)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Value {
-    Uninitialized,
-    Int(i64),
-    Bool(bool),
-    String(u32),
-    Unit,
+fn write_register<E>(
+    frame: &mut Frame,
+    register: u32,
+    value: Value,
+) -> Result<(), ExecutionError<E>> {
+    let slot = frame
+        .registers
+        .get_mut(register as usize)
+        .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
+    *slot = value;
+    Ok(())
 }
-
-struct Frame {
-    body: u32,
-    pc: usize,
-    registers: Vec<Value>,
-    return_to: Option<u32>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CallSite {
-    pub body: u32,
-    pub pc: usize,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ResourceLimit {
-    pub limit: usize,
-    pub attempted: u64,
-    pub site: Option<CallSite>,
-    pub callee: u32,
-}
-
-impl ResourceLimit {
-    pub const fn budget(&self) -> &'static str {
-        "guest-call-depth"
-    }
-}
-
-impl fmt::Display for ResourceLimit {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "resource limit reached: {} (limit {}, attempted {})",
-            self.budget(),
-            self.limit,
-            self.attempted,
-        )?;
-        match self.site {
-            Some(site) => write!(
-                formatter,
-                "\n  at body {}, pc {} (callee body {})",
-                site.body, site.pc, self.callee,
-            ),
-            None => write!(formatter, "\n  at host entry (callee body {})", self.callee),
-        }
-    }
-}
-
-impl core::error::Error for ResourceLimit {}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum Trap {
-    InvalidImage,
-    InvalidState,
-    AllocationFailed,
-    UninitializedRegister,
-    TypeMismatch,
-    ArithmeticOverflow,
-    DivisionByZero,
-    StepLimitExceeded,
-    LiveRegisterLimitExceeded,
-    OutputLimitExceeded,
-    EntryReturnedValue,
-    Panic(String),
-}
-
-impl fmt::Display for Trap {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidImage => formatter.write_str("artifact image is invalid"),
-            Self::InvalidState => formatter.write_str("artifact reached an invalid runtime state"),
-            Self::AllocationFailed => formatter.write_str("runtime allocation failed"),
-            Self::UninitializedRegister => {
-                formatter.write_str("artifact read an uninitialized register")
-            }
-            Self::TypeMismatch => formatter.write_str("artifact used a value with the wrong type"),
-            Self::ArithmeticOverflow => formatter.write_str("integer arithmetic overflowed"),
-            Self::DivisionByZero => formatter.write_str("integer division by zero"),
-            Self::StepLimitExceeded => {
-                formatter.write_str("artifact exceeded the instruction-step bound")
-            }
-            Self::LiveRegisterLimitExceeded => {
-                formatter.write_str("artifact exceeded the live-register bound")
-            }
-            Self::OutputLimitExceeded => {
-                formatter.write_str("artifact exceeded the platform-output bound")
-            }
-            Self::EntryReturnedValue => {
-                formatter.write_str("artifact entry returned a non-unit value")
-            }
-            Self::Panic(message) => write!(formatter, "program panicked: {message}"),
-        }
-    }
-}
-
-impl core::error::Error for Trap {}
-
-#[derive(Debug)]
-pub enum ExecutionError<E> {
-    Decode(DecodeError),
-    ResourceLimit(ResourceLimit),
-    Trap(Trap),
-    Platform(E),
-}
-
-impl<E: fmt::Display> fmt::Display for ExecutionError<E> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Decode(error) => write!(formatter, "cannot decode artifact: {error}"),
-            Self::ResourceLimit(error) => error.fmt(formatter),
-            Self::Trap(error) => write!(formatter, "runtime trap: {error}"),
-            Self::Platform(error) => write!(formatter, "platform operation failed: {error}"),
-        }
-    }
-}
-
-impl<E: fmt::Debug + fmt::Display> core::error::Error for ExecutionError<E> {}

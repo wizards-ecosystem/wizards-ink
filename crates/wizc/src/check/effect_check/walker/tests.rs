@@ -1,24 +1,14 @@
 use super::*;
+
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::ast::ExprKind;
 use crate::check::types::BuiltinId;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-use std::cell::{Cell, RefCell};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 const WALKER_ADMISSIONS: &[u64] = &[2, 3, 2, 2, 2, 2, 1, 1, 2, 1];
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
 
 struct Fixture {
     world: World,
@@ -188,6 +178,18 @@ impl Budget for PollBudget {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+}
+
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
 }
 
 fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: Stop) {

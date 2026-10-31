@@ -11,6 +11,145 @@ const MINOR: u16 = 0;
 const LENGTH_OFFSET: usize = 12;
 const HEADER_BYTES: usize = 32;
 
+struct Cursor<'bytes> {
+    bytes: &'bytes [u8],
+    offset: usize,
+}
+
+impl<'bytes> Cursor<'bytes> {
+    fn new(bytes: &'bytes [u8]) -> Self {
+        Self { bytes, offset: 0 }
+    }
+
+    fn u8(&mut self) -> Result<u8, DecodeError> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn take(&mut self, length: usize) -> Result<&'bytes [u8], DecodeError> {
+        let end = self
+            .offset
+            .checked_add(length)
+            .ok_or(DecodeError::Truncated)?;
+        let value = self
+            .bytes
+            .get(self.offset..end)
+            .ok_or(DecodeError::Truncated)?;
+        self.offset = end;
+        Ok(value)
+    }
+
+    fn u16(&mut self) -> Result<u16, DecodeError> {
+        let bytes: [u8; 2] = self
+            .take(2)?
+            .try_into()
+            .map_err(|_| DecodeError::Truncated)?;
+        Ok(u16::from_le_bytes(bytes))
+    }
+
+    fn u32(&mut self) -> Result<u32, DecodeError> {
+        let bytes: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| DecodeError::Truncated)?;
+        Ok(u32::from_le_bytes(bytes))
+    }
+
+    fn i64(&mut self) -> Result<i64, DecodeError> {
+        let bytes: [u8; 8] = self
+            .take(8)?
+            .try_into()
+            .map_err(|_| DecodeError::Truncated)?;
+        Ok(i64::from_le_bytes(bytes))
+    }
+
+    fn count(&mut self) -> Result<usize, DecodeError> {
+        let value = self.u32()? as usize;
+        if value > MAX_ITEMS {
+            return Err(DecodeError::CountOutOfBounds);
+        }
+        Ok(value)
+    }
+
+    fn done(&self) -> bool {
+        self.offset == self.bytes.len()
+    }
+
+    fn require(&self, length: usize) -> Result<(), DecodeError> {
+        if length > self.bytes.len().saturating_sub(self.offset) {
+            return Err(DecodeError::Truncated);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EncodeError {
+    TooLarge,
+    AllocationFailed,
+}
+
+impl fmt::Display for EncodeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge => formatter.write_str("artifact exceeds the format bound"),
+            Self::AllocationFailed => formatter.write_str("artifact storage allocation failed"),
+        }
+    }
+}
+
+impl core::error::Error for EncodeError {}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DecodeError {
+    TooLarge,
+    UnknownFormat,
+    UnknownVersion,
+    LengthMismatch,
+    Truncated,
+    CountOutOfBounds,
+    AllocationFailed,
+    InvalidUtf8,
+    InvalidBoolean,
+    UnknownOpcode,
+    UnknownBuiltin,
+    UnknownValueType,
+    UnknownImports,
+    ImportsMismatch,
+    TrailingBytes,
+    InvalidImage(ValidationError),
+}
+
+impl fmt::Display for DecodeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLarge => formatter.write_str("artifact exceeds the format bound"),
+            Self::UnknownFormat => formatter.write_str("artifact magic is unsupported"),
+            Self::UnknownVersion => formatter.write_str("artifact version is unsupported"),
+            Self::LengthMismatch => {
+                formatter.write_str("artifact length does not match its header")
+            }
+            Self::Truncated => formatter.write_str("artifact is truncated"),
+            Self::CountOutOfBounds => {
+                formatter.write_str("artifact count exceeds its format bound")
+            }
+            Self::AllocationFailed => formatter.write_str("artifact storage allocation failed"),
+            Self::InvalidUtf8 => formatter.write_str("artifact string is not UTF-8"),
+            Self::InvalidBoolean => formatter.write_str("artifact boolean is not canonical"),
+            Self::UnknownOpcode => formatter.write_str("artifact opcode is unsupported"),
+            Self::UnknownBuiltin => formatter.write_str("artifact builtin is unsupported"),
+            Self::UnknownValueType => formatter.write_str("artifact value type is unsupported"),
+            Self::UnknownImports => formatter.write_str("artifact import set is unsupported"),
+            Self::ImportsMismatch => {
+                formatter.write_str("artifact import set does not match its instructions")
+            }
+            Self::TrailingBytes => formatter.write_str("artifact has trailing bytes"),
+            Self::InvalidImage(error) => write!(formatter, "invalid artifact image: {error}"),
+        }
+    }
+}
+
+impl core::error::Error for DecodeError {}
+
 pub fn encode(image: &Image) -> Result<Vec<u8>, EncodeError> {
     let length = encoded_length(image)?;
     let mut bytes = Vec::new();
@@ -149,6 +288,10 @@ pub fn decode(bytes: &[u8]) -> Result<Image, DecodeError> {
     Ok(image)
 }
 
+fn count(value: usize) -> Result<u32, EncodeError> {
+    u32::try_from(value).map_err(|_| EncodeError::TooLarge)
+}
+
 fn encoded_length(image: &Image) -> Result<usize, EncodeError> {
     let mut length = HEADER_BYTES;
     for string in image.strings() {
@@ -168,61 +311,6 @@ fn encoded_length(image: &Image) -> Result<usize, EncodeError> {
     Ok(length)
 }
 
-fn add_length(length: &mut usize, additional: usize) -> Result<(), EncodeError> {
-    *length = length
-        .checked_add(additional)
-        .ok_or(EncodeError::TooLarge)?;
-    if *length > MAX_ARTIFACT_BYTES || *length > u32::MAX as usize {
-        return Err(EncodeError::TooLarge);
-    }
-    Ok(())
-}
-
-const fn instruction_length(instruction: Instruction) -> usize {
-    use Instruction as I;
-    match instruction {
-        I::Nop => 1,
-        I::Int { .. } => 13,
-        I::Bool { .. } => 6,
-        I::String { .. }
-        | I::Copy { .. }
-        | I::Move { .. }
-        | I::NegateInt { .. }
-        | I::Not { .. }
-        | I::JumpIfFalse { .. }
-        | I::JumpIfTrue { .. } => 9,
-        I::Unit { .. } | I::Release { .. } | I::Jump { .. } | I::Return { .. } => 5,
-        I::AddInt { .. }
-        | I::SubInt { .. }
-        | I::MulInt { .. }
-        | I::DivInt { .. }
-        | I::RemInt { .. }
-        | I::Equal { .. }
-        | I::NotEqual { .. }
-        | I::Less { .. }
-        | I::LessEqual { .. }
-        | I::Greater { .. }
-        | I::GreaterEqual { .. } => 13,
-        I::AddIntImmediate { .. }
-        | I::SubIntImmediate { .. }
-        | I::MulIntImmediate { .. }
-        | I::DivIntImmediate { .. }
-        | I::RemIntImmediate { .. }
-        | I::Call {
-            callee: Callee::Body(_),
-            ..
-        } => 17,
-        I::Call {
-            callee: Callee::Builtin(_),
-            ..
-        } => 14,
-    }
-}
-
-fn count(value: usize) -> Result<u32, EncodeError> {
-    u32::try_from(value).map_err(|_| EncodeError::TooLarge)
-}
-
 fn push_u16(bytes: &mut Vec<u8>, value: u16) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
@@ -231,8 +319,13 @@ fn push_u32(bytes: &mut Vec<u8>, value: u32) {
     bytes.extend_from_slice(&value.to_le_bytes());
 }
 
-fn push_i64(bytes: &mut Vec<u8>, value: i64) {
-    bytes.extend_from_slice(&value.to_le_bytes());
+const fn encode_value_type(ty: ValueType) -> u8 {
+    match ty {
+        ValueType::Int => 0,
+        ValueType::Bool => 1,
+        ValueType::String => 2,
+        ValueType::Unit => 3,
+    }
 }
 
 fn encode_instruction(bytes: &mut Vec<u8>, instruction: Instruction) {
@@ -301,48 +394,6 @@ fn encode_instruction(bytes: &mut Vec<u8>, instruction: Instruction) {
             push_u32(bytes, count);
         }
         I::Return { src } => unary(bytes, 31, src),
-    }
-}
-
-fn unary(bytes: &mut Vec<u8>, opcode: u8, value: u32) {
-    bytes.push(opcode);
-    push_u32(bytes, value);
-}
-
-fn binary(bytes: &mut Vec<u8>, opcode: u8, first: u32, second: u32) {
-    bytes.push(opcode);
-    push_u32(bytes, first);
-    push_u32(bytes, second);
-}
-
-fn ternary(bytes: &mut Vec<u8>, opcode: u8, first: u32, second: u32, third: u32) {
-    bytes.push(opcode);
-    push_u32(bytes, first);
-    push_u32(bytes, second);
-    push_u32(bytes, third);
-}
-
-fn immediate(bytes: &mut Vec<u8>, opcode: u8, dst: u32, src: u32, value: i64) {
-    bytes.push(opcode);
-    push_u32(bytes, dst);
-    push_u32(bytes, src);
-    push_i64(bytes, value);
-}
-
-fn encode_builtin(builtin: Builtin) -> u8 {
-    match builtin {
-        Builtin::Print => 0,
-        Builtin::Eprint => 1,
-        Builtin::Panic => 2,
-    }
-}
-
-const fn encode_value_type(ty: ValueType) -> u8 {
-    match ty {
-        ValueType::Int => 0,
-        ValueType::Bool => 1,
-        ValueType::String => 2,
-        ValueType::Unit => 3,
     }
 }
 
@@ -448,6 +499,94 @@ fn decode_instruction(cursor: &mut Cursor<'_>) -> Result<Instruction, DecodeErro
     })
 }
 
+fn add_length(length: &mut usize, additional: usize) -> Result<(), EncodeError> {
+    *length = length
+        .checked_add(additional)
+        .ok_or(EncodeError::TooLarge)?;
+    if *length > MAX_ARTIFACT_BYTES || *length > u32::MAX as usize {
+        return Err(EncodeError::TooLarge);
+    }
+    Ok(())
+}
+
+const fn instruction_length(instruction: Instruction) -> usize {
+    use Instruction as I;
+    match instruction {
+        I::Nop => 1,
+        I::Int { .. } => 13,
+        I::Bool { .. } => 6,
+        I::String { .. }
+        | I::Copy { .. }
+        | I::Move { .. }
+        | I::NegateInt { .. }
+        | I::Not { .. }
+        | I::JumpIfFalse { .. }
+        | I::JumpIfTrue { .. } => 9,
+        I::Unit { .. } | I::Release { .. } | I::Jump { .. } | I::Return { .. } => 5,
+        I::AddInt { .. }
+        | I::SubInt { .. }
+        | I::MulInt { .. }
+        | I::DivInt { .. }
+        | I::RemInt { .. }
+        | I::Equal { .. }
+        | I::NotEqual { .. }
+        | I::Less { .. }
+        | I::LessEqual { .. }
+        | I::Greater { .. }
+        | I::GreaterEqual { .. } => 13,
+        I::AddIntImmediate { .. }
+        | I::SubIntImmediate { .. }
+        | I::MulIntImmediate { .. }
+        | I::DivIntImmediate { .. }
+        | I::RemIntImmediate { .. }
+        | I::Call {
+            callee: Callee::Body(_),
+            ..
+        } => 17,
+        I::Call {
+            callee: Callee::Builtin(_),
+            ..
+        } => 14,
+    }
+}
+
+fn push_i64(bytes: &mut Vec<u8>, value: i64) {
+    bytes.extend_from_slice(&value.to_le_bytes());
+}
+
+fn unary(bytes: &mut Vec<u8>, opcode: u8, value: u32) {
+    bytes.push(opcode);
+    push_u32(bytes, value);
+}
+
+fn binary(bytes: &mut Vec<u8>, opcode: u8, first: u32, second: u32) {
+    bytes.push(opcode);
+    push_u32(bytes, first);
+    push_u32(bytes, second);
+}
+
+fn ternary(bytes: &mut Vec<u8>, opcode: u8, first: u32, second: u32, third: u32) {
+    bytes.push(opcode);
+    push_u32(bytes, first);
+    push_u32(bytes, second);
+    push_u32(bytes, third);
+}
+
+fn immediate(bytes: &mut Vec<u8>, opcode: u8, dst: u32, src: u32, value: i64) {
+    bytes.push(opcode);
+    push_u32(bytes, dst);
+    push_u32(bytes, src);
+    push_i64(bytes, value);
+}
+
+fn encode_builtin(builtin: Builtin) -> u8 {
+    match builtin {
+        Builtin::Print => 0,
+        Builtin::Eprint => 1,
+        Builtin::Panic => 2,
+    }
+}
+
 fn decode_binary(
     cursor: &mut Cursor<'_>,
     build: impl FnOnce(u32, u32) -> Instruction,
@@ -477,142 +616,3 @@ fn decode_builtin(value: u8) -> Result<Builtin, DecodeError> {
         _ => Err(DecodeError::UnknownBuiltin),
     }
 }
-
-struct Cursor<'bytes> {
-    bytes: &'bytes [u8],
-    offset: usize,
-}
-
-impl<'bytes> Cursor<'bytes> {
-    fn new(bytes: &'bytes [u8]) -> Self {
-        Self { bytes, offset: 0 }
-    }
-
-    fn take(&mut self, length: usize) -> Result<&'bytes [u8], DecodeError> {
-        let end = self
-            .offset
-            .checked_add(length)
-            .ok_or(DecodeError::Truncated)?;
-        let value = self
-            .bytes
-            .get(self.offset..end)
-            .ok_or(DecodeError::Truncated)?;
-        self.offset = end;
-        Ok(value)
-    }
-
-    fn u8(&mut self) -> Result<u8, DecodeError> {
-        Ok(self.take(1)?[0])
-    }
-
-    fn u16(&mut self) -> Result<u16, DecodeError> {
-        let bytes: [u8; 2] = self
-            .take(2)?
-            .try_into()
-            .map_err(|_| DecodeError::Truncated)?;
-        Ok(u16::from_le_bytes(bytes))
-    }
-
-    fn u32(&mut self) -> Result<u32, DecodeError> {
-        let bytes: [u8; 4] = self
-            .take(4)?
-            .try_into()
-            .map_err(|_| DecodeError::Truncated)?;
-        Ok(u32::from_le_bytes(bytes))
-    }
-
-    fn i64(&mut self) -> Result<i64, DecodeError> {
-        let bytes: [u8; 8] = self
-            .take(8)?
-            .try_into()
-            .map_err(|_| DecodeError::Truncated)?;
-        Ok(i64::from_le_bytes(bytes))
-    }
-
-    fn count(&mut self) -> Result<usize, DecodeError> {
-        let value = self.u32()? as usize;
-        if value > MAX_ITEMS {
-            return Err(DecodeError::CountOutOfBounds);
-        }
-        Ok(value)
-    }
-
-    fn done(&self) -> bool {
-        self.offset == self.bytes.len()
-    }
-
-    fn require(&self, length: usize) -> Result<(), DecodeError> {
-        if length > self.bytes.len().saturating_sub(self.offset) {
-            return Err(DecodeError::Truncated);
-        }
-        Ok(())
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum EncodeError {
-    TooLarge,
-    AllocationFailed,
-}
-
-impl fmt::Display for EncodeError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooLarge => formatter.write_str("artifact exceeds the format bound"),
-            Self::AllocationFailed => formatter.write_str("artifact storage allocation failed"),
-        }
-    }
-}
-
-impl core::error::Error for EncodeError {}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DecodeError {
-    TooLarge,
-    UnknownFormat,
-    UnknownVersion,
-    LengthMismatch,
-    Truncated,
-    CountOutOfBounds,
-    AllocationFailed,
-    InvalidUtf8,
-    InvalidBoolean,
-    UnknownOpcode,
-    UnknownBuiltin,
-    UnknownValueType,
-    UnknownImports,
-    ImportsMismatch,
-    TrailingBytes,
-    InvalidImage(ValidationError),
-}
-
-impl fmt::Display for DecodeError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooLarge => formatter.write_str("artifact exceeds the format bound"),
-            Self::UnknownFormat => formatter.write_str("artifact magic is unsupported"),
-            Self::UnknownVersion => formatter.write_str("artifact version is unsupported"),
-            Self::LengthMismatch => {
-                formatter.write_str("artifact length does not match its header")
-            }
-            Self::Truncated => formatter.write_str("artifact is truncated"),
-            Self::CountOutOfBounds => {
-                formatter.write_str("artifact count exceeds its format bound")
-            }
-            Self::AllocationFailed => formatter.write_str("artifact storage allocation failed"),
-            Self::InvalidUtf8 => formatter.write_str("artifact string is not UTF-8"),
-            Self::InvalidBoolean => formatter.write_str("artifact boolean is not canonical"),
-            Self::UnknownOpcode => formatter.write_str("artifact opcode is unsupported"),
-            Self::UnknownBuiltin => formatter.write_str("artifact builtin is unsupported"),
-            Self::UnknownValueType => formatter.write_str("artifact value type is unsupported"),
-            Self::UnknownImports => formatter.write_str("artifact import set is unsupported"),
-            Self::ImportsMismatch => {
-                formatter.write_str("artifact import set does not match its instructions")
-            }
-            Self::TrailingBytes => formatter.write_str("artifact has trailing bytes"),
-            Self::InvalidImage(error) => write!(formatter, "invalid artifact image: {error}"),
-        }
-    }
-}
-
-impl core::error::Error for DecodeError {}

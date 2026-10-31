@@ -26,6 +26,18 @@ const MT_BIT: usize = 1 << (usize::BITS - 1);
 const COUNT_MASK: usize = !MT_BIT;
 const IMMORTAL: usize = usize::MAX;
 
+thread_local! {
+    static ENGINE: RefCell<Engine> = RefCell::new(Engine::default());
+    static INSTRUMENTS: Cell<u8> = const { Cell::new(0) };
+    static RETIRED: Cell<bool> = const { Cell::new(false) };
+}
+
+const COUNTING: u8 = 1;
+const WATCHING: u8 = 2;
+
+/// Every literal node the process has published, owned until it exits ([ADR-0146]).
+static LITERALS: LazyLock<Mutex<HashMap<&'static str, Rooted>>> = LazyLock::new(Default::default);
+
 #[repr(C)]
 struct Header {
     word: Cell<usize>,
@@ -262,55 +274,6 @@ impl Engine {
     }
 }
 
-thread_local! {
-    static ENGINE: RefCell<Engine> = RefCell::new(Engine::default());
-    static INSTRUMENTS: Cell<u8> = const { Cell::new(0) };
-    static RETIRED: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Hands what a retiring identity still owns to the running machine, or to
-/// `work` to be freed when no machine runs.
-pub(crate) fn retire_owned(values: impl Iterator<Item = Value>, work: &mut Vec<Value>) {
-    let mut values = values.peekable();
-    if values.peek().is_none() {
-        return;
-    }
-    let collected = engine(|engine| {
-        if engine.machines == 0 {
-            return false;
-        }
-        engine.retired.extend(&mut values);
-        true
-    })
-    .unwrap_or(false);
-    if collected {
-        RETIRED.set(true);
-    } else {
-        work.extend(values);
-    }
-}
-
-/// Whether the active heap task or the orphaned queue still holds drops.
-pub(crate) fn deferred_pending() -> bool {
-    engine(|engine| {
-        !engine.orphaned.chunks.is_empty()
-            || engine
-                .active_task
-                .and_then(|task| engine.tasks.get(&task))
-                .is_some_and(|queue| !queue.chunks.is_empty())
-    })
-    .unwrap_or(false)
-}
-
-pub(crate) fn retirements_pending() -> bool {
-    RETIRED.get()
-}
-
-pub(crate) fn take_retired() -> Vec<Value> {
-    RETIRED.set(false);
-    engine(|engine| std::mem::take(&mut engine.retired)).unwrap_or_default()
-}
-
 /// Marks a machine as running for as long as it lives, so identities that
 /// retire meanwhile hand it what they own.
 pub(crate) struct RunningMachine(PhantomData<Rc<()>>);
@@ -338,27 +301,6 @@ impl Drop for RunningMachine {
         }
         drop(left);
     }
-}
-
-const COUNTING: u8 = 1;
-const WATCHING: u8 = 2;
-
-fn instruments() -> u8 {
-    INSTRUMENTS.try_with(Cell::get).unwrap_or(0)
-}
-
-fn set_instrument(instrument: u8, on: bool) {
-    let _ = INSTRUMENTS.try_with(|instruments| {
-        instruments.set(if on {
-            instruments.get() | instrument
-        } else {
-            instruments.get() & !instrument
-        })
-    });
-}
-
-pub(crate) fn tracking() -> bool {
-    instruments() & COUNTING != 0
 }
 
 /// Where an observed machine takes the separations its spans recorded.
@@ -489,21 +431,58 @@ impl<T> Elements for std::collections::VecDeque<T> {
     }
 }
 
-fn engine<R>(f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
-    ENGINE
-        .try_with(|engine| {
-            engine
-                .try_borrow_mut()
-                .ok()
-                .map(|mut engine| f(&mut engine))
-        })
-        .ok()
-        .flatten()
-}
-
 pub(crate) struct FrameContext {
     id: Option<u64>,
     _confined: PhantomData<Rc<()>>,
+}
+
+impl FrameContext {
+    pub(crate) fn new(limit: usize) -> Self {
+        let id = engine(|engine| {
+            engine.suspend_frame();
+            let id = engine.next_frame;
+            engine.next_frame = engine.next_frame.wrapping_add(1);
+            engine.active_frame = Some((id, FramePool::new(limit)));
+            id
+        })
+        .expect("heap engine is available while a VM runs");
+        Self {
+            id: Some(id),
+            _confined: PhantomData,
+        }
+    }
+
+    pub(crate) fn activate(&self) {
+        let id = self.id.expect("a live heap frame can be activated");
+        engine(|engine| {
+            assert!(engine.has_frame(id), "heap frame is registered");
+            engine.activate_frame(id);
+        })
+        .expect("heap engine is available while a VM runs");
+    }
+
+    pub(crate) fn finish(&mut self) {
+        let Some(id) = self.id.take() else {
+            return;
+        };
+        let measured = tracking();
+        let pool = engine(|engine| {
+            let pool = engine.remove_frame(id);
+            if measured {
+                engine.counters.pooled -= pool.count as u64;
+                engine.counters.system_frees += pool.count as u64;
+            }
+            pool
+        })
+        .expect("heap engine is available while a VM runs");
+        drop(pool);
+    }
+}
+
+impl Drop for FrameContext {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 pub(crate) struct TaskContext {
@@ -573,53 +552,361 @@ impl Drop for TaskContext {
     }
 }
 
-impl FrameContext {
-    pub(crate) fn new(limit: usize) -> Self {
-        let id = engine(|engine| {
-            engine.suspend_frame();
-            let id = engine.next_frame;
-            engine.next_frame = engine.next_frame.wrapping_add(1);
-            engine.active_frame = Some((id, FramePool::new(limit)));
-            id
-        })
-        .expect("heap engine is available while a VM runs");
+/// A published literal node. Immortal nodes cross threads under one invariant:
+/// after publication no code writes an immortal node's header or payload.
+#[derive(Clone, Copy)]
+struct Rooted(NonNull<Node<String>>);
+
+// SAFETY: after publication no code writes an immortal node's header or payload,
+// and the root never frees one, so the pointer stays valid on every thread.
+unsafe impl Send for Rooted {}
+
+// SAFETY: after publication no code writes an immortal node's header or payload,
+// so threads sharing the pointer only read an unwritten header and `String`.
+unsafe impl Sync for Rooted {}
+
+enum Publication {
+    Published(Rooted),
+    Lost(Rooted),
+}
+
+pub struct Heap<T: 'static> {
+    ptr: NonNull<Node<T>>,
+    _confined: PhantomData<Rc<()>>,
+}
+
+impl<T: 'static> Heap<T> {
+    pub(crate) fn new_built(
+        drain: fn(&mut T, &mut Vec<Value>),
+        reset: fn(&mut T, T),
+        build: impl FnOnce(Option<T>) -> T,
+    ) -> Self {
+        let tag = TypeId::of::<T>();
+        let layout = Layout::new::<Node<T>>();
+        let reused = acquire(tag, layout);
+        let ptr = match reused {
+            Some(block) => block.ptr.cast::<Node<T>>(),
+            None => allocate_node::<T>(),
+        };
+        let mut unpublished = UnpublishedNode {
+            ptr,
+            initialized: reused.is_some_and(|block| block.initialized),
+            counted: true,
+        };
+        let previous = unpublished.take_value();
+        let value = build(previous);
+        let ptr = unpublished.publish(Node {
+            header: Header {
+                word: Cell::new(1),
+                tag,
+            },
+            drain,
+            reset,
+            value: ManuallyDrop::new(value),
+        });
         Self {
-            id: Some(id),
+            ptr,
             _confined: PhantomData,
         }
     }
 
-    pub(crate) fn activate(&self) {
-        let id = self.id.expect("a live heap frame can be activated");
-        engine(|engine| {
-            assert!(engine.has_frame(id), "heap frame is registered");
-            engine.activate_frame(id);
-        })
-        .expect("heap engine is available while a VM runs");
+    pub(crate) fn new_with(
+        value: T,
+        drain: fn(&mut T, &mut Vec<Value>),
+        reset: fn(&mut T, T),
+    ) -> Self {
+        let tag = TypeId::of::<T>();
+        let layout = Layout::new::<Node<T>>();
+        let reused = acquire(tag, layout);
+        let ptr = match reused {
+            Some(block) => block.ptr.cast::<Node<T>>(),
+            None => allocate_node::<T>(),
+        };
+        // SAFETY: `ptr` is a pooled block or a fresh allocation for `Node<T>`.
+        // An initialized pooled block holds a live `Node<T>` nothing else
+        // references (its count reached zero, and the pool is per frame and
+        // per thread), so it is reset in place instead of dropped and
+        // rewritten; anything else is memory of the right layout that `write`
+        // initializes.
+        unsafe {
+            if reused.is_some_and(|block| block.initialized) {
+                let node = &mut *ptr.as_ptr();
+                assert_eq!(node.header.tag, tag);
+                node.header.word.set(1);
+                node.drain = drain;
+                node.reset = reset;
+                reset(&mut node.value, value);
+            } else {
+                ptr.as_ptr().write(Node {
+                    header: Header {
+                        word: Cell::new(1),
+                        tag,
+                    },
+                    drain,
+                    reset,
+                    value: ManuallyDrop::new(value),
+                });
+            }
+        }
+        Self {
+            ptr,
+            _confined: PhantomData,
+        }
     }
 
-    pub(crate) fn finish(&mut self) {
-        let Some(id) = self.id.take() else {
+    pub(crate) fn make_mut(&mut self) -> &mut T
+    where
+        T: Clone + Elements,
+    {
+        if !self.is_unique() {
+            // SAFETY: every live `Heap<T>` points to an initialized `Node<T>`.
+            let drain = unsafe { self.ptr.as_ref().drain };
+            // SAFETY: every live `Heap<T>` points to an initialized `Node<T>`.
+            let reset = unsafe { self.ptr.as_ref().reset };
+            let replacement = Self::new_with(T::clone(self), drain, reset);
+            record_cow_clone(replacement.elements());
+            *self = replacement;
+        }
+        // SAFETY: the uniqueness check or replacement leaves this as the sole
+        // handle to an initialized node confined to this thread.
+        unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) }
+    }
+
+    pub(crate) fn is_unique(&self) -> bool {
+        self.word() == 1
+    }
+
+    pub(crate) fn strong_count(&self) -> usize {
+        let word = self.word();
+        if word == IMMORTAL {
+            IMMORTAL
+        } else {
+            word & COUNT_MASK
+        }
+    }
+
+    pub(crate) fn try_unwrap(self) -> Result<T, Self> {
+        if !self.is_unique() {
+            return Err(self);
+        }
+        let this = ManuallyDrop::new(self);
+        let ptr = this.ptr;
+        // SAFETY: uniqueness and `ManuallyDrop` give exclusive ownership of the
+        // initialized node while its final count is cleared.
+        unsafe { ptr.as_ref().header.word.set(0) };
+        record_release();
+        // SAFETY: the same exclusive ownership permits taking the value exactly once.
+        let value = unsafe { ManuallyDrop::take(&mut (*ptr.as_ptr()).value) };
+        retire_taken(ptr);
+        Ok(value)
+    }
+
+    pub(crate) fn drain_into(self, work: &mut Vec<Value>) {
+        let this = ManuallyDrop::new(self);
+        if !this.release() {
             return;
-        };
-        let measured = tracking();
-        let pool = engine(|engine| {
-            let pool = engine.remove_frame(id);
-            if measured {
-                engine.counters.pooled -= pool.count as u64;
-                engine.counters.system_frees += pool.count as u64;
-            }
-            pool
-        })
-        .expect("heap engine is available while a VM runs");
-        drop(pool);
+        }
+        // SAFETY: the final release leaves exclusive ownership of an initialized node.
+        let drain = unsafe { this.ptr.as_ref().drain };
+        // SAFETY: final ownership and thread confinement permit mutable payload access.
+        let value =
+            unsafe { &mut *(&mut (*this.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
+        drain(value, work);
+        retire(this.ptr);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
+        self.ptr == other.ptr
+    }
+
+    fn word(&self) -> usize {
+        // SAFETY: a live heap handle always points to its initialized node header;
+        // an immortal one is never written after publication, so no thread races it.
+        unsafe { self.ptr.as_ref().header.word.get() }
+    }
+
+    fn release(&self) -> bool {
+        let word = self.word();
+        if word == IMMORTAL {
+            return false;
+        }
+        assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
+        let count = word & COUNT_MASK;
+        assert!(count > 0, "a live heap handle has a positive count");
+        // SAFETY: confinement excludes concurrent access, and this live handle
+        // keeps the node allocated while its count is decremented.
+        unsafe { self.ptr.as_ref().header.word.set(count - 1) };
+        record_release();
+        count == 1
     }
 }
 
-impl Drop for FrameContext {
-    fn drop(&mut self) {
-        self.finish();
+impl Heap<String> {
+    /// The process root's node for `text`, which the first load of that text in
+    /// the process publishes ([ADR-0146]).
+    pub(crate) fn literal(text: &str) -> Self {
+        #[cfg(test)]
+        tests::faults::record_root_load();
+        let found = literal_root().get(text).copied();
+        let rooted = match found {
+            Some(rooted) => {
+                record_immortal_hit();
+                rooted
+            }
+            None => match publish_literal(text, literal_candidate(text)) {
+                Publication::Published(rooted) => {
+                    record_immortal_allocation();
+                    rooted
+                }
+                Publication::Lost(rooted) => {
+                    record_immortal_hit();
+                    rooted
+                }
+            },
+        };
+        Self {
+            ptr: rooted.0,
+            _confined: PhantomData,
+        }
     }
+}
+
+impl<T: fmt::Display + 'static> fmt::Display for Heap<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.deref().fmt(formatter)
+    }
+}
+
+impl<T: 'static> Clone for Heap<T> {
+    fn clone(&self) -> Self {
+        let word = self.word();
+        if word != IMMORTAL {
+            assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
+            let count = word & COUNT_MASK;
+            assert!(count > 0 && count < COUNT_MASK, "heap count is in range");
+            // SAFETY: confinement excludes concurrent count access, and `self`
+            // keeps the initialized node alive through the increment.
+            unsafe { self.ptr.as_ref().header.word.set(count + 1) };
+            record_retain();
+        }
+        Self {
+            ptr: self.ptr,
+            _confined: PhantomData,
+        }
+    }
+}
+
+impl<T: fmt::Debug + 'static> fmt::Debug for Heap<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.deref().fmt(formatter)
+    }
+}
+
+impl<T: 'static> Deref for Heap<T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        assert!(
+            self.strong_count() > 0,
+            "a heap handle points at a live value"
+        );
+        // SAFETY: a positive count keeps the initialized value alive for this borrow;
+        // an immortal payload is never written after publication or freed.
+        unsafe { &*(&(*self.ptr.as_ptr()).value as *const ManuallyDrop<T> as *const T) }
+    }
+}
+
+impl AsRef<str> for Heap<String> {
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl<T: PartialEq + 'static> PartialEq for Heap<T> {
+    fn eq(&self, other: &Self) -> bool {
+        **self == **other
+    }
+}
+
+impl<T: Eq + 'static> Eq for Heap<T> {}
+
+impl<T: PartialOrd + 'static> PartialOrd for Heap<T> {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        (**self).partial_cmp(&**other)
+    }
+}
+
+impl<T: Ord + 'static> Ord for Heap<T> {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (**self).cmp(&**other)
+    }
+}
+
+impl<T: Hash + 'static> Hash for Heap<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (**self).hash(state);
+    }
+}
+
+impl<T: 'static> Drop for Heap<T> {
+    fn drop(&mut self) {
+        if !self.release() {
+            return;
+        }
+        // SAFETY: the final release leaves exclusive ownership of an initialized node.
+        let drain = unsafe { self.ptr.as_ref().drain };
+        // SAFETY: final ownership and thread confinement permit mutable payload access.
+        let value =
+            unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
+        let mut work = Vec::new();
+        drain(value, &mut work);
+        retire(self.ptr);
+        super::value::drain_values(work);
+    }
+}
+
+/// Hands what a retiring identity still owns to the running machine, or to
+/// `work` to be freed when no machine runs.
+pub(crate) fn retire_owned(values: impl Iterator<Item = Value>, work: &mut Vec<Value>) {
+    let mut values = values.peekable();
+    if values.peek().is_none() {
+        return;
+    }
+    let collected = engine(|engine| {
+        if engine.machines == 0 {
+            return false;
+        }
+        engine.retired.extend(&mut values);
+        true
+    })
+    .unwrap_or(false);
+    if collected {
+        RETIRED.set(true);
+    } else {
+        work.extend(values);
+    }
+}
+
+/// Whether the active heap task or the orphaned queue still holds drops.
+pub(crate) fn deferred_pending() -> bool {
+    engine(|engine| {
+        !engine.orphaned.chunks.is_empty()
+            || engine
+                .active_task
+                .and_then(|task| engine.tasks.get(&task))
+                .is_some_and(|queue| !queue.chunks.is_empty())
+    })
+    .unwrap_or(false)
+}
+
+pub(crate) fn retirements_pending() -> bool {
+    RETIRED.get()
+}
+
+pub(crate) fn take_retired() -> Vec<Value> {
+    RETIRED.set(false);
+    engine(|engine| std::mem::take(&mut engine.retired)).unwrap_or_default()
 }
 
 pub(crate) fn deactivate_frame() {
@@ -743,10 +1030,6 @@ pub(crate) fn record_unbudgeted_drained(values: usize) {
     let _ = engine(|engine| engine.counters.unbudgeted_drained += values as u64);
 }
 
-pub(crate) fn counters() -> RuntimeCounters {
-    engine(|engine| engine.counters).unwrap_or_default()
-}
-
 pub(crate) fn reset_counters() {
     let _ = engine(|engine| {
         let live = engine.live;
@@ -781,158 +1064,6 @@ pub(crate) fn reset_counters() {
 
 pub(crate) fn stop_counters() {
     set_instrument(COUNTING, false);
-}
-
-fn acquire(tag: TypeId, layout: Layout) -> Option<FreeBlock> {
-    let measured = tracking();
-    engine(|engine| {
-        let reused = engine
-            .active_frame
-            .as_mut()
-            .and_then(|(_, frame)| frame.take(tag, layout));
-        engine.live += 1;
-        if measured {
-            let counters = &mut engine.counters;
-            counters.allocations += 1;
-            counters.live += 1;
-            counters.peak_live = counters.peak_live.max(counters.live);
-            if reused.is_some() {
-                counters.reuses += 1;
-                counters.pooled -= 1;
-            } else {
-                counters.system_allocations += 1;
-            }
-        }
-        reused
-    })
-    .flatten()
-}
-
-/// The one path from a node to the platform allocator, and FD-07's boundary: a
-/// failed allocation ends at `handle_alloc_error` before anything reads the node.
-fn allocate_node<T: 'static>() -> NonNull<Node<T>> {
-    let layout = Layout::new::<Node<T>>();
-    // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is handled
-    // before the returned allocation is accessed.
-    let raw = unsafe { alloc(layout) };
-    NonNull::new(raw)
-        .unwrap_or_else(|| handle_alloc_error(layout))
-        .cast()
-}
-
-/// A published literal node. Immortal nodes cross threads under one invariant:
-/// after publication no code writes an immortal node's header or payload.
-#[derive(Clone, Copy)]
-struct Rooted(NonNull<Node<String>>);
-
-// SAFETY: after publication no code writes an immortal node's header or payload,
-// and the root never frees one, so the pointer stays valid on every thread.
-unsafe impl Send for Rooted {}
-// SAFETY: after publication no code writes an immortal node's header or payload,
-// so threads sharing the pointer only read an unwritten header and `String`.
-unsafe impl Sync for Rooted {}
-
-/// Every literal node the process has published, owned until it exits ([ADR-0146]).
-static LITERALS: LazyLock<Mutex<HashMap<&'static str, Rooted>>> = LazyLock::new(Default::default);
-
-fn literal_root() -> MutexGuard<'static, HashMap<&'static str, Rooted>> {
-    LITERALS
-        .lock()
-        .expect("the literal root's critical sections cannot panic")
-}
-
-/// A complete immortal node that no root holds yet, built outside the lock.
-fn literal_candidate(text: &str) -> UnpublishedNode<String> {
-    let mut candidate = UnpublishedNode {
-        ptr: allocate_node::<String>(),
-        initialized: false,
-        counted: false,
-    };
-    candidate.fill(Node {
-        header: Header {
-            word: Cell::new(IMMORTAL),
-            tag: TypeId::of::<String>(),
-        },
-        drain: super::value::drain_payload::<String>,
-        reset: super::value::reset_payload::<String>,
-        value: ManuallyDrop::new(text.to_owned()),
-    });
-    candidate
-}
-
-enum Publication {
-    Published(Rooted),
-    Lost(Rooted),
-}
-
-/// Roots `candidate` under `text` unless a load rooted that text first, in which
-/// case the candidate is freed once the lock is released.
-fn publish_literal(text: &str, candidate: UnpublishedNode<String>) -> Publication {
-    let outcome = {
-        let mut root = literal_root();
-        match root.get(text).copied() {
-            Some(rooted) => Some(Publication::Lost(rooted)),
-            None if root.try_reserve(1).is_err() => None,
-            None => {
-                // SAFETY: the candidate holds an initialized node, and once rooted
-                // its payload is never written or freed, so the key outlives the root.
-                let key: &'static str =
-                    unsafe { &*((*candidate.ptr.as_ptr()).value.as_str() as *const str) };
-                let rooted = Rooted(candidate.ptr);
-                root.insert(key, rooted);
-                Some(Publication::Published(rooted))
-            }
-        }
-    };
-    match outcome {
-        Some(Publication::Published(rooted)) => {
-            candidate.release();
-            Publication::Published(rooted)
-        }
-        Some(lost) => {
-            drop(candidate);
-            lost
-        }
-        None => handle_alloc_error(Layout::new::<(&'static str, Rooted)>()),
-    }
-}
-
-fn abandon_unpublished<T: 'static>(ptr: NonNull<Node<T>>, initialized: bool, counted: bool) {
-    if counted {
-        let measured = tracking();
-        let _ = engine(|engine| {
-            assert!(engine.live > 0, "an unpublished node was acquired as live");
-            engine.live -= 1;
-            if measured {
-                let counters = &mut engine.counters;
-                counters.logical_frees += 1;
-                counters.system_frees += 1;
-                counters.live -= 1;
-            }
-        });
-    }
-    // SAFETY: the construction guard exclusively owns this `Node<T>` allocation;
-    // `initialized` states whether its value was left live before construction failed.
-    unsafe {
-        if initialized {
-            ManuallyDrop::drop(&mut (*ptr.as_ptr()).value);
-        }
-        dealloc(ptr.cast().as_ptr(), Layout::new::<Node<T>>());
-    }
-}
-
-fn record_retain() {
-    if !tracking() {
-        return;
-    }
-    let _ = engine(|engine| engine.counters.retains += 1);
-}
-
-fn record_release() {
-    if !tracking() {
-        return;
-    }
-    let _ = engine(|engine| engine.counters.releases += 1);
 }
 
 pub(crate) fn record_crossing(crossing: crate::runtime::observations::Crossing) {
@@ -985,18 +1116,161 @@ pub(crate) fn record_bytes_copied(count: usize) {
     let _ = engine(|engine| engine.counters.bytes_copied += count as u64);
 }
 
-fn record_immortal_allocation() {
-    if !tracking() {
-        return;
-    }
-    let _ = engine(|engine| engine.counters.immortal_allocations += 1);
-}
-
 pub(crate) fn record_immortal_hit() {
     if !tracking() {
         return;
     }
     let _ = engine(|engine| engine.counters.immortal_hits += 1);
+}
+
+pub(crate) fn tracking() -> bool {
+    instruments() & COUNTING != 0
+}
+
+pub(crate) fn counters() -> RuntimeCounters {
+    engine(|engine| engine.counters).unwrap_or_default()
+}
+
+unsafe fn drop_value<T>(ptr: NonNull<u8>) {
+    let mut ptr = ptr.cast::<Node<T>>();
+    // SAFETY: callers use this function only for an initialized block tagged and
+    // allocated as `Node<T>`, under the pool's exclusive ownership.
+    unsafe { ManuallyDrop::drop(&mut ptr.as_mut().value) };
+}
+
+fn abandon_unpublished<T: 'static>(ptr: NonNull<Node<T>>, initialized: bool, counted: bool) {
+    if counted {
+        let measured = tracking();
+        let _ = engine(|engine| {
+            assert!(engine.live > 0, "an unpublished node was acquired as live");
+            engine.live -= 1;
+            if measured {
+                let counters = &mut engine.counters;
+                counters.logical_frees += 1;
+                counters.system_frees += 1;
+                counters.live -= 1;
+            }
+        });
+    }
+    // SAFETY: the construction guard exclusively owns this `Node<T>` allocation;
+    // `initialized` states whether its value was left live before construction failed.
+    unsafe {
+        if initialized {
+            ManuallyDrop::drop(&mut (*ptr.as_ptr()).value);
+        }
+        dealloc(ptr.cast().as_ptr(), Layout::new::<Node<T>>());
+    }
+}
+
+fn engine<R>(f: impl FnOnce(&mut Engine) -> R) -> Option<R> {
+    ENGINE
+        .try_with(|engine| {
+            engine
+                .try_borrow_mut()
+                .ok()
+                .map(|mut engine| f(&mut engine))
+        })
+        .ok()
+        .flatten()
+}
+
+fn instruments() -> u8 {
+    INSTRUMENTS.try_with(Cell::get).unwrap_or(0)
+}
+
+fn set_instrument(instrument: u8, on: bool) {
+    let _ = INSTRUMENTS.try_with(|instruments| {
+        instruments.set(if on {
+            instruments.get() | instrument
+        } else {
+            instruments.get() & !instrument
+        })
+    });
+}
+
+fn acquire(tag: TypeId, layout: Layout) -> Option<FreeBlock> {
+    let measured = tracking();
+    engine(|engine| {
+        let reused = engine
+            .active_frame
+            .as_mut()
+            .and_then(|(_, frame)| frame.take(tag, layout));
+        engine.live += 1;
+        if measured {
+            let counters = &mut engine.counters;
+            counters.allocations += 1;
+            counters.live += 1;
+            counters.peak_live = counters.peak_live.max(counters.live);
+            if reused.is_some() {
+                counters.reuses += 1;
+                counters.pooled -= 1;
+            } else {
+                counters.system_allocations += 1;
+            }
+        }
+        reused
+    })
+    .flatten()
+}
+
+/// The one path from a node to the platform allocator, and FD-07's boundary: a
+/// failed allocation ends at `handle_alloc_error` before anything reads the node.
+fn allocate_node<T: 'static>() -> NonNull<Node<T>> {
+    let layout = Layout::new::<Node<T>>();
+    // SAFETY: `layout` is the nonzero layout of `Node<T>`; null is handled
+    // before the returned allocation is accessed.
+    let raw = unsafe { alloc(layout) };
+    NonNull::new(raw)
+        .unwrap_or_else(|| handle_alloc_error(layout))
+        .cast()
+}
+
+fn record_release() {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| engine.counters.releases += 1);
+}
+
+fn retire_taken<T: 'static>(ptr: NonNull<Node<T>>) {
+    let block = FreeBlock {
+        ptr: ptr.cast(),
+        layout: Layout::new::<Node<T>>(),
+        drop_value: drop_value::<T>,
+        initialized: false,
+    };
+    let measured = tracking();
+    let pooled = engine(|engine| {
+        engine.live -= 1;
+        let counters = &mut engine.counters;
+        if measured {
+            counters.logical_frees += 1;
+            counters.live -= 1;
+        }
+        let Some((_, frame)) = engine.active_frame.as_mut() else {
+            if measured {
+                counters.system_frees += 1;
+            }
+            return false;
+        };
+        if frame.put(TypeId::of::<T>(), block).is_ok() {
+            if measured {
+                counters.pooled += 1;
+                counters.peak_pooled = counters.peak_pooled.max(counters.pooled);
+            }
+            true
+        } else {
+            if measured {
+                counters.system_frees += 1;
+            }
+            false
+        }
+    })
+    .unwrap_or(false);
+    if !pooled {
+        // SAFETY: the value was taken and the last handle owns this exact allocation.
+        unsafe { dealloc(block.ptr.as_ptr(), block.layout) };
+    }
 }
 
 fn retire<T: 'static>(ptr: NonNull<Node<T>>) {
@@ -1046,348 +1320,75 @@ fn retire<T: 'static>(ptr: NonNull<Node<T>>) {
     }
 }
 
-fn retire_taken<T: 'static>(ptr: NonNull<Node<T>>) {
-    let block = FreeBlock {
-        ptr: ptr.cast(),
-        layout: Layout::new::<Node<T>>(),
-        drop_value: drop_value::<T>,
-        initialized: false,
+fn literal_root() -> MutexGuard<'static, HashMap<&'static str, Rooted>> {
+    LITERALS
+        .lock()
+        .expect("the literal root's critical sections cannot panic")
+}
+
+/// Roots `candidate` under `text` unless a load rooted that text first, in which
+/// case the candidate is freed once the lock is released.
+fn publish_literal(text: &str, candidate: UnpublishedNode<String>) -> Publication {
+    let outcome = {
+        let mut root = literal_root();
+        match root.get(text).copied() {
+            Some(rooted) => Some(Publication::Lost(rooted)),
+            None if root.try_reserve(1).is_err() => None,
+            None => {
+                // SAFETY: the candidate holds an initialized node, and once rooted
+                // its payload is never written or freed, so the key outlives the root.
+                let key: &'static str =
+                    unsafe { &*((*candidate.ptr.as_ptr()).value.as_str() as *const str) };
+                let rooted = Rooted(candidate.ptr);
+                root.insert(key, rooted);
+                Some(Publication::Published(rooted))
+            }
+        }
     };
-    let measured = tracking();
-    let pooled = engine(|engine| {
-        engine.live -= 1;
-        let counters = &mut engine.counters;
-        if measured {
-            counters.logical_frees += 1;
-            counters.live -= 1;
+    match outcome {
+        Some(Publication::Published(rooted)) => {
+            candidate.release();
+            Publication::Published(rooted)
         }
-        let Some((_, frame)) = engine.active_frame.as_mut() else {
-            if measured {
-                counters.system_frees += 1;
-            }
-            return false;
-        };
-        if frame.put(TypeId::of::<T>(), block).is_ok() {
-            if measured {
-                counters.pooled += 1;
-                counters.peak_pooled = counters.peak_pooled.max(counters.pooled);
-            }
-            true
-        } else {
-            if measured {
-                counters.system_frees += 1;
-            }
-            false
+        Some(lost) => {
+            drop(candidate);
+            lost
         }
-    })
-    .unwrap_or(false);
-    if !pooled {
-        // SAFETY: the value was taken and the last handle owns this exact allocation.
-        unsafe { dealloc(block.ptr.as_ptr(), block.layout) };
+        None => handle_alloc_error(Layout::new::<(&'static str, Rooted)>()),
     }
 }
 
-unsafe fn drop_value<T>(ptr: NonNull<u8>) {
-    let mut ptr = ptr.cast::<Node<T>>();
-    // SAFETY: callers use this function only for an initialized block tagged and
-    // allocated as `Node<T>`, under the pool's exclusive ownership.
-    unsafe { ManuallyDrop::drop(&mut ptr.as_mut().value) };
+/// A complete immortal node that no root holds yet, built outside the lock.
+fn literal_candidate(text: &str) -> UnpublishedNode<String> {
+    let mut candidate = UnpublishedNode {
+        ptr: allocate_node::<String>(),
+        initialized: false,
+        counted: false,
+    };
+    candidate.fill(Node {
+        header: Header {
+            word: Cell::new(IMMORTAL),
+            tag: TypeId::of::<String>(),
+        },
+        drain: super::value::drain_payload::<String>,
+        reset: super::value::reset_payload::<String>,
+        value: ManuallyDrop::new(text.to_owned()),
+    });
+    candidate
 }
 
-pub struct Heap<T: 'static> {
-    ptr: NonNull<Node<T>>,
-    _confined: PhantomData<Rc<()>>,
+fn record_immortal_allocation() {
+    if !tracking() {
+        return;
+    }
+    let _ = engine(|engine| engine.counters.immortal_allocations += 1);
 }
 
-impl<T: 'static> Heap<T> {
-    pub(crate) fn new_built(
-        drain: fn(&mut T, &mut Vec<Value>),
-        reset: fn(&mut T, T),
-        build: impl FnOnce(Option<T>) -> T,
-    ) -> Self {
-        let tag = TypeId::of::<T>();
-        let layout = Layout::new::<Node<T>>();
-        let reused = acquire(tag, layout);
-        let ptr = match reused {
-            Some(block) => block.ptr.cast::<Node<T>>(),
-            None => allocate_node::<T>(),
-        };
-        let mut unpublished = UnpublishedNode {
-            ptr,
-            initialized: reused.is_some_and(|block| block.initialized),
-            counted: true,
-        };
-        let previous = unpublished.take_value();
-        let value = build(previous);
-        let ptr = unpublished.publish(Node {
-            header: Header {
-                word: Cell::new(1),
-                tag,
-            },
-            drain,
-            reset,
-            value: ManuallyDrop::new(value),
-        });
-        Self {
-            ptr,
-            _confined: PhantomData,
-        }
+fn record_retain() {
+    if !tracking() {
+        return;
     }
-
-    pub(crate) fn new_with(
-        value: T,
-        drain: fn(&mut T, &mut Vec<Value>),
-        reset: fn(&mut T, T),
-    ) -> Self {
-        let tag = TypeId::of::<T>();
-        let layout = Layout::new::<Node<T>>();
-        let reused = acquire(tag, layout);
-        let ptr = match reused {
-            Some(block) => block.ptr.cast::<Node<T>>(),
-            None => allocate_node::<T>(),
-        };
-        // SAFETY: `ptr` is a pooled block or a fresh allocation for `Node<T>`.
-        // An initialized pooled block holds a live `Node<T>` nothing else
-        // references (its count reached zero, and the pool is per frame and
-        // per thread), so it is reset in place instead of dropped and
-        // rewritten; anything else is memory of the right layout that `write`
-        // initializes.
-        unsafe {
-            if reused.is_some_and(|block| block.initialized) {
-                let node = &mut *ptr.as_ptr();
-                assert_eq!(node.header.tag, tag);
-                node.header.word.set(1);
-                node.drain = drain;
-                node.reset = reset;
-                reset(&mut node.value, value);
-            } else {
-                ptr.as_ptr().write(Node {
-                    header: Header {
-                        word: Cell::new(1),
-                        tag,
-                    },
-                    drain,
-                    reset,
-                    value: ManuallyDrop::new(value),
-                });
-            }
-        }
-        Self {
-            ptr,
-            _confined: PhantomData,
-        }
-    }
-
-    pub(crate) fn make_mut(&mut self) -> &mut T
-    where
-        T: Clone + Elements,
-    {
-        if !self.is_unique() {
-            // SAFETY: every live `Heap<T>` points to an initialized `Node<T>`.
-            let drain = unsafe { self.ptr.as_ref().drain };
-            // SAFETY: every live `Heap<T>` points to an initialized `Node<T>`.
-            let reset = unsafe { self.ptr.as_ref().reset };
-            let replacement = Self::new_with(T::clone(self), drain, reset);
-            record_cow_clone(replacement.elements());
-            *self = replacement;
-        }
-        // SAFETY: the uniqueness check or replacement leaves this as the sole
-        // handle to an initialized node confined to this thread.
-        unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) }
-    }
-
-    pub(crate) fn is_unique(&self) -> bool {
-        self.word() == 1
-    }
-
-    fn word(&self) -> usize {
-        // SAFETY: a live heap handle always points to its initialized node header;
-        // an immortal one is never written after publication, so no thread races it.
-        unsafe { self.ptr.as_ref().header.word.get() }
-    }
-
-    pub(crate) fn strong_count(&self) -> usize {
-        let word = self.word();
-        if word == IMMORTAL {
-            IMMORTAL
-        } else {
-            word & COUNT_MASK
-        }
-    }
-
-    fn release(&self) -> bool {
-        let word = self.word();
-        if word == IMMORTAL {
-            return false;
-        }
-        assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
-        let count = word & COUNT_MASK;
-        assert!(count > 0, "a live heap handle has a positive count");
-        // SAFETY: confinement excludes concurrent access, and this live handle
-        // keeps the node allocated while its count is decremented.
-        unsafe { self.ptr.as_ref().header.word.set(count - 1) };
-        record_release();
-        count == 1
-    }
-
-    pub(crate) fn try_unwrap(self) -> Result<T, Self> {
-        if !self.is_unique() {
-            return Err(self);
-        }
-        let this = ManuallyDrop::new(self);
-        let ptr = this.ptr;
-        // SAFETY: uniqueness and `ManuallyDrop` give exclusive ownership of the
-        // initialized node while its final count is cleared.
-        unsafe { ptr.as_ref().header.word.set(0) };
-        record_release();
-        // SAFETY: the same exclusive ownership permits taking the value exactly once.
-        let value = unsafe { ManuallyDrop::take(&mut (*ptr.as_ptr()).value) };
-        retire_taken(ptr);
-        Ok(value)
-    }
-
-    pub(crate) fn drain_into(self, work: &mut Vec<Value>) {
-        let this = ManuallyDrop::new(self);
-        if !this.release() {
-            return;
-        }
-        // SAFETY: the final release leaves exclusive ownership of an initialized node.
-        let drain = unsafe { this.ptr.as_ref().drain };
-        // SAFETY: final ownership and thread confinement permit mutable payload access.
-        let value =
-            unsafe { &mut *(&mut (*this.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
-        drain(value, work);
-        retire(this.ptr);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
-        self.ptr == other.ptr
-    }
-}
-
-impl Heap<String> {
-    /// The process root's node for `text`, which the first load of that text in
-    /// the process publishes ([ADR-0146]).
-    pub(crate) fn literal(text: &str) -> Self {
-        #[cfg(test)]
-        tests::faults::record_root_load();
-        let found = literal_root().get(text).copied();
-        let rooted = match found {
-            Some(rooted) => {
-                record_immortal_hit();
-                rooted
-            }
-            None => match publish_literal(text, literal_candidate(text)) {
-                Publication::Published(rooted) => {
-                    record_immortal_allocation();
-                    rooted
-                }
-                Publication::Lost(rooted) => {
-                    record_immortal_hit();
-                    rooted
-                }
-            },
-        };
-        Self {
-            ptr: rooted.0,
-            _confined: PhantomData,
-        }
-    }
-}
-
-impl<T: 'static> Clone for Heap<T> {
-    fn clone(&self) -> Self {
-        let word = self.word();
-        if word != IMMORTAL {
-            assert_eq!(word & MT_BIT, 0, "atomic heap objects require Shared<T>");
-            let count = word & COUNT_MASK;
-            assert!(count > 0 && count < COUNT_MASK, "heap count is in range");
-            // SAFETY: confinement excludes concurrent count access, and `self`
-            // keeps the initialized node alive through the increment.
-            unsafe { self.ptr.as_ref().header.word.set(count + 1) };
-            record_retain();
-        }
-        Self {
-            ptr: self.ptr,
-            _confined: PhantomData,
-        }
-    }
-}
-
-impl<T: fmt::Debug + 'static> fmt::Debug for Heap<T> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.deref().fmt(formatter)
-    }
-}
-
-impl<T: 'static> Deref for Heap<T> {
-    type Target = T;
-
-    fn deref(&self) -> &Self::Target {
-        assert!(
-            self.strong_count() > 0,
-            "a heap handle points at a live value"
-        );
-        // SAFETY: a positive count keeps the initialized value alive for this borrow;
-        // an immortal payload is never written after publication or freed.
-        unsafe { &*(&(*self.ptr.as_ptr()).value as *const ManuallyDrop<T> as *const T) }
-    }
-}
-
-impl AsRef<str> for Heap<String> {
-    fn as_ref(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl<T: fmt::Display + 'static> fmt::Display for Heap<T> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.deref().fmt(formatter)
-    }
-}
-
-impl<T: PartialEq + 'static> PartialEq for Heap<T> {
-    fn eq(&self, other: &Self) -> bool {
-        **self == **other
-    }
-}
-
-impl<T: Eq + 'static> Eq for Heap<T> {}
-
-impl<T: PartialOrd + 'static> PartialOrd for Heap<T> {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        (**self).partial_cmp(&**other)
-    }
-}
-
-impl<T: Ord + 'static> Ord for Heap<T> {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (**self).cmp(&**other)
-    }
-}
-
-impl<T: Hash + 'static> Hash for Heap<T> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        (**self).hash(state);
-    }
-}
-
-impl<T: 'static> Drop for Heap<T> {
-    fn drop(&mut self) {
-        if !self.release() {
-            return;
-        }
-        // SAFETY: the final release leaves exclusive ownership of an initialized node.
-        let drain = unsafe { self.ptr.as_ref().drain };
-        // SAFETY: final ownership and thread confinement permit mutable payload access.
-        let value =
-            unsafe { &mut *(&mut (*self.ptr.as_ptr()).value as *mut ManuallyDrop<T> as *mut T) };
-        let mut work = Vec::new();
-        drain(value, &mut work);
-        retire(self.ptr);
-        super::value::drain_values(work);
-    }
+    let _ = engine(|engine| engine.counters.retains += 1);
 }
 
 #[cfg(test)]

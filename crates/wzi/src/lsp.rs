@@ -11,16 +11,6 @@
 //! percent-encoded and has to leave that way, or a client matching documents
 //! by string drops the diagnostics on the floor.
 
-use std::collections::HashMap;
-use std::io::{BufRead, Write};
-use std::sync::Arc;
-
-use serde_json::Value;
-use wizc::api::RetireWithRequest;
-use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-
-use crate::queries::{QueryError, Service, prepare_query_error, request_error};
-
 #[path = "lsp/documents.rs"]
 mod documents;
 #[path = "lsp/features.rs"]
@@ -33,6 +23,16 @@ mod metering;
 mod protocol;
 #[path = "lsp/transport.rs"]
 mod transport;
+
+use std::collections::HashMap;
+use std::io::{BufRead, Write};
+use std::sync::Arc;
+
+use serde_json::Value;
+use wizc::api::RetireWithRequest;
+use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+
+use crate::queries::{QueryError, Service, prepare_query_error, request_error};
 
 use documents::{
     DocumentChange, DocumentState, copy_document_maps, insert_text_entry, insert_version_entry,

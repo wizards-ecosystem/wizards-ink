@@ -5,6 +5,74 @@ use crate::native::eligibility::{
 use crate::native::fusion::collect_tree_schemas;
 use crate::native::helpers::RELEASE_CALLS;
 
+const TAGGED_INT: &str = "\
+struct Box<T> {
+    item: T
+}
+
+fn boxed(n: Int) -> Box<Int> {
+    Box(item: n)
+}
+
+fn weight<T: Copy>(x: T) -> Int {
+    1
+}
+
+fn measure<T: Copy>(b: Box<T>) -> Int {
+    weight(b.item)
+}
+
+fn main() uses io {
+    var sum = 0
+    for i in 0..2000 {
+        sum += measure(boxed(i))
+    }
+    print(\"{sum}\")
+}
+";
+
+const TAGGED_LIST: &str = "\
+struct Box<T> {
+    item: T
+}
+
+fn boxed(n: Int) -> Box<Int> {
+    Box(item: n)
+}
+
+fn weight<T: Copy>(x: T) -> Int {
+    1
+}
+
+fn measure<T: Copy>(b: Box<T>) -> Int {
+    weight(b.item)
+}
+
+fn main() uses io {
+    var sum = measure(boxed(0))
+    let xs = [1, 2, 3]
+    for _ in 0..2000 {
+        sum += weight(xs)
+    }
+    print(\"{sum}\")
+}
+";
+
+const INOUT_LOOP: &str = "\
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..64 {
+        xs.push(i)
+    }
+    for _ in 0..20 {
+        for inout x in &xs {
+            x += 1
+        }
+    }
+    print(\"{xs[0]} {xs[63]}\")
+}
+";
+
 /// The direct parameter kinds of the program `source` compiles to, by body name.
 fn parameter_kinds(source: &str) -> Vec<(String, Vec<DirectParameterKind>)> {
     let (_, program) = crate::native::guards::tests::compile(source);
@@ -103,59 +171,6 @@ fn main() uses io {
     assert!(kinds_of(&kinds, "sum") == [DirectParameterKind::Tree]);
 }
 
-const TAGGED_INT: &str = "\
-struct Box<T> {
-    item: T
-}
-
-fn boxed(n: Int) -> Box<Int> {
-    Box(item: n)
-}
-
-fn weight<T: Copy>(x: T) -> Int {
-    1
-}
-
-fn measure<T: Copy>(b: Box<T>) -> Int {
-    weight(b.item)
-}
-
-fn main() uses io {
-    var sum = 0
-    for i in 0..2000 {
-        sum += measure(boxed(i))
-    }
-    print(\"{sum}\")
-}
-";
-
-const TAGGED_LIST: &str = "\
-struct Box<T> {
-    item: T
-}
-
-fn boxed(n: Int) -> Box<Int> {
-    Box(item: n)
-}
-
-fn weight<T: Copy>(x: T) -> Int {
-    1
-}
-
-fn measure<T: Copy>(b: Box<T>) -> Int {
-    weight(b.item)
-}
-
-fn main() uses io {
-    var sum = measure(boxed(0))
-    let xs = [1, 2, 3]
-    for _ in 0..2000 {
-        sum += weight(xs)
-    }
-    print(\"{sum}\")
-}
-";
-
 /// A guarded constant return stands for a direct call wherever releasing the
 /// arguments is clearing them. `weight` takes its argument with its tag: given
 /// an `Int` it returns inline, and given a list, which a release must drop, it
@@ -170,21 +185,6 @@ fn a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears
         assert_eq!(transitions.call_exits, call_exits, "{transitions:?}");
     }
 }
-
-const INOUT_LOOP: &str = "\
-fn main() uses io {
-    var xs: List<Int> = []
-    for i in 0..64 {
-        xs.push(i)
-    }
-    for _ in 0..20 {
-        for inout x in &xs {
-            x += 1
-        }
-    }
-    print(\"{xs[0]} {xs[63]}\")
-}
-";
 
 /// A release clears inline a register that holds nothing, a scalar or a tree.
 /// Each step of an inout loop over `Int`s releases the `Int` it loaded from the

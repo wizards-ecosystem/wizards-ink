@@ -1,6 +1,8 @@
-use super::super::retirement::retire_location;
 use super::*;
+
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
+
+use super::super::retirement::retire_location;
 
 const QUERIES: &str = include_str!("../../../tests/fixtures/embedded/programs/queries/nth-01.wzi");
 const HOLES: &str = include_str!("../../../tests/fixtures/embedded/programs/holes/session-01.wzi");
@@ -19,6 +21,32 @@ const PRELUDE_DEFINITION: &str = include_str!(
     "../../../tests/fixtures/embedded/programs/prelude/a_definition_in_the_prelude_is_not_a_place_to_jump_to-01.wzi"
 );
 const POSITION_SOURCE: &str = "/// 🧙\nfn main() {}\n";
+
+struct CancelDuringSlotAllocation {
+    control: crate::compiler_control::CompilerControl,
+}
+
+impl Budget for CancelDuringSlotAllocation {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().storage != 0 {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
 
 fn session(source: &str) -> Session {
     let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
@@ -275,32 +303,6 @@ fn projection_cache_has_prepaid_ownership_during_panic_unwind() {
     assert!(caught.is_err());
     assert_eq!(request.usage(), at_panic.get());
     request.try_publish().unwrap();
-}
-
-struct CancelDuringSlotAllocation {
-    control: crate::compiler_control::CompilerControl,
-}
-
-impl Budget for CancelDuringSlotAllocation {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().storage != 0 {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
 }
 
 #[test]

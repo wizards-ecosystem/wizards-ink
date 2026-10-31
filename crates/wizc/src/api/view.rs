@@ -1,5 +1,3 @@
-use super::positions::{Columns, Index, SourcePositions};
-use super::{At, FileDiagnostic};
 use crate::check::Checked;
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, admit_aggregate_owner, admit_collection_growth, copy_owned_text,
@@ -8,6 +6,9 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerError, CompilerRequest, diagnostics};
 use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
+
+use super::positions::{Columns, Index, SourcePositions};
+use super::{At, FileDiagnostic};
 
 /// Borrowed sources and tables from one published or prepared program.
 #[derive(Clone, Copy, Debug)]

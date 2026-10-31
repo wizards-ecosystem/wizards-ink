@@ -41,6 +41,35 @@ pub(crate) struct UnifierStorage {
     pub(super) term_heads: Cell<u64>,
 }
 
+impl UnifierStorage {
+    pub(crate) fn new(unifier: &Unifier) -> Self {
+        assert!(unifier.bindings.is_empty());
+        assert!(!unifier.has_open_transaction());
+        Self::empty()
+    }
+
+    pub(super) fn empty() -> Self {
+        Self {
+            bindings: Cell::new(0),
+            trail: Cell::new(0),
+            row_trail: Cell::new(0),
+            term_heads: Cell::new(0),
+        }
+    }
+
+    fn grow<M: Materializer, T>(
+        meter: &M,
+        values: &mut Vec<T>,
+        capacity: &Cell<u64>,
+        additional: usize,
+    ) -> Result<(), M::Error> {
+        let mut logical = capacity.get();
+        let result = meter.grow(values, &mut logical, additional);
+        capacity.set(logical);
+        result
+    }
+}
+
 struct MarkPlan {
     variables: Vec<u32>,
     capacity: u64,
@@ -129,35 +158,6 @@ impl MarkPlan {
     }
 }
 
-impl UnifierStorage {
-    pub(crate) fn new(unifier: &Unifier) -> Self {
-        assert!(unifier.bindings.is_empty());
-        assert!(!unifier.has_open_transaction());
-        Self::empty()
-    }
-
-    pub(super) fn empty() -> Self {
-        Self {
-            bindings: Cell::new(0),
-            trail: Cell::new(0),
-            row_trail: Cell::new(0),
-            term_heads: Cell::new(0),
-        }
-    }
-
-    fn grow<M: Materializer, T>(
-        meter: &M,
-        values: &mut Vec<T>,
-        capacity: &Cell<u64>,
-        additional: usize,
-    ) -> Result<(), M::Error> {
-        let mut logical = capacity.get();
-        let result = meter.grow(values, &mut logical, additional);
-        capacity.set(logical);
-        result
-    }
-}
-
 impl Unifier {
     #[cfg(test)]
     pub(in crate::check) fn shared_term_count(&self) -> usize {
@@ -183,50 +183,6 @@ impl Unifier {
             |value| self.intern_node(value, meter, storage),
         )
         .map(super::PrepaidTy::transfer)
-    }
-
-    fn intern_node<M: Producer>(
-        &mut self,
-        value: super::PrepaidTy,
-        meter: &M,
-        storage: &UnifierStorage,
-    ) -> Result<super::PrepaidTy, M::Error> {
-        use std::hash::{Hash, Hasher};
-        let ty = value.as_ref();
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        meter.work(1)?;
-        std::mem::discriminant(ty).hash(&mut hash);
-        match ty {
-            Ty::Struct(id, _) => id.hash(&mut hash),
-            Ty::Enum(id, _) => id.hash(&mut hash),
-            Ty::Tuple(_)
-            | Ty::List(_)
-            | Ty::Map(_, _)
-            | Ty::Set(_)
-            | Ty::Deque(_)
-            | Ty::Heap(_)
-            | Ty::Fn(..)
-            | Ty::Task(_)
-            | Ty::Chan(_) => {}
-            _ => return Ok(value),
-        }
-        for child in ty.children() {
-            meter.work(1)?;
-            std::mem::discriminant(child).hash(&mut hash);
-            match child {
-                Ty::Var(id) | Ty::Param(id) => id.hash(&mut hash),
-                Ty::Fixed(kind) => kind.hash(&mut hash),
-                Ty::Raw(kind) => kind.hash(&mut hash),
-                Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Never | Ty::Error => {}
-                _ => unreachable!("interned children are scalar references"),
-            }
-        }
-        if let Ty::Fn(_, _, row) = ty {
-            meter.work(row.work())?;
-            row.hash(&mut hash);
-        }
-        let fingerprint = hash.finish();
-        self.intern_fingerprint(value, fingerprint, meter, storage)
     }
 
     pub(super) fn intern_fingerprint<M: Producer>(
@@ -416,31 +372,6 @@ impl Unifier {
             }
             (left, right) => Ok(left == right),
         }
-    }
-
-    fn set_row_with<M: Producer>(
-        &mut self,
-        var: u32,
-        row: Row,
-        meter: &M,
-        storage: &UnifierStorage,
-    ) -> Result<(), M::Error> {
-        meter.work(1)?;
-        if self.transactions > 0 {
-            meter.nodes(1)?;
-            UnifierStorage::grow(meter, &mut self.row_trail, &storage.row_trail, 1)?;
-            meter.prepay_retirement(3)?;
-        }
-        meter.prepay_retirement(row.retirement_work())?;
-        meter.poll()?;
-        let Slot::Row(slot) = &mut self.bindings[var as usize] else {
-            unreachable!("a row variable names a row slot")
-        };
-        let old = slot.replace(row);
-        if self.transactions > 0 {
-            self.row_trail.push((var, old));
-        }
-        Ok(())
     }
 
     pub(super) fn fresh_many_with<M: Producer>(
@@ -726,15 +657,6 @@ impl Unifier {
         Ok(())
     }
 
-    fn publish_prepared_binding(&mut self, var: u32, binding: Option<Ty>) {
-        let old = replace_binding(self.bindings[var as usize].variable_mut(), binding);
-        if self.transactions > 0 {
-            self.trail.push((var, old));
-        } else {
-            drop(old);
-        }
-    }
-
     pub(super) fn probe_with<M: Producer>(
         &self,
         left: &Ty,
@@ -808,6 +730,84 @@ impl Unifier {
         };
         walk::copy(chosen, meter)
     }
+
+    fn intern_node<M: Producer>(
+        &mut self,
+        value: super::PrepaidTy,
+        meter: &M,
+        storage: &UnifierStorage,
+    ) -> Result<super::PrepaidTy, M::Error> {
+        use std::hash::{Hash, Hasher};
+        let ty = value.as_ref();
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        meter.work(1)?;
+        std::mem::discriminant(ty).hash(&mut hash);
+        match ty {
+            Ty::Struct(id, _) => id.hash(&mut hash),
+            Ty::Enum(id, _) => id.hash(&mut hash),
+            Ty::Tuple(_)
+            | Ty::List(_)
+            | Ty::Map(_, _)
+            | Ty::Set(_)
+            | Ty::Deque(_)
+            | Ty::Heap(_)
+            | Ty::Fn(..)
+            | Ty::Task(_)
+            | Ty::Chan(_) => {}
+            _ => return Ok(value),
+        }
+        for child in ty.children() {
+            meter.work(1)?;
+            std::mem::discriminant(child).hash(&mut hash);
+            match child {
+                Ty::Var(id) | Ty::Param(id) => id.hash(&mut hash),
+                Ty::Fixed(kind) => kind.hash(&mut hash),
+                Ty::Raw(kind) => kind.hash(&mut hash),
+                Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Never | Ty::Error => {}
+                _ => unreachable!("interned children are scalar references"),
+            }
+        }
+        if let Ty::Fn(_, _, row) = ty {
+            meter.work(row.work())?;
+            row.hash(&mut hash);
+        }
+        let fingerprint = hash.finish();
+        self.intern_fingerprint(value, fingerprint, meter, storage)
+    }
+
+    fn set_row_with<M: Producer>(
+        &mut self,
+        var: u32,
+        row: Row,
+        meter: &M,
+        storage: &UnifierStorage,
+    ) -> Result<(), M::Error> {
+        meter.work(1)?;
+        if self.transactions > 0 {
+            meter.nodes(1)?;
+            UnifierStorage::grow(meter, &mut self.row_trail, &storage.row_trail, 1)?;
+            meter.prepay_retirement(3)?;
+        }
+        meter.prepay_retirement(row.retirement_work())?;
+        meter.poll()?;
+        let Slot::Row(slot) = &mut self.bindings[var as usize] else {
+            unreachable!("a row variable names a row slot")
+        };
+        let old = slot.replace(row);
+        if self.transactions > 0 {
+            self.row_trail.push((var, old));
+        }
+        Ok(())
+    }
+
+    fn publish_prepared_binding(&mut self, var: u32, binding: Option<Ty>) {
+        let old = replace_binding(self.bindings[var as usize].variable_mut(), binding);
+        if self.transactions > 0 {
+            self.trail.push((var, old));
+        } else {
+            drop(old);
+        }
+    }
 }
 
 fn finish_temporary<M: Producer, R>(
@@ -843,18 +843,6 @@ fn finish_temporary<M: Producer, R>(
     }
 }
 
-fn replace_binding(slot: &mut Option<Ty>, binding: Option<Ty>) -> Option<Ty> {
-    match (slot.as_mut(), binding) {
-        (Some(old), Some(binding)) => Some(std::mem::replace(old, binding)),
-        (Some(_), None) => slot.take(),
-        (None, Some(binding)) => {
-            *slot = Some(binding);
-            None
-        }
-        (None, None) => None,
-    }
-}
-
 fn schedule_read_children<'pending, M: Producer>(
     meter: &M,
     pending: &mut PrepaidWorkspace<&'pending Ty>,
@@ -865,6 +853,18 @@ fn schedule_read_children<'pending, M: Producer>(
         pending.frame(meter, || child)?;
     }
     Ok(())
+}
+
+fn replace_binding(slot: &mut Option<Ty>, binding: Option<Ty>) -> Option<Ty> {
+    match (slot.as_mut(), binding) {
+        (Some(old), Some(binding)) => Some(std::mem::replace(old, binding)),
+        (Some(_), None) => slot.take(),
+        (None, Some(binding)) => {
+            *slot = Some(binding);
+            None
+        }
+        (None, None) => None,
+    }
 }
 
 #[cfg(test)]

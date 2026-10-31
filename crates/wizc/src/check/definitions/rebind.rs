@@ -1,3 +1,6 @@
+use std::collections::{HashMap, HashSet, hash_map::Entry};
+use std::hash::Hash;
+
 use crate::ast::{ExprId, PatId};
 use crate::check::infer::TableStorage;
 use crate::check::transaction::MapStorage;
@@ -13,10 +16,10 @@ use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec
 use crate::compiler_control::materialize::{copy_text, reserve_set};
 use crate::diagnostics::{Diagnostic, FixIt, Label, TextEdit};
 use crate::span::Span;
-use std::collections::{HashMap, HashSet, hash_map::Entry};
-use std::hash::Hash;
 
 use super::identity::Kind;
+
+type BindingObserver<'value> = dyn Fn(BindingUse) -> Result<(), CompilerError> + 'value;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(in crate::check) enum BindingUse {
@@ -26,16 +29,32 @@ pub(in crate::check) enum BindingUse {
     Span(usize, Span),
 }
 
-type BindingObserver<'value> = dyn Fn(BindingUse) -> Result<(), CompilerError> + 'value;
+impl Retirement for BindingUse {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [])
+    }
+}
 
 pub(in crate::check) struct FunctionBinding {
     pub(in crate::check) id: FnId,
     pub(in crate::check) source_module: usize,
 }
 
+impl Retirement for FunctionBinding {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [])
+    }
+}
+
 pub(in crate::check) struct SpanBinding {
     pub(in crate::check) source: Span,
     pub(in crate::check) target: Span,
+}
+
+impl Retirement for SpanBinding {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [])
+    }
 }
 
 pub(in crate::check) struct ModuleBinding {
@@ -49,6 +68,34 @@ pub(in crate::check) struct ModuleBinding {
     pub(in crate::check) span_capacity: u64,
 }
 
+impl ModuleBinding {
+    pub(in crate::check) fn new(budget: &dyn Budget, target: usize) -> Result<Self, CompilerError> {
+        budget.nodes(4)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let exprs = retire::admit(budget, 1, HashMap::new)?;
+        let pats = retire::admit(budget, 1, HashMap::new)?;
+        let spans = retire::admit(budget, 1, Vec::new)?;
+        Ok(owner
+            .create(|| Self {
+                target,
+                identity: None,
+                exprs,
+                pats,
+                spans,
+                expr_capacity: 0,
+                pat_capacity: 0,
+                span_capacity: 0,
+            })
+            .into_inner())
+    }
+}
+
+impl Retirement for ModuleBinding {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.exprs, &self.pats, &self.spans])
+    }
+}
+
 pub(in crate::check) struct Bindings {
     pub(in crate::check) modules: HashMap<usize, ModuleBinding>,
     pub(in crate::check) functions: HashMap<u32, FunctionBinding>,
@@ -58,13 +105,6 @@ pub(in crate::check) struct Bindings {
     pub(in crate::check) interfaces: HashMap<u32, InterfaceId>,
     pub(in crate::check) conformances: HashMap<u32, ConformanceId>,
     pub(in crate::check) effects: HashMap<u32, crate::check::effects::EffectId>,
-}
-
-pub(in crate::check) struct Rebinding<'budget> {
-    pub(in crate::check) budget: &'budget dyn Budget,
-    pub(in crate::check) bindings: &'budget Bindings,
-    pub(in crate::check) module: usize,
-    pub(in crate::check) observer: Option<&'budget BindingObserver<'budget>>,
 }
 
 impl Bindings {
@@ -94,46 +134,6 @@ impl Bindings {
     }
 }
 
-impl ModuleBinding {
-    pub(in crate::check) fn new(budget: &dyn Budget, target: usize) -> Result<Self, CompilerError> {
-        budget.nodes(4)?;
-        let owner = RetirementPermit::new(budget, 1)?;
-        let exprs = retire::admit(budget, 1, HashMap::new)?;
-        let pats = retire::admit(budget, 1, HashMap::new)?;
-        let spans = retire::admit(budget, 1, Vec::new)?;
-        Ok(owner
-            .create(|| Self {
-                target,
-                identity: None,
-                exprs,
-                pats,
-                spans,
-                expr_capacity: 0,
-                pat_capacity: 0,
-                span_capacity: 0,
-            })
-            .into_inner())
-    }
-}
-
-impl Retirement for FunctionBinding {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [])
-    }
-}
-
-impl Retirement for SpanBinding {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [])
-    }
-}
-
-impl Retirement for ModuleBinding {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.exprs, &self.pats, &self.spans])
-    }
-}
-
 impl Retirement for Bindings {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(
@@ -152,6 +152,13 @@ impl Retirement for Bindings {
     }
 }
 
+pub(in crate::check) struct Rebinding<'budget> {
+    pub(in crate::check) budget: &'budget dyn Budget,
+    pub(in crate::check) bindings: &'budget Bindings,
+    pub(in crate::check) module: usize,
+    pub(in crate::check) observer: Option<&'budget BindingObserver<'budget>>,
+}
+
 impl Rebinding<'_> {
     pub(in crate::check) fn module_id(
         &self,
@@ -167,23 +174,6 @@ impl Rebinding<'_> {
         Ok(crate::check::types::ModuleId(target))
     }
 
-    fn observe(&self, value: BindingUse) -> Result<(), CompilerError> {
-        match self.observer {
-            Some(observer) => observer(value),
-            None => Ok(()),
-        }
-    }
-
-    fn semantic<T: Copy>(
-        &self,
-        kind: Kind,
-        values: &HashMap<u32, T>,
-        index: u32,
-    ) -> Result<T, CompilerError> {
-        self.observe(BindingUse::Definition(kind, index))?;
-        self.id(values, index)
-    }
-
     pub(in crate::check) fn owned<T>(
         &self,
         make: impl FnOnce() -> Result<T, CompilerError>,
@@ -191,10 +181,6 @@ impl Rebinding<'_> {
         self.budget.nodes(1)?;
         let owner = RetirementPermit::new(self.budget, 1)?;
         owner.create(make).into_inner()
-    }
-
-    fn text(&self, text: &str) -> Result<String, CompilerError> {
-        self.owned(|| copy_text(self.budget, text))
     }
 
     pub(in crate::check) fn scalar<T: Copy>(&self, value: T) -> Result<T, CompilerError> {
@@ -215,71 +201,6 @@ impl Rebinding<'_> {
             }
             Ok(output)
         })
-    }
-
-    fn append<T, U>(
-        &self,
-        source: &[T],
-        target: &mut Vec<U>,
-        capacity: &std::cell::Cell<u64>,
-        mut copy: impl FnMut(&T) -> Result<U, CompilerError>,
-    ) -> Result<(), CompilerError> {
-        let required = target
-            .len()
-            .checked_add(source.len())
-            .ok_or_else(|| self.budget.overflow_error())?;
-        let mut next = capacity.get();
-        reserve_vec(self.budget, target, &mut next, required)?;
-        capacity.set(next);
-        for value in source {
-            self.budget.work(1)?;
-            target.push(copy(value)?);
-        }
-        self.budget.poll()
-    }
-
-    fn slots(&self, values: &HashSet<u32>) -> Result<HashSet<u32>, CompilerError> {
-        self.owned(|| {
-            let mut output = HashSet::new();
-            reserve_set(self.budget, &mut output, &mut 0, values.len())?;
-            for value in values {
-                self.budget.work(1)?;
-                output.insert(self.scalar(*value)?);
-            }
-            Ok(output)
-        })
-    }
-
-    fn map<K: Copy + Eq + Hash + Retirement, V>(
-        &self,
-        source: &HashMap<K, V>,
-        target: &mut HashMap<K, V>,
-        storage: &MapStorage,
-        mut key: impl FnMut(K) -> Result<K, CompilerError>,
-        mut value: impl FnMut(&V) -> Result<V, CompilerError>,
-    ) -> Result<(), CompilerError> {
-        let capacity = storage.prepare_reserve_insertions(self.budget, target, source.len())?;
-        capacity.commit();
-        for (old_key, old_value) in source {
-            self.budget.work(1)?;
-            let key = key(*old_key)?;
-            self.budget.lookup(std::mem::size_of::<K>() as u64)?;
-            let retirement = key.retirement_work_in(self.budget)?;
-            self.budget.nodes(1)?;
-            let pair = RetirementPermit::new(self.budget, 1 + retirement)?;
-            let entry = pair.create(|| target.entry(key)).into_inner();
-            let Entry::Vacant(entry) = entry else {
-                return Err(self.invalid());
-            };
-            let value = value(old_value)?;
-            entry.insert(value);
-        }
-        Ok(())
-    }
-
-    fn diagnostic(&self, value: &Diagnostic) -> Result<Diagnostic, CompilerError> {
-        self.diagnostic_transferred(value)
-            .map(retire::Transferred::into_inner)
     }
 
     pub(in crate::check) fn diagnostic_transferred(
@@ -314,49 +235,6 @@ impl Rebinding<'_> {
                                     })
                                 })
                             })?,
-                        })
-                    })
-                })?,
-            })
-        })
-    }
-
-    fn body(&self, value: &BodyInfo) -> Result<BodyInfo, CompilerError> {
-        self.owned(|| {
-            Ok(BodyInfo {
-                slots: value.slots,
-                slot_tys: self.vector(&value.slot_tys, |ty| self.ty(ty))?,
-                param_bounds: self
-                    .vector(&value.param_bounds, |bounds| bounds.copy_in(self.budget))?,
-                cells: self.slots(&value.cells)?,
-                entry_captures: self.vector(&value.entry_captures, |entry| self.scalar(*entry))?,
-            })
-        })
-    }
-
-    fn closure(&self, value: &ClosureInfo) -> Result<ClosureInfo, CompilerError> {
-        self.owned(|| {
-            Ok(ClosureInfo {
-                escaping: value.escaping,
-                captures: self.vector(&value.captures, |capture| self.scalar(*capture))?,
-                capture_cells: self.slots(&value.capture_cells)?,
-            })
-        })
-    }
-
-    fn call(&self, value: &CallRes) -> Result<CallRes, CompilerError> {
-        self.owned(|| {
-            Ok(CallRes {
-                target: self.target(value.target)?,
-                args: self.vector(&value.args, |arg| {
-                    self.scalar(self.argument(value.target, *arg)?)
-                })?,
-                inout_sources: self.vector(&value.inout_sources, |source| {
-                    self.owned(|| {
-                        Ok(crate::check::InoutSource {
-                            param: source.param,
-                            mode: source.mode,
-                            ty: self.ty(&source.ty)?,
                         })
                     })
                 })?,
@@ -553,22 +431,6 @@ impl Rebinding<'_> {
         })?;
         self.budget.poll()
     }
-    fn invalid(&self) -> CompilerError {
-        self.budget.stop_error(CompilerError::Invalidated)
-    }
-
-    fn id<T: Copy>(&self, values: &HashMap<u32, T>, index: u32) -> Result<T, CompilerError> {
-        self.budget.lookup(4)?;
-        values.get(&index).copied().ok_or_else(|| self.invalid())
-    }
-
-    fn module(&self, module: usize) -> Result<&ModuleBinding, CompilerError> {
-        self.budget.lookup(4)?;
-        self.bindings
-            .modules
-            .get(&module)
-            .ok_or_else(|| self.invalid())
-    }
 
     pub(in crate::check) fn expr_in(
         &self,
@@ -684,15 +546,6 @@ impl Rebinding<'_> {
         Ok(self.function(id)?.id)
     }
 
-    fn function(&self, id: FnId) -> Result<&FunctionBinding, CompilerError> {
-        self.observe(BindingUse::Definition(Kind::Function, id.0))?;
-        self.budget.lookup(4)?;
-        self.bindings
-            .functions
-            .get(&id.0)
-            .ok_or_else(|| self.invalid())
-    }
-
     pub(in crate::check) fn name(&self, name: NameRes) -> Result<NameRes, CompilerError> {
         Ok(match name {
             NameRes::Local(_) | NameRes::Capture(_) | NameRes::Builtin(_) => name,
@@ -769,19 +622,6 @@ impl Rebinding<'_> {
         })
     }
 
-    fn pattern_fields(&self, fields: &[(u32, PatId)]) -> Result<Vec<(u32, PatId)>, CompilerError> {
-        self.budget.nodes(1)?;
-        let mut rebound = retire::admit(self.budget, 1, Vec::new)?;
-        reserve_vec(self.budget, &mut rebound, &mut 0, fields.len())?;
-        for (field, pat) in fields {
-            self.budget.work(1)?;
-            let pat = self.pat(*pat)?;
-            self.budget.nodes(1)?;
-            rebound.push(retire::admit(self.budget, 3, || (*field, pat))?);
-        }
-        Ok(rebound)
-    }
-
     pub(in crate::check) fn pattern(&self, pattern: &PatRes) -> Result<PatRes, CompilerError> {
         self.budget.nodes(1)?;
         let owner = RetirementPermit::new(self.budget, 1)?;
@@ -814,11 +654,173 @@ impl Rebinding<'_> {
             }
         }
     }
-}
 
-impl Retirement for BindingUse {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [])
+    fn text(&self, text: &str) -> Result<String, CompilerError> {
+        self.owned(|| copy_text(self.budget, text))
+    }
+
+    fn map<K: Copy + Eq + Hash + Retirement, V>(
+        &self,
+        source: &HashMap<K, V>,
+        target: &mut HashMap<K, V>,
+        storage: &MapStorage,
+        mut key: impl FnMut(K) -> Result<K, CompilerError>,
+        mut value: impl FnMut(&V) -> Result<V, CompilerError>,
+    ) -> Result<(), CompilerError> {
+        let capacity = storage.prepare_reserve_insertions(self.budget, target, source.len())?;
+        capacity.commit();
+        for (old_key, old_value) in source {
+            self.budget.work(1)?;
+            let key = key(*old_key)?;
+            self.budget.lookup(std::mem::size_of::<K>() as u64)?;
+            let retirement = key.retirement_work_in(self.budget)?;
+            self.budget.nodes(1)?;
+            let pair = RetirementPermit::new(self.budget, 1 + retirement)?;
+            let entry = pair.create(|| target.entry(key)).into_inner();
+            let Entry::Vacant(entry) = entry else {
+                return Err(self.invalid());
+            };
+            let value = value(old_value)?;
+            entry.insert(value);
+        }
+        Ok(())
+    }
+
+    fn body(&self, value: &BodyInfo) -> Result<BodyInfo, CompilerError> {
+        self.owned(|| {
+            Ok(BodyInfo {
+                slots: value.slots,
+                slot_tys: self.vector(&value.slot_tys, |ty| self.ty(ty))?,
+                param_bounds: self
+                    .vector(&value.param_bounds, |bounds| bounds.copy_in(self.budget))?,
+                cells: self.slots(&value.cells)?,
+                entry_captures: self.vector(&value.entry_captures, |entry| self.scalar(*entry))?,
+            })
+        })
+    }
+
+    fn call(&self, value: &CallRes) -> Result<CallRes, CompilerError> {
+        self.owned(|| {
+            Ok(CallRes {
+                target: self.target(value.target)?,
+                args: self.vector(&value.args, |arg| {
+                    self.scalar(self.argument(value.target, *arg)?)
+                })?,
+                inout_sources: self.vector(&value.inout_sources, |source| {
+                    self.owned(|| {
+                        Ok(crate::check::InoutSource {
+                            param: source.param,
+                            mode: source.mode,
+                            ty: self.ty(&source.ty)?,
+                        })
+                    })
+                })?,
+            })
+        })
+    }
+
+    fn closure(&self, value: &ClosureInfo) -> Result<ClosureInfo, CompilerError> {
+        self.owned(|| {
+            Ok(ClosureInfo {
+                escaping: value.escaping,
+                captures: self.vector(&value.captures, |capture| self.scalar(*capture))?,
+                capture_cells: self.slots(&value.capture_cells)?,
+            })
+        })
+    }
+
+    fn append<T, U>(
+        &self,
+        source: &[T],
+        target: &mut Vec<U>,
+        capacity: &std::cell::Cell<u64>,
+        mut copy: impl FnMut(&T) -> Result<U, CompilerError>,
+    ) -> Result<(), CompilerError> {
+        let required = target
+            .len()
+            .checked_add(source.len())
+            .ok_or_else(|| self.budget.overflow_error())?;
+        let mut next = capacity.get();
+        reserve_vec(self.budget, target, &mut next, required)?;
+        capacity.set(next);
+        for value in source {
+            self.budget.work(1)?;
+            target.push(copy(value)?);
+        }
+        self.budget.poll()
+    }
+
+    fn diagnostic(&self, value: &Diagnostic) -> Result<Diagnostic, CompilerError> {
+        self.diagnostic_transferred(value)
+            .map(retire::Transferred::into_inner)
+    }
+
+    fn module(&self, module: usize) -> Result<&ModuleBinding, CompilerError> {
+        self.budget.lookup(4)?;
+        self.bindings
+            .modules
+            .get(&module)
+            .ok_or_else(|| self.invalid())
+    }
+
+    fn id<T: Copy>(&self, values: &HashMap<u32, T>, index: u32) -> Result<T, CompilerError> {
+        self.budget.lookup(4)?;
+        values.get(&index).copied().ok_or_else(|| self.invalid())
+    }
+
+    fn observe(&self, value: BindingUse) -> Result<(), CompilerError> {
+        match self.observer {
+            Some(observer) => observer(value),
+            None => Ok(()),
+        }
+    }
+
+    fn invalid(&self) -> CompilerError {
+        self.budget.stop_error(CompilerError::Invalidated)
+    }
+
+    fn semantic<T: Copy>(
+        &self,
+        kind: Kind,
+        values: &HashMap<u32, T>,
+        index: u32,
+    ) -> Result<T, CompilerError> {
+        self.observe(BindingUse::Definition(kind, index))?;
+        self.id(values, index)
+    }
+
+    fn function(&self, id: FnId) -> Result<&FunctionBinding, CompilerError> {
+        self.observe(BindingUse::Definition(Kind::Function, id.0))?;
+        self.budget.lookup(4)?;
+        self.bindings
+            .functions
+            .get(&id.0)
+            .ok_or_else(|| self.invalid())
+    }
+
+    fn pattern_fields(&self, fields: &[(u32, PatId)]) -> Result<Vec<(u32, PatId)>, CompilerError> {
+        self.budget.nodes(1)?;
+        let mut rebound = retire::admit(self.budget, 1, Vec::new)?;
+        reserve_vec(self.budget, &mut rebound, &mut 0, fields.len())?;
+        for (field, pat) in fields {
+            self.budget.work(1)?;
+            let pat = self.pat(*pat)?;
+            self.budget.nodes(1)?;
+            rebound.push(retire::admit(self.budget, 3, || (*field, pat))?);
+        }
+        Ok(rebound)
+    }
+
+    fn slots(&self, values: &HashSet<u32>) -> Result<HashSet<u32>, CompilerError> {
+        self.owned(|| {
+            let mut output = HashSet::new();
+            reserve_set(self.budget, &mut output, &mut 0, values.len())?;
+            for value in values {
+                self.budget.work(1)?;
+                output.insert(self.scalar(*value)?);
+            }
+            Ok(output)
+        })
     }
 }
 

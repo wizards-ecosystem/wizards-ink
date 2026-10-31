@@ -1,5 +1,6 @@
-use super::*;
 use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
+
+use super::*;
 
 /// The fixed-width and raw IEEE surface: one signature per domain, so the
 /// argument's type selects the overload ([ADR-0134]).
@@ -169,16 +170,15 @@ pub(super) fn append<M: BootstrapProducer>(
     meter.poll()
 }
 
-fn push<M: Producer>(
-    meter: &M,
-    output: &mut Vec<BuiltinSig>,
-    capacity: &mut u64,
-    sig: BuiltinSig,
-) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.grow(output, capacity, 1)?;
-    output.push(sig);
-    Ok(())
+fn types<M: Producer>(meter: &M, targets: &[Target]) -> Result<Vec<Ty>, M::Error> {
+    let mut values = vector(meter)?;
+    let mut capacity = 0;
+    for target in targets {
+        meter.work(1)?;
+        meter.grow(&mut values, &mut capacity, 1)?;
+        values.push(ty(meter, *target)?);
+    }
+    Ok(values)
 }
 
 fn ty<M: Producer>(meter: &M, target: Target) -> Result<Ty, M::Error> {
@@ -189,13 +189,14 @@ fn ty<M: Producer>(meter: &M, target: Target) -> Result<Ty, M::Error> {
     })
 }
 
-fn types<M: Producer>(meter: &M, targets: &[Target]) -> Result<Vec<Ty>, M::Error> {
-    let mut values = vector(meter)?;
-    let mut capacity = 0;
-    for target in targets {
-        meter.work(1)?;
-        meter.grow(&mut values, &mut capacity, 1)?;
-        values.push(ty(meter, *target)?);
-    }
-    Ok(values)
+fn push<M: Producer>(
+    meter: &M,
+    output: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+    sig: BuiltinSig,
+) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.grow(output, capacity, 1)?;
+    output.push(sig);
+    Ok(())
 }

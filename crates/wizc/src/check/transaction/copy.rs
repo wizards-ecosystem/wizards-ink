@@ -9,15 +9,6 @@ use crate::compiler_control::materialize::{self, Budget};
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
-pub(crate) trait BeforeImage: Clone {
-    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError>;
-}
-
-pub(crate) fn record(budget: &dyn Budget) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)
-}
-
 macro_rules! scalars {
     ($($ty:ty),* $(,)?) => {$(
         impl BeforeImage for $ty {
@@ -29,18 +20,17 @@ macro_rules! scalars {
     )*};
 }
 
-scalars!(
-    crate::check::ArgSource,
-    bool,
-    u32,
-    usize,
-    i32,
-    Span,
-    ModuleId,
-    ExprId,
-    PatId,
-    Trait
-);
+macro_rules! keys {
+    ($($ty:ty => $bytes:expr),* $(,)?) => {$(
+        impl Key for $ty {
+            fn bytes(&self) -> u64 { $bytes }
+        }
+    )*};
+}
+
+pub(crate) trait BeforeImage: Clone {
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError>;
+}
 
 impl BeforeImage for String {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
@@ -94,26 +84,6 @@ impl BeforeImage for TraitSet {
     }
 }
 
-pub(crate) trait Key: Eq + Hash + BeforeImage {
-    fn bytes(&self) -> u64;
-}
-
-macro_rules! keys {
-    ($($ty:ty => $bytes:expr),* $(,)?) => {$(
-        impl Key for $ty {
-            fn bytes(&self) -> u64 { $bytes }
-        }
-    )*};
-}
-
-keys!(u32 => 4, usize => 8, i32 => 4, ExprId => 4, PatId => 4, Span => 8);
-
-impl Key for String {
-    fn bytes(&self) -> u64 {
-        self.len() as u64
-    }
-}
-
 impl<K: Key> BeforeImage for HashSet<K> {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
         record(budget)?;
@@ -157,4 +127,34 @@ impl BeforeImage for crate::check::CallRes {
         budget.poll()?;
         Ok(copied.into_inner())
     }
+}
+
+pub(crate) trait Key: Eq + Hash + BeforeImage {
+    fn bytes(&self) -> u64;
+}
+
+impl Key for String {
+    fn bytes(&self) -> u64 {
+        self.len() as u64
+    }
+}
+
+scalars!(
+    crate::check::ArgSource,
+    bool,
+    u32,
+    usize,
+    i32,
+    Span,
+    ModuleId,
+    ExprId,
+    PatId,
+    Trait
+);
+
+keys!(u32 => 4, usize => 8, i32 => 4, ExprId => 4, PatId => 4, Span => 8);
+
+pub(crate) fn record(budget: &dyn Budget) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)
 }

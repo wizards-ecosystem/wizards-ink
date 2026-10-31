@@ -2,10 +2,13 @@
 pub(crate) mod invariants;
 mod walk;
 
+use std::collections::HashMap;
+
 use crate::numeric::{Exact, NumOp};
 use crate::span::Span;
 
-use std::collections::HashMap;
+/// A validated `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
+pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ExprId(pub u32);
@@ -24,16 +27,16 @@ pub struct ClosureId {
     ordinal: u32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum ItemId {
-    Main,
-    Item(u32),
-}
-
 impl ClosureId {
     pub(crate) fn new(owner: ItemId, ordinal: u32) -> Self {
         Self { owner, ordinal }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ItemId {
+    Main,
+    Item(u32),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -140,20 +143,6 @@ impl Module {
         self.cut_short_with(id, || budget.work(1))
     }
 
-    fn cut_short_with<E>(
-        &self,
-        id: ExprId,
-        mut visit: impl FnMut() -> Result<(), E>,
-    ) -> Result<bool, E> {
-        for truncated in &self.truncated {
-            visit()?;
-            if *truncated == id {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
     pub fn mark_cut_short(&mut self, id: ExprId) {
         self.truncated.push(id);
     }
@@ -204,6 +193,20 @@ impl Module {
 
     pub fn ty(&self, id: TypeId) -> &TypeRef {
         &self.types[id.0 as usize]
+    }
+
+    fn cut_short_with<E>(
+        &self,
+        id: ExprId,
+        mut visit: impl FnMut() -> Result<(), E>,
+    ) -> Result<bool, E> {
+        for truncated in &self.truncated {
+            visit()?;
+            if *truncated == id {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -790,9 +793,6 @@ pub enum TypeRefKind {
         uses: Option<UsesClause>,
     },
 }
-
-/// A validated `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
-pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct FormatSpec {

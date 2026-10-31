@@ -13,6 +13,48 @@ use crate::api::Session;
 use crate::check::types::{Row, Ty, WithParams, display};
 use crate::check::world::{RequirementNames, World};
 
+const HEAD: &str = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wizzy documentation</title>
+<style>
+:root { color-scheme: light dark; --ink: #14121a; --paper: #fbfaf7; --dim: #6b6577;
+        --rule: #e2ded6; --mark: #6d3fd4; }
+@media (prefers-color-scheme: dark) {
+  :root { --ink: #ece9f3; --paper: #14121a; --dim: #9a93a8; --rule: #2b2735; --mark: #b79cff; }
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6
+       ui-sans-serif, system-ui, sans-serif; display: grid;
+       grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); }
+nav { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow: auto;
+      padding: 2rem 1.5rem; border-right: 1px solid var(--rule); }
+nav h1 { font-size: 1.1rem; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 1rem }
+nav ul { list-style: none; margin: 0; padding: 0 }
+nav a { color: var(--dim); text-decoration: none; display: block; padding: .2rem 0 }
+nav a:hover { color: var(--mark) }
+main { padding: 2rem 2.5rem; max-width: 60rem }
+h2 { font-size: 1.5rem; margin: 2.5rem 0 1rem; padding-bottom: .4rem;
+     border-bottom: 1px solid var(--rule) }
+section:first-of-type h2 { margin-top: 0 }
+article { margin: 1.5rem 0 2rem }
+h3 { font: 600 1.05rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0 0 .4rem }
+.kw { color: var(--mark) }
+pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: .4rem 0;
+      padding: .7rem .9rem; background: color-mix(in srgb, var(--ink) 5%, transparent);
+      border-radius: 6px; overflow-x: auto }
+p { margin: .5rem 0 }
+.uses, .authority-free, .contract { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+                          color: var(--dim) }
+.undocumented, .empty { color: var(--dim); font-style: italic }
+@media (max-width: 44rem) {
+  body { grid-template-columns: minmax(0, 1fr) }
+  nav { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--rule) }
+  main { padding: 1.5rem 1.25rem }
+}
+</style></head><body>
+"#;
+
 /// One documented item, in the order the source declares it.
 #[derive(Debug, serde::Serialize)]
 pub struct Entry {
@@ -33,46 +75,100 @@ pub struct Entry {
     pub docs: String,
 }
 
-/// One note per top-level function type among `typed`, naming what a call of
-/// a value of that type may exercise there.
-fn function_type_notes<'typed>(
-    world: &World,
-    typed: impl IntoIterator<Item = (&'typed str, &'typed Ty)>,
-) -> Vec<String> {
-    typed
-        .into_iter()
-        .filter_map(|(name, ty)| {
-            let Ty::Fn(_, _, row) = ty else {
-                return None;
-            };
-            Some(match row {
-                Row::Forwarded => {
-                    format!(
-                        "{name}: a bare parameter, forwarding whatever the function passed does"
-                    )
-                }
-                Row::Uses(row) if row.is_free() => {
-                    format!("{name}: authority-free, a bare function type outside a parameter")
-                }
-                Row::Uses(row) => {
-                    let mut paths: Vec<&str> = row
-                        .effects()
-                        .iter()
-                        .map(|&id| world.effects.path(id))
-                        .collect();
-                    paths.sort_unstable();
-                    format!("{name}: a call may exercise at most {}", paths.join(", "))
-                }
-                Row::Var(_) => format!("{name}: inferred"),
-            })
-        })
-        .collect()
-}
-
 #[derive(Debug, serde::Serialize)]
 pub struct Module {
     pub name: String,
     pub items: Vec<Entry>,
+}
+
+/// Renders every public item of every module to one HTML page.
+pub fn render(session: &Session, private: bool) -> String {
+    #[cfg(feature = "stack-profile")]
+    crate::stack_profile::sample("docs.render");
+    let modules = collect(session, private);
+    let mut page = String::new();
+    page.push_str(HEAD);
+
+    page.push_str("<nav><h1>Wizzy</h1><ul>");
+    for module in &modules {
+        page.push_str(&format!(
+            "<li><a href=\"#{0}\">{0}</a></li>",
+            escape(&module.name)
+        ));
+    }
+    page.push_str("</ul></nav><main>");
+
+    if modules.is_empty() {
+        page.push_str(
+            "<p class=\"empty\">Nothing public to document yet: <code>--private</code> \
+             renders what a module keeps to itself as well.</p>",
+        );
+    }
+    for module in &modules {
+        page.push_str(&format!(
+            "<section id=\"{0}\"><h2>{0}</h2>",
+            escape(&module.name)
+        ));
+        for entry in &module.items {
+            page.push_str("<article><h3><span class=\"kw\">");
+            page.push_str(entry.kind);
+            page.push_str("</span> ");
+            page.push_str(&escape(&entry.name));
+            page.push_str("</h3>");
+            if !entry.signature.is_empty() {
+                page.push_str(&format!("<pre>{}</pre>", escape(&entry.signature)));
+            }
+            if entry.unknown {
+                let found = if entry.inferred.is_empty() {
+                    "nothing found yet".to_string()
+                } else {
+                    format!("uses {}", escape(&entry.inferred.join(", ")))
+                };
+                page.push_str(&format!(
+                    "<p class=\"uses\">inferred: {found} (incomplete: a hole or unresolved call may add more)</p>"
+                ));
+            } else if entry.inferred.is_empty() && entry.kind == "fn" {
+                page.push_str(
+                    "<p class=\"authority-free\">inferred authority: none. This does not imply purity</p>",
+                );
+            } else if !entry.inferred.is_empty() {
+                page.push_str(&format!(
+                    "<p class=\"uses\">inferred: uses {}</p>",
+                    escape(&entry.inferred.join(", "))
+                ));
+            }
+            if let Some(declared) = &entry.declared {
+                let declared = if declared.is_empty() {
+                    "authority-free".to_string()
+                } else {
+                    format!("uses {}", escape(&declared.join(", ")))
+                };
+                page.push_str(&format!(
+                    "<p class=\"contract\">declared ceiling: {declared}</p>"
+                ));
+            }
+            if !entry.reserved.is_empty() {
+                page.push_str(&format!(
+                    "<p class=\"contract\">reserved headroom: {}</p>",
+                    escape(&entry.reserved.join(", "))
+                ));
+            }
+            for note in &entry.function_types {
+                page.push_str(&format!("<p class=\"contract\">{}</p>", escape(note)));
+            }
+            if entry.docs.is_empty() {
+                page.push_str("<p class=\"undocumented\">undocumented</p>");
+            } else {
+                for paragraph in entry.docs.split("\n\n") {
+                    page.push_str(&format!("<p>{}</p>", escape(paragraph)));
+                }
+            }
+            page.push_str("</article>");
+        }
+        page.push_str("</section>");
+    }
+    page.push_str("</main></body></html>\n");
+    page
 }
 
 /// Every documented item of every module, in declaration order.
@@ -354,108 +450,19 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
     modules
 }
 
-/// Renders every public item of every module to one HTML page.
-pub fn render(session: &Session, private: bool) -> String {
-    #[cfg(feature = "stack-profile")]
-    crate::stack_profile::sample("docs.render");
-    let modules = collect(session, private);
-    let mut page = String::new();
-    page.push_str(HEAD);
-
-    page.push_str("<nav><h1>Wizzy</h1><ul>");
-    for module in &modules {
-        page.push_str(&format!(
-            "<li><a href=\"#{0}\">{0}</a></li>",
-            escape(&module.name)
-        ));
-    }
-    page.push_str("</ul></nav><main>");
-
-    if modules.is_empty() {
-        page.push_str(
-            "<p class=\"empty\">Nothing public to document yet: <code>--private</code> \
-             renders what a module keeps to itself as well.</p>",
-        );
-    }
-    for module in &modules {
-        page.push_str(&format!(
-            "<section id=\"{0}\"><h2>{0}</h2>",
-            escape(&module.name)
-        ));
-        for entry in &module.items {
-            page.push_str("<article><h3><span class=\"kw\">");
-            page.push_str(entry.kind);
-            page.push_str("</span> ");
-            page.push_str(&escape(&entry.name));
-            page.push_str("</h3>");
-            if !entry.signature.is_empty() {
-                page.push_str(&format!("<pre>{}</pre>", escape(&entry.signature)));
-            }
-            if entry.unknown {
-                let found = if entry.inferred.is_empty() {
-                    "nothing found yet".to_string()
-                } else {
-                    format!("uses {}", escape(&entry.inferred.join(", ")))
-                };
-                page.push_str(&format!(
-                    "<p class=\"uses\">inferred: {found} (incomplete: a hole or unresolved call may add more)</p>"
-                ));
-            } else if entry.inferred.is_empty() && entry.kind == "fn" {
-                page.push_str(
-                    "<p class=\"authority-free\">inferred authority: none. This does not imply purity</p>",
-                );
-            } else if !entry.inferred.is_empty() {
-                page.push_str(&format!(
-                    "<p class=\"uses\">inferred: uses {}</p>",
-                    escape(&entry.inferred.join(", "))
-                ));
-            }
-            if let Some(declared) = &entry.declared {
-                let declared = if declared.is_empty() {
-                    "authority-free".to_string()
-                } else {
-                    format!("uses {}", escape(&declared.join(", ")))
-                };
-                page.push_str(&format!(
-                    "<p class=\"contract\">declared ceiling: {declared}</p>"
-                ));
-            }
-            if !entry.reserved.is_empty() {
-                page.push_str(&format!(
-                    "<p class=\"contract\">reserved headroom: {}</p>",
-                    escape(&entry.reserved.join(", "))
-                ));
-            }
-            for note in &entry.function_types {
-                page.push_str(&format!("<p class=\"contract\">{}</p>", escape(note)));
-            }
-            if entry.docs.is_empty() {
-                page.push_str("<p class=\"undocumented\">undocumented</p>");
-            } else {
-                for paragraph in entry.docs.split("\n\n") {
-                    page.push_str(&format!("<p>{}</p>", escape(paragraph)));
-                }
-            }
-            page.push_str("</article>");
-        }
-        page.push_str("</section>");
-    }
-    page.push_str("</main></body></html>\n");
-    page
+/// Escapes for both text and attribute position: a module name reaches both.
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 fn show_with<'world>(world: &'world World, generic_names: &'world [String]) -> WithParams<'world> {
     WithParams {
         names: world,
         params: generic_names,
-    }
-}
-
-fn generics_prefix(generic_names: &[String]) -> String {
-    if generic_names.is_empty() {
-        String::new()
-    } else {
-        format!("<{}>", generic_names.join(", "))
     }
 }
 
@@ -468,56 +475,49 @@ fn braced(generic_names: &[String], lines: &str) -> String {
     }
 }
 
-/// Escapes for both text and attribute position: a module name reaches both.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
+/// One note per top-level function type among `typed`, naming what a call of
+/// a value of that type may exercise there.
+fn function_type_notes<'typed>(
+    world: &World,
+    typed: impl IntoIterator<Item = (&'typed str, &'typed Ty)>,
+) -> Vec<String> {
+    typed
+        .into_iter()
+        .filter_map(|(name, ty)| {
+            let Ty::Fn(_, _, row) = ty else {
+                return None;
+            };
+            Some(match row {
+                Row::Forwarded => {
+                    format!(
+                        "{name}: a bare parameter, forwarding whatever the function passed does"
+                    )
+                }
+                Row::Uses(row) if row.is_free() => {
+                    format!("{name}: authority-free, a bare function type outside a parameter")
+                }
+                Row::Uses(row) => {
+                    let mut paths: Vec<&str> = row
+                        .effects()
+                        .iter()
+                        .map(|&id| world.effects.path(id))
+                        .collect();
+                    paths.sort_unstable();
+                    format!("{name}: a call may exercise at most {}", paths.join(", "))
+                }
+                Row::Var(_) => format!("{name}: inferred"),
+            })
+        })
+        .collect()
 }
 
-const HEAD: &str = r#"<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wizzy documentation</title>
-<style>
-:root { color-scheme: light dark; --ink: #14121a; --paper: #fbfaf7; --dim: #6b6577;
-        --rule: #e2ded6; --mark: #6d3fd4; }
-@media (prefers-color-scheme: dark) {
-  :root { --ink: #ece9f3; --paper: #14121a; --dim: #9a93a8; --rule: #2b2735; --mark: #b79cff; }
+fn generics_prefix(generic_names: &[String]) -> String {
+    if generic_names.is_empty() {
+        String::new()
+    } else {
+        format!("<{}>", generic_names.join(", "))
+    }
 }
-* { box-sizing: border-box }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.6
-       ui-sans-serif, system-ui, sans-serif; display: grid;
-       grid-template-columns: minmax(0, 14rem) minmax(0, 1fr); }
-nav { position: sticky; top: 0; align-self: start; max-height: 100vh; overflow: auto;
-      padding: 2rem 1.5rem; border-right: 1px solid var(--rule); }
-nav h1 { font-size: 1.1rem; letter-spacing: .04em; text-transform: uppercase; margin: 0 0 1rem }
-nav ul { list-style: none; margin: 0; padding: 0 }
-nav a { color: var(--dim); text-decoration: none; display: block; padding: .2rem 0 }
-nav a:hover { color: var(--mark) }
-main { padding: 2rem 2.5rem; max-width: 60rem }
-h2 { font-size: 1.5rem; margin: 2.5rem 0 1rem; padding-bottom: .4rem;
-     border-bottom: 1px solid var(--rule) }
-section:first-of-type h2 { margin-top: 0 }
-article { margin: 1.5rem 0 2rem }
-h3 { font: 600 1.05rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; margin: 0 0 .4rem }
-.kw { color: var(--mark) }
-pre { font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin: .4rem 0;
-      padding: .7rem .9rem; background: color-mix(in srgb, var(--ink) 5%, transparent);
-      border-radius: 6px; overflow-x: auto }
-p { margin: .5rem 0 }
-.uses, .authority-free, .contract { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
-                          color: var(--dim) }
-.undocumented, .empty { color: var(--dim); font-style: italic }
-@media (max-width: 44rem) {
-  body { grid-template-columns: minmax(0, 1fr) }
-  nav { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--rule) }
-  main { padding: 1.5rem 1.25rem }
-}
-</style></head><body>
-"#;
 
 #[cfg(test)]
 mod tests;

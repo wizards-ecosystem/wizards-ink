@@ -1,5 +1,5 @@
-use super::walker::Walker;
-use super::{BehaviorFacet, FnEffects};
+pub(super) use crate::compiler_control::materialize::retire_owned_text as retire_text;
+
 use crate::ast::ExprId;
 use crate::check::transaction::retire::{self, TransferredVec};
 use crate::check::types::materialize::{Controlled, Producer};
@@ -12,83 +12,8 @@ use crate::compiler_control::{CompilerError, materialize};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
-#[cfg(test)]
-mod tests;
-
-pub(super) use crate::compiler_control::materialize::retire_owned_text as retire_text;
-
-pub(super) fn emit_with(
-    budget: &dyn Budget,
-    report: bool,
-    output: &mut TransferredVec<Diagnostic>,
-    code: &'static str,
-    span: Span,
-    message: impl FnOnce() -> Result<String, CompilerError>,
-) -> Result<(), CompilerError> {
-    if !report {
-        return budget.poll();
-    }
-    output.try_push_with(budget, || {
-        retire::prepare_diagnostic(budget, Severity::Error, code, span)?.try_create(message)
-    })
-}
-
-pub(super) fn join_names(
-    budget: &dyn Budget,
-    names: &[&str],
-    separator: &str,
-) -> Result<String, CompilerError> {
-    budget.work(1)?;
-    let mut result = OwnedText::default();
-    for (index, name) in names.iter().enumerate() {
-        budget.work(2)?;
-        if index != 0 {
-            result.append(budget, separator)?;
-        }
-        result.append(budget, name)?;
-    }
-    budget.poll()?;
-    Ok(result.into_inner())
-}
-
-fn forbidden_names<'world>(
-    budget: &dyn Budget,
-    world: &'world World,
-    found: &FnEffects,
-) -> Result<Vec<&'world str>, CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    Controlled(budget).prepay_retirement(1)?;
-    let mut forbidden = Vec::new();
-    let mut capacity = 0;
-    let mut effects = found.ground.iter();
-    loop {
-        budget.work(1)?;
-        let Some(effect) = effects.next() else {
-            break;
-        };
-        budget.work(1)?;
-        let path = world.effects.path(effect);
-        if world.deterministically_forbidden_in(budget, path)? {
-            budget.work(1)?;
-            let required = forbidden
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut forbidden, &mut capacity, required)?;
-            Controlled(budget).prepay_retirement(1)?;
-            forbidden.push(path);
-        }
-    }
-    budget.poll()?;
-    Ok(forbidden)
-}
-
-pub(super) fn retire_names(budget: &dyn Budget, values: Vec<&str>) -> Result<(), CompilerError> {
-    let retirement = retire_collection(budget, values.iter(), true, |_, _| Ok(()));
-    drop(values);
-    retirement
-}
+use super::walker::Walker;
+use super::{BehaviorFacet, FnEffects};
 
 impl Walker<'_> {
     pub(super) fn report_polymorphic(
@@ -369,3 +294,79 @@ impl Walker<'_> {
         self.budget.poll()
     }
 }
+
+pub(super) fn emit_with(
+    budget: &dyn Budget,
+    report: bool,
+    output: &mut TransferredVec<Diagnostic>,
+    code: &'static str,
+    span: Span,
+    message: impl FnOnce() -> Result<String, CompilerError>,
+) -> Result<(), CompilerError> {
+    if !report {
+        return budget.poll();
+    }
+    output.try_push_with(budget, || {
+        retire::prepare_diagnostic(budget, Severity::Error, code, span)?.try_create(message)
+    })
+}
+
+pub(super) fn join_names(
+    budget: &dyn Budget,
+    names: &[&str],
+    separator: &str,
+) -> Result<String, CompilerError> {
+    budget.work(1)?;
+    let mut result = OwnedText::default();
+    for (index, name) in names.iter().enumerate() {
+        budget.work(2)?;
+        if index != 0 {
+            result.append(budget, separator)?;
+        }
+        result.append(budget, name)?;
+    }
+    budget.poll()?;
+    Ok(result.into_inner())
+}
+
+pub(super) fn retire_names(budget: &dyn Budget, values: Vec<&str>) -> Result<(), CompilerError> {
+    let retirement = retire_collection(budget, values.iter(), true, |_, _| Ok(()));
+    drop(values);
+    retirement
+}
+
+fn forbidden_names<'world>(
+    budget: &dyn Budget,
+    world: &'world World,
+    found: &FnEffects,
+) -> Result<Vec<&'world str>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
+    let mut forbidden = Vec::new();
+    let mut capacity = 0;
+    let mut effects = found.ground.iter();
+    loop {
+        budget.work(1)?;
+        let Some(effect) = effects.next() else {
+            break;
+        };
+        budget.work(1)?;
+        let path = world.effects.path(effect);
+        if world.deterministically_forbidden_in(budget, path)? {
+            budget.work(1)?;
+            let required = forbidden
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_vec(budget, &mut forbidden, &mut capacity, required)?;
+            Controlled(budget).prepay_retirement(1)?;
+            forbidden.push(path);
+        }
+    }
+    budget.poll()?;
+    Ok(forbidden)
+}
+
+#[cfg(test)]
+mod tests;

@@ -33,16 +33,6 @@ enum Step {
     Element(Option<Reg>),
 }
 
-fn steps(path: &[Proj]) -> Vec<Step> {
-    path.iter()
-        .map(|proj| match *proj {
-            Proj::Field(field) => Step::Field(field),
-            Proj::Index(reg) | Proj::Key(reg) => Step::Element(Some(reg)),
-            Proj::Slice(_) => Step::Element(None),
-        })
-        .collect()
-}
-
 /// Elements a consuming iteration may already have taken.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Cursor {
@@ -86,25 +76,6 @@ enum Relation {
     Inside,
 }
 
-fn relation(access: &[Step], hole: &[Step]) -> Relation {
-    let mut exact = true;
-    for (access, hole) in access.iter().zip(hole) {
-        match (access, hole) {
-            (Step::Field(access), Step::Field(hole)) if access != hole => {
-                return Relation::Disjoint;
-            }
-            (Step::Field(_), Step::Field(_)) => {}
-            (Step::Element(Some(access)), Step::Element(Some(hole))) if access == hole => {}
-            _ => exact = false,
-        }
-    }
-    match access.len().cmp(&hole.len()) {
-        std::cmp::Ordering::Less => Relation::Encloses { exact },
-        std::cmp::Ordering::Equal => Relation::Same { exact },
-        std::cmp::Ordering::Greater => Relation::Inside,
-    }
-}
-
 /// Registers whose slot facts the place transfer consults before an instruction.
 pub(super) struct Slots<'cell> {
     pub(super) cell: &'cell dyn Fn(Reg) -> bool,
@@ -146,223 +117,6 @@ impl Places {
             }),
             SHARED,
         )
-    }
-
-    fn get(&self, owner: Owner) -> Holes {
-        self.owners.get(&owner).cloned().unwrap_or_default()
-    }
-
-    fn assign(&mut self, owner: Owner, holes: Holes) {
-        if holes.is_empty() {
-            self.owners.remove(&owner);
-        } else {
-            self.owners.insert(owner, holes);
-        }
-    }
-
-    fn read(&self, owner: Owner, site: Site) -> Result<(), ExecutionError> {
-        site.require(!self.owners.contains_key(&owner), HOLE)
-    }
-
-    fn shallow(&self, owner: Owner, site: Site) -> Result<(), ExecutionError> {
-        site.require(
-            self.owners
-                .get(&owner)
-                .is_none_or(|holes| !holes.paths.contains::<[Step]>(&[])),
-            HOLE,
-        )
-    }
-
-    fn project(&self, owner: Owner, access: &[Step], site: Site) -> Result<Holes, ExecutionError> {
-        let mut projected = Holes::default();
-        let Some(holes) = self.owners.get(&owner) else {
-            return Ok(projected);
-        };
-        for hole in &holes.paths {
-            match relation(access, hole) {
-                Relation::Disjoint => {}
-                Relation::Encloses { .. } => {
-                    projected.paths.insert(hole[access.len()..].to_vec());
-                }
-                Relation::Same { .. } | Relation::Inside => site.require(false, HOLE)?,
-            }
-        }
-        if let Some(cursor) = holes.cursor {
-            site.require(access.is_empty(), HOLE)?;
-            projected.cursor = Some(cursor);
-        }
-        Ok(projected)
-    }
-
-    fn take(
-        &mut self,
-        owner: Owner,
-        access: Vec<Step>,
-        site: Site,
-    ) -> Result<Holes, ExecutionError> {
-        let taken = self.project(owner, &access, site)?;
-        let holes = self.owners.entry(owner).or_default();
-        holes
-            .paths
-            .retain(|hole| !matches!(relation(&access, hole), Relation::Encloses { exact: true }));
-        if access.is_empty() {
-            holes.cursor = None;
-        }
-        holes.paths.insert(access);
-        Ok(taken)
-    }
-
-    fn write(
-        &mut self,
-        owner: Owner,
-        access: &[Step],
-        nested: Holes,
-        site: Site,
-    ) -> Result<(), ExecutionError> {
-        if let Some(holes) = self.owners.get_mut(&owner) {
-            for hole in &holes.paths {
-                site.require(!matches!(relation(access, hole), Relation::Inside), HOLE)?;
-            }
-            holes.paths.retain(|hole| {
-                !matches!(
-                    relation(access, hole),
-                    Relation::Encloses { exact: true } | Relation::Same { exact: true }
-                )
-            });
-            if holes.cursor.is_some() {
-                site.require(access.len() <= 1, HOLE)?;
-                if access.is_empty() {
-                    holes.cursor = None;
-                }
-            }
-        }
-        if !nested.is_empty() {
-            let holes = self.owners.entry(owner).or_default();
-            for path in nested.paths {
-                let mut full = access.to_vec();
-                full.extend(path);
-                full.truncate(DEPTH);
-                holes.paths.insert(full);
-            }
-            if let Some(cursor) = nested.cursor {
-                if access.is_empty() {
-                    holes.cursor = Some(holes.cursor.map_or(cursor, |ours| ours.join(cursor)));
-                } else {
-                    let mut full = access.to_vec();
-                    full.push(Step::Element(None));
-                    full.truncate(DEPTH);
-                    holes.paths.insert(full);
-                }
-            }
-        }
-        if self.owners.get(&owner).is_some_and(Holes::is_empty) {
-            self.owners.remove(&owner);
-        }
-        Ok(())
-    }
-
-    fn iterate(
-        &mut self,
-        collection: Reg,
-        cursor: Reg,
-        site: Site,
-    ) -> Result<Holes, ExecutionError> {
-        let owner = Owner::Local(collection);
-        let mut taken = Holes::default();
-        if let Some(holes) = self.owners.get(&owner) {
-            site.require(
-                holes
-                    .cursor
-                    .is_none_or(|current| current == Cursor::Before(cursor)),
-                CURSOR,
-            )?;
-            let access = [Step::Element(Some(cursor))];
-            for hole in &holes.paths {
-                match relation(&access, hole) {
-                    Relation::Disjoint => {}
-                    Relation::Encloses { .. } => {
-                        taken.paths.insert(hole[1..].to_vec());
-                    }
-                    Relation::Same { .. } | Relation::Inside => site.require(false, HOLE)?,
-                }
-            }
-        }
-        self.owners.entry(owner).or_default().cursor = Some(Cursor::Through(cursor));
-        Ok(taken)
-    }
-
-    fn index_changed(&mut self, reg: Reg, cursor: fn(Cursor, Reg) -> Cursor) {
-        for holes in self.owners.values_mut() {
-            if holes
-                .paths
-                .iter()
-                .any(|path| path.contains(&Step::Element(Some(reg))))
-            {
-                holes.paths = std::mem::take(&mut holes.paths)
-                    .into_iter()
-                    .map(|mut path| {
-                        for step in &mut path {
-                            if *step == Step::Element(Some(reg)) {
-                                *step = Step::Element(None);
-                            }
-                        }
-                        path
-                    })
-                    .collect();
-            }
-            if let Some(current) = holes.cursor {
-                holes.cursor = Some(cursor(current, reg));
-            }
-        }
-    }
-
-    fn changed(&mut self, reg: Reg) {
-        self.index_changed(reg, |cursor, reg| match cursor {
-            Cursor::Before(at) | Cursor::Through(at) if at == reg => Cursor::Unknown,
-            other => other,
-        });
-    }
-
-    fn overwrite(&mut self, reg: Reg) {
-        self.owners.remove(&Owner::Local(reg));
-        self.changed(reg);
-    }
-
-    fn define(&mut self, reg: Reg, holes: Holes) {
-        self.changed(reg);
-        self.assign(Owner::Local(reg), holes);
-    }
-
-    fn consume(&mut self, reg: Reg, slots: &Slots<'_>) {
-        if !(slots.cell)(reg) {
-            self.owners.remove(&Owner::Local(reg));
-        }
-        self.changed(reg);
-    }
-
-    fn root_changed(&mut self, root: Root) {
-        if let Root::Local(reg) = root {
-            self.changed(reg);
-        }
-    }
-
-    fn operands(&self, program: &Program, path: u32, site: Site) -> Result<(), ExecutionError> {
-        for &proj in &program.paths[path as usize] {
-            match proj {
-                Proj::Field(_) => {}
-                Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => {
-                    self.read(Owner::Local(reg), site)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn store(&mut self, root: Root, holes: Holes) {
-        match root {
-            Root::Local(reg) => self.define(reg, holes),
-            Root::Capture(_) => self.assign(root.into(), holes),
-        }
     }
 
     pub(super) fn step(
@@ -887,6 +641,252 @@ impl Places {
             | Op::IterElem(..) => unreachable!("verified operand domain"),
         }
         Ok(())
+    }
+
+    fn changed(&mut self, reg: Reg) {
+        self.index_changed(reg, |cursor, reg| match cursor {
+            Cursor::Before(at) | Cursor::Through(at) if at == reg => Cursor::Unknown,
+            other => other,
+        });
+    }
+
+    fn read(&self, owner: Owner, site: Site) -> Result<(), ExecutionError> {
+        site.require(!self.owners.contains_key(&owner), HOLE)
+    }
+
+    fn overwrite(&mut self, reg: Reg) {
+        self.owners.remove(&Owner::Local(reg));
+        self.changed(reg);
+    }
+
+    fn get(&self, owner: Owner) -> Holes {
+        self.owners.get(&owner).cloned().unwrap_or_default()
+    }
+
+    fn define(&mut self, reg: Reg, holes: Holes) {
+        self.changed(reg);
+        self.assign(Owner::Local(reg), holes);
+    }
+
+    fn consume(&mut self, reg: Reg, slots: &Slots<'_>) {
+        if !(slots.cell)(reg) {
+            self.owners.remove(&Owner::Local(reg));
+        }
+        self.changed(reg);
+    }
+
+    fn shallow(&self, owner: Owner, site: Site) -> Result<(), ExecutionError> {
+        site.require(
+            self.owners
+                .get(&owner)
+                .is_none_or(|holes| !holes.paths.contains::<[Step]>(&[])),
+            HOLE,
+        )
+    }
+
+    fn assign(&mut self, owner: Owner, holes: Holes) {
+        if holes.is_empty() {
+            self.owners.remove(&owner);
+        } else {
+            self.owners.insert(owner, holes);
+        }
+    }
+
+    fn operands(&self, program: &Program, path: u32, site: Site) -> Result<(), ExecutionError> {
+        for &proj in &program.paths[path as usize] {
+            match proj {
+                Proj::Field(_) => {}
+                Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => {
+                    self.read(Owner::Local(reg), site)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn take(
+        &mut self,
+        owner: Owner,
+        access: Vec<Step>,
+        site: Site,
+    ) -> Result<Holes, ExecutionError> {
+        let taken = self.project(owner, &access, site)?;
+        let holes = self.owners.entry(owner).or_default();
+        holes
+            .paths
+            .retain(|hole| !matches!(relation(&access, hole), Relation::Encloses { exact: true }));
+        if access.is_empty() {
+            holes.cursor = None;
+        }
+        holes.paths.insert(access);
+        Ok(taken)
+    }
+
+    fn root_changed(&mut self, root: Root) {
+        if let Root::Local(reg) = root {
+            self.changed(reg);
+        }
+    }
+
+    fn project(&self, owner: Owner, access: &[Step], site: Site) -> Result<Holes, ExecutionError> {
+        let mut projected = Holes::default();
+        let Some(holes) = self.owners.get(&owner) else {
+            return Ok(projected);
+        };
+        for hole in &holes.paths {
+            match relation(access, hole) {
+                Relation::Disjoint => {}
+                Relation::Encloses { .. } => {
+                    projected.paths.insert(hole[access.len()..].to_vec());
+                }
+                Relation::Same { .. } | Relation::Inside => site.require(false, HOLE)?,
+            }
+        }
+        if let Some(cursor) = holes.cursor {
+            site.require(access.is_empty(), HOLE)?;
+            projected.cursor = Some(cursor);
+        }
+        Ok(projected)
+    }
+
+    fn store(&mut self, root: Root, holes: Holes) {
+        match root {
+            Root::Local(reg) => self.define(reg, holes),
+            Root::Capture(_) => self.assign(root.into(), holes),
+        }
+    }
+
+    fn iterate(
+        &mut self,
+        collection: Reg,
+        cursor: Reg,
+        site: Site,
+    ) -> Result<Holes, ExecutionError> {
+        let owner = Owner::Local(collection);
+        let mut taken = Holes::default();
+        if let Some(holes) = self.owners.get(&owner) {
+            site.require(
+                holes
+                    .cursor
+                    .is_none_or(|current| current == Cursor::Before(cursor)),
+                CURSOR,
+            )?;
+            let access = [Step::Element(Some(cursor))];
+            for hole in &holes.paths {
+                match relation(&access, hole) {
+                    Relation::Disjoint => {}
+                    Relation::Encloses { .. } => {
+                        taken.paths.insert(hole[1..].to_vec());
+                    }
+                    Relation::Same { .. } | Relation::Inside => site.require(false, HOLE)?,
+                }
+            }
+        }
+        self.owners.entry(owner).or_default().cursor = Some(Cursor::Through(cursor));
+        Ok(taken)
+    }
+
+    fn index_changed(&mut self, reg: Reg, cursor: fn(Cursor, Reg) -> Cursor) {
+        for holes in self.owners.values_mut() {
+            if holes
+                .paths
+                .iter()
+                .any(|path| path.contains(&Step::Element(Some(reg))))
+            {
+                holes.paths = std::mem::take(&mut holes.paths)
+                    .into_iter()
+                    .map(|mut path| {
+                        for step in &mut path {
+                            if *step == Step::Element(Some(reg)) {
+                                *step = Step::Element(None);
+                            }
+                        }
+                        path
+                    })
+                    .collect();
+            }
+            if let Some(current) = holes.cursor {
+                holes.cursor = Some(cursor(current, reg));
+            }
+        }
+    }
+
+    fn write(
+        &mut self,
+        owner: Owner,
+        access: &[Step],
+        nested: Holes,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        if let Some(holes) = self.owners.get_mut(&owner) {
+            for hole in &holes.paths {
+                site.require(!matches!(relation(access, hole), Relation::Inside), HOLE)?;
+            }
+            holes.paths.retain(|hole| {
+                !matches!(
+                    relation(access, hole),
+                    Relation::Encloses { exact: true } | Relation::Same { exact: true }
+                )
+            });
+            if holes.cursor.is_some() {
+                site.require(access.len() <= 1, HOLE)?;
+                if access.is_empty() {
+                    holes.cursor = None;
+                }
+            }
+        }
+        if !nested.is_empty() {
+            let holes = self.owners.entry(owner).or_default();
+            for path in nested.paths {
+                let mut full = access.to_vec();
+                full.extend(path);
+                full.truncate(DEPTH);
+                holes.paths.insert(full);
+            }
+            if let Some(cursor) = nested.cursor {
+                if access.is_empty() {
+                    holes.cursor = Some(holes.cursor.map_or(cursor, |ours| ours.join(cursor)));
+                } else {
+                    let mut full = access.to_vec();
+                    full.push(Step::Element(None));
+                    full.truncate(DEPTH);
+                    holes.paths.insert(full);
+                }
+            }
+        }
+        if self.owners.get(&owner).is_some_and(Holes::is_empty) {
+            self.owners.remove(&owner);
+        }
+        Ok(())
+    }
+}
+
+fn steps(path: &[Proj]) -> Vec<Step> {
+    path.iter()
+        .map(|proj| match *proj {
+            Proj::Field(field) => Step::Field(field),
+            Proj::Index(reg) | Proj::Key(reg) => Step::Element(Some(reg)),
+            Proj::Slice(_) => Step::Element(None),
+        })
+        .collect()
+}
+
+fn relation(access: &[Step], hole: &[Step]) -> Relation {
+    let mut exact = true;
+    for (access, hole) in access.iter().zip(hole) {
+        match (access, hole) {
+            (Step::Field(access), Step::Field(hole)) if access != hole => {
+                return Relation::Disjoint;
+            }
+            (Step::Field(_), Step::Field(_)) => {}
+            (Step::Element(Some(access)), Step::Element(Some(hole))) if access == hole => {}
+            _ => exact = false,
+        }
+    }
+    match access.len().cmp(&hole.len()) {
+        std::cmp::Ordering::Less => Relation::Encloses { exact },
+        std::cmp::Ordering::Equal => Relation::Same { exact },
+        std::cmp::Ordering::Greater => Relation::Inside,
     }
 }
 

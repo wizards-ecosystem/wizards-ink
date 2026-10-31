@@ -15,6 +15,8 @@
 //! two backends most easily disagree, and a panic is part of a program's
 //! meaning ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 
+#[path = "support/generated.rs"]
+mod generated;
 mod shrink;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -25,14 +27,15 @@ use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 use wizc::project::{self, ModuleData};
 use wizc::span::Span;
 
-#[path = "support/generated.rs"]
-mod generated;
 #[cfg(not(target_family = "wasm"))]
 use generated::native_outcome;
 use generated::{
     PRELUDE, Piece, Rng, SEEDS, assemble, both, first_line, outcome, panic_message, per_seed,
     per_seed_on, program,
 };
+
+/// The diagnostics a check produced, in a form two checks can be compared by.
+type Answer = Vec<(&'static str, Span, String)>;
 
 /// The smallest program from these pieces that still fails.
 fn shrink(pieces: &[Piece], fails: impl Fn(&str) -> bool) -> String {
@@ -68,6 +71,64 @@ fn native_report(statements: &[Piece], seed: u64, case: usize) -> String {
          bytecode: {bytecode:?}\n\
          native:   {native:?}"
     )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn assert_native_regions_agree(cases: usize) {
+    per_seed(SEEDS, |seed| {
+        let mut rng = Rng(seed ^ 0x4e41_5449_5645);
+        for case in 0..cases {
+            let mut statements = program(&mut rng);
+            statements.push(Piece::statement("    print(\"{twice(21)}\")\n".to_string()));
+            let source = assemble(&statements);
+            let (bytecode, native) = native_outcome(&source)
+                .unwrap_or_else(|why| panic!("seed {seed}, case {case}: {why}\n{source}"));
+            assert_eq!(
+                bytecode,
+                native,
+                "{}",
+                native_report(&statements, seed, case)
+            );
+        }
+    });
+}
+
+/// Checks the analyzed program under a declared work limit.
+fn check_under(modules: &[ModuleData], work: u64) -> Result<Answer, CompilerError> {
+    let limits = CompilerLimits {
+        work,
+        ..CompilerLimits::V1
+    };
+    let request = CompilerRequest::new(limits.validate().expect("a limit within V1"));
+    let db = RootDatabase::default();
+    let checked = project::check_modules_with_request(&request, &db, modules, 0)?;
+    let answer = checked
+        .module_tables()
+        .iter()
+        .flat_map(|tables| &tables.diagnostics)
+        .map(|diagnostic| (diagnostic.code, diagnostic.span, diagnostic.message.clone()))
+        .collect();
+    checked.retire_with_request(&request)?;
+    request.try_publish()?;
+    Ok(answer)
+}
+
+/// The smallest work limit under which the program checks.
+fn work_needed(modules: &[ModuleData]) -> u64 {
+    let (mut low, mut high) = (0u64, 1 << 22);
+    assert!(
+        check_under(modules, high).is_ok(),
+        "a generated program checks within the search range"
+    );
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if check_under(modules, middle).is_ok() {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    low
 }
 
 #[test]
@@ -164,26 +225,6 @@ fn the_two_backends_agree_on_programs_nobody_wrote() {
         "only {trapped} of {ran} programs trapped: the generator has stopped \
          producing the case worth testing"
     );
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn assert_native_regions_agree(cases: usize) {
-    per_seed(SEEDS, |seed| {
-        let mut rng = Rng(seed ^ 0x4e41_5449_5645);
-        for case in 0..cases {
-            let mut statements = program(&mut rng);
-            statements.push(Piece::statement("    print(\"{twice(21)}\")\n".to_string()));
-            let source = assemble(&statements);
-            let (bytecode, native) = native_outcome(&source)
-                .unwrap_or_else(|why| panic!("seed {seed}, case {case}: {why}\n{source}"));
-            assert_eq!(
-                bytecode,
-                native,
-                "{}",
-                native_report(&statements, seed, case)
-            );
-        }
-    });
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -377,47 +418,6 @@ fn shrinking_keeps_the_function_a_failure_calls() {
     assert!(smallest.contains("fn f0(p: Pair)"), "{smallest}");
     assert!(!smallest.contains("fn f1("), "{smallest}");
     assert!(outcome(&smallest).is_ok(), "{smallest}");
-}
-
-/// The diagnostics a check produced, in a form two checks can be compared by.
-type Answer = Vec<(&'static str, Span, String)>;
-
-/// Checks the analyzed program under a declared work limit.
-fn check_under(modules: &[ModuleData], work: u64) -> Result<Answer, CompilerError> {
-    let limits = CompilerLimits {
-        work,
-        ..CompilerLimits::V1
-    };
-    let request = CompilerRequest::new(limits.validate().expect("a limit within V1"));
-    let db = RootDatabase::default();
-    let checked = project::check_modules_with_request(&request, &db, modules, 0)?;
-    let answer = checked
-        .module_tables()
-        .iter()
-        .flat_map(|tables| &tables.diagnostics)
-        .map(|diagnostic| (diagnostic.code, diagnostic.span, diagnostic.message.clone()))
-        .collect();
-    checked.retire_with_request(&request)?;
-    request.try_publish()?;
-    Ok(answer)
-}
-
-/// The smallest work limit under which the program checks.
-fn work_needed(modules: &[ModuleData]) -> u64 {
-    let (mut low, mut high) = (0u64, 1 << 22);
-    assert!(
-        check_under(modules, high).is_ok(),
-        "a generated program checks within the search range"
-    );
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if check_under(modules, middle).is_ok() {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    low
 }
 
 /// Declared limits are exact and deterministic: one unit of work short of what

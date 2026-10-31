@@ -2,9 +2,6 @@
 //!
 //! Source moves remain fixed; liveness strengthens copies and retires residues.
 
-use super::code::{Body, Op, OwnershipClass, Program, Proj, Reg, Root};
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
 mod borrows;
 #[cfg(debug_assertions)]
 mod invariants;
@@ -12,42 +9,19 @@ mod liveness;
 mod physical;
 mod releases;
 
-use borrows::{borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use liveness::live_in;
-use liveness::{flow, root_local, solve_liveness, successors};
 pub(crate) use physical::{annotate_disposition, annotate_vacancies};
+
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
+use super::code::{Body, Op, OwnershipClass, Program, Proj, Reg, Root};
+use borrows::{borrow_call_arguments, borrow_projection_bases, plan_owned_registers};
+use liveness::{flow, root_local, solve_liveness, successors};
 use releases::{clears, consumes, insert_releases};
 
 pub(crate) struct OwnershipFlow {
     entries: Vec<(usize, Vec<OwnershipClass>)>,
-}
-
-fn block_starts(body: &Body) -> Vec<usize> {
-    let mut starts = std::collections::BTreeSet::from([0]);
-    for (pc, op) in body.code.iter().enumerate() {
-        if matches!(
-            op,
-            Op::Jump(..)
-                | Op::JumpIfFalse(..)
-                | Op::JumpIfTrue(..)
-                | Op::JumpIfIntGe(..)
-                | Op::IncrementInt(..)
-                | Op::Return(..)
-                | Op::Panic(..)
-                | Op::Unreachable
-        ) {
-            starts.extend(
-                successors(&body.code, pc)
-                    .into_iter()
-                    .filter(|&next| next < body.code.len()),
-            );
-            if pc + 1 < body.code.len() {
-                starts.insert(pc + 1);
-            }
-        }
-    }
-    starts.into_iter().collect()
 }
 
 impl OwnershipFlow {
@@ -218,87 +192,10 @@ pub(crate) struct Acquisition {
     pub binding: bool,
 }
 
-#[cfg(test)]
-mod oracle;
-
 #[derive(Default)]
 struct Flow {
     uses: Vec<Reg>,
     defs: Vec<Reg>,
-}
-
-fn strengthen_inout_seating(program: &mut Program) {
-    let mut replacements = Vec::new();
-    for (body_index, body) in program.bodies.iter().enumerate() {
-        let borrowed: Vec<_> = body
-            .code
-            .iter()
-            .filter_map(|op| match op {
-                Op::Load(
-                    _,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(root),
-                                ..
-                            },
-                        mode: OperandMode::Borrow,
-                    },
-                ) => Some(*root),
-                _ => None,
-            })
-            .collect();
-        let cleanup =
-            plan_owned_registers(&program.cleanups, &program.writebacks, &program.paths, body);
-        let flow = OwnershipFlow::new(program, body);
-        flow.walk(program, body, |pc, classes| {
-            let Op::Call(_, _, _, _, table) = body.code[pc] else {
-                return;
-            };
-            let mut entries = program.writebacks[table as usize].clone();
-            let mut changed = false;
-            for entry in &mut entries {
-                let Operand {
-                    place:
-                        Place {
-                            root: Root::Local(root),
-                            path,
-                        },
-                    mode: OperandMode::Copy,
-                } = entry.source
-                else {
-                    continue;
-                };
-                if !program.paths[path as usize]
-                    .iter()
-                    .any(|proj| matches!(proj, Proj::Slice(_)))
-                    && classes[root as usize] != OwnershipClass::Linear
-                    && !body.cells.contains(&root)
-                    && !borrowed.contains(&root)
-                    && !cleanup.contains(&root)
-                {
-                    entry.source.mode = OperandMode::Move;
-                    changed = true;
-                }
-            }
-            if changed {
-                replacements.push((body_index, pc, entries));
-            }
-        });
-    }
-    for (body, pc, entries) in replacements {
-        #[cfg(debug_assertions)]
-        if let Op::Call(_, _, _, _, before) = program.bodies[body].code[pc] {
-            assert!(
-                invariants::seating(&program.writebacks[before as usize], &entries),
-                "inout seating relation"
-            );
-        }
-        let table = program.intern_writebacks(entries);
-        if let Op::Call(_, _, _, _, current) = &mut program.bodies[body].code[pc] {
-            *current = table;
-        }
-    }
 }
 
 pub(crate) fn optimize(program: &mut Program) {
@@ -612,6 +509,110 @@ pub(crate) fn optimize(program: &mut Program) {
         insert_releases(body, paths, captures, cleanups, writebacks, &unwound);
     }
 }
+
+fn block_starts(body: &Body) -> Vec<usize> {
+    let mut starts = std::collections::BTreeSet::from([0]);
+    for (pc, op) in body.code.iter().enumerate() {
+        if matches!(
+            op,
+            Op::Jump(..)
+                | Op::JumpIfFalse(..)
+                | Op::JumpIfTrue(..)
+                | Op::JumpIfIntGe(..)
+                | Op::IncrementInt(..)
+                | Op::Return(..)
+                | Op::Panic(..)
+                | Op::Unreachable
+        ) {
+            starts.extend(
+                successors(&body.code, pc)
+                    .into_iter()
+                    .filter(|&next| next < body.code.len()),
+            );
+            if pc + 1 < body.code.len() {
+                starts.insert(pc + 1);
+            }
+        }
+    }
+    starts.into_iter().collect()
+}
+
+fn strengthen_inout_seating(program: &mut Program) {
+    let mut replacements = Vec::new();
+    for (body_index, body) in program.bodies.iter().enumerate() {
+        let borrowed: Vec<_> = body
+            .code
+            .iter()
+            .filter_map(|op| match op {
+                Op::Load(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(root),
+                                ..
+                            },
+                        mode: OperandMode::Borrow,
+                    },
+                ) => Some(*root),
+                _ => None,
+            })
+            .collect();
+        let cleanup =
+            plan_owned_registers(&program.cleanups, &program.writebacks, &program.paths, body);
+        let flow = OwnershipFlow::new(program, body);
+        flow.walk(program, body, |pc, classes| {
+            let Op::Call(_, _, _, _, table) = body.code[pc] else {
+                return;
+            };
+            let mut entries = program.writebacks[table as usize].clone();
+            let mut changed = false;
+            for entry in &mut entries {
+                let Operand {
+                    place:
+                        Place {
+                            root: Root::Local(root),
+                            path,
+                        },
+                    mode: OperandMode::Copy,
+                } = entry.source
+                else {
+                    continue;
+                };
+                if !program.paths[path as usize]
+                    .iter()
+                    .any(|proj| matches!(proj, Proj::Slice(_)))
+                    && classes[root as usize] != OwnershipClass::Linear
+                    && !body.cells.contains(&root)
+                    && !borrowed.contains(&root)
+                    && !cleanup.contains(&root)
+                {
+                    entry.source.mode = OperandMode::Move;
+                    changed = true;
+                }
+            }
+            if changed {
+                replacements.push((body_index, pc, entries));
+            }
+        });
+    }
+    for (body, pc, entries) in replacements {
+        #[cfg(debug_assertions)]
+        if let Op::Call(_, _, _, _, before) = program.bodies[body].code[pc] {
+            assert!(
+                invariants::seating(&program.writebacks[before as usize], &entries),
+                "inout seating relation"
+            );
+        }
+        let table = program.intern_writebacks(entries);
+        if let Op::Call(_, _, _, _, current) = &mut program.bodies[body].code[pc] {
+            *current = table;
+        }
+    }
+}
+
+#[cfg(test)]
+mod oracle;
 
 #[cfg(test)]
 mod tests;

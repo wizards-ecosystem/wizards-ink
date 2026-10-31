@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
 
 /// `é` is two bytes, so a column counted in bytes lands one past the
@@ -391,6 +392,7 @@ fn a_caret_is_as_wide_as_the_characters_it_covers() {
     // Four characters, five bytes.
     assert_eq!(caret_line.matches('^').count(), 4, "\n{rendered}");
 }
+
 /// A diagnostic is the size of the mistake, not the size of the line.
 ///
 /// Every diagnostic reprints its line and pads a caret across to it, so a

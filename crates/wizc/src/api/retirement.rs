@@ -1,17 +1,18 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use super::rename::retire_workspace_change;
-use super::{
-    CallableFacts, CaptureOrigin, Definition, FileDiagnostic, Fit, FnEffects, HoleAt, HoleContext,
-    Hover, Location, RenameFailure, Symbol, WorkspaceChange,
-};
 use crate::compiler_control::materialize::{
     Budget, retire_aggregate_owner, retire_collection, retire_text,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Diagnostic, retire_diagnostic};
 use crate::project::{FormatSource, FormatSourceFile, LoadError, charge_path_retirement_walk};
+
+use super::rename::retire_workspace_change;
+use super::{
+    CallableFacts, CaptureOrigin, Definition, FileDiagnostic, Fit, FnEffects, HoleAt, HoleContext,
+    Hover, Location, RenameFailure, Symbol, WorkspaceChange,
+};
 
 /// Controlled retirement for compiler-owned query values before publication.
 #[doc(hidden)]
@@ -99,26 +100,6 @@ impl RetireWithRequest for super::AuthorityTransition {
         drop(self);
         result
     }
-}
-
-fn retire_positions(budget: &dyn Budget, positions: &[u32]) -> Result<(), CompilerError> {
-    retire_collection(budget, positions.iter(), !positions.is_empty(), |_, _| {
-        Ok(())
-    })
-}
-
-fn retire_nominal_collection(
-    budget: &dyn Budget,
-    atoms: &[super::NominalAuthority],
-) -> Result<(), CompilerError> {
-    retire_collection(budget, atoms.iter(), !atoms.is_empty(), |budget, atom| {
-        retire_aggregate_owner(budget)?;
-        retire_text(budget, &atom.module)?;
-        if let Some(file) = &atom.file {
-            retire_text(budget, file)?;
-        }
-        retire_text(budget, &atom.effect)
-    })
 }
 
 impl RetireWithRequest for crate::authority::Manifest {
@@ -382,14 +363,6 @@ pub(super) fn retire_file_diagnostic(
     retire_diagnostic(budget, &diagnostic.diagnostic)
 }
 
-pub(super) fn retire_location(
-    budget: &dyn Budget,
-    location: &Location,
-) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    retire_text(budget, &location.file)
-}
-
 pub(super) fn retire_definition(
     budget: &dyn Budget,
     definition: &Definition,
@@ -400,102 +373,6 @@ pub(super) fn retire_definition(
     retire_text(budget, &definition.docs)?;
     if let Some(location) = &definition.at {
         retire_location(budget, location)?;
-    }
-    budget.poll()
-}
-
-pub(super) fn retire_symbol(budget: &dyn Budget, symbol: &Symbol) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    retire_text(budget, &symbol.name)?;
-    if let Some(ty) = &symbol.ty {
-        retire_text(budget, ty)?;
-    }
-    retire_text_collection(budget, &symbol.required)?;
-    if let Some(callable) = &symbol.callable {
-        retire_callable(budget, callable)?;
-    }
-    if let Some(location) = &symbol.declared_at {
-        retire_location(budget, location)?;
-    }
-    budget.poll()
-}
-
-fn retire_hover(budget: &dyn Budget, hover: &Hover) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    retire_text(budget, &hover.what)?;
-    if let Some(ty) = &hover.ty {
-        retire_text(budget, ty)?;
-    }
-    if let Some(callable) = &hover.callable {
-        retire_callable(budget, callable)?;
-    }
-    retire_text(budget, &hover.docs)?;
-    if let Some(location) = &hover.span {
-        retire_location(budget, location)?;
-    }
-    budget.poll()
-}
-
-fn retire_fn_effects(budget: &dyn Budget, effects: &FnEffects) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    retire_text(budget, &effects.module)?;
-    retire_text(budget, &effects.function)?;
-    retire_text_collection(budget, &effects.inferred)?;
-    if let Some(declared) = &effects.declared {
-        retire_text_collection(budget, declared)?;
-    }
-    retire_text_collection(budget, &effects.behavior)?;
-    retire_collection(
-        budget,
-        effects.origins.iter(),
-        !effects.origins.is_empty(),
-        |budget, origin| retire_capture_origin(budget, origin),
-    )?;
-    retire_text_collection(budget, &effects.reserved)?;
-    retire_text_collection(budget, &effects.forwards)?;
-    retire_text_collection(budget, &effects.cleanup_forwards)?;
-    budget.poll()
-}
-
-fn retire_capture_origin(budget: &dyn Budget, origin: &CaptureOrigin) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    retire_text(budget, &origin.module)?;
-    retire_text(budget, &origin.effect)?;
-    retire_text(budget, &origin.provenance)
-}
-
-pub(super) fn retire_callable(
-    budget: &dyn Budget,
-    facts: &CallableFacts,
-) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    retire_text_collection(budget, &facts.inferred)?;
-    if let Some(declared) = &facts.declared {
-        retire_text_collection(budget, declared)?;
-    }
-    retire_text_collection(budget, &facts.behavior)?;
-    retire_collection(
-        budget,
-        facts.origins.iter(),
-        !facts.origins.is_empty(),
-        |budget, origin| retire_capture_origin(budget, origin),
-    )?;
-    retire_text_collection(budget, &facts.reserved)?;
-    retire_text_collection(budget, &facts.forwards)?;
-    retire_text_collection(budget, &facts.cleanup_forwards)?;
-    if let Some(row) = &facts.row {
-        retire_text(budget, row)?;
-    }
-    Ok(())
-}
-
-fn retire_fit(budget: &dyn Budget, fit: &Fit) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    retire_text(budget, &fit.text)?;
-    retire_text(budget, &fit.ty)?;
-    retire_text_collection(budget, &fit.required)?;
-    if let Some(callable) = &fit.callable {
-        retire_callable(budget, callable)?;
     }
     budget.poll()
 }
@@ -567,6 +444,139 @@ pub(super) fn take_hole_fits(
     Ok(fits)
 }
 
+pub(super) fn retire_symbol(budget: &dyn Budget, symbol: &Symbol) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text(budget, &symbol.name)?;
+    if let Some(ty) = &symbol.ty {
+        retire_text(budget, ty)?;
+    }
+    retire_text_collection(budget, &symbol.required)?;
+    if let Some(callable) = &symbol.callable {
+        retire_callable(budget, callable)?;
+    }
+    if let Some(location) = &symbol.declared_at {
+        retire_location(budget, location)?;
+    }
+    budget.poll()
+}
+
+pub(super) fn retire_location(
+    budget: &dyn Budget,
+    location: &Location,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text(budget, &location.file)
+}
+
+pub(super) fn retire_callable(
+    budget: &dyn Budget,
+    facts: &CallableFacts,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text_collection(budget, &facts.inferred)?;
+    if let Some(declared) = &facts.declared {
+        retire_text_collection(budget, declared)?;
+    }
+    retire_text_collection(budget, &facts.behavior)?;
+    retire_collection(
+        budget,
+        facts.origins.iter(),
+        !facts.origins.is_empty(),
+        |budget, origin| retire_capture_origin(budget, origin),
+    )?;
+    retire_text_collection(budget, &facts.reserved)?;
+    retire_text_collection(budget, &facts.forwards)?;
+    retire_text_collection(budget, &facts.cleanup_forwards)?;
+    if let Some(row) = &facts.row {
+        retire_text(budget, row)?;
+    }
+    Ok(())
+}
+
+fn retire_nominal_collection(
+    budget: &dyn Budget,
+    atoms: &[super::NominalAuthority],
+) -> Result<(), CompilerError> {
+    retire_collection(budget, atoms.iter(), !atoms.is_empty(), |budget, atom| {
+        retire_aggregate_owner(budget)?;
+        retire_text(budget, &atom.module)?;
+        if let Some(file) = &atom.file {
+            retire_text(budget, file)?;
+        }
+        retire_text(budget, &atom.effect)
+    })
+}
+
+fn retire_positions(budget: &dyn Budget, positions: &[u32]) -> Result<(), CompilerError> {
+    retire_collection(budget, positions.iter(), !positions.is_empty(), |_, _| {
+        Ok(())
+    })
+}
+
+fn retire_text_collection(budget: &dyn Budget, values: &[String]) -> Result<(), CompilerError> {
+    retire_collection(
+        budget,
+        values.iter(),
+        !values.is_empty(),
+        |budget, value| retire_text(budget, value),
+    )
+}
+
+fn retire_capture_origin(budget: &dyn Budget, origin: &CaptureOrigin) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text(budget, &origin.module)?;
+    retire_text(budget, &origin.effect)?;
+    retire_text(budget, &origin.provenance)
+}
+
+fn retire_fit(budget: &dyn Budget, fit: &Fit) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text(budget, &fit.text)?;
+    retire_text(budget, &fit.ty)?;
+    retire_text_collection(budget, &fit.required)?;
+    if let Some(callable) = &fit.callable {
+        retire_callable(budget, callable)?;
+    }
+    budget.poll()
+}
+
+fn retire_hover(budget: &dyn Budget, hover: &Hover) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text(budget, &hover.what)?;
+    if let Some(ty) = &hover.ty {
+        retire_text(budget, ty)?;
+    }
+    if let Some(callable) = &hover.callable {
+        retire_callable(budget, callable)?;
+    }
+    retire_text(budget, &hover.docs)?;
+    if let Some(location) = &hover.span {
+        retire_location(budget, location)?;
+    }
+    budget.poll()
+}
+
+fn retire_fn_effects(budget: &dyn Budget, effects: &FnEffects) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_text(budget, &effects.module)?;
+    retire_text(budget, &effects.function)?;
+    retire_text_collection(budget, &effects.inferred)?;
+    if let Some(declared) = &effects.declared {
+        retire_text_collection(budget, declared)?;
+    }
+    retire_text_collection(budget, &effects.behavior)?;
+    retire_collection(
+        budget,
+        effects.origins.iter(),
+        !effects.origins.is_empty(),
+        |budget, origin| retire_capture_origin(budget, origin),
+    )?;
+    retire_text_collection(budget, &effects.reserved)?;
+    retire_text_collection(budget, &effects.forwards)?;
+    retire_text_collection(budget, &effects.cleanup_forwards)?;
+    budget.poll()
+}
+
 fn retire_hole_context(budget: &dyn Budget, context: &HoleContext) -> Result<(), CompilerError> {
     retire_aggregate_owner(budget)?;
     retire_hole(budget, &context.hole)?;
@@ -611,15 +621,6 @@ fn retire_hole_context(budget: &dyn Budget, context: &HoleContext) -> Result<(),
     )?;
     retire_aggregate_owner(budget)?;
     budget.poll()
-}
-
-fn retire_text_collection(budget: &dyn Budget, values: &[String]) -> Result<(), CompilerError> {
-    retire_collection(
-        budget,
-        values.iter(),
-        !values.is_empty(),
-        |budget, value| retire_text(budget, value),
-    )
 }
 
 #[cfg(test)]

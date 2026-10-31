@@ -8,9 +8,6 @@ use crate::span::Span;
 
 use super::CheckResult;
 
-#[cfg(test)]
-mod tests;
-
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Seg {
     Field(String),
@@ -28,6 +25,7 @@ enum Context {
     Call,
     Loop,
 }
+
 enum Access {
     Expr(ExprId),
     Path(ExprId),
@@ -50,17 +48,6 @@ impl<'budget> Exclusivity<'budget> {
             ast,
             tables,
         }
-    }
-
-    fn push<T>(&self, values: &mut Vec<T>, capacity: &mut u64, value: T) -> CheckResult<()> {
-        self.budget.work(1)?;
-        let required = values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_vec(self.budget, values, capacity, required)?;
-        values.push(value);
-        Ok(())
     }
 
     pub(super) fn path(&self, mut expr: ExprId) -> CheckResult<Option<AccessPath>> {
@@ -101,19 +88,6 @@ impl<'budget> Exclusivity<'budget> {
                 _ => return Ok(None),
             }
         }
-    }
-
-    fn take_path(
-        &self,
-        place: ExprId,
-        taken: &mut Vec<AccessPath>,
-        capacity: &mut u64,
-    ) -> CheckResult<()> {
-        if let Some(path) = self.path(place)? {
-            self.budget.nodes(1)?;
-            self.push(taken, capacity, path)?;
-        }
-        Ok(())
     }
 
     pub(super) fn call(
@@ -185,6 +159,60 @@ impl<'budget> Exclusivity<'budget> {
         self.reads(body, &[held], self.ast.expr(body).span, Context::Loop)
     }
 
+    fn push<T>(&self, values: &mut Vec<T>, capacity: &mut u64, value: T) -> CheckResult<()> {
+        self.budget.work(1)?;
+        let required = values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_vec(self.budget, values, capacity, required)?;
+        values.push(value);
+        Ok(())
+    }
+
+    fn take_path(
+        &self,
+        place: ExprId,
+        taken: &mut Vec<AccessPath>,
+        capacity: &mut u64,
+    ) -> CheckResult<()> {
+        if let Some(path) = self.path(place)? {
+            self.budget.nodes(1)?;
+            self.push(taken, capacity, path)?;
+        }
+        Ok(())
+    }
+
+    /// Closures written in an ordinary argument: the only argument code that
+    /// can run after exclusive access begins.
+    fn closures(&self, expr: ExprId) -> CheckResult<Vec<ExprId>> {
+        let mut found = Vec::new();
+        let mut found_capacity = 0;
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        self.budget.nodes(1)?;
+        self.push(&mut pending, &mut capacity, expr)?;
+        while let Some(expr) = pending.pop() {
+            self.budget.work(1)?;
+            if matches!(self.ast.expr(expr).kind, ExprKind::Closure { .. }) {
+                self.budget.nodes(1)?;
+                self.push(&mut found, &mut found_capacity, expr)?;
+                continue;
+            }
+            for child in self
+                .ast
+                .expression_children_in(self.budget, expr)?
+                .into_iter()
+                .rev()
+            {
+                self.budget.nodes(1)?;
+                self.push(&mut pending, &mut capacity, child)?;
+            }
+        }
+        self.budget.poll()?;
+        Ok(found)
+    }
+
     fn reads(
         &self,
         expr: ExprId,
@@ -245,41 +273,6 @@ impl<'budget> Exclusivity<'budget> {
         Ok(output.finish())
     }
 
-    /// Closures written in an ordinary argument: the only argument code that
-    /// can run after exclusive access begins.
-    fn closures(&self, expr: ExprId) -> CheckResult<Vec<ExprId>> {
-        let mut found = Vec::new();
-        let mut found_capacity = 0;
-        let mut pending = Vec::new();
-        let mut capacity = 0;
-        self.budget.nodes(1)?;
-        self.push(&mut pending, &mut capacity, expr)?;
-        while let Some(expr) = pending.pop() {
-            self.budget.work(1)?;
-            if matches!(self.ast.expr(expr).kind, ExprKind::Closure { .. }) {
-                self.budget.nodes(1)?;
-                self.push(&mut found, &mut found_capacity, expr)?;
-                continue;
-            }
-            for child in self
-                .ast
-                .expression_children_in(self.budget, expr)?
-                .into_iter()
-                .rev()
-            {
-                self.budget.nodes(1)?;
-                self.push(&mut pending, &mut capacity, child)?;
-            }
-        }
-        self.budget.poll()?;
-        Ok(found)
-    }
-
-    fn step(&self, pending: &mut Vec<Access>, capacity: &mut u64, step: Access) -> CheckResult<()> {
-        self.budget.nodes(1)?;
-        self.push(pending, capacity, step)
-    }
-
     fn accesses(
         &self,
         expr: ExprId,
@@ -328,6 +321,11 @@ impl<'budget> Exclusivity<'budget> {
         self.budget.poll()
     }
 
+    fn step(&self, pending: &mut Vec<Access>, capacity: &mut u64, step: Access) -> CheckResult<()> {
+        self.budget.nodes(1)?;
+        self.push(pending, capacity, step)
+    }
+
     fn children(
         &self,
         expr: ExprId,
@@ -358,3 +356,6 @@ fn disjoint(budget: &dyn Budget, a: &[Seg], b: &[Seg]) -> CheckResult<bool> {
     budget.poll()?;
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests;

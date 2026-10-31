@@ -1,7 +1,5 @@
 use std::collections::HashSet;
 
-use super::texts::{copy_selected_texts, retire_string_set};
-use super::{Projection, push_slot, retire_scalar_collection};
 use crate::api::retirement::retire_symbol;
 use crate::api::{Symbol, SymbolKind, ValueDef, module_id};
 use crate::check::types::{EnumId, FnId, WithParams};
@@ -11,6 +9,9 @@ use crate::compiler_control::materialize::{
     copy_owned_text, push_prepaid, reserve_set, retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
+
+use super::texts::{copy_selected_texts, retire_string_set};
+use super::{Projection, push_slot, retire_scalar_collection};
 
 impl Projection<'_, '_> {
     pub(crate) fn variant_symbol(
@@ -128,54 +129,6 @@ impl Projection<'_, '_> {
             assignable: false,
             required: effects,
             callable,
-            declared_at: None,
-        })
-    }
-
-    fn function_value_symbol(
-        &mut self,
-        name: &str,
-        functions: &[FnId],
-    ) -> Result<Symbol, CompilerError> {
-        self.request.control().work(1)?;
-        let Some(id) = functions.first().copied() else {
-            let meter = self.request.control();
-            admit_aggregate_owner(meter)?;
-            return Ok(Symbol {
-                name: copy_owned_text(meter, name)?,
-                kind: SymbolKind::Function,
-                ty: None,
-                assignable: false,
-                required: Vec::new(),
-                callable: Some(self.empty_callable(true, None)?),
-                declared_at: None,
-            });
-        };
-        let meter = self.request.control();
-        let info = self.session.checked.world.fn_info(id);
-        let names = WithParams {
-            names: &self.session.checked.world,
-            params: &info.generic_names,
-        };
-        let ty = self.show_signature(
-            info.params.iter().map(|parameter| &parameter.ty),
-            &info.ret,
-            &names,
-        )?;
-        let effects = self.render_effects(&info.declared_effects)?;
-        let callable = if functions.len() == 1 {
-            self.function_facts(id)?
-        } else {
-            self.empty_callable(true, None)?
-        };
-        admit_aggregate_owner(meter)?;
-        Ok(Symbol {
-            name: copy_owned_text(meter, name)?,
-            kind: SymbolKind::Function,
-            ty: Some(ty),
-            assignable: false,
-            required: effects,
-            callable: Some(callable),
             declared_at: None,
         })
     }
@@ -433,6 +386,54 @@ impl Projection<'_, '_> {
         }
         let output = dedup_symbols(meter, output)?;
         sort_symbols(meter, output)
+    }
+
+    fn function_value_symbol(
+        &mut self,
+        name: &str,
+        functions: &[FnId],
+    ) -> Result<Symbol, CompilerError> {
+        self.request.control().work(1)?;
+        let Some(id) = functions.first().copied() else {
+            let meter = self.request.control();
+            admit_aggregate_owner(meter)?;
+            return Ok(Symbol {
+                name: copy_owned_text(meter, name)?,
+                kind: SymbolKind::Function,
+                ty: None,
+                assignable: false,
+                required: Vec::new(),
+                callable: Some(self.empty_callable(true, None)?),
+                declared_at: None,
+            });
+        };
+        let meter = self.request.control();
+        let info = self.session.checked.world.fn_info(id);
+        let names = WithParams {
+            names: &self.session.checked.world,
+            params: &info.generic_names,
+        };
+        let ty = self.show_signature(
+            info.params.iter().map(|parameter| &parameter.ty),
+            &info.ret,
+            &names,
+        )?;
+        let effects = self.render_effects(&info.declared_effects)?;
+        let callable = if functions.len() == 1 {
+            self.function_facts(id)?
+        } else {
+            self.empty_callable(true, None)?
+        };
+        admit_aggregate_owner(meter)?;
+        Ok(Symbol {
+            name: copy_owned_text(meter, name)?,
+            kind: SymbolKind::Function,
+            ty: Some(ty),
+            assignable: false,
+            required: effects,
+            callable: Some(callable),
+            declared_at: None,
+        })
     }
 }
 

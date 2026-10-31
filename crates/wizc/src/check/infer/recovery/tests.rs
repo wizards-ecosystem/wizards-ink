@@ -1,6 +1,8 @@
-use super::super::tests::append_expr;
 use super::*;
+
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile};
+
+use super::super::tests::append_expr;
 
 fn name(text: &str, span: Span) -> ast::Name {
     ast::Name {
@@ -28,6 +30,21 @@ fn argument(value: ExprId) -> ast::Arg {
         is_ref: false,
         is_base: false,
     }
+}
+
+fn method(ast: &mut ast::Module, base: ExprId, args: Vec<ExprId>) -> ExprId {
+    append_expr(
+        ast,
+        ExprKind::MethodCall {
+            base,
+            name: name("call", Span::new(10, 14)),
+            type_args: Vec::new(),
+            args: args.into_iter().map(argument).collect(),
+            optional: false,
+            access_span: None,
+            open_paren_span: None,
+        },
+    )
 }
 
 #[test]
@@ -83,21 +100,6 @@ fn stopped_recovery_does_not_enter_the_expression_or_change_bindings() {
     assert_eq!(bindings.scopes.len(), 1);
     assert!(uses.is_empty());
     assert!(recovery.inputs.is_empty());
-}
-
-fn method(ast: &mut ast::Module, base: ExprId, args: Vec<ExprId>) -> ExprId {
-    append_expr(
-        ast,
-        ExprKind::MethodCall {
-            base,
-            name: name("call", Span::new(10, 14)),
-            type_args: Vec::new(),
-            args: args.into_iter().map(argument).collect(),
-            optional: false,
-            access_span: None,
-            open_paren_span: None,
-        },
-    )
 }
 
 #[test]

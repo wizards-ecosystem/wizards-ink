@@ -1,5 +1,3 @@
-use super::texts::{add_len, copy_selected_texts, copy_sorted_texts, retire_text_collection};
-use super::{Projection, push_node};
 use crate::api::{CallableFacts, CaptureOrigin, ValueDef, module_id};
 use crate::ast;
 use crate::check::types::{FnId, Row, Ty};
@@ -8,6 +6,9 @@ use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, copy_owned_text, format_owned_text, push_prepaid, text_eq,
     u64_len,
 };
+
+use super::texts::{add_len, copy_selected_texts, copy_sorted_texts, retire_text_collection};
+use super::{Projection, push_node};
 
 impl Projection<'_, '_> {
     pub(super) fn expression_callable(

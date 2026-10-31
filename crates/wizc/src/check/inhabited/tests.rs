@@ -1,10 +1,99 @@
 use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::check::world::{EnumInfo, StructInfo};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.work(work)?;
+        self.admitted.borrow_mut().push(work);
+        let next = self.seen.get() + 1;
+        self.seen.set(next);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if next != target {
+            return Ok(());
+        }
+        match stop {
+            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("inhabitation admission {target}"),
+        }
+    }
+}
+
+struct CancelAfter {
+    control: CompilerControl,
+    work: u64,
+}
+
+impl Budget for CancelAfter {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().work == self.work {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
 
 fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -23,6 +112,48 @@ fn same(budget: &dyn Budget, left: Formula, right: Formula) {
         left.equal(budget, &right).unwrap(),
         "{left:?} differs from {right:?}"
     );
+}
+
+fn empty_world() -> World {
+    let mut world = World::new();
+    world.structs.clear();
+    world.enums.clear();
+    world
+}
+
+fn structure(name: &str, index: u32, fields: Vec<(String, Ty)>) -> StructInfo {
+    StructInfo {
+        module: ModuleId(STD_MODULES as u32),
+        name: name.into(),
+        name_span: Span::new(index, index + 1),
+        docs: String::new(),
+        generics: 0,
+        generic_names: vec![],
+        bounds: vec![],
+        fields,
+        is_pub: false,
+        is_opaque: false,
+        is_resource: false,
+        close: None,
+        span: Span::new(index, index + 1),
+    }
+}
+
+fn enumeration(name: &str, index: u32, variants: Vec<(String, Vec<Ty>)>) -> EnumInfo {
+    EnumInfo {
+        module: ModuleId(STD_MODULES as u32),
+        name: name.into(),
+        name_span: Span::new(index, index + 1),
+        docs: String::new(),
+        generics: 0,
+        generic_names: vec![],
+        bounds: vec![],
+        variants,
+        labels: Vec::new(),
+        is_pub: false,
+        is_opaque: false,
+        span: Span::new(index, index + 1),
+    }
 }
 
 #[test]
@@ -181,70 +312,6 @@ fn formula_ownership_has_exact_creation_copy_and_disposal_bills() {
     }
 }
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
-    seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-}
-
-impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            seen: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.work(work)?;
-        self.admitted.borrow_mut().push(work);
-        let next = self.seen.get() + 1;
-        self.seen.set(next);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if next != target {
-            return Ok(());
-        }
-        match stop {
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Panic => panic!("inhabitation admission {target}"),
-        }
-    }
-}
-
 #[test]
 fn formula_owner_admission_stops_cleanly_on_error_cancellation_and_panic() {
     let success = AdmissionBudget::new(None);
@@ -345,48 +412,6 @@ fn minimal_dnf_preserves_canonical_order_absorption_and_false_product() {
     }
 }
 
-fn empty_world() -> World {
-    let mut world = World::new();
-    world.structs.clear();
-    world.enums.clear();
-    world
-}
-
-fn structure(name: &str, index: u32, fields: Vec<(String, Ty)>) -> StructInfo {
-    StructInfo {
-        module: ModuleId(STD_MODULES as u32),
-        name: name.into(),
-        name_span: Span::new(index, index + 1),
-        docs: String::new(),
-        generics: 0,
-        generic_names: vec![],
-        bounds: vec![],
-        fields,
-        is_pub: false,
-        is_opaque: false,
-        is_resource: false,
-        close: None,
-        span: Span::new(index, index + 1),
-    }
-}
-
-fn enumeration(name: &str, index: u32, variants: Vec<(String, Vec<Ty>)>) -> EnumInfo {
-    EnumInfo {
-        module: ModuleId(STD_MODULES as u32),
-        name: name.into(),
-        name_span: Span::new(index, index + 1),
-        docs: String::new(),
-        generics: 0,
-        generic_names: vec![],
-        bounds: vec![],
-        variants,
-        labels: Vec::new(),
-        is_pub: false,
-        is_opaque: false,
-        span: Span::new(index, index + 1),
-    }
-}
-
 #[test]
 fn two_fixed_points_blame_only_recursion_and_preserve_prefix_order() {
     let mut world = empty_world();
@@ -433,29 +458,6 @@ fn two_fixed_points_blame_only_recursion_and_preserve_prefix_order() {
             .with_fixit("give it a variant that does not, since that variant is where a `Cycle` starts", Vec::new(), Applicability::MaybeIncorrect),
     ]);
     assert_eq!(budget.usage().diagnostics, 2);
-}
-
-struct CancelAfter {
-    control: CompilerControl,
-    work: u64,
-}
-impl Budget for CancelAfter {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
 }
 
 #[test]

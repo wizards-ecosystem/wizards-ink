@@ -1,17 +1,112 @@
 //! Typed holes: `???` is a question the compiler answers.
 
+#[path = "support/backends.rs"]
+mod backends;
+
 use wizc::api::Session;
 use wizc::project;
 
-#[path = "support/backends.rs"]
-mod backends;
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/holes/session-01.wzi");
+
+const UNPINNED: &str = "nothing here says what `???` should be: annotate it, or fill in enough around it that the compiler can tell";
+
+const DOCUMENTED: &str =
+    include_str!("fixtures/embedded/programs/holes/a_position_with_no_answer_says_so-01.wzi");
+
+const TYPED_HOLE_SITE: &str = include_str!("../../../examples/site/diagnostics/typed_hole.wzi");
 
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0).unwrap()
 }
 
-const PROGRAM: &str = include_str!("fixtures/embedded/programs/holes/session-01.wzi");
+fn reported(source: &str) -> Vec<(&'static str, String)> {
+    session(source)
+        .diagnostics()
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.diagnostic.code, e.diagnostic.message))
+        .collect()
+}
+
+fn no_variant(name: &str) -> String {
+    format!(
+        "`{name}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`"
+    )
+}
+
+fn reported_beside(name: &str, module: &str, main: &str) -> Vec<(&'static str, String)> {
+    let modules = vec![
+        project::analyze_source(name, &format!("{name}.wzi"), module.to_string()).unwrap(),
+        project::analyze_source("main", "main.wzi", main.to_string()).unwrap(),
+    ];
+    Session::from_modules(modules, 1)
+        .unwrap()
+        .diagnostics()
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.diagnostic.code, e.diagnostic.message))
+        .collect()
+}
+
+fn assert_no_marked_types(source: &str) {
+    let (modules, checked) = backends::checked(source);
+    for (module, tables) in modules.iter().zip(checked.module_tables()) {
+        let ast = module.ast();
+        let typed = tables
+            .expr_tys
+            .iter()
+            .map(|(expr, ty)| (ast.expr(*expr).span, ty))
+            .chain(
+                tables
+                    .pat_tys
+                    .iter()
+                    .map(|(pat, ty)| (ast.pat(*pat).span, ty)),
+            );
+        for (span, ty) in typed {
+            let shown = wizc::check::types::display(ty, checked.world());
+            assert!(
+                !shown.contains("{error}"),
+                "`{}` is {shown}\n{source}",
+                &module.source[span.start as usize..span.end as usize]
+            );
+        }
+    }
+}
+
+fn prefix(
+    session: &Session,
+    file: &str,
+    offset: usize,
+) -> Result<wizc::api::PrefixTypability, wizc::compiler_control::CompilerError> {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let revision = session.revision(file).unwrap().unwrap();
+    let answer = session
+        .prefix_typability_with_request(&request, file, offset as u32, revision)?
+        .expect("an answer for an open file");
+    request.try_publish()?;
+    Ok(answer)
+}
+
+fn end_of(source: &str, needle: &str) -> usize {
+    source.find(needle).expect("needle") + needle.len()
+}
+
+fn observable(session: &Session) -> serde_json::Value {
+    let at = TYPED_HOLE_SITE.find("default_port(").unwrap() as u32;
+    observable_at(session, "main.wzi", at)
+}
+
+fn observable_at(session: &Session, file: &str, at: u32) -> serde_json::Value {
+    serde_json::json!({
+        "diagnostics": session.diagnostics().unwrap(),
+        "effects": session.effects().unwrap(),
+        "holes": session.holes().unwrap(),
+        "hover": session.hover(file, at).unwrap(),
+        "revision": session.revision(file).unwrap(),
+    })
+}
 
 #[test]
 fn a_hole_is_a_warning_not_an_error() {
@@ -227,37 +322,6 @@ fn a_hole_never_cascades() {
     );
     assert_eq!(found.len(), 3, "{found:?}");
     assert!(!session.checked.has_errors());
-}
-
-const UNPINNED: &str = "nothing here says what `???` should be: annotate it, or fill in enough around it that the compiler can tell";
-
-fn reported(source: &str) -> Vec<(&'static str, String)> {
-    session(source)
-        .diagnostics()
-        .unwrap()
-        .into_iter()
-        .map(|e| (e.diagnostic.code, e.diagnostic.message))
-        .collect()
-}
-
-fn no_variant(name: &str) -> String {
-    format!(
-        "`{name}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`"
-    )
-}
-
-fn reported_beside(name: &str, module: &str, main: &str) -> Vec<(&'static str, String)> {
-    let modules = vec![
-        project::analyze_source(name, &format!("{name}.wzi"), module.to_string()).unwrap(),
-        project::analyze_source("main", "main.wzi", main.to_string()).unwrap(),
-    ];
-    Session::from_modules(modules, 1)
-        .unwrap()
-        .diagnostics()
-        .unwrap()
-        .into_iter()
-        .map(|e| (e.diagnostic.code, e.diagnostic.message))
-        .collect()
 }
 
 #[test]
@@ -817,9 +881,6 @@ fn a_position_with_no_answer_says_so() {
     assert!(session.expected_type("nowhere.wzi", 0).unwrap().is_none());
 }
 
-const DOCUMENTED: &str =
-    include_str!("fixtures/embedded/programs/holes/a_position_with_no_answer_says_so-01.wzi");
-
 #[test]
 fn context_for_a_hole_is_assembled_by_the_compiler() {
     // What a reader needs to fill a gap is the declaration of the type that
@@ -1231,31 +1292,6 @@ fn an_accepted_hole_program_runs_to_its_hole() {
     backends::assert_everywhere(unreached, "done\n", None);
 }
 
-fn assert_no_marked_types(source: &str) {
-    let (modules, checked) = backends::checked(source);
-    for (module, tables) in modules.iter().zip(checked.module_tables()) {
-        let ast = module.ast();
-        let typed = tables
-            .expr_tys
-            .iter()
-            .map(|(expr, ty)| (ast.expr(*expr).span, ty))
-            .chain(
-                tables
-                    .pat_tys
-                    .iter()
-                    .map(|(pat, ty)| (ast.pat(*pat).span, ty)),
-            );
-        for (span, ty) in typed {
-            let shown = wizc::check::types::display(ty, checked.world());
-            assert!(
-                !shown.contains("{error}"),
-                "`{}` is {shown}\n{source}",
-                &module.source[span.start as usize..span.end as usize]
-            );
-        }
-    }
-}
-
 #[test]
 fn callable_admission_keeps_headroom_when_body_inference_changes() {
     use serde_json::json;
@@ -1335,42 +1371,6 @@ fn callable_admission_keeps_headroom_when_body_inference_changes() {
             serde_json::to_value(fresh.fits("main.wzi", allowed).unwrap().unwrap()).unwrap()
         );
     }
-}
-
-const TYPED_HOLE_SITE: &str = include_str!("../../../examples/site/diagnostics/typed_hole.wzi");
-
-fn prefix(
-    session: &Session,
-    file: &str,
-    offset: usize,
-) -> Result<wizc::api::PrefixTypability, wizc::compiler_control::CompilerError> {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let revision = session.revision(file).unwrap().unwrap();
-    let answer = session
-        .prefix_typability_with_request(&request, file, offset as u32, revision)?
-        .expect("an answer for an open file");
-    request.try_publish()?;
-    Ok(answer)
-}
-
-fn end_of(source: &str, needle: &str) -> usize {
-    source.find(needle).expect("needle") + needle.len()
-}
-
-fn observable(session: &Session) -> serde_json::Value {
-    let at = TYPED_HOLE_SITE.find("default_port(").unwrap() as u32;
-    observable_at(session, "main.wzi", at)
-}
-
-fn observable_at(session: &Session, file: &str, at: u32) -> serde_json::Value {
-    serde_json::json!({
-        "diagnostics": session.diagnostics().unwrap(),
-        "effects": session.effects().unwrap(),
-        "holes": session.holes().unwrap(),
-        "hover": session.hover(file, at).unwrap(),
-        "revision": session.revision(file).unwrap(),
-    })
 }
 
 #[test]

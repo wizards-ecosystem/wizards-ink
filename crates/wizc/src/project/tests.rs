@@ -1,12 +1,13 @@
 use std::fmt;
 
+use crate::compiler_control::{
+    CompilerError, CompilerLimits, CompilerProfile, CompilerRequest, CompilerUsage,
+};
+
 use super::identity::file_key_for;
 use super::{
     ModuleData, PRELUDE, analyze_source, is_virtual_uri, path_display_with_request, prepare_path,
     replace_file_name_with_request, with_prelude,
-};
-use crate::compiler_control::{
-    CompilerError, CompilerLimits, CompilerProfile, CompilerRequest, CompilerUsage,
 };
 
 fn request(work: u64, storage: u64, diagnostics: u64) -> CompilerRequest {
@@ -20,6 +21,15 @@ fn request(work: u64, storage: u64, diagnostics: u64) -> CompilerRequest {
         .validate()
         .unwrap(),
     )
+}
+
+fn check_filename(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+) -> Result<crate::check::Checked, CompilerError> {
+    super::check_modules_inner(request.control(), modules, 0, None)?
+        .prepare_publish(request.control(), request.poll())
+        .map(|ready| ready.publish())
 }
 
 #[test]
@@ -371,15 +381,6 @@ fn confined_relative_paths_have_exact_request_boundaries() {
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.usage(), CompilerUsage::default());
-}
-
-fn check_filename(
-    request: &CompilerRequest,
-    modules: &[ModuleData],
-) -> Result<crate::check::Checked, CompilerError> {
-    super::check_modules_inner(request.control(), modules, 0, None)?
-        .prepare_publish(request.control(), request.poll())
-        .map(|ready| ready.publish())
 }
 
 #[test]

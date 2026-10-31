@@ -6,45 +6,10 @@ use super::lexer::Lexed;
 use super::token::TokenKind;
 use super::tree::{Child, NodeId, SyntaxTree, is_trivia};
 
-#[cfg(test)]
-mod tests;
-
-pub(crate) fn span(source: &str, span: Span) -> bool {
-    span.start <= span.end && source.get(span.start as usize..span.end as usize).is_some()
-}
-
-pub(crate) fn lexed(
-    source: &str,
-    lexed: &Lexed,
-    budget: &dyn Budget,
-) -> Result<bool, CompilerError> {
-    let mut end = 0;
-    for (index, token) in lexed.tokens.iter().enumerate() {
-        budget.work(1)?;
-        if !span(source, token.span)
-            || token.span.start != end
-            || (token.kind == TokenKind::Eof) != (index + 1 == lexed.tokens.len())
-            || (token.kind == TokenKind::Eof && !token.span.is_empty())
-        {
-            return Ok(false);
-        }
-        end = token.span.end;
-    }
-    budget.poll()?;
-    Ok(!lexed.tokens.is_empty() && end as usize == source.len())
-}
-
 struct Frame {
     node: NodeId,
     child: usize,
     significant: Option<Span>,
-}
-
-fn extend(extent: &mut Option<Span>, span: Span) {
-    *extent = Some(match *extent {
-        None => span,
-        Some(previous) => Span::new(previous.start.min(span.start), previous.end.max(span.end)),
-    });
 }
 
 pub(crate) fn tree(
@@ -147,3 +112,38 @@ pub(crate) fn tree(
     budget.poll()?;
     Ok(next_token == lexed.tokens.len() && next_token > 0 && end as usize == source.len())
 }
+
+pub(crate) fn lexed(
+    source: &str,
+    lexed: &Lexed,
+    budget: &dyn Budget,
+) -> Result<bool, CompilerError> {
+    let mut end = 0;
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        budget.work(1)?;
+        if !span(source, token.span)
+            || token.span.start != end
+            || (token.kind == TokenKind::Eof) != (index + 1 == lexed.tokens.len())
+            || (token.kind == TokenKind::Eof && !token.span.is_empty())
+        {
+            return Ok(false);
+        }
+        end = token.span.end;
+    }
+    budget.poll()?;
+    Ok(!lexed.tokens.is_empty() && end as usize == source.len())
+}
+
+pub(crate) fn span(source: &str, span: Span) -> bool {
+    span.start <= span.end && source.get(span.start as usize..span.end as usize).is_some()
+}
+
+fn extend(extent: &mut Option<Span>, span: Span) {
+    *extent = Some(match *extent {
+        None => span,
+        Some(previous) => Span::new(previous.start.min(span.start), previous.end.max(span.end)),
+    });
+}
+
+#[cfg(test)]
+mod tests;

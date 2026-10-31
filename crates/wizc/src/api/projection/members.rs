@@ -1,15 +1,5 @@
 use std::collections::HashSet;
 
-use super::hover::VariantMatch;
-use super::symbols::{
-    dedup_symbols, prefer_variants, sort_symbols, symbol_hash_bytes, symbol_key_bytes,
-};
-use super::texts::{copy_selected_texts, insert_text, retire_text_collection};
-use super::{
-    DotReceiver, Projection, admit_ty_container_owner, admit_ty_vector_owner, copy_owned_ty,
-    finish_scalar_buffer, instantiate_owned_ty, pop_slot, push_slot, retire_scalar_collection,
-    retire_ty,
-};
 use crate::api::retirement::retire_symbol;
 use crate::api::{
     IndexKind, MapPlaceProjection, MemberQualifier, Symbol, SymbolKind, TraitSet, ValueDef,
@@ -24,6 +14,25 @@ use crate::compiler_control::materialize::{
     retire_collection, retire_text, text_eq, u64_len,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
+
+use super::hover::VariantMatch;
+use super::symbols::{
+    dedup_symbols, prefer_variants, sort_symbols, symbol_hash_bytes, symbol_key_bytes,
+};
+use super::texts::{copy_selected_texts, insert_text, retire_text_collection};
+use super::{
+    DotReceiver, Projection, admit_ty_container_owner, admit_ty_vector_owner, copy_owned_ty,
+    finish_scalar_buffer, instantiate_owned_ty, pop_slot, push_slot, retire_scalar_collection,
+    retire_ty,
+};
+
+type MemberKey = (
+    String,
+    SymbolKind,
+    Option<String>,
+    Vec<String>,
+    Option<(String, u32, u32)>,
+);
 
 impl Projection<'_, '_> {
     pub(super) fn widening(&self, index: usize, offset: u32) -> Result<Vec<ExprId>, CompilerError> {
@@ -286,90 +295,11 @@ impl Projection<'_, '_> {
         meter.poll()
     }
 
-    fn declared_type(
-        &self,
-        module: ModuleId,
-        name: &str,
-    ) -> Result<Option<TypeDef>, CompilerError> {
-        let meter = self.meter();
-        let info = self.session.checked.world.module(module);
-        meter.lookup(u64_len(meter, name.len())?)?;
-        let Some(definition) = info.types.get(name).copied() else {
-            return Ok(None);
-        };
-        meter.work(2)?;
-        let owner = match definition {
-            TypeDef::Struct(id) => self.session.checked.world.struct_info(id).module,
-            TypeDef::Enum(id) => self.session.checked.world.enum_info(id).module,
-        };
-        meter.poll()?;
-        Ok((owner == module).then_some(definition))
-    }
-
-    fn generic_args(&self, count: u32) -> Result<Vec<Ty>, CompilerError> {
-        let meter = self.meter();
-        let mut args = Vec::new();
-        let mut capacity = 0;
-        for index in 0..count {
-            meter.work(1)?;
-            admit_ty_container_owner(meter, 0)?;
-            push_prepaid(meter, &mut args, &mut capacity, Ty::Var(index))?;
-        }
-        meter.poll()?;
-        Ok(args)
-    }
-
     pub(super) fn boxed_ty(&self, value: Ty) -> Result<Box<Ty>, CompilerError> {
         let meter = self.meter();
         meter.work(AGGREGATE_RETIREMENT_WORK)?;
         meter.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
         crate::compiler_control::allocation::prepare_box(meter).map(|slot| slot.write(value))
-    }
-
-    fn struct_value_ty(&self, id: StructId) -> Result<Ty, CompilerError> {
-        let meter = self.meter();
-        let info = self.session.checked.world.struct_info(id);
-        let args = self.generic_args(info.generics)?;
-        let mut fields = Vec::new();
-        let mut capacity = 0;
-        for (_, field) in &info.fields {
-            meter.work(1)?;
-            let field = instantiate_owned_ty(meter, field, &args)?;
-            push_prepaid(meter, &mut fields, &mut capacity, field)?;
-        }
-        admit_ty_vector_owner(meter, &args)?;
-        let result = Ty::Struct(id, args);
-        let result = self.boxed_ty(result)?;
-        admit_ty_vector_owner(meter, &fields)?;
-        meter.poll()?;
-        Ok(Ty::Fn(fields, result, Row::free()))
-    }
-
-    fn variant_value_ty(&self, id: EnumId, variant: u32) -> Result<Ty, CompilerError> {
-        let meter = self.meter();
-        let info = self.session.checked.world.enum_info(id);
-        let args = self.generic_args(info.generics)?;
-        meter.work(1)?;
-        let Some((_, source)) = info.variants.get(variant as usize) else {
-            return Err(meter.stop_error(CompilerError::Invalidated));
-        };
-        let mut payload = Vec::new();
-        let mut capacity = 0;
-        for ty in source {
-            meter.work(1)?;
-            let ty = instantiate_owned_ty(meter, ty, &args)?;
-            push_prepaid(meter, &mut payload, &mut capacity, ty)?;
-        }
-        admit_ty_vector_owner(meter, &args)?;
-        let result = Ty::Enum(id, args);
-        if payload.is_empty() {
-            meter.poll()?;
-            return Ok(result);
-        }
-        let result = self.boxed_ty(result)?;
-        admit_ty_vector_owner(meter, &payload)?;
-        meter.poll()?;
-        Ok(Ty::Fn(payload, result, Row::free()))
     }
 
     pub(super) fn qualifier_value_types(
@@ -703,26 +633,85 @@ impl Projection<'_, '_> {
             retire_text(meter, text)
         })
     }
-}
 
-type MemberKey = (
-    String,
-    SymbolKind,
-    Option<String>,
-    Vec<String>,
-    Option<(String, u32, u32)>,
-);
+    fn struct_value_ty(&self, id: StructId) -> Result<Ty, CompilerError> {
+        let meter = self.meter();
+        let info = self.session.checked.world.struct_info(id);
+        let args = self.generic_args(info.generics)?;
+        let mut fields = Vec::new();
+        let mut capacity = 0;
+        for (_, field) in &info.fields {
+            meter.work(1)?;
+            let field = instantiate_owned_ty(meter, field, &args)?;
+            push_prepaid(meter, &mut fields, &mut capacity, field)?;
+        }
+        admit_ty_vector_owner(meter, &args)?;
+        let result = Ty::Struct(id, args);
+        let result = self.boxed_ty(result)?;
+        admit_ty_vector_owner(meter, &fields)?;
+        meter.poll()?;
+        Ok(Ty::Fn(fields, result, Row::free()))
+    }
 
-fn retire_member_key(budget: &dyn Budget, key: &MemberKey) -> Result<(), CompilerError> {
-    retire_text(budget, &key.0)?;
-    if let Some(ty) = &key.2 {
-        retire_text(budget, ty)?;
+    fn variant_value_ty(&self, id: EnumId, variant: u32) -> Result<Ty, CompilerError> {
+        let meter = self.meter();
+        let info = self.session.checked.world.enum_info(id);
+        let args = self.generic_args(info.generics)?;
+        meter.work(1)?;
+        let Some((_, source)) = info.variants.get(variant as usize) else {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        };
+        let mut payload = Vec::new();
+        let mut capacity = 0;
+        for ty in source {
+            meter.work(1)?;
+            let ty = instantiate_owned_ty(meter, ty, &args)?;
+            push_prepaid(meter, &mut payload, &mut capacity, ty)?;
+        }
+        admit_ty_vector_owner(meter, &args)?;
+        let result = Ty::Enum(id, args);
+        if payload.is_empty() {
+            meter.poll()?;
+            return Ok(result);
+        }
+        let result = self.boxed_ty(result)?;
+        admit_ty_vector_owner(meter, &payload)?;
+        meter.poll()?;
+        Ok(Ty::Fn(payload, result, Row::free()))
     }
-    retire_text_collection(budget, &key.3)?;
-    if let Some((file, _, _)) = &key.4 {
-        retire_text(budget, file)?;
+
+    fn declared_type(
+        &self,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<Option<TypeDef>, CompilerError> {
+        let meter = self.meter();
+        let info = self.session.checked.world.module(module);
+        meter.lookup(u64_len(meter, name.len())?)?;
+        let Some(definition) = info.types.get(name).copied() else {
+            return Ok(None);
+        };
+        meter.work(2)?;
+        let owner = match definition {
+            TypeDef::Struct(id) => self.session.checked.world.struct_info(id).module,
+            TypeDef::Enum(id) => self.session.checked.world.enum_info(id).module,
+        };
+        meter.poll()?;
+        Ok((owner == module).then_some(definition))
     }
-    budget.poll()
+
+    fn generic_args(&self, count: u32) -> Result<Vec<Ty>, CompilerError> {
+        let meter = self.meter();
+        let mut args = Vec::new();
+        let mut capacity = 0;
+        for index in 0..count {
+            meter.work(1)?;
+            admit_ty_container_owner(meter, 0)?;
+            push_prepaid(meter, &mut args, &mut capacity, Ty::Var(index))?;
+        }
+        meter.poll()?;
+        Ok(args)
+    }
 }
 
 pub(crate) fn sort_member_names(
@@ -868,4 +857,16 @@ pub(crate) fn finish_members(
     })?;
     drop(seen);
     Ok(unique)
+}
+
+fn retire_member_key(budget: &dyn Budget, key: &MemberKey) -> Result<(), CompilerError> {
+    retire_text(budget, &key.0)?;
+    if let Some(ty) = &key.2 {
+        retire_text(budget, ty)?;
+    }
+    retire_text_collection(budget, &key.3)?;
+    if let Some((file, _, _)) = &key.4 {
+        retire_text(budget, file)?;
+    }
+    budget.poll()
 }

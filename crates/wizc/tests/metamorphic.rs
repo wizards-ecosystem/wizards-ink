@@ -10,13 +10,11 @@
 //! pieces, which record what every piece binds, reads, prints and may trap, so
 //! no rewrite parses a program.
 
-mod shrink;
-
 #[path = "support/generated.rs"]
 mod generated;
-
 #[path = "metamorphic/mod.rs"]
 mod metamorphic;
+mod shrink;
 
 use generated::{Part, Piece, Rng, assemble, outcome, print_any, program};
 use metamorphic::transform::Target;

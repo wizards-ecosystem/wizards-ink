@@ -1,3 +1,10 @@
+mod compiled;
+mod facts;
+mod generated;
+mod guards;
+
+use super::*;
+
 use crate::check::types::FnId;
 use crate::native::dataflow::tests::round_robin;
 use crate::native::tests::program;
@@ -8,12 +15,26 @@ use crate::vm::code::{
     ScalarType, Writeback,
 };
 
-use super::*;
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Slot {
+    Uninit,
+    Int(i64),
+    Bool(bool),
+}
 
-mod compiled;
-mod facts;
-mod generated;
-mod guards;
+#[derive(Clone)]
+pub(super) struct Machine {
+    pc: usize,
+    regs: Vec<Slot>,
+    steps: usize,
+}
+
+pub(super) enum Exit {
+    Completed,
+    Forked,
+    Malformed,
+    Runaway,
+}
 
 fn scalar_results(code: &[Op]) -> Vec<Option<ScalarType>> {
     code.iter()
@@ -137,27 +158,6 @@ pub(super) fn loop_review() -> Program {
         1,
         &[0],
     )
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Slot {
-    Uninit,
-    Int(i64),
-    Bool(bool),
-}
-
-#[derive(Clone)]
-pub(super) struct Machine {
-    pc: usize,
-    regs: Vec<Slot>,
-    steps: usize,
-}
-
-pub(super) enum Exit {
-    Completed,
-    Forked,
-    Malformed,
-    Runaway,
 }
 
 fn read_int(regs: &[Slot], reg: Reg) -> Result<i64, Exit> {

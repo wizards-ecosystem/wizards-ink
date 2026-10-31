@@ -1,3 +1,16 @@
+mod builtins;
+mod callables;
+mod calls;
+mod cleanup;
+mod driver;
+mod expressions;
+mod maps;
+mod retirement;
+mod shapes;
+mod statements;
+mod storage;
+mod structure;
+
 use std::{cmp::Ordering, fmt};
 
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
@@ -16,115 +29,20 @@ use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
-mod builtins;
-mod callables;
-mod calls;
-mod cleanup;
-mod driver;
-mod expressions;
-mod maps;
-mod retirement;
-mod shapes;
-mod statements;
-mod storage;
-mod structure;
-
 use shapes::ChannelShapes;
 use storage::*;
 use structure::{BoundType, bind_type_arg, ty_mentions_any_param};
 
-#[cfg(test)]
-mod tests;
+const PREPARED_OUTPUT_RETIREMENT: u64 = 5;
+const OUTPUTS_SHELL_RETIREMENT: u64 = 2;
 
-pub(super) fn check(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    table_storage: &[TableStorage],
-    effects: &EffectAnalysis,
-) -> Result<(), CompilerError> {
-    check_reusing(budget, world, modules, tables, table_storage, effects, None)
-}
-
-pub(in crate::check) fn check_reusing(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    table_storage: &[TableStorage],
-    effects: &EffectAnalysis,
-    mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
-) -> Result<(), CompilerError> {
-    let outputs = Outputs::new(budget, tables.len())?;
-    let mut workspace = match Workspace::new(budget) {
-        Ok(workspace) => workspace,
-        Err(error) => return Err(outputs.reject(budget, error)),
-    };
-    let mut outputs = outputs;
-    let result = (|| {
-        ChannelShapes::solve(budget, world, &mut workspace, pass.as_deref_mut())?;
-        deterministic_reach(
-            budget,
-            world,
-            modules,
-            tables,
-            &mut workspace,
-            pass.as_deref_mut(),
-        )?;
-        let mut checker = Checker {
-            budget,
-            world,
-            modules,
-            tables,
-            effects,
-            workspace: &mut workspace,
-            outputs: &mut outputs,
-            reads: None,
-            recorded: None,
-            bindings: pass.as_deref().map(|pass| pass.bindings),
-        };
-        checker.scan_reusing(pass)
-    })();
-    match retire::finish(budget, workspace, result) {
-        Ok(()) => outputs.publish(budget, tables, table_storage),
-        Err(error) => Err(outputs.reject(budget, error)),
-    }
-}
+/// Walks of one loop body before its channel facts are widened to unknown.
+const LOOP_TURNS: u32 = 8;
 
 struct Outputs {
     modules: Vec<ModuleOutput>,
     capacity: u64,
 }
-
-struct ModuleOutput {
-    diagnostics: TransferredVec<Diagnostic>,
-    prepared: PreparedOutput,
-}
-
-#[derive(Clone, Copy)]
-struct PreparedOutput {
-    target_len: usize,
-    capacity: PreparedDiagnosticCapacity,
-}
-
-impl Retirement for PreparedOutput {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.target_len, &self.capacity])
-    }
-}
-
-struct OutputsShell;
-
-impl Retirement for OutputsShell {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(2)?;
-        Ok(2)
-    }
-}
-
-const PREPARED_OUTPUT_RETIREMENT: u64 = 5;
-const OUTPUTS_SHELL_RETIREMENT: u64 = 2;
 
 impl Outputs {
     fn new(budget: &dyn Budget, count: usize) -> Result<Self, CompilerError> {
@@ -170,6 +88,15 @@ impl Outputs {
         Ok(output)
     }
 
+    fn reject(self, budget: &dyn Budget, mut error: CompilerError) -> CompilerError {
+        error = retire::reject_owner(budget, OutputsShell, error);
+        for output in self.modules {
+            error = output.diagnostics.finish().reject_in(budget, error);
+            error = retire::reject_owner(budget, output.prepared, error);
+        }
+        error
+    }
+
     fn push(
         &mut self,
         budget: &dyn Budget,
@@ -211,15 +138,6 @@ impl Outputs {
             self.push(budget, module, retire::Transferred::from_owned(diagnostic))?;
         }
         Ok(())
-    }
-
-    fn reject(self, budget: &dyn Budget, mut error: CompilerError) -> CompilerError {
-        error = retire::reject_owner(budget, OutputsShell, error);
-        for output in self.modules {
-            error = output.diagnostics.finish().reject_in(budget, error);
-            error = retire::reject_owner(budget, output.prepared, error);
-        }
-        error
     }
 
     fn publish(
@@ -286,6 +204,32 @@ impl Outputs {
     }
 }
 
+struct ModuleOutput {
+    diagnostics: TransferredVec<Diagnostic>,
+    prepared: PreparedOutput,
+}
+
+#[derive(Clone, Copy)]
+struct PreparedOutput {
+    target_len: usize,
+    capacity: PreparedDiagnosticCapacity,
+}
+
+impl Retirement for PreparedOutput {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.target_len, &self.capacity])
+    }
+}
+
+struct OutputsShell;
+
+impl Retirement for OutputsShell {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(2)?;
+        Ok(2)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 struct Site {
     module: u32,
@@ -319,9 +263,6 @@ enum EnvPlace {
     Local(u32),
     Capture(u32),
 }
-
-/// Walks of one loop body before its channel facts are widened to unknown.
-const LOOP_TURNS: u32 = 8;
 
 #[derive(Clone, Copy)]
 struct ScopeFacts {
@@ -1405,16 +1346,6 @@ pub(in crate::check) struct BodyDiagnostics {
 }
 
 impl BodyDiagnostics {
-    fn new(
-        budget: &dyn Budget,
-        diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
-        reads: DeterminismReads,
-    ) -> Result<Self, CompilerError> {
-        budget.nodes(1)?;
-        Ok(RetirementPermit::new(budget, 1)?
-            .create(|| Self { diagnostics, reads })
-            .into_inner())
-    }
     pub(in crate::check) fn rebound(
         &self,
         rebind: &crate::check::definitions::rebind::Rebinding<'_>,
@@ -1439,6 +1370,17 @@ impl BodyDiagnostics {
             )?;
         }
         Self::new(rebind.budget, diagnostics, reads)
+    }
+
+    fn new(
+        budget: &dyn Budget,
+        diagnostics: TransferredVec<(ModuleId, Diagnostic)>,
+        reads: DeterminismReads,
+    ) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        Ok(RetirementPermit::new(budget, 1)?
+            .create(|| Self { diagnostics, reads })
+            .into_inner())
     }
 }
 
@@ -1489,6 +1431,62 @@ impl Retirement for ReachResult {
     }
 }
 
+pub(super) fn check(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    table_storage: &[TableStorage],
+    effects: &EffectAnalysis,
+) -> Result<(), CompilerError> {
+    check_reusing(budget, world, modules, tables, table_storage, effects, None)
+}
+
+pub(in crate::check) fn check_reusing(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    table_storage: &[TableStorage],
+    effects: &EffectAnalysis,
+    mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+) -> Result<(), CompilerError> {
+    let outputs = Outputs::new(budget, tables.len())?;
+    let mut workspace = match Workspace::new(budget) {
+        Ok(workspace) => workspace,
+        Err(error) => return Err(outputs.reject(budget, error)),
+    };
+    let mut outputs = outputs;
+    let result = (|| {
+        ChannelShapes::solve(budget, world, &mut workspace, pass.as_deref_mut())?;
+        deterministic_reach(
+            budget,
+            world,
+            modules,
+            tables,
+            &mut workspace,
+            pass.as_deref_mut(),
+        )?;
+        let mut checker = Checker {
+            budget,
+            world,
+            modules,
+            tables,
+            effects,
+            workspace: &mut workspace,
+            outputs: &mut outputs,
+            reads: None,
+            recorded: None,
+            bindings: pass.as_deref().map(|pass| pass.bindings),
+        };
+        checker.scan_reusing(pass)
+    })();
+    match retire::finish(budget, workspace, result) {
+        Ok(()) => outputs.publish(budget, tables, table_storage),
+        Err(error) => Err(outputs.reject(budget, error)),
+    }
+}
+
 fn deterministic_reach(
     budget: &dyn Budget,
     world: &World,
@@ -1516,15 +1514,6 @@ fn deterministic_reach(
         retire::finish(budget, result, Ok(()))?;
     }
     workspace.propagate_reach(budget)
-}
-
-fn linear_definition(
-    index: usize,
-    budget: &dyn Budget,
-) -> Result<crate::check::linear::Definition, CompilerError> {
-    Ok(crate::check::linear::Definition::Function(FnId(
-        u32::try_from(index).map_err(|_| budget.overflow_error())?,
-    )))
 }
 
 fn collect_reach(
@@ -1718,3 +1707,15 @@ fn collect_reach(
     budget.poll()?;
     Ok(result)
 }
+
+fn linear_definition(
+    index: usize,
+    budget: &dyn Budget,
+) -> Result<crate::check::linear::Definition, CompilerError> {
+    Ok(crate::check::linear::Definition::Function(FnId(
+        u32::try_from(index).map_err(|_| budget.overflow_error())?,
+    )))
+}
+
+#[cfg(test)]
+mod tests;

@@ -5,8 +5,15 @@
 //! context switch nothing but returning to the loop, which is how green threads
 //! will work without any assembly ([docs/design/concurrency.md]).
 
-use crate::runtime::RuntimeDriver;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+mod calls;
+mod channels;
+mod frames;
+#[cfg(not(target_family = "wasm"))]
+mod native;
+mod places;
+mod scheduler;
+mod tasks;
+mod unwind;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet, VecDeque};
@@ -25,8 +32,10 @@ use crate::interp::value::{
     iter_advance, iter_element, iter_len, render_display, take_iter_element, values_equal,
 };
 use crate::interp::{CallAdmission, Panic, StackEntry};
+use crate::runtime::RuntimeDriver;
 use crate::span::Span;
 use crate::vm::code::*;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 /// Reductions a green thread runs before the scheduler takes its turn back.
 /// Counted at call entries and loop back-edges, BEAM-style: straight-line code
@@ -35,17 +44,8 @@ use crate::vm::code::*;
 const FUEL: u32 = 4000;
 const DEFERRED_DROP_BUDGET: usize = 256;
 
-mod calls;
-mod channels;
-#[cfg(test)]
-mod depth_tests;
-mod frames;
-#[cfg(not(target_family = "wasm"))]
-mod native;
-mod places;
-mod scheduler;
-mod tasks;
-mod unwind;
+/// The result count below which a scope does not look for settled results.
+const SETTLE_FLOOR: usize = 16;
 
 type Trap<T> = Result<T, Box<Panic>>;
 
@@ -54,15 +54,6 @@ type Trap<T> = Result<T, Box<Panic>>;
 struct Site {
     module: ModuleId,
     span: Span,
-}
-
-impl From<Site> for FailureSite {
-    fn from(site: Site) -> Self {
-        Self::Source {
-            module: site.module,
-            span: site.span,
-        }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -131,18 +122,6 @@ impl Slot {
             value => Self::Direct(value),
         }
     }
-}
-
-fn parameter_drops(args: &[Slot]) -> Vec<CleanupDrop> {
-    args.iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, slot)| !matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. }))
-        .map(|(slot, _)| CleanupDrop {
-            slot: slot as u32,
-            moved: Vec::new(),
-        })
-        .collect()
 }
 
 /// The logical locals left by one completed REPL entry.
@@ -565,9 +544,6 @@ impl Scope {
     }
 }
 
-/// The result count below which a scope does not look for settled results.
-const SETTLE_FLOOR: usize = 16;
-
 pub struct Vm<'program> {
     /// Declared first so it drops first: what the machine's own fields
     /// retire afterwards is freed, since no instruction runs again.
@@ -622,38 +598,6 @@ pub struct Vm<'program> {
     teardown: Teardown,
 }
 
-impl fmt::Debug for Vm<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("Vm").finish_non_exhaustive()
-    }
-}
-
-/// The heap task teardown runs under. Retiring it moves whatever the machine's
-/// own fields deferred onto the orphaned queue, and then it takes synthetic
-/// turns under the scheduler's bound until that queue is empty ([ADR-0140]).
-struct Teardown(TaskContext);
-
-impl Drop for Teardown {
-    fn drop(&mut self) {
-        self.0.finish();
-        while heap::orphaned_deferred_remains() {
-            drain_deferred(DEFERRED_DROP_BUDGET);
-        }
-    }
-}
-
-impl Drop for Vm<'_> {
-    fn drop(&mut self) {
-        self.observe_separations(None);
-        heap::deactivate_frame();
-        // The scheduler is gone. The fields drop after this body: the guest
-        // tasks' heaps hand their queues to the orphaned queue as they finish,
-        // and every value the machine itself still holds defers into the
-        // teardown task, which drops last and takes the synthetic turns.
-        self.teardown.0.activate();
-    }
-}
-
 impl<'program> Vm<'program> {
     pub fn new(
         program: &'program Program,
@@ -676,86 +620,6 @@ impl<'program> Vm<'program> {
         Ok(Self::new_validated_with_profile(
             program, checked, driver, profile,
         ))
-    }
-
-    fn new_validated_with_profile(
-        program: &'program Program,
-        checked: &'program Checked,
-        driver: &'program mut dyn crate::runtime::RuntimeDriver,
-        profile: ExecutionProfile,
-    ) -> Self {
-        let root_heap = TaskContext::new(true);
-        let observing = driver.observing();
-        Self {
-            _running: heap::RunningMachine::new(),
-            ownership: program
-                .bodies
-                .iter()
-                .map(|body| super::memory::OwnershipFlow::new(program, body))
-                .collect(),
-            program,
-            checked,
-            driver: super::coverage::Driver::new(driver),
-            coverage: None,
-            observed_dispatch: None,
-            separations: observing.then(heap::SeparationWatch::new),
-            _separation_pause: heap::SeparationPause::new(),
-            separation_origin: None,
-            instrumented: observing,
-            matrix_control: None,
-            consts: vec![None; checked.world.consts.len()],
-            literals: vec![None; program.strings.len()],
-            stack: Rc::new(Vec::new()),
-            frames: Vec::new(),
-            regs: Vec::new(),
-            tasks: vec![Some(Task {
-                depth: CallDepth::new(profile),
-                entry: None,
-                key: TaskKey {
-                    slot: 0,
-                    generation: 0,
-                },
-                heap: Some(root_heap),
-                state: TaskState::Running,
-                scope: None,
-                open: Vec::new(),
-                joiners: VecDeque::new(),
-                child_slot: 0,
-                resume: None,
-                observation_wait: 0,
-                handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(
-                    TaskKey {
-                        slot: 0,
-                        generation: 0,
-                    },
-                )))),
-                cancelling: false,
-                global_cancel: false,
-                deadlocked: false,
-            })],
-            task_generations: vec![0],
-            free_tasks: BTreeSet::new(),
-            scopes: Vec::new(),
-            free_scopes: BTreeSet::new(),
-            next_channel: 0,
-            current: 0,
-            ready: VecDeque::new(),
-            ready_queued: vec![false],
-            schedule_event: 0,
-            next_observation_wait: 0,
-            fuel: FUEL,
-            const_frames: 0,
-            saved_main: None,
-            unwind: None,
-            root_failure: None,
-            terminating: false,
-            termination_owner: None,
-            global_exit: None,
-            global_suppressed: Vec::new(),
-            #[cfg(not(target_family = "wasm"))]
-            native: None,
-            teardown: Teardown(TaskContext::new(false)),
-        }
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -816,24 +680,6 @@ impl<'program> Vm<'program> {
             options, ordinary, cleanup,
         )?);
         Ok(())
-    }
-
-    fn unfinished_bodies(&self) -> Vec<u32> {
-        let mut bodies: Vec<_> = self.frames.iter().map(|frame| frame.body.0).collect();
-        for task in self.tasks.iter().flatten() {
-            match &task.state {
-                TaskState::Ready(saved)
-                | TaskState::Blocked(saved, _)
-                | TaskState::Waiting(saved, _) => {
-                    bodies.extend(saved.frames.iter().map(|frame| frame.body.0))
-                }
-                TaskState::ReadyStart(pending) => bodies.push(pending.body.0),
-                #[cfg(not(target_family = "wasm"))]
-                TaskState::ReadyNative(pending) => bodies.push(pending.body.0),
-                TaskState::Running => {}
-            }
-        }
-        bodies
     }
 
     pub fn matrix_usage(&self) -> Option<super::fault_matrix::MatrixUsage> {
@@ -1039,6 +885,104 @@ impl<'program> Vm<'program> {
         let result = self.run_root(body, Vec::new());
         Rc::make_mut(&mut self.stack).pop();
         result.map(|_| ())
+    }
+
+    fn new_validated_with_profile(
+        program: &'program Program,
+        checked: &'program Checked,
+        driver: &'program mut dyn crate::runtime::RuntimeDriver,
+        profile: ExecutionProfile,
+    ) -> Self {
+        let root_heap = TaskContext::new(true);
+        let observing = driver.observing();
+        Self {
+            _running: heap::RunningMachine::new(),
+            ownership: program
+                .bodies
+                .iter()
+                .map(|body| super::memory::OwnershipFlow::new(program, body))
+                .collect(),
+            program,
+            checked,
+            driver: super::coverage::Driver::new(driver),
+            coverage: None,
+            observed_dispatch: None,
+            separations: observing.then(heap::SeparationWatch::new),
+            _separation_pause: heap::SeparationPause::new(),
+            separation_origin: None,
+            instrumented: observing,
+            matrix_control: None,
+            consts: vec![None; checked.world.consts.len()],
+            literals: vec![None; program.strings.len()],
+            stack: Rc::new(Vec::new()),
+            frames: Vec::new(),
+            regs: Vec::new(),
+            tasks: vec![Some(Task {
+                depth: CallDepth::new(profile),
+                entry: None,
+                key: TaskKey {
+                    slot: 0,
+                    generation: 0,
+                },
+                heap: Some(root_heap),
+                state: TaskState::Running,
+                scope: None,
+                open: Vec::new(),
+                joiners: VecDeque::new(),
+                child_slot: 0,
+                resume: None,
+                observation_wait: 0,
+                handle: SchedulerTaskHandle::Heap(Heap::new(RefCell::new(TaskResult::Running(
+                    TaskKey {
+                        slot: 0,
+                        generation: 0,
+                    },
+                )))),
+                cancelling: false,
+                global_cancel: false,
+                deadlocked: false,
+            })],
+            task_generations: vec![0],
+            free_tasks: BTreeSet::new(),
+            scopes: Vec::new(),
+            free_scopes: BTreeSet::new(),
+            next_channel: 0,
+            current: 0,
+            ready: VecDeque::new(),
+            ready_queued: vec![false],
+            schedule_event: 0,
+            next_observation_wait: 0,
+            fuel: FUEL,
+            const_frames: 0,
+            saved_main: None,
+            unwind: None,
+            root_failure: None,
+            terminating: false,
+            termination_owner: None,
+            global_exit: None,
+            global_suppressed: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            native: None,
+            teardown: Teardown(TaskContext::new(false)),
+        }
+    }
+
+    fn unfinished_bodies(&self) -> Vec<u32> {
+        let mut bodies: Vec<_> = self.frames.iter().map(|frame| frame.body.0).collect();
+        for task in self.tasks.iter().flatten() {
+            match &task.state {
+                TaskState::Ready(saved)
+                | TaskState::Blocked(saved, _)
+                | TaskState::Waiting(saved, _) => {
+                    bodies.extend(saved.frames.iter().map(|frame| frame.body.0))
+                }
+                TaskState::ReadyStart(pending) => bodies.push(pending.body.0),
+                #[cfg(not(target_family = "wasm"))]
+                TaskState::ReadyNative(pending) => bodies.push(pending.body.0),
+                TaskState::Running => {}
+            }
+        }
+        bodies
     }
 
     fn step(&mut self) -> Trap<Option<Value>> {
@@ -2381,6 +2325,24 @@ impl<'program> Vm<'program> {
     }
 }
 
+impl fmt::Debug for Vm<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Vm").finish_non_exhaustive()
+    }
+}
+
+impl Drop for Vm<'_> {
+    fn drop(&mut self) {
+        self.observe_separations(None);
+        heap::deactivate_frame();
+        // The scheduler is gone. The fields drop after this body: the guest
+        // tasks' heaps hand their queues to the orphaned queue as they finish,
+        // and every value the machine itself still holds defers into the
+        // teardown task, which drops last and takes the synthetic turns.
+        self.teardown.0.activate();
+    }
+}
+
 impl Host for Vm<'_> {
     fn world(&self) -> &world::World {
         &self.checked.world
@@ -2400,6 +2362,44 @@ impl Host for Vm<'_> {
         self.raise_boxed(module, span, message)
     }
 }
+
+/// The heap task teardown runs under. Retiring it moves whatever the machine's
+/// own fields deferred onto the orphaned queue, and then it takes synthetic
+/// turns under the scheduler's bound until that queue is empty ([ADR-0140]).
+struct Teardown(TaskContext);
+
+impl Drop for Teardown {
+    fn drop(&mut self) {
+        self.0.finish();
+        while heap::orphaned_deferred_remains() {
+            drain_deferred(DEFERRED_DROP_BUDGET);
+        }
+    }
+}
+
+impl From<Site> for FailureSite {
+    fn from(site: Site) -> Self {
+        Self::Source {
+            module: site.module,
+            span: site.span,
+        }
+    }
+}
+
+fn parameter_drops(args: &[Slot]) -> Vec<CleanupDrop> {
+    args.iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, slot)| !matches!(slot, Slot::Borrowed(_) | Slot::BorrowedPlace { .. }))
+        .map(|(slot, _)| CleanupDrop {
+            slot: slot as u32,
+            moved: Vec::new(),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod depth_tests;
 
 #[cfg(test)]
 mod tests;

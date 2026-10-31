@@ -1,5 +1,3 @@
-use super::resources::{ScopeBindings, TableStorage};
-use super::{BodyCtx, CaptureInfo, CaptureKey, CheckResult, LocalInfo};
 use crate::check::transaction::retire::{Publication, Retirement, add, record};
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, Hole, IndexKind,
@@ -7,6 +5,9 @@ use crate::check::{
     world::Evidence,
 };
 use crate::compiler_control::materialize::Budget;
+
+use super::resources::{ScopeBindings, TableStorage};
+use super::{BodyCtx, CaptureInfo, CaptureKey, CheckResult, LocalInfo};
 
 macro_rules! fixed {
     ($($ty:ty),* $(,)?) => {$(
@@ -17,18 +18,6 @@ macro_rules! fixed {
         }
     )*};
 }
-
-fixed!(
-    NameRes,
-    MarkedName,
-    super::resources::ScopeBinding,
-    StorageRoot,
-    CallTarget,
-    ArgSource,
-    IndexKind,
-    CaptureSource,
-    Evidence
-);
 
 impl crate::check::transaction::retire::FixedRetirement for super::resources::ScopeBinding {
     const RETIREMENT_WORK: u64 = 1;
@@ -280,6 +269,18 @@ impl Retirement for super::PendingInout {
 impl Publication for super::PendingInout {
     const ADMISSION_WORK: u64 = 1;
 }
+
+fixed!(
+    NameRes,
+    MarkedName,
+    super::resources::ScopeBinding,
+    StorageRoot,
+    CallTarget,
+    ArgSource,
+    IndexKind,
+    CaptureSource,
+    Evidence
+);
 
 #[cfg(test)]
 mod tests;

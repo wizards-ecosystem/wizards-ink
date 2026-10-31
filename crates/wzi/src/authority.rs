@@ -238,28 +238,6 @@ pub(super) fn authority_transition(
     ExitCode::SUCCESS
 }
 
-fn render_transition_atoms(
-    request: &CompilerRequest,
-    output: &mut wizc::compiler_control::CompilerAnswer<'_>,
-    label: &str,
-    atoms: &[wizc::api::NominalAuthority],
-) -> Result<(), CompilerError> {
-    if atoms.is_empty() {
-        return output.push_format(format_args!("  {label}: none observed\n"));
-    }
-    output.push_format(format_args!("  {label}:\n"))?;
-    for atom in atoms {
-        request.work(1)?;
-        output.push_format(format_args!(
-            "    {}.{} ({})\n",
-            atom.module,
-            atom.effect,
-            atom.file.as_deref().unwrap_or("builtin")
-        ))?;
-    }
-    Ok(())
-}
-
 pub(super) fn capabilities(file: Option<&Path>, json: bool) -> ExitCode {
     let request = CompilerRequest::new(CompilerProfile::default());
     let session = match open_session_with_request(&request, file) {
@@ -326,90 +304,6 @@ pub(super) fn prepare_capabilities(
     }
     manifest.retire_with_request(request)?;
     Ok((output.finish()?, incomplete))
-}
-
-fn render_manifest_row(
-    request: &CompilerRequest,
-    output: &mut wizc::compiler_control::CompilerAnswer<'_>,
-    label: &str,
-    values: &[String],
-) -> Result<(), CompilerError> {
-    output.push_format(format_args!("      {label}: "))?;
-    if values.is_empty() {
-        output.push_str("none")?;
-    }
-    for (index, value) in values.iter().enumerate() {
-        request.work(1)?;
-        if index > 0 {
-            output.push_str(", ")?;
-        }
-        output.push_str(value)?;
-    }
-    output.push_str("\n")
-}
-
-fn render_manifest_category(
-    request: &CompilerRequest,
-    output: &mut wizc::compiler_control::CompilerAnswer<'_>,
-    title: &str,
-    category: &wizc::authority::ManifestCategory,
-) -> Result<(), CompilerError> {
-    output.push_format(format_args!("{title}\n  inferred requirements:\n"))?;
-    if category.inferred.is_empty() {
-        output.push_str("    nothing: no compiler-reported authority\n")?;
-    }
-    for row in &category.inferred {
-        request.work(1)?;
-        let flag = if row.full_authority {
-            " (full-authority equivalent)"
-        } else {
-            ""
-        };
-        output.push_format(format_args!("    {}{flag}\n", row.effect))?;
-        for name in &row.reached_by {
-            request.work(1)?;
-            output.push_format(format_args!("      via {name}\n"))?;
-        }
-    }
-    output.push_str("  declarations:\n")?;
-    if category.declarations.is_empty() {
-        output.push_str("    none\n")?;
-    }
-    for row in &category.declarations {
-        request.work(1)?;
-        let at = &row.declared_at;
-        output.push_format(format_args!(
-            "    {}.{} at {}:{}:{} [{}..{}]\n",
-            row.module,
-            row.name,
-            at.file,
-            at.start.line + 1,
-            at.start.column + 1,
-            at.span.start,
-            at.span.end
-        ))?;
-        let facts = &row.callable;
-        if facts.unknown {
-            output.push_str("      Callable facts incomplete; inferred authority and behavior are known lower bounds.\n")?;
-        }
-        render_manifest_row(request, output, "Inferred authority", &facts.inferred)?;
-        match &facts.declared {
-            Some(declared) => render_manifest_row(request, output, "Declared authority", declared)?,
-            None => output.push_str("      Declared authority: not declared\n")?,
-        }
-        render_manifest_row(request, output, "Reserved headroom", &facts.reserved)?;
-        render_manifest_row(request, output, "Behavior", &facts.behavior)?;
-        for origin in &facts.origins {
-            request.work(1)?;
-            output.push_format(format_args!(
-                "      Origin: {}.{} ({})\n",
-                origin.module, origin.effect, origin.provenance
-            ))?;
-        }
-        render_manifest_row(request, output, "Forwards", &facts.forwards)?;
-        render_manifest_row(request, output, "Cleanup forwards", &facts.cleanup_forwards)?;
-    }
-    Ok(())
 }
 
 /// Applies non-overlapping edits back-to-front. `None` if any two overlap.
@@ -501,4 +395,110 @@ pub(super) fn effects(file: Option<&Path>, json: bool) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+fn render_manifest_row(
+    request: &CompilerRequest,
+    output: &mut wizc::compiler_control::CompilerAnswer<'_>,
+    label: &str,
+    values: &[String],
+) -> Result<(), CompilerError> {
+    output.push_format(format_args!("      {label}: "))?;
+    if values.is_empty() {
+        output.push_str("none")?;
+    }
+    for (index, value) in values.iter().enumerate() {
+        request.work(1)?;
+        if index > 0 {
+            output.push_str(", ")?;
+        }
+        output.push_str(value)?;
+    }
+    output.push_str("\n")
+}
+
+fn render_transition_atoms(
+    request: &CompilerRequest,
+    output: &mut wizc::compiler_control::CompilerAnswer<'_>,
+    label: &str,
+    atoms: &[wizc::api::NominalAuthority],
+) -> Result<(), CompilerError> {
+    if atoms.is_empty() {
+        return output.push_format(format_args!("  {label}: none observed\n"));
+    }
+    output.push_format(format_args!("  {label}:\n"))?;
+    for atom in atoms {
+        request.work(1)?;
+        output.push_format(format_args!(
+            "    {}.{} ({})\n",
+            atom.module,
+            atom.effect,
+            atom.file.as_deref().unwrap_or("builtin")
+        ))?;
+    }
+    Ok(())
+}
+
+fn render_manifest_category(
+    request: &CompilerRequest,
+    output: &mut wizc::compiler_control::CompilerAnswer<'_>,
+    title: &str,
+    category: &wizc::authority::ManifestCategory,
+) -> Result<(), CompilerError> {
+    output.push_format(format_args!("{title}\n  inferred requirements:\n"))?;
+    if category.inferred.is_empty() {
+        output.push_str("    nothing: no compiler-reported authority\n")?;
+    }
+    for row in &category.inferred {
+        request.work(1)?;
+        let flag = if row.full_authority {
+            " (full-authority equivalent)"
+        } else {
+            ""
+        };
+        output.push_format(format_args!("    {}{flag}\n", row.effect))?;
+        for name in &row.reached_by {
+            request.work(1)?;
+            output.push_format(format_args!("      via {name}\n"))?;
+        }
+    }
+    output.push_str("  declarations:\n")?;
+    if category.declarations.is_empty() {
+        output.push_str("    none\n")?;
+    }
+    for row in &category.declarations {
+        request.work(1)?;
+        let at = &row.declared_at;
+        output.push_format(format_args!(
+            "    {}.{} at {}:{}:{} [{}..{}]\n",
+            row.module,
+            row.name,
+            at.file,
+            at.start.line + 1,
+            at.start.column + 1,
+            at.span.start,
+            at.span.end
+        ))?;
+        let facts = &row.callable;
+        if facts.unknown {
+            output.push_str("      Callable facts incomplete; inferred authority and behavior are known lower bounds.\n")?;
+        }
+        render_manifest_row(request, output, "Inferred authority", &facts.inferred)?;
+        match &facts.declared {
+            Some(declared) => render_manifest_row(request, output, "Declared authority", declared)?,
+            None => output.push_str("      Declared authority: not declared\n")?,
+        }
+        render_manifest_row(request, output, "Reserved headroom", &facts.reserved)?;
+        render_manifest_row(request, output, "Behavior", &facts.behavior)?;
+        for origin in &facts.origins {
+            request.work(1)?;
+            output.push_format(format_args!(
+                "      Origin: {}.{} ({})\n",
+                origin.module, origin.effect, origin.provenance
+            ))?;
+        }
+        render_manifest_row(request, output, "Forwards", &facts.forwards)?;
+        render_manifest_row(request, output, "Cleanup forwards", &facts.cleanup_forwards)?;
+    }
+    Ok(())
 }

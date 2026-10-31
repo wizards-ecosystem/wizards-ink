@@ -1,6 +1,34 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+const OLD_PREFIX_ORACLE: &str = "agrees with the batch check on the same prefix";
+
+const TYPED_STOPS: [&str; 4] = [
+    "compiler-budget-exceeded",
+    "compiler-cancelled",
+    "compiler-allocation-failed",
+    "compiler-invalidated",
+];
+
+/// Sentences that once stated planned behavior as current, or current
+/// behavior as planned, on the page named; each may not return.
+const STALE_CLAIMS: [(&str, &str); 3] = [
+    (
+        "docs/design/compiler-architecture.md",
+        "arrives with typed holes",
+    ),
+    ("docs/design/compiler-architecture.md", "has no roadmap row"),
+    ("docs/design/authority.md", "recovered today by"),
+];
+
+/// One row of the roadmap's M2 delivery-stage table: the stage id, what it
+/// delivers, and the stage or roadmap ids it requires.
+struct Stage {
+    id: String,
+    delivers: String,
+    requires: Vec<String>,
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -18,39 +46,6 @@ fn matrix_rows(prefix: &str) -> Vec<Vec<String>> {
                 .collect()
         })
         .collect()
-}
-
-#[test]
-fn failure_domains_have_one_meaning() {
-    let rows = matrix_rows("| FD-");
-    let mut ids = BTreeSet::new();
-    for row in &rows {
-        assert_eq!(row.len(), 7, "failure row has the wrong shape: {row:?}");
-        assert!(ids.insert(&row[0]), "duplicate failure row: {}", row[0]);
-        assert!(row.iter().all(|field| !field.is_empty()));
-        assert!(row.iter().all(|field| !field.contains("TBD")));
-    }
-    assert_eq!(rows.len(), 16, "the failure-domain table must have 16 rows");
-}
-
-#[test]
-fn mandatory_interactions_are_total() {
-    let rows = matrix_rows("| IX-");
-    let mut ids = BTreeSet::new();
-    let classes = [
-        "Prevention",
-        "Defined behavior",
-        "Trust boundary",
-        "Explicit trust boundary",
-    ];
-    for row in &rows {
-        assert_eq!(row.len(), 5, "interaction row has the wrong shape: {row:?}");
-        assert!(ids.insert(&row[0]), "duplicate interaction row: {}", row[0]);
-        assert!(classes.contains(&row[2].as_str()), "unknown class: {row:?}");
-        assert!(row.iter().all(|field| !field.is_empty()));
-        assert!(row.iter().all(|field| !field.contains("TBD")));
-    }
-    assert_eq!(rows.len(), 8, "the interaction matrix must have 8 rows");
 }
 
 /// A heading's anchor the way GitHub and the site derive it: lowercase,
@@ -102,82 +97,6 @@ fn linking_pages() -> Vec<PathBuf> {
     }
     out.sort();
     out
-}
-
-/// ADR-0126: readiness has three gates, and every anchor written against it
-/// resolves to a heading it still has.
-#[test]
-fn readiness_has_three_gates_and_keeps_its_linked_anchors() {
-    let root = root();
-    let readiness =
-        std::fs::read_to_string(root.join("docs/launch/readiness.md")).expect("readiness");
-    let headings: Vec<&str> = readiness
-        .lines()
-        .filter(|line| line.starts_with('#'))
-        .map(|line| line.trim_start_matches('#').trim())
-        .collect();
-    let gates: Vec<&&str> = headings
-        .iter()
-        .filter(|heading| heading.starts_with("Gate "))
-        .collect();
-    assert_eq!(gates.len(), 3, "readiness has three gates: {gates:?}");
-    for (index, gate) in gates.iter().enumerate() {
-        assert!(
-            gate.starts_with(&format!("Gate {}:", index + 1)),
-            "gates are numbered in order: {gate}"
-        );
-    }
-    let slugs: BTreeSet<String> = headings.iter().map(|heading| slug(heading)).collect();
-    let anchors = [
-        "gate-1-foundation-and-bootstrap-baseline",
-        "gate-2-public-preview",
-        "gate-3-10-stability",
-    ];
-    let roadmap = std::fs::read_to_string(root.join("ROADMAP.md")).expect("roadmap");
-    for anchor in anchors {
-        assert!(
-            slugs.contains(anchor),
-            "readiness lost the {anchor} heading"
-        );
-        assert!(
-            roadmap.contains(&format!("readiness.md#{anchor}")),
-            "the program map no longer links {anchor}"
-        );
-    }
-
-    let needle = "readiness.md#";
-    let mut dangling = Vec::new();
-    let mut checked = 0;
-    for path in linking_pages() {
-        let text = std::fs::read_to_string(&path).expect("linking page");
-        let mut rest = text.as_str();
-        while let Some(at) = rest.find(needle) {
-            rest = &rest[at + needle.len()..];
-            let end = rest
-                .find(|ch: char| ch == ')' || ch.is_whitespace())
-                .unwrap_or(rest.len());
-            let anchor = &rest[..end];
-            checked += 1;
-            if !slugs.contains(anchor) {
-                let shown = path.strip_prefix(&root).unwrap_or(&path);
-                dangling.push(format!("{}: #{anchor}", shown.display()));
-            }
-        }
-    }
-    assert!(checked >= 3, "only {checked} readiness anchors found");
-    assert!(
-        dangling.is_empty(),
-        "a readiness anchor names a heading that is gone:\n{}",
-        dangling.join("\n")
-    );
-}
-
-/// One row of the roadmap's M2 delivery-stage table: the stage id, what it
-/// delivers, and the stage or roadmap ids it requires.
-struct Stage {
-    id: String,
-    delivers: String,
-    requires: Vec<String>,
 }
 
 fn stages(text: &str) -> Vec<Stage> {
@@ -261,32 +180,6 @@ fn milestone_order_defect(text: &str) -> Option<String> {
     None
 }
 
-#[test]
-fn m1_delivery_has_no_dependency_on_later_milestones() {
-    let roadmap = std::fs::read_to_string(root().join("ROADMAP.md")).expect("roadmap");
-    assert_eq!(milestone_order_defect(&roadmap), None);
-
-    let table = |first: &str, second: &str| {
-        format!(
-            "### M1: Current execution\n\
-             | G-048 | open | Numerics | none | law | current execution |\n\
-             | M1-S1 | Numerics | G-048 | {first} | current boundaries |\n\
-             | M1-S2 | Declaration | gate | {second} | evidence |\n\
-             ### M2: Foreign boundaries\n\
-             | G-077 | open | Native ABI | G-048 | law | foreign library |\n\
-             | M2-S1 | ABI integration | G-077 | G-077 | foreign witness |\n"
-        )
-    };
-    assert_eq!(milestone_order_defect(&table("G-048", "M1-S1")), None);
-    assert!(milestone_order_defect(&table("G-077", "M1-S1")).is_some());
-    assert!(milestone_order_defect(&table("M2-S1", "M1-S1")).is_some());
-    assert!(milestone_order_defect(&table("M1-S2", "M1-S1")).is_some());
-    assert!(milestone_order_defect(&table("G-999", "M1-S1")).is_some());
-    let indirect =
-        table("G-048", "M1-S1").replace("Numerics | none | law", "Numerics | G-077 (hold) | law");
-    assert!(milestone_order_defect(&indirect).is_some());
-}
-
 fn roadmap_rows(text: &str) -> BTreeSet<String> {
     text.lines()
         .filter_map(|line| line.strip_prefix("| G-"))
@@ -356,6 +249,177 @@ fn secrets_precede_networking(stages: &[Stage]) -> Result<(), String> {
     Ok(())
 }
 
+/// Why a G-031 row is not the witness-based contract, or `None` when it is.
+fn prefix_query_defect(row: &str) -> Option<String> {
+    if row.contains(OLD_PREFIX_ORACLE) {
+        return Some(format!(
+            "the row treats the batch checker as the oracle: {OLD_PREFIX_ORACLE:?}"
+        ));
+    }
+    [
+        "witness",
+        "possible",
+        "impossible",
+        "unknown",
+        "compiler-cancelled",
+    ]
+    .into_iter()
+    .find(|word| !row.contains(word))
+    .map(|word| format!("the row never mentions {word:?}"))
+}
+
+/// Why the source row of the pass-contract table conflates recovery with
+/// operation refusal, or `None` when it keeps them apart.
+fn source_pass_defect(table: &str) -> Option<String> {
+    let Some(row) = table
+        .lines()
+        .find(|line| line.starts_with("| Source to lossless"))
+    else {
+        return Some("the source pass row is missing".to_owned());
+    };
+    if row.contains("| Any text |") {
+        return Some("the source row admits any text unconditionally".to_owned());
+    }
+    TYPED_STOPS
+        .into_iter()
+        .find(|stop| !row.contains(stop))
+        .map(|stop| format!("the source row never names the typed stop {stop:?}"))
+}
+
+fn first_stale_claim<'claims>(text: &str, claims: &[(&str, &'claims str)]) -> Option<&'claims str> {
+    claims
+        .iter()
+        .map(|(_, claim)| *claim)
+        .find(|claim| text.contains(claim))
+}
+
+#[test]
+fn failure_domains_have_one_meaning() {
+    let rows = matrix_rows("| FD-");
+    let mut ids = BTreeSet::new();
+    for row in &rows {
+        assert_eq!(row.len(), 7, "failure row has the wrong shape: {row:?}");
+        assert!(ids.insert(&row[0]), "duplicate failure row: {}", row[0]);
+        assert!(row.iter().all(|field| !field.is_empty()));
+        assert!(row.iter().all(|field| !field.contains("TBD")));
+    }
+    assert_eq!(rows.len(), 16, "the failure-domain table must have 16 rows");
+}
+
+#[test]
+fn mandatory_interactions_are_total() {
+    let rows = matrix_rows("| IX-");
+    let mut ids = BTreeSet::new();
+    let classes = [
+        "Prevention",
+        "Defined behavior",
+        "Trust boundary",
+        "Explicit trust boundary",
+    ];
+    for row in &rows {
+        assert_eq!(row.len(), 5, "interaction row has the wrong shape: {row:?}");
+        assert!(ids.insert(&row[0]), "duplicate interaction row: {}", row[0]);
+        assert!(classes.contains(&row[2].as_str()), "unknown class: {row:?}");
+        assert!(row.iter().all(|field| !field.is_empty()));
+        assert!(row.iter().all(|field| !field.contains("TBD")));
+    }
+    assert_eq!(rows.len(), 8, "the interaction matrix must have 8 rows");
+}
+
+/// ADR-0126: readiness has three gates, and every anchor written against it
+/// resolves to a heading it still has.
+#[test]
+fn readiness_has_three_gates_and_keeps_its_linked_anchors() {
+    let root = root();
+    let readiness =
+        std::fs::read_to_string(root.join("docs/launch/readiness.md")).expect("readiness");
+    let headings: Vec<&str> = readiness
+        .lines()
+        .filter(|line| line.starts_with('#'))
+        .map(|line| line.trim_start_matches('#').trim())
+        .collect();
+    let gates: Vec<&&str> = headings
+        .iter()
+        .filter(|heading| heading.starts_with("Gate "))
+        .collect();
+    assert_eq!(gates.len(), 3, "readiness has three gates: {gates:?}");
+    for (index, gate) in gates.iter().enumerate() {
+        assert!(
+            gate.starts_with(&format!("Gate {}:", index + 1)),
+            "gates are numbered in order: {gate}"
+        );
+    }
+    let slugs: BTreeSet<String> = headings.iter().map(|heading| slug(heading)).collect();
+    let anchors = [
+        "gate-1-foundation-and-bootstrap-baseline",
+        "gate-2-public-preview",
+        "gate-3-10-stability",
+    ];
+    let roadmap = std::fs::read_to_string(root.join("ROADMAP.md")).expect("roadmap");
+    for anchor in anchors {
+        assert!(
+            slugs.contains(anchor),
+            "readiness lost the {anchor} heading"
+        );
+        assert!(
+            roadmap.contains(&format!("readiness.md#{anchor}")),
+            "the program map no longer links {anchor}"
+        );
+    }
+
+    let needle = "readiness.md#";
+    let mut dangling = Vec::new();
+    let mut checked = 0;
+    for path in linking_pages() {
+        let text = std::fs::read_to_string(&path).expect("linking page");
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find(needle) {
+            rest = &rest[at + needle.len()..];
+            let end = rest
+                .find(|ch: char| ch == ')' || ch.is_whitespace())
+                .unwrap_or(rest.len());
+            let anchor = &rest[..end];
+            checked += 1;
+            if !slugs.contains(anchor) {
+                let shown = path.strip_prefix(&root).unwrap_or(&path);
+                dangling.push(format!("{}: #{anchor}", shown.display()));
+            }
+        }
+    }
+    assert!(checked >= 3, "only {checked} readiness anchors found");
+    assert!(
+        dangling.is_empty(),
+        "a readiness anchor names a heading that is gone:\n{}",
+        dangling.join("\n")
+    );
+}
+
+#[test]
+fn m1_delivery_has_no_dependency_on_later_milestones() {
+    let roadmap = std::fs::read_to_string(root().join("ROADMAP.md")).expect("roadmap");
+    assert_eq!(milestone_order_defect(&roadmap), None);
+
+    let table = |first: &str, second: &str| {
+        format!(
+            "### M1: Current execution\n\
+             | G-048 | open | Numerics | none | law | current execution |\n\
+             | M1-S1 | Numerics | G-048 | {first} | current boundaries |\n\
+             | M1-S2 | Declaration | gate | {second} | evidence |\n\
+             ### M2: Foreign boundaries\n\
+             | G-077 | open | Native ABI | G-048 | law | foreign library |\n\
+             | M2-S1 | ABI integration | G-077 | G-077 | foreign witness |\n"
+        )
+    };
+    assert_eq!(milestone_order_defect(&table("G-048", "M1-S1")), None);
+    assert!(milestone_order_defect(&table("G-077", "M1-S1")).is_some());
+    assert!(milestone_order_defect(&table("M2-S1", "M1-S1")).is_some());
+    assert!(milestone_order_defect(&table("M1-S2", "M1-S1")).is_some());
+    assert!(milestone_order_defect(&table("G-999", "M1-S1")).is_some());
+    let indirect =
+        table("G-048", "M1-S1").replace("Numerics | none | law", "Numerics | G-077 (hold) | law");
+    assert!(milestone_order_defect(&indirect).is_some());
+}
+
 /// G-070 and G-134 used to depend on each other through the acceptance
 /// column; the stage table is the order that replaced the loop.
 #[test]
@@ -416,27 +480,6 @@ fn the_stage_checker_catches_loops_and_missing_prerequisites() {
     assert!(secrets_precede_networking(&circular_witness).is_err());
 }
 
-const OLD_PREFIX_ORACLE: &str = "agrees with the batch check on the same prefix";
-
-/// Why a G-031 row is not the witness-based contract, or `None` when it is.
-fn prefix_query_defect(row: &str) -> Option<String> {
-    if row.contains(OLD_PREFIX_ORACLE) {
-        return Some(format!(
-            "the row treats the batch checker as the oracle: {OLD_PREFIX_ORACLE:?}"
-        ));
-    }
-    [
-        "witness",
-        "possible",
-        "impossible",
-        "unknown",
-        "compiler-cancelled",
-    ]
-    .into_iter()
-    .find(|word| !row.contains(word))
-    .map(|word| format!("the row never mentions {word:?}"))
-}
-
 #[test]
 fn the_prefix_query_contract_is_witness_based() {
     let roadmap = std::fs::read_to_string(root().join("ROADMAP.md")).expect("roadmap");
@@ -459,31 +502,6 @@ fn the_prefix_query_contract_is_witness_based() {
     );
 }
 
-const TYPED_STOPS: [&str; 4] = [
-    "compiler-budget-exceeded",
-    "compiler-cancelled",
-    "compiler-allocation-failed",
-    "compiler-invalidated",
-];
-
-/// Why the source row of the pass-contract table conflates recovery with
-/// operation refusal, or `None` when it keeps them apart.
-fn source_pass_defect(table: &str) -> Option<String> {
-    let Some(row) = table
-        .lines()
-        .find(|line| line.starts_with("| Source to lossless"))
-    else {
-        return Some("the source pass row is missing".to_owned());
-    };
-    if row.contains("| Any text |") {
-        return Some("the source row admits any text unconditionally".to_owned());
-    }
-    TYPED_STOPS
-        .into_iter()
-        .find(|stop| !row.contains(stop))
-        .map(|stop| format!("the source row never names the typed stop {stop:?}"))
-}
-
 #[test]
 fn pass_contracts_distinguish_recovery_from_typed_refusal() {
     let page = std::fs::read_to_string(root().join("docs/design/compiler-architecture.md"))
@@ -496,24 +514,6 @@ fn pass_contracts_distinguish_recovery_from_typed_refusal() {
         "the old source row passed"
     );
     assert!(source_pass_defect("| Checked program to WIR-M bytecode | ... |\n").is_some());
-}
-
-/// Sentences that once stated planned behavior as current, or current
-/// behavior as planned, on the page named; each may not return.
-const STALE_CLAIMS: [(&str, &str); 3] = [
-    (
-        "docs/design/compiler-architecture.md",
-        "arrives with typed holes",
-    ),
-    ("docs/design/compiler-architecture.md", "has no roadmap row"),
-    ("docs/design/authority.md", "recovered today by"),
-];
-
-fn first_stale_claim<'claims>(text: &str, claims: &[(&str, &'claims str)]) -> Option<&'claims str> {
-    claims
-        .iter()
-        .map(|(_, claim)| *claim)
-        .find(|claim| text.contains(claim))
 }
 
 #[test]

@@ -17,6 +17,7 @@ mod solver;
 mod tables;
 
 pub use bounds::TraitSet;
+pub(in crate::check) use tables::{OpaqueOwners, TableCache};
 
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::check::types::{ModuleId, Ty};
@@ -26,7 +27,16 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use policy::Policy;
 use solver::Table;
-pub(in crate::check) use tables::{OpaqueOwners, TableCache};
+
+pub const ALL: [Trait; 7] = [
+    Trait::Show,
+    Trait::Eq,
+    Trait::Ord,
+    Trait::Hash,
+    Trait::Data,
+    Trait::Transfer,
+    Trait::Copy,
+];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Trait {
@@ -45,16 +55,6 @@ pub enum Trait {
     /// Can be used again after a value is read from it.
     Copy,
 }
-
-pub const ALL: [Trait; 7] = [
-    Trait::Show,
-    Trait::Eq,
-    Trait::Ord,
-    Trait::Hash,
-    Trait::Data,
-    Trait::Transfer,
-    Trait::Copy,
-];
 
 impl Trait {
     pub fn name(self) -> &'static str {
@@ -207,12 +207,6 @@ fn blame_with<M: Policy>(
 }
 
 #[cfg(test)]
-fn holds_at(world: &World, from: ModuleId, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
-    let budget = crate::compiler_control::CompilerControl::new(Default::default());
-    holds_from_in(&budget, world, from, ty, wanted, bounds).unwrap()
-}
-
-#[cfg(test)]
 fn holds(world: &World, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
     holds_at(world, ModuleId(u32::MAX), ty, wanted, bounds)
 }
@@ -221,6 +215,12 @@ fn holds(world: &World, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
 fn blame(world: &World, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> Option<Ty> {
     let budget = crate::compiler_control::CompilerControl::new(Default::default());
     blame_from_in(&budget, world, ModuleId(u32::MAX), ty, wanted, bounds).unwrap()
+}
+
+#[cfg(test)]
+fn holds_at(world: &World, from: ModuleId, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
+    let budget = crate::compiler_control::CompilerControl::new(Default::default());
+    holds_from_in(&budget, world, from, ty, wanted, bounds).unwrap()
 }
 
 #[cfg(test)]

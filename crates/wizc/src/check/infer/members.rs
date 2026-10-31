@@ -1,6 +1,7 @@
-use super::*;
 use crate::check::transaction::retire;
 use crate::compiler_control::materialize::{append_format, append_text, text_eq};
+
+use super::*;
 
 impl Checker<'_> {
     pub(super) fn infer_name(
@@ -452,67 +453,6 @@ impl Checker<'_> {
         })
     }
 
-    /// A function is a value only when its type says all a call needs, and a
-    /// function type has no place for an `inout` parameter's write-back, for a
-    /// `read` parameter's caller-kept ownership, or for the conformances an
-    /// interface bound takes.
-    fn refuse_fn_value(
-        &mut self,
-        id: FnId,
-        module: Option<&str>,
-        name: &str,
-        span: Span,
-    ) -> CheckResult<()> {
-        let dot = if module.is_some() { "." } else { "" };
-        let module = module.unwrap_or("");
-        let info = self.world.fn_info(id);
-        let mut inout = false;
-        let mut read = false;
-        for param in &info.params {
-            self.budget.work(1)?;
-            inout |= param.inout;
-            read |= param.read;
-        }
-        if inout {
-            self.error(
-                "inout-fn-value",
-                span,
-                format_text(
-                    self.budget,
-                    format_args!(
-                        "`{module}{dot}{name}` has an inout parameter, so it can only be called \
-                         directly, not passed as a value"
-                    ),
-                )?,
-            )?;
-        } else if read {
-            self.error(
-                "read-fn-value",
-                span,
-                format_text(
-                    self.budget,
-                    format_args!(
-                        "`{module}{dot}{name}` has a read parameter, so it can only be called \
-                         directly, not passed as a value: pass a closure that calls it"
-                    ),
-                )?,
-            )?;
-        } else if !info.witnesses.is_empty() {
-            self.error(
-                "bounded-fn-value",
-                span,
-                format_text(
-                    self.budget,
-                    format_args!(
-                        "`{module}{dot}{name}` has an interface bound, so it can only be called \
-                         directly, not passed as a value: pass a closure that calls it"
-                    ),
-                )?,
-            )?;
-        }
-        Ok(())
-    }
-
     pub(super) fn module_member(
         &mut self,
         expr: ExprId,
@@ -610,6 +550,7 @@ impl Checker<'_> {
             }
         }
     }
+
     pub(super) fn names_module_callable(&mut self, expr: ExprId) -> CheckResult<bool> {
         let ast = self.ast;
         let ExprKind::Field {
@@ -853,6 +794,67 @@ impl Checker<'_> {
         )?;
         materialize::error_type(self.budget)
     }
+
+    /// A function is a value only when its type says all a call needs, and a
+    /// function type has no place for an `inout` parameter's write-back, for a
+    /// `read` parameter's caller-kept ownership, or for the conformances an
+    /// interface bound takes.
+    fn refuse_fn_value(
+        &mut self,
+        id: FnId,
+        module: Option<&str>,
+        name: &str,
+        span: Span,
+    ) -> CheckResult<()> {
+        let dot = if module.is_some() { "." } else { "" };
+        let module = module.unwrap_or("");
+        let info = self.world.fn_info(id);
+        let mut inout = false;
+        let mut read = false;
+        for param in &info.params {
+            self.budget.work(1)?;
+            inout |= param.inout;
+            read |= param.read;
+        }
+        if inout {
+            self.error(
+                "inout-fn-value",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{module}{dot}{name}` has an inout parameter, so it can only be called \
+                         directly, not passed as a value"
+                    ),
+                )?,
+            )?;
+        } else if read {
+            self.error(
+                "read-fn-value",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{module}{dot}{name}` has a read parameter, so it can only be called \
+                         directly, not passed as a value: pass a closure that calls it"
+                    ),
+                )?,
+            )?;
+        } else if !info.witnesses.is_empty() {
+            self.error(
+                "bounded-fn-value",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{module}{dot}{name}` has an interface bound, so it can only be called \
+                         directly, not passed as a value: pass a closure that calls it"
+                    ),
+                )?,
+            )?;
+        }
+        Ok(())
+    }
 }
 
 fn declared_type(
@@ -863,6 +865,25 @@ fn declared_type(
 ) -> CheckResult<Option<TypeDef>> {
     budget.lookup(name.len() as u64)?;
     Ok(world.declared_type(module, name))
+}
+
+fn for_each_unique_candidate<T>(
+    budget: &dyn Budget,
+    candidates: &[BorrowedCandidate<'_, T>],
+    mut use_candidate: impl FnMut(&str) -> CheckResult<()>,
+) -> CheckResult<()> {
+    let mut previous: Option<&str> = None;
+    for candidate in candidates {
+        budget.work(1)?;
+        if let Some(previous) = previous
+            && text_eq(budget, previous, candidate.name)?
+        {
+            continue;
+        }
+        use_candidate(candidate.name)?;
+        previous = Some(candidate.name);
+    }
+    budget.poll()
 }
 
 fn enum_qualifier_in<'world>(
@@ -894,23 +915,4 @@ fn enum_qualifier_in<'world>(
         Ok(None)
     })?;
     Ok(name.unwrap_or(&world.enum_info(enm).name))
-}
-
-fn for_each_unique_candidate<T>(
-    budget: &dyn Budget,
-    candidates: &[BorrowedCandidate<'_, T>],
-    mut use_candidate: impl FnMut(&str) -> CheckResult<()>,
-) -> CheckResult<()> {
-    let mut previous: Option<&str> = None;
-    for candidate in candidates {
-        budget.work(1)?;
-        if let Some(previous) = previous
-            && text_eq(budget, previous, candidate.name)?
-        {
-            continue;
-        }
-        use_candidate(candidate.name)?;
-        previous = Some(candidate.name);
-    }
-    budget.poll()
 }

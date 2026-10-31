@@ -29,6 +29,42 @@ fn codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
+fn deep(n: usize) -> String {
+    format!(
+        include_str!("fixtures/embedded/templates/resilience/deep-01.wzi"),
+        "[".repeat(n),
+        "]".repeat(n)
+    )
+}
+
+/// The compiler work to refuse `depth` levels of nesting, parsing and checking.
+fn refusal_work(depth: usize) -> u64 {
+    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
+    let source = deep(depth);
+    std::thread::spawn(move || {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let module = project::analyze_source_with_request(
+            &request,
+            &wizc::RootDatabase::default(),
+            "main",
+            "main.wzi",
+            source,
+        )
+        .unwrap();
+        let session = Session::from_modules_with_request(&request, vec![module], 0).unwrap();
+        let found: Vec<_> = session
+            .diagnostics()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.diagnostic.code)
+            .collect();
+        assert_eq!(found, ["nesting-limit"]);
+        request.usage().work
+    })
+    .join()
+    .expect("the compiler thread finishes")
+}
+
 #[test]
 fn a_syntax_error_does_not_hide_the_type_errors() {
     let found = codes(include_str!(
@@ -149,14 +185,6 @@ fn closed_syntax_is_refused_once_and_the_rest_still_checks() {
     }
 }
 
-fn deep(n: usize) -> String {
-    format!(
-        include_str!("fixtures/embedded/templates/resilience/deep-01.wzi"),
-        "[".repeat(n),
-        "]".repeat(n)
-    )
-}
-
 #[test]
 fn nesting_within_the_limit_is_fine() {
     assert!(codes(&deep(200)).is_empty());
@@ -167,34 +195,6 @@ fn nesting_past_the_limit_is_one_diagnostic() {
     // Not two: the construct is skipped whole, so the list that contained it
     // is not then reported as a type nobody can infer.
     assert_eq!(codes(&deep(300)), vec!["nesting-limit"]);
-}
-
-/// The compiler work to refuse `depth` levels of nesting, parsing and checking.
-fn refusal_work(depth: usize) -> u64 {
-    use wizc::compiler_control::{CompilerProfile, CompilerRequest};
-    let source = deep(depth);
-    std::thread::spawn(move || {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let module = project::analyze_source_with_request(
-            &request,
-            &wizc::RootDatabase::default(),
-            "main",
-            "main.wzi",
-            source,
-        )
-        .unwrap();
-        let session = Session::from_modules_with_request(&request, vec![module], 0).unwrap();
-        let found: Vec<_> = session
-            .diagnostics()
-            .unwrap()
-            .iter()
-            .map(|entry| entry.diagnostic.code)
-            .collect();
-        assert_eq!(found, ["nesting-limit"]);
-        request.usage().work
-    })
-    .join()
-    .expect("the compiler thread finishes")
 }
 
 #[test]

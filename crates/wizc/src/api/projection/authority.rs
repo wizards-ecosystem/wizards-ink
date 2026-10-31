@@ -1,5 +1,3 @@
-use super::texts::add_len;
-use super::{Projection, push_node};
 use crate::api::retirement::RetireWithRequest;
 use crate::api::{CallableFacts, FnEffects};
 use crate::check::effects::EffectSet;
@@ -9,6 +7,9 @@ use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, copy_owned_text, format_owned_text, push_prepaid,
     retire_aggregate_owner, retire_text, text_eq, u64_len,
 };
+
+use super::texts::add_len;
+use super::{Projection, push_node};
 
 #[derive(Clone, Copy)]
 pub(super) enum ManifestKind {
@@ -76,124 +77,6 @@ impl Projection<'_, '_> {
             }
         }
         Ok(None)
-    }
-
-    fn authority_declaration(
-        &mut self,
-        id: FnId,
-    ) -> Result<crate::authority::ManifestDeclaration, CompilerError> {
-        let meter = self.request.control();
-        let info = self
-            .session
-            .checked
-            .world
-            .fns
-            .get(id.0 as usize)
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-        let index = self
-            .session
-            .module_index(info.module)
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-        let declared_at = self.locate(index, info.name_span)?;
-        admit_aggregate_owner(meter)?;
-        Ok(crate::authority::ManifestDeclaration {
-            module: copy_owned_text(meter, &self.session.checked.world.module(info.module).name)?,
-            name: copy_owned_text(meter, &info.name)?,
-            declared_at,
-            callable: self.function_facts(id)?,
-        })
-    }
-
-    fn authority_requirements(
-        &self,
-        ground: &EffectSet,
-        tests: bool,
-    ) -> Result<Vec<crate::authority::Requirement>, CompilerError> {
-        let meter = self.meter();
-        let world = &self.session.checked.world;
-        let canonical = world.effects.canonical_in(meter, ground)?;
-        let mut rows = Vec::new();
-        let mut capacity = 0;
-        for id in canonical.iter() {
-            meter.work(1)?;
-            let mut reached_by: Vec<String> = Vec::new();
-            let mut reached_capacity = 0;
-            let count = if tests {
-                world.tests.len()
-            } else {
-                world.fns.len()
-            };
-            for index in 0..count {
-                meter.work(1)?;
-                if !tests && !world.fns[index].is_pub {
-                    continue;
-                }
-                let found = if tests {
-                    self.session.checked.effects.tests.get(index)
-                } else {
-                    self.session.checked.effects.fns.get(index)
-                }
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-                let mut reached = false;
-                for effect in found.ground.iter() {
-                    meter.work(1)?;
-                    if world.effects.covers_with_budget(meter, id, effect)? {
-                        reached = true;
-                        break;
-                    }
-                }
-                if !reached {
-                    continue;
-                }
-                let name = if tests {
-                    format_owned_text(meter, format_args!("test \"{}\"", world.tests[index].name))?
-                } else {
-                    let info = &world.fns[index];
-                    format_owned_text(
-                        meter,
-                        format_args!("{}.{}", world.module(info.module).name, info.name),
-                    )?
-                };
-                let mut duplicate = false;
-                for existing in &reached_by {
-                    meter.work(1)?;
-                    if text_eq(meter, existing, &name)? {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if duplicate {
-                    retire_text(meter, &name)?;
-                } else {
-                    push_node(meter, &mut reached_by, &mut reached_capacity, name)?;
-                }
-            }
-            let mut key_bytes = 0;
-            for name in &reached_by {
-                meter.work(1)?;
-                add_len(meter, &mut key_bytes, name.len())?;
-            }
-            meter.sort(u64_len(meter, reached_by.len())?, key_bytes)?;
-            reached_by.sort();
-            let path = world.effects.path(id);
-            meter.work(u64_len(meter, path.len())?)?;
-            admit_aggregate_owner(meter)?;
-            let row = crate::authority::Requirement {
-                effect: copy_owned_text(meter, path)?,
-                full_authority: crate::authority::is_full_authority(path),
-                reached_by,
-            };
-            push_prepaid(meter, &mut rows, &mut capacity, row)?;
-        }
-        canonical.retire_in(meter)?;
-        let mut bytes = 0;
-        for row in &rows {
-            meter.work(1)?;
-            add_len(meter, &mut bytes, row.effect.len())?;
-        }
-        meter.sort(u64_len(meter, rows.len())?, bytes)?;
-        rows.sort_by(|a, b| a.effect.cmp(&b.effect));
-        Ok(rows)
     }
 
     pub(super) fn authority_category(
@@ -379,6 +262,124 @@ impl Projection<'_, '_> {
             ))
         });
         meter.poll()?;
+        Ok(rows)
+    }
+
+    fn authority_declaration(
+        &mut self,
+        id: FnId,
+    ) -> Result<crate::authority::ManifestDeclaration, CompilerError> {
+        let meter = self.request.control();
+        let info = self
+            .session
+            .checked
+            .world
+            .fns
+            .get(id.0 as usize)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+        let index = self
+            .session
+            .module_index(info.module)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+        let declared_at = self.locate(index, info.name_span)?;
+        admit_aggregate_owner(meter)?;
+        Ok(crate::authority::ManifestDeclaration {
+            module: copy_owned_text(meter, &self.session.checked.world.module(info.module).name)?,
+            name: copy_owned_text(meter, &info.name)?,
+            declared_at,
+            callable: self.function_facts(id)?,
+        })
+    }
+
+    fn authority_requirements(
+        &self,
+        ground: &EffectSet,
+        tests: bool,
+    ) -> Result<Vec<crate::authority::Requirement>, CompilerError> {
+        let meter = self.meter();
+        let world = &self.session.checked.world;
+        let canonical = world.effects.canonical_in(meter, ground)?;
+        let mut rows = Vec::new();
+        let mut capacity = 0;
+        for id in canonical.iter() {
+            meter.work(1)?;
+            let mut reached_by: Vec<String> = Vec::new();
+            let mut reached_capacity = 0;
+            let count = if tests {
+                world.tests.len()
+            } else {
+                world.fns.len()
+            };
+            for index in 0..count {
+                meter.work(1)?;
+                if !tests && !world.fns[index].is_pub {
+                    continue;
+                }
+                let found = if tests {
+                    self.session.checked.effects.tests.get(index)
+                } else {
+                    self.session.checked.effects.fns.get(index)
+                }
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                let mut reached = false;
+                for effect in found.ground.iter() {
+                    meter.work(1)?;
+                    if world.effects.covers_with_budget(meter, id, effect)? {
+                        reached = true;
+                        break;
+                    }
+                }
+                if !reached {
+                    continue;
+                }
+                let name = if tests {
+                    format_owned_text(meter, format_args!("test \"{}\"", world.tests[index].name))?
+                } else {
+                    let info = &world.fns[index];
+                    format_owned_text(
+                        meter,
+                        format_args!("{}.{}", world.module(info.module).name, info.name),
+                    )?
+                };
+                let mut duplicate = false;
+                for existing in &reached_by {
+                    meter.work(1)?;
+                    if text_eq(meter, existing, &name)? {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if duplicate {
+                    retire_text(meter, &name)?;
+                } else {
+                    push_node(meter, &mut reached_by, &mut reached_capacity, name)?;
+                }
+            }
+            let mut key_bytes = 0;
+            for name in &reached_by {
+                meter.work(1)?;
+                add_len(meter, &mut key_bytes, name.len())?;
+            }
+            meter.sort(u64_len(meter, reached_by.len())?, key_bytes)?;
+            reached_by.sort();
+            let path = world.effects.path(id);
+            meter.work(u64_len(meter, path.len())?)?;
+            admit_aggregate_owner(meter)?;
+            let row = crate::authority::Requirement {
+                effect: copy_owned_text(meter, path)?,
+                full_authority: crate::authority::is_full_authority(path),
+                reached_by,
+            };
+            push_prepaid(meter, &mut rows, &mut capacity, row)?;
+        }
+        canonical.retire_in(meter)?;
+        let mut bytes = 0;
+        for row in &rows {
+            meter.work(1)?;
+            add_len(meter, &mut bytes, row.effect.len())?;
+        }
+        meter.sort(u64_len(meter, rows.len())?, bytes)?;
+        rows.sort_by(|a, b| a.effect.cmp(&b.effect));
         Ok(rows)
     }
 }

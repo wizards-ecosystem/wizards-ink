@@ -1,5 +1,21 @@
 use super::*;
 
+pub(super) fn builtins<M: BootstrapProducer>(
+    meter: &M,
+    capacity: &mut u64,
+) -> Result<Vec<BuiltinSig>, M::Error> {
+    let mut output = vector(meter)?;
+    append(meter, &mut output, capacity)?;
+    checked::append(meter, &mut output, capacity)?;
+    numeric::append(meter, &mut output, capacity)?;
+    collections::append(meter, &mut output, capacity)?;
+    strings::append(meter, &mut output, capacity)?;
+    bytes::append(meter, &mut output, capacity)?;
+    runtime::append(meter, &mut output, capacity)?;
+    meter.poll()?;
+    Ok(output)
+}
+
 pub(super) fn append<M: BootstrapProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,
@@ -27,20 +43,4 @@ signature(meter, "bit_not", 0, sequence![meter; leaf(meter, || Ty::Int)?], leaf(
 signature(meter, "shl", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::Shl)?,
 signature(meter, "shr", 0, sequence![meter; leaf(meter, || Ty::Int)?, leaf(meter, || Ty::Int)?], leaf(meter, || Ty::Int)?, B::Shr)?];
     Ok(())
-}
-
-pub(super) fn builtins<M: BootstrapProducer>(
-    meter: &M,
-    capacity: &mut u64,
-) -> Result<Vec<BuiltinSig>, M::Error> {
-    let mut output = vector(meter)?;
-    append(meter, &mut output, capacity)?;
-    checked::append(meter, &mut output, capacity)?;
-    numeric::append(meter, &mut output, capacity)?;
-    collections::append(meter, &mut output, capacity)?;
-    strings::append(meter, &mut output, capacity)?;
-    bytes::append(meter, &mut output, capacity)?;
-    runtime::append(meter, &mut output, capacity)?;
-    meter.poll()?;
-    Ok(output)
 }

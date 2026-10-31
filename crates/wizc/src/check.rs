@@ -16,19 +16,25 @@ mod module_names;
 mod naming;
 mod output;
 mod replacement;
-pub use copy_variants::Decline;
-pub(crate) use copy_variants::Ownership;
-pub(crate) use output::{
-    FilenameDiagnostics, ModuleReferences, PreparedChecked, PreparedTemporaryChecked, ReadyChecked,
-};
 mod standalone;
 pub mod traits;
 mod transaction;
 pub mod types;
 pub mod world;
 
-#[cfg(test)]
-mod interfaces;
+pub use copy_variants::Decline;
+pub(crate) use copy_variants::Ownership;
+pub use definitions::{
+    DeterminismResultIdentity, EffectResultIdentity, InferenceKind, InferenceResult,
+    InferenceResultIdentity, LinearityResultIdentity, ReachResultIdentity, RetainedSemanticOwners,
+    ShapeKind, ShapeResult, ShapeResultIdentity,
+};
+pub(crate) use definitions::{
+    InferenceArchive, InferenceCounters, InferenceRequest, WorldReuse, with_inference_sources,
+};
+pub(crate) use output::{
+    FilenameDiagnostics, ModuleReferences, PreparedChecked, PreparedTemporaryChecked, ReadyChecked,
+};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -38,9 +44,12 @@ use crate::ast;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
 use crate::compiler_control::{CompilerError, CompilerProfile};
 use crate::diagnostics::{Diagnostic, Severity};
+
 use const_graph::ConstGraph;
 use types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
 use world::World;
+
+static BYTE: Ty = Ty::Fixed(crate::numeric::IntKind::U8);
 
 /// What a launch hands `main`. The checker decides it; everyone else reads it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -69,25 +78,6 @@ pub struct Checked {
     replacement_plan: Option<replacement::Plan>,
     copy_plan: Option<copy_variants::Plan>,
     execution_identity: Arc<()>,
-}
-
-#[derive(Debug)]
-pub(crate) struct ExecutionModule {
-    pub name: String,
-    pub path: String,
-    pub source: String,
-    pub ast: AstIdentity,
-    pub assembly: Weak<crate::project::AnalysisIdentity>,
-    pub is_prelude: bool,
-    pub has_syntax_errors: bool,
-}
-
-pub(crate) struct AstIdentity(pub usize);
-
-impl fmt::Debug for AstIdentity {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("<bound AST>")
-    }
 }
 
 impl Checked {
@@ -226,6 +216,25 @@ impl Checked {
             order.push(finished);
         }
         order
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct ExecutionModule {
+    pub name: String,
+    pub path: String,
+    pub source: String,
+    pub ast: AstIdentity,
+    pub assembly: Weak<crate::project::AnalysisIdentity>,
+    pub is_prelude: bool,
+    pub has_syntax_errors: bool,
+}
+
+pub(crate) struct AstIdentity(pub usize);
+
+impl fmt::Debug for AstIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("<bound AST>")
     }
 }
 
@@ -399,109 +408,6 @@ pub enum IndexKind {
     MapKey,
 }
 
-pub(crate) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
-    matches!(ast.expr(expr).kind, ast::ExprKind::Hole)
-        || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
-}
-
-/// The operands `expr` evaluates, up to and including the first that diverges at any depth.
-pub(crate) fn diverging_operands(
-    tables: &ModuleTables,
-    ast: &ast::Module,
-    expr: ast::ExprId,
-) -> Option<Vec<ast::ExprId>> {
-    let mut operands = operands(tables, ast, expr)?;
-    let last = operands
-        .iter()
-        .position(|&operand| diverges(tables, ast, operand))?;
-    operands.truncate(last + 1);
-    Some(operands)
-}
-
-/// Whether evaluating `expr` reaches, through operands at any depth, one that never yields.
-pub(crate) fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
-    let mut pending = vec![expr];
-    while let Some(expr) = pending.pop() {
-        if never_yields(tables, ast, expr) {
-            return true;
-        }
-        pending.extend(operands(tables, ast, expr).into_iter().flatten());
-    }
-    false
-}
-
-/// The operands `expr` always evaluates before it uses their values, in order.
-fn operands(
-    tables: &ModuleTables,
-    ast: &ast::Module,
-    expr: ast::ExprId,
-) -> Option<Vec<ast::ExprId>> {
-    use ast::{BinOp, ExprKind};
-    Some(match &ast.expr(expr).kind {
-        ExprKind::Field { base, .. } if !tables.name_res.contains_key(&expr) => vec![*base],
-        ExprKind::Index { base, index } => vec![*base, *index],
-        ExprKind::Unary { operand, .. } => vec![*operand],
-        ExprKind::Binary {
-            op: BinOp::And | BinOp::Or | BinOp::OrElse,
-            lhs,
-            ..
-        } => vec![*lhs],
-        ExprKind::Binary { lhs, rhs, .. } => vec![*lhs, *rhs],
-        ExprKind::MethodCall {
-            base,
-            optional: true,
-            ..
-        } => vec![*base],
-        ExprKind::MethodCall { base, args, .. } => std::iter::once(*base)
-            .chain(args.iter().map(|arg| arg.value))
-            .collect(),
-        ExprKind::Call { callee, args, .. } => {
-            (!matches!(ast.expr(*callee).kind, ExprKind::Name(_))
-                || never_yields(tables, ast, *callee))
-            .then_some(*callee)
-            .into_iter()
-            .chain(args.iter().map(|arg| arg.value))
-            .collect()
-        }
-        ExprKind::List(elems) | ExprKind::Tuple(elems) => elems.clone(),
-        _ => return None,
-    })
-}
-
-/// What an index projection names as a place, and whether it went through a map
-/// entry. Read by the checker and the query API, so the two cannot disagree.
-/// An index the checker never classified is not a place.
-pub fn index_projection(base: &Ty, kind: Option<IndexKind>) -> Option<(Ty, bool)> {
-    index_projection_target(base, kind).map(|(ty, through_map)| (ty.clone(), through_map))
-}
-
-pub(crate) fn index_projection_in(
-    budget: &dyn Budget,
-    base: &Ty,
-    kind: Option<IndexKind>,
-) -> Result<Option<(Ty, bool)>, CompilerError> {
-    budget.work(1)?;
-    let Some((ty, through_map)) = index_projection_target(base, kind) else {
-        return Ok(None);
-    };
-    let retirement = ty.retirement_work_in(budget)?;
-    budget.work(retirement)?;
-    budget.nodes(1)?;
-    Ok(Some((ty.copy_in(budget)?, through_map)))
-}
-
-static BYTE: Ty = Ty::Fixed(crate::numeric::IntKind::U8);
-
-fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, bool)> {
-    match (base, kind?) {
-        (Ty::List(element), IndexKind::ListIndex) => Some((element, false)),
-        (Ty::List(_) | Ty::Bytes, IndexKind::ListSlice) => Some((base, false)),
-        (Ty::Bytes, IndexKind::ListIndex) => Some((&BYTE, false)),
-        (Ty::Map(_, value), IndexKind::MapKey) => Some((value, true)),
-        _ => None,
-    }
-}
-
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PatRes {
     Binding(u32),
@@ -545,6 +451,66 @@ pub enum CaptureSource {
     Capture(u32),
 }
 
+/// Where the standard sources sit among a program's modules.
+#[derive(Clone, Copy)]
+pub(crate) struct StandardModules {
+    pub(crate) prelude: usize,
+    pub(crate) json: Option<usize>,
+}
+
+/// The operands `expr` evaluates, up to and including the first that diverges at any depth.
+pub(crate) fn diverging_operands(
+    tables: &ModuleTables,
+    ast: &ast::Module,
+    expr: ast::ExprId,
+) -> Option<Vec<ast::ExprId>> {
+    let mut operands = operands(tables, ast, expr)?;
+    let last = operands
+        .iter()
+        .position(|&operand| diverges(tables, ast, operand))?;
+    operands.truncate(last + 1);
+    Some(operands)
+}
+
+/// Whether evaluating `expr` reaches, through operands at any depth, one that never yields.
+pub(crate) fn diverges(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+    let mut pending = vec![expr];
+    while let Some(expr) = pending.pop() {
+        if never_yields(tables, ast, expr) {
+            return true;
+        }
+        pending.extend(operands(tables, ast, expr).into_iter().flatten());
+    }
+    false
+}
+
+pub(crate) fn never_yields(tables: &ModuleTables, ast: &ast::Module, expr: ast::ExprId) -> bool {
+    matches!(ast.expr(expr).kind, ast::ExprKind::Hole)
+        || matches!(tables.expr_tys.get(&expr), Some(Ty::Never))
+}
+
+/// What an index projection names as a place, and whether it went through a map
+/// entry. Read by the checker and the query API, so the two cannot disagree.
+/// An index the checker never classified is not a place.
+pub fn index_projection(base: &Ty, kind: Option<IndexKind>) -> Option<(Ty, bool)> {
+    index_projection_target(base, kind).map(|(ty, through_map)| (ty.clone(), through_map))
+}
+
+pub(crate) fn index_projection_in(
+    budget: &dyn Budget,
+    base: &Ty,
+    kind: Option<IndexKind>,
+) -> Result<Option<(Ty, bool)>, CompilerError> {
+    budget.work(1)?;
+    let Some((ty, through_map)) = index_projection_target(base, kind) else {
+        return Ok(None);
+    };
+    let retirement = ty.retirement_work_in(budget)?;
+    budget.work(retirement)?;
+    budget.nodes(1)?;
+    Ok(Some((ty.copy_in(budget)?, through_map)))
+}
+
 /// Checks a loaded program. `modules` come in dependency-safe order with the
 /// entry last is not required: imports are resolved by name.
 /// Checks a program, which always includes the prelude.
@@ -580,13 +546,6 @@ pub(crate) fn check_program_with_prelude(
     all.finish_checked(budget, result)
 }
 
-/// Where the standard sources sit among a program's modules.
-#[derive(Clone, Copy)]
-pub(crate) struct StandardModules {
-    pub(crate) prelude: usize,
-    pub(crate) json: Option<usize>,
-}
-
 pub(crate) fn check_loaded_program(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
@@ -596,15 +555,6 @@ pub(crate) fn check_loaded_program(
     check_all(budget, modules, entry, standard, None)
 }
 
-pub use definitions::{
-    DeterminismResultIdentity, EffectResultIdentity, InferenceKind, InferenceResult,
-    InferenceResultIdentity, LinearityResultIdentity, ReachResultIdentity, RetainedSemanticOwners,
-    ShapeKind, ShapeResult, ShapeResultIdentity,
-};
-pub(crate) use definitions::{
-    InferenceArchive, InferenceCounters, InferenceRequest, WorldReuse, with_inference_sources,
-};
-
 pub(crate) fn check_loaded_program_recording(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
@@ -613,6 +563,54 @@ pub(crate) fn check_loaded_program_recording(
     inference: &mut InferenceRequest<'_>,
 ) -> Result<PreparedChecked, CompilerError> {
     check_all(budget, modules, entry, standard, Some(inference))
+}
+
+/// The operands `expr` always evaluates before it uses their values, in order.
+fn operands(
+    tables: &ModuleTables,
+    ast: &ast::Module,
+    expr: ast::ExprId,
+) -> Option<Vec<ast::ExprId>> {
+    use ast::{BinOp, ExprKind};
+    Some(match &ast.expr(expr).kind {
+        ExprKind::Field { base, .. } if !tables.name_res.contains_key(&expr) => vec![*base],
+        ExprKind::Index { base, index } => vec![*base, *index],
+        ExprKind::Unary { operand, .. } => vec![*operand],
+        ExprKind::Binary {
+            op: BinOp::And | BinOp::Or | BinOp::OrElse,
+            lhs,
+            ..
+        } => vec![*lhs],
+        ExprKind::Binary { lhs, rhs, .. } => vec![*lhs, *rhs],
+        ExprKind::MethodCall {
+            base,
+            optional: true,
+            ..
+        } => vec![*base],
+        ExprKind::MethodCall { base, args, .. } => std::iter::once(*base)
+            .chain(args.iter().map(|arg| arg.value))
+            .collect(),
+        ExprKind::Call { callee, args, .. } => {
+            (!matches!(ast.expr(*callee).kind, ExprKind::Name(_))
+                || never_yields(tables, ast, *callee))
+            .then_some(*callee)
+            .into_iter()
+            .chain(args.iter().map(|arg| arg.value))
+            .collect()
+        }
+        ExprKind::List(elems) | ExprKind::Tuple(elems) => elems.clone(),
+        _ => return None,
+    })
+}
+
+fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, bool)> {
+    match (base, kind?) {
+        (Ty::List(element), IndexKind::ListIndex) => Some((element, false)),
+        (Ty::List(_) | Ty::Bytes, IndexKind::ListSlice) => Some((base, false)),
+        (Ty::Bytes, IndexKind::ListIndex) => Some((&BYTE, false)),
+        (Ty::Map(_, value), IndexKind::MapKey) => Some((value, true)),
+        _ => None,
+    }
 }
 
 fn check_all(
@@ -1392,6 +1390,9 @@ mod control_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod interfaces;
 
 #[cfg(test)]
 mod tests;

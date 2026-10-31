@@ -1,8 +1,10 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-use crate::project::{self, ModuleData};
+
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use crate::project::{self, ModuleData};
 
 const MAIN: ModuleId = ModuleId(STD_MODULES as u32);
 
@@ -11,6 +13,66 @@ fn close(token: Token) {\n match token { Token(n: _) => {} }\n}\n\
 fn unbounded<T>(xs: List<T>) -> Int {\n xs.len()\n}\n\
 fn relay<T>(xs: List<T>) -> Int {\n unbounded(xs)\n}\n\
 fn main() {\n let names = [\"a\"]\n let _ = relay(names)\n let _ = unbounded(names)\n let _ = relay([Token(n: 1)])\n}\n";
+
+#[derive(Clone, Copy)]
+enum Stop {
+    AllocationFailure,
+    Cancel,
+    Panic,
+}
+
+struct StopBudget {
+    control: CompilerControl,
+    polls: Cell<usize>,
+    target: usize,
+    stop: Stop,
+}
+
+impl StopBudget {
+    fn new(target: usize, stop: Stop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            polls: Cell::new(0),
+            target,
+            stop,
+        }
+    }
+}
+
+impl Budget for StopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<()> {
+        self.control.charge(usage)
+    }
+    fn poll(&self) -> Result<()> {
+        let next = self.polls.get() + 1;
+        self.polls.set(next);
+        if next == self.target {
+            match self.stop {
+                Stop::AllocationFailure => {
+                    return Err(self.control.stop_error(CompilerError::AllocationFailed));
+                }
+                Stop::Cancel => {
+                    self.control.cancel_handle().cancel();
+                }
+                Stop::Panic => panic!("copy plan construction"),
+            }
+        }
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Backend {
+    Vm,
+    Tree,
+    Native,
+}
 
 fn fixture(source: &str) -> (Vec<ModuleData>, crate::check::Checked) {
     let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
@@ -68,6 +130,78 @@ fn calls_to(checked: &crate::check::Checked, callee: FnId) -> Vec<(ExprId, Vec<c
         .collect::<Vec<_>>();
     calls.sort_by_key(|(expr, _)| expr.0);
     calls
+}
+
+fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+/// Runs a cost template at `count` and returns what it printed with the heap
+/// counters of the run, with the Copy plans or, for the control, without them.
+fn counted(
+    template: &str,
+    count: u64,
+    backend: Backend,
+    copy: bool,
+) -> (String, crate::interp::heap::RuntimeCounters) {
+    let source = template.replace("COUNT", &count.to_string());
+    let module = project::analyze_source("main", "main.wzi", source).unwrap();
+    let modules = project::with_prelude(vec![module]).unwrap();
+    let mut checked = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.tables(MAIN).diagnostics
+    );
+    if !copy {
+        checked.drop_copy_plan();
+    }
+    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
+    let seed = crate::interp::eval::TEST_SEED;
+    let mut out = Vec::new();
+    let output = match backend {
+        Backend::Vm | Backend::Tree => {
+            crate::interp::heap::reset_counters();
+            let result = match backend {
+                Backend::Vm => crate::vm::run_main(&checked, &units, vec![], seed, &mut out),
+                _ => crate::interp::run_main(&checked, &units, vec![], seed, &mut out),
+            };
+            result.unwrap();
+            String::from_utf8(out).unwrap()
+        }
+        Backend::Native => {
+            let program = crate::vm::compile(&checked, &units).unwrap();
+            let native = crate::native::NativeProgram::compile(&program).unwrap();
+            let launch = crate::authority::Launch::unflagged(&checked);
+            let profile = crate::execution::ExecutionProfile::default();
+            let mut driver = crate::runtime::SimulationDriver::with_profile(seed, profile);
+            crate::interp::heap::reset_counters();
+            let outcome = crate::vm::run_main_on(
+                &checked,
+                &units,
+                &launch,
+                &mut driver,
+                profile,
+                Some(crate::vm::NativeTier {
+                    program: &program,
+                    native: &native,
+                }),
+            );
+            assert_eq!((outcome.code, outcome.failure), (0, None));
+            driver.stdout.clone()
+        }
+    };
+    let counters = crate::interp::heap::counters();
+    crate::interp::heap::stop_counters();
+    (output, counters)
 }
 
 #[test]
@@ -166,71 +300,6 @@ fn closures_tasks_and_defaults_join_the_plan_and_requirements_decline_it() {
         .collect();
     assert_eq!(requirements.len(), 1, "{plan:?}");
     assert_eq!(requirements[0].reason, Decline::Requirement);
-}
-
-#[derive(Clone, Copy)]
-enum Stop {
-    AllocationFailure,
-    Cancel,
-    Panic,
-}
-
-struct StopBudget {
-    control: CompilerControl,
-    polls: Cell<usize>,
-    target: usize,
-    stop: Stop,
-}
-
-impl StopBudget {
-    fn new(target: usize, stop: Stop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            polls: Cell::new(0),
-            target,
-            stop,
-        }
-    }
-}
-
-impl Budget for StopBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<()> {
-        self.control.charge(usage)
-    }
-    fn poll(&self) -> Result<()> {
-        let next = self.polls.get() + 1;
-        self.polls.set(next);
-        if next == self.target {
-            match self.stop {
-                Stop::AllocationFailure => {
-                    return Err(self.control.stop_error(CompilerError::AllocationFailed));
-                }
-                Stop::Cancel => {
-                    self.control.cancel_handle().cancel();
-                }
-                Stop::Panic => panic!("copy plan construction"),
-            }
-        }
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-fn control(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
 }
 
 #[test]
@@ -342,73 +411,6 @@ fn a_failed_publication_keeps_the_previous_copy_plan() {
         assert_eq!(target_copy.as_ref().unwrap().variants.as_ptr(), variants);
         assert_eq!(format!("{:?}", target_copy.as_ref().unwrap()), contents);
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Backend {
-    Vm,
-    Tree,
-    Native,
-}
-
-/// Runs a cost template at `count` and returns what it printed with the heap
-/// counters of the run, with the Copy plans or, for the control, without them.
-fn counted(
-    template: &str,
-    count: u64,
-    backend: Backend,
-    copy: bool,
-) -> (String, crate::interp::heap::RuntimeCounters) {
-    let source = template.replace("COUNT", &count.to_string());
-    let module = project::analyze_source("main", "main.wzi", source).unwrap();
-    let modules = project::with_prelude(vec![module]).unwrap();
-    let mut checked = project::check_modules(&modules, 0).unwrap();
-    assert!(
-        !checked.has_errors(),
-        "{:?}",
-        checked.tables(MAIN).diagnostics
-    );
-    if !copy {
-        checked.drop_copy_plan();
-    }
-    let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
-    let seed = crate::interp::eval::TEST_SEED;
-    let mut out = Vec::new();
-    let output = match backend {
-        Backend::Vm | Backend::Tree => {
-            crate::interp::heap::reset_counters();
-            let result = match backend {
-                Backend::Vm => crate::vm::run_main(&checked, &units, vec![], seed, &mut out),
-                _ => crate::interp::run_main(&checked, &units, vec![], seed, &mut out),
-            };
-            result.unwrap();
-            String::from_utf8(out).unwrap()
-        }
-        Backend::Native => {
-            let program = crate::vm::compile(&checked, &units).unwrap();
-            let native = crate::native::NativeProgram::compile(&program).unwrap();
-            let launch = crate::authority::Launch::unflagged(&checked);
-            let profile = crate::execution::ExecutionProfile::default();
-            let mut driver = crate::runtime::SimulationDriver::with_profile(seed, profile);
-            crate::interp::heap::reset_counters();
-            let outcome = crate::vm::run_main_on(
-                &checked,
-                &units,
-                &launch,
-                &mut driver,
-                profile,
-                Some(crate::vm::NativeTier {
-                    program: &program,
-                    native: &native,
-                }),
-            );
-            assert_eq!((outcome.code, outcome.failure), (0, None));
-            driver.stdout.clone()
-        }
-    };
-    let counters = crate::interp::heap::counters();
-    crate::interp::heap::stop_counters();
-    (output, counters)
 }
 
 /// Every path a Copy instantiation slices a list on (a direct call, a closure it

@@ -1,7 +1,8 @@
+use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::check::transaction::TransferredVec;
 use crate::check::transaction::retire;
 use crate::compiler_control::materialize::Budget;
@@ -180,6 +181,51 @@ fn publish_two_diagnostics(
     )
 }
 
+fn recursive_component_lifecycle(budget: &dyn Budget) -> Result<(), CompilerError> {
+    let mut graph = sequence(budget, 5)?;
+    for edges in [&[1][..], &[2], &[1], &[2], &[]] {
+        let mut row = OrderedSet::<FnId>::new_in(budget)?;
+        for &edge in edges {
+            row.insert_in(budget, FnId(edge))?;
+        }
+        graph.push(row);
+    }
+    let solved = components(budget, &graph, |id| id.0 as usize)?;
+    assert_eq!(solved.members.len(), 4);
+    assert_eq!(solved.owners[1], solved.owners[2]);
+    assert!(solved.owners[0] < solved.owners[1]);
+    assert!(solved.owners[3] < solved.owners[1]);
+    assert_eq!(solved.callers[1], [0, 2]);
+    let mut progress = Progress::new(budget, 5, None)?;
+    let mut queue = sequence(budget, 0)?;
+    let mut capacity = 0;
+    let mut queued = sequence(budget, 5)?;
+    for _ in 0..5 {
+        budget.nodes(1)?;
+        queued.push(retire::admit(budget, 1, || false)?);
+    }
+    for group in solved.members.iter().rev() {
+        for &index in group {
+            wake(budget, index, &mut queue, &mut capacity, &mut queued)?;
+            wake(budget, index, &mut queue, &mut capacity, &mut queued)?;
+        }
+        assert_eq!(queue.len(), group.len());
+        while let Some(index) = pop_index(budget, &mut queue)? {
+            queued[index] = false;
+            let slots = SlotEffects::new_in(budget)?;
+            progress.enter(budget, index)?;
+            retire::finish(budget, slots, Ok(()))?;
+        }
+    }
+    assert!(progress.observed.iter().all(|observed| *observed));
+    assert!(queued.iter().all(|queued| !queued));
+    retire::finish(budget, progress, Ok(()))?;
+    retire::finish(budget, queue, Ok(()))?;
+    retire::finish(budget, queued, Ok(()))?;
+    retire::finish(budget, solved, Ok(()))?;
+    retire::finish(budget, graph, Ok(()))
+}
+
 #[test]
 fn mismatched_module_tables_invalidate_the_check_before_any_walk() {
     let budget = CompilerControl::new(Default::default());
@@ -314,51 +360,6 @@ fn diagnostic_batch_builder_and_every_terminal_poll_are_atomic() {
             assert_eq!(storage[0].diagnostic_capacity(), 0);
         }
     }
-}
-
-fn recursive_component_lifecycle(budget: &dyn Budget) -> Result<(), CompilerError> {
-    let mut graph = sequence(budget, 5)?;
-    for edges in [&[1][..], &[2], &[1], &[2], &[]] {
-        let mut row = OrderedSet::<FnId>::new_in(budget)?;
-        for &edge in edges {
-            row.insert_in(budget, FnId(edge))?;
-        }
-        graph.push(row);
-    }
-    let solved = components(budget, &graph, |id| id.0 as usize)?;
-    assert_eq!(solved.members.len(), 4);
-    assert_eq!(solved.owners[1], solved.owners[2]);
-    assert!(solved.owners[0] < solved.owners[1]);
-    assert!(solved.owners[3] < solved.owners[1]);
-    assert_eq!(solved.callers[1], [0, 2]);
-    let mut progress = Progress::new(budget, 5, None)?;
-    let mut queue = sequence(budget, 0)?;
-    let mut capacity = 0;
-    let mut queued = sequence(budget, 5)?;
-    for _ in 0..5 {
-        budget.nodes(1)?;
-        queued.push(retire::admit(budget, 1, || false)?);
-    }
-    for group in solved.members.iter().rev() {
-        for &index in group {
-            wake(budget, index, &mut queue, &mut capacity, &mut queued)?;
-            wake(budget, index, &mut queue, &mut capacity, &mut queued)?;
-        }
-        assert_eq!(queue.len(), group.len());
-        while let Some(index) = pop_index(budget, &mut queue)? {
-            queued[index] = false;
-            let slots = SlotEffects::new_in(budget)?;
-            progress.enter(budget, index)?;
-            retire::finish(budget, slots, Ok(()))?;
-        }
-    }
-    assert!(progress.observed.iter().all(|observed| *observed));
-    assert!(queued.iter().all(|queued| !queued));
-    retire::finish(budget, progress, Ok(()))?;
-    retire::finish(budget, queue, Ok(()))?;
-    retire::finish(budget, queued, Ok(()))?;
-    retire::finish(budget, solved, Ok(()))?;
-    retire::finish(budget, graph, Ok(()))
 }
 
 #[test]

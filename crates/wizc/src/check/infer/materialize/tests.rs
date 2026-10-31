@@ -1,7 +1,9 @@
 use super::*;
+
+use std::cell::{Cell, RefCell};
+
 use crate::check::transaction::retire;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-use std::cell::{Cell, RefCell};
 
 struct RecordingBudget {
     control: CompilerControl,

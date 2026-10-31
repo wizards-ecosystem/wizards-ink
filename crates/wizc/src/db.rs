@@ -42,6 +42,18 @@ pub(crate) struct QueryCounters {
     inference: crate::check::InferenceCounters,
 }
 
+impl QueryCounters {
+    fn snapshot(&self) -> QueryCounts {
+        QueryCounts {
+            lex: self.lex.load(Ordering::Relaxed),
+            parse: self.parse.load(Ordering::Relaxed),
+            lower: self.lower.load(Ordering::Relaxed),
+            analyze: self.analyze.load(Ordering::Relaxed),
+            check: self.check.load(Ordering::Relaxed),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct SemanticQueryCounts {
     pub inference_executions: u64,
@@ -60,18 +72,6 @@ pub struct SemanticQueryCounts {
     pub shape_reuses: u64,
     pub shape_iterations: u64,
     pub shape_component_solves: u64,
-}
-
-impl QueryCounters {
-    fn snapshot(&self) -> QueryCounts {
-        QueryCounts {
-            lex: self.lex.load(Ordering::Relaxed),
-            parse: self.parse.load(Ordering::Relaxed),
-            lower: self.lower.load(Ordering::Relaxed),
-            analyze: self.analyze.load(Ordering::Relaxed),
-            check: self.check.load(Ordering::Relaxed),
-        }
-    }
 }
 
 pub(crate) trait Db {
@@ -96,18 +96,28 @@ impl Database {
     }
 }
 
+impl Db for Database {
+    fn query_counters(&self) -> &QueryCounters {
+        &self.counters
+    }
+
+    fn operation_context(&self) -> &operation::OperationContext {
+        &self.operation
+    }
+
+    fn arena_store(&self) -> &Arc<accounting::ArenaStore> {
+        &self.arenas
+    }
+
+    fn uses(&self) -> &root::scoped::Uses {
+        &self.uses
+    }
+}
+
 /// The exclusive owner of one incremental compiler database.
 #[derive(Default)]
 pub struct RootDatabase {
     database: Database,
-}
-
-impl fmt::Debug for RootDatabase {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("RootDatabase")
-            .finish_non_exhaustive()
-    }
 }
 
 impl RootDatabase {
@@ -161,20 +171,10 @@ impl RootDatabase {
     }
 }
 
-impl Db for Database {
-    fn query_counters(&self) -> &QueryCounters {
-        &self.counters
-    }
-
-    fn operation_context(&self) -> &operation::OperationContext {
-        &self.operation
-    }
-
-    fn arena_store(&self) -> &Arc<accounting::ArenaStore> {
-        &self.arenas
-    }
-
-    fn uses(&self) -> &root::scoped::Uses {
-        &self.uses
+impl fmt::Debug for RootDatabase {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RootDatabase")
+            .finish_non_exhaustive()
     }
 }

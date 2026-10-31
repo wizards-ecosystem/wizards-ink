@@ -1,35 +1,13 @@
-use super::*;
+mod patterns;
+
+pub(super) use patterns::{copy_pat_args, copy_pat_kind};
+
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::allocation::prepare_box;
 use crate::compiler_control::materialize::{Prepaid, RetirementPermit, copy_text, reserve_vec};
 use crate::numeric::{FloatKind, IntKind};
 
-mod patterns;
-pub(super) use patterns::{copy_pat_args, copy_pat_kind};
-#[cfg(test)]
-mod tests;
-
-fn record(budget: &dyn Budget) -> CheckResult<()> {
-    budget.work(1)?;
-    budget.nodes(1)
-}
-
-pub(super) fn sequence<T, U>(
-    budget: &dyn Budget,
-    values: &[T],
-    mut copy: impl FnMut(&T) -> CheckResult<U>,
-) -> CheckResult<Vec<U>> {
-    budget.nodes(1)?;
-    let mut output = RetirementPermit::new(budget, 1)?.create(Vec::new);
-    reserve_vec(budget, output.as_mut(), &mut 0, values.len())?;
-    for value in values {
-        budget.work(1)?;
-        let value = copy(value)?;
-        output.as_mut().push(value);
-    }
-    budget.poll()?;
-    Ok(output.into_inner())
-}
+use super::*;
 
 pub(super) fn copy_value_def(budget: &dyn Budget, value: &ValueDef) -> CheckResult<ValueDef> {
     record(budget)?;
@@ -51,32 +29,6 @@ pub(super) fn copy_function_value(
     Ok(ValueDef::Fns(functions.copy_in(budget)?))
 }
 
-pub(super) fn copy_name(budget: &dyn Budget, value: &ast::Name) -> CheckResult<ast::Name> {
-    record(budget)?;
-    Ok(ast::Name {
-        text: copy_text(budget, &value.text)?,
-        span: value.span,
-    })
-}
-
-pub(super) fn copy_arg(budget: &dyn Budget, value: &ast::Arg) -> CheckResult<ast::Arg> {
-    record(budget)?;
-    Ok(ast::Arg {
-        label: value
-            .label
-            .as_ref()
-            .map(|name| copy_name(budget, name))
-            .transpose()?,
-        value: value.value,
-        is_ref: value.is_ref,
-        is_base: value.is_base,
-    })
-}
-
-pub(super) fn copy_args(budget: &dyn Budget, values: &[ast::Arg]) -> CheckResult<Vec<ast::Arg>> {
-    sequence(budget, values, |value| copy_arg(budget, value))
-}
-
 pub(super) fn without_arg(
     budget: &dyn Budget,
     values: Vec<ast::Arg>,
@@ -92,18 +44,6 @@ pub(super) fn without_arg(
         }
     }
     Ok(output)
-}
-
-pub(super) fn copy_tys(budget: &dyn Budget, values: &[Ty]) -> CheckResult<Vec<Ty>> {
-    sequence(budget, values, |value| value.copy_in(budget))
-}
-
-pub(super) fn instantiate_tys(
-    budget: &dyn Budget,
-    values: &[Ty],
-    args: &[Ty],
-) -> CheckResult<Vec<Ty>> {
-    sequence(budget, values, |value| value.instantiate_in(args, budget))
 }
 
 pub(super) fn copy_optional_ty(budget: &dyn Budget, value: Option<&Ty>) -> CheckResult<Option<Ty>> {
@@ -233,122 +173,6 @@ pub(super) fn used_bindings<'probes>(
     output.truncate(retained);
     budget.poll()?;
     Ok(output)
-}
-
-pub(super) fn copy_arms(
-    budget: &dyn Budget,
-    values: &[ast::MatchArm],
-) -> CheckResult<Vec<ast::MatchArm>> {
-    sequence(budget, values, |value| {
-        record(budget)?;
-        Ok(ast::MatchArm {
-            pat: value.pat,
-            guard: value.guard,
-            body: value.body,
-        })
-    })
-}
-
-pub(super) fn copy_stmt(budget: &dyn Budget, value: &ast::Stmt) -> CheckResult<ast::Stmt> {
-    record(budget)?;
-    let kind = match &value.kind {
-        ast::StmtKind::Let {
-            mutable,
-            target,
-            ty,
-            value,
-        } => ast::StmtKind::Let {
-            mutable: *mutable,
-            target: *target,
-            ty: *ty,
-            value: *value,
-        },
-        ast::StmtKind::Assign { target, op, value } => ast::StmtKind::Assign {
-            target: *target,
-            op: *op,
-            value: *value,
-        },
-        ast::StmtKind::Expr(expr) => ast::StmtKind::Expr(*expr),
-        ast::StmtKind::RejectedFunction(function) => {
-            ast::StmtKind::RejectedFunction(copy_rejected_function(budget, function)?)
-        }
-        ast::StmtKind::Loop(kind) => ast::StmtKind::Loop(match kind {
-            ast::LoopKind::Iter {
-                inout,
-                pat,
-                iterable,
-                body,
-            } => ast::LoopKind::Iter {
-                inout: *inout,
-                pat: *pat,
-                iterable: *iterable,
-                body: *body,
-            },
-            ast::LoopKind::While { condition, body } => ast::LoopKind::While {
-                condition: *condition,
-                body: *body,
-            },
-            ast::LoopKind::Infinite { body } => ast::LoopKind::Infinite { body: *body },
-        }),
-        ast::StmtKind::Assert { cond, message } => ast::StmtKind::Assert {
-            cond: *cond,
-            message: *message,
-        },
-    };
-    Ok(ast::Stmt {
-        kind,
-        span: value.span,
-    })
-}
-
-fn copy_rejected_function(
-    budget: &dyn Budget,
-    function: &ast::RejectedFunction,
-) -> CheckResult<ast::RejectedFunction> {
-    record(budget)?;
-    Ok(ast::RejectedFunction {
-        name: copy_name(budget, &function.name)?,
-        generics: sequence(budget, &function.generics, |generic| {
-            record(budget)?;
-            Ok(ast::GenericParam {
-                name: copy_name(budget, &generic.name)?,
-                bounds: sequence(budget, &generic.bounds, |bound| Ok(*bound))?,
-            })
-        })?,
-        params: sequence(budget, &function.params, |param| {
-            record(budget)?;
-            Ok(ast::Param {
-                pattern: param.pattern,
-                inout: param.inout,
-                read: param.read,
-                ty: param.ty,
-                default: param.default,
-            })
-        })?,
-        ret: function.ret,
-        uses: function
-            .uses
-            .as_ref()
-            .map(|uses| {
-                record(budget)?;
-                Ok::<_, CompilerError>(ast::UsesClause {
-                    effects: sequence(budget, &uses.effects, |effect| {
-                        record(budget)?;
-                        Ok(ast::EffectPath {
-                            segments: sequence(budget, &effect.segments, |name| {
-                                copy_name(budget, name)
-                            })?,
-                            span: effect.span,
-                        })
-                    })?,
-                    span: uses.span,
-                })
-            })
-            .transpose()?,
-        sig_end: function.sig_end,
-        body: function.body,
-        span: function.span,
-    })
 }
 
 pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResult<ExprKind> {
@@ -496,33 +320,100 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
     })
 }
 
-fn type_owner(budget: &dyn Budget) -> CheckResult<RetirementPermit> {
+pub(super) fn copy_args(budget: &dyn Budget, values: &[ast::Arg]) -> CheckResult<Vec<ast::Arg>> {
+    sequence(budget, values, |value| copy_arg(budget, value))
+}
+
+pub(super) fn copy_arg(budget: &dyn Budget, value: &ast::Arg) -> CheckResult<ast::Arg> {
     record(budget)?;
-    RetirementPermit::new(budget, 1)
+    Ok(ast::Arg {
+        label: value
+            .label
+            .as_ref()
+            .map(|name| copy_name(budget, name))
+            .transpose()?,
+        value: value.value,
+        is_ref: value.is_ref,
+        is_base: value.is_base,
+    })
 }
 
-fn boxed(budget: &dyn Budget, value: Ty) -> CheckResult<Box<Ty>> {
-    budget.storage(LOGICAL_SLOT_BYTES)?;
-    let owner = RetirementPermit::new(budget, 1)?;
-    let reservation = prepare_box(budget)?;
-    Ok(owner.create(|| reservation.write(value)).into_inner())
+pub(super) fn copy_name(budget: &dyn Budget, value: &ast::Name) -> CheckResult<ast::Name> {
+    record(budget)?;
+    Ok(ast::Name {
+        text: copy_text(budget, &value.text)?,
+        span: value.span,
+    })
 }
 
-fn scalar_type(budget: &dyn Budget, make: impl FnOnce() -> Ty) -> CheckResult<Ty> {
-    Ok(type_owner(budget)?.create(make).into_inner())
+pub(super) fn copy_arms(
+    budget: &dyn Budget,
+    values: &[ast::MatchArm],
+) -> CheckResult<Vec<ast::MatchArm>> {
+    sequence(budget, values, |value| {
+        record(budget)?;
+        Ok(ast::MatchArm {
+            pat: value.pat,
+            guard: value.guard,
+            body: value.body,
+        })
+    })
+}
+
+pub(super) fn copy_stmt(budget: &dyn Budget, value: &ast::Stmt) -> CheckResult<ast::Stmt> {
+    record(budget)?;
+    let kind = match &value.kind {
+        ast::StmtKind::Let {
+            mutable,
+            target,
+            ty,
+            value,
+        } => ast::StmtKind::Let {
+            mutable: *mutable,
+            target: *target,
+            ty: *ty,
+            value: *value,
+        },
+        ast::StmtKind::Assign { target, op, value } => ast::StmtKind::Assign {
+            target: *target,
+            op: *op,
+            value: *value,
+        },
+        ast::StmtKind::Expr(expr) => ast::StmtKind::Expr(*expr),
+        ast::StmtKind::RejectedFunction(function) => {
+            ast::StmtKind::RejectedFunction(copy_rejected_function(budget, function)?)
+        }
+        ast::StmtKind::Loop(kind) => ast::StmtKind::Loop(match kind {
+            ast::LoopKind::Iter {
+                inout,
+                pat,
+                iterable,
+                body,
+            } => ast::LoopKind::Iter {
+                inout: *inout,
+                pat: *pat,
+                iterable: *iterable,
+                body: *body,
+            },
+            ast::LoopKind::While { condition, body } => ast::LoopKind::While {
+                condition: *condition,
+                body: *body,
+            },
+            ast::LoopKind::Infinite { body } => ast::LoopKind::Infinite { body: *body },
+        }),
+        ast::StmtKind::Assert { cond, message } => ast::StmtKind::Assert {
+            cond: *cond,
+            message: *message,
+        },
+    };
+    Ok(ast::Stmt {
+        kind,
+        span: value.span,
+    })
 }
 
 pub(super) fn param_type(budget: &dyn Budget, index: u32) -> CheckResult<Ty> {
     scalar_type(budget, || Ty::Param(index))
-}
-
-fn empty_type_arguments(budget: &dyn Budget) -> CheckResult<Prepaid<Vec<Ty>>> {
-    budget.nodes(1)?;
-    Ok(RetirementPermit::new(budget, 1)?.create(Vec::new))
-}
-
-pub(super) fn int_type(budget: &dyn Budget) -> CheckResult<Ty> {
-    scalar_type(budget, || Ty::Int)
 }
 
 pub(super) fn float_type(budget: &dyn Budget) -> CheckResult<Ty> {
@@ -586,21 +477,6 @@ pub(super) fn task_of(budget: &dyn Budget, value: Ty) -> CheckResult<Ty> {
     Ok(owner.create(|| Ty::Task(value)).into_inner())
 }
 
-pub(super) fn function_type(
-    budget: &dyn Budget,
-    params: Vec<Ty>,
-    ret: Ty,
-    row: Row,
-) -> CheckResult<Ty> {
-    budget.work(row.work() as u64)?;
-    if row.retirement_work() != 0 {
-        budget.nodes(1)?;
-    }
-    let owner = RetirementPermit::new(budget, 1 + row.retirement_work() as u64)?;
-    let ret = boxed(budget, ret)?;
-    Ok(owner.create(|| Ty::Fn(params, ret, row)).into_inner())
-}
-
 /// What a dictionary slot holds: a tuple of its conformance's index, then
 /// that conformance's own dictionaries. Only its first element is typed,
 /// because only the backends read past it.
@@ -616,6 +492,10 @@ pub(super) fn dictionary_type(budget: &dyn Budget) -> CheckResult<Ty> {
     Ok(owner.create(|| Ty::Tuple(parts.into_inner())).into_inner())
 }
 
+pub(super) fn int_type(budget: &dyn Budget) -> CheckResult<Ty> {
+    scalar_type(budget, || Ty::Int)
+}
+
 pub(super) fn tuple_type(budget: &dyn Budget, values: Vec<Ty>) -> CheckResult<Ty> {
     Ok(type_owner(budget)?
         .create(|| Ty::Tuple(values))
@@ -625,12 +505,6 @@ pub(super) fn tuple_type(budget: &dyn Budget, values: Vec<Ty>) -> CheckResult<Ty
 pub(super) fn struct_type(budget: &dyn Budget, id: StructId, args: Vec<Ty>) -> CheckResult<Ty> {
     Ok(type_owner(budget)?
         .create(|| Ty::Struct(id, args))
-        .into_inner())
-}
-
-pub(super) fn enum_type(budget: &dyn Budget, id: EnumId, args: Vec<Ty>) -> CheckResult<Ty> {
-    Ok(type_owner(budget)?
-        .create(|| Ty::Enum(id, args))
         .into_inner())
 }
 
@@ -679,3 +553,132 @@ pub(super) fn variant_value_type(
         function_type(budget, payload, result, Row::free())
     }
 }
+
+pub(super) fn copy_tys(budget: &dyn Budget, values: &[Ty]) -> CheckResult<Vec<Ty>> {
+    sequence(budget, values, |value| value.copy_in(budget))
+}
+
+pub(super) fn instantiate_tys(
+    budget: &dyn Budget,
+    values: &[Ty],
+    args: &[Ty],
+) -> CheckResult<Vec<Ty>> {
+    sequence(budget, values, |value| value.instantiate_in(args, budget))
+}
+
+pub(super) fn sequence<T, U>(
+    budget: &dyn Budget,
+    values: &[T],
+    mut copy: impl FnMut(&T) -> CheckResult<U>,
+) -> CheckResult<Vec<U>> {
+    budget.nodes(1)?;
+    let mut output = RetirementPermit::new(budget, 1)?.create(Vec::new);
+    reserve_vec(budget, output.as_mut(), &mut 0, values.len())?;
+    for value in values {
+        budget.work(1)?;
+        let value = copy(value)?;
+        output.as_mut().push(value);
+    }
+    budget.poll()?;
+    Ok(output.into_inner())
+}
+
+pub(super) fn function_type(
+    budget: &dyn Budget,
+    params: Vec<Ty>,
+    ret: Ty,
+    row: Row,
+) -> CheckResult<Ty> {
+    budget.work(row.work() as u64)?;
+    if row.retirement_work() != 0 {
+        budget.nodes(1)?;
+    }
+    let owner = RetirementPermit::new(budget, 1 + row.retirement_work() as u64)?;
+    let ret = boxed(budget, ret)?;
+    Ok(owner.create(|| Ty::Fn(params, ret, row)).into_inner())
+}
+
+pub(super) fn enum_type(budget: &dyn Budget, id: EnumId, args: Vec<Ty>) -> CheckResult<Ty> {
+    Ok(type_owner(budget)?
+        .create(|| Ty::Enum(id, args))
+        .into_inner())
+}
+
+fn record(budget: &dyn Budget) -> CheckResult<()> {
+    budget.work(1)?;
+    budget.nodes(1)
+}
+
+fn copy_rejected_function(
+    budget: &dyn Budget,
+    function: &ast::RejectedFunction,
+) -> CheckResult<ast::RejectedFunction> {
+    record(budget)?;
+    Ok(ast::RejectedFunction {
+        name: copy_name(budget, &function.name)?,
+        generics: sequence(budget, &function.generics, |generic| {
+            record(budget)?;
+            Ok(ast::GenericParam {
+                name: copy_name(budget, &generic.name)?,
+                bounds: sequence(budget, &generic.bounds, |bound| Ok(*bound))?,
+            })
+        })?,
+        params: sequence(budget, &function.params, |param| {
+            record(budget)?;
+            Ok(ast::Param {
+                pattern: param.pattern,
+                inout: param.inout,
+                read: param.read,
+                ty: param.ty,
+                default: param.default,
+            })
+        })?,
+        ret: function.ret,
+        uses: function
+            .uses
+            .as_ref()
+            .map(|uses| {
+                record(budget)?;
+                Ok::<_, CompilerError>(ast::UsesClause {
+                    effects: sequence(budget, &uses.effects, |effect| {
+                        record(budget)?;
+                        Ok(ast::EffectPath {
+                            segments: sequence(budget, &effect.segments, |name| {
+                                copy_name(budget, name)
+                            })?,
+                            span: effect.span,
+                        })
+                    })?,
+                    span: uses.span,
+                })
+            })
+            .transpose()?,
+        sig_end: function.sig_end,
+        body: function.body,
+        span: function.span,
+    })
+}
+
+fn scalar_type(budget: &dyn Budget, make: impl FnOnce() -> Ty) -> CheckResult<Ty> {
+    Ok(type_owner(budget)?.create(make).into_inner())
+}
+
+fn type_owner(budget: &dyn Budget) -> CheckResult<RetirementPermit> {
+    record(budget)?;
+    RetirementPermit::new(budget, 1)
+}
+
+fn empty_type_arguments(budget: &dyn Budget) -> CheckResult<Prepaid<Vec<Ty>>> {
+    budget.nodes(1)?;
+    Ok(RetirementPermit::new(budget, 1)?.create(Vec::new))
+}
+
+fn boxed(budget: &dyn Budget, value: Ty) -> CheckResult<Box<Ty>> {
+    budget.storage(LOGICAL_SLOT_BYTES)?;
+    let owner = RetirementPermit::new(budget, 1)?;
+    let reservation = prepare_box(budget)?;
+    Ok(owner.create(|| reservation.write(value)).into_inner())
+}
+
+#[cfg(test)]
+mod tests;

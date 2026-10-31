@@ -1,7 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use super::obligations::{self, Obligations, Phase};
-use super::recovery::Recovered;
 use crate::ast::ExprId;
 use crate::check::traits::TraitSet;
 use crate::check::transaction::retire::{Retirement, add};
@@ -16,8 +14,8 @@ use crate::compiler_control::materialize::{Budget, reserve_vec};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::span::Span;
 
-#[cfg(test)]
-mod tests;
+use super::obligations::{self, Obligations, Phase};
+use super::recovery::Recovered;
 
 #[derive(Default, Debug)]
 #[cfg_attr(test, derive(PartialEq))]
@@ -26,349 +24,6 @@ pub(super) struct Probes {
     recovered_inputs: Journal<HashMap<ExprId, bool>>,
     recovered_binding_uses: Journal<HashSet<Span>>,
     observed_uses: Append<(usize, usize)>,
-}
-
-pub(super) struct ProbeStorage {
-    candidates: Vec<CandidateStorage>,
-    candidates_capacity: u64,
-    observed: u64,
-    inputs: MapStorage,
-    uses: u64,
-    input_journal: JournalStorage,
-    use_journal: JournalStorage,
-}
-
-#[derive(Default)]
-struct CandidateStorage {
-    audit: u64,
-    expressions: u64,
-}
-
-impl ProbeStorage {
-    pub(super) fn new(probes: &Probes) -> Self {
-        assert!(probes.candidate.is_none() && probes.observed_uses.is_empty());
-        assert!(probes.recovered_inputs.is_empty() && probes.recovered_binding_uses.is_empty());
-        Self {
-            candidates: Vec::new(),
-            candidates_capacity: 0,
-            observed: 0,
-            inputs: MapStorage::default(),
-            uses: 0,
-            input_journal: JournalStorage::new(&probes.recovered_inputs),
-            use_journal: JournalStorage::new(&probes.recovered_binding_uses),
-        }
-    }
-}
-
-pub(super) struct ProbeContext {
-    start: ProbeStart,
-    uses_start: usize,
-    locals: Vec<usize>,
-}
-
-#[derive(Clone, Copy)]
-struct ProbeStart {
-    diagnostics: usize,
-    audit: usize,
-    holes_found: usize,
-    hole_roots: usize,
-    obligations: usize,
-    expr_tys: usize,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum ProbeViability {
-    Invalid,
-    Viable,
-    Potential,
-}
-
-#[derive(PartialEq, Eq, Debug)]
-pub(super) struct ProbeOutcome {
-    pub(super) viability: ProbeViability,
-    pub(super) missing: bool,
-    pub(super) used: Vec<(usize, usize)>,
-}
-
-impl ProbeOutcome {
-    pub(super) fn is_possible(&self) -> bool {
-        self.viability != ProbeViability::Invalid
-    }
-}
-
-#[derive(Clone, Default, Debug)]
-pub(super) struct CandidateProbe {
-    storage: usize,
-    pub(super) potential: bool,
-    pub(super) potential_events: u32,
-    pub(super) missing: bool,
-    pub(super) tainted_audit: Vec<usize>,
-    pub(super) tainted_expr_tys: Vec<usize>,
-}
-
-impl PartialEq for CandidateProbe {
-    fn eq(&self, other: &Self) -> bool {
-        self.potential == other.potential
-            && self.potential_events == other.potential_events
-            && self.missing == other.missing
-            && self.tainted_audit == other.tainted_audit
-            && self.tainted_expr_tys == other.tainted_expr_tys
-    }
-}
-
-impl Retirement for CandidateProbe {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        let work = add(budget, 1, self.tainted_audit.retirement_work_in(budget)?)?;
-        add(
-            budget,
-            work,
-            self.tainted_expr_tys.retirement_work_in(budget)?,
-        )
-    }
-}
-
-#[derive(PartialEq, Eq, Debug)]
-struct CandidateCheckpoint {
-    potential: bool,
-    potential_events: u32,
-    missing: bool,
-    tainted_audit: usize,
-    tainted_expr_tys: usize,
-}
-
-impl Retirement for CandidateCheckpoint {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
-
-impl CandidateProbe {
-    fn checkpoint(&self) -> CandidateCheckpoint {
-        let Self {
-            storage: _,
-            potential,
-            potential_events,
-            missing,
-            tainted_audit,
-            tainted_expr_tys,
-        } = self;
-        CandidateCheckpoint {
-            potential: *potential,
-            potential_events: *potential_events,
-            missing: *missing,
-            tainted_audit: tainted_audit.len(),
-            tainted_expr_tys: tainted_expr_tys.len(),
-        }
-    }
-
-    fn restore(&mut self, saved: CandidateCheckpoint) {
-        self.potential = saved.potential;
-        self.potential_events = saved.potential_events;
-        self.missing = saved.missing;
-        assert!(self.tainted_audit.len() >= saved.tainted_audit);
-        assert!(self.tainted_expr_tys.len() >= saved.tainted_expr_tys);
-        self.tainted_audit.truncate(saved.tainted_audit);
-        self.tainted_expr_tys.truncate(saved.tainted_expr_tys);
-    }
-}
-
-pub(super) struct ProbeCheckpoint {
-    candidate: Option<CandidateCheckpoint>,
-    recovered_inputs: JournalCheckpoint,
-    recovered_binding_uses: JournalCheckpoint,
-    observed_uses: usize,
-}
-
-pub(super) struct Probed;
-
-impl Snapshot<Probes> for Probed {
-    type Prepared = ProbeCheckpoint;
-    type Saved = ProbeCheckpoint;
-
-    fn prepare(value: &Probes) -> Self::Prepared {
-        ProbeCheckpoint {
-            candidate: value.candidate.as_ref().map(CandidateProbe::checkpoint),
-            recovered_inputs: value.recovered_inputs.prepare(),
-            recovered_binding_uses: value.recovered_binding_uses.prepare(),
-            observed_uses: Appended::prepare(&value.observed_uses),
-        }
-    }
-
-    fn open(value: &mut Probes, prepared: Self::Prepared) -> Self::Saved {
-        assert_eq!(
-            value.candidate.as_ref().map(CandidateProbe::checkpoint),
-            prepared.candidate,
-            "changed prepared candidate checkpoint"
-        );
-        ProbeCheckpoint {
-            candidate: prepared.candidate,
-            recovered_inputs: value.recovered_inputs.open(prepared.recovered_inputs),
-            recovered_binding_uses: value
-                .recovered_binding_uses
-                .open(prepared.recovered_binding_uses),
-            observed_uses: Appended::open(&mut value.observed_uses, prepared.observed_uses),
-        }
-    }
-
-    fn restore(value: &mut Probes, saved: Self::Saved) {
-        let Probes {
-            candidate,
-            recovered_inputs,
-            recovered_binding_uses,
-            observed_uses,
-        } = value;
-        if let Some(saved) = saved.candidate {
-            candidate
-                .as_mut()
-                .expect("the enclosing candidate probe")
-                .restore(saved);
-        } else {
-            *candidate = None;
-        }
-        recovered_inputs.restore(saved.recovered_inputs);
-        recovered_binding_uses.restore(saved.recovered_binding_uses);
-        Appended::restore(observed_uses, saved.observed_uses);
-    }
-
-    fn commit(value: &mut Probes, saved: Self::Saved) {
-        value.recovered_inputs.commit(saved.recovered_inputs);
-        value
-            .recovered_binding_uses
-            .commit(saved.recovered_binding_uses);
-    }
-
-    fn settled(value: &Probes) -> bool {
-        value.recovered_inputs.settled() && value.recovered_binding_uses.settled()
-    }
-}
-
-impl ControlledSnapshot<Probes> for Probed {
-    fn prepare_in(value: &Probes, budget: &dyn Budget) -> Result<Self::Prepared, CompilerError> {
-        crate::check::transaction::copy::record(budget)?;
-        let candidate = if let Some(candidate) = &value.candidate {
-            crate::check::transaction::copy::record(budget)?;
-            Some(candidate.checkpoint())
-        } else {
-            None
-        };
-        Ok(ProbeCheckpoint {
-            candidate,
-            recovered_inputs: value.recovered_inputs.prepare_in(budget)?,
-            recovered_binding_uses: value.recovered_binding_uses.prepare_in(budget)?,
-            observed_uses: Appended::prepare_in(&value.observed_uses, budget)?,
-        })
-    }
-
-    fn settlement_work(
-        value: &Probes,
-        saved: &ProbeCheckpoint,
-        rollback: bool,
-        budget: &dyn Budget,
-    ) -> Result<u64, CompilerError> {
-        Self::settlement_work_with_candidate(value, saved, rollback, budget, None)
-    }
-}
-
-impl Probed {
-    pub(super) fn settlement_work_with_candidate(
-        value: &Probes,
-        saved: &ProbeCheckpoint,
-        rollback: bool,
-        budget: &dyn Budget,
-        enclosing: Option<&SuspendedCandidate>,
-    ) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        let mut work = add(budget, 1, saved.candidate.retirement_work_in(budget)?)?;
-        let effective = match enclosing {
-            Some(enclosing) => {
-                budget.work(1)?;
-                work = add(budget, work, 1)?;
-                work = add(budget, work, value.candidate.retirement_work_in(budget)?)?;
-                &enclosing.0
-            }
-            None => &value.candidate,
-        };
-        if rollback {
-            if let Some(saved) = &saved.candidate {
-                let candidate = effective.as_ref().expect("the enclosing candidate probe");
-                for value in &candidate.tainted_audit[saved.tainted_audit..] {
-                    work = add(budget, work, value.retirement_work_in(budget)?)?;
-                }
-                for value in &candidate.tainted_expr_tys[saved.tainted_expr_tys..] {
-                    work = add(budget, work, value.retirement_work_in(budget)?)?;
-                }
-            } else {
-                work = add(budget, work, effective.retirement_work_in(budget)?)?;
-            }
-        }
-        work = add(
-            budget,
-            work,
-            value
-                .recovered_inputs
-                .settlement_work(&saved.recovered_inputs, rollback, budget)?,
-        )?;
-        work = add(
-            budget,
-            work,
-            value.recovered_binding_uses.settlement_work(
-                &saved.recovered_binding_uses,
-                rollback,
-                budget,
-            )?,
-        )?;
-        add(
-            budget,
-            work,
-            Appended::settlement_work(
-                &value.observed_uses,
-                &saved.observed_uses,
-                rollback,
-                budget,
-            )?,
-        )
-    }
-}
-
-pub(super) struct SuspendedCandidate(Option<CandidateProbe>);
-pub(super) struct PreparedCandidate(CandidateProbe);
-
-pub(super) struct Inputs<'diagnostics> {
-    pub(super) diagnostics: &'diagnostics [Diagnostic],
-    pub(super) audit: &'diagnostics [(Span, Ty)],
-    pub(super) holes_found: &'diagnostics [(ExprId, Ty)],
-    pub(super) hole_roots: &'diagnostics [Ty],
-    pub(super) obligations: &'diagnostics Obligations,
-    pub(super) expr_tys: &'diagnostics [(ExprId, Ty)],
-}
-
-pub(super) struct Context<'lookups> {
-    pub(super) lookups: Option<&'lookups crate::check::definitions::LookupRecorder>,
-    pub(super) budget: &'lookups dyn Budget,
-    pub(super) unifier_storage: &'lookups UnifierStorage,
-    pub(super) world: &'lookups World,
-    pub(super) module: ModuleId,
-    pub(super) unifier: &'lookups mut Unifier,
-    pub(super) bounds: &'lookups [TraitSet],
-    pub(super) witnesses: &'lookups [BoundWitness],
-    pub(super) names: &'lookups [String],
-}
-
-impl Context<'_> {
-    fn obligations(&self) -> obligations::Context<'_> {
-        obligations::Context {
-            lookups: self.lookups,
-            budget: self.budget,
-            world: self.world,
-            module: self.module,
-            unifier: self.unifier,
-            bounds: self.bounds,
-            witnesses: self.witnesses,
-            names: self.names,
-        }
-    }
 }
 
 impl Probes {
@@ -669,6 +324,114 @@ impl Probes {
     }
 }
 
+pub(super) struct ProbeStorage {
+    candidates: Vec<CandidateStorage>,
+    candidates_capacity: u64,
+    observed: u64,
+    inputs: MapStorage,
+    uses: u64,
+    input_journal: JournalStorage,
+    use_journal: JournalStorage,
+}
+
+impl ProbeStorage {
+    pub(super) fn new(probes: &Probes) -> Self {
+        assert!(probes.candidate.is_none() && probes.observed_uses.is_empty());
+        assert!(probes.recovered_inputs.is_empty() && probes.recovered_binding_uses.is_empty());
+        Self {
+            candidates: Vec::new(),
+            candidates_capacity: 0,
+            observed: 0,
+            inputs: MapStorage::default(),
+            uses: 0,
+            input_journal: JournalStorage::new(&probes.recovered_inputs),
+            use_journal: JournalStorage::new(&probes.recovered_binding_uses),
+        }
+    }
+}
+
+#[derive(Default)]
+struct CandidateStorage {
+    audit: u64,
+    expressions: u64,
+}
+
+pub(super) struct ProbeContext {
+    start: ProbeStart,
+    uses_start: usize,
+    locals: Vec<usize>,
+}
+
+#[derive(Clone, Copy)]
+struct ProbeStart {
+    diagnostics: usize,
+    audit: usize,
+    holes_found: usize,
+    hole_roots: usize,
+    obligations: usize,
+    expr_tys: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ProbeViability {
+    Invalid,
+    Viable,
+    Potential,
+}
+
+#[derive(PartialEq, Eq, Debug)]
+pub(super) struct ProbeOutcome {
+    pub(super) viability: ProbeViability,
+    pub(super) missing: bool,
+    pub(super) used: Vec<(usize, usize)>,
+}
+
+impl ProbeOutcome {
+    pub(super) fn is_possible(&self) -> bool {
+        self.viability != ProbeViability::Invalid
+    }
+}
+
+#[derive(Clone, Default, Debug)]
+pub(super) struct CandidateProbe {
+    storage: usize,
+    pub(super) potential: bool,
+    pub(super) potential_events: u32,
+    pub(super) missing: bool,
+    pub(super) tainted_audit: Vec<usize>,
+    pub(super) tainted_expr_tys: Vec<usize>,
+}
+
+impl CandidateProbe {
+    fn checkpoint(&self) -> CandidateCheckpoint {
+        let Self {
+            storage: _,
+            potential,
+            potential_events,
+            missing,
+            tainted_audit,
+            tainted_expr_tys,
+        } = self;
+        CandidateCheckpoint {
+            potential: *potential,
+            potential_events: *potential_events,
+            missing: *missing,
+            tainted_audit: tainted_audit.len(),
+            tainted_expr_tys: tainted_expr_tys.len(),
+        }
+    }
+
+    fn restore(&mut self, saved: CandidateCheckpoint) {
+        self.potential = saved.potential;
+        self.potential_events = saved.potential_events;
+        self.missing = saved.missing;
+        assert!(self.tainted_audit.len() >= saved.tainted_audit);
+        assert!(self.tainted_expr_tys.len() >= saved.tainted_expr_tys);
+        self.tainted_audit.truncate(saved.tainted_audit);
+        self.tainted_expr_tys.truncate(saved.tainted_expr_tys);
+    }
+}
+
 impl CandidateProbe {
     fn is_viable(
         &self,
@@ -733,6 +496,242 @@ impl CandidateProbe {
     }
 }
 
+impl PartialEq for CandidateProbe {
+    fn eq(&self, other: &Self) -> bool {
+        self.potential == other.potential
+            && self.potential_events == other.potential_events
+            && self.missing == other.missing
+            && self.tainted_audit == other.tainted_audit
+            && self.tainted_expr_tys == other.tainted_expr_tys
+    }
+}
+
+impl Retirement for CandidateProbe {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        let work = add(budget, 1, self.tainted_audit.retirement_work_in(budget)?)?;
+        add(
+            budget,
+            work,
+            self.tainted_expr_tys.retirement_work_in(budget)?,
+        )
+    }
+}
+
+#[derive(PartialEq, Eq, Debug)]
+struct CandidateCheckpoint {
+    potential: bool,
+    potential_events: u32,
+    missing: bool,
+    tainted_audit: usize,
+    tainted_expr_tys: usize,
+}
+
+impl Retirement for CandidateCheckpoint {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
+pub(super) struct ProbeCheckpoint {
+    candidate: Option<CandidateCheckpoint>,
+    recovered_inputs: JournalCheckpoint,
+    recovered_binding_uses: JournalCheckpoint,
+    observed_uses: usize,
+}
+
+pub(super) struct Probed;
+
+impl Probed {
+    pub(super) fn settlement_work_with_candidate(
+        value: &Probes,
+        saved: &ProbeCheckpoint,
+        rollback: bool,
+        budget: &dyn Budget,
+        enclosing: Option<&SuspendedCandidate>,
+    ) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        let mut work = add(budget, 1, saved.candidate.retirement_work_in(budget)?)?;
+        let effective = match enclosing {
+            Some(enclosing) => {
+                budget.work(1)?;
+                work = add(budget, work, 1)?;
+                work = add(budget, work, value.candidate.retirement_work_in(budget)?)?;
+                &enclosing.0
+            }
+            None => &value.candidate,
+        };
+        if rollback {
+            if let Some(saved) = &saved.candidate {
+                let candidate = effective.as_ref().expect("the enclosing candidate probe");
+                for value in &candidate.tainted_audit[saved.tainted_audit..] {
+                    work = add(budget, work, value.retirement_work_in(budget)?)?;
+                }
+                for value in &candidate.tainted_expr_tys[saved.tainted_expr_tys..] {
+                    work = add(budget, work, value.retirement_work_in(budget)?)?;
+                }
+            } else {
+                work = add(budget, work, effective.retirement_work_in(budget)?)?;
+            }
+        }
+        work = add(
+            budget,
+            work,
+            value
+                .recovered_inputs
+                .settlement_work(&saved.recovered_inputs, rollback, budget)?,
+        )?;
+        work = add(
+            budget,
+            work,
+            value.recovered_binding_uses.settlement_work(
+                &saved.recovered_binding_uses,
+                rollback,
+                budget,
+            )?,
+        )?;
+        add(
+            budget,
+            work,
+            Appended::settlement_work(
+                &value.observed_uses,
+                &saved.observed_uses,
+                rollback,
+                budget,
+            )?,
+        )
+    }
+}
+
+impl Snapshot<Probes> for Probed {
+    type Prepared = ProbeCheckpoint;
+    type Saved = ProbeCheckpoint;
+
+    fn prepare(value: &Probes) -> Self::Prepared {
+        ProbeCheckpoint {
+            candidate: value.candidate.as_ref().map(CandidateProbe::checkpoint),
+            recovered_inputs: value.recovered_inputs.prepare(),
+            recovered_binding_uses: value.recovered_binding_uses.prepare(),
+            observed_uses: Appended::prepare(&value.observed_uses),
+        }
+    }
+
+    fn open(value: &mut Probes, prepared: Self::Prepared) -> Self::Saved {
+        assert_eq!(
+            value.candidate.as_ref().map(CandidateProbe::checkpoint),
+            prepared.candidate,
+            "changed prepared candidate checkpoint"
+        );
+        ProbeCheckpoint {
+            candidate: prepared.candidate,
+            recovered_inputs: value.recovered_inputs.open(prepared.recovered_inputs),
+            recovered_binding_uses: value
+                .recovered_binding_uses
+                .open(prepared.recovered_binding_uses),
+            observed_uses: Appended::open(&mut value.observed_uses, prepared.observed_uses),
+        }
+    }
+
+    fn restore(value: &mut Probes, saved: Self::Saved) {
+        let Probes {
+            candidate,
+            recovered_inputs,
+            recovered_binding_uses,
+            observed_uses,
+        } = value;
+        if let Some(saved) = saved.candidate {
+            candidate
+                .as_mut()
+                .expect("the enclosing candidate probe")
+                .restore(saved);
+        } else {
+            *candidate = None;
+        }
+        recovered_inputs.restore(saved.recovered_inputs);
+        recovered_binding_uses.restore(saved.recovered_binding_uses);
+        Appended::restore(observed_uses, saved.observed_uses);
+    }
+
+    fn commit(value: &mut Probes, saved: Self::Saved) {
+        value.recovered_inputs.commit(saved.recovered_inputs);
+        value
+            .recovered_binding_uses
+            .commit(saved.recovered_binding_uses);
+    }
+
+    fn settled(value: &Probes) -> bool {
+        value.recovered_inputs.settled() && value.recovered_binding_uses.settled()
+    }
+}
+
+impl ControlledSnapshot<Probes> for Probed {
+    fn prepare_in(value: &Probes, budget: &dyn Budget) -> Result<Self::Prepared, CompilerError> {
+        crate::check::transaction::copy::record(budget)?;
+        let candidate = if let Some(candidate) = &value.candidate {
+            crate::check::transaction::copy::record(budget)?;
+            Some(candidate.checkpoint())
+        } else {
+            None
+        };
+        Ok(ProbeCheckpoint {
+            candidate,
+            recovered_inputs: value.recovered_inputs.prepare_in(budget)?,
+            recovered_binding_uses: value.recovered_binding_uses.prepare_in(budget)?,
+            observed_uses: Appended::prepare_in(&value.observed_uses, budget)?,
+        })
+    }
+
+    fn settlement_work(
+        value: &Probes,
+        saved: &ProbeCheckpoint,
+        rollback: bool,
+        budget: &dyn Budget,
+    ) -> Result<u64, CompilerError> {
+        Self::settlement_work_with_candidate(value, saved, rollback, budget, None)
+    }
+}
+
+pub(super) struct SuspendedCandidate(Option<CandidateProbe>);
+
+pub(super) struct PreparedCandidate(CandidateProbe);
+
+pub(super) struct Inputs<'diagnostics> {
+    pub(super) diagnostics: &'diagnostics [Diagnostic],
+    pub(super) audit: &'diagnostics [(Span, Ty)],
+    pub(super) holes_found: &'diagnostics [(ExprId, Ty)],
+    pub(super) hole_roots: &'diagnostics [Ty],
+    pub(super) obligations: &'diagnostics Obligations,
+    pub(super) expr_tys: &'diagnostics [(ExprId, Ty)],
+}
+
+pub(super) struct Context<'lookups> {
+    pub(super) lookups: Option<&'lookups crate::check::definitions::LookupRecorder>,
+    pub(super) budget: &'lookups dyn Budget,
+    pub(super) unifier_storage: &'lookups UnifierStorage,
+    pub(super) world: &'lookups World,
+    pub(super) module: ModuleId,
+    pub(super) unifier: &'lookups mut Unifier,
+    pub(super) bounds: &'lookups [TraitSet],
+    pub(super) witnesses: &'lookups [BoundWitness],
+    pub(super) names: &'lookups [String],
+}
+
+impl Context<'_> {
+    fn obligations(&self) -> obligations::Context<'_> {
+        obligations::Context {
+            lookups: self.lookups,
+            budget: self.budget,
+            world: self.world,
+            module: self.module,
+            unifier: self.unifier,
+            bounds: self.bounds,
+            witnesses: self.witnesses,
+            names: self.names,
+        }
+    }
+}
+
 fn tainted(values: &[usize], wanted: usize, budget: &dyn Budget) -> Result<bool, CompilerError> {
     let mut low = 0;
     let mut high = values.len();
@@ -747,3 +746,6 @@ fn tainted(values: &[usize], wanted: usize, budget: &dyn Budget) -> Result<bool,
     }
     Ok(false)
 }
+
+#[cfg(test)]
+mod tests;

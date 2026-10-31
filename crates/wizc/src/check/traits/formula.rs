@@ -1,7 +1,7 @@
 use crate::check::types::materialize::Materializer;
+use crate::check::types::materialize::Producer;
 
 use super::{Trait, TraitSet};
-use crate::check::types::materialize::Producer;
 
 pub(super) trait Key: Copy {
     const RETIREMENT_WORK: usize;

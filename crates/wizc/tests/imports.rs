@@ -33,6 +33,15 @@ const COLLISIONS: &[(&str, &str)] = &[
     ),
 ];
 
+const TYPE_IMPORT_MAIN: &str =
+    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-01.wzi");
+const TYPE_IMPORT_LEXER: &str =
+    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-02.wzi");
+const TYPE_IMPORT_PRIVATE: &str =
+    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-03.wzi");
+const TYPE_IMPORT_MISCASED: &str =
+    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-04.wzi");
+
 fn module(name: &str, source: &str) -> ModuleData {
     let module = project::analyze_source(name, name, source.to_string()).unwrap();
     assert!(
@@ -51,15 +60,6 @@ fn codes(modules: &[ModuleData]) -> Vec<&'static str> {
         .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
         .collect()
 }
-
-const TYPE_IMPORT_MAIN: &str =
-    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-01.wzi");
-const TYPE_IMPORT_LEXER: &str =
-    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-02.wzi");
-const TYPE_IMPORT_PRIVATE: &str =
-    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-03.wzi");
-const TYPE_IMPORT_MISCASED: &str =
-    include_str!("fixtures/embedded/programs/imports/an_import_may_name_a_type-04.wzi");
 
 /// An import path may end at a `pub` type, and an enum imported that way puts
 /// its variants in scope the way a local enum's are ([ADR-0093]).

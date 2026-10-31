@@ -116,29 +116,6 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
-    fn actual_key(
-        &self,
-        module: ModuleId,
-        call: ExprId,
-        index: usize,
-    ) -> Result<IndexKey<'budget>, CompilerError> {
-        let receiver = self.call_ends(module, call).1;
-        Ok(self
-            .resolved_arg_expr(module, call, index, receiver)?
-            .map_or(IndexKey::Any, |expr| self.index_key(module, expr)))
-    }
-
-    fn actual_value(
-        &mut self,
-        actuals: ValueListId,
-        index: usize,
-    ) -> Result<ValueId, CompilerError> {
-        match self.workspace.value_list_get(self.budget, actuals, index)? {
-            Some(value) => Ok(value),
-            None => self.workspace.value_unknown(self.budget),
-        }
-    }
-
     fn builtin_value(
         &mut self,
         module: ModuleId,
@@ -279,5 +256,28 @@ impl<'budget> Checker<'budget, '_> {
             }
             _ => self.channel_result_or_default(module, expr),
         }
+    }
+
+    fn actual_value(
+        &mut self,
+        actuals: ValueListId,
+        index: usize,
+    ) -> Result<ValueId, CompilerError> {
+        match self.workspace.value_list_get(self.budget, actuals, index)? {
+            Some(value) => Ok(value),
+            None => self.workspace.value_unknown(self.budget),
+        }
+    }
+
+    fn actual_key(
+        &self,
+        module: ModuleId,
+        call: ExprId,
+        index: usize,
+    ) -> Result<IndexKey<'budget>, CompilerError> {
+        let receiver = self.call_ends(module, call).1;
+        Ok(self
+            .resolved_arg_expr(module, call, index, receiver)?
+            .map_or(IndexKey::Any, |expr| self.index_key(module, expr)))
     }
 }

@@ -3,6 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::ownership::overlaps;
 use super::{ExecutionError, Proj, Reg, Site};
 
+pub(super) static OWNED: Provenance = Provenance {
+    locals: BTreeMap::new(),
+    parameters: BTreeSet::new(),
+    stale: false,
+};
+
 /// Each local owner a slot borrows from, with the interned paths it borrows.
 #[derive(Clone, PartialEq, Eq, Default)]
 pub(super) struct Provenance {
@@ -10,12 +16,6 @@ pub(super) struct Provenance {
     pub(super) parameters: BTreeSet<Reg>,
     stale: bool,
 }
-
-pub(super) static OWNED: Provenance = Provenance {
-    locals: BTreeMap::new(),
-    parameters: BTreeSet::new(),
-    stale: false,
-};
 
 impl Provenance {
     pub(super) fn tracked(&self) -> bool {

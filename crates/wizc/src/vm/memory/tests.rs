@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::check::types::ModuleId;
 use crate::span::Span;
 use crate::vm::code::Body;
@@ -42,6 +43,49 @@ fn body(registers: u32, code: Vec<Op>) -> Body {
         cells: Vec::new(),
         spans: vec![Span::new(0, 0); code.len()],
         code,
+    }
+}
+
+fn argument_program(between: Vec<Op>) -> Program {
+    let mut code = vec![Op::Load(
+        1,
+        Operand {
+            place: Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: OperandMode::Copy,
+        },
+    )];
+    code.extend(between);
+    code.extend([
+        Op::Assign(
+            2,
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Copy,
+            },
+        ),
+        Op::Call(3, Callee::Fn(crate::check::types::FnId(0)), 2, 1, 0),
+        Op::Return(3),
+    ]);
+    let mut caller = body(5, code);
+    caller.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
+    let mut callee = body(3, vec![Op::Format(2, 0, 0), Op::Return(2)]);
+    callee.params = caller.params.clone();
+    Program {
+        bodies: vec![caller, callee],
+        fns: vec![crate::vm::code::BodyId(1)],
+        ..Program::default()
     }
 }
 
@@ -600,49 +644,6 @@ fn projection_borrowing_refuses_consumed_and_mutated_owners() {
                 }
             )
         ));
-    }
-}
-
-fn argument_program(between: Vec<Op>) -> Program {
-    let mut code = vec![Op::Load(
-        1,
-        Operand {
-            place: Place {
-                root: Root::Local(0),
-                path: 0,
-            },
-            mode: OperandMode::Copy,
-        },
-    )];
-    code.extend(between);
-    code.extend([
-        Op::Assign(
-            2,
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Copy,
-            },
-        ),
-        Op::Call(3, Callee::Fn(crate::check::types::FnId(0)), 2, 1, 0),
-        Op::Return(3),
-    ]);
-    let mut caller = body(5, code);
-    caller.params = vec![
-        crate::vm::code::ParamDecl {
-            mode: crate::vm::code::ParamMode::ByValue,
-            ownership: crate::vm::code::OwnershipClass::Counted
-        };
-        1
-    ];
-    let mut callee = body(3, vec![Op::Format(2, 0, 0), Op::Return(2)]);
-    callee.params = caller.params.clone();
-    Program {
-        bodies: vec![caller, callee],
-        fns: vec![crate::vm::code::BodyId(1)],
-        ..Program::default()
     }
 }
 

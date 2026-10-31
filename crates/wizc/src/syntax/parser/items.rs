@@ -42,40 +42,6 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    /// A signature with no body: what every conformance supplies.
-    fn requirement_item(&mut self) -> Result<(), CompilerError> {
-        let m = self.open()?;
-        self.expect(T::Fn)?;
-        self.expect(T::Ident)?;
-        if self.at(T::Lt)? {
-            self.generic_params()?;
-        }
-        self.param_list()?;
-        if self.at_past_newlines(T::Arrow)? {
-            self.skip_newlines()?;
-            self.advance()?;
-            self.type_ref()?;
-        }
-        if self.at_past_newlines(T::Uses)? {
-            self.skip_newlines()?;
-            self.uses_clause()?;
-        }
-        if self.at(T::LBrace)? {
-            self.err_here(
-                "requirement-body",
-                format_args!(
-                    "{}",
-                    "a requirement is a signature: each `conform` block supplies its body"
-                ),
-            )?;
-            let body = self.open()?;
-            self.block()?;
-            self.close(body, ErrorTree)?;
-        }
-        self.close(m, RequirementItem)?;
-        Ok(())
-    }
-
     /// `conform Type<Params> to Interface<Args> { fn ... { body } }`: ordinary
     /// functions that together supply an interface's requirements.
     pub(super) fn conform_item(&mut self) -> Result<(), CompilerError> {
@@ -141,6 +107,40 @@ impl Parser<'_, '_, '_> {
         }
         self.expect(T::RBrace)?;
         self.close(m, ConformItem)?;
+        Ok(())
+    }
+
+    /// A signature with no body: what every conformance supplies.
+    fn requirement_item(&mut self) -> Result<(), CompilerError> {
+        let m = self.open()?;
+        self.expect(T::Fn)?;
+        self.expect(T::Ident)?;
+        if self.at(T::Lt)? {
+            self.generic_params()?;
+        }
+        self.param_list()?;
+        if self.at_past_newlines(T::Arrow)? {
+            self.skip_newlines()?;
+            self.advance()?;
+            self.type_ref()?;
+        }
+        if self.at_past_newlines(T::Uses)? {
+            self.skip_newlines()?;
+            self.uses_clause()?;
+        }
+        if self.at(T::LBrace)? {
+            self.err_here(
+                "requirement-body",
+                format_args!(
+                    "{}",
+                    "a requirement is a signature: each `conform` block supplies its body"
+                ),
+            )?;
+            let body = self.open()?;
+            self.block()?;
+            self.close(body, ErrorTree)?;
+        }
+        self.close(m, RequirementItem)?;
         Ok(())
     }
 

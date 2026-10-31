@@ -63,6 +63,52 @@ Ok(())
         Ok(())
     }
 
+    pub(in super::super) fn named_overload(
+        &mut self,
+        expr: ExprId,
+        name: String,
+        set: Vec<FnId>,
+        args: Vec<ast::Arg>,
+        span: Span,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let first = if args.first().is_some_and(|arg| arg.label.is_none()) { Some(0) } else {
+                let mut first = None;
+                for (index, arg) in args.iter().enumerate() {
+                    checker.budget.work(1)?;
+                    let Some(label) = &arg.label else { continue };
+                    let mut fits = false;
+                    for id in &set {
+                        checker.budget.work(1)?;
+                        if let Some(name) = checker.world.fn_info(*id).params.first().and_then(|param| param.label.as_deref())
+                            && crate::compiler_control::materialize::text_eq(checker.budget, name, &label.text)?
+                        { fits = true; break; }
+                    }
+                    if fits {
+                        if first.is_some() { first = None; break; }
+                        first = Some(index);
+                    }
+                }
+                first
+            };
+            let Some(first) = first else {
+                checker.error("ambiguous-call", span, format_args!("`{name}` is several functions here, and they are told apart by their first argument"))?;
+                walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(());
+            };
+            let value = args[first].value;
+            let is_ref = args[first].is_ref;
+            checker.budget.work(1)?;
+            checker.budget.nodes(1)?;
+            walk.named_first(Named { expr, name, set, args, span, first, expected })?;
+            if is_ref { walk.place(value, true)?; } else { walk.argument(value, None, false)?; }
+
+Ok(())
+})?;
+
+        Ok(())
+    }
+
     fn overload_first(&mut self, state: Overload) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let first_ty = walk.take()?;
@@ -149,6 +195,128 @@ Ok(())
                     },
                 )
             })?;
+
+            Ok(())
+        })?;
+
+        Ok(())
+    }
+
+    fn named_first(&mut self, state: Named) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let first_ty = walk.take()?;
+            let Named {
+                expr,
+                name,
+                set,
+                args,
+                span,
+                first,
+                expected,
+            } = state;
+            if matches!(checker.shallow(&first_ty)?, Ty::Error) {
+                walk.result(materialize::error_type(walk.budget)?)?;
+                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                return Ok(());
+            }
+            if let Some(never) = checker.unreached_call(
+                args[first].value,
+                &first_ty,
+                UnresolvedCall::Function(&name),
+                span,
+            )? {
+                walk.result(never)?;
+                walk.unreached_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                return Ok(());
+            }
+            if !checker.is_resolved(&first_ty)? {
+                let message = checker.unresolved_call(UnresolvedCall::Function(&name))?;
+                checker.error("cannot-infer", span, message)?;
+                walk.result(materialize::error_type(walk.budget)?)?;
+                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
+                return Ok(());
+            }
+            let known = checker.known(&first_ty)?;
+            let mut label_fits = Vec::new();
+            let mut capacity = 0;
+            for id in set {
+                checker.budget.work(1)?;
+                let fits = if let Some(label) = &args[first].label {
+                    if let Some(name) = checker
+                        .world
+                        .fn_info(id)
+                        .params
+                        .first()
+                        .and_then(|param| param.label.as_deref())
+                    {
+                        crate::compiler_control::materialize::text_eq(
+                            checker.budget,
+                            name,
+                            &label.text,
+                        )?
+                    } else {
+                        false
+                    }
+                } else {
+                    true
+                };
+                if fits {
+                    let required = label_fits
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| checker.budget.overflow_error())?;
+                    crate::compiler_control::materialize::reserve_vec(
+                        checker.budget,
+                        &mut label_fits,
+                        &mut capacity,
+                        required,
+                    )?;
+                    label_fits.push(id);
+                }
+            }
+            let found = checker
+                .world
+                .function_candidates_in(
+                    checker.module_id,
+                    &label_fits,
+                    &known,
+                    &checker.param_bounds,
+                    checker.budget,
+                )?
+                .for_checking();
+            let result = (|| {
+                match found.functions() {
+                    [id] => {
+                        walk.function_call(expr, CallTarget::Fn(*id), args, None, span, expected)?
+                    }
+                    [] => {
+                        let shown = checker.show(&first_ty)?;
+                        shown.retire_in(checker.budget, |shown| {
+                            checker.error(
+                                "no-overload",
+                                span,
+                                format_args!("no `{name}` in that module takes {shown} first"),
+                            )
+                        })?;
+                        walk.result(materialize::error_type(walk.budget)?)?;
+                        walk.ignored_arguments(materialize::without_arg(
+                            checker.budget,
+                            args,
+                            first,
+                        )?)?;
+                    }
+                    _ => {
+                        checker.error(
+                            "ambiguous-call",
+                            span,
+                            format_args!("`{name}` matches more than one function in that module"),
+                        )?;
+                        walk.result(materialize::error_type(walk.budget)?)?;
+                    }
+                }
+                Ok(())
+            })();
+            found.finish_in(checker.budget, result)?;
 
             Ok(())
         })?;
@@ -421,173 +589,6 @@ Ok(())
                 Ok(())
             })?;
         }
-
-        Ok(())
-    }
-    pub(in super::super) fn named_overload(
-        &mut self,
-        expr: ExprId,
-        name: String,
-        set: Vec<FnId>,
-        args: Vec<ast::Arg>,
-        span: Span,
-        expected: Option<Ty>,
-    ) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            let first = if args.first().is_some_and(|arg| arg.label.is_none()) { Some(0) } else {
-                let mut first = None;
-                for (index, arg) in args.iter().enumerate() {
-                    checker.budget.work(1)?;
-                    let Some(label) = &arg.label else { continue };
-                    let mut fits = false;
-                    for id in &set {
-                        checker.budget.work(1)?;
-                        if let Some(name) = checker.world.fn_info(*id).params.first().and_then(|param| param.label.as_deref())
-                            && crate::compiler_control::materialize::text_eq(checker.budget, name, &label.text)?
-                        { fits = true; break; }
-                    }
-                    if fits {
-                        if first.is_some() { first = None; break; }
-                        first = Some(index);
-                    }
-                }
-                first
-            };
-            let Some(first) = first else {
-                checker.error("ambiguous-call", span, format_args!("`{name}` is several functions here, and they are told apart by their first argument"))?;
-                walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(());
-            };
-            let value = args[first].value;
-            let is_ref = args[first].is_ref;
-            checker.budget.work(1)?;
-            checker.budget.nodes(1)?;
-            walk.named_first(Named { expr, name, set, args, span, first, expected })?;
-            if is_ref { walk.place(value, true)?; } else { walk.argument(value, None, false)?; }
-
-Ok(())
-})?;
-
-        Ok(())
-    }
-
-    fn named_first(&mut self, state: Named) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            let first_ty = walk.take()?;
-            let Named {
-                expr,
-                name,
-                set,
-                args,
-                span,
-                first,
-                expected,
-            } = state;
-            if matches!(checker.shallow(&first_ty)?, Ty::Error) {
-                walk.result(materialize::error_type(walk.budget)?)?;
-                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
-                return Ok(());
-            }
-            if let Some(never) = checker.unreached_call(
-                args[first].value,
-                &first_ty,
-                UnresolvedCall::Function(&name),
-                span,
-            )? {
-                walk.result(never)?;
-                walk.unreached_arguments(materialize::without_arg(checker.budget, args, first)?)?;
-                return Ok(());
-            }
-            if !checker.is_resolved(&first_ty)? {
-                let message = checker.unresolved_call(UnresolvedCall::Function(&name))?;
-                checker.error("cannot-infer", span, message)?;
-                walk.result(materialize::error_type(walk.budget)?)?;
-                walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
-                return Ok(());
-            }
-            let known = checker.known(&first_ty)?;
-            let mut label_fits = Vec::new();
-            let mut capacity = 0;
-            for id in set {
-                checker.budget.work(1)?;
-                let fits = if let Some(label) = &args[first].label {
-                    if let Some(name) = checker
-                        .world
-                        .fn_info(id)
-                        .params
-                        .first()
-                        .and_then(|param| param.label.as_deref())
-                    {
-                        crate::compiler_control::materialize::text_eq(
-                            checker.budget,
-                            name,
-                            &label.text,
-                        )?
-                    } else {
-                        false
-                    }
-                } else {
-                    true
-                };
-                if fits {
-                    let required = label_fits
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| checker.budget.overflow_error())?;
-                    crate::compiler_control::materialize::reserve_vec(
-                        checker.budget,
-                        &mut label_fits,
-                        &mut capacity,
-                        required,
-                    )?;
-                    label_fits.push(id);
-                }
-            }
-            let found = checker
-                .world
-                .function_candidates_in(
-                    checker.module_id,
-                    &label_fits,
-                    &known,
-                    &checker.param_bounds,
-                    checker.budget,
-                )?
-                .for_checking();
-            let result = (|| {
-                match found.functions() {
-                    [id] => {
-                        walk.function_call(expr, CallTarget::Fn(*id), args, None, span, expected)?
-                    }
-                    [] => {
-                        let shown = checker.show(&first_ty)?;
-                        shown.retire_in(checker.budget, |shown| {
-                            checker.error(
-                                "no-overload",
-                                span,
-                                format_args!("no `{name}` in that module takes {shown} first"),
-                            )
-                        })?;
-                        walk.result(materialize::error_type(walk.budget)?)?;
-                        walk.ignored_arguments(materialize::without_arg(
-                            checker.budget,
-                            args,
-                            first,
-                        )?)?;
-                    }
-                    _ => {
-                        checker.error(
-                            "ambiguous-call",
-                            span,
-                            format_args!("`{name}` matches more than one function in that module"),
-                        )?;
-                        walk.result(materialize::error_type(walk.budget)?)?;
-                    }
-                }
-                Ok(())
-            })();
-            found.finish_in(checker.budget, result)?;
-
-            Ok(())
-        })?;
 
         Ok(())
     }

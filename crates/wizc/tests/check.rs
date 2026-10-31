@@ -1,6 +1,23 @@
 use wizc::project;
 use wizc::syntax;
 
+const DOMAINS: [(&str, &str, &str); 10] = [
+    ("Int8", "-128", "127"),
+    ("Int16", "-32768", "32767"),
+    ("Int32", "-2147483648", "2147483647"),
+    ("Int", "-9223372036854775808", "9223372036854775807"),
+    (
+        "Int128",
+        "-170141183460469231731687303715884105728",
+        "170141183460469231731687303715884105727",
+    ),
+    ("Uint8", "0", "255"),
+    ("Uint16", "0", "65535"),
+    ("Uint32", "0", "4294967295"),
+    ("Uint64", "0", "18446744073709551615"),
+    ("Uint128", "0", "340282366920938463463374607431768211455"),
+];
+
 fn check_codes(source: &str) -> Vec<String> {
     let lexed = syntax::lex(source).unwrap();
     assert_eq!(lexed.diagnostics, vec![], "lex errors");
@@ -27,6 +44,94 @@ fn assert_code(source: &str, code: &str) {
         codes.iter().any(|c| c == code),
         "expected [{code}], got {codes:?}\n{source}"
     );
+}
+
+/// The text of a diagnostic, for the cases where the text is the point.
+fn check_messages(source: &str) -> Vec<String> {
+    let lowered = wizc::lower::lower(source).unwrap();
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
+    checked
+        .module_tables()
+        .iter()
+        .flat_map(|t| t.diagnostics.iter().map(|d| d.message.clone()))
+        .collect()
+}
+
+/// Literal ranges are decided during lowering, before anything is typed, so
+/// these read the diagnostics [check_codes] insists are absent.
+fn literal_codes(source: &str) -> Vec<String> {
+    let lexed = syntax::lex(source).unwrap();
+    let parsed = syntax::parse(source).unwrap();
+    let lowered = wizc::lower::lower(source).unwrap();
+    lexed
+        .diagnostics
+        .iter()
+        .chain(parsed.diagnostics.iter())
+        .chain(lowered.diagnostics.iter())
+        .map(|d| d.code.to_string())
+        .collect()
+}
+
+/// Generated because the size is the property ([ADR-0121]); a fixture would pin it.
+fn generated(body: impl Fn(&mut Vec<String>)) -> String {
+    let mut lines = vec!["fn main() {".to_string(), "    let v0 = 1".to_string()];
+    body(&mut lines);
+    lines.push("}".to_string());
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+fn doubling_program(inner: &str) -> String {
+    let lines = vec![
+        "fn pair<T>(x: T) -> (T, T) {".to_string(),
+        "    return (x, x)".to_string(),
+        "}".to_string(),
+        String::new(),
+        "fn sink<T>(x: T) -> Int {".to_string(),
+        "    return 1".to_string(),
+        "}".to_string(),
+        String::new(),
+        "fn main() {".to_string(),
+        format!("    let _ = {inner}"),
+        "}".to_string(),
+        String::new(),
+    ];
+    lines.join("\n")
+}
+
+fn nested_pairs(depth: usize) -> String {
+    format!("{}1{}", "pair(".repeat(depth), ")".repeat(depth))
+}
+
+/// One past a bound, computed digit by digit rather than by any integer type.
+fn beyond(bound: &str, step_down: bool) -> String {
+    let (negative, digits) = match bound.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, bound),
+    };
+    if step_down && !negative && digits == "0" {
+        return "-1".to_string();
+    }
+    let mut digits: Vec<u8> = digits.bytes().map(|digit| digit - b'0').collect();
+    let mut index = digits.len();
+    loop {
+        index -= 1;
+        if digits[index] == 9 {
+            digits[index] = 0;
+            if index == 0 {
+                digits.insert(0, 1);
+                break;
+            }
+        } else {
+            digits[index] += 1;
+            break;
+        }
+    }
+    let text: String = digits
+        .iter()
+        .map(|digit| char::from(b'0' + digit))
+        .collect();
+    if negative { format!("-{text}") } else { text }
 }
 
 /// A heap has one observable order and it is pop order, so it is not iterable,
@@ -247,17 +352,6 @@ fn let_is_immutable() {
     assert_clean(include_str!(
         "fixtures/embedded/programs/check/let_is_immutable-03.wzi"
     ));
-}
-
-/// The text of a diagnostic, for the cases where the text is the point.
-fn check_messages(source: &str) -> Vec<String> {
-    let lowered = wizc::lower::lower(source).unwrap();
-    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
-    checked
-        .module_tables()
-        .iter()
-        .flat_map(|t| t.diagnostics.iter().map(|d| d.message.clone()))
-        .collect()
 }
 
 #[test]
@@ -1757,21 +1851,6 @@ fn an_out_of_range_pattern_literal_is_reported_once() {
     );
 }
 
-/// Literal ranges are decided during lowering, before anything is typed, so
-/// these read the diagnostics [check_codes] insists are absent.
-fn literal_codes(source: &str) -> Vec<String> {
-    let lexed = syntax::lex(source).unwrap();
-    let parsed = syntax::parse(source).unwrap();
-    let lowered = wizc::lower::lower(source).unwrap();
-    lexed
-        .diagnostics
-        .iter()
-        .chain(parsed.diagnostics.iter())
-        .chain(lowered.diagnostics.iter())
-        .map(|d| d.code.to_string())
-        .collect()
-}
-
 /// `Int.MIN` has one spelling and it has to work.
 ///
 /// A negated literal was a negation applied to a magnitude, and the magnitude
@@ -2124,15 +2203,6 @@ fn a_public_signature_cannot_name_a_private_type() {
     ));
 }
 
-/// Generated because the size is the property ([ADR-0121]); a fixture would pin it.
-fn generated(body: impl Fn(&mut Vec<String>)) -> String {
-    let mut lines = vec!["fn main() {".to_string(), "    let v0 = 1".to_string()];
-    body(&mut lines);
-    lines.push("}".to_string());
-    lines.push(String::new());
-    lines.join("\n")
-}
-
 #[test]
 fn an_inferred_type_that_doubles_per_line_is_refused_not_expanded() {
     let source = generated(|lines| {
@@ -2177,28 +2247,6 @@ fn an_ordinary_nested_type_is_nowhere_near_the_ceiling() {
     assert_clean(&source);
 }
 
-fn doubling_program(inner: &str) -> String {
-    let lines = vec![
-        "fn pair<T>(x: T) -> (T, T) {".to_string(),
-        "    return (x, x)".to_string(),
-        "}".to_string(),
-        String::new(),
-        "fn sink<T>(x: T) -> Int {".to_string(),
-        "    return 1".to_string(),
-        "}".to_string(),
-        String::new(),
-        "fn main() {".to_string(),
-        format!("    let _ = {inner}"),
-        "}".to_string(),
-        String::new(),
-    ];
-    lines.join("\n")
-}
-
-fn nested_pairs(depth: usize) -> String {
-    format!("{}1{}", "pair(".repeat(depth), ")".repeat(depth))
-}
-
 #[test]
 fn a_call_that_doubles_its_argument_is_bounded_at_the_call() {
     for depth in [24, 40] {
@@ -2212,54 +2260,6 @@ fn a_doubling_call_is_bounded_in_argument_position_too() {
     let inner = format!("sink({})", nested_pairs(30));
     let codes = check_codes(&doubling_program(&inner));
     assert_eq!(codes, vec!["type-size-limit".to_string()]);
-}
-
-const DOMAINS: [(&str, &str, &str); 10] = [
-    ("Int8", "-128", "127"),
-    ("Int16", "-32768", "32767"),
-    ("Int32", "-2147483648", "2147483647"),
-    ("Int", "-9223372036854775808", "9223372036854775807"),
-    (
-        "Int128",
-        "-170141183460469231731687303715884105728",
-        "170141183460469231731687303715884105727",
-    ),
-    ("Uint8", "0", "255"),
-    ("Uint16", "0", "65535"),
-    ("Uint32", "0", "4294967295"),
-    ("Uint64", "0", "18446744073709551615"),
-    ("Uint128", "0", "340282366920938463463374607431768211455"),
-];
-
-/// One past a bound, computed digit by digit rather than by any integer type.
-fn beyond(bound: &str, step_down: bool) -> String {
-    let (negative, digits) = match bound.strip_prefix('-') {
-        Some(digits) => (true, digits),
-        None => (false, bound),
-    };
-    if step_down && !negative && digits == "0" {
-        return "-1".to_string();
-    }
-    let mut digits: Vec<u8> = digits.bytes().map(|digit| digit - b'0').collect();
-    let mut index = digits.len();
-    loop {
-        index -= 1;
-        if digits[index] == 9 {
-            digits[index] = 0;
-            if index == 0 {
-                digits.insert(0, 1);
-                break;
-            }
-        } else {
-            digits[index] += 1;
-            break;
-        }
-    }
-    let text: String = digits
-        .iter()
-        .map(|digit| char::from(b'0' + digit))
-        .collect();
-    if negative { format!("-{text}") } else { text }
 }
 
 /// Every domain holds exactly its bounds, in a binding, a parameter, a field,

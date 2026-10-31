@@ -1,10 +1,11 @@
-use super::Flow;
 #[cfg(not(target_family = "wasm"))]
 use crate::vm::code::{Body, Program};
 use crate::vm::code::{
     Callee, CaptureSrc, CleanupPlan, Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root,
     Writeback,
 };
+
+use super::Flow;
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
@@ -68,12 +69,6 @@ pub(super) fn solve_liveness(
         if !changed {
             return (live_in, live_out);
         }
-    }
-}
-
-fn union(into: &mut [bool], from: &[bool]) {
-    for (into, from) in into.iter_mut().zip(from) {
-        *into |= *from;
     }
 }
 
@@ -463,18 +458,6 @@ pub(super) fn flow(
     flow
 }
 
-fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
-    if !registers.contains(&reg) {
-        registers.push(reg);
-    }
-}
-
-fn use_range(registers: &mut Vec<Reg>, start: Reg, count: u32) {
-    for reg in start..start + count {
-        push_once(registers, reg);
-    }
-}
-
 pub(super) fn use_path(registers: &mut Vec<Reg>, path: &[Proj]) {
     for proj in path {
         match proj {
@@ -490,15 +473,33 @@ pub(super) fn use_root(registers: &mut Vec<Reg>, root: Root) {
     }
 }
 
+pub(super) fn root_local(root: Root) -> Option<Reg> {
+    match root {
+        Root::Local(reg) => Some(reg),
+        Root::Capture(_) => None,
+    }
+}
+
+fn union(into: &mut [bool], from: &[bool]) {
+    for (into, from) in into.iter_mut().zip(from) {
+        *into |= *from;
+    }
+}
+
+fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
+    if !registers.contains(&reg) {
+        registers.push(reg);
+    }
+}
+
 fn def_root(registers: &mut Vec<Reg>, root: Root) {
     if let Some(reg) = root_local(root) {
         push_once(registers, reg);
     }
 }
 
-pub(super) fn root_local(root: Root) -> Option<Reg> {
-    match root {
-        Root::Local(reg) => Some(reg),
-        Root::Capture(_) => None,
+fn use_range(registers: &mut Vec<Reg>, start: Reg, count: u32) {
+    for reg in start..start + count {
+        push_once(registers, reg);
     }
 }

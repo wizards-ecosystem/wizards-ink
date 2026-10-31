@@ -23,21 +23,6 @@ use super::{
     store_tagged,
 };
 
-/// The registers a helper call must publish and read back when it may change
-/// whether the compact object in one of `operands` is shared: the operands,
-/// and every live register that can hold the same object, which the helper
-/// retags in memory.
-fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<Reg> {
-    let mut affected = operands.to_vec();
-    for (reg, live) in context.regs.published[pc].iter().copied().enumerate() {
-        let reg = reg as Reg;
-        if live && context.aliasable[reg as usize] && !affected.contains(&reg) {
-            affected.push(reg);
-        }
-    }
-    affected
-}
-
 pub(super) fn emit_clone_object(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -194,32 +179,6 @@ pub(super) fn borrow_reg(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
-}
-
-fn emit_list_index(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    sign: &SignFacts,
-    pc: usize,
-    index: Reg,
-    len: Value,
-) -> (Value, Value) {
-    let value = load_reg(builder, regs, index);
-    let out_of_bounds = match sign.upper_bound_at(pc, index) {
-        Some(maximum) => {
-            builder
-                .ins()
-                .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, len, maximum as i64)
-        }
-        None => {
-            let negative = builder.ins().icmp_imm_s(IntCC::SignedLessThan, value, 0);
-            let past_end = builder
-                .ins()
-                .icmp(IntCC::UnsignedGreaterThanOrEqual, value, len);
-            builder.ins().bor(negative, past_end)
-        }
-    };
-    (value, out_of_bounds)
 }
 
 /// A loop region's guard: the owner holds an integer list, shared or not, of at
@@ -829,4 +788,45 @@ pub(super) fn resize_integer(builder: &mut FunctionBuilder<'_>, value: Value, ty
         std::cmp::Ordering::Equal => value,
         std::cmp::Ordering::Greater => builder.ins().ireduce(ty, value),
     }
+}
+
+/// The registers a helper call must publish and read back when it may change
+/// whether the compact object in one of `operands` is shared: the operands,
+/// and every live register that can hold the same object, which the helper
+/// retags in memory.
+fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<Reg> {
+    let mut affected = operands.to_vec();
+    for (reg, live) in context.regs.published[pc].iter().copied().enumerate() {
+        let reg = reg as Reg;
+        if live && context.aliasable[reg as usize] && !affected.contains(&reg) {
+            affected.push(reg);
+        }
+    }
+    affected
+}
+
+fn emit_list_index(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    sign: &SignFacts,
+    pc: usize,
+    index: Reg,
+    len: Value,
+) -> (Value, Value) {
+    let value = load_reg(builder, regs, index);
+    let out_of_bounds = match sign.upper_bound_at(pc, index) {
+        Some(maximum) => {
+            builder
+                .ins()
+                .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, len, maximum as i64)
+        }
+        None => {
+            let negative = builder.ins().icmp_imm_s(IntCC::SignedLessThan, value, 0);
+            let past_end = builder
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThanOrEqual, value, len);
+            builder.ins().bor(negative, past_end)
+        }
+    };
+    (value, out_of_bounds)
 }

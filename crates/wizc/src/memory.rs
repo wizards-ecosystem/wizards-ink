@@ -6,31 +6,15 @@
 //! memory that the compiler cannot back is worse than no claim
 //! ([docs/design/memory.md]).
 
-use std::fmt;
+pub use crate::interp::heap::RuntimeCounters;
 
-use crate::vm::code::{CaptureSrc, Mode as OperandMode, Operand, OwnershipClass, Place, Root};
+use std::fmt;
 
 use crate::api::{Location, Session};
 use crate::check::{CallTarget, Decline};
 use crate::interp::ModuleUnit;
 use crate::vm::code::{BodyId, Callee, Op, Proj};
-
-pub use crate::interp::heap::RuntimeCounters;
-
-/// Reference-count and reuse events on the calling OS thread since the last reset.
-pub fn runtime_counters() -> RuntimeCounters {
-    crate::interp::heap::counters()
-}
-
-/// Starts a fresh counter interval without changing live objects or reuse pools.
-pub fn reset_runtime_counters() {
-    crate::interp::heap::reset_counters();
-}
-
-/// Stops event collection. Ownership and reclamation continue unchanged.
-pub fn stop_runtime_counters() {
-    crate::interp::heap::stop_counters();
-}
+use crate::vm::code::{CaptureSrc, Mode as OperandMode, Operand, OwnershipClass, Place, Root};
 
 /// One place the engine decided not to copy, or a value it hands to another
 /// task.
@@ -75,6 +59,18 @@ pub enum ExplainError {
     Execution(crate::interp::ExecutionError),
 }
 
+impl From<crate::compiler_control::CompilerError> for ExplainError {
+    fn from(error: crate::compiler_control::CompilerError) -> Self {
+        Self::Compiler(error)
+    }
+}
+
+impl From<crate::interp::ExecutionError> for ExplainError {
+    fn from(error: crate::interp::ExecutionError) -> Self {
+        Self::Execution(error)
+    }
+}
+
 impl fmt::Display for ExplainError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -93,16 +89,19 @@ impl std::error::Error for ExplainError {
     }
 }
 
-impl From<crate::compiler_control::CompilerError> for ExplainError {
-    fn from(error: crate::compiler_control::CompilerError) -> Self {
-        Self::Compiler(error)
-    }
+/// Reference-count and reuse events on the calling OS thread since the last reset.
+pub fn runtime_counters() -> RuntimeCounters {
+    crate::interp::heap::counters()
 }
 
-impl From<crate::interp::ExecutionError> for ExplainError {
-    fn from(error: crate::interp::ExecutionError) -> Self {
-        Self::Execution(error)
-    }
+/// Starts a fresh counter interval without changing live objects or reuse pools.
+pub fn reset_runtime_counters() {
+    crate::interp::heap::reset_counters();
+}
+
+/// Stops event collection. Ownership and reclamation continue unchanged.
+pub fn stop_runtime_counters() {
+    crate::interp::heap::stop_counters();
 }
 
 /// Reads the engine's decisions back out of the compiled program.
@@ -287,95 +286,6 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
     Ok(out)
 }
 
-/// The read of a named place that fed `reg` before `pc`, through register
-/// moves, and the operand it read.
-fn seat(body: &crate::vm::code::Body, pc: usize, reg: u32) -> Option<(usize, OperandMode)> {
-    let (mut pc, mut reg) = (pc, reg);
-    loop {
-        match assignment(body, pc, reg)? {
-            (at, Op::Load(_, operand)) => return Some((at, operand.mode)),
-            (
-                at,
-                Op::Assign(
-                    _,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(source),
-                                path: 0,
-                            },
-                        ..
-                    },
-                ),
-            ) => (pc, reg) = (at, source),
-            // A value made for the send has nothing else holding it.
-            (at, _) => return Some((at, OperandMode::Move)),
-        }
-    }
-}
-
-/// Where each capture of a spawned body is first named in it, so a report
-/// can call the value by the name the program gave it.
-fn capture_names(
-    session: &Session,
-    index: usize,
-    thunk: &crate::vm::code::Body,
-) -> Vec<Option<crate::span::Span>> {
-    let mut names = vec![None; thunk.captures.len()];
-    let Some((module, site)) = thunk.site else {
-        return names;
-    };
-    let ast = session.modules[index].ast();
-    let tables = session.checked.tables(module);
-    let closure = ast.closure_expr(site);
-    let within = |inner: crate::span::Span, outer: crate::span::Span| {
-        outer.start <= inner.start && inner.end <= outer.end
-    };
-    let outer = ast.expr(closure).span;
-    let nested: Vec<crate::span::Span> = ast
-        .exprs
-        .iter()
-        .enumerate()
-        .filter(|(id, expr)| {
-            *id != closure.0 as usize
-                && matches!(expr.kind, crate::ast::ExprKind::Closure { .. })
-                && within(expr.span, outer)
-        })
-        .map(|(_, expr)| expr.span)
-        .collect();
-    for (id, expr) in ast.exprs.iter().enumerate() {
-        let Some(crate::check::NameRes::Capture(capture)) =
-            tables.name_res.get(&crate::ast::ExprId(id as u32))
-        else {
-            continue;
-        };
-        if !within(expr.span, outer) || nested.iter().any(|span| within(expr.span, *span)) {
-            continue;
-        }
-        if let Some(slot) = names.get_mut(*capture as usize)
-            && slot.is_none_or(|seen: crate::span::Span| expr.span.start < seen.start)
-        {
-            *slot = Some(expr.span);
-        }
-    }
-    names
-}
-
-fn assignment(body: &crate::vm::code::Body, pc: usize, reg: u32) -> Option<(usize, Op)> {
-    (0..pc)
-        .rev()
-        .map(|at| (at, body.code[at]))
-        .find(|(_, op)| op.assigned_reg() == Some(reg))
-}
-
-fn crossing(class: OwnershipClass, mode: OperandMode) -> &'static str {
-    match (class, mode) {
-        (OwnershipClass::Linear, _) => "move",
-        (OwnershipClass::Counted, OperandMode::Move) => "move-if-unshared",
-        _ => "copy",
-    }
-}
-
 /// The human rendering of [`explain`], which the `--json` twin is the data for.
 pub fn render(report: &[FnMemory]) -> String {
     let mut text = String::new();
@@ -452,6 +362,95 @@ pub fn render(report: &[FnMemory]) -> String {
          available through `wizc::memory::runtime_counters`.\n",
     );
     text
+}
+
+fn crossing(class: OwnershipClass, mode: OperandMode) -> &'static str {
+    match (class, mode) {
+        (OwnershipClass::Linear, _) => "move",
+        (OwnershipClass::Counted, OperandMode::Move) => "move-if-unshared",
+        _ => "copy",
+    }
+}
+
+/// The read of a named place that fed `reg` before `pc`, through register
+/// moves, and the operand it read.
+fn seat(body: &crate::vm::code::Body, pc: usize, reg: u32) -> Option<(usize, OperandMode)> {
+    let (mut pc, mut reg) = (pc, reg);
+    loop {
+        match assignment(body, pc, reg)? {
+            (at, Op::Load(_, operand)) => return Some((at, operand.mode)),
+            (
+                at,
+                Op::Assign(
+                    _,
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(source),
+                                path: 0,
+                            },
+                        ..
+                    },
+                ),
+            ) => (pc, reg) = (at, source),
+            // A value made for the send has nothing else holding it.
+            (at, _) => return Some((at, OperandMode::Move)),
+        }
+    }
+}
+
+fn assignment(body: &crate::vm::code::Body, pc: usize, reg: u32) -> Option<(usize, Op)> {
+    (0..pc)
+        .rev()
+        .map(|at| (at, body.code[at]))
+        .find(|(_, op)| op.assigned_reg() == Some(reg))
+}
+
+/// Where each capture of a spawned body is first named in it, so a report
+/// can call the value by the name the program gave it.
+fn capture_names(
+    session: &Session,
+    index: usize,
+    thunk: &crate::vm::code::Body,
+) -> Vec<Option<crate::span::Span>> {
+    let mut names = vec![None; thunk.captures.len()];
+    let Some((module, site)) = thunk.site else {
+        return names;
+    };
+    let ast = session.modules[index].ast();
+    let tables = session.checked.tables(module);
+    let closure = ast.closure_expr(site);
+    let within = |inner: crate::span::Span, outer: crate::span::Span| {
+        outer.start <= inner.start && inner.end <= outer.end
+    };
+    let outer = ast.expr(closure).span;
+    let nested: Vec<crate::span::Span> = ast
+        .exprs
+        .iter()
+        .enumerate()
+        .filter(|(id, expr)| {
+            *id != closure.0 as usize
+                && matches!(expr.kind, crate::ast::ExprKind::Closure { .. })
+                && within(expr.span, outer)
+        })
+        .map(|(_, expr)| expr.span)
+        .collect();
+    for (id, expr) in ast.exprs.iter().enumerate() {
+        let Some(crate::check::NameRes::Capture(capture)) =
+            tables.name_res.get(&crate::ast::ExprId(id as u32))
+        else {
+            continue;
+        };
+        if !within(expr.span, outer) || nested.iter().any(|span| within(expr.span, *span)) {
+            continue;
+        }
+        if let Some(slot) = names.get_mut(*capture as usize)
+            && slot.is_none_or(|seen: crate::span::Span| expr.span.start < seen.start)
+        {
+            *slot = Some(expr.span);
+        }
+    }
+    names
 }
 
 fn short(at: &Location) -> String {

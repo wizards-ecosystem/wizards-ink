@@ -1,12 +1,13 @@
-use super::Flow;
-use super::liveness::{flow, use_path, use_root};
-use super::releases::{consumes, in_range};
 use crate::vm::code::{
     Body, Callee, CaptureSrc, CleanupPlan, Mode as OperandMode, Op, Operand, OwnershipClass, Place,
     Proj, Reg, Root, Writeback, resume_plan,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
+
+use super::Flow;
+use super::liveness::{flow, use_path, use_root};
+use super::releases::{consumes, in_range};
 
 /// The registers a body's plans own: the entries and retiring argument of
 /// every instruction's plan, of each pending-call plan's resume plan, and of
@@ -216,21 +217,6 @@ pub(super) fn borrow_call_arguments(
     }
 }
 
-pub(super) fn branch_entries(code: &[Op]) -> Vec<bool> {
-    let mut entries = vec![false; code.len() + 1];
-    for &op in code {
-        match op {
-            Op::Jump(target)
-            | Op::JumpIfFalse(_, target)
-            | Op::JumpIfTrue(_, target)
-            | Op::JumpIfIntGe(_, _, target)
-            | Op::IncrementInt(_, target) => entries[target as usize] = true,
-            _ => {}
-        }
-    }
-    entries
-}
-
 pub(super) fn borrow_projection_bases(
     body: &mut Body,
     paths: &[Vec<Proj>],
@@ -313,4 +299,19 @@ pub(super) fn borrow_projection_bases(
             break;
         }
     }
+}
+
+pub(super) fn branch_entries(code: &[Op]) -> Vec<bool> {
+    let mut entries = vec![false; code.len() + 1];
+    for &op in code {
+        match op {
+            Op::Jump(target)
+            | Op::JumpIfFalse(_, target)
+            | Op::JumpIfTrue(_, target)
+            | Op::JumpIfIntGe(_, _, target)
+            | Op::IncrementInt(_, target) => entries[target as usize] = true,
+            _ => {}
+        }
+    }
+    entries
 }

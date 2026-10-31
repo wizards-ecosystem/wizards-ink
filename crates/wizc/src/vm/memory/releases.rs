@@ -1,11 +1,12 @@
-use super::Flow;
-use super::liveness::{flow, solve_liveness};
 use crate::vm::code::{
     Body, CaptureSrc, CleanupPlan, Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root,
     Writeback,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
+
+use super::Flow;
+use super::liveness::{flow, solve_liveness};
 
 pub(super) fn insert_releases(
     body: &mut Body,

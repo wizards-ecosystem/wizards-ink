@@ -1,8 +1,9 @@
-use super::obligations::Operator;
-use super::*;
 use crate::check::transaction::retire;
 use crate::compiler_control::materialize::{append_text, text_eq};
 use crate::numeric::{Exact, FloatKind, IntKind};
+
+use super::obligations::Operator;
+use super::*;
 
 impl Checker<'_> {
     /// An integer literal takes the integer domain its context names, and is
@@ -604,6 +605,33 @@ impl Checker<'_> {
         }
     }
 
+    pub(super) fn place_type_only(&mut self, expr: ExprId) -> CheckResult<Ty> {
+        self.place_type_and_resource_ancestor(expr)
+            .map(|(ty, _)| ty)
+    }
+
+    pub(super) fn check_exclusivity(
+        &mut self,
+        args: &[ast::Arg],
+        receiver: Option<ExprId>,
+        span: Span,
+    ) -> CheckResult<()> {
+        self.check_inout_resource_ancestors(args, receiver)?;
+        let diagnostics =
+            Exclusivity::new(self.budget, self.ast, &self.tables).call(args, receiver, span)?;
+        self.extend_diagnostics(diagnostics)
+    }
+
+    pub(super) fn check_iteration_access(
+        &mut self,
+        body: ExprId,
+        held: &AccessPath,
+    ) -> CheckResult<()> {
+        let diagnostics =
+            Exclusivity::new(self.budget, self.ast, &self.tables).iteration(body, held)?;
+        self.extend_diagnostics(diagnostics)
+    }
+
     fn place_field_index(&self, id: StructId, name: &str) -> CheckResult<Option<usize>> {
         for (index, (field, _)) in self.world.struct_info(id).fields.iter().enumerate() {
             self.budget.work(1)?;
@@ -612,11 +640,6 @@ impl Checker<'_> {
             }
         }
         Ok(None)
-    }
-
-    pub(super) fn place_type_only(&mut self, expr: ExprId) -> CheckResult<Ty> {
-        self.place_type_and_resource_ancestor(expr)
-            .map(|(ty, _)| ty)
     }
 
     fn place_type_and_resource_ancestor(&mut self, mut expr: ExprId) -> CheckResult<(Ty, bool)> {
@@ -712,6 +735,23 @@ impl Checker<'_> {
         }
     }
 
+    fn check_inout_resource_ancestors(
+        &mut self,
+        args: &[ast::Arg],
+        receiver: Option<ExprId>,
+    ) -> CheckResult<()> {
+        if let Some(receiver) = receiver {
+            self.check_inout_resource_ancestor(receiver)?;
+        }
+        for arg in args {
+            self.budget.work(1)?;
+            if arg.is_ref {
+                self.check_inout_resource_ancestor(arg.value)?;
+            }
+        }
+        Ok(())
+    }
+
     fn check_inout_resource_ancestor(&mut self, expr: ExprId) -> CheckResult<()> {
         self.budget.work(1)?;
         if !matches!(
@@ -739,44 +779,5 @@ impl Checker<'_> {
             )?;
         }
         Ok(())
-    }
-
-    fn check_inout_resource_ancestors(
-        &mut self,
-        args: &[ast::Arg],
-        receiver: Option<ExprId>,
-    ) -> CheckResult<()> {
-        if let Some(receiver) = receiver {
-            self.check_inout_resource_ancestor(receiver)?;
-        }
-        for arg in args {
-            self.budget.work(1)?;
-            if arg.is_ref {
-                self.check_inout_resource_ancestor(arg.value)?;
-            }
-        }
-        Ok(())
-    }
-
-    pub(super) fn check_exclusivity(
-        &mut self,
-        args: &[ast::Arg],
-        receiver: Option<ExprId>,
-        span: Span,
-    ) -> CheckResult<()> {
-        self.check_inout_resource_ancestors(args, receiver)?;
-        let diagnostics =
-            Exclusivity::new(self.budget, self.ast, &self.tables).call(args, receiver, span)?;
-        self.extend_diagnostics(diagnostics)
-    }
-
-    pub(super) fn check_iteration_access(
-        &mut self,
-        body: ExprId,
-        held: &AccessPath,
-    ) -> CheckResult<()> {
-        let diagnostics =
-            Exclusivity::new(self.budget, self.ast, &self.tables).iteration(body, held)?;
-        self.extend_diagnostics(diagnostics)
     }
 }

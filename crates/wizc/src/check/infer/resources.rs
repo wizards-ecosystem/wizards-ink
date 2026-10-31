@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::ops::Deref;
 
-use super::{BodyCtx, CheckResult, ModuleTables, Probes, Unifier};
 use crate::check::transaction::retire::{
     PreparedDiagnosticAppend, PreparedDiagnosticBatch, Transferred, prepare_diagnostic_append,
     prepare_diagnostic_batch, prepare_transfer, publish_optional_diagnostic,
@@ -9,6 +8,8 @@ use crate::check::transaction::retire::{
 use crate::check::transaction::{Journal, JournalStorage, MapStorage};
 use crate::check::types::UnifierStorage;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
+
+use super::{BodyCtx, CheckResult, ModuleTables, Probes, Unifier};
 
 #[derive(Default)]
 pub(crate) struct TableStorage {
@@ -40,29 +41,6 @@ pub(crate) struct TableStorage {
     pub(in crate::check) fn_flows: MapStorage,
     pub(in crate::check) expr_tys: MapStorage,
     pub(in crate::check) pat_tys: MapStorage,
-}
-
-#[derive(Clone, Copy)]
-#[must_use]
-pub(crate) struct PreparedDiagnosticCapacity {
-    initial: u64,
-    next: u64,
-}
-
-impl PreparedDiagnosticCapacity {
-    pub(in crate::check) const EMPTY: Self = Self {
-        initial: 0,
-        next: 0,
-    };
-
-    fn commit(self, capacity: &Cell<u64>) {
-        assert_eq!(
-            capacity.get(),
-            self.initial,
-            "changed prepared diagnostic capacity"
-        );
-        capacity.set(self.next);
-    }
 }
 
 impl TableStorage {
@@ -163,14 +141,27 @@ impl TableStorage {
     }
 }
 
-pub(super) fn capacity<T>(
-    cell: &Cell<u64>,
-    use_capacity: impl FnOnce(&mut u64) -> CheckResult<T>,
-) -> CheckResult<T> {
-    let mut logical = cell.get();
-    let result = use_capacity(&mut logical)?;
-    cell.set(logical);
-    Ok(result)
+#[derive(Clone, Copy)]
+#[must_use]
+pub(crate) struct PreparedDiagnosticCapacity {
+    initial: u64,
+    next: u64,
+}
+
+impl PreparedDiagnosticCapacity {
+    pub(in crate::check) const EMPTY: Self = Self {
+        initial: 0,
+        next: 0,
+    };
+
+    fn commit(self, capacity: &Cell<u64>) {
+        assert_eq!(
+            capacity.get(),
+            self.initial,
+            "changed prepared diagnostic capacity"
+        );
+        capacity.set(self.next);
+    }
 }
 
 #[derive(Default)]
@@ -281,12 +272,6 @@ pub(super) struct ScopeBindings {
     pub(super) entries: Vec<(String, ScopeBinding)>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum ScopeBinding {
-    Local(u32),
-    Marked(super::MarkedName),
-}
-
 impl Deref for ScopeBindings {
     type Target = Vec<(String, ScopeBinding)>;
     fn deref(&self) -> &Self::Target {
@@ -312,6 +297,22 @@ impl<'bindings> IntoIterator for &'bindings ScopeBindings {
     fn into_iter(self) -> Self::IntoIter {
         self.entries.iter()
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum ScopeBinding {
+    Local(u32),
+    Marked(super::MarkedName),
+}
+
+pub(super) fn capacity<T>(
+    cell: &Cell<u64>,
+    use_capacity: impl FnOnce(&mut u64) -> CheckResult<T>,
+) -> CheckResult<T> {
+    let mut logical = cell.get();
+    let result = use_capacity(&mut logical)?;
+    cell.set(logical);
+    Ok(result)
 }
 
 #[cfg(test)]

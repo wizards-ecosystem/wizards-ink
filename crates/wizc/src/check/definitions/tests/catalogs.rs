@@ -1,5 +1,107 @@
 use super::*;
+
 use crate::check::definitions::components;
+
+struct EvaluationCallbacks<'budget> {
+    budget: &'budget dyn Budget,
+    catalog: &'budget outline::Catalog,
+}
+
+impl Budget for EvaluationCallbacks<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        assert!(self.catalog.evaluations_unborrowed());
+        self.budget.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        assert!(self.catalog.evaluations_unborrowed());
+        self.budget.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        assert!(self.catalog.evaluations_unborrowed());
+        self.budget.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        assert!(self.catalog.evaluations_unborrowed());
+        self.budget.overflow_error()
+    }
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        assert!(self.catalog.evaluations_unborrowed());
+        self.budget.admit_retirement(work)
+    }
+}
+
+fn evaluate_request_owners(
+    budget: &dyn Budget,
+    checked: &crate::check::Checked,
+    catalog: &outline::Catalog,
+    previous: &Arc<outline::Version>,
+) -> Result<(), CompilerError> {
+    use dependencies::StableLookup;
+    let budget = &EvaluationCallbacks { budget, catalog };
+    let mut evaluations = dependencies::Evaluations::new(budget)?;
+    for name in ["value", "missing", "value"] {
+        let key = StableLookup::Value {
+            module: "main".to_owned(),
+            name: name.to_owned(),
+        };
+        let snapshot = evaluations.snapshot_hashed(budget, checked.world(), catalog, &key, 9)?;
+        assert!(snapshot.same(budget, snapshot)?);
+    }
+    assert!(evaluations.version(budget, catalog, previous)?);
+    assert!(evaluations.version(budget, catalog, previous)?);
+    assert_eq!(evaluations.sizes(), (2, 1));
+    retire::finish(budget, evaluations, Ok(()))
+}
+
+fn capture_evaluation_transaction(
+    budget: &dyn Budget,
+    checked: &crate::check::Checked,
+    modules: &[project::ModuleData],
+) -> Result<(), CompilerError> {
+    let sources = modules
+        .iter()
+        .map(|module| identity::SourceModule {
+            ast: module.ast(),
+            text: &module.source,
+        })
+        .collect::<Vec<_>>();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    let mut catalog =
+        outline::Catalog::create(&setup, checked.world(), &sources, &checked.const_tys)?;
+    let capture = || {
+        let recorder = LookupRecorder::new(budget)?;
+        recorder.value(
+            budget,
+            crate::check::types::ModuleId(STD_MODULES as u32),
+            "value",
+        )?;
+        recorder.value(
+            budget,
+            crate::check::types::ModuleId(STD_MODULES as u32),
+            "missing",
+        )?;
+        dependencies::Dependencies::capture(
+            budget,
+            checked.world(),
+            &catalog,
+            recorder.finish(budget)?,
+            &[],
+        )?
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+    };
+    let first = capture()?;
+    let second = capture()?;
+    assert!(Arc::ptr_eq(first.lookup_owner(0), second.lookup_owner(0)));
+    assert!(Arc::ptr_eq(first.lookup_owner(1), second.lookup_owner(1)));
+    assert!(first.valid(budget, checked.world(), &catalog)?);
+    assert!(second.valid(budget, checked.world(), &catalog)?);
+    catalog.update_constant(budget, checked.world(), 0, &crate::check::types::Ty::Int)?;
+    assert!(!first.valid(budget, checked.world(), &catalog)?);
+    assert!(!second.valid(budget, checked.world(), &catalog)?);
+    retire::finish(budget, first, Ok(()))?;
+    retire::finish(budget, second, Ok(()))?;
+    retire::finish(budget, catalog, Ok(()))
+}
 
 #[test]
 fn request_evaluations_compare_colliding_full_keys_and_reset_constant_proofs() {
@@ -78,57 +180,6 @@ fn request_evaluations_compare_colliding_full_keys_and_reset_constant_proofs() {
     retire::finish(&budget, catalog, Ok(())).unwrap();
 }
 
-struct EvaluationCallbacks<'budget> {
-    budget: &'budget dyn Budget,
-    catalog: &'budget outline::Catalog,
-}
-
-impl Budget for EvaluationCallbacks<'_> {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        assert!(self.catalog.evaluations_unborrowed());
-        self.budget.charge(usage)
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        assert!(self.catalog.evaluations_unborrowed());
-        self.budget.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        assert!(self.catalog.evaluations_unborrowed());
-        self.budget.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        assert!(self.catalog.evaluations_unborrowed());
-        self.budget.overflow_error()
-    }
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        assert!(self.catalog.evaluations_unborrowed());
-        self.budget.admit_retirement(work)
-    }
-}
-
-fn evaluate_request_owners(
-    budget: &dyn Budget,
-    checked: &crate::check::Checked,
-    catalog: &outline::Catalog,
-    previous: &Arc<outline::Version>,
-) -> Result<(), CompilerError> {
-    use dependencies::StableLookup;
-    let budget = &EvaluationCallbacks { budget, catalog };
-    let mut evaluations = dependencies::Evaluations::new(budget)?;
-    for name in ["value", "missing", "value"] {
-        let key = StableLookup::Value {
-            module: "main".to_owned(),
-            name: name.to_owned(),
-        };
-        let snapshot = evaluations.snapshot_hashed(budget, checked.world(), catalog, &key, 9)?;
-        assert!(snapshot.same(budget, snapshot)?);
-    }
-    assert!(evaluations.version(budget, catalog, previous)?);
-    assert!(evaluations.version(budget, catalog, previous)?);
-    assert_eq!(evaluations.sizes(), (2, 1));
-    retire::finish(budget, evaluations, Ok(()))
-}
-
 #[test]
 fn request_evaluation_growth_and_retirement_have_exact_and_abnormal_boundaries() {
     let (_, checked, catalog) = evaluation_fixture();
@@ -195,56 +246,6 @@ fn request_evaluation_growth_and_retirement_have_exact_and_abnormal_boundaries()
     }
     retire::finish(&setup, previous, Ok(())).unwrap();
     retire::finish(&setup, catalog, Ok(())).unwrap();
-}
-
-fn capture_evaluation_transaction(
-    budget: &dyn Budget,
-    checked: &crate::check::Checked,
-    modules: &[project::ModuleData],
-) -> Result<(), CompilerError> {
-    let sources = modules
-        .iter()
-        .map(|module| identity::SourceModule {
-            ast: module.ast(),
-            text: &module.source,
-        })
-        .collect::<Vec<_>>();
-    let setup = CompilerControl::new(CompilerProfile::default());
-    let mut catalog =
-        outline::Catalog::create(&setup, checked.world(), &sources, &checked.const_tys)?;
-    let capture = || {
-        let recorder = LookupRecorder::new(budget)?;
-        recorder.value(
-            budget,
-            crate::check::types::ModuleId(STD_MODULES as u32),
-            "value",
-        )?;
-        recorder.value(
-            budget,
-            crate::check::types::ModuleId(STD_MODULES as u32),
-            "missing",
-        )?;
-        dependencies::Dependencies::capture(
-            budget,
-            checked.world(),
-            &catalog,
-            recorder.finish(budget)?,
-            &[],
-        )?
-        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
-    };
-    let first = capture()?;
-    let second = capture()?;
-    assert!(Arc::ptr_eq(first.lookup_owner(0), second.lookup_owner(0)));
-    assert!(Arc::ptr_eq(first.lookup_owner(1), second.lookup_owner(1)));
-    assert!(first.valid(budget, checked.world(), &catalog)?);
-    assert!(second.valid(budget, checked.world(), &catalog)?);
-    catalog.update_constant(budget, checked.world(), 0, &crate::check::types::Ty::Int)?;
-    assert!(!first.valid(budget, checked.world(), &catalog)?);
-    assert!(!second.valid(budget, checked.world(), &catalog)?);
-    retire::finish(budget, first, Ok(()))?;
-    retire::finish(budget, second, Ok(()))?;
-    retire::finish(budget, catalog, Ok(()))
 }
 
 #[test]

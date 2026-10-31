@@ -8,26 +8,18 @@ mod patterns;
 mod slices;
 mod workspace;
 
+use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::check::Checked;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::project::ModuleData;
 
-pub(super) fn limited(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            diagnostics,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
+pub(super) const ALIASED: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi"
+);
 
 pub(super) struct Fixture {
     modules: Vec<ModuleData>,
@@ -63,6 +55,13 @@ impl Fixture {
         }
     }
 
+    fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.tables
+            .iter()
+            .flat_map(|table| table.diagnostics.iter().cloned())
+            .collect()
+    }
+
     fn run(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
         let modules: Vec<_> = self
             .modules
@@ -79,13 +78,6 @@ impl Fixture {
         )
     }
 
-    fn diagnostics(&self) -> Vec<Diagnostic> {
-        self.tables
-            .iter()
-            .flat_map(|table| table.diagnostics.iter().cloned())
-            .collect()
-    }
-
     fn storage_is_unpublished(&self) -> bool {
         self.storage
             .iter()
@@ -98,14 +90,6 @@ pub(super) enum InjectedStop {
     Error,
     Cancel,
     Panic,
-}
-
-pub(super) fn assert_stop(stop: InjectedStop, run: impl FnOnce() -> Result<(), CompilerError>) {
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
 }
 
 pub(super) struct PollBudget {
@@ -222,6 +206,27 @@ impl Budget for AdmissionBudget {
     }
 }
 
+pub(super) fn limited(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            diagnostics,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+pub(super) fn assert_stop(stop: InjectedStop, run: impl FnOnce() -> Result<(), CompilerError>) {
+    match stop {
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+}
+
 pub(super) fn table_storage(count: usize) -> Vec<TableStorage> {
     (0..count).map(|_| TableStorage::default()).collect()
 }
@@ -245,7 +250,3 @@ pub(super) fn local_updates(
         },
     }
 }
-
-pub(super) const ALIASED: &str = include_str!(
-    "../../../tests/fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi"
-);

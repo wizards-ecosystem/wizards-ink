@@ -3,6 +3,249 @@ use wizc::runtime::{RuntimeDriver, SimulationDriver};
 use wizc::vm::fault_matrix::MatrixOptions;
 use wizc::vm::{self, Vm};
 
+fn aggregate_modules() -> (Vec<project::ModuleData>, wizc::check::Checked) {
+    let source = include_str!("fixtures/embedded/programs/coverage/fault_matrix_aggregate.wzi");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    (modules, checked)
+}
+
+fn inventory_strings(values: &[String]) -> usize {
+    std::mem::size_of_val(values) + values.iter().map(String::len).sum::<usize>()
+}
+
+fn inventory_map(values: &std::collections::BTreeMap<String, String>) -> usize {
+    values.len() * std::mem::size_of::<(String, String)>()
+        + values
+            .iter()
+            .map(|(key, value)| key.len() + value.len())
+            .sum::<usize>()
+}
+
+fn inventory_request(request: &wizc::runtime::HostRequest) -> usize {
+    use wizc::runtime::HostRequest;
+    match request {
+        HostRequest::Stdout { text } | HostRequest::Stderr { text } => text.len(),
+        HostRequest::ReadLine => 0,
+        HostRequest::ReadText { path }
+        | HostRequest::ReadBytes { path }
+        | HostRequest::ListDirectory { path } => path.len(),
+        HostRequest::WriteText { path, text } => path.len() + text.len(),
+        HostRequest::WriteBytes { path, bytes } => path.len() + bytes.len(),
+    }
+}
+
+fn inventory_panic(failure: &wizc::interp::Panic) -> usize {
+    failure.message.len()
+        + std::mem::size_of_val(failure.stack.as_slice())
+        + failure
+            .stack
+            .iter()
+            .map(|entry| entry.name.len())
+            .sum::<usize>()
+        + match &failure.cause {
+            wizc::execution::FailureCause::ResourceLimit(limit) => limit.callee.name.len(),
+            _ => 0,
+        }
+        + std::mem::size_of_val(failure.suppressed.as_slice())
+        + failure
+            .suppressed
+            .iter()
+            .map(inventory_panic)
+            .sum::<usize>()
+}
+
+fn inventory_coverage(report: &vm::coverage::Report) -> usize {
+    use vm::coverage::{HostResult, Report};
+    let Report {
+        program: _,
+        sources,
+        sites,
+        executed_instructions: _,
+        total_instructions: _,
+        exercised_branch_outcomes: _,
+        total_branch_outcomes: _,
+        failures,
+        observations,
+        host_outcomes,
+        cleanups,
+        failure_kinds,
+        cleanup_complete: _,
+        origin_errors,
+        unfinished_bodies,
+    } = report;
+    std::mem::size_of_val(sources.as_slice())
+        + sources
+            .iter()
+            .map(|source| source.name.len() + source.path.len() + source.source.len())
+            .sum::<usize>()
+        + std::mem::size_of_val(sites.as_slice())
+        + std::mem::size_of_val(failures.as_slice())
+        + failures
+            .iter()
+            .map(|site| site.kind.len() + std::mem::size_of_val(site.bindings.as_slice()))
+            .sum::<usize>()
+        + std::mem::size_of_val(observations.as_slice())
+        + observations
+            .iter()
+            .map(|observation| observation.phase.len() + observation.outcome.len())
+            .sum::<usize>()
+        + std::mem::size_of_val(host_outcomes.as_slice())
+        + host_outcomes
+            .iter()
+            .map(|outcome| {
+                inventory_request(&outcome.request)
+                    + match &outcome.result {
+                        HostResult::Unit => 0,
+                        HostResult::Text { value } => value.len(),
+                        HostResult::Bytes { value } => value.len(),
+                        HostResult::Line { value } => value.as_ref().map_or(0, String::len),
+                        HostResult::Directory { entries } => inventory_strings(entries),
+                        HostResult::Error {
+                            category,
+                            message,
+                            raw_os_error: _,
+                        } => category.len() + message.len(),
+                    }
+            })
+            .sum::<usize>()
+        + std::mem::size_of_val(cleanups.as_slice())
+        + cleanups
+            .iter()
+            .map(|cleanup| cleanup.failed.as_ref().map_or(0, String::len))
+            .sum::<usize>()
+        + std::mem::size_of_val(failure_kinds.as_slice())
+        + failure_kinds
+            .iter()
+            .map(|kind| kind.kind.len())
+            .sum::<usize>()
+        + inventory_strings(origin_errors)
+        + std::mem::size_of_val(unfinished_bodies.as_slice())
+}
+
+fn inventory_facts(facts: &vm::fault_matrix::CaseFacts) -> usize {
+    use vm::fault_matrix::CaseFacts;
+    let CaseFacts {
+        failure,
+        stdout,
+        stderr,
+        host_occurrences,
+        files,
+        fault_files,
+        stdin,
+        now_ms: _,
+        fault_stdin,
+        fault_now_ms: _,
+        post_fault_file_changes,
+        decisions,
+        effects,
+        requested_exits,
+        applied_faults: _,
+        quota: _,
+        refusal,
+        coverage,
+    } = facts;
+    failure.as_ref().map_or(0, inventory_panic)
+        + stdout.len()
+        + stderr.len()
+        + std::mem::size_of_val(host_occurrences.as_slice())
+        + host_occurrences
+            .iter()
+            .map(|host| {
+                host.operation.len()
+                    + inventory_request(&host.request)
+                    + host.error.as_ref().map_or(0, String::len)
+            })
+            .sum::<usize>()
+        + inventory_map(files)
+        + fault_files.as_ref().map_or(0, inventory_map)
+        + inventory_strings(stdin)
+        + fault_stdin
+            .as_ref()
+            .map_or(0, |lines| inventory_strings(lines))
+        + std::mem::size_of_val(post_fault_file_changes.as_slice())
+        + post_fault_file_changes
+            .iter()
+            .map(|change| {
+                change.path.len()
+                    + change.before.as_ref().map_or(0, String::len)
+                    + change.after.as_ref().map_or(0, String::len)
+            })
+            .sum::<usize>()
+        + std::mem::size_of_val(decisions.as_slice())
+        + std::mem::size_of_val(effects.as_slice())
+        + effects
+            .iter()
+            .map(|effect| effect.operation.as_str().len())
+            .sum::<usize>()
+        + std::mem::size_of_val(requested_exits.as_slice())
+        + refusal.as_ref().map_or(0, |refusal| {
+            std::mem::size_of_val(refusal.unfinished_bodies.as_slice())
+        })
+        + inventory_coverage(coverage)
+}
+
+fn inventory_case(case: &vm::fault_matrix::CaseReport) -> usize {
+    use vm::fault_matrix::CaseReport;
+    let CaseReport {
+        target,
+        facts,
+        replay,
+        replay_divergence,
+        publication_assessment,
+        execution_replay_complete: _,
+        uncovered: _,
+        complete: _,
+        incomplete_reasons,
+    } = case;
+    target.as_ref().map_or(0, |target| {
+        target.operation.len()
+            + inventory_request(&target.request)
+            + target.error.as_ref().map_or(0, String::len)
+    }) + inventory_facts(facts)
+        + inventory_facts(replay)
+        + replay_divergence.as_ref().map_or(0, String::len)
+        + inventory_strings(&publication_assessment.violations)
+        + inventory_strings(incomplete_reasons)
+}
+
+fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
+    use std::mem::{size_of, size_of_val};
+    use vm::fault_matrix::{MatrixReport, SimulationWorld};
+    let MatrixReport {
+        seed: _,
+        max_call_depth: _,
+        options: _,
+        world,
+        baseline,
+        cases,
+        execution_replay_complete: _,
+        complete: _,
+    } = report;
+    let SimulationWorld {
+        files,
+        directories,
+        stdin,
+        env,
+        args,
+        now_ms: _,
+    } = world;
+    size_of::<MatrixReport>()
+        + inventory_map(files)
+        + directories.len() * size_of::<String>()
+        + directories.iter().map(String::len).sum::<usize>()
+        + inventory_strings(stdin)
+        + inventory_map(env)
+        + inventory_strings(args)
+        + inventory_case(baseline)
+        + size_of_val(cases.as_slice())
+        + cases.iter().map(inventory_case).sum::<usize>()
+}
+
 #[test]
 fn bounded_execution_unwinds_resources_and_retains_cleanup_failure() {
     for (source, cleanup_fails) in [
@@ -584,17 +827,6 @@ fn cleanup_failures_and_case_limits_report_actual_lifecycle_and_quiescence() {
     }
 }
 
-fn aggregate_modules() -> (Vec<project::ModuleData>, wizc::check::Checked) {
-    let source = include_str!("fixtures/embedded/programs/coverage/fault_matrix_aggregate.wzi");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    (modules, checked)
-}
-
 #[test]
 fn aggregate_case_admission_preserves_exact_targets_and_a_completed_prefix() {
     use vm::fault_matrix::{AggregateReason, MatrixRequest};
@@ -935,238 +1167,6 @@ fn aggregate_cleanup_refusal_preserves_real_unfinished_owned_bodies() {
     for body in &facts.coverage.unfinished_bodies {
         assert!(!program.bodies()[*body as usize].name.is_empty());
     }
-}
-
-fn inventory_strings(values: &[String]) -> usize {
-    std::mem::size_of_val(values) + values.iter().map(String::len).sum::<usize>()
-}
-
-fn inventory_map(values: &std::collections::BTreeMap<String, String>) -> usize {
-    values.len() * std::mem::size_of::<(String, String)>()
-        + values
-            .iter()
-            .map(|(key, value)| key.len() + value.len())
-            .sum::<usize>()
-}
-
-fn inventory_request(request: &wizc::runtime::HostRequest) -> usize {
-    use wizc::runtime::HostRequest;
-    match request {
-        HostRequest::Stdout { text } | HostRequest::Stderr { text } => text.len(),
-        HostRequest::ReadLine => 0,
-        HostRequest::ReadText { path }
-        | HostRequest::ReadBytes { path }
-        | HostRequest::ListDirectory { path } => path.len(),
-        HostRequest::WriteText { path, text } => path.len() + text.len(),
-        HostRequest::WriteBytes { path, bytes } => path.len() + bytes.len(),
-    }
-}
-
-fn inventory_panic(failure: &wizc::interp::Panic) -> usize {
-    failure.message.len()
-        + std::mem::size_of_val(failure.stack.as_slice())
-        + failure
-            .stack
-            .iter()
-            .map(|entry| entry.name.len())
-            .sum::<usize>()
-        + match &failure.cause {
-            wizc::execution::FailureCause::ResourceLimit(limit) => limit.callee.name.len(),
-            _ => 0,
-        }
-        + std::mem::size_of_val(failure.suppressed.as_slice())
-        + failure
-            .suppressed
-            .iter()
-            .map(inventory_panic)
-            .sum::<usize>()
-}
-
-fn inventory_coverage(report: &vm::coverage::Report) -> usize {
-    use vm::coverage::{HostResult, Report};
-    let Report {
-        program: _,
-        sources,
-        sites,
-        executed_instructions: _,
-        total_instructions: _,
-        exercised_branch_outcomes: _,
-        total_branch_outcomes: _,
-        failures,
-        observations,
-        host_outcomes,
-        cleanups,
-        failure_kinds,
-        cleanup_complete: _,
-        origin_errors,
-        unfinished_bodies,
-    } = report;
-    std::mem::size_of_val(sources.as_slice())
-        + sources
-            .iter()
-            .map(|source| source.name.len() + source.path.len() + source.source.len())
-            .sum::<usize>()
-        + std::mem::size_of_val(sites.as_slice())
-        + std::mem::size_of_val(failures.as_slice())
-        + failures
-            .iter()
-            .map(|site| site.kind.len() + std::mem::size_of_val(site.bindings.as_slice()))
-            .sum::<usize>()
-        + std::mem::size_of_val(observations.as_slice())
-        + observations
-            .iter()
-            .map(|observation| observation.phase.len() + observation.outcome.len())
-            .sum::<usize>()
-        + std::mem::size_of_val(host_outcomes.as_slice())
-        + host_outcomes
-            .iter()
-            .map(|outcome| {
-                inventory_request(&outcome.request)
-                    + match &outcome.result {
-                        HostResult::Unit => 0,
-                        HostResult::Text { value } => value.len(),
-                        HostResult::Bytes { value } => value.len(),
-                        HostResult::Line { value } => value.as_ref().map_or(0, String::len),
-                        HostResult::Directory { entries } => inventory_strings(entries),
-                        HostResult::Error {
-                            category,
-                            message,
-                            raw_os_error: _,
-                        } => category.len() + message.len(),
-                    }
-            })
-            .sum::<usize>()
-        + std::mem::size_of_val(cleanups.as_slice())
-        + cleanups
-            .iter()
-            .map(|cleanup| cleanup.failed.as_ref().map_or(0, String::len))
-            .sum::<usize>()
-        + std::mem::size_of_val(failure_kinds.as_slice())
-        + failure_kinds
-            .iter()
-            .map(|kind| kind.kind.len())
-            .sum::<usize>()
-        + inventory_strings(origin_errors)
-        + std::mem::size_of_val(unfinished_bodies.as_slice())
-}
-
-fn inventory_facts(facts: &vm::fault_matrix::CaseFacts) -> usize {
-    use vm::fault_matrix::CaseFacts;
-    let CaseFacts {
-        failure,
-        stdout,
-        stderr,
-        host_occurrences,
-        files,
-        fault_files,
-        stdin,
-        now_ms: _,
-        fault_stdin,
-        fault_now_ms: _,
-        post_fault_file_changes,
-        decisions,
-        effects,
-        requested_exits,
-        applied_faults: _,
-        quota: _,
-        refusal,
-        coverage,
-    } = facts;
-    failure.as_ref().map_or(0, inventory_panic)
-        + stdout.len()
-        + stderr.len()
-        + std::mem::size_of_val(host_occurrences.as_slice())
-        + host_occurrences
-            .iter()
-            .map(|host| {
-                host.operation.len()
-                    + inventory_request(&host.request)
-                    + host.error.as_ref().map_or(0, String::len)
-            })
-            .sum::<usize>()
-        + inventory_map(files)
-        + fault_files.as_ref().map_or(0, inventory_map)
-        + inventory_strings(stdin)
-        + fault_stdin
-            .as_ref()
-            .map_or(0, |lines| inventory_strings(lines))
-        + std::mem::size_of_val(post_fault_file_changes.as_slice())
-        + post_fault_file_changes
-            .iter()
-            .map(|change| {
-                change.path.len()
-                    + change.before.as_ref().map_or(0, String::len)
-                    + change.after.as_ref().map_or(0, String::len)
-            })
-            .sum::<usize>()
-        + std::mem::size_of_val(decisions.as_slice())
-        + std::mem::size_of_val(effects.as_slice())
-        + effects
-            .iter()
-            .map(|effect| effect.operation.as_str().len())
-            .sum::<usize>()
-        + std::mem::size_of_val(requested_exits.as_slice())
-        + refusal.as_ref().map_or(0, |refusal| {
-            std::mem::size_of_val(refusal.unfinished_bodies.as_slice())
-        })
-        + inventory_coverage(coverage)
-}
-
-fn inventory_case(case: &vm::fault_matrix::CaseReport) -> usize {
-    use vm::fault_matrix::CaseReport;
-    let CaseReport {
-        target,
-        facts,
-        replay,
-        replay_divergence,
-        publication_assessment,
-        execution_replay_complete: _,
-        uncovered: _,
-        complete: _,
-        incomplete_reasons,
-    } = case;
-    target.as_ref().map_or(0, |target| {
-        target.operation.len()
-            + inventory_request(&target.request)
-            + target.error.as_ref().map_or(0, String::len)
-    }) + inventory_facts(facts)
-        + inventory_facts(replay)
-        + replay_divergence.as_ref().map_or(0, String::len)
-        + inventory_strings(&publication_assessment.violations)
-        + inventory_strings(incomplete_reasons)
-}
-
-fn inventory_matrix(report: &vm::fault_matrix::MatrixReport) -> usize {
-    use std::mem::{size_of, size_of_val};
-    use vm::fault_matrix::{MatrixReport, SimulationWorld};
-    let MatrixReport {
-        seed: _,
-        max_call_depth: _,
-        options: _,
-        world,
-        baseline,
-        cases,
-        execution_replay_complete: _,
-        complete: _,
-    } = report;
-    let SimulationWorld {
-        files,
-        directories,
-        stdin,
-        env,
-        args,
-        now_ms: _,
-    } = world;
-    size_of::<MatrixReport>()
-        + inventory_map(files)
-        + directories.len() * size_of::<String>()
-        + directories.iter().map(String::len).sum::<usize>()
-        + inventory_strings(stdin)
-        + inventory_map(env)
-        + inventory_strings(args)
-        + inventory_case(baseline)
-        + size_of_val(cases.as_slice())
-        + cases.iter().map(inventory_case).sum::<usize>()
 }
 
 #[test]

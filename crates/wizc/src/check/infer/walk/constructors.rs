@@ -1,6 +1,8 @@
-use super::*;
-use crate::compiler_control::materialize::{append_format, append_text};
 use std::rc::Rc;
+
+use crate::compiler_control::materialize::{append_format, append_text};
+
+use super::*;
 
 struct StructCall {
     expr: ExprId,

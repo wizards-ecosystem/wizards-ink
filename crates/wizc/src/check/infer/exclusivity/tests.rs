@@ -1,4 +1,8 @@
 use super::*;
+
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::infer::Checker;
 use crate::check::infer::TableStorage;
 use crate::check::infer::probes::ProbeViability;
@@ -9,8 +13,6 @@ use crate::check::world::World;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };
-use std::cell::Cell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[derive(Clone, Copy, Debug)]
 enum AncestorStop {
@@ -78,6 +80,119 @@ impl Budget for AncestorBudget {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+}
+
+struct Fixture {
+    ast: ast::Module,
+    tables: ModuleTables,
+    budget: CompilerControl,
+}
+
+impl Fixture {
+    fn name(&mut self, name: &str, body: u32, slot: u32) -> ExprId {
+        let expr = append_expr(&mut self.ast, ExprKind::Name(name.to_owned()));
+        self.tables.storage_roots.insert(
+            expr,
+            StorageRoot {
+                body: ExprId(body),
+                slot,
+            },
+        );
+        expr
+    }
+
+    fn field(&mut self, base: ExprId, name: &str) -> ExprId {
+        append_expr(
+            &mut self.ast,
+            ExprKind::Field {
+                base,
+                name: ast::Name {
+                    text: name.to_owned(),
+                    span: Span::new(0, 1),
+                },
+                optional: false,
+            },
+        )
+    }
+
+    fn index(&mut self, base: ExprId, index: ExprId) -> ExprId {
+        append_expr(&mut self.ast, ExprKind::Index { base, index })
+    }
+
+    fn closure(&mut self, body: ExprId) -> ExprId {
+        append_expr(
+            &mut self.ast,
+            ExprKind::Closure {
+                params: Vec::new(),
+                ret: None,
+                body,
+            },
+        )
+    }
+
+    fn owner(&self) -> Exclusivity<'_> {
+        Exclusivity::new(&self.budget, &self.ast, &self.tables)
+    }
+}
+
+impl Default for Fixture {
+    fn default() -> Self {
+        Self {
+            ast: ast::Module::default(),
+            tables: ModuleTables::default(),
+            budget: CompilerControl::new(CompilerProfile::default()),
+        }
+    }
+}
+
+fn arg(value: ExprId, is_ref: bool) -> ast::Arg {
+    ast::Arg {
+        label: None,
+        value,
+        is_ref,
+        is_base: false,
+    }
+}
+
+fn call_read(name: &str, span: Span) -> Diagnostic {
+    Diagnostic::error(
+        "exclusivity",
+        span,
+        format!(
+            "`{name}` is passed inout in this call, so a closure in its arguments cannot access it"
+        ),
+    )
+}
+
+fn overlap(name: &str, span: Span) -> Diagnostic {
+    Diagnostic::error(
+        "exclusivity",
+        span,
+        format!(
+            "`{name}` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields"
+        ),
+    )
+}
+
+fn assert_diagnostics(
+    budget: &dyn Budget,
+    actual: Transferred<Vec<Diagnostic>>,
+    expected: &[Diagnostic],
+) {
+    assert_eq!(actual.as_ref(), expected);
+    actual.retire_in(budget).unwrap();
+}
+
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
 }
 
 #[test]
@@ -187,107 +302,6 @@ fn main() {}
             run(Some((event, stop)));
         }
     }
-}
-
-struct Fixture {
-    ast: ast::Module,
-    tables: ModuleTables,
-    budget: CompilerControl,
-}
-
-impl Default for Fixture {
-    fn default() -> Self {
-        Self {
-            ast: ast::Module::default(),
-            tables: ModuleTables::default(),
-            budget: CompilerControl::new(CompilerProfile::default()),
-        }
-    }
-}
-
-impl Fixture {
-    fn name(&mut self, name: &str, body: u32, slot: u32) -> ExprId {
-        let expr = append_expr(&mut self.ast, ExprKind::Name(name.to_owned()));
-        self.tables.storage_roots.insert(
-            expr,
-            StorageRoot {
-                body: ExprId(body),
-                slot,
-            },
-        );
-        expr
-    }
-
-    fn field(&mut self, base: ExprId, name: &str) -> ExprId {
-        append_expr(
-            &mut self.ast,
-            ExprKind::Field {
-                base,
-                name: ast::Name {
-                    text: name.to_owned(),
-                    span: Span::new(0, 1),
-                },
-                optional: false,
-            },
-        )
-    }
-
-    fn index(&mut self, base: ExprId, index: ExprId) -> ExprId {
-        append_expr(&mut self.ast, ExprKind::Index { base, index })
-    }
-
-    fn closure(&mut self, body: ExprId) -> ExprId {
-        append_expr(
-            &mut self.ast,
-            ExprKind::Closure {
-                params: Vec::new(),
-                ret: None,
-                body,
-            },
-        )
-    }
-
-    fn owner(&self) -> Exclusivity<'_> {
-        Exclusivity::new(&self.budget, &self.ast, &self.tables)
-    }
-}
-
-fn arg(value: ExprId, is_ref: bool) -> ast::Arg {
-    ast::Arg {
-        label: None,
-        value,
-        is_ref,
-        is_base: false,
-    }
-}
-
-fn call_read(name: &str, span: Span) -> Diagnostic {
-    Diagnostic::error(
-        "exclusivity",
-        span,
-        format!(
-            "`{name}` is passed inout in this call, so a closure in its arguments cannot access it"
-        ),
-    )
-}
-
-fn overlap(name: &str, span: Span) -> Diagnostic {
-    Diagnostic::error(
-        "exclusivity",
-        span,
-        format!(
-            "`{name}` is passed inout twice with overlapping paths: two inout paths must be statically disjoint fields"
-        ),
-    )
-}
-
-fn assert_diagnostics(
-    budget: &dyn Budget,
-    actual: Transferred<Vec<Diagnostic>>,
-    expected: &[Diagnostic],
-) {
-    assert_eq!(actual.as_ref(), expected);
-    actual.retire_in(budget).unwrap();
 }
 
 #[test]
@@ -611,18 +625,6 @@ fn exclusivity_diagnostics_rollback_with_candidates_and_nested_transactions() {
     assert_eq!(tables, fresh_tables);
     assert_eq!(tables.diagnostics.len(), 2);
     assert_eq!(tables.diagnostics[0], call_read("held", span));
-}
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
 }
 
 #[test]

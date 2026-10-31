@@ -1,3 +1,5 @@
+use std::fmt;
+
 use crate::check::infer::TableStorage;
 use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::TransferredVec;
@@ -8,7 +10,6 @@ use crate::check::types::{Ty, TypeNames};
 use crate::diagnostics::{Applicability, Diagnostic, Label, Severity};
 use crate::naming::{self, NameClass};
 use crate::span::Span;
-use std::fmt;
 
 pub(super) struct OrdinaryDiagnosticBatch<'diagnostics> {
     diagnostics: &'diagnostics mut Vec<Diagnostic>,
@@ -107,22 +108,6 @@ pub(super) trait Policy: Producer {
     ) -> Result<bool, Self::Error>;
 
     fn type_text(&self, ty: &Ty, names: &dyn TypeNames) -> Result<String, Self::Error>;
-}
-
-pub(super) fn with_diagnostic_batch<M: Policy, R>(
-    meter: &M,
-    diagnostics: &mut Vec<Diagnostic>,
-    storage: &M::Diagnostics,
-    build: impl FnOnce(&mut M::DiagnosticStaging) -> Result<R, M::Error>,
-) -> Result<R, M::Error> {
-    let mut staged = meter.diagnostic_staging()?;
-    let result = match build(&mut staged) {
-        Ok(result) => result,
-        Err(error) => return Err(meter.reject_diagnostic_staging(staged, error)),
-    };
-    let prepared = meter.prepare_diagnostics(diagnostics, storage, staged)?;
-    meter.commit_diagnostics(prepared)?;
-    Ok(result)
 }
 
 impl Policy for Controlled<'_> {
@@ -436,6 +421,22 @@ impl Policy for Ordinary {
     fn type_text(&self, ty: &Ty, names: &dyn TypeNames) -> Result<String, Self::Error> {
         Ok(crate::check::types::display(ty, names))
     }
+}
+
+pub(super) fn with_diagnostic_batch<M: Policy, R>(
+    meter: &M,
+    diagnostics: &mut Vec<Diagnostic>,
+    storage: &M::Diagnostics,
+    build: impl FnOnce(&mut M::DiagnosticStaging) -> Result<R, M::Error>,
+) -> Result<R, M::Error> {
+    let mut staged = meter.diagnostic_staging()?;
+    let result = match build(&mut staged) {
+        Ok(result) => result,
+        Err(error) => return Err(meter.reject_diagnostic_staging(staged, error)),
+    };
+    let prepared = meter.prepare_diagnostics(diagnostics, storage, staged)?;
+    meter.commit_diagnostics(prepared)?;
+    Ok(result)
 }
 
 #[cfg(test)]

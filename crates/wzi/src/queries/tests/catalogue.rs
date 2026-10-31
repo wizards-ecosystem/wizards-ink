@@ -1,8 +1,8 @@
+use super::*;
+
 use std::collections::HashSet;
 
 use serde_json::json;
-
-use super::*;
 
 #[test]
 fn query_validation_accounts_for_its_error_at_exact_limits() {

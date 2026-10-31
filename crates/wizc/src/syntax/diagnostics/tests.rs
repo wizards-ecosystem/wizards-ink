@@ -1,9 +1,36 @@
 use super::*;
+
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::diagnostics::{Applicability, FixIt, Label, Severity, TextEdit};
 use crate::span::Span;
 use crate::syntax::kind::NodeKind;
 use crate::syntax::tree::{Node, NodeId, SyntaxTree};
+
+struct CancelAtSort(CompilerControl);
+
+impl Budget for CancelAtSort {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.0.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.0.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.0.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.0.stop_error(self.0.budget_error())
+    }
+
+    fn sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
+        self.0.charge_sort(items, key_bytes)?;
+        assert!(self.0.cancel_handle().cancel());
+        Ok(())
+    }
+}
 
 fn fixture(
     lexical: Vec<Diagnostic>,
@@ -32,6 +59,10 @@ fn fixture(
 
 fn marker(code: &'static str, start: u32, end: u32) -> Diagnostic {
     Diagnostic::error(code, Span::new(start, end), "")
+}
+
+fn control(limits: CompilerLimits) -> CompilerControl {
+    CompilerControl::new(limits.validate().unwrap())
 }
 
 #[test]
@@ -75,10 +106,6 @@ fn rejected_format_spec_keeps_its_existing_primary_diagnostic() {
             .collect::<Vec<_>>(),
         ["unterminated-format-spec"]
     );
-}
-
-fn control(limits: CompilerLimits) -> CompilerControl {
-    CompilerControl::new(limits.validate().unwrap())
 }
 
 #[test]
@@ -210,32 +237,6 @@ fn exact_projection_limits_refuse_the_whole_answer_after_partial_preparation() {
         diagnostics_with_budget(&fresh, &lexed, &parsed).unwrap(),
         expected
     );
-}
-
-struct CancelAtSort(CompilerControl);
-
-impl Budget for CancelAtSort {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.0.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.0.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.0.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.0.stop_error(self.0.budget_error())
-    }
-
-    fn sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
-        self.0.charge_sort(items, key_bytes)?;
-        assert!(self.0.cancel_handle().cancel());
-        Ok(())
-    }
 }
 
 #[test]

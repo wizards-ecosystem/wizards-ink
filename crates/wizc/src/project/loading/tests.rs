@@ -1,7 +1,9 @@
-use super::super::module_stem_text_with_request;
 use super::*;
+
 use crate::compiler_control::materialize::COLLECTION_SHELL_RETIREMENT_WORK;
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
+
+use super::super::module_stem_text_with_request;
 
 #[derive(PartialEq, Eq, Debug)]
 enum RetirementEvent {
@@ -42,38 +44,6 @@ struct FakeAccess {
     visited: std::cell::Cell<usize>,
 }
 
-struct PartialFailureAccess {
-    entry: PathBuf,
-    entered: std::cell::Cell<usize>,
-    visited: std::cell::Cell<usize>,
-    entry_work: std::cell::Cell<u64>,
-}
-
-#[test]
-fn module_collection_finish_has_one_leading_and_one_final_poll() {
-    let budget = RetirementTrace::default();
-    let modules = Vec::<ModuleData>::new();
-    crate::compiler_control::materialize::finish_owned(
-        &budget,
-        modules,
-        Ok::<(), CompilerError>(()),
-        |meter, modules| retire_module_data_collection(meter, modules),
-    )
-    .unwrap();
-
-    assert_eq!(
-        &*budget.events.borrow(),
-        &[
-            RetirementEvent::Poll,
-            RetirementEvent::Charge(CompilerUsage {
-                work: COLLECTION_SHELL_RETIREMENT_WORK,
-                ..CompilerUsage::default()
-            }),
-            RetirementEvent::Poll,
-        ]
-    );
-}
-
 impl SourceAccess for FakeAccess {
     fn visit_source_paths(
         &self,
@@ -104,6 +74,13 @@ impl SourceAccess for FakeAccess {
     ) -> Result<String, CompilerError> {
         panic!("unexpected disk read for {}", path.display())
     }
+}
+
+struct PartialFailureAccess {
+    entry: PathBuf,
+    entered: std::cell::Cell<usize>,
+    visited: std::cell::Cell<usize>,
+    entry_work: std::cell::Cell<u64>,
 }
 
 impl SourceAccess for PartialFailureAccess {
@@ -140,6 +117,12 @@ impl SourceAccess for PartialFailureAccess {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PartialModuleLoad {
+    Program,
+    Project,
+}
+
 fn unreadable(request: &CompilerRequest) -> CompilerError {
     let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "y");
     load_error(
@@ -167,12 +150,6 @@ fn sorted_paths(mut paths: Vec<PathBuf>) -> (Vec<PathBuf>, CompilerUsage) {
     let usage = request.usage();
     request.try_publish().unwrap();
     (paths, usage)
-}
-
-#[derive(Clone, Copy)]
-enum PartialModuleLoad {
-    Program,
-    Project,
 }
 
 fn partial_module_load(
@@ -241,6 +218,31 @@ fn partial_module_load(
             .map(drop)
         }
     }
+}
+
+#[test]
+fn module_collection_finish_has_one_leading_and_one_final_poll() {
+    let budget = RetirementTrace::default();
+    let modules = Vec::<ModuleData>::new();
+    crate::compiler_control::materialize::finish_owned(
+        &budget,
+        modules,
+        Ok::<(), CompilerError>(()),
+        |meter, modules| retire_module_data_collection(meter, modules),
+    )
+    .unwrap();
+
+    assert_eq!(
+        &*budget.events.borrow(),
+        &[
+            RetirementEvent::Poll,
+            RetirementEvent::Charge(CompilerUsage {
+                work: COLLECTION_SHELL_RETIREMENT_WORK,
+                ..CompilerUsage::default()
+            }),
+            RetirementEvent::Poll,
+        ]
+    );
 }
 
 #[test]

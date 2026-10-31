@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::check::types::ModuleId;
 
 fn body(code: Vec<Op>) -> Body {

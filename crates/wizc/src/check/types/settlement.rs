@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
-use super::{Ty, Unifier, UnifierCheckpoint};
 use crate::check::transaction::retire::{add, optional_retirement_work};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map};
+
+use super::{Ty, Unifier, UnifierCheckpoint};
 
 struct Restored<'values> {
     values: HashMap<u32, Option<&'values Ty>>,

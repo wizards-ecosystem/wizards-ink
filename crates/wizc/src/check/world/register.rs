@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::super::infer::TableStorage;
 use super::super::transaction::TransferredVec;
 use super::super::types::materialize::{Controlled, Ordinary, ordinary};
@@ -5,10 +7,6 @@ use super::bootstrap::materialize::{record, text, text_record, tuple, vector};
 use super::declarations::{key_of_with, resolve_bounds_after_with, resolve_bounds_with};
 use super::policy::Policy;
 use super::*;
-use std::collections::HashSet;
-
-#[cfg(test)]
-mod tests;
 
 struct FunctionRegistration<'conformance, D> {
     module_id: ModuleId,
@@ -566,6 +564,57 @@ impl World {
     }
 }
 
+fn check_type_name<M: Policy>(
+    meter: &M,
+    name: &ast::Name,
+    info: &ModuleInfo,
+    diagnostics: &mut M::DiagnosticStaging,
+) -> Result<bool, M::Error> {
+    for reserved in RESERVED_TYPE_NAMES {
+        meter.work(1)?;
+        if meter.text_eq(&name.text, reserved)? {
+            meter.staged_diagnostic(
+                diagnostics,
+                "reserved-type-name",
+                name.span,
+                format_args!("`{}` is a built-in type name", name.text),
+            )?;
+            return Ok(false);
+        }
+    }
+    meter.work(meter.add(name.text.len(), 1)?)?;
+    if info.types.contains_key(&name.text) {
+        meter.staged_diagnostic(
+            diagnostics,
+            "duplicate-name",
+            name.span,
+            format_args!("type `{}` is already defined in this module", name.text),
+        )?;
+        return Ok(false);
+    }
+    meter.work(meter.add(name.text.len(), 1)?)?;
+    if info.interfaces.contains_key(&name.text) {
+        meter.staged_diagnostic(
+            diagnostics,
+            "duplicate-name",
+            name.span,
+            format_args!(
+                "interface `{}` is already defined in this module",
+                name.text
+            ),
+        )?;
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+fn generic_names<M: Policy>(
+    meter: &M,
+    generics: &[ast::GenericParam],
+) -> Result<Vec<String>, M::Error> {
+    generic_names_after(meter, &[], generics)
+}
+
 fn push_staged<M: Policy, T>(
     meter: &M,
     values: &mut Vec<T>,
@@ -578,79 +627,63 @@ fn push_staged<M: Policy, T>(
     Ok(())
 }
 
-fn prepare_append<M: Policy, T>(
+fn declare_effect<M: Policy>(
     meter: &M,
-    target: &mut Vec<T>,
-    capacity: &mut u64,
-    additional: usize,
-) -> Result<(), M::Error> {
-    meter.grow(target, capacity, additional)
-}
-
-fn prepare_transfer_and_staging_retirement<M: Policy, T>(
-    meter: &M,
-    values: &[T],
-) -> Result<(), M::Error> {
-    meter.work(values.len())?;
-    meter.work(1)
-}
-
-fn insert_staged_site<M: Policy>(
-    meter: &M,
-    sites: &mut HashSet<ast::ItemId>,
-    capacity: &mut u64,
-    hash_work: &mut usize,
-    site: ast::ItemId,
+    base: &Effects,
+    effects: &mut effects::EffectDeclarations,
+    module: ModuleId,
+    def: &ast::EffectDef,
+    diagnostics: &mut M::DiagnosticStaging,
 ) -> Result<(), M::Error> {
     meter.work(1)?;
-    let key_work = match site {
-        ast::ItemId::Main => 1,
-        ast::ItemId::Item(_) => 5,
-    };
-    meter.work(meter.add(key_work, 1)?)?;
-    meter.nodes(1)?;
-    let required = meter.add(sites.len(), 1)?;
-    if required as u128 > u128::from(*capacity) {
-        meter.work(*hash_work)?;
+    if def.path.is_empty() {
+        return Ok(());
     }
-    meter.grow_set(sites, capacity, 1)?;
-    meter.prepay_retirement(1)?;
-    assert!(sites.insert(site), "a prepared function site");
-    *hash_work = meter.add(*hash_work, key_work)?;
+    let mut path = record(meter, || Ok(String::new()))?;
+    let mut capacity = 0;
+    for (index, name) in def.path.iter().enumerate() {
+        meter.work(2)?;
+        if index != 0 {
+            meter.append(&mut path, &mut capacity, ".")?;
+        }
+        meter.append(&mut path, &mut capacity, &name.text)?;
+    }
+    let outcome = effects.declare_for(base, meter, &path, (module, def.is_pub))?;
+    meter.work(1)?;
+    if outcome.is_none() {
+        meter.staged_diagnostic(
+            diagnostics,
+            "duplicate-effect",
+            def.span,
+            format_args!("effect `{path}` is already declared"),
+        )?;
+    }
+    meter.work(1)?;
+    drop(path);
     Ok(())
 }
 
-fn prepare_set_retirement<M: Policy, T>(meter: &M, values: &HashSet<T>) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.work(values.len())
-}
-
-fn generic_names<M: Policy>(
+/// An interface never takes a derived trait's name, so `T: Ord` always means
+/// the trait.
+fn check_interface_name<M: Policy>(
     meter: &M,
-    generics: &[ast::GenericParam],
-) -> Result<Vec<String>, M::Error> {
-    generic_names_after(meter, &[], generics)
-}
-
-/// `leading` followed by the names `generics` declare.
-fn generic_names_after<M: Policy>(
-    meter: &M,
-    leading: &[String],
-    generics: &[ast::GenericParam],
-) -> Result<Vec<String>, M::Error> {
-    let mut names = vector(meter)?;
-    let mut capacity = 0;
-    for name in leading {
-        meter.work(1)?;
-        meter.grow(&mut names, &mut capacity, 1)?;
-        names.push(text_record(meter, name)?);
+    name: &ast::Name,
+    info: &ModuleInfo,
+    diagnostics: &mut M::DiagnosticStaging,
+) -> Result<bool, M::Error> {
+    if meter.parse_trait(&name.text)?.is_some() {
+        meter.staged_diagnostic(
+            diagnostics,
+            "reserved-interface-name",
+            name.span,
+            format_args!(
+                "`{}` is a derived trait, so no interface takes its name: a bound `T: {}` always means the trait",
+                name.text, name.text
+            ),
+        )?;
+        return Ok(false);
     }
-    for generic in generics {
-        meter.work(1)?;
-        meter.grow(&mut names, &mut capacity, 1)?;
-        names.push(text_record(meter, &generic.name.text)?);
-    }
-    Ok(names)
+    check_type_name(meter, name, info, diagnostics)
 }
 
 /// An interface as registration knows it: its requirements' signatures are
@@ -719,105 +752,73 @@ fn interface_record<M: Policy>(
     })
 }
 
-/// An interface never takes a derived trait's name, so `T: Ord` always means
-/// the trait.
-fn check_interface_name<M: Policy>(
+fn prepare_append<M: Policy, T>(
     meter: &M,
-    name: &ast::Name,
-    info: &ModuleInfo,
-    diagnostics: &mut M::DiagnosticStaging,
-) -> Result<bool, M::Error> {
-    if meter.parse_trait(&name.text)?.is_some() {
-        meter.staged_diagnostic(
-            diagnostics,
-            "reserved-interface-name",
-            name.span,
-            format_args!(
-                "`{}` is a derived trait, so no interface takes its name: a bound `T: {}` always means the trait",
-                name.text, name.text
-            ),
-        )?;
-        return Ok(false);
-    }
-    check_type_name(meter, name, info, diagnostics)
+    target: &mut Vec<T>,
+    capacity: &mut u64,
+    additional: usize,
+) -> Result<(), M::Error> {
+    meter.grow(target, capacity, additional)
 }
 
-fn check_type_name<M: Policy>(
+fn prepare_transfer_and_staging_retirement<M: Policy, T>(
     meter: &M,
-    name: &ast::Name,
-    info: &ModuleInfo,
-    diagnostics: &mut M::DiagnosticStaging,
-) -> Result<bool, M::Error> {
-    for reserved in RESERVED_TYPE_NAMES {
+    values: &[T],
+) -> Result<(), M::Error> {
+    meter.work(values.len())?;
+    meter.work(1)
+}
+
+fn prepare_set_retirement<M: Policy, T>(meter: &M, values: &HashSet<T>) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.work(values.len())
+}
+
+/// `leading` followed by the names `generics` declare.
+fn generic_names_after<M: Policy>(
+    meter: &M,
+    leading: &[String],
+    generics: &[ast::GenericParam],
+) -> Result<Vec<String>, M::Error> {
+    let mut names = vector(meter)?;
+    let mut capacity = 0;
+    for name in leading {
         meter.work(1)?;
-        if meter.text_eq(&name.text, reserved)? {
-            meter.staged_diagnostic(
-                diagnostics,
-                "reserved-type-name",
-                name.span,
-                format_args!("`{}` is a built-in type name", name.text),
-            )?;
-            return Ok(false);
-        }
+        meter.grow(&mut names, &mut capacity, 1)?;
+        names.push(text_record(meter, name)?);
     }
-    meter.work(meter.add(name.text.len(), 1)?)?;
-    if info.types.contains_key(&name.text) {
-        meter.staged_diagnostic(
-            diagnostics,
-            "duplicate-name",
-            name.span,
-            format_args!("type `{}` is already defined in this module", name.text),
-        )?;
-        return Ok(false);
+    for generic in generics {
+        meter.work(1)?;
+        meter.grow(&mut names, &mut capacity, 1)?;
+        names.push(text_record(meter, &generic.name.text)?);
     }
-    meter.work(meter.add(name.text.len(), 1)?)?;
-    if info.interfaces.contains_key(&name.text) {
-        meter.staged_diagnostic(
-            diagnostics,
-            "duplicate-name",
-            name.span,
-            format_args!(
-                "interface `{}` is already defined in this module",
-                name.text
-            ),
-        )?;
-        return Ok(false);
-    }
-    Ok(true)
+    Ok(names)
 }
 
-fn declare_effect<M: Policy>(
+fn insert_staged_site<M: Policy>(
     meter: &M,
-    base: &Effects,
-    effects: &mut effects::EffectDeclarations,
-    module: ModuleId,
-    def: &ast::EffectDef,
-    diagnostics: &mut M::DiagnosticStaging,
+    sites: &mut HashSet<ast::ItemId>,
+    capacity: &mut u64,
+    hash_work: &mut usize,
+    site: ast::ItemId,
 ) -> Result<(), M::Error> {
     meter.work(1)?;
-    if def.path.is_empty() {
-        return Ok(());
+    let key_work = match site {
+        ast::ItemId::Main => 1,
+        ast::ItemId::Item(_) => 5,
+    };
+    meter.work(meter.add(key_work, 1)?)?;
+    meter.nodes(1)?;
+    let required = meter.add(sites.len(), 1)?;
+    if required as u128 > u128::from(*capacity) {
+        meter.work(*hash_work)?;
     }
-    let mut path = record(meter, || Ok(String::new()))?;
-    let mut capacity = 0;
-    for (index, name) in def.path.iter().enumerate() {
-        meter.work(2)?;
-        if index != 0 {
-            meter.append(&mut path, &mut capacity, ".")?;
-        }
-        meter.append(&mut path, &mut capacity, &name.text)?;
-    }
-    let outcome = effects.declare_for(base, meter, &path, (module, def.is_pub))?;
-    meter.work(1)?;
-    if outcome.is_none() {
-        meter.staged_diagnostic(
-            diagnostics,
-            "duplicate-effect",
-            def.span,
-            format_args!("effect `{path}` is already declared"),
-        )?;
-    }
-    meter.work(1)?;
-    drop(path);
+    meter.grow_set(sites, capacity, 1)?;
+    meter.prepay_retirement(1)?;
+    assert!(sites.insert(site), "a prepared function site");
+    *hash_work = meter.add(*hash_work, key_work)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

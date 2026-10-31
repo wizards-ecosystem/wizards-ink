@@ -1,10 +1,26 @@
-use super::super::tests::{KNOWN_PHASE_WORK, LOWER_DAG, warm_role_work};
-use super::super::*;
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage, LOGICAL_NODE_BYTES,
 };
 use crate::db::Database;
 use crate::db::{AnalysisPurpose, AnalysisRole};
+
+use super::super::tests::{KNOWN_PHASE_WORK, LOWER_DAG, warm_role_work};
+use super::super::*;
+
+/// The analysis of the empty module `empty` at `empty.wzi`: its materialization
+/// (one unit, two nodes and nine slots, then the three texts copied, five and
+/// nine bytes and none), its publication, and the five resolutions that read
+/// the module's name, path and source.
+const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {
+    work: (1 + 5 + 9) + (1 + 1 + 1 + 1) + 5,
+    storage: (2 * LOGICAL_NODE_BYTES + 9 * 8 + 5 + 9) + LOGICAL_NODE_BYTES,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
 
 fn request(work: u64, storage: u64) -> CompilerRequest {
     CompilerRequest::new(
@@ -36,21 +52,6 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
         ..CompilerUsage::default()
     }
 }
-
-/// The analysis of the empty module `empty` at `empty.wzi`: its materialization
-/// (one unit, two nodes and nine slots, then the three texts copied, five and
-/// nine bytes and none), its publication, and the five resolutions that read
-/// the module's name, path and source.
-const ANALYZE_EXCLUSIVE: CompilerUsage = CompilerUsage {
-    work: (1 + 5 + 9) + (1 + 1 + 1 + 1) + 5,
-    storage: (2 * LOGICAL_NODE_BYTES + 9 * 8 + 5 + 9) + LOGICAL_NODE_BYTES,
-    operation_source_bytes: 0,
-    modules: 0,
-    import_edges: 0,
-    program_targets: 0,
-    diagnostics: 0,
-    answer_bytes: 0,
-};
 
 fn analysis_dag() -> CompilerUsage {
     LOWER_DAG.checked_add(ANALYZE_EXCLUSIVE).unwrap()

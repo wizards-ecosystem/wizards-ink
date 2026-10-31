@@ -200,30 +200,6 @@ impl NativeProgram {
 }
 
 impl NativeState {
-    /// Gives each frame of a direct call chain that left compiled code the
-    /// permit its inline admission counted, outermost first.
-    fn admit_staged_calls(&mut self, depth: &mut CallDepth) -> Result<(), String> {
-        let inline = std::mem::take(&mut self.inline_calls) as usize;
-        if std::mem::take(&mut self.staging_failed) {
-            return Err("a direct call staged an invalid register window".to_string());
-        }
-        if inline == 0 {
-            return Ok(());
-        }
-        let first = self.call_frames.len() + 1 - inline;
-        let mut permit = || {
-            depth
-                .admit()
-                .map(CallOwnership::Guest)
-                .map_err(|_| "an inline admission exceeded the call allowance".to_string())
-        };
-        for frame in &mut self.call_frames[first..] {
-            frame.ownership = Some(permit()?);
-        }
-        self.ownership = Some(permit()?);
-        Ok(())
-    }
-
     /// Whether `window` of `len` slots is one of this entry's direct-call
     /// windows.
     pub(super) fn is_direct_window(&self, window: *const i64, len: usize) -> bool {
@@ -239,26 +215,6 @@ impl NativeState {
             && offset.is_multiple_of(self.machine_stride)
             && len <= self.machine_stride
             && offset + self.machine_stride <= capacity
-    }
-
-    /// A copy of a register window compiled code handed over: the entry's own
-    /// window, or one of its direct-call windows.
-    fn copy_window(&mut self, window: *const i64, registers: u32, root: bool) -> Option<Vec<i64>> {
-        let len = usize::try_from(registers).ok()?.checked_mul(2)?;
-        if root {
-            return (window == self.registers.as_ptr() && len == self.registers.len())
-                .then(|| std::mem::take(&mut self.registers));
-        }
-        if !self.is_direct_window(window, len) {
-            return None;
-        }
-        // SAFETY: the window lies inside the borrowed window buffer, and
-        // compiled code published every tag in it before handing it over.
-        let slots = unsafe { std::slice::from_raw_parts(window, len) };
-        let mut copy = self.register_pool.pop().unwrap_or_default();
-        copy.clear();
-        copy.extend_from_slice(slots);
-        Some(copy)
     }
 
     pub(super) fn enter_call(&mut self, exit: &NativeExit, registers: u32) {
@@ -526,6 +482,50 @@ impl NativeState {
             caller = next_caller;
         }
         NativeContinuation { frames }
+    }
+
+    /// Gives each frame of a direct call chain that left compiled code the
+    /// permit its inline admission counted, outermost first.
+    fn admit_staged_calls(&mut self, depth: &mut CallDepth) -> Result<(), String> {
+        let inline = std::mem::take(&mut self.inline_calls) as usize;
+        if std::mem::take(&mut self.staging_failed) {
+            return Err("a direct call staged an invalid register window".to_string());
+        }
+        if inline == 0 {
+            return Ok(());
+        }
+        let first = self.call_frames.len() + 1 - inline;
+        let mut permit = || {
+            depth
+                .admit()
+                .map(CallOwnership::Guest)
+                .map_err(|_| "an inline admission exceeded the call allowance".to_string())
+        };
+        for frame in &mut self.call_frames[first..] {
+            frame.ownership = Some(permit()?);
+        }
+        self.ownership = Some(permit()?);
+        Ok(())
+    }
+
+    /// A copy of a register window compiled code handed over: the entry's own
+    /// window, or one of its direct-call windows.
+    fn copy_window(&mut self, window: *const i64, registers: u32, root: bool) -> Option<Vec<i64>> {
+        let len = usize::try_from(registers).ok()?.checked_mul(2)?;
+        if root {
+            return (window == self.registers.as_ptr() && len == self.registers.len())
+                .then(|| std::mem::take(&mut self.registers));
+        }
+        if !self.is_direct_window(window, len) {
+            return None;
+        }
+        // SAFETY: the window lies inside the borrowed window buffer, and
+        // compiled code published every tag in it before handing it over.
+        let slots = unsafe { std::slice::from_raw_parts(window, len) };
+        let mut copy = self.register_pool.pop().unwrap_or_default();
+        copy.clear();
+        copy.extend_from_slice(slots);
+        Some(copy)
     }
 }
 

@@ -1,12 +1,10 @@
-use super::super::storage::{ChannelFormula, Segment, Workspace};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::Ty;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{self, Budget};
 
-#[cfg(test)]
-mod tests;
+use super::super::storage::{ChannelFormula, Segment, Workspace};
 
 const WORD_BITS: usize = usize::BITS as usize;
 const SCRATCH_VECTORS: u64 = 9;
@@ -53,16 +51,6 @@ impl Retirement for Range {
     }
 }
 
-impl FixedRetirement for ChannelFormula {
-    const RETIREMENT_WORK: u64 = 1;
-}
-
-impl Retirement for ChannelFormula {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [])
-    }
-}
-
 struct Solver<'world> {
     edges: Vec<Edge>,
     edge_capacity: u64,
@@ -82,117 +70,6 @@ struct Solver<'world> {
     candidate_capacity: u64,
     pending: Vec<&'world Ty>,
     pending_capacity: u64,
-}
-
-struct ShapeOutput {
-    params: Vec<u32>,
-    param_capacity: u64,
-    formulas: Vec<ChannelFormula>,
-    formula_capacity: u64,
-}
-
-impl Retirement for ShapeOutput {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.params, &self.formulas])
-    }
-}
-
-#[must_use = "publish the prepared shape output"]
-struct PreparedShapeOutput(ShapeOutput);
-
-impl ShapeOutput {
-    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.work(1)?;
-        budget.nodes(3)?;
-        retire::admit(budget, OUTPUT_SHELL_RETIREMENT, || Self {
-            params: Vec::new(),
-            param_capacity: 0,
-            formulas: Vec::new(),
-            formula_capacity: 0,
-        })
-    }
-
-    fn prepare(self, budget: &dyn Budget) -> Result<PreparedShapeOutput, CompilerError> {
-        let result = (|| {
-            let retirement = self.retirement_work_in(budget)?;
-            budget.work(retirement)?;
-            budget.poll()
-        })();
-        match result {
-            Ok(()) => Ok(PreparedShapeOutput(self)),
-            Err(error) => Err(retire::reject_owner(budget, self, error)),
-        }
-    }
-}
-
-impl PreparedShapeOutput {
-    fn publish(
-        self,
-        budget: &dyn Budget,
-        workspace: &mut Workspace<'_>,
-        struct_count: usize,
-    ) -> Result<(), CompilerError> {
-        let result = workspace.publish_channel_shapes(
-            budget,
-            &self.0.params,
-            &self.0.formulas,
-            struct_count,
-        );
-        drop(self);
-        result
-    }
-}
-
-impl Retirement for Solver<'_> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(
-            budget,
-            [
-                &self.edges,
-                &self.dependent_ranges,
-                &self.queue,
-                &self.queued,
-                &self.always,
-                &self.word_ranges,
-                &self.words,
-                &self.candidate,
-                &self.pending,
-            ],
-        )
-    }
-}
-
-pub(super) fn solve(
-    budget: &dyn Budget,
-    world: &World,
-    workspace: &mut Workspace<'_>,
-    pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
-) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    if !workspace.struct_shapes.values.is_empty() || !workspace.enum_shapes.values.is_empty() {
-        return Err(budget.stop_error(CompilerError::Invalidated));
-    }
-
-    let mut solver = Solver::new(budget)?;
-    let analyzed = (|| {
-        solver.initialize(budget, world)?;
-        solver.solve_components(budget, world, pass)
-    })();
-    if let Err(error) = analyzed {
-        return retire::finish(budget, solver, Err(error));
-    }
-
-    let mut output = match ShapeOutput::new(budget) {
-        Ok(output) => output,
-        Err(error) => return retire::finish(budget, solver, Err(error)),
-    };
-    let built = solver.build_output(budget, world, &mut output);
-    match retire::finish(budget, solver, built) {
-        Ok(()) => output
-            .prepare(budget)?
-            .publish(budget, workspace, world.structs.len()),
-        Err(error) => retire::finish(budget, output, Err(error)),
-    }
 }
 
 impl<'world> Solver<'world> {
@@ -874,6 +751,127 @@ impl<'world> Solver<'world> {
     }
 }
 
+impl Retirement for Solver<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.edges,
+                &self.dependent_ranges,
+                &self.queue,
+                &self.queued,
+                &self.always,
+                &self.word_ranges,
+                &self.words,
+                &self.candidate,
+                &self.pending,
+            ],
+        )
+    }
+}
+
+struct ShapeOutput {
+    params: Vec<u32>,
+    param_capacity: u64,
+    formulas: Vec<ChannelFormula>,
+    formula_capacity: u64,
+}
+
+impl ShapeOutput {
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.work(1)?;
+        budget.nodes(3)?;
+        retire::admit(budget, OUTPUT_SHELL_RETIREMENT, || Self {
+            params: Vec::new(),
+            param_capacity: 0,
+            formulas: Vec::new(),
+            formula_capacity: 0,
+        })
+    }
+
+    fn prepare(self, budget: &dyn Budget) -> Result<PreparedShapeOutput, CompilerError> {
+        let result = (|| {
+            let retirement = self.retirement_work_in(budget)?;
+            budget.work(retirement)?;
+            budget.poll()
+        })();
+        match result {
+            Ok(()) => Ok(PreparedShapeOutput(self)),
+            Err(error) => Err(retire::reject_owner(budget, self, error)),
+        }
+    }
+}
+
+impl Retirement for ShapeOutput {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.params, &self.formulas])
+    }
+}
+
+#[must_use = "publish the prepared shape output"]
+struct PreparedShapeOutput(ShapeOutput);
+
+impl PreparedShapeOutput {
+    fn publish(
+        self,
+        budget: &dyn Budget,
+        workspace: &mut Workspace<'_>,
+        struct_count: usize,
+    ) -> Result<(), CompilerError> {
+        let result = workspace.publish_channel_shapes(
+            budget,
+            &self.0.params,
+            &self.0.formulas,
+            struct_count,
+        );
+        drop(self);
+        result
+    }
+}
+
+impl FixedRetirement for ChannelFormula {
+    const RETIREMENT_WORK: u64 = 1;
+}
+
+impl Retirement for ChannelFormula {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [])
+    }
+}
+
+pub(super) fn solve(
+    budget: &dyn Budget,
+    world: &World,
+    workspace: &mut Workspace<'_>,
+    pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    if !workspace.struct_shapes.values.is_empty() || !workspace.enum_shapes.values.is_empty() {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+
+    let mut solver = Solver::new(budget)?;
+    let analyzed = (|| {
+        solver.initialize(budget, world)?;
+        solver.solve_components(budget, world, pass)
+    })();
+    if let Err(error) = analyzed {
+        return retire::finish(budget, solver, Err(error));
+    }
+
+    let mut output = match ShapeOutput::new(budget) {
+        Ok(output) => output,
+        Err(error) => return retire::finish(budget, solver, Err(error)),
+    };
+    let built = solver.build_output(budget, world, &mut output);
+    match retire::finish(budget, solver, built) {
+        Ok(()) => output
+            .prepare(budget)?
+            .publish(budget, workspace, world.structs.len()),
+        Err(error) => retire::finish(budget, output, Err(error)),
+    }
+}
+
 fn shape_count(budget: &dyn Budget, world: &World) -> Result<usize, CompilerError> {
     budget.work(1)?;
     world
@@ -883,29 +881,28 @@ fn shape_count(budget: &dyn Budget, world: &World) -> Result<usize, CompilerErro
         .ok_or_else(|| budget.overflow_error())
 }
 
-fn shape_generics(
+fn reserve_to<T>(
     budget: &dyn Budget,
-    world: &World,
-    shape: usize,
-) -> Result<usize, CompilerError> {
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    required: usize,
+) -> Result<(), CompilerError> {
     budget.work(1)?;
-    let generics = if shape < world.structs.len() {
-        world
-            .structs
-            .get(shape)
-            .map(|info| info.generics)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-    } else {
-        let index = shape
-            .checked_sub(world.structs.len())
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        world
-            .enums
-            .get(index)
-            .map(|info| info.generics)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-    };
-    usize::try_from(generics).map_err(|_| budget.overflow_error())
+    materialize::reserve_vec(budget, values, capacity, required)
+}
+
+fn pop_fixed<T: Copy + FixedRetirement>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+) -> Result<Option<T>, CompilerError> {
+    budget.work(1)?;
+    if values.is_empty() {
+        budget.poll()?;
+        return Ok(None);
+    }
+    budget.work(T::RETIREMENT_WORK)?;
+    budget.poll()?;
+    Ok(values.pop())
 }
 
 fn nominal_shape(budget: &dyn Budget, world: &World, ty: &Ty) -> Result<usize, CompilerError> {
@@ -937,6 +934,49 @@ fn nominal_shape(budget: &dyn Budget, world: &World, ty: &Ty) -> Result<usize, C
     Ok(shape)
 }
 
+fn push_fixed<T: FixedRetirement + Retirement>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    make: impl FnOnce() -> T,
+) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    materialize::reserve_vec(budget, values, capacity, required)?;
+    budget.nodes(1)?;
+    let value = retire::admit_fixed(budget, make)?;
+    values.push(value);
+    Ok(())
+}
+
+fn shape_generics(
+    budget: &dyn Budget,
+    world: &World,
+    shape: usize,
+) -> Result<usize, CompilerError> {
+    budget.work(1)?;
+    let generics = if shape < world.structs.len() {
+        world
+            .structs
+            .get(shape)
+            .map(|info| info.generics)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+    } else {
+        let index = shape
+            .checked_sub(world.structs.len())
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        world
+            .enums
+            .get(index)
+            .map(|info| info.generics)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+    };
+    usize::try_from(generics).map_err(|_| budget.overflow_error())
+}
+
 fn state_param(
     budget: &dyn Budget,
     words: &[usize],
@@ -959,44 +999,5 @@ fn state_param(
     Ok(value & (1usize << bit) != 0)
 }
 
-fn reserve_to<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    required: usize,
-) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    materialize::reserve_vec(budget, values, capacity, required)
-}
-
-fn push_fixed<T: FixedRetirement + Retirement>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    make: impl FnOnce() -> T,
-) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    materialize::reserve_vec(budget, values, capacity, required)?;
-    budget.nodes(1)?;
-    let value = retire::admit_fixed(budget, make)?;
-    values.push(value);
-    Ok(())
-}
-
-fn pop_fixed<T: Copy + FixedRetirement>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-) -> Result<Option<T>, CompilerError> {
-    budget.work(1)?;
-    if values.is_empty() {
-        budget.poll()?;
-        return Ok(None);
-    }
-    budget.work(T::RETIREMENT_WORK)?;
-    budget.poll()?;
-    Ok(values.pop())
-}
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,8 @@
 //! What the checker says about interfaces, conformances and the bounds that
 //! name them ([ADR-0133](../../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
 
+use std::cell::Cell;
+
 use crate::ast::{ExprId, ExprKind};
 use crate::check::types::{ConformanceId, StructId, Ty};
 use crate::check::world::{Evidence, Head};
@@ -11,7 +13,241 @@ use crate::compiler_control::{
 };
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::project;
-use std::cell::Cell;
+
+const DESCRIBE: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+";
+
+const PAIRS: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+struct Pair<T> {
+    first: T
+    second: T
+}
+
+conform Point to Describe {
+    fn describe(point: Point) -> String {
+        \"({point.x}, {point.y})\"
+    }
+}
+
+conform Pair<T: Describe> to Describe {
+    fn describe(pair: Pair<T>) -> String {
+        \"<{pair.first.describe()} {pair.second.describe()}>\"
+    }
+}
+
+fn show<T: Describe>(value: T) -> String {
+    value.describe()
+}
+
+fn all<T: Describe + Copy>(values: List<T>) -> String {
+    values.map(fn(value) { show(Pair(first: value, second: value)) }).join(\", \")
+}
+
+fn main() uses io {
+    print(all([Point(x: 1, y: 2)]))
+}
+";
+
+const BOXES: &str = "pub interface Describe {
+    fn describe(value: Self) -> String
+}
+
+pub struct Box<T> {
+    value: T
+}
+
+conform Box<T: Show> to Describe {
+    fn describe(held: Box<T>) -> String {
+        \"box of {held.value}\"
+    }
+}
+
+pub fn describe_it<T: Describe>(value: T) -> String {
+    value.describe()
+}
+";
+
+const WRAPS: &str = "interface Shown<Prefix> {
+    fn shown(value: Self, prefix: Prefix) -> String
+}
+
+struct Pair<T> {
+    first: T
+    second: T
+}
+
+conform Pair<T: Shown<String>> to Shown<String> {
+    fn shown(pair: Pair<T>, prefix: String) -> String {
+        \"{prefix}<{pair.first.shown(prefix)} {pair.second.shown(prefix)}>\"
+    }
+}
+
+fn show<T: Shown<String>>(value: T) -> String {
+    value.shown(\"\")
+}
+
+fn wrap<T: Shown<String> + Copy>(value: T) -> String {
+    show(Pair(first: value, second: value))
+}
+";
+
+const CONVERTS: &str = "interface Named {
+    fn named(value: Self) -> String
+}
+
+struct Code {
+    value: Int
+}
+
+conform Code to Named {
+    fn named(code: Code) -> String {
+        \"code {code.value}\"
+    }
+}
+
+enum AppError {
+    Failed(String)
+}
+
+struct Fault<T> {
+    cause: T
+}
+
+conform Fault<T: Named> to ConvertsTo<AppError> {
+    fn convert(fault: Fault<T>) -> AppError {
+        AppError.Failed(fault.cause.named())
+    }
+}
+
+fn fail(code: Int) -> Result<Int, Fault<Code>> {
+    Err(Fault(cause: Code(value: code)))
+}
+
+fn settle<E: ConvertsTo<AppError>>(result: Result<Int, E>) -> Result<Int, AppError> {
+    Ok(try result)
+}
+
+fn run(code: Int) -> Result<Int, AppError> {
+    let first = try fail(code)
+    let second = try settle(fail(code))
+    Ok(first + second)
+}
+";
+
+#[derive(Clone, Copy)]
+pub(super) enum Stop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+/// Counts admissions and polls, and stops at one of them when armed.
+pub(super) struct StopBudget {
+    pub(super) control: CompilerControl,
+    target: Option<(bool, usize, Stop)>,
+    pub(super) admissions: Cell<usize>,
+    pub(super) polls: Cell<usize>,
+    pub(super) usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl StopBudget {
+    pub(super) fn new(target: Option<(bool, usize, Stop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            admissions: Cell::new(0),
+            polls: Cell::new(0),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
+        let Some((at_admission, at, stop)) = self.target else {
+            return Ok(());
+        };
+        if at_admission != admission || at != index {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            Stop::Error => Err(CompilerError::Invalidated),
+            Stop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            Stop::Panic => panic!("injected stop in a bounded body's check"),
+        }
+    }
+}
+
+impl Budget for StopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        self.stop(false, poll)?;
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let admission = self.admissions.get() + 1;
+        self.admissions.set(admission);
+        self.stop(true, admission)
+    }
+}
+
+/// Checking the body of the function named `name` in `module`, with `budget`.
+pub(super) fn check_named_body(
+    budget: &dyn Budget,
+    checked: &Checked,
+    module: &project::ModuleData,
+    name: &str,
+) -> Result<crate::check::ModuleTables, CompilerError> {
+    let id = checked
+        .world
+        .fns
+        .iter()
+        .position(|info| info.name == name)
+        .expect("a declared function");
+    let id = crate::check::types::FnId(id as u32);
+    crate::check::infer::check_fn_body_in(
+        budget,
+        &checked.world,
+        checked.world.fn_info(id).module,
+        module.ast(),
+        id,
+        &checked.const_tys,
+        crate::check::ModuleTables::default(),
+        &mut crate::check::infer::TableStorage::default(),
+    )
+}
 
 fn checked(sources: &[(&str, &str)]) -> Checked {
     let modules = sources
@@ -74,16 +310,6 @@ fn reports(source: &str, code: &str, says: &str) {
         "{found:?}\n{source}"
     );
 }
-
-const DESCRIBE: &str = "interface Describe {
-    fn describe(value: Self) -> String
-}
-
-struct Point {
-    x: Int
-    y: Int
-}
-";
 
 fn with_describe(rest: &str) -> String {
     format!("{DESCRIBE}\n{rest}")
@@ -607,45 +833,6 @@ fn twice<T: Describe>(value: T) -> String {
     );
 }
 
-const PAIRS: &str = "interface Describe {
-    fn describe(value: Self) -> String
-}
-
-struct Point {
-    x: Int
-    y: Int
-}
-
-struct Pair<T> {
-    first: T
-    second: T
-}
-
-conform Point to Describe {
-    fn describe(point: Point) -> String {
-        \"({point.x}, {point.y})\"
-    }
-}
-
-conform Pair<T: Describe> to Describe {
-    fn describe(pair: Pair<T>) -> String {
-        \"<{pair.first.describe()} {pair.second.describe()}>\"
-    }
-}
-
-fn show<T: Describe>(value: T) -> String {
-    value.describe()
-}
-
-fn all<T: Describe + Copy>(values: List<T>) -> String {
-    values.map(fn(value) { show(Pair(first: value, second: value)) }).join(\", \")
-}
-
-fn main() uses io {
-    print(all([Point(x: 1, y: 2)]))
-}
-";
-
 /// The id of the conformance whose head is the struct named `name`.
 fn conformance_of(checked: &Checked, name: &str) -> ConformanceId {
     let id = checked
@@ -1115,25 +1302,6 @@ fn main() uses io {
     assert_eq!(found[2], ["conformance-target"], "{found:?}");
 }
 
-const BOXES: &str = "pub interface Describe {
-    fn describe(value: Self) -> String
-}
-
-pub struct Box<T> {
-    value: T
-}
-
-conform Box<T: Show> to Describe {
-    fn describe(held: Box<T>) -> String {
-        \"box of {held.value}\"
-    }
-}
-
-pub fn describe_it<T: Describe>(value: T) -> String {
-    value.describe()
-}
-";
-
 /// A conformance's derived bounds are judged where the conformance is
 /// declared, so whether `Box<Token>` conforms is one answer: an opaque
 /// `Token` shows no structure outside its module, in its own module too.
@@ -1266,104 +1434,6 @@ fn an_interface_requires_each_name_once() {
     );
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-/// Counts admissions and polls, and stops at one of them when armed.
-pub(super) struct StopBudget {
-    pub(super) control: CompilerControl,
-    target: Option<(bool, usize, Stop)>,
-    pub(super) admissions: Cell<usize>,
-    pub(super) polls: Cell<usize>,
-    pub(super) usage_at_stop: Cell<Option<CompilerUsage>>,
-}
-
-impl StopBudget {
-    pub(super) fn new(target: Option<(bool, usize, Stop)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            admissions: Cell::new(0),
-            polls: Cell::new(0),
-            usage_at_stop: Cell::new(None),
-        }
-    }
-
-    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
-        let Some((at_admission, at, stop)) = self.target else {
-            return Ok(());
-        };
-        if at_admission != admission || at != index {
-            return Ok(());
-        }
-        self.usage_at_stop.set(Some(self.control.usage()));
-        match stop {
-            Stop::Error => Err(CompilerError::Invalidated),
-            Stop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            Stop::Panic => panic!("injected stop in a bounded body's check"),
-        }
-    }
-}
-
-impl Budget for StopBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        self.stop(false, poll)?;
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        let admission = self.admissions.get() + 1;
-        self.admissions.set(admission);
-        self.stop(true, admission)
-    }
-}
-
-const WRAPS: &str = "interface Shown<Prefix> {
-    fn shown(value: Self, prefix: Prefix) -> String
-}
-
-struct Pair<T> {
-    first: T
-    second: T
-}
-
-conform Pair<T: Shown<String>> to Shown<String> {
-    fn shown(pair: Pair<T>, prefix: String) -> String {
-        \"{prefix}<{pair.first.shown(prefix)} {pair.second.shown(prefix)}>\"
-    }
-}
-
-fn show<T: Shown<String>>(value: T) -> String {
-    value.shown(\"\")
-}
-
-fn wrap<T: Shown<String> + Copy>(value: T) -> String {
-    show(Pair(first: value, second: value))
-}
-";
-
 /// Checking the body of `wrap`, whose call to a bounded function settles a
 /// dictionary from a conformance and `wrap`'s own bound, for an interface
 /// with an argument, with `budget`.
@@ -1464,75 +1534,6 @@ fn a_bounded_body_check_stops_cleanly_at_every_admission_and_poll() {
             );
         }
     }
-}
-
-const CONVERTS: &str = "interface Named {
-    fn named(value: Self) -> String
-}
-
-struct Code {
-    value: Int
-}
-
-conform Code to Named {
-    fn named(code: Code) -> String {
-        \"code {code.value}\"
-    }
-}
-
-enum AppError {
-    Failed(String)
-}
-
-struct Fault<T> {
-    cause: T
-}
-
-conform Fault<T: Named> to ConvertsTo<AppError> {
-    fn convert(fault: Fault<T>) -> AppError {
-        AppError.Failed(fault.cause.named())
-    }
-}
-
-fn fail(code: Int) -> Result<Int, Fault<Code>> {
-    Err(Fault(cause: Code(value: code)))
-}
-
-fn settle<E: ConvertsTo<AppError>>(result: Result<Int, E>) -> Result<Int, AppError> {
-    Ok(try result)
-}
-
-fn run(code: Int) -> Result<Int, AppError> {
-    let first = try fail(code)
-    let second = try settle(fail(code))
-    Ok(first + second)
-}
-";
-
-/// Checking the body of the function named `name` in `module`, with `budget`.
-pub(super) fn check_named_body(
-    budget: &dyn Budget,
-    checked: &Checked,
-    module: &project::ModuleData,
-    name: &str,
-) -> Result<crate::check::ModuleTables, CompilerError> {
-    let id = checked
-        .world
-        .fns
-        .iter()
-        .position(|info| info.name == name)
-        .expect("a declared function");
-    let id = crate::check::types::FnId(id as u32);
-    crate::check::infer::check_fn_body_in(
-        budget,
-        &checked.world,
-        checked.world.fn_info(id).module,
-        module.ast(),
-        id,
-        &checked.const_tys,
-        crate::check::ModuleTables::default(),
-        &mut crate::check::infer::TableStorage::default(),
-    )
 }
 
 /// The `try` expressions written in `module`, in source order.

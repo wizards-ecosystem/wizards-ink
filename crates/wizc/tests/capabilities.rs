@@ -8,6 +8,29 @@ use wizc::project::{self, ModuleData};
 use wizc::runtime::SimulationDriver;
 use wizc::vm;
 
+const AMBIENT: &str = include_str!(
+    "fixtures/embedded/programs/capabilities/the_entry_takes_nothing_or_the_root_capability-01.wzi"
+);
+const AMBIENT_RESULT: &str = include_str!(
+    "fixtures/embedded/programs/capabilities/the_entry_takes_nothing_or_the_root_capability-02.wzi"
+);
+const ROOT: &str = include_str!(
+    "fixtures/embedded/programs/capabilities/the_entry_takes_nothing_or_the_root_capability-03.wzi"
+);
+const ROOT_RESULT: &str = include_str!(
+    "fixtures/embedded/programs/capabilities/the_entry_takes_nothing_or_the_root_capability-04.wzi"
+);
+const CARRIED: &str = include_str!(
+    "fixtures/embedded/programs/capabilities/a_root_capability_is_carried_but_never_opened-01.wzi"
+);
+
+const READS: &str =
+    include_str!("fixtures/embedded/programs/capabilities/a_launch_grants_least_authority-01.wzi");
+
+const PRINTS_THROUGH_THE_ROOT: &str = include_str!(
+    "fixtures/embedded/programs/capabilities/native_execution_carries_the_root_capability-01.wzi"
+);
+
 fn analyzed(source: &str) -> Vec<ModuleData> {
     project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
@@ -54,21 +77,33 @@ fn assert_code(source: &str, code: &str) {
     );
 }
 
-const AMBIENT: &str = include_str!(
-    "fixtures/embedded/programs/capabilities/the_entry_takes_nothing_or_the_root_capability-01.wzi"
-);
-const AMBIENT_RESULT: &str = include_str!(
-    "fixtures/embedded/programs/capabilities/the_entry_takes_nothing_or_the_root_capability-02.wzi"
-);
-const ROOT: &str = include_str!(
-    "fixtures/embedded/programs/capabilities/the_entry_takes_nothing_or_the_root_capability-03.wzi"
-);
-const ROOT_RESULT: &str = include_str!(
-    "fixtures/embedded/programs/capabilities/the_entry_takes_nothing_or_the_root_capability-04.wzi"
-);
-const CARRIED: &str = include_str!(
-    "fixtures/embedded/programs/capabilities/a_root_capability_is_carried_but_never_opened-01.wzi"
-);
+fn granted(source: &str, allow: &[&str], deny_all: bool) -> Result<Vec<String>, Vec<String>> {
+    let (_modules, checked) = checked(source);
+    let flags: Vec<String> = allow.iter().map(|grant| (*grant).to_string()).collect();
+    let allowance =
+        Allowance::parse(checked.world(), &flags, deny_all).expect("the flags are effect names");
+    match Launch::authorize(&checked, &allowance) {
+        Ok(launch) => Ok(launch.root().effects().to_vec()),
+        Err(wizc::authority::LaunchRefusal::Withheld(missing)) => Err(missing),
+    }
+}
+
+fn run(source: &str, tree_walk: bool) -> (u8, String, String) {
+    let (modules, checked) = checked(source);
+    let launch = Launch::unflagged(&checked);
+    let units = units(&modules);
+    let mut driver = SimulationDriver::new(wizc::interp::eval::TEST_SEED);
+    let outcome = if tree_walk {
+        interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
+    } else {
+        vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
+    };
+    (
+        outcome.code,
+        driver.stdout.clone(),
+        outcome.failure.unwrap_or_default(),
+    )
+}
 
 #[test]
 fn the_entry_takes_nothing_or_the_root_capability() {
@@ -182,20 +217,6 @@ fn a_root_capability_is_carried_but_never_opened() {
     }
 }
 
-const READS: &str =
-    include_str!("fixtures/embedded/programs/capabilities/a_launch_grants_least_authority-01.wzi");
-
-fn granted(source: &str, allow: &[&str], deny_all: bool) -> Result<Vec<String>, Vec<String>> {
-    let (_modules, checked) = checked(source);
-    let flags: Vec<String> = allow.iter().map(|grant| (*grant).to_string()).collect();
-    let allowance =
-        Allowance::parse(checked.world(), &flags, deny_all).expect("the flags are effect names");
-    match Launch::authorize(&checked, &allowance) {
-        Ok(launch) => Ok(launch.root().effects().to_vec()),
-        Err(wizc::authority::LaunchRefusal::Withheld(missing)) => Err(missing),
-    }
-}
-
 #[test]
 fn a_launch_grants_least_authority() {
     let exact = vec!["fs.read".to_string(), "io".to_string()];
@@ -235,27 +256,6 @@ fn a_launch_grants_least_authority() {
         Ok(Vec::new()),
         "an authority-free entry gets nothing even unflagged"
     );
-}
-
-const PRINTS_THROUGH_THE_ROOT: &str = include_str!(
-    "fixtures/embedded/programs/capabilities/native_execution_carries_the_root_capability-01.wzi"
-);
-
-fn run(source: &str, tree_walk: bool) -> (u8, String, String) {
-    let (modules, checked) = checked(source);
-    let launch = Launch::unflagged(&checked);
-    let units = units(&modules);
-    let mut driver = SimulationDriver::new(wizc::interp::eval::TEST_SEED);
-    let outcome = if tree_walk {
-        interp::run_main_with_driver(&checked, &units, &launch, &mut driver)
-    } else {
-        vm::run_main_with_driver(&checked, &units, &launch, &mut driver)
-    };
-    (
-        outcome.code,
-        driver.stdout.clone(),
-        outcome.failure.unwrap_or_default(),
-    )
 }
 
 #[test]

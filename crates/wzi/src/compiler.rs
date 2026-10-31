@@ -1,22 +1,18 @@
+mod admission;
+
+pub(crate) use admission::{
+    admit_scalar_collection_owner, admit_scalar_owner, retire_scalar_owner,
+};
+
 use std::fmt;
 
 use wizc::compiler_control::{
     CompilerAnswer, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
 };
 
-mod admission;
-pub(crate) use admission::{
-    admit_scalar_collection_owner, admit_scalar_owner, retire_scalar_owner,
-};
-
 pub(crate) struct Output<'request> {
     stdout: CompilerAnswer<'request>,
     stderr: CompilerAnswer<'request>,
-}
-
-pub(crate) struct PreparedOutput {
-    stdout: String,
-    stderr: String,
 }
 
 impl<'request> Output<'request> {
@@ -41,6 +37,11 @@ impl<'request> Output<'request> {
             stderr: self.stderr.finish()?,
         })
     }
+}
+
+pub(crate) struct PreparedOutput {
+    stdout: String,
+    stderr: String,
 }
 
 impl PreparedOutput {

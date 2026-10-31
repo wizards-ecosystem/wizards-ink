@@ -1,10 +1,10 @@
+use super::*;
+
 use std::os::unix::ffi::OsStringExt;
 
 use cap_std::ambient_authority;
 
 use crate::compiler_control::{CompilerLimits, CompilerProfile};
-
-use super::*;
 
 fn request(work: u64, storage: u64) -> CompilerRequest {
     CompilerRequest::new(

@@ -8,9 +8,6 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-#[cfg(test)]
-mod tests;
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum IntKind {
     I8,
@@ -90,10 +87,6 @@ impl IntKind {
         )
     }
 
-    fn mask(self) -> u128 {
-        u128::MAX >> (128 - self.bits())
-    }
-
     pub fn min(self) -> FixedInt {
         if self.signed() {
             FixedInt::wrap(self, 1u128 << (self.bits() - 1))
@@ -108,6 +101,10 @@ impl IntKind {
         } else {
             FixedInt::wrap(self, self.mask())
         }
+    }
+
+    fn mask(self) -> u128 {
+        u128::MAX >> (128 - self.bits())
     }
 }
 
@@ -436,6 +433,15 @@ impl Exact {
     }
 }
 
+impl fmt::Display for Exact {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.negative {
+            formatter.write_str("-")?;
+        }
+        write!(formatter, "{}", self.magnitude)
+    }
+}
+
 impl Ord for Exact {
     fn cmp(&self, other: &Self) -> Ordering {
         match (self.negative, other.negative) {
@@ -450,15 +456,6 @@ impl Ord for Exact {
 impl PartialOrd for Exact {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
-    }
-}
-
-impl fmt::Display for Exact {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.negative {
-            formatter.write_str("-")?;
-        }
-        write!(formatter, "{}", self.magnitude)
     }
 }
 
@@ -517,14 +514,6 @@ impl FixedInt {
         }
     }
 
-    fn from_signed(kind: IntKind, value: i128) -> Option<Self> {
-        Self::from_exact(kind, Exact::new(value < 0, value.unsigned_abs()))
-    }
-
-    fn from_unsigned(kind: IntKind, value: u128) -> Option<Self> {
-        Self::from_exact(kind, Exact::new(false, value))
-    }
-
     pub fn kind(self) -> IntKind {
         self.kind
     }
@@ -537,11 +526,6 @@ impl FixedInt {
     /// The set bits of the value's pattern in its own width.
     pub fn count_ones(self) -> u32 {
         self.bits().count_ones()
-    }
-
-    fn signed_value(self) -> i128 {
-        let shift = 128 - self.kind.bits();
-        ((self.bits() << shift) as i128) >> shift
     }
 
     pub fn exact(self) -> Exact {
@@ -576,32 +560,6 @@ impl FixedInt {
 
     pub fn is_negative(self) -> bool {
         self.exact().negative
-    }
-
-    fn signed_pair(self, other: Self) -> (i128, i128) {
-        debug_assert_eq!(self.kind, other.kind);
-        (self.signed_value(), other.signed_value())
-    }
-
-    fn unsigned_pair(self, other: Self) -> (u128, u128) {
-        debug_assert_eq!(self.kind, other.kind);
-        (self.bits(), other.bits())
-    }
-
-    fn exact_binary(
-        self,
-        other: Self,
-        signed: fn(i128, i128) -> Option<i128>,
-        unsigned: fn(u128, u128) -> Option<u128>,
-    ) -> Option<Self> {
-        let kind = self.kind;
-        if kind.signed() {
-            let (a, b) = self.signed_pair(other);
-            signed(a, b).and_then(|value| Self::from_signed(kind, value))
-        } else {
-            let (a, b) = self.unsigned_pair(other);
-            unsigned(a, b).and_then(|value| Self::from_unsigned(kind, value))
-        }
     }
 
     pub fn checked_add(self, other: Self) -> Option<Self> {
@@ -683,15 +641,6 @@ impl FixedInt {
     }
 
     #[must_use]
-    fn saturated(self, high: bool) -> Self {
-        if high {
-            self.kind.max()
-        } else {
-            self.kind.min()
-        }
-    }
-
-    #[must_use]
     pub fn saturating_add(self, other: Self) -> Self {
         self.checked_add(other)
             .unwrap_or_else(|| self.saturated(!other.is_negative()))
@@ -724,12 +673,6 @@ impl FixedInt {
             Err(IntFault::Overflow) => Ok(self.kind.max()),
             answer => answer,
         }
-    }
-
-    fn shift_count(self, count: i64) -> Option<u32> {
-        u32::try_from(count)
-            .ok()
-            .filter(|count| *count < self.kind.bits())
     }
 
     /// Bits shifted past the width are discarded; a count outside the width
@@ -807,6 +750,60 @@ impl FixedInt {
             self.bits().cmp(&other.bits())
         }
     }
+
+    fn signed_value(self) -> i128 {
+        let shift = 128 - self.kind.bits();
+        ((self.bits() << shift) as i128) >> shift
+    }
+
+    fn exact_binary(
+        self,
+        other: Self,
+        signed: fn(i128, i128) -> Option<i128>,
+        unsigned: fn(u128, u128) -> Option<u128>,
+    ) -> Option<Self> {
+        let kind = self.kind;
+        if kind.signed() {
+            let (a, b) = self.signed_pair(other);
+            signed(a, b).and_then(|value| Self::from_signed(kind, value))
+        } else {
+            let (a, b) = self.unsigned_pair(other);
+            unsigned(a, b).and_then(|value| Self::from_unsigned(kind, value))
+        }
+    }
+
+    fn signed_pair(self, other: Self) -> (i128, i128) {
+        debug_assert_eq!(self.kind, other.kind);
+        (self.signed_value(), other.signed_value())
+    }
+
+    fn unsigned_pair(self, other: Self) -> (u128, u128) {
+        debug_assert_eq!(self.kind, other.kind);
+        (self.bits(), other.bits())
+    }
+
+    #[must_use]
+    fn saturated(self, high: bool) -> Self {
+        if high {
+            self.kind.max()
+        } else {
+            self.kind.min()
+        }
+    }
+
+    fn shift_count(self, count: i64) -> Option<u32> {
+        u32::try_from(count)
+            .ok()
+            .filter(|count| *count < self.kind.bits())
+    }
+
+    fn from_signed(kind: IntKind, value: i128) -> Option<Self> {
+        Self::from_exact(kind, Exact::new(value < 0, value.unsigned_abs()))
+    }
+
+    fn from_unsigned(kind: IntKind, value: u128) -> Option<Self> {
+        Self::from_exact(kind, Exact::new(false, value))
+    }
 }
 
 impl fmt::Display for FixedInt {
@@ -815,29 +812,11 @@ impl fmt::Display for FixedInt {
     }
 }
 
-/// The message a trapping integer operation panics with.
-pub fn overflow_message(kind: IntKind, operation: &str) -> String {
-    format!("{} overflow in {operation}", kind.name())
-}
-
-pub fn shift_message(kind: IntKind, count: i64) -> String {
-    format!("shift count {count} is outside 0..{}", kind.bits() - 1)
-}
-
 /// A value of one raw IEEE 754 domain, bit for bit.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct RawFloat {
     kind: FloatKind,
     bits: u64,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum FloatOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-    Rem,
 }
 
 impl RawFloat {
@@ -875,29 +854,6 @@ impl RawFloat {
         match self.kind {
             FloatKind::F32 => f64::from(self.f32()),
             FloatKind::F64 => f64::from_bits(self.bits),
-        }
-    }
-
-    fn f32(self) -> f32 {
-        f32::from_bits(self.bits as u32)
-    }
-
-    /// An arithmetic result: a NaN becomes the canonical quiet NaN.
-    fn computed(kind: FloatKind, value: f64) -> Self {
-        if value.is_nan() {
-            return Self::from_bits(kind, kind.canonical_nan());
-        }
-        match kind {
-            FloatKind::F32 => Self::from_f32(value as f32),
-            FloatKind::F64 => Self::from_f64(value),
-        }
-    }
-
-    fn computed32(value: f32) -> Self {
-        if value.is_nan() {
-            Self::from_bits(FloatKind::F32, FloatKind::F32.canonical_nan())
-        } else {
-            Self::from_f32(value)
         }
     }
 
@@ -978,6 +934,29 @@ impl RawFloat {
             pattern
         }
     }
+
+    fn f32(self) -> f32 {
+        f32::from_bits(self.bits as u32)
+    }
+
+    fn computed32(value: f32) -> Self {
+        if value.is_nan() {
+            Self::from_bits(FloatKind::F32, FloatKind::F32.canonical_nan())
+        } else {
+            Self::from_f32(value)
+        }
+    }
+
+    /// An arithmetic result: a NaN becomes the canonical quiet NaN.
+    fn computed(kind: FloatKind, value: f64) -> Self {
+        if value.is_nan() {
+            return Self::from_bits(kind, kind.canonical_nan());
+        }
+        match kind {
+            FloatKind::F32 => Self::from_f32(value as f32),
+            FloatKind::F64 => Self::from_f64(value),
+        }
+    }
 }
 
 /// `Show` for a raw float: a finite value as the shortest decimal that reads
@@ -1001,3 +980,24 @@ impl fmt::Display for RawFloat {
         }
     }
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FloatOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Rem,
+}
+
+/// The message a trapping integer operation panics with.
+pub fn overflow_message(kind: IntKind, operation: &str) -> String {
+    format!("{} overflow in {operation}", kind.name())
+}
+
+pub fn shift_message(kind: IntKind, count: i64) -> String {
+    format!("shift count {count} is outside 0..{}", kind.bits() - 1)
+}
+
+#[cfg(test)]
+mod tests;

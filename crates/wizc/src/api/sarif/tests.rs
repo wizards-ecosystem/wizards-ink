@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
@@ -48,6 +49,25 @@ fn request_for(usage: CompilerUsage) -> CompilerRequest {
         }
         .validate()
         .unwrap(),
+    )
+}
+
+fn recover_after_first_result(
+    request: &CompilerRequest,
+    boundary: &std::cell::Cell<CompilerUsage>,
+) -> Result<PreparedReport, CompilerError> {
+    let found = diagnostic_with_edit();
+    prepare_parts_with_hook(
+        request,
+        &found,
+        SarifSources::BorrowedPairs(&[("main.wzi", "x\n")]),
+        &mut |event| {
+            if event == PreparationEvent::Result {
+                boundary.set(request.usage());
+                return Err(CompilerError::Invalidated);
+            }
+            Ok(())
+        },
     )
 }
 
@@ -202,25 +222,6 @@ fn file_uri_text_has_exact_empty_and_one_under_boundaries() {
         );
         assert_eq!(refused.try_publish(), Err(error));
     }
-}
-
-fn recover_after_first_result(
-    request: &CompilerRequest,
-    boundary: &std::cell::Cell<CompilerUsage>,
-) -> Result<PreparedReport, CompilerError> {
-    let found = diagnostic_with_edit();
-    prepare_parts_with_hook(
-        request,
-        &found,
-        SarifSources::BorrowedPairs(&[("main.wzi", "x\n")]),
-        &mut |event| {
-            if event == PreparationEvent::Result {
-                boundary.set(request.usage());
-                return Err(CompilerError::Invalidated);
-            }
-            Ok(())
-        },
-    )
 }
 
 #[test]

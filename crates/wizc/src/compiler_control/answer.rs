@@ -8,9 +8,6 @@ use super::{
     logical_capacity_growth, materialize,
 };
 
-#[cfg(test)]
-mod tests;
-
 enum Step<'value> {
     Value(&'value Value),
     Array(std::slice::Iter<'value, Value>, bool),
@@ -23,89 +20,6 @@ pub struct CompilerAnswer<'control> {
     output: Vec<u8>,
     output_capacity: u64,
     refusal: Option<CompilerError>,
-}
-
-impl fmt::Debug for CompilerAnswer<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("CompilerAnswer")
-            .finish_non_exhaustive()
-    }
-}
-
-struct CompactAnswer<'pending, 'control> {
-    control: &'control CompilerControl,
-    output: CompilerAnswer<'control>,
-    pending: Vec<Step<'pending>>,
-    pending_capacity: u64,
-}
-
-pub(crate) fn prepare(control: &CompilerControl, value: &Value) -> Result<String, CompilerError> {
-    let mut answer = CompactAnswer {
-        control,
-        output: CompilerAnswer::new(control)?,
-        pending: Vec::new(),
-        pending_capacity: 0,
-    };
-    answer.push(Step::Value(value))?;
-    while !answer.pending.is_empty() {
-        match answer.pending.pop().expect("a pending JSON step") {
-            Step::Value(value) => {
-                control.charge_work(1)?;
-                match value {
-                    Value::Null => answer.append("null")?,
-                    Value::Bool(value) => answer.append(if *value { "true" } else { "false" })?,
-                    Value::Number(number) => {
-                        control.charge_work(1)?;
-                        let text = control.format_text(format_args!("{number}"))?;
-                        answer.append(&text)?;
-                    }
-                    Value::String(text) => answer.string(text)?,
-                    Value::Array(values) => {
-                        answer.append("[")?;
-                        answer.push(Step::Array(values.iter(), true))?;
-                    }
-                    Value::Object(values) => {
-                        answer.append("{")?;
-                        answer.push(Step::Object(values.iter(), true))?;
-                    }
-                }
-            }
-            Step::Array(mut values, first) => {
-                if let Some(value) = values.next() {
-                    if !first {
-                        answer.append(",")?;
-                    }
-                    answer.push(Step::Array(values, false))?;
-                    answer.push(Step::Value(value))?;
-                } else {
-                    answer.append("]")?;
-                }
-            }
-            Step::Object(mut values, first) => {
-                if let Some((key, value)) = values.next() {
-                    if !first {
-                        answer.append(",")?;
-                    }
-                    control.charge_work(1)?;
-                    answer.string(key)?;
-                    answer.append(":")?;
-                    answer.push(Step::Object(values, false))?;
-                    answer.push(Step::Value(value))?;
-                } else {
-                    answer.append("}")?;
-                }
-            }
-        }
-    }
-    control.poll()?;
-    answer.output.finish()
-}
-
-pub(crate) fn prepare_text(control: &CompilerControl, text: &str) -> Result<String, CompilerError> {
-    let mut answer = CompilerAnswer::new(control)?;
-    answer.push_str(text)?;
-    answer.finish()
 }
 
 impl<'control> CompilerAnswer<'control> {
@@ -121,23 +35,6 @@ impl<'control> CompilerAnswer<'control> {
 
     pub fn push_str(&mut self, text: &str) -> Result<(), CompilerError> {
         self.push_bytes(text.as_bytes())
-    }
-
-    fn push_bytes(&mut self, bytes: &[u8]) -> Result<(), CompilerError> {
-        let answer_bytes = u64::try_from(bytes.len())
-            .map_err(|_| self.control.stop_error(self.control.budget_error()))?;
-        let first_output_allocation = self.output_capacity == 0 && !bytes.is_empty();
-        materialize::append_bytes_with_charge(
-            self.control,
-            &mut self.output,
-            &mut self.output_capacity,
-            bytes,
-            CompilerUsage {
-                work: u64::from(first_output_allocation),
-                answer_bytes,
-                ..CompilerUsage::default()
-            },
-        )
     }
 
     pub fn push_format(&mut self, arguments: fmt::Arguments<'_>) -> Result<(), CompilerError> {
@@ -168,6 +65,28 @@ impl<'control> CompilerAnswer<'control> {
         self.push_json_with(value, serde_json::ser::CompactFormatter)
     }
 
+    pub fn finish(self) -> Result<String, CompilerError> {
+        self.control.charge(CompilerUsage::default())?;
+        Ok(String::from_utf8(self.output).expect("compiler answer was not UTF-8"))
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) -> Result<(), CompilerError> {
+        let answer_bytes = u64::try_from(bytes.len())
+            .map_err(|_| self.control.stop_error(self.control.budget_error()))?;
+        let first_output_allocation = self.output_capacity == 0 && !bytes.is_empty();
+        materialize::append_bytes_with_charge(
+            self.control,
+            &mut self.output,
+            &mut self.output_capacity,
+            bytes,
+            CompilerUsage {
+                work: u64::from(first_output_allocation),
+                answer_bytes,
+                ..CompilerUsage::default()
+            },
+        )
+    }
+
     fn push_json_with<T: serde::Serialize + ?Sized>(
         &mut self,
         value: &T,
@@ -191,10 +110,13 @@ impl<'control> CompilerAnswer<'control> {
             Err(_) => Err(self.control.stop_error(CompilerError::Invalidated)),
         }
     }
+}
 
-    pub fn finish(self) -> Result<String, CompilerError> {
-        self.control.charge(CompilerUsage::default())?;
-        Ok(String::from_utf8(self.output).expect("compiler answer was not UTF-8"))
+impl fmt::Debug for CompilerAnswer<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("CompilerAnswer")
+            .finish_non_exhaustive()
     }
 }
 
@@ -213,35 +135,11 @@ impl fmt::Write for CompilerAnswer<'_> {
     }
 }
 
-struct JsonWriter<'answer, 'control> {
-    answer: &'answer mut CompilerAnswer<'control>,
-    refusal: Option<CompilerError>,
-}
-
-impl JsonWriter<'_, '_> {
-    fn refused(&mut self, error: CompilerError) -> io::Error {
-        self.refusal.get_or_insert(error);
-        io::Error::other("compiler answer refused")
-    }
-}
-
-impl io::Write for JsonWriter<'_, '_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.refusal.is_some() {
-            return Err(io::Error::other("compiler answer refused"));
-        }
-        match self.answer.push_bytes(bytes) {
-            Ok(()) => Ok(bytes.len()),
-            Err(error) => Err(self.refused(error)),
-        }
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        if let Some(error) = self.answer.control.stop_reason() {
-            return Err(self.refused(error));
-        }
-        Ok(())
-    }
+struct CompactAnswer<'pending, 'control> {
+    control: &'control CompilerControl,
+    output: CompilerAnswer<'control>,
+    pending: Vec<Step<'pending>>,
+    pending_capacity: u64,
 }
 
 impl<'pending> CompactAnswer<'pending, '_> {
@@ -323,3 +221,105 @@ impl<'pending> CompactAnswer<'pending, '_> {
         self.append("\"")
     }
 }
+
+struct JsonWriter<'answer, 'control> {
+    answer: &'answer mut CompilerAnswer<'control>,
+    refusal: Option<CompilerError>,
+}
+
+impl JsonWriter<'_, '_> {
+    fn refused(&mut self, error: CompilerError) -> io::Error {
+        self.refusal.get_or_insert(error);
+        io::Error::other("compiler answer refused")
+    }
+}
+
+impl io::Write for JsonWriter<'_, '_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.refusal.is_some() {
+            return Err(io::Error::other("compiler answer refused"));
+        }
+        match self.answer.push_bytes(bytes) {
+            Ok(()) => Ok(bytes.len()),
+            Err(error) => Err(self.refused(error)),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(error) = self.answer.control.stop_reason() {
+            return Err(self.refused(error));
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn prepare(control: &CompilerControl, value: &Value) -> Result<String, CompilerError> {
+    let mut answer = CompactAnswer {
+        control,
+        output: CompilerAnswer::new(control)?,
+        pending: Vec::new(),
+        pending_capacity: 0,
+    };
+    answer.push(Step::Value(value))?;
+    while !answer.pending.is_empty() {
+        match answer.pending.pop().expect("a pending JSON step") {
+            Step::Value(value) => {
+                control.charge_work(1)?;
+                match value {
+                    Value::Null => answer.append("null")?,
+                    Value::Bool(value) => answer.append(if *value { "true" } else { "false" })?,
+                    Value::Number(number) => {
+                        control.charge_work(1)?;
+                        let text = control.format_text(format_args!("{number}"))?;
+                        answer.append(&text)?;
+                    }
+                    Value::String(text) => answer.string(text)?,
+                    Value::Array(values) => {
+                        answer.append("[")?;
+                        answer.push(Step::Array(values.iter(), true))?;
+                    }
+                    Value::Object(values) => {
+                        answer.append("{")?;
+                        answer.push(Step::Object(values.iter(), true))?;
+                    }
+                }
+            }
+            Step::Array(mut values, first) => {
+                if let Some(value) = values.next() {
+                    if !first {
+                        answer.append(",")?;
+                    }
+                    answer.push(Step::Array(values, false))?;
+                    answer.push(Step::Value(value))?;
+                } else {
+                    answer.append("]")?;
+                }
+            }
+            Step::Object(mut values, first) => {
+                if let Some((key, value)) = values.next() {
+                    if !first {
+                        answer.append(",")?;
+                    }
+                    control.charge_work(1)?;
+                    answer.string(key)?;
+                    answer.append(":")?;
+                    answer.push(Step::Object(values, false))?;
+                    answer.push(Step::Value(value))?;
+                } else {
+                    answer.append("}")?;
+                }
+            }
+        }
+    }
+    control.poll()?;
+    answer.output.finish()
+}
+
+pub(crate) fn prepare_text(control: &CompilerControl, text: &str) -> Result<String, CompilerError> {
+    let mut answer = CompilerAnswer::new(control)?;
+    answer.push_str(text)?;
+    answer.finish()
+}
+
+#[cfg(test)]
+mod tests;

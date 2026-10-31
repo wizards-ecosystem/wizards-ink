@@ -2,6 +2,27 @@ use wizc::artifact::{self, BuildError};
 use wizc::interp::ModuleUnit;
 use wizc::project::{self, ModuleData};
 
+const PORTABLE: &str = include_str!(
+    "fixtures/embedded/programs/artifact/compiler_vm_and_detached_runtime_agree_on_the_scalar_contract-01.wzi"
+);
+
+#[derive(Default)]
+struct Capture(String);
+
+impl wizrt::Platform for Capture {
+    type Error = core::convert::Infallible;
+
+    fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
+        self.0.push_str(text);
+        Ok(())
+    }
+
+    fn stderr(&mut self, text: &str) -> Result<(), Self::Error> {
+        self.0.push_str(text);
+        Ok(())
+    }
+}
+
 fn program(source: &str) -> (Vec<ModuleData>, usize) {
     (
         project::with_prelude(vec![
@@ -29,27 +50,6 @@ fn build(source: &str) -> Result<Vec<u8>, BuildError> {
     );
     artifact::build(&checked, &units(&modules))
 }
-
-#[derive(Default)]
-struct Capture(String);
-
-impl wizrt::Platform for Capture {
-    type Error = core::convert::Infallible;
-
-    fn stdout(&mut self, text: &str) -> Result<(), Self::Error> {
-        self.0.push_str(text);
-        Ok(())
-    }
-
-    fn stderr(&mut self, text: &str) -> Result<(), Self::Error> {
-        self.0.push_str(text);
-        Ok(())
-    }
-}
-
-const PORTABLE: &str = include_str!(
-    "fixtures/embedded/programs/artifact/compiler_vm_and_detached_runtime_agree_on_the_scalar_contract-01.wzi"
-);
 
 #[test]
 fn compiler_vm_and_detached_runtime_agree_on_the_scalar_contract() {

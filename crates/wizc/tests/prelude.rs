@@ -7,6 +7,29 @@
 use wizc::api::Session;
 use wizc::project;
 
+/// The identifier words that name a shared-memory primitive. A name is refused
+/// when one of its words, split on `_` and on case changes, is exactly one of
+/// these: `Mutex` and `spin_lock` are, `clock` is not. An exact-word rule
+/// cannot see a primitive hiding under an unrelated name; it enforces the
+/// vocabulary, and the decision it guards ([ADR-0135]) is enforced by review.
+const SHARED_MEMORY_WORDS: [&str; 15] = [
+    "mutex",
+    "rwlock",
+    "lock",
+    "unlock",
+    "spinlock",
+    "spin",
+    "atomic",
+    "atomics",
+    "shared",
+    "cell",
+    "refcell",
+    "guard",
+    "fence",
+    "volatile",
+    "semaphore",
+];
+
 fn program(sources: &[(&str, &str)]) -> Session {
     let modules = sources
         .iter()
@@ -15,6 +38,38 @@ fn program(sources: &[(&str, &str)]) -> Session {
         })
         .collect();
     Session::from_modules(modules, 0).unwrap()
+}
+
+fn identifier_words(name: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut previous_lower = false;
+    for ch in name.chars() {
+        if matches!(ch, '_' | '.' | ' ') {
+            if !word.is_empty() {
+                words.push(std::mem::take(&mut word));
+            }
+            previous_lower = false;
+            continue;
+        }
+        if ch.is_uppercase() && previous_lower && !word.is_empty() {
+            words.push(std::mem::take(&mut word));
+        }
+        previous_lower = ch.is_lowercase();
+        word.extend(ch.to_lowercase());
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+fn shared_memory_word(name: &str) -> Option<&'static str> {
+    identifier_words(name).into_iter().find_map(|word| {
+        SHARED_MEMORY_WORDS
+            .into_iter()
+            .find(|reserved| *reserved == word)
+    })
 }
 
 #[test]
@@ -232,61 +287,6 @@ fn the_documented_inventory_is_generated_from_the_compiler() {
         include_str!("../../../docs/spec/prelude-inventory.md"),
         wizc::inventory::standard_inventory_markdown().unwrap()
     );
-}
-
-/// The identifier words that name a shared-memory primitive. A name is refused
-/// when one of its words, split on `_` and on case changes, is exactly one of
-/// these: `Mutex` and `spin_lock` are, `clock` is not. An exact-word rule
-/// cannot see a primitive hiding under an unrelated name; it enforces the
-/// vocabulary, and the decision it guards ([ADR-0135]) is enforced by review.
-const SHARED_MEMORY_WORDS: [&str; 15] = [
-    "mutex",
-    "rwlock",
-    "lock",
-    "unlock",
-    "spinlock",
-    "spin",
-    "atomic",
-    "atomics",
-    "shared",
-    "cell",
-    "refcell",
-    "guard",
-    "fence",
-    "volatile",
-    "semaphore",
-];
-
-fn identifier_words(name: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut previous_lower = false;
-    for ch in name.chars() {
-        if matches!(ch, '_' | '.' | ' ') {
-            if !word.is_empty() {
-                words.push(std::mem::take(&mut word));
-            }
-            previous_lower = false;
-            continue;
-        }
-        if ch.is_uppercase() && previous_lower && !word.is_empty() {
-            words.push(std::mem::take(&mut word));
-        }
-        previous_lower = ch.is_lowercase();
-        word.extend(ch.to_lowercase());
-    }
-    if !word.is_empty() {
-        words.push(word);
-    }
-    words
-}
-
-fn shared_memory_word(name: &str) -> Option<&'static str> {
-    identifier_words(name).into_iter().find_map(|word| {
-        SHARED_MEMORY_WORDS
-            .into_iter()
-            .find(|reserved| *reserved == word)
-    })
 }
 
 /// Ordinary concurrency is tasks, values, moves and actors; direct shared

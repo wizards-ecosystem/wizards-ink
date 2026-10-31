@@ -7,9 +7,6 @@ use crate::compiler_control::materialize::Budget;
 
 use super::{ALL, Trait};
 
-#[cfg(test)]
-mod tests;
-
 #[derive(PartialEq, Eq, Hash, Default)]
 pub struct TraitSet {
     bits: u8,
@@ -74,13 +71,6 @@ impl TraitSet {
         Ok(work)
     }
 
-    fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        meter.work(1)?;
-        meter.nodes(1)?;
-        meter.prepay_retirement(1)?;
-        Ok(Self::new())
-    }
-
     pub(in crate::check) fn contains_with<M: Materializer>(
         &self,
         value: &Trait,
@@ -88,19 +78,6 @@ impl TraitSet {
     ) -> Result<bool, M::Error> {
         meter.work(1)?;
         Ok(self.bits & bit(*value) != 0)
-    }
-
-    fn insert_with<M: Producer>(&mut self, value: Trait, meter: &M) -> Result<bool, M::Error> {
-        meter.work(1)?;
-        let bit = bit(value);
-        if self.bits & bit != 0 {
-            return Ok(false);
-        }
-        meter.nodes(1)?;
-        meter.prepay_retirement(1)?;
-        meter.poll()?;
-        self.bits |= bit;
-        Ok(true)
     }
 
     pub(in crate::check) fn copy_with<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
@@ -123,6 +100,26 @@ impl TraitSet {
         meter.work(1)?;
         meter.work(self.len())?;
         meter.poll()
+    }
+
+    fn insert_with<M: Producer>(&mut self, value: Trait, meter: &M) -> Result<bool, M::Error> {
+        meter.work(1)?;
+        let bit = bit(value);
+        if self.bits & bit != 0 {
+            return Ok(false);
+        }
+        meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
+        meter.poll()?;
+        self.bits |= bit;
+        Ok(true)
+    }
+
+    fn new_with<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        meter.work(1)?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
+        Ok(Self::new())
     }
 }
 
@@ -150,12 +147,6 @@ impl Ord for TraitSet {
     }
 }
 
-impl<const N: usize> From<[Trait; N]> for TraitSet {
-    fn from(values: [Trait; N]) -> Self {
-        values.into_iter().collect()
-    }
-}
-
 impl FromIterator<Trait> for TraitSet {
     fn from_iter<T: IntoIterator<Item = Trait>>(iter: T) -> Self {
         let mut set = Self::new();
@@ -175,6 +166,24 @@ impl Extend<Trait> for TraitSet {
 impl<'value> Extend<&'value Trait> for TraitSet {
     fn extend<T: IntoIterator<Item = &'value Trait>>(&mut self, iter: T) {
         self.extend(iter.into_iter().copied());
+    }
+}
+
+impl IntoIterator for &TraitSet {
+    type Item = &'static Trait;
+    type IntoIter = Iter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+impl IntoIterator for TraitSet {
+    type Item = Trait;
+    type IntoIter = std::iter::Copied<Iter>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter().copied()
     }
 }
 
@@ -220,26 +229,10 @@ impl ExactSizeIterator for Iter {
 
 impl FusedIterator for Iter {}
 
-impl IntoIterator for &TraitSet {
-    type Item = &'static Trait;
-    type IntoIter = Iter;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
+impl<const N: usize> From<[Trait; N]> for TraitSet {
+    fn from(values: [Trait; N]) -> Self {
+        values.into_iter().collect()
     }
-}
-
-impl IntoIterator for TraitSet {
-    type Item = Trait;
-    type IntoIter = std::iter::Copied<Iter>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter().copied()
-    }
-}
-
-fn bit(value: Trait) -> u8 {
-    1 << value as u8
 }
 
 pub(super) fn parse_with<M: Materializer>(
@@ -292,3 +285,10 @@ pub(super) fn close_with<M: Producer>(
     meter.poll()?;
     Ok(output)
 }
+
+fn bit(value: Trait) -> u8 {
+    1 << value as u8
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
-use super::*;
-
 mod metering;
+
+use super::*;
 
 #[test]
 fn group_stays_flat_when_it_fits() {

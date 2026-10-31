@@ -4,10 +4,12 @@ mod rebinding;
 mod transfers;
 mod workspaces;
 
-use super::super::*;
+use std::cell::{Cell, RefCell};
+
 use crate::check::types::materialize::{Controlled, PrepaidWorkspace, Producer};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-use std::cell::{Cell, RefCell};
+
+use super::super::*;
 
 pub(super) struct Names;
 
@@ -26,45 +28,6 @@ impl TypeNames for Names {
 
     fn effect_path(&self, _id: crate::check::effects::EffectId) -> &str {
         "effect"
-    }
-}
-
-pub(super) fn control(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-pub(super) fn boundary<T>(
-    work: u64,
-    storage: u64,
-    run: impl Fn(&dyn Budget) -> Result<T, CompilerError>,
-    check: impl Fn(T),
-) {
-    for (work_limit, storage_limit) in [(work, storage), (work + 1, storage + 1)] {
-        let budget = control(work_limit, storage_limit);
-        check(run(&budget).unwrap());
-        assert_eq!(
-            budget.usage(),
-            CompilerUsage {
-                work,
-                storage,
-                ..CompilerUsage::default()
-            }
-        );
-    }
-    for (work_limit, storage_limit) in [(work - 1, storage), (work, storage - 1)] {
-        let budget = control(work_limit, storage_limit);
-        assert!(matches!(
-            run(&budget),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
     }
 }
 
@@ -152,6 +115,54 @@ pub(super) struct StorageStopBudget {
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
+impl StorageStopBudget {
+    fn new(storage: u64, stop: AdmissionStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            storage,
+            stop,
+            admissions: Cell::new(0),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+}
+
+impl Budget for StorageStopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().storage != self.storage {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match self.stop {
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Panic => panic!("storage admission {}", self.storage),
+        }
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admissions.set(self.admissions.get() + 1);
+        Ok(())
+    }
+}
+
 pub(super) struct PollStopBudget {
     control: CompilerControl,
     target: usize,
@@ -217,50 +228,41 @@ impl Budget for PollStopBudget {
     }
 }
 
-impl StorageStopBudget {
-    fn new(storage: u64, stop: AdmissionStop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
+pub(super) fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
             storage,
-            stop,
-            admissions: Cell::new(0),
-            usage_at_stop: Cell::new(None),
+            ..CompilerLimits::V1
         }
-    }
+        .validate()
+        .unwrap(),
+    )
 }
 
-impl Budget for StorageStopBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().storage != self.storage {
-            return Ok(());
-        }
-        self.usage_at_stop.set(Some(self.control.usage()));
-        match self.stop {
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
+pub(super) fn boundary<T>(
+    work: u64,
+    storage: u64,
+    run: impl Fn(&dyn Budget) -> Result<T, CompilerError>,
+    check: impl Fn(T),
+) {
+    for (work_limit, storage_limit) in [(work, storage), (work + 1, storage + 1)] {
+        let budget = control(work_limit, storage_limit);
+        check(run(&budget).unwrap());
+        assert_eq!(
+            budget.usage(),
+            CompilerUsage {
+                work,
+                storage,
+                ..CompilerUsage::default()
             }
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Panic => panic!("storage admission {}", self.storage),
-        }
+        );
     }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        self.admissions.set(self.admissions.get() + 1);
-        Ok(())
+    for (work_limit, storage_limit) in [(work - 1, storage), (work, storage - 1)] {
+        let budget = control(work_limit, storage_limit);
+        assert!(matches!(
+            run(&budget),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
     }
 }

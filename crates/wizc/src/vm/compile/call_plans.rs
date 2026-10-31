@@ -1,8 +1,6 @@
-use super::*;
 use crate::vm::code::{Mode as OperandMode, Operand};
 
-#[cfg(test)]
-mod tests;
+use super::*;
 
 impl Compiler<'_> {
     pub(super) fn call_plan(&self, expr: ExprId) -> Vec<CleanupDrop> {
@@ -112,3 +110,6 @@ impl Compiler<'_> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

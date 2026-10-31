@@ -4,6 +4,9 @@ use wizc::runtime::observations::{
 };
 use wizc::runtime::{EffectEvent, RuntimeDriver, SimulationDriver};
 
+const SEPARATIONS: &str =
+    include_str!("fixtures/embedded/programs/runtime_observations/separations.wzi");
+
 struct Witness {
     inner: SimulationDriver,
     sites: usize,
@@ -11,6 +14,85 @@ struct Witness {
     latch: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
     /// Runs `SEPARATIONS` unobserved inside each stdout callback, on the tree walker when true.
     nest: Option<bool>,
+}
+
+impl RuntimeDriver for Witness {
+    fn observe(&mut self, _event: Observation) {}
+    fn observation_site(&mut self, _site: Option<wizc::runtime::observations::SourceSite>) {
+        self.sites += 1;
+    }
+    fn stdout(&mut self, v: &str) -> std::io::Result<()> {
+        if let Some(tree) = self.nest {
+            let modules = modules(SEPARATIONS);
+            let checked = wizc::project::check_modules(&modules, 0).unwrap();
+            let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
+            let launch = wizc::authority::Launch::unflagged(&checked);
+            let mut nested = SimulationDriver::new(47);
+            let outcome = if tree {
+                wizc::interp::run_main_with_driver(&checked, &units, &launch, &mut nested)
+            } else {
+                wizc::vm::run_main_with_driver(&checked, &units, &launch, &mut nested)
+            };
+            assert_eq!(outcome.code, 0);
+        }
+        self.inner.stdout(v)
+    }
+    fn stderr(&mut self, v: &str) -> std::io::Result<()> {
+        self.inner.stderr(v)
+    }
+    fn read_line(&mut self) -> std::io::Result<Option<String>> {
+        self.inner.read_line()
+    }
+    fn args(&mut self) -> &[String] {
+        self.inner.args()
+    }
+    fn env_var(&mut self, v: &str) -> Option<String> {
+        self.inner.env_var(v)
+    }
+    fn fs_read_text(&mut self, v: &str) -> std::io::Result<String> {
+        if let Some((entered, release)) = &self.latch {
+            entered.send(()).unwrap();
+            release.recv().unwrap();
+        }
+        assert!(!self.panic_read, "original host panic");
+        self.inner.fs_read_text(v)
+    }
+    fn fs_write_text(&mut self, p: &str, v: &str) -> std::io::Result<()> {
+        self.inner.fs_write_text(p, v)
+    }
+    fn fs_read_bytes(&mut self, p: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.fs_read_bytes(p)
+    }
+    fn fs_write_bytes(&mut self, p: &str, v: &[u8]) -> std::io::Result<()> {
+        self.inner.fs_write_bytes(p, v)
+    }
+    fn fs_exists(&mut self, v: &str) -> bool {
+        self.inner.fs_exists(v)
+    }
+    fn fs_list_dir(&mut self, v: &str) -> std::io::Result<Vec<String>> {
+        self.inner.fs_list_dir(v)
+    }
+    fn now_ms(&mut self) -> i64 {
+        self.inner.now_ms()
+    }
+    fn sleep_ms(&mut self, v: u64) {
+        self.inner.sleep_ms(v)
+    }
+    fn entropy(&mut self) -> u64 {
+        self.inner.entropy()
+    }
+    fn request_exit(&mut self, v: u8) {
+        self.inner.request_exit(v)
+    }
+    fn choose_task(&mut self, v: &[usize], n: u64) -> usize {
+        self.inner.choose_task(v, n)
+    }
+    fn effect_trace(&self) -> &[EffectEvent] {
+        self.inner.effect_trace()
+    }
+    fn requested_exits(&self) -> &[u8] {
+        self.inner.requested_exits()
+    }
 }
 
 fn modules(source: &str) -> Vec<wizc::project::ModuleData> {
@@ -102,6 +184,157 @@ fn twin(source: &str, tree: bool, limits: Limits) -> Collector {
     assert_eq!(plain.requested_exits(), enabled.requested_exits());
     assert_eq!(costs, observed_costs);
     collector
+}
+
+/// The top-level function whose text holds `offset`, by its column-zero `fn` line.
+fn enclosing_function(source: &str, offset: u32) -> Option<&str> {
+    let mut current = None;
+    let mut start = 0;
+    for line in source.split_inclusive('\n') {
+        if start > offset as usize {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix("fn ") {
+            current = rest.split(['(', '<']).next();
+        } else if !line.starts_with([' ', '}', '\n', '\r']) {
+            current = None;
+        }
+        start += line.len();
+    }
+    current
+}
+
+/// Every observed park lies in a function whose static summary admits suspension.
+fn parks_have_static_suspension(source: &str, collector: &Collector) -> Vec<String> {
+    let session = wizc::api::Session::from_modules(
+        vec![wizc::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap()],
+        0,
+    )
+    .unwrap();
+    let rows = session.effects().unwrap();
+    let main = collector
+        .sources
+        .iter()
+        .find(|source| source.path == "main.wzi")
+        .unwrap()
+        .module;
+    let mut parked = Vec::new();
+    for event in &collector.events {
+        let (Kind::Parked { .. }, Some(site)) = (event.observation.kind, event.observation.site)
+        else {
+            continue;
+        };
+        if site.module != main {
+            continue;
+        }
+        let name = enclosing_function(source, site.span.start)
+            .unwrap_or_else(|| panic!("park at {site:?} outside a function"));
+        let row = rows.iter().find(|row| row.function == name).unwrap();
+        assert!(
+            row.unknown || row.behavior.iter().any(|facet| facet == "suspend"),
+            "`{name}` parks at {site:?} without a static suspend fact"
+        );
+        parked.push(name.to_owned());
+    }
+    parked
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn observed_natively(source: &str) -> Collector {
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let native = wizc::native::NativeProgram::compile(&program).unwrap();
+    let mut driver = SimulationDriver::new(47);
+    let collector = Collector::new(
+        &units,
+        Backend::Native,
+        47,
+        Default::default(),
+        Timing::Logical,
+        Limits::default(),
+    );
+    let mut observed = ObservedDriver::new(&mut driver, collector);
+    let outcome = wizc::vm::run_main_on(
+        &checked,
+        &units,
+        &wizc::authority::Launch::unflagged(&checked),
+        &mut observed,
+        Default::default(),
+        Some(wizc::vm::NativeTier {
+            program: &program,
+            native: &native,
+        }),
+    );
+    observed.collector.finish(&outcome);
+    observed.collector
+}
+
+/// Each separation's one-based line, elements copied and native flag.
+fn separations(c: &Collector) -> Vec<(usize, u64, bool)> {
+    let source = c
+        .sources
+        .iter()
+        .find(|source| source.path == "main.wzi")
+        .unwrap();
+    c.events
+        .iter()
+        .filter_map(|event| match event.observation.kind {
+            Kind::CopyOnWrite { elements, native } => {
+                let site = event.observation.site.unwrap();
+                assert_eq!(site.module, source.module);
+                let line = source.source[..site.span.start as usize]
+                    .matches('\n')
+                    .count()
+                    + 1;
+                Some((line, elements, native))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn run_native(source: &str) -> (Collector, wizc::memory::RuntimeCounters) {
+    let modules = modules(source);
+    let checked = wizc::project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&checked, &units).unwrap();
+    let native = wizc::native::NativeProgram::compile(&program).unwrap();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    let mut inner = SimulationDriver::new(47);
+    let mut observed = ObservedDriver::new(
+        &mut inner,
+        Collector::new(
+            &units,
+            Backend::Native,
+            47,
+            Default::default(),
+            Timing::Logical,
+            Limits::default(),
+        ),
+    );
+    wizc::memory::reset_runtime_counters();
+    let outcome = wizc::vm::run_main_on(
+        &checked,
+        &units,
+        &launch,
+        &mut observed,
+        Default::default(),
+        Some(wizc::vm::NativeTier {
+            program: &program,
+            native: &native,
+        }),
+    );
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    assert_eq!(outcome.code, 0, "{:?}", outcome.failure);
+    let mut c = observed.collector;
+    c.finish(&outcome);
+    assert!(c.complete());
+    (c, counters)
 }
 
 #[test]
@@ -297,59 +530,6 @@ fn real_concurrency_paths_preserve_guest_behavior_with_and_without_collection() 
     )));
 }
 
-/// The top-level function whose text holds `offset`, by its column-zero `fn` line.
-fn enclosing_function(source: &str, offset: u32) -> Option<&str> {
-    let mut current = None;
-    let mut start = 0;
-    for line in source.split_inclusive('\n') {
-        if start > offset as usize {
-            break;
-        }
-        if let Some(rest) = line.strip_prefix("fn ") {
-            current = rest.split(['(', '<']).next();
-        } else if !line.starts_with([' ', '}', '\n', '\r']) {
-            current = None;
-        }
-        start += line.len();
-    }
-    current
-}
-
-/// Every observed park lies in a function whose static summary admits suspension.
-fn parks_have_static_suspension(source: &str, collector: &Collector) -> Vec<String> {
-    let session = wizc::api::Session::from_modules(
-        vec![wizc::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap()],
-        0,
-    )
-    .unwrap();
-    let rows = session.effects().unwrap();
-    let main = collector
-        .sources
-        .iter()
-        .find(|source| source.path == "main.wzi")
-        .unwrap()
-        .module;
-    let mut parked = Vec::new();
-    for event in &collector.events {
-        let (Kind::Parked { .. }, Some(site)) = (event.observation.kind, event.observation.site)
-        else {
-            continue;
-        };
-        if site.module != main {
-            continue;
-        }
-        let name = enclosing_function(source, site.span.start)
-            .unwrap_or_else(|| panic!("park at {site:?} outside a function"));
-        let row = rows.iter().find(|row| row.function == name).unwrap();
-        assert!(
-            row.unknown || row.behavior.iter().any(|facet| facet == "suspend"),
-            "`{name}` parks at {site:?} without a static suspend fact"
-        );
-        parked.push(name.to_owned());
-    }
-    parked
-}
-
 /// A cancelled child that reaches its last return records the delivery there,
 /// at the return of its spawned thunk.
 #[test]
@@ -417,39 +597,6 @@ fn every_observed_park_has_a_static_suspend_fact_on_success_and_failure() {
             .iter()
             .any(|park| park == "fails_while_sibling_waits")
     );
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn observed_natively(source: &str) -> Collector {
-    let modules = modules(source);
-    let checked = wizc::project::check_modules(&modules, 0).unwrap();
-    assert!(!checked.has_errors());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = wizc::vm::compile(&checked, &units).unwrap();
-    let native = wizc::native::NativeProgram::compile(&program).unwrap();
-    let mut driver = SimulationDriver::new(47);
-    let collector = Collector::new(
-        &units,
-        Backend::Native,
-        47,
-        Default::default(),
-        Timing::Logical,
-        Limits::default(),
-    );
-    let mut observed = ObservedDriver::new(&mut driver, collector);
-    let outcome = wizc::vm::run_main_on(
-        &checked,
-        &units,
-        &wizc::authority::Launch::unflagged(&checked),
-        &mut observed,
-        Default::default(),
-        Some(wizc::vm::NativeTier {
-            program: &program,
-            native: &native,
-        }),
-    );
-    observed.collector.finish(&outcome);
-    observed.collector
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -703,85 +850,6 @@ fn truncated_host_callback_keeps_its_admitted_begin_open() {
     assert_eq!(c.observed, 2);
     assert_eq!(c.omitted, 1);
     assert_eq!(c.open_intervals, 1);
-}
-
-impl RuntimeDriver for Witness {
-    fn observe(&mut self, _event: Observation) {}
-    fn observation_site(&mut self, _site: Option<wizc::runtime::observations::SourceSite>) {
-        self.sites += 1;
-    }
-    fn stdout(&mut self, v: &str) -> std::io::Result<()> {
-        if let Some(tree) = self.nest {
-            let modules = modules(SEPARATIONS);
-            let checked = wizc::project::check_modules(&modules, 0).unwrap();
-            let units: Vec<_> = modules.iter().map(|m| m.unit()).collect();
-            let launch = wizc::authority::Launch::unflagged(&checked);
-            let mut nested = SimulationDriver::new(47);
-            let outcome = if tree {
-                wizc::interp::run_main_with_driver(&checked, &units, &launch, &mut nested)
-            } else {
-                wizc::vm::run_main_with_driver(&checked, &units, &launch, &mut nested)
-            };
-            assert_eq!(outcome.code, 0);
-        }
-        self.inner.stdout(v)
-    }
-    fn stderr(&mut self, v: &str) -> std::io::Result<()> {
-        self.inner.stderr(v)
-    }
-    fn read_line(&mut self) -> std::io::Result<Option<String>> {
-        self.inner.read_line()
-    }
-    fn args(&mut self) -> &[String] {
-        self.inner.args()
-    }
-    fn env_var(&mut self, v: &str) -> Option<String> {
-        self.inner.env_var(v)
-    }
-    fn fs_read_text(&mut self, v: &str) -> std::io::Result<String> {
-        if let Some((entered, release)) = &self.latch {
-            entered.send(()).unwrap();
-            release.recv().unwrap();
-        }
-        assert!(!self.panic_read, "original host panic");
-        self.inner.fs_read_text(v)
-    }
-    fn fs_write_text(&mut self, p: &str, v: &str) -> std::io::Result<()> {
-        self.inner.fs_write_text(p, v)
-    }
-    fn fs_read_bytes(&mut self, p: &str) -> std::io::Result<Vec<u8>> {
-        self.inner.fs_read_bytes(p)
-    }
-    fn fs_write_bytes(&mut self, p: &str, v: &[u8]) -> std::io::Result<()> {
-        self.inner.fs_write_bytes(p, v)
-    }
-    fn fs_exists(&mut self, v: &str) -> bool {
-        self.inner.fs_exists(v)
-    }
-    fn fs_list_dir(&mut self, v: &str) -> std::io::Result<Vec<String>> {
-        self.inner.fs_list_dir(v)
-    }
-    fn now_ms(&mut self) -> i64 {
-        self.inner.now_ms()
-    }
-    fn sleep_ms(&mut self, v: u64) {
-        self.inner.sleep_ms(v)
-    }
-    fn entropy(&mut self) -> u64 {
-        self.inner.entropy()
-    }
-    fn request_exit(&mut self, v: u8) {
-        self.inner.request_exit(v)
-    }
-    fn choose_task(&mut self, v: &[usize], n: u64) -> usize {
-        self.inner.choose_task(v, n)
-    }
-    fn effect_trace(&self) -> &[EffectEvent] {
-        self.inner.effect_trace()
-    }
-    fn requested_exits(&self) -> &[u8] {
-        self.inner.requested_exits()
-    }
 }
 
 #[test]
@@ -1059,33 +1127,6 @@ fn crossings_report_how_each_value_crossed() {
     );
 }
 
-const SEPARATIONS: &str =
-    include_str!("fixtures/embedded/programs/runtime_observations/separations.wzi");
-
-/// Each separation's one-based line, elements copied and native flag.
-fn separations(c: &Collector) -> Vec<(usize, u64, bool)> {
-    let source = c
-        .sources
-        .iter()
-        .find(|source| source.path == "main.wzi")
-        .unwrap();
-    c.events
-        .iter()
-        .filter_map(|event| match event.observation.kind {
-            Kind::CopyOnWrite { elements, native } => {
-                let site = event.observation.site.unwrap();
-                assert_eq!(site.module, source.module);
-                let line = source.source[..site.span.start as usize]
-                    .matches('\n')
-                    .count()
-                    + 1;
-                Some((line, elements, native))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
 /// Each write that separates shared storage is one event at its line, with
 /// the elements it copied; a write to unique storage is none.
 #[test]
@@ -1133,47 +1174,6 @@ fn copy_on_write_separations_report_each_writing_instruction_and_its_copy() {
             .unwrap()
             .contains(&serde_json::json!("copyOnWrite"))
     );
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn run_native(source: &str) -> (Collector, wizc::memory::RuntimeCounters) {
-    let modules = modules(source);
-    let checked = wizc::project::check_modules(&modules, 0).unwrap();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = wizc::vm::compile(&checked, &units).unwrap();
-    let native = wizc::native::NativeProgram::compile(&program).unwrap();
-    let launch = wizc::authority::Launch::unflagged(&checked);
-    let mut inner = SimulationDriver::new(47);
-    let mut observed = ObservedDriver::new(
-        &mut inner,
-        Collector::new(
-            &units,
-            Backend::Native,
-            47,
-            Default::default(),
-            Timing::Logical,
-            Limits::default(),
-        ),
-    );
-    wizc::memory::reset_runtime_counters();
-    let outcome = wizc::vm::run_main_on(
-        &checked,
-        &units,
-        &launch,
-        &mut observed,
-        Default::default(),
-        Some(wizc::vm::NativeTier {
-            program: &program,
-            native: &native,
-        }),
-    );
-    let counters = wizc::memory::runtime_counters();
-    wizc::memory::stop_runtime_counters();
-    assert_eq!(outcome.code, 0, "{:?}", outcome.failure);
-    let mut c = observed.collector;
-    c.finish(&outcome);
-    assert!(c.complete());
-    (c, counters)
 }
 
 #[cfg(not(target_family = "wasm"))]

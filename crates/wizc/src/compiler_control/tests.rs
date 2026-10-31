@@ -1,6 +1,6 @@
-use std::sync::{Arc, Barrier};
-
 use super::*;
+
+use std::sync::{Arc, Barrier};
 
 fn control(limits: CompilerLimits) -> CompilerControl {
     CompilerControl::new(limits.validate().unwrap())

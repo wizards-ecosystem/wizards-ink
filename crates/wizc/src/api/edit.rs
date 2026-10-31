@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
-use super::{ProgramView, RetainedInputUsage, Session};
 use crate::check::Checked;
 use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{ModuleFile, Program};
 use crate::project::{self, ModuleData};
+
+use super::{ProgramView, RetainedInputUsage, Session};
 
 #[derive(Debug)]
 enum Change {
@@ -360,76 +361,6 @@ fn add_retained_input_usage(
     Ok(())
 }
 
-fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| request.control().overflow_error())
-}
-
-fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    Ok(1)
-}
-
-fn scalar_vec_retirement_work<T>(
-    request: &CompilerRequest,
-    values: &[T],
-) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    let mut work = 1;
-    for _ in values {
-        work = add_work(request, work, scalar_retirement_work(request)?)?;
-    }
-    Ok(work)
-}
-
-fn module_retirement_work(
-    request: &CompilerRequest,
-    _module: &ModuleData,
-) -> Result<u64, CompilerError> {
-    request.work(9)?;
-    Ok(9)
-}
-
-fn module_vec_retirement_work(
-    request: &CompilerRequest,
-    modules: &[ModuleData],
-) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    let mut work = 1;
-    for module in modules {
-        work = add_work(request, work, module_retirement_work(request, module)?)?;
-    }
-    Ok(work)
-}
-
-fn option_handle_retirement_work(
-    request: &CompilerRequest,
-    present: bool,
-) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    if present {
-        add_work(request, 1, scalar_retirement_work(request)?)
-    } else {
-        Ok(1)
-    }
-}
-
-/// An active owner and an optional spare one, each one scalar.
-fn active_and_spare_retirement_work(
-    request: &CompilerRequest,
-    has_spare: bool,
-) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    let active = scalar_retirement_work(request)?;
-    let spare = option_handle_retirement_work(request, has_spare)?;
-    add_work(request, add_work(request, 1, active)?, spare)
-}
-
-fn role_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
-    request.work(3)?;
-    Ok(3)
-}
-
 fn session_retirement_work(
     request: &CompilerRequest,
     session: &Session,
@@ -523,6 +454,23 @@ fn edited_publication_work(
     Ok(committed.max(abandoned))
 }
 
+fn scalar_vec_retirement_work<T>(
+    request: &CompilerRequest,
+    values: &[T],
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let mut work = 1;
+    for _ in values {
+        work = add_work(request, work, scalar_retirement_work(request)?)?;
+    }
+    Ok(work)
+}
+
+fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| request.control().overflow_error())
+}
+
 fn refreshed_publication_work(
     request: &CompilerRequest,
     session: &Session,
@@ -531,6 +479,59 @@ fn refreshed_publication_work(
     let retired = add_work(request, session.retirement_work_with_request(request)?, 2)?;
     let abandoned = add_work(request, candidate.retirement_work_with_request(request)?, 2)?;
     Ok(retired.max(abandoned))
+}
+
+fn module_vec_retirement_work(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let mut work = 1;
+    for module in modules {
+        work = add_work(request, work, module_retirement_work(request, module)?)?;
+    }
+    Ok(work)
+}
+
+fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    Ok(1)
+}
+
+/// An active owner and an optional spare one, each one scalar.
+fn active_and_spare_retirement_work(
+    request: &CompilerRequest,
+    has_spare: bool,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let active = scalar_retirement_work(request)?;
+    let spare = option_handle_retirement_work(request, has_spare)?;
+    add_work(request, add_work(request, 1, active)?, spare)
+}
+
+fn role_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(3)?;
+    Ok(3)
+}
+
+fn module_retirement_work(
+    request: &CompilerRequest,
+    _module: &ModuleData,
+) -> Result<u64, CompilerError> {
+    request.work(9)?;
+    Ok(9)
+}
+
+fn option_handle_retirement_work(
+    request: &CompilerRequest,
+    present: bool,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    if present {
+        add_work(request, 1, scalar_retirement_work(request)?)
+    } else {
+        Ok(1)
+    }
 }
 
 #[cfg(test)]

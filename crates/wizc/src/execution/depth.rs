@@ -4,36 +4,14 @@ use super::{
     CallAdmission, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit, TaskKey,
 };
 
-pub(crate) struct CallDepth {
-    profile: ExecutionProfile,
-    active: u32,
-    identity: u64,
-}
-
-#[derive(Debug)]
-#[must_use]
-pub(crate) struct CallPermit {
-    identity: u64,
-    depth: u32,
-}
-
 /// Distinguishes every task execution's call depth, so a permit retires only
 /// in the execution that admitted it.
 static IDENTITIES: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug)]
-#[must_use]
-pub(crate) enum CallOwnership {
-    Guest(CallPermit),
-    Cleanup,
-    Synthetic,
-    Refused,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct DepthRefusal {
-    pub limit: u32,
-    pub attempted: u64,
+pub(crate) struct CallDepth {
+    profile: ExecutionProfile,
+    active: u32,
+    identity: u64,
 }
 
 impl CallDepth {
@@ -92,12 +70,34 @@ impl CallDepth {
     }
 }
 
+#[derive(Debug)]
+#[must_use]
+pub(crate) struct CallPermit {
+    identity: u64,
+    depth: u32,
+}
+
+#[derive(Debug)]
+#[must_use]
+pub(crate) enum CallOwnership {
+    Guest(CallPermit),
+    Cleanup,
+    Synthetic,
+    Refused,
+}
+
 impl CallOwnership {
     pub(crate) fn retire(self, depth: &mut CallDepth) {
         if let Self::Guest(permit) = self {
             depth.retire(permit);
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct DepthRefusal {
+    pub limit: u32,
+    pub attempted: u64,
 }
 
 impl DepthRefusal {

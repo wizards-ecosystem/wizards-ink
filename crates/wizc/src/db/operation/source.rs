@@ -28,93 +28,22 @@ pub(super) struct SourceRegistry<S = RandomState> {
     immutable_capacity: u64,
 }
 
-struct ImmutableSource {
-    path: Arc<str>,
-    text: Arc<str>,
-    admitted: AdmittedSource,
-}
-
-struct FileEntry {
-    file: Arc<str>,
-    versions: Vec<Arc<str>>,
-    versions_capacity: u64,
-}
-
-enum FilePlan {
-    Existing(u32),
-    Fresh {
-        slot: crate::db::intern::BucketSlot<u32>,
-        versions: Vec<Arc<str>>,
-        versions_capacity: u64,
-    },
-}
-
-impl Request {
-    fn source_registry(&self) -> Result<RequestLease<'_, SourceRegistry>, CompilerError> {
-        RequestLease::take(&self.control, &self.sources)
-    }
-
-    /// The source registry, leased to admit `text`.
-    fn admitting(&self, text: &str) -> Result<RequestLease<'_, SourceRegistry>, CompilerError> {
-        self.poll()?;
-        self.control
-            .check_source_bytes(bytes(&self.control, text)?)?;
-        self.source_registry()
-    }
-
-    pub(in crate::db) fn source_admission(
-        &self,
-        path: &str,
-        text: &str,
-    ) -> Result<AdmittedSource, CompilerError> {
-        self.admitting(text)?.admit(&self.control, path, text)
-    }
-
-    pub(in crate::db::operation) fn immutable_source_admission(
-        &self,
-        path: Arc<str>,
-        text: Arc<str>,
-    ) -> Result<AdmittedSource, CompilerError> {
-        self.admitting(&text)?
-            .admit_immutable(&self.control, path, text, false)
-    }
-
-    /// Admits the source version `file` names to this request and then makes
-    /// the request's root in `db` one of its owners, returning its canonical
-    /// file.
-    pub(in crate::db) fn admit_source_input(
-        &self,
-        db: &dyn Db,
-        file: SourceFile,
-    ) -> Result<Arc<str>, CompilerError> {
-        let (key, text) = db.arena_store().resolve_source(&self.control, file.0)?;
-        let admitted = self
-            .admitting(&text)?
-            .admit_immutable(&self.control, key, text, true)?;
-        let bound = self.bind(db)?;
-        bound
-            .store()
-            .adopt(&self.control, bound.root(), Owned::Source(file.0))?;
-        Ok(admitted.file)
-    }
-
-    /// Admits `path` and `text` to this request and interns their source
-    /// version under the request's root in `db`.
-    pub(in crate::db) fn retain_source_input(
-        &self,
-        db: &dyn Db,
-        path: &str,
-        text: &str,
-    ) -> Result<SourceHandle, CompilerError> {
-        let admitted = self.source_admission(path, text)?;
-        let bound = self.bind(db)?;
-        bound
-            .store()
-            .retain_source(&self.control, bound.root(), &admitted.file, &admitted.text)
-    }
-}
-
 impl<S: BuildHasher> SourceRegistry<S> {
+    #[cfg(test)]
+    pub(super) fn counts(&self) -> (usize, u64) {
+        (self.files.len(), self.files_capacity)
+    }
+
+    #[cfg(test)]
+    pub(super) fn version_capacity(&self, file: usize) -> u64 {
+        self.files[file].versions_capacity
+    }
+
+    #[cfg(test)]
+    pub(super) fn admitted_versions(&self, file: usize) -> usize {
+        self.files[file].versions.len()
+    }
+
     fn admit_immutable(
         &mut self,
         budget: &dyn Budget,
@@ -309,25 +238,92 @@ impl<S: BuildHasher> SourceRegistry<S> {
             text: version_text,
         })
     }
-
-    #[cfg(test)]
-    pub(super) fn counts(&self) -> (usize, u64) {
-        (self.files.len(), self.files_capacity)
-    }
-
-    #[cfg(test)]
-    pub(super) fn version_capacity(&self, file: usize) -> u64 {
-        self.files[file].versions_capacity
-    }
-
-    #[cfg(test)]
-    pub(super) fn admitted_versions(&self, file: usize) -> usize {
-        self.files[file].versions.len()
-    }
 }
 
-pub(super) fn bytes(budget: &dyn Budget, text: &str) -> Result<u64, CompilerError> {
-    u64::try_from(text.len()).map_err(|_| budget.overflow_error())
+struct ImmutableSource {
+    path: Arc<str>,
+    text: Arc<str>,
+    admitted: AdmittedSource,
+}
+
+struct FileEntry {
+    file: Arc<str>,
+    versions: Vec<Arc<str>>,
+    versions_capacity: u64,
+}
+
+enum FilePlan {
+    Existing(u32),
+    Fresh {
+        slot: crate::db::intern::BucketSlot<u32>,
+        versions: Vec<Arc<str>>,
+        versions_capacity: u64,
+    },
+}
+
+impl Request {
+    pub(in crate::db) fn source_admission(
+        &self,
+        path: &str,
+        text: &str,
+    ) -> Result<AdmittedSource, CompilerError> {
+        self.admitting(text)?.admit(&self.control, path, text)
+    }
+
+    pub(in crate::db::operation) fn immutable_source_admission(
+        &self,
+        path: Arc<str>,
+        text: Arc<str>,
+    ) -> Result<AdmittedSource, CompilerError> {
+        self.admitting(&text)?
+            .admit_immutable(&self.control, path, text, false)
+    }
+
+    /// Admits the source version `file` names to this request and then makes
+    /// the request's root in `db` one of its owners, returning its canonical
+    /// file.
+    pub(in crate::db) fn admit_source_input(
+        &self,
+        db: &dyn Db,
+        file: SourceFile,
+    ) -> Result<Arc<str>, CompilerError> {
+        let (key, text) = db.arena_store().resolve_source(&self.control, file.0)?;
+        let admitted = self
+            .admitting(&text)?
+            .admit_immutable(&self.control, key, text, true)?;
+        let bound = self.bind(db)?;
+        bound
+            .store()
+            .adopt(&self.control, bound.root(), Owned::Source(file.0))?;
+        Ok(admitted.file)
+    }
+
+    /// Admits `path` and `text` to this request and interns their source
+    /// version under the request's root in `db`.
+    pub(in crate::db) fn retain_source_input(
+        &self,
+        db: &dyn Db,
+        path: &str,
+        text: &str,
+    ) -> Result<SourceHandle, CompilerError> {
+        let admitted = self.source_admission(path, text)?;
+        let bound = self.bind(db)?;
+        bound
+            .store()
+            .retain_source(&self.control, bound.root(), &admitted.file, &admitted.text)
+    }
+
+    /// The source registry, leased to admit `text`.
+    fn admitting(&self, text: &str) -> Result<RequestLease<'_, SourceRegistry>, CompilerError> {
+        self.poll()?;
+        self.control
+            .check_source_bytes(bytes(&self.control, text)?)?;
+        self.source_registry()
+    }
+
+    fn source_registry(&self) -> Result<RequestLease<'_, SourceRegistry>, CompilerError> {
+        RequestLease::take(&self.control, &self.sources)
+    }
 }
 
 pub(super) fn record(budget: &dyn Budget, references: u64) -> Result<(), CompilerError> {
@@ -349,6 +345,10 @@ pub(super) fn retain_text(budget: &dyn Budget, text: &str) -> Result<Arc<str>, C
     })?;
     budget.poll()?;
     Ok(Arc::from(text))
+}
+
+pub(super) fn bytes(budget: &dyn Budget, text: &str) -> Result<u64, CompilerError> {
+    u64::try_from(text.len()).map_err(|_| budget.overflow_error())
 }
 
 #[cfg(test)]

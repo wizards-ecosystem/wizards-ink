@@ -1,11 +1,9 @@
-use super::code::{
-    BodyId, FailureOrigin, FailureProbePhase, FailureSite, FailureSiteKind, Op, Program,
-};
 use crate::interp::ModuleUnit;
 use crate::span::Span;
 
-#[cfg(test)]
-mod tests;
+use super::code::{
+    BodyId, FailureOrigin, FailureProbePhase, FailureSite, FailureSiteKind, Op, Program,
+};
 
 #[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -144,54 +142,6 @@ pub struct HostObservation {
     pub anchor: CodeAnchor,
     pub request: crate::runtime::HostRequest,
     pub result: HostResult,
-}
-
-fn kind(value: FailureSiteKind) -> &'static str {
-    match value {
-        FailureSiteKind::TryPropagation => "tryPropagation",
-        FailureSiteKind::Panic => "panic",
-        FailureSiteKind::Assertion => "assertion",
-        FailureSiteKind::HostError => "hostError",
-        FailureSiteKind::Cleanup => "cleanup",
-        FailureSiteKind::Cancellation => "cancellation",
-        FailureSiteKind::ResourceLimit => "resourceLimit",
-        FailureSiteKind::ChildTaskFailure => "childTaskFailure",
-    }
-}
-
-fn summaries(sites: &[Vec<SemanticSite>]) -> Vec<FailureSummary> {
-    summaries_flat(&sites.iter().flatten().collect::<Vec<_>>())
-}
-
-fn summaries_flat(sites: &[&SemanticSite]) -> Vec<FailureSummary> {
-    [
-        "tryPropagation",
-        "panic",
-        "assertion",
-        "hostError",
-        "cleanup",
-        "cancellation",
-        "resourceLimit",
-        "childTaskFailure",
-    ]
-    .into_iter()
-    .map(|category| {
-        let selected: Vec<_> = sites.iter().filter(|site| site.kind == category).collect();
-        FailureSummary {
-            kind: category.to_string(),
-            declared: selected.len(),
-            consulted: selected
-                .iter()
-                .filter(|site| {
-                    site.counts.attempts > 0
-                        || site.counts.consultations > 0
-                        || site.counts.signals > 0
-                })
-                .count(),
-            failed: selected.iter().filter(|site| site.counts.failed()).count(),
-        }
-    })
-    .collect()
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -440,71 +390,6 @@ impl Collector {
         );
     }
 
-    fn observe_details(
-        &mut self,
-        anchor: CodeAnchor,
-        category: FailureSiteKind,
-        phase: &str,
-        outcome: &str,
-        failure_kind: Option<&'static str>,
-    ) {
-        let (entry, instructions) = &self.bindings[anchor.body as usize];
-        let probes = anchor
-            .pc
-            .map_or(entry.as_slice(), |pc| instructions[pc as usize].as_slice());
-        for probe in probes {
-            let site = &mut self.failures[anchor.body as usize][probe.site.0 as usize];
-            if site.kind != kind(category) {
-                continue;
-            }
-            if phase == "signal" && probe.phase != FailureProbePhase::Signal {
-                continue;
-            }
-            if phase == "boundary" && probe.phase != FailureProbePhase::Boundary {
-                continue;
-            }
-            if phase == "attempt" && !matches!(probe.phase, FailureProbePhase::OutcomeBranch { .. })
-            {
-                continue;
-            }
-            match phase {
-                "attempt" => {
-                    site.counts.attempts = site.counts.attempts.saturating_add(1);
-                }
-                "signal" => {
-                    site.counts.signals = site.counts.signals.saturating_add(1);
-                }
-                "boundary" => {
-                    site.counts.consultations = site.counts.consultations.saturating_add(1);
-                }
-                _ => {}
-            }
-            match (phase, outcome) {
-                ("attempt", "failed") => {
-                    site.counts.failed_attempts = site.counts.failed_attempts.saturating_add(1)
-                }
-                ("attempt", "clear") => {
-                    site.counts.clear_attempts = site.counts.clear_attempts.saturating_add(1)
-                }
-                ("boundary" | "cleanupFailed", "failed") => {
-                    site.counts.failed_boundaries = site.counts.failed_boundaries.saturating_add(1)
-                }
-                ("boundary", "clear") => {
-                    site.counts.clear_boundaries = site.counts.clear_boundaries.saturating_add(1)
-                }
-                _ => {}
-            }
-            self.observations.push(SemanticObservation {
-                sequence: self.observations.len() as u64,
-                anchor,
-                site: site.site,
-                phase: phase.to_string(),
-                outcome: outcome.to_string(),
-                failure_kind,
-            });
-        }
-    }
-
     pub(crate) fn host(&mut self, observation: HostObservation) {
         self.observe(
             observation.anchor,
@@ -554,9 +439,11 @@ impl Collector {
     pub(crate) fn cleanup_entered(&mut self, id: u64) {
         self.cleanups[id as usize].entered = true;
     }
+
     pub(crate) fn cleanup_completed(&mut self, id: u64) {
         self.cleanups[id as usize].completed = true;
     }
+
     pub(crate) fn cleanup_failed(&mut self, id: u64, message: String) {
         let cleanup = &mut self.cleanups[id as usize];
         if cleanup.failed.is_some() {
@@ -627,6 +514,71 @@ impl Collector {
             observations: self.observations,
             host_outcomes: self.host_outcomes,
             cleanups: self.cleanups,
+        }
+    }
+
+    fn observe_details(
+        &mut self,
+        anchor: CodeAnchor,
+        category: FailureSiteKind,
+        phase: &str,
+        outcome: &str,
+        failure_kind: Option<&'static str>,
+    ) {
+        let (entry, instructions) = &self.bindings[anchor.body as usize];
+        let probes = anchor
+            .pc
+            .map_or(entry.as_slice(), |pc| instructions[pc as usize].as_slice());
+        for probe in probes {
+            let site = &mut self.failures[anchor.body as usize][probe.site.0 as usize];
+            if site.kind != kind(category) {
+                continue;
+            }
+            if phase == "signal" && probe.phase != FailureProbePhase::Signal {
+                continue;
+            }
+            if phase == "boundary" && probe.phase != FailureProbePhase::Boundary {
+                continue;
+            }
+            if phase == "attempt" && !matches!(probe.phase, FailureProbePhase::OutcomeBranch { .. })
+            {
+                continue;
+            }
+            match phase {
+                "attempt" => {
+                    site.counts.attempts = site.counts.attempts.saturating_add(1);
+                }
+                "signal" => {
+                    site.counts.signals = site.counts.signals.saturating_add(1);
+                }
+                "boundary" => {
+                    site.counts.consultations = site.counts.consultations.saturating_add(1);
+                }
+                _ => {}
+            }
+            match (phase, outcome) {
+                ("attempt", "failed") => {
+                    site.counts.failed_attempts = site.counts.failed_attempts.saturating_add(1)
+                }
+                ("attempt", "clear") => {
+                    site.counts.clear_attempts = site.counts.clear_attempts.saturating_add(1)
+                }
+                ("boundary" | "cleanupFailed", "failed") => {
+                    site.counts.failed_boundaries = site.counts.failed_boundaries.saturating_add(1)
+                }
+                ("boundary", "clear") => {
+                    site.counts.clear_boundaries = site.counts.clear_boundaries.saturating_add(1)
+                }
+                _ => {}
+            }
+            self.observations.push(SemanticObservation {
+                sequence: self.observations.len() as u64,
+                anchor,
+                site: site.site,
+                phase: phase.to_string(),
+                outcome: outcome.to_string(),
+                failure_kind,
+            });
         }
     }
 
@@ -711,58 +663,6 @@ struct Home {
     body: u32,
     pcs: Vec<Option<u32>>,
     sites: Vec<Option<u32>>,
-}
-
-/// For each Copy body, its general body and the counterpart of each instruction and
-/// failure site: the one with the same source span and kind, in order of occurrence.
-fn homes(program: &Program) -> Vec<Option<Home>> {
-    let mut homes: Vec<Option<Home>> = program.bodies().iter().map(|_| None).collect();
-    for (copy, general) in &program.copy_of {
-        let (from, to) = (program.body(*copy), program.body(*general));
-        let key = |body: &super::code::Body, pc: usize| {
-            (body.spans[pc], std::mem::discriminant(&body.code[pc]))
-        };
-        let mut targets = std::collections::HashMap::<_, std::collections::VecDeque<u32>>::new();
-        for pc in 0..to.code.len() {
-            targets.entry(key(to, pc)).or_default().push_back(pc as u32);
-        }
-        let pcs = (0..from.code.len())
-            .map(|pc| {
-                targets
-                    .get_mut(&key(from, pc))
-                    .and_then(|pcs| pcs.pop_front())
-            })
-            .collect();
-        let sites = |body: &super::code::Body| {
-            body.failure_metadata
-                .as_ref()
-                .map_or(&[][..], |metadata| metadata.sites.as_slice())
-                .to_vec()
-        };
-        homes[copy.0 as usize] = Some(Home {
-            body: general.0,
-            pcs,
-            sites: pair_sites(&sites(from), &sites(to)),
-        });
-    }
-    homes
-}
-
-/// Each Copy site takes the first unclaimed general site with its kind and origin; one
-/// the general body has no more of shares the first such site, which source coverage
-/// reports by origin anyway. `None` means the general body has no site of that kind and
-/// origin.
-fn pair_sites(from: &[FailureSite], to: &[FailureSite]) -> Vec<Option<u32>> {
-    let mut claimed = vec![false; to.len()];
-    from.iter()
-        .map(|site| {
-            let target = (0..to.len())
-                .find(|target| !claimed[*target] && to[*target] == *site)
-                .or_else(|| to.iter().position(|candidate| candidate == site))?;
-            claimed[target] = true;
-            Some(target as u32)
-        })
-        .collect()
 }
 
 pub(crate) struct Driver<'inner> {
@@ -960,3 +860,106 @@ impl crate::runtime::RuntimeDriver for Driver<'_> {
         self.inner.finish();
     }
 }
+
+fn kind(value: FailureSiteKind) -> &'static str {
+    match value {
+        FailureSiteKind::TryPropagation => "tryPropagation",
+        FailureSiteKind::Panic => "panic",
+        FailureSiteKind::Assertion => "assertion",
+        FailureSiteKind::HostError => "hostError",
+        FailureSiteKind::Cleanup => "cleanup",
+        FailureSiteKind::Cancellation => "cancellation",
+        FailureSiteKind::ResourceLimit => "resourceLimit",
+        FailureSiteKind::ChildTaskFailure => "childTaskFailure",
+    }
+}
+
+fn summaries_flat(sites: &[&SemanticSite]) -> Vec<FailureSummary> {
+    [
+        "tryPropagation",
+        "panic",
+        "assertion",
+        "hostError",
+        "cleanup",
+        "cancellation",
+        "resourceLimit",
+        "childTaskFailure",
+    ]
+    .into_iter()
+    .map(|category| {
+        let selected: Vec<_> = sites.iter().filter(|site| site.kind == category).collect();
+        FailureSummary {
+            kind: category.to_string(),
+            declared: selected.len(),
+            consulted: selected
+                .iter()
+                .filter(|site| {
+                    site.counts.attempts > 0
+                        || site.counts.consultations > 0
+                        || site.counts.signals > 0
+                })
+                .count(),
+            failed: selected.iter().filter(|site| site.counts.failed()).count(),
+        }
+    })
+    .collect()
+}
+
+/// For each Copy body, its general body and the counterpart of each instruction and
+/// failure site: the one with the same source span and kind, in order of occurrence.
+fn homes(program: &Program) -> Vec<Option<Home>> {
+    let mut homes: Vec<Option<Home>> = program.bodies().iter().map(|_| None).collect();
+    for (copy, general) in &program.copy_of {
+        let (from, to) = (program.body(*copy), program.body(*general));
+        let key = |body: &super::code::Body, pc: usize| {
+            (body.spans[pc], std::mem::discriminant(&body.code[pc]))
+        };
+        let mut targets = std::collections::HashMap::<_, std::collections::VecDeque<u32>>::new();
+        for pc in 0..to.code.len() {
+            targets.entry(key(to, pc)).or_default().push_back(pc as u32);
+        }
+        let pcs = (0..from.code.len())
+            .map(|pc| {
+                targets
+                    .get_mut(&key(from, pc))
+                    .and_then(|pcs| pcs.pop_front())
+            })
+            .collect();
+        let sites = |body: &super::code::Body| {
+            body.failure_metadata
+                .as_ref()
+                .map_or(&[][..], |metadata| metadata.sites.as_slice())
+                .to_vec()
+        };
+        homes[copy.0 as usize] = Some(Home {
+            body: general.0,
+            pcs,
+            sites: pair_sites(&sites(from), &sites(to)),
+        });
+    }
+    homes
+}
+
+fn summaries(sites: &[Vec<SemanticSite>]) -> Vec<FailureSummary> {
+    summaries_flat(&sites.iter().flatten().collect::<Vec<_>>())
+}
+
+/// Each Copy site takes the first unclaimed general site with its kind and origin; one
+/// the general body has no more of shares the first such site, which source coverage
+/// reports by origin anyway. `None` means the general body has no site of that kind and
+/// origin.
+fn pair_sites(from: &[FailureSite], to: &[FailureSite]) -> Vec<Option<u32>> {
+    let mut claimed = vec![false; to.len()];
+    from.iter()
+        .map(|site| {
+            let target = (0..to.len())
+                .find(|target| !claimed[*target] && to[*target] == *site)
+                .or_else(|| to.iter().position(|candidate| candidate == site))?;
+            claimed[target] = true;
+            Some(target as u32)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

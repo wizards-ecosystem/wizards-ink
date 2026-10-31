@@ -110,19 +110,6 @@ impl ResidentUsage {
     }
 }
 
-fn resident_text_bytes(request: &CompilerRequest, text: &str) -> Result<u64, CompilerError> {
-    u64::try_from(text.len()).map_err(|_| request.fail(CompilerError::AllocationFailed))
-}
-
-fn checked_resident_add(
-    request: &CompilerRequest,
-    left: u64,
-    right: u64,
-) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
-}
-
 pub(super) fn resident_target_text_bytes<'targets>(
     request: &CompilerRequest,
     targets: impl IntoIterator<Item = &'targets ProgramTarget>,
@@ -143,31 +130,6 @@ pub(super) fn resident_target_text_bytes<'targets>(
         )?;
     }
     Ok(bytes)
-}
-
-pub(super) fn add_retirement_work(
-    request: &CompilerRequest,
-    left: u64,
-    right: u64,
-) -> Result<u64, CompilerError> {
-    left.checked_add(right)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
-}
-
-fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    Ok(1)
-}
-
-pub(super) fn charge_program_membership_retirement_walk(
-    request: &CompilerRequest,
-    retained: &[bool],
-) -> Result<(), CompilerError> {
-    request.work(1)?;
-    for _ in retained {
-        request.work(1)?;
-    }
-    Ok(())
 }
 
 pub(super) fn collect_program_membership_with_request(
@@ -195,6 +157,17 @@ pub(super) fn collect_program_membership_with_request(
         return Err(error);
     }
     Ok(retained)
+}
+
+pub(super) fn charge_program_membership_retirement_walk(
+    request: &CompilerRequest,
+    retained: &[bool],
+) -> Result<(), CompilerError> {
+    request.work(1)?;
+    for _ in retained {
+        request.work(1)?;
+    }
+    Ok(())
 }
 
 pub(super) fn append_transferred_values<T>(
@@ -259,6 +232,41 @@ pub(super) fn open_program_retirement_work(
     open_program_parts_retirement_work(request, &program.target, &program.session)
 }
 
+pub(super) fn open_program_after_target_retirement_work(
+    request: &CompilerRequest,
+    session: &Session,
+) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    add_retirement_work(request, 1, session.retirement_work_with_request(request)?)
+}
+
+pub(super) fn add_retirement_work(
+    request: &CompilerRequest,
+    left: u64,
+    right: u64,
+) -> Result<u64, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
+}
+
+fn checked_resident_add(
+    request: &CompilerRequest,
+    left: u64,
+    right: u64,
+) -> Result<u64, CompilerError> {
+    left.checked_add(right)
+        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
+}
+
+fn resident_text_bytes(request: &CompilerRequest, text: &str) -> Result<u64, CompilerError> {
+    u64::try_from(text.len()).map_err(|_| request.fail(CompilerError::AllocationFailed))
+}
+
+fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    Ok(1)
+}
+
 fn open_program_parts_retirement_work(
     request: &CompilerRequest,
     _target: &ProgramTarget,
@@ -271,12 +279,4 @@ fn open_program_parts_retirement_work(
         work,
         session.retirement_work_with_request(request)?,
     )
-}
-
-pub(super) fn open_program_after_target_retirement_work(
-    request: &CompilerRequest,
-    session: &Session,
-) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    add_retirement_work(request, 1, session.retirement_work_with_request(request)?)
 }

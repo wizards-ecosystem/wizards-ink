@@ -1,8 +1,9 @@
 use serde_json::{Value, json};
 
-use super::Panic;
 use crate::execution::{FailureCause, FailureSite};
 use crate::span::Span;
+
+use super::Panic;
 
 impl PartialEq for Panic {
     fn eq(&self, other: &Self) -> bool {

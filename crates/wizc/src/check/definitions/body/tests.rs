@@ -1,55 +1,10 @@
 use super::*;
+
+use std::cell::Cell;
+
 use crate::check::definitions::{InferenceArchive, InferenceCounters};
 use crate::check::transaction::retire::Retirement;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-use std::cell::Cell;
-
-fn archive(source: &str) -> (crate::check::Checked, InferenceArchive) {
-    let modules = crate::project::with_prelude(vec![
-        crate::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
-    ])
-    .unwrap();
-    let budget = CompilerControl::new(CompilerProfile::default());
-    let mut archive = None;
-    let checked = crate::project::check_modules_recording_inner(
-        &budget,
-        &modules,
-        0,
-        None,
-        None,
-        &InferenceCounters::default(),
-        &mut archive,
-    )
-    .unwrap()
-    .prepare_publish(&budget, Ok(()))
-    .unwrap()
-    .publish();
-    assert!(!checked.has_errors());
-    (checked, archive.unwrap())
-}
-
-fn fields(body: &StoredBody) -> [&dyn Retirement; 6] {
-    [
-        &body.key,
-        &body.source,
-        &body.result,
-        &body.projection,
-        &body.dependencies,
-        &body.constant_ty,
-    ]
-}
-
-fn limits(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
 
 #[derive(Clone, Copy)]
 enum Stop {
@@ -115,6 +70,53 @@ impl Budget for Stops {
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
     }
+}
+
+fn archive(source: &str) -> (crate::check::Checked, InferenceArchive) {
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut archive = None;
+    let checked = crate::project::check_modules_recording_inner(
+        &budget,
+        &modules,
+        0,
+        None,
+        None,
+        &InferenceCounters::default(),
+        &mut archive,
+    )
+    .unwrap()
+    .prepare_publish(&budget, Ok(()))
+    .unwrap()
+    .publish();
+    assert!(!checked.has_errors());
+    (checked, archive.unwrap())
+}
+
+fn fields(body: &StoredBody) -> [&dyn Retirement; 6] {
+    [
+        &body.key,
+        &body.source,
+        &body.result,
+        &body.projection,
+        &body.dependencies,
+        &body.constant_ty,
+    ]
+}
+
+fn limits(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
 }
 
 fn abnormal(exercise: impl Fn(&dyn Budget) -> Result<(), CompilerError>) {

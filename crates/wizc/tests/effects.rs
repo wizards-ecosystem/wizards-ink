@@ -6,6 +6,13 @@ use wizc::check::Checked;
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::project;
 
+const HANDLERS: &str = include_str!("fixtures/embedded/programs/effects/handlers-01.wzi");
+
+const CALL_IN_CONSTANT: (&str, &str) = (
+    "const-expr",
+    "compile-time expressions can construct values but not call functions",
+);
+
 fn check(source: &str) -> (Checked, String) {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     for module in &modules {
@@ -57,6 +64,156 @@ fn fixed(source: &str) -> String {
         );
     }
     out
+}
+
+/// `main` with the named modules beside it, checked.
+fn check_group(main: &str, modules: &[(&str, &str)]) -> Checked {
+    let mut loaded = vec![project::analyze_source("main", "main.wzi", main.to_string()).unwrap()];
+    for (name, source) in modules {
+        loaded.push(
+            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap(),
+        );
+    }
+    project::check_modules(&loaded, 0).unwrap()
+}
+
+/// The diagnostics `main` draws with the named modules beside it, as code and
+/// message.
+fn refusals(main: &str, modules: &[(&str, &str)]) -> Vec<(&'static str, String)> {
+    check_group(main, modules)
+        .module_tables()
+        .iter()
+        .flat_map(|table| table.diagnostics.iter())
+        .map(|diagnostic| (diagnostic.code, diagnostic.message.clone()))
+        .collect()
+}
+
+/// Runs `main` on the tree walker, the VM, and the VM with its native tier,
+/// requires one answer from all three, and returns it.
+fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
+    let main = main.to_string();
+    let modules: Vec<(String, String)> = modules
+        .iter()
+        .map(|(name, source)| (name.to_string(), source.to_string()))
+        .collect();
+    std::thread::spawn(move || {
+        let mut loaded = vec![project::analyze_source("main", "main.wzi", main).unwrap()];
+        for (name, source) in &modules {
+            loaded.push(
+                project::analyze_source(name, &format!("{name}.wzi"), source.clone()).unwrap(),
+            );
+        }
+        let loaded = project::with_prelude(loaded).unwrap();
+        let checked = project::check_modules(&loaded, 0).unwrap();
+        for table in checked.module_tables() {
+            assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
+        }
+        let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
+        let mut walked = Vec::new();
+        wizc::interp::run_main(
+            &checked,
+            &units,
+            vec!["main".into()],
+            wizc::interp::eval::TEST_SEED,
+            &mut walked,
+        )
+        .expect("the tree walker runs it");
+        let mut compiled = Vec::new();
+        wizc::vm::run_main(
+            &checked,
+            &units,
+            vec!["main".into()],
+            wizc::interp::eval::TEST_SEED,
+            &mut compiled,
+        )
+        .expect("the VM runs it");
+        assert_eq!(walked, compiled, "the tree walker and the VM agree");
+        let program = wizc::vm::compile(&checked, &units).expect("the program compiles");
+        let native = wizc::native::NativeProgram::compile(&program).expect("it lowers natively");
+        let launch = wizc::authority::Launch::unflagged(&checked);
+        let mut driver = wizc::runtime::SimulationDriver::new(wizc::interp::eval::TEST_SEED);
+        driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
+        let outcome = wizc::vm::run_main_on(
+            &checked,
+            &units,
+            &launch,
+            &mut driver,
+            wizc::execution::ExecutionProfile::default(),
+            Some(wizc::vm::NativeTier {
+                program: &program,
+                native: &native,
+            }),
+        );
+        assert_eq!((outcome.code, outcome.failure), (0, None));
+        let walked = String::from_utf8(walked).expect("utf-8");
+        assert_eq!(driver.stdout, walked, "the native tier agrees");
+        walked
+    })
+    .join()
+    .expect("no panic")
+}
+
+fn corpus_is_effect_honest(version: &str) {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(version);
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .expect("corpus directory")
+        .map(|e| e.expect("entry").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
+        .collect();
+    paths.sort();
+    assert!(!paths.is_empty());
+    for path in paths {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        assert_eq!(
+            fixed(&source),
+            source,
+            "{} has a clause `wzi fix` would rewrite",
+            path.display()
+        );
+    }
+}
+
+fn check_project(modules: &[(&str, &str)]) -> Checked {
+    let loaded: Vec<_> = modules
+        .iter()
+        .map(|(name, source)| {
+            project::analyze_source(name, &format!("{name}.wzi"), (*source).to_string()).unwrap()
+        })
+        .collect();
+    project::check_modules(&loaded, 0).unwrap()
+}
+
+fn project_codes(modules: &[(&str, &str)]) -> Vec<&'static str> {
+    check_project(modules)
+        .module_tables()
+        .iter()
+        .flat_map(|table| table.diagnostics.iter().map(|d| d.code))
+        .collect()
+}
+
+/// Whether the `--deny-all` launch refuses `checked` before its entry runs.
+fn refused_under_deny_all(checked: &Checked) -> bool {
+    let deny = wizc::authority::Allowance::parse(checked.world(), &[], true).unwrap();
+    wizc::authority::Launch::authorize(checked, &deny).is_err()
+}
+
+fn inferred_of(main: &str, modules: &[(&str, &str)], function: &str) -> Vec<String> {
+    let mut loaded = vec![project::analyze_source("main", "main.wzi", main.to_string()).unwrap()];
+    for (name, source) in modules {
+        loaded.push(
+            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap(),
+        );
+    }
+    Session::from_modules(loaded, 0)
+        .unwrap()
+        .effects()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.module == "main" && row.function == function)
+        .unwrap_or_else(|| panic!("{function} missing"))
+        .inferred
 }
 
 #[test]
@@ -367,95 +524,6 @@ fn a_local_closure_carries_its_effects_to_its_call_site() {
         codes(include_str!("fixtures/embedded/programs/effects/a_local_closure_carries_its_effects_to_its_call_site-02.wzi"))
             .contains(&"missing-effect")
     );
-}
-
-const HANDLERS: &str = include_str!("fixtures/embedded/programs/effects/handlers-01.wzi");
-
-/// `main` with the named modules beside it, checked.
-fn check_group(main: &str, modules: &[(&str, &str)]) -> Checked {
-    let mut loaded = vec![project::analyze_source("main", "main.wzi", main.to_string()).unwrap()];
-    for (name, source) in modules {
-        loaded.push(
-            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap(),
-        );
-    }
-    project::check_modules(&loaded, 0).unwrap()
-}
-
-/// The diagnostics `main` draws with the named modules beside it, as code and
-/// message.
-fn refusals(main: &str, modules: &[(&str, &str)]) -> Vec<(&'static str, String)> {
-    check_group(main, modules)
-        .module_tables()
-        .iter()
-        .flat_map(|table| table.diagnostics.iter())
-        .map(|diagnostic| (diagnostic.code, diagnostic.message.clone()))
-        .collect()
-}
-
-/// Runs `main` on the tree walker, the VM, and the VM with its native tier,
-/// requires one answer from all three, and returns it.
-fn run_everywhere(main: &str, modules: &[(&str, &str)]) -> String {
-    let main = main.to_string();
-    let modules: Vec<(String, String)> = modules
-        .iter()
-        .map(|(name, source)| (name.to_string(), source.to_string()))
-        .collect();
-    std::thread::spawn(move || {
-        let mut loaded = vec![project::analyze_source("main", "main.wzi", main).unwrap()];
-        for (name, source) in &modules {
-            loaded.push(
-                project::analyze_source(name, &format!("{name}.wzi"), source.clone()).unwrap(),
-            );
-        }
-        let loaded = project::with_prelude(loaded).unwrap();
-        let checked = project::check_modules(&loaded, 0).unwrap();
-        for table in checked.module_tables() {
-            assert!(table.diagnostics.is_empty(), "{:?}", table.diagnostics);
-        }
-        let units: Vec<_> = loaded.iter().map(|module| module.unit()).collect();
-        let mut walked = Vec::new();
-        wizc::interp::run_main(
-            &checked,
-            &units,
-            vec!["main".into()],
-            wizc::interp::eval::TEST_SEED,
-            &mut walked,
-        )
-        .expect("the tree walker runs it");
-        let mut compiled = Vec::new();
-        wizc::vm::run_main(
-            &checked,
-            &units,
-            vec!["main".into()],
-            wizc::interp::eval::TEST_SEED,
-            &mut compiled,
-        )
-        .expect("the VM runs it");
-        assert_eq!(walked, compiled, "the tree walker and the VM agree");
-        let program = wizc::vm::compile(&checked, &units).expect("the program compiles");
-        let native = wizc::native::NativeProgram::compile(&program).expect("it lowers natively");
-        let launch = wizc::authority::Launch::unflagged(&checked);
-        let mut driver = wizc::runtime::SimulationDriver::new(wizc::interp::eval::TEST_SEED);
-        driver.strategy = wizc::runtime::ScheduleStrategy::Fifo;
-        let outcome = wizc::vm::run_main_on(
-            &checked,
-            &units,
-            &launch,
-            &mut driver,
-            wizc::execution::ExecutionProfile::default(),
-            Some(wizc::vm::NativeTier {
-                program: &program,
-                native: &native,
-            }),
-        );
-        assert_eq!((outcome.code, outcome.failure), (0, None));
-        let walked = String::from_utf8(walked).expect("utf-8");
-        assert_eq!(driver.stdout, walked, "the native tier agrees");
-        walked
-    })
-    .join()
-    .expect("no panic")
 }
 
 /// The paired programs of G-047. A handler that prints is kept in two layers
@@ -851,28 +919,6 @@ fn the_v03_corpus_is_effect_honest() {
     corpus_is_effect_honest("v0.3");
 }
 
-fn corpus_is_effect_honest(version: &str) {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(version);
-    let mut paths: Vec<_> = std::fs::read_dir(&dir)
-        .expect("corpus directory")
-        .map(|e| e.expect("entry").path())
-        .filter(|p| p.extension().is_some_and(|e| e == "wzi"))
-        .collect();
-    paths.sort();
-    assert!(!paths.is_empty());
-    for path in paths {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        assert_eq!(
-            fixed(&source),
-            source,
-            "{} has a clause `wzi fix` would rewrite",
-            path.display()
-        );
-    }
-}
-
 /// The audit's headline hole: a slot assigned *after* it is read still counts.
 /// A single source-order walk called this `main` pure, and running it printed
 /// and wrote a file.
@@ -1158,24 +1204,6 @@ fn the_fixpoint_is_not_quadratic_in_call_depth() {
     );
 }
 
-fn check_project(modules: &[(&str, &str)]) -> Checked {
-    let loaded: Vec<_> = modules
-        .iter()
-        .map(|(name, source)| {
-            project::analyze_source(name, &format!("{name}.wzi"), (*source).to_string()).unwrap()
-        })
-        .collect();
-    project::check_modules(&loaded, 0).unwrap()
-}
-
-fn project_codes(modules: &[(&str, &str)]) -> Vec<&'static str> {
-    check_project(modules)
-        .module_tables()
-        .iter()
-        .flat_map(|table| table.diagnostics.iter().map(|d| d.code))
-        .collect()
-}
-
 /// ADR-0092 and ADR-0093 both move where a name resolves. A capture summary that
 /// did not follow them would let authority arrive with no clause naming it.
 #[test]
@@ -1262,29 +1290,6 @@ fn authority_follows_a_shadowed_fall_through() {
     // `s.save()` falls past it to the home module's, which does.
     assert_eq!(effects_of("main", "loud"), vec!["io".to_string()]);
     assert_eq!(effects_of("store", "save"), vec!["io".to_string()]);
-}
-
-/// Whether the `--deny-all` launch refuses `checked` before its entry runs.
-fn refused_under_deny_all(checked: &Checked) -> bool {
-    let deny = wizc::authority::Allowance::parse(checked.world(), &[], true).unwrap();
-    wizc::authority::Launch::authorize(checked, &deny).is_err()
-}
-
-fn inferred_of(main: &str, modules: &[(&str, &str)], function: &str) -> Vec<String> {
-    let mut loaded = vec![project::analyze_source("main", "main.wzi", main.to_string()).unwrap()];
-    for (name, source) in modules {
-        loaded.push(
-            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap(),
-        );
-    }
-    Session::from_modules(loaded, 0)
-        .unwrap()
-        .effects()
-        .unwrap()
-        .into_iter()
-        .find(|row| row.module == "main" && row.function == function)
-        .unwrap_or_else(|| panic!("{function} missing"))
-        .inferred
 }
 
 /// A call through a constant exercises its row however the constant is reached.
@@ -1505,11 +1510,6 @@ fn a_default_from_another_module_is_charged_to_its_caller() {
         assert_eq!(run_everywhere(claimed, &modules), printed);
     }
 }
-
-const CALL_IN_CONSTANT: (&str, &str) = (
-    "const-expr",
-    "compile-time expressions can construct values but not call functions",
-);
 
 #[test]
 fn an_initializer_cannot_exercise_authority() {

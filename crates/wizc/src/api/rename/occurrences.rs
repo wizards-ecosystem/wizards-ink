@@ -1,11 +1,5 @@
 use std::cmp::Ordering;
 
-use super::identities::{effect_lookup, identity_key, map_get, resolve_effect, type_identity};
-use super::retirement::{charge_collection_retirement_walk, push_node, push_slot, retire_role};
-use super::{
-    DeclarationIndex, DeclarationKind, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, Occurrence,
-    Occurrences, Role, SPAN_KEY_BYTES, module_index,
-};
 use crate::api::Session;
 use crate::ast::{self, ExprId, PatId, TypeId};
 use crate::check::types::{ConstId, EnumId, ModuleId, StructId};
@@ -17,6 +11,13 @@ use crate::compiler_control::materialize::{
     format_owned_text, retire_text, u64_len,
 };
 use crate::span::Span;
+
+use super::identities::{effect_lookup, identity_key, map_get, resolve_effect, type_identity};
+use super::retirement::{charge_collection_retirement_walk, push_node, push_slot, retire_role};
+use super::{
+    DeclarationIndex, DeclarationKind, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, Occurrence,
+    Occurrences, Role, SPAN_KEY_BYTES, module_index,
+};
 
 impl Session {
     pub(super) fn semantic_occurrences(
@@ -491,6 +492,161 @@ impl Session {
         budget.poll()
     }
 
+    fn collect_uses(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        uses: &ast::UsesClause,
+        out: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        for effect in &uses.effects {
+            budget.work(1)?;
+            self.collect_effect_paths(budget, index, &effect.segments, false, out)?;
+        }
+        budget.poll()
+    }
+
+    fn collect_effect_paths(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        segments: &[ast::Name],
+        declaration: bool,
+        out: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let module = module_id(budget, index)?;
+        if !declaration
+            && let Some(first) = segments.first()
+            && let Some(target) = self.import_target(budget, index, &first.text)?
+        {
+            if let Some(identity) = self.import_identity(budget, index, &first.text)? {
+                push(budget, out, identity, index, first.span, Role::Token, false)?;
+            }
+            let standard = target.0 < crate::check::world::STD_MODULES as u32;
+            let mut relative = String::new();
+            let mut relative_capacity = 0;
+            let collected = (|| {
+                for end in 2..=segments.len() {
+                    budget.work(1)?;
+                    if !relative.is_empty() {
+                        append_owned_text(budget, &mut relative, &mut relative_capacity, ".")?;
+                    }
+                    append_owned_text(
+                        budget,
+                        &mut relative,
+                        &mut relative_capacity,
+                        &segments[end - 1].text,
+                    )?;
+                    let id = if standard {
+                        let path = format_owned_text(
+                            budget,
+                            format_args!("{}.{}", self.checked.world.module(target).name, relative),
+                        )?;
+                        let found = effect_lookup(budget, &self.checked.world.effects, None, &path);
+                        finish_owned(budget, path, found, |budget, path| {
+                            retire_text(budget, path)
+                        })?
+                    } else {
+                        effect_lookup(budget, &self.checked.world.effects, Some(target), &relative)?
+                    };
+                    if let Some(id) = id {
+                        push(
+                            budget,
+                            out,
+                            Identity::Effect(id),
+                            index,
+                            segments[end - 1].span,
+                            Role::Token,
+                            false,
+                        )?;
+                    }
+                }
+                budget.poll()
+            })();
+            return finish_owned(budget, relative, collected, |budget, relative| {
+                retire_text(budget, relative)
+            });
+        }
+
+        let mut path = String::new();
+        let mut path_capacity = 0;
+        let collected = (|| {
+            for (end, segment) in segments.iter().enumerate() {
+                budget.work(1)?;
+                if !path.is_empty() {
+                    append_owned_text(budget, &mut path, &mut path_capacity, ".")?;
+                }
+                append_owned_text(budget, &mut path, &mut path_capacity, &segment.text)?;
+                let id = if declaration {
+                    effect_lookup(budget, &self.checked.world.effects, Some(module), &path)?
+                } else {
+                    resolve_effect(
+                        budget,
+                        &self.checked.world,
+                        module,
+                        &segments[..=end],
+                        &path,
+                    )?
+                };
+                if let Some(id) = id {
+                    push(
+                        budget,
+                        out,
+                        Identity::Effect(id),
+                        index,
+                        segment.span,
+                        Role::Token,
+                        declaration,
+                    )?;
+                }
+            }
+            budget.poll()
+        })();
+        finish_owned(budget, path, collected, |budget, path| {
+            retire_text(budget, path)
+        })
+    }
+
+    /// A type path, which a conformance's target is too.
+    fn collect_type_path(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        segments: &[ast::Name],
+        out: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        match segments {
+            [name] => {
+                if let Some(generic) =
+                    self.generic_identity(budget, index, &name.text, name.span.start)?
+                {
+                    push(budget, out, generic, index, name.span, Role::Token, false)?;
+                } else if let Some(identity) =
+                    self.imported_type_identity(budget, index, &name.text)?
+                {
+                    push(budget, out, identity, index, name.span, Role::Token, false)?;
+                } else if let Some(identity) =
+                    self.local_type_identity(budget, index, &name.text)?
+                {
+                    push(budget, out, identity, index, name.span, Role::Token, false)?;
+                }
+            }
+            [binding, name] => {
+                if let Some(import) = self.import_identity(budget, index, &binding.text)? {
+                    push(budget, out, import, index, binding.span, Role::Token, false)?;
+                    if let Some(target) = self.import_target(budget, index, &binding.text)?
+                        && let Some(identity) =
+                            self.module_type_identity(budget, target, &name.text)?
+                    {
+                        push(budget, out, identity, index, name.span, Role::Token, false)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        budget.poll()
+    }
+
     /// A bound or a conformance's interface. A derived trait is not an
     /// interface even where an interface of that name is declared, because the
     /// checker reads it as the trait.
@@ -551,46 +707,6 @@ impl Session {
             return budget.poll();
         };
         self.collect_type_path(budget, index, segments, out)
-    }
-
-    /// A type path, which a conformance's target is too.
-    fn collect_type_path(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        segments: &[ast::Name],
-        out: &mut Occurrences,
-    ) -> Result<(), CompilerError> {
-        match segments {
-            [name] => {
-                if let Some(generic) =
-                    self.generic_identity(budget, index, &name.text, name.span.start)?
-                {
-                    push(budget, out, generic, index, name.span, Role::Token, false)?;
-                } else if let Some(identity) =
-                    self.imported_type_identity(budget, index, &name.text)?
-                {
-                    push(budget, out, identity, index, name.span, Role::Token, false)?;
-                } else if let Some(identity) =
-                    self.local_type_identity(budget, index, &name.text)?
-                {
-                    push(budget, out, identity, index, name.span, Role::Token, false)?;
-                }
-            }
-            [binding, name] => {
-                if let Some(import) = self.import_identity(budget, index, &binding.text)? {
-                    push(budget, out, import, index, binding.span, Role::Token, false)?;
-                    if let Some(target) = self.import_target(budget, index, &binding.text)?
-                        && let Some(identity) =
-                            self.module_type_identity(budget, target, &name.text)?
-                    {
-                        push(budget, out, identity, index, name.span, Role::Token, false)?;
-                    }
-                }
-            }
-            _ => {}
-        }
-        budget.poll()
     }
 
     fn collect_pattern(
@@ -738,71 +854,6 @@ impl Session {
                         out,
                     )?;
                 }
-            }
-        }
-        budget.poll()
-    }
-
-    /// `declared` names a destructured field's identity and declared name.
-    fn collect_pattern_fields<'declared>(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        (args, fields): (&ast::PatArgs, &[(u32, PatId)]),
-        declared: impl Fn(u32) -> Option<(Identity, &'declared str)>,
-        out: &mut Occurrences,
-    ) -> Result<(), CompilerError> {
-        let module = &self.modules[index].lowered.module;
-        for (field, pattern) in fields {
-            budget.work(1)?;
-            let mut argument = None;
-            for candidate in &args.args {
-                budget.work(1)?;
-                if candidate.pat == *pattern {
-                    argument = Some(candidate);
-                    break;
-                }
-            }
-            let Some(argument) = argument else {
-                continue;
-            };
-            budget.work(1)?;
-            let Some((identity, field_name)) = declared(*field) else {
-                return Err(budget.stop_error(CompilerError::Invalidated));
-            };
-            if let Some(label) = &argument.label {
-                push(budget, out, identity, index, label.span, Role::Token, false)?;
-            } else if let ast::PatKind::Path {
-                segments,
-                args: None,
-            } = &module.pat(*pattern).kind
-                && let [explicit] = segments.as_slice()
-            {
-                let binding = self
-                    .binding_identity(budget, index, &explicit.text, explicit.span.start)?
-                    .unwrap_or(Identity::Binding(index, explicit.span));
-                push(
-                    budget,
-                    out,
-                    binding,
-                    index,
-                    explicit.span,
-                    Role::ShorthandExplicit {
-                        field: copy_owned_text(budget, field_name)?,
-                    },
-                    false,
-                )?;
-                push(
-                    budget,
-                    out,
-                    identity,
-                    index,
-                    explicit.span,
-                    Role::ShorthandField {
-                        explicit: copy_owned_text(budget, &explicit.text)?,
-                    },
-                    false,
-                )?;
             }
         }
         budget.poll()
@@ -958,6 +1009,104 @@ impl Session {
         budget.poll()
     }
 
+    /// `declared` names a destructured field's identity and declared name.
+    fn collect_pattern_fields<'declared>(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        (args, fields): (&ast::PatArgs, &[(u32, PatId)]),
+        declared: impl Fn(u32) -> Option<(Identity, &'declared str)>,
+        out: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let module = &self.modules[index].lowered.module;
+        for (field, pattern) in fields {
+            budget.work(1)?;
+            let mut argument = None;
+            for candidate in &args.args {
+                budget.work(1)?;
+                if candidate.pat == *pattern {
+                    argument = Some(candidate);
+                    break;
+                }
+            }
+            let Some(argument) = argument else {
+                continue;
+            };
+            budget.work(1)?;
+            let Some((identity, field_name)) = declared(*field) else {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            };
+            if let Some(label) = &argument.label {
+                push(budget, out, identity, index, label.span, Role::Token, false)?;
+            } else if let ast::PatKind::Path {
+                segments,
+                args: None,
+            } = &module.pat(*pattern).kind
+                && let [explicit] = segments.as_slice()
+            {
+                let binding = self
+                    .binding_identity(budget, index, &explicit.text, explicit.span.start)?
+                    .unwrap_or(Identity::Binding(index, explicit.span));
+                push(
+                    budget,
+                    out,
+                    binding,
+                    index,
+                    explicit.span,
+                    Role::ShorthandExplicit {
+                        field: copy_owned_text(budget, field_name)?,
+                    },
+                    false,
+                )?;
+                push(
+                    budget,
+                    out,
+                    identity,
+                    index,
+                    explicit.span,
+                    Role::ShorthandField {
+                        explicit: copy_owned_text(budget, &explicit.text)?,
+                    },
+                    false,
+                )?;
+            }
+        }
+        budget.poll()
+    }
+
+    fn collect_import_base(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        base: ExprId,
+        out: &mut Occurrences,
+    ) -> Result<(), CompilerError> {
+        let module = &self.modules[index].lowered.module;
+        budget.work(1)?;
+        let ast::ExprKind::Name(name) = &module.expr(base).kind else {
+            return budget.poll();
+        };
+        budget.lookup(4)?;
+        if self.checked.module_tables[index]
+            .name_res
+            .contains_key(&base)
+        {
+            return budget.poll();
+        }
+        if let Some(identity) = self.import_identity(budget, index, name)? {
+            push(
+                budget,
+                out,
+                identity,
+                index,
+                module.expr(base).span,
+                Role::Token,
+                false,
+            )?;
+        }
+        budget.poll()
+    }
+
     fn collect_call_arguments(
         &self,
         budget: &dyn Budget,
@@ -1066,154 +1215,6 @@ impl Session {
         }
         budget.poll()
     }
-
-    fn collect_import_base(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        base: ExprId,
-        out: &mut Occurrences,
-    ) -> Result<(), CompilerError> {
-        let module = &self.modules[index].lowered.module;
-        budget.work(1)?;
-        let ast::ExprKind::Name(name) = &module.expr(base).kind else {
-            return budget.poll();
-        };
-        budget.lookup(4)?;
-        if self.checked.module_tables[index]
-            .name_res
-            .contains_key(&base)
-        {
-            return budget.poll();
-        }
-        if let Some(identity) = self.import_identity(budget, index, name)? {
-            push(
-                budget,
-                out,
-                identity,
-                index,
-                module.expr(base).span,
-                Role::Token,
-                false,
-            )?;
-        }
-        budget.poll()
-    }
-
-    fn collect_uses(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        uses: &ast::UsesClause,
-        out: &mut Occurrences,
-    ) -> Result<(), CompilerError> {
-        for effect in &uses.effects {
-            budget.work(1)?;
-            self.collect_effect_paths(budget, index, &effect.segments, false, out)?;
-        }
-        budget.poll()
-    }
-
-    fn collect_effect_paths(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        segments: &[ast::Name],
-        declaration: bool,
-        out: &mut Occurrences,
-    ) -> Result<(), CompilerError> {
-        let module = module_id(budget, index)?;
-        if !declaration
-            && let Some(first) = segments.first()
-            && let Some(target) = self.import_target(budget, index, &first.text)?
-        {
-            if let Some(identity) = self.import_identity(budget, index, &first.text)? {
-                push(budget, out, identity, index, first.span, Role::Token, false)?;
-            }
-            let standard = target.0 < crate::check::world::STD_MODULES as u32;
-            let mut relative = String::new();
-            let mut relative_capacity = 0;
-            let collected = (|| {
-                for end in 2..=segments.len() {
-                    budget.work(1)?;
-                    if !relative.is_empty() {
-                        append_owned_text(budget, &mut relative, &mut relative_capacity, ".")?;
-                    }
-                    append_owned_text(
-                        budget,
-                        &mut relative,
-                        &mut relative_capacity,
-                        &segments[end - 1].text,
-                    )?;
-                    let id = if standard {
-                        let path = format_owned_text(
-                            budget,
-                            format_args!("{}.{}", self.checked.world.module(target).name, relative),
-                        )?;
-                        let found = effect_lookup(budget, &self.checked.world.effects, None, &path);
-                        finish_owned(budget, path, found, |budget, path| {
-                            retire_text(budget, path)
-                        })?
-                    } else {
-                        effect_lookup(budget, &self.checked.world.effects, Some(target), &relative)?
-                    };
-                    if let Some(id) = id {
-                        push(
-                            budget,
-                            out,
-                            Identity::Effect(id),
-                            index,
-                            segments[end - 1].span,
-                            Role::Token,
-                            false,
-                        )?;
-                    }
-                }
-                budget.poll()
-            })();
-            return finish_owned(budget, relative, collected, |budget, relative| {
-                retire_text(budget, relative)
-            });
-        }
-
-        let mut path = String::new();
-        let mut path_capacity = 0;
-        let collected = (|| {
-            for (end, segment) in segments.iter().enumerate() {
-                budget.work(1)?;
-                if !path.is_empty() {
-                    append_owned_text(budget, &mut path, &mut path_capacity, ".")?;
-                }
-                append_owned_text(budget, &mut path, &mut path_capacity, &segment.text)?;
-                let id = if declaration {
-                    effect_lookup(budget, &self.checked.world.effects, Some(module), &path)?
-                } else {
-                    resolve_effect(
-                        budget,
-                        &self.checked.world,
-                        module,
-                        &segments[..=end],
-                        &path,
-                    )?
-                };
-                if let Some(id) = id {
-                    push(
-                        budget,
-                        out,
-                        Identity::Effect(id),
-                        index,
-                        segment.span,
-                        Role::Token,
-                        declaration,
-                    )?;
-                }
-            }
-            budget.poll()
-        })();
-        finish_owned(budget, path, collected, |budget, path| {
-            retire_text(budget, path)
-        })
-    }
 }
 
 /// Keeps the narrowest enclosing scope first and the one around it second.
@@ -1232,32 +1233,6 @@ pub(super) fn nest<'scopes>(
             scopes[0] = Some(scope);
         }
     }
-}
-
-fn terminal_name_span(expr: &ast::Expr) -> Option<Span> {
-    match &expr.kind {
-        ast::ExprKind::Name(_) => Some(expr.span),
-        ast::ExprKind::Field { name, .. } | ast::ExprKind::MethodCall { name, .. } => {
-            Some(name.span)
-        }
-        _ => None,
-    }
-}
-
-fn enum_qualifier_span(module: &ast::Module, expr: &ast::Expr) -> Option<Span> {
-    let base = match &expr.kind {
-        ast::ExprKind::Field { base, .. } | ast::ExprKind::MethodCall { base, .. } => *base,
-        _ => return None,
-    };
-    terminal_name_span(module.expr(base))
-}
-
-fn enum_qualifier_is_bare(module: &ast::Module, expr: &ast::Expr) -> bool {
-    let base = match &expr.kind {
-        ast::ExprKind::Field { base, .. } | ast::ExprKind::MethodCall { base, .. } => *base,
-        _ => return false,
-    };
-    matches!(module.expr(base).kind, ast::ExprKind::Name(_))
 }
 
 pub(super) fn push(
@@ -1327,4 +1302,30 @@ fn occurrence_cmp(left: &Occurrence, right: &Occurrence) -> Ordering {
         .then_with(|| left.span.end.cmp(&right.span.end))
         .then_with(|| left.role.cmp(&right.role))
         .then_with(|| left.declaration.cmp(&right.declaration))
+}
+
+fn terminal_name_span(expr: &ast::Expr) -> Option<Span> {
+    match &expr.kind {
+        ast::ExprKind::Name(_) => Some(expr.span),
+        ast::ExprKind::Field { name, .. } | ast::ExprKind::MethodCall { name, .. } => {
+            Some(name.span)
+        }
+        _ => None,
+    }
+}
+
+fn enum_qualifier_span(module: &ast::Module, expr: &ast::Expr) -> Option<Span> {
+    let base = match &expr.kind {
+        ast::ExprKind::Field { base, .. } | ast::ExprKind::MethodCall { base, .. } => *base,
+        _ => return None,
+    };
+    terminal_name_span(module.expr(base))
+}
+
+fn enum_qualifier_is_bare(module: &ast::Module, expr: &ast::Expr) -> bool {
+    let base = match &expr.kind {
+        ast::ExprKind::Field { base, .. } | ast::ExprKind::MethodCall { base, .. } => *base,
+        _ => return false,
+    };
+    matches!(module.expr(base).kind, ast::ExprKind::Name(_))
 }

@@ -13,13 +13,6 @@ use wizc::runtime::observations::{
 };
 use wizc::runtime::{EffectEvent, RuntimeDriver, SimulationDriver};
 
-#[derive(Clone, Copy, Default)]
-struct Plan {
-    armed: bool,
-    primed: bool,
-    injected: bool,
-}
-
 thread_local! {
     #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
     static PLAN: Cell<Plan> = const {
@@ -29,6 +22,19 @@ thread_local! {
             injected: false,
         })
     };
+}
+
+#[global_allocator]
+static ALLOCATOR: Injecting = Injecting;
+
+const SOURCE: &str =
+    include_str!("fixtures/embedded/programs/separation_allocation_faults/first_growth.wzi");
+
+#[derive(Clone, Copy, Default)]
+struct Plan {
+    armed: bool,
+    primed: bool,
+    injected: bool,
 }
 
 struct Injecting;
@@ -65,12 +71,6 @@ unsafe impl GlobalAlloc for Injecting {
         unsafe { System.dealloc(pointer, layout) }
     }
 }
-
-#[global_allocator]
-static ALLOCATOR: Injecting = Injecting;
-
-const SOURCE: &str =
-    include_str!("fixtures/embedded/programs/separation_allocation_faults/first_growth.wzi");
 
 struct Arming {
     inner: SimulationDriver,

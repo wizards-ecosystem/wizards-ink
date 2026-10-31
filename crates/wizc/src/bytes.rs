@@ -4,53 +4,6 @@
 
 use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat, Target};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Endian {
-    Little,
-    Big,
-}
-
-/// What reads and writes as a fixed number of bytes. `Uint8` is not here:
-/// a `Byte` is `b[i]`, `b.get(i)` and `b.push(v)`.
-pub const ENCODED: [Target; 11] = [
-    Target::Int(IntKind::I8),
-    Target::Int(IntKind::I16),
-    Target::Int(IntKind::I32),
-    Target::Int(IntKind::I64),
-    Target::Int(IntKind::I128),
-    Target::Int(IntKind::U16),
-    Target::Int(IntKind::U32),
-    Target::Int(IntKind::U64),
-    Target::Int(IntKind::U128),
-    Target::Raw(FloatKind::F32),
-    Target::Raw(FloatKind::F64),
-];
-
-/// The byte orders a target has: one byte has no order.
-pub fn orders(target: Target) -> &'static [Endian] {
-    if width(target) == 1 {
-        &[Endian::Little]
-    } else {
-        &[Endian::Little, Endian::Big]
-    }
-}
-
-pub fn width(target: Target) -> usize {
-    match target {
-        Target::Int(kind) => kind.bits() as usize / 8,
-        Target::Raw(FloatKind::F32) => 4,
-        Target::Raw(FloatKind::F64) => 8,
-        Target::Float => unreachable!("finite Float has no byte encoding"),
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Operation {
-    Read,
-    Write,
-    Push,
-}
-
 macro_rules! spelled {
     ($operation:literal, $target:expr, $endian:expr) => {
         match ($target, $endian) {
@@ -82,14 +35,39 @@ macro_rules! spelled {
     };
 }
 
-/// `read_uint32_le`, `write_int8`, `push_float64_be`: the operation, the
-/// encoded type with its width, and the order when there is one.
-pub fn name(operation: Operation, target: Target, endian: Endian) -> &'static str {
-    match operation {
-        Operation::Read => spelled!("read", target, endian),
-        Operation::Write => spelled!("write", target, endian),
-        Operation::Push => spelled!("push", target, endian),
-    }
+/// What reads and writes as a fixed number of bytes. `Uint8` is not here:
+/// a `Byte` is `b[i]`, `b.get(i)` and `b.push(v)`.
+pub const ENCODED: [Target; 11] = [
+    Target::Int(IntKind::I8),
+    Target::Int(IntKind::I16),
+    Target::Int(IntKind::I32),
+    Target::Int(IntKind::I64),
+    Target::Int(IntKind::I128),
+    Target::Int(IntKind::U16),
+    Target::Int(IntKind::U32),
+    Target::Int(IntKind::U64),
+    Target::Int(IntKind::U128),
+    Target::Raw(FloatKind::F32),
+    Target::Raw(FloatKind::F64),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Endian {
+    Little,
+    Big,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Operation {
+    Read,
+    Write,
+    Push,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Encoded {
+    Int(FixedInt),
+    Raw(RawFloat),
 }
 
 /// Every encoded operation's name, in registration order.
@@ -100,6 +78,25 @@ pub fn names() -> impl Iterator<Item = &'static str> {
                 .map(|operation| name(operation, target, endian))
         })
     })
+}
+
+/// The byte orders a target has: one byte has no order.
+pub fn orders(target: Target) -> &'static [Endian] {
+    if width(target) == 1 {
+        &[Endian::Little]
+    } else {
+        &[Endian::Little, Endian::Big]
+    }
+}
+
+/// `read_uint32_le`, `write_int8`, `push_float64_be`: the operation, the
+/// encoded type with its width, and the order when there is one.
+pub fn name(operation: Operation, target: Target, endian: Endian) -> &'static str {
+    match operation {
+        Operation::Read => spelled!("read", target, endian),
+        Operation::Write => spelled!("write", target, endian),
+        Operation::Push => spelled!("push", target, endian),
+    }
 }
 
 /// The value `bytes` encode, which are exactly `width(target)` long.
@@ -140,10 +137,13 @@ pub fn encode(target: Target, endian: Endian, bits: u128) -> Vec<u8> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Encoded {
-    Int(FixedInt),
-    Raw(RawFloat),
+pub fn width(target: Target) -> usize {
+    match target {
+        Target::Int(kind) => kind.bits() as usize / 8,
+        Target::Raw(FloatKind::F32) => 4,
+        Target::Raw(FloatKind::F64) => 8,
+        Target::Float => unreachable!("finite Float has no byte encoding"),
+    }
 }
 
 #[cfg(test)]

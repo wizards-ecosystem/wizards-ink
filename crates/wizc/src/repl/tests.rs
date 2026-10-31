@@ -1,6 +1,7 @@
+use super::*;
+
 use std::fmt;
 
-use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
 
 fn exact_profile(usage: CompilerUsage) -> CompilerProfile {
@@ -27,6 +28,96 @@ fn return_rejection(request: &CompilerRequest) -> Result<Rejection, CompilerErro
         Err(CompileError::Compiler(error)) => Err(error),
         Ok(_) => panic!("return must be rejected by the session"),
     }
+}
+
+fn repl_with_x() -> Repl {
+    let mut repl = Repl::new();
+    assert!(matches!(repl.feed("let x = 1").unwrap(), Answer::Quiet));
+    repl
+}
+
+fn syntax_rejection_module() -> ModuleData {
+    project::analyze_source(
+        "repl",
+        "repl.wzi",
+        "fn main() {\n    let =\n    let =\n}\n".to_string(),
+    )
+    .unwrap()
+}
+
+fn printed(repl: &mut Repl, entry: &str) -> String {
+    match repl.feed(entry).unwrap() {
+        Answer::Printed(text) => text,
+        Answer::Quiet => String::new(),
+        Answer::Rejected(report) => panic!("rejected `{entry}`:\n{report}"),
+        Answer::Panicked(report) => panic!("panicked on `{entry}`:\n{report}"),
+    }
+}
+
+fn rejected(repl: &mut Repl, entry: &str) -> String {
+    match repl.feed(entry).unwrap() {
+        Answer::Rejected(report) => report.text,
+        other => panic!(
+            "expected `{entry}` to be rejected, got {}",
+            match other {
+                Answer::Printed(text) => format!("output {text:?}"),
+                Answer::Quiet => "silence".to_string(),
+                Answer::Panicked(report) => format!("a panic:\n{report}"),
+                Answer::Rejected(_) => unreachable!(),
+            }
+        ),
+    }
+}
+
+fn panicked(repl: &mut Repl, entry: &str) -> String {
+    match repl.feed(entry).unwrap() {
+        Answer::Panicked(report) => report,
+        _ => panic!("expected `{entry}` to panic"),
+    }
+}
+
+fn run_both(source: String) -> (String, String) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("repl", "repl.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "the saved session must still check");
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
+
+    let mut walked = Vec::new();
+    crate::interp::run_main(&checked, &units, Vec::new(), 0, &mut walked)
+        .expect("the tree-walker runs the saved session");
+    let mut compiled = Vec::new();
+    vm::run_main(&checked, &units, Vec::new(), 0, &mut compiled)
+        .expect("the VM runs the saved session");
+    (
+        String::from_utf8(walked).expect("tree-walker output is UTF-8"),
+        String::from_utf8(compiled).expect("VM output is UTF-8"),
+    )
+}
+
+fn recursive_repl() -> Repl {
+    Repl::with_profile(
+        crate::execution::ExecutionOptions {
+            max_call_depth: 4000,
+        }
+        .validate()
+        .expect("supported profile"),
+    )
+}
+
+fn assert_recursion_limit(repl: &Repl, report: &str) {
+    let crate::execution::FailureCause::ResourceLimit(limit) =
+        &repl.last_failure().expect("typed recursion refusal").cause
+    else {
+        panic!("expected a resource limit");
+    };
+    assert_eq!((limit.limit, limit.attempted), (4000, 4001));
+    assert_eq!(
+        report.lines().next(),
+        Some("resource limit reached: guest-call-depth (limit 4000, attempted 4001)")
+    );
 }
 
 #[test]
@@ -242,12 +333,6 @@ fn source_rendering_has_exact_storage_and_retirement_boundaries() {
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 }
 
-fn repl_with_x() -> Repl {
-    let mut repl = Repl::new();
-    assert!(matches!(repl.feed("let x = 1").unwrap(), Answer::Quiet));
-    repl
-}
-
 #[test]
 fn duplicate_name_spelling_retires_at_an_exact_boundary() {
     let measured = CompilerRequest::new(CompilerProfile::default());
@@ -334,15 +419,6 @@ fn duplicate_name_takeover_has_an_exact_and_rollback_boundary() {
     assert_eq!(refused_repl.clause, clause);
     assert_eq!(refused_repl.values, values);
     assert_eq!(one_under.try_publish(), Err(error));
-}
-
-fn syntax_rejection_module() -> ModuleData {
-    project::analyze_source(
-        "repl",
-        "repl.wzi",
-        "fn main() {\n    let =\n    let =\n}\n".to_string(),
-    )
-    .unwrap()
 }
 
 #[test]
@@ -568,37 +644,6 @@ fn entry_profiles_refuse_then_allow_fresh_sessions_and_preserve_saved_locals() {
     assert_eq!(printed(&mut two, entries[3]), "1\n");
 }
 
-fn printed(repl: &mut Repl, entry: &str) -> String {
-    match repl.feed(entry).unwrap() {
-        Answer::Printed(text) => text,
-        Answer::Quiet => String::new(),
-        Answer::Rejected(report) => panic!("rejected `{entry}`:\n{report}"),
-        Answer::Panicked(report) => panic!("panicked on `{entry}`:\n{report}"),
-    }
-}
-
-fn rejected(repl: &mut Repl, entry: &str) -> String {
-    match repl.feed(entry).unwrap() {
-        Answer::Rejected(report) => report.text,
-        other => panic!(
-            "expected `{entry}` to be rejected, got {}",
-            match other {
-                Answer::Printed(text) => format!("output {text:?}"),
-                Answer::Quiet => "silence".to_string(),
-                Answer::Panicked(report) => format!("a panic:\n{report}"),
-                Answer::Rejected(_) => unreachable!(),
-            }
-        ),
-    }
-}
-
-fn panicked(repl: &mut Repl, entry: &str) -> String {
-    match repl.feed(entry).unwrap() {
-        Answer::Panicked(report) => report,
-        _ => panic!("expected `{entry}` to panic"),
-    }
-}
-
 /// A compile is one use of its database: the check reads the analyses
 /// `repl_modules` made, so every phase of the session's module and the
 /// prelude runs once, and the use leaves the database empty.
@@ -618,27 +663,6 @@ fn a_compile_computes_each_phase_once_and_leaves_its_database_empty() {
         (held.roots, held.sources, held.modules, held.cache_cells),
         (0, 0, 0, 0)
     );
-}
-
-fn run_both(source: String) -> (String, String) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("repl", "repl.wzi", source).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(!checked.has_errors(), "the saved session must still check");
-    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
-
-    let mut walked = Vec::new();
-    crate::interp::run_main(&checked, &units, Vec::new(), 0, &mut walked)
-        .expect("the tree-walker runs the saved session");
-    let mut compiled = Vec::new();
-    vm::run_main(&checked, &units, Vec::new(), 0, &mut compiled)
-        .expect("the VM runs the saved session");
-    (
-        String::from_utf8(walked).expect("tree-walker output is UTF-8"),
-        String::from_utf8(compiled).expect("VM output is UTF-8"),
-    )
 }
 
 /// The flags `run` takes, applied to every entry: what `main` would
@@ -928,29 +952,6 @@ fn a_rejected_item_does_not_rekey_a_stored_main_function() {
     let report = panicked(&mut repl, "saved()");
     assert!(!report.contains("retargeted"), "{report}");
     assert_recursion_limit(&repl, &report);
-}
-
-fn recursive_repl() -> Repl {
-    Repl::with_profile(
-        crate::execution::ExecutionOptions {
-            max_call_depth: 4000,
-        }
-        .validate()
-        .expect("supported profile"),
-    )
-}
-
-fn assert_recursion_limit(repl: &Repl, report: &str) {
-    let crate::execution::FailureCause::ResourceLimit(limit) =
-        &repl.last_failure().expect("typed recursion refusal").cause
-    else {
-        panic!("expected a resource limit");
-    };
-    assert_eq!((limit.limit, limit.attempted), (4000, 4001));
-    assert_eq!(
-        report.lines().next(),
-        Some("resource limit reached: guest-call-depth (limit 4000, attempted 4001)")
-    );
 }
 
 #[test]

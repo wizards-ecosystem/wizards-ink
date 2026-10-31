@@ -1,6 +1,24 @@
-use super::{Vm, compile};
 use crate::check::Checked;
 use crate::interp::{ModuleUnit, TestOutcome, render_panic};
+
+use super::{Vm, compile};
+
+#[derive(Debug)]
+pub struct ObservedTestOutcome {
+    pub outcome: TestOutcome,
+    pub coverage: super::coverage::Report,
+    pub matrices: Vec<TestMatrix>,
+    pub matrix_refusal: Option<super::fault_matrix::AggregateRefusal>,
+    pub matrix_interrupted: Option<super::fault_matrix::CaseFacts>,
+    pub matrix_usage: Option<super::fault_matrix::AggregateUsage>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TestMatrix {
+    pub test: String,
+    pub matrix: super::fault_matrix::MatrixReport,
+}
 
 /// Runs the selected `test` blocks on the VM.
 pub fn run_tests(
@@ -51,23 +69,6 @@ pub fn run_tests_with_profile(
         });
     }
     Ok(TestOutcome { tests })
-}
-
-#[derive(Debug)]
-pub struct ObservedTestOutcome {
-    pub outcome: TestOutcome,
-    pub coverage: super::coverage::Report,
-    pub matrices: Vec<TestMatrix>,
-    pub matrix_refusal: Option<super::fault_matrix::AggregateRefusal>,
-    pub matrix_interrupted: Option<super::fault_matrix::CaseFacts>,
-    pub matrix_usage: Option<super::fault_matrix::AggregateUsage>,
-}
-
-#[derive(Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TestMatrix {
-    pub test: String,
-    pub matrix: super::fault_matrix::MatrixReport,
 }
 
 pub fn run_tests_observed(

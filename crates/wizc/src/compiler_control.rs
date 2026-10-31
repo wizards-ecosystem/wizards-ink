@@ -181,6 +181,12 @@ impl CompilerError {
     }
 }
 
+impl From<crate::project::LoadError> for CompilerError {
+    fn from(error: crate::project::LoadError) -> Self {
+        Self::Load(error)
+    }
+}
+
 impl fmt::Display for CompilerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -210,12 +216,6 @@ impl std::error::Error for CompilerError {
             Self::Load(error) => Some(error),
             _ => None,
         }
-    }
-}
-
-impl From<crate::project::LoadError> for CompilerError {
-    fn from(error: crate::project::LoadError) -> Self {
-        Self::Load(error)
     }
 }
 

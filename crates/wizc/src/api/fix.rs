@@ -1,7 +1,8 @@
-use super::Session;
 use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Applicability, Diagnostic, EditSelection, apply_selected_with_request};
+
+use super::Session;
 
 #[derive(Debug)]
 pub enum MachineFixSource {
@@ -102,6 +103,14 @@ fn collect_machine_edits<'edits>(
     request.poll()
 }
 
+fn charge_owned_text_retirement(budget: &dyn Budget, text: &str) -> Result<(), CompilerError> {
+    if text.is_empty() {
+        Ok(())
+    } else {
+        budget.work(1)
+    }
+}
+
 fn inspect_machine_edits(
     budget: &dyn Budget,
     diagnostic: &Diagnostic,
@@ -114,14 +123,6 @@ fn inspect_machine_edits(
         }
     }
     budget.poll()
-}
-
-fn charge_owned_text_retirement(budget: &dyn Budget, text: &str) -> Result<(), CompilerError> {
-    if text.is_empty() {
-        Ok(())
-    } else {
-        budget.work(1)
-    }
 }
 
 #[cfg(test)]

@@ -1,5 +1,15 @@
 use super::*;
 
+const VALUES: [i64; 7] = [i64::MIN, -1, 0, 1, 7, i64::MAX - 1, i64::MAX];
+
+const IMMEDIATES: [i64; 9] = [-8, -2, -1, 0, 1, 2, 3, 8, i64::MAX];
+
+const LONGEST: usize = 24;
+
+const STEP_BUDGET: usize = 200;
+
+const EXECUTION_BUDGET: usize = 256;
+
 struct Rng(u64);
 
 impl Rng {
@@ -19,12 +29,6 @@ impl Rng {
         from[self.below(from.len())]
     }
 }
-
-const VALUES: [i64; 7] = [i64::MIN, -1, 0, 1, 7, i64::MAX - 1, i64::MAX];
-
-const IMMEDIATES: [i64; 9] = [-8, -2, -1, 0, 1, 2, 3, 8, i64::MAX];
-
-const LONGEST: usize = 24;
 
 struct Generated {
     program: Program,
@@ -268,59 +272,6 @@ impl Generator<'_> {
     }
 }
 
-fn generate(rng: &mut Rng) -> Generated {
-    let registers = 3 + rng.below(4) as u32;
-    let bool_first = rng.below(2) == 0;
-    let bool_reg = if bool_first { 0 } else { registers - 1 };
-    let ints: Vec<Reg> = (0..registers).filter(|reg| *reg != bool_reg).collect();
-    let int_param_count = rng.below(3).min(ints.len());
-    let (int_params, bool_param): (Vec<Reg>, Option<Reg>) = if bool_first {
-        ((1..=int_param_count as u32).collect(), Some(0))
-    } else {
-        ((0..int_param_count as u32).collect(), None)
-    };
-    let params = int_params.len() as u32 + u32::from(bool_param.is_some());
-    let target = 4 + rng.below(16);
-    let mut generator = Generator {
-        rng,
-        code: Vec::new(),
-        ints: ints.clone(),
-        bool_reg,
-        registers,
-        target,
-    };
-    for reg in 0..registers {
-        if reg < params || generator.rng.below(4) == 0 {
-            continue;
-        }
-        if reg == bool_reg {
-            let value = generator.rng.below(2) == 0;
-            generator.code.push(Op::Bool(reg, value));
-        } else {
-            let value = generator.rng.pick(&VALUES);
-            generator.code.push(Op::Int(reg, value));
-        }
-    }
-    while generator.remaining() > 0 {
-        generator.items(0, 1);
-    }
-    let result = generator.int();
-    generator.code.push(Op::Return(result));
-    let code = generator.code;
-    let writeback_root = generator.rng.pick(&ints);
-    let mut program = integer_program(code, registers, params, &[bool_reg]);
-    program.writebacks.push(writeback(writeback_root, 0));
-    Generated {
-        program,
-        int_params,
-        bool_param,
-    }
-}
-
-const STEP_BUDGET: usize = 200;
-
-const EXECUTION_BUDGET: usize = 256;
-
 struct Checks<'program> {
     program: &'program Program,
     facts: &'program SignFacts,
@@ -391,6 +342,55 @@ struct Tally {
     malformed: usize,
     runaway: usize,
     states: usize,
+}
+
+fn generate(rng: &mut Rng) -> Generated {
+    let registers = 3 + rng.below(4) as u32;
+    let bool_first = rng.below(2) == 0;
+    let bool_reg = if bool_first { 0 } else { registers - 1 };
+    let ints: Vec<Reg> = (0..registers).filter(|reg| *reg != bool_reg).collect();
+    let int_param_count = rng.below(3).min(ints.len());
+    let (int_params, bool_param): (Vec<Reg>, Option<Reg>) = if bool_first {
+        ((1..=int_param_count as u32).collect(), Some(0))
+    } else {
+        ((0..int_param_count as u32).collect(), None)
+    };
+    let params = int_params.len() as u32 + u32::from(bool_param.is_some());
+    let target = 4 + rng.below(16);
+    let mut generator = Generator {
+        rng,
+        code: Vec::new(),
+        ints: ints.clone(),
+        bool_reg,
+        registers,
+        target,
+    };
+    for reg in 0..registers {
+        if reg < params || generator.rng.below(4) == 0 {
+            continue;
+        }
+        if reg == bool_reg {
+            let value = generator.rng.below(2) == 0;
+            generator.code.push(Op::Bool(reg, value));
+        } else {
+            let value = generator.rng.pick(&VALUES);
+            generator.code.push(Op::Int(reg, value));
+        }
+    }
+    while generator.remaining() > 0 {
+        generator.items(0, 1);
+    }
+    let result = generator.int();
+    generator.code.push(Op::Return(result));
+    let code = generator.code;
+    let writeback_root = generator.rng.pick(&ints);
+    let mut program = integer_program(code, registers, params, &[bool_reg]);
+    program.writebacks.push(writeback(writeback_root, 0));
+    Generated {
+        program,
+        int_params,
+        bool_param,
+    }
 }
 
 fn explore(checks: &Checks<'_>, initial: Machine, tally: &mut Tally) {

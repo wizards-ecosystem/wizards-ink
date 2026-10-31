@@ -1,44 +1,15 @@
 //! Explicit continuations keep guest calls off the Rust stack.
 
-use super::*;
-
 mod calls;
 mod cleanup;
 mod statements;
 mod unwind;
 
-pub(super) fn evaluate(interp: &mut Interp<'_>, frame: &mut Frame, expr: ExprId) -> Flow<Value> {
-    let placeholder = interp.const_frame(frame.module);
-    let root = std::mem::replace(frame, placeholder);
-    let (result, root) = Machine::new(interp, root).run(expr);
-    *frame = root;
-    result
-}
+use super::*;
 
-/// Abandons what the parameter patterns left unbound, then evaluates the body.
-pub(super) fn evaluate_after(
-    interp: &mut Interp<'_>,
-    frame: &mut Frame,
-    bound: Vec<Bound>,
-    expr: ExprId,
-) -> Flow<Value> {
-    let placeholder = interp.const_frame(frame.module);
-    let root = std::mem::replace(frame, placeholder);
-    let mut machine = Machine::new(interp, root);
-    let action = machine.after_bindings(bound, Resume::Scoped(expr));
-    let (result, root) = machine.run_action(action);
-    *frame = root;
-    result
-}
-
-pub(super) fn refuse(interp: &mut Interp<'_>, frame: &mut Frame, panic: Panic) -> Flow<Value> {
-    let placeholder = interp.const_frame(frame.module);
-    let root = std::mem::replace(frame, placeholder);
-    let (result, root) =
-        Machine::new(interp, root).run_action(Action::Signal(Signal::Panic(panic)));
-    *frame = root;
-    result
-}
+/// What one pattern binding discards: the resources in fields a terminal `..`
+/// omits, and, through the drop plan at the pattern's span, its `_` parts.
+pub(super) type Bound = (VecDeque<(FnId, Value)>, Span);
 
 enum Action {
     Eval(ExprId),
@@ -157,15 +128,6 @@ pub(super) struct OwnedDrop {
     moved: Vec<Vec<u32>>,
 }
 
-impl From<Drop> for OwnedDrop {
-    fn from(drop: Drop) -> Self {
-        Self {
-            slot: drop.slot,
-            moved: drop.moved,
-        }
-    }
-}
-
 impl OwnedDrop {
     pub(super) fn parameters(count: u32) -> Vec<Self> {
         (0..count)
@@ -175,6 +137,15 @@ impl OwnedDrop {
                 moved: Vec::new(),
             })
             .collect()
+    }
+}
+
+impl From<Drop> for OwnedDrop {
+    fn from(drop: Drop) -> Self {
+        Self {
+            slot: drop.slot,
+            moved: drop.moved,
+        }
     }
 }
 
@@ -227,10 +198,6 @@ enum AfterCleanup {
     Signal(Signal),
     Value(Value),
 }
-
-/// What one pattern binding discards: the resources in fields a terminal `..`
-/// omits, and, through the drop plan at the pattern's span, its `_` parts.
-pub(super) type Bound = (VecDeque<(FnId, Value)>, Span);
 
 /// The steps that follow a binding, run in order.
 enum Resume {
@@ -780,22 +747,6 @@ impl Machine<'_, '_> {
         )
     }
 
-    fn next_aggregate(&mut self, mut state: AggregateState, kind: AggregateKind) -> Action {
-        if state.next == state.elems.len() {
-            for expr in state.elems.iter().copied() {
-                self.forget_expr(expr);
-            }
-            return Action::Value(match kind {
-                AggregateKind::List => Value::List(WzList::new(state.values)),
-                AggregateKind::Tuple => Value::Tuple(Heap::new(state.values)),
-            });
-        }
-        let expr = state.elems[state.next];
-        state.next += 1;
-        self.conts.push(Cont::Aggregate(state, kind));
-        Action::Eval(expr)
-    }
-
     fn next_map(&mut self, mut state: MapState) -> Action {
         if state.next == state.entries.len() {
             for (key, value) in state.entries.iter().copied() {
@@ -813,6 +764,22 @@ impl Machine<'_, '_> {
         let key = state.entries[state.next].0;
         self.conts.push(Cont::MapKey(state));
         Action::Eval(key)
+    }
+
+    fn next_aggregate(&mut self, mut state: AggregateState, kind: AggregateKind) -> Action {
+        if state.next == state.elems.len() {
+            for expr in state.elems.iter().copied() {
+                self.forget_expr(expr);
+            }
+            return Action::Value(match kind {
+                AggregateKind::List => Value::List(WzList::new(state.values)),
+                AggregateKind::Tuple => Value::Tuple(Heap::new(state.values)),
+            });
+        }
+        let expr = state.elems[state.next];
+        state.next += 1;
+        self.conts.push(Cont::Aggregate(state, kind));
+        Action::Eval(expr)
     }
 }
 
@@ -1507,6 +1474,39 @@ impl Machine<'_, '_> {
         frame.temps.push(slot);
         Action::Value(value)
     }
+}
+
+pub(super) fn evaluate(interp: &mut Interp<'_>, frame: &mut Frame, expr: ExprId) -> Flow<Value> {
+    let placeholder = interp.const_frame(frame.module);
+    let root = std::mem::replace(frame, placeholder);
+    let (result, root) = Machine::new(interp, root).run(expr);
+    *frame = root;
+    result
+}
+
+/// Abandons what the parameter patterns left unbound, then evaluates the body.
+pub(super) fn evaluate_after(
+    interp: &mut Interp<'_>,
+    frame: &mut Frame,
+    bound: Vec<Bound>,
+    expr: ExprId,
+) -> Flow<Value> {
+    let placeholder = interp.const_frame(frame.module);
+    let root = std::mem::replace(frame, placeholder);
+    let mut machine = Machine::new(interp, root);
+    let action = machine.after_bindings(bound, Resume::Scoped(expr));
+    let (result, root) = machine.run_action(action);
+    *frame = root;
+    result
+}
+
+pub(super) fn refuse(interp: &mut Interp<'_>, frame: &mut Frame, panic: Panic) -> Flow<Value> {
+    let placeholder = interp.const_frame(frame.module);
+    let root = std::mem::replace(frame, placeholder);
+    let (result, root) =
+        Machine::new(interp, root).run_action(Action::Signal(Signal::Panic(panic)));
+    *frame = root;
+    result
 }
 
 #[cfg(test)]

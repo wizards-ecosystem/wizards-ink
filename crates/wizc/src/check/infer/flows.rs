@@ -8,8 +8,9 @@
 //! the expected type's once the body's types are final, contravariantly in a
 //! parameter and covariantly in a result.
 
-use super::*;
 use crate::check::transaction::copy::{BeforeImage, record};
+
+use super::*;
 
 /// The row of the position a function value flows into, beside the value's
 /// own row.
@@ -18,16 +19,6 @@ pub(super) struct PendingFlow {
     expr: ExprId,
     row: Row,
     own: Row,
-}
-
-/// A row nested in a flowing function's type, beside the row it was copied
-/// to. `widens` when the copy may hold more than the original: in a result.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct PendingRowCheck {
-    span: Span,
-    own: Row,
-    copied: Row,
-    widens: bool,
 }
 
 impl retire::Retirement for PendingFlow {
@@ -45,6 +36,16 @@ impl BeforeImage for PendingFlow {
         record(budget)?;
         Ok(self.clone())
     }
+}
+
+/// A row nested in a flowing function's type, beside the row it was copied
+/// to. `widens` when the copy may hold more than the original: in a result.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct PendingRowCheck {
+    span: Span,
+    own: Row,
+    copied: Row,
+    widens: bool,
 }
 
 impl retire::Retirement for PendingRowCheck {
@@ -120,150 +121,6 @@ impl Checker<'_> {
         let result = self.unify_at(&arm, &joined, span, what);
         retire::finish(self.budget, arm, result)?;
         Ok(joined)
-    }
-
-    fn union_row(&mut self, arm: &Ty, joined: &Ty) -> CheckResult<Option<Row>> {
-        let arm = self.shallow(arm)?;
-        let joined = self.shallow(joined)?;
-        let rows = match (&arm, &joined) {
-            (Ty::Fn(_, _, left), Ty::Fn(_, _, right)) => Some((
-                self.u.row_in(left, self.budget)?,
-                self.u.row_in(right, self.budget)?,
-            )),
-            _ => None,
-        };
-        retire::finish(self.budget, arm, Ok(()))?;
-        retire::finish(self.budget, joined, Ok(()))?;
-        let Some((Row::Uses(left), Row::Uses(right))) = rows else {
-            return Ok(None);
-        };
-        if left == right {
-            return Ok(None);
-        }
-        let mut effects = crate::check::effects::EffectSet::new_in(self.budget)?;
-        for &effect in left.effects().iter().chain(right.effects()) {
-            self.budget.work(1)?;
-            effects.insert_in(self.budget, effect)?;
-        }
-        let row = self.world.declared_row_in(self.budget, &effects)?;
-        effects.retire_in(self.budget)?;
-        Ok(Some(Row::Uses(row)))
-    }
-
-    fn with_own_row(&mut self, ty: &Ty, row: Row) -> CheckResult<Ty> {
-        let mut shallow = self.shallow(ty)?;
-        let Ty::Fn(params, ret, _) = &mut shallow else {
-            unreachable!("a branch's function type")
-        };
-        let (params, ret) = (std::mem::take(params), ret.take());
-        retire::finish(self.budget, shallow, Ok(()))?;
-        self.function_type(params, ret, row)
-    }
-
-    /// A copy of a function type with fresh rows, the flow of `expr` recorded;
-    /// `None` for any other type.
-    fn flowing(&mut self, expr: ExprId, found: &Ty, span: Span) -> CheckResult<Option<Ty>> {
-        let shallow = self.shallow(found)?;
-        if !matches!(shallow, Ty::Fn(..)) {
-            retire::finish(self.budget, shallow, Ok(()))?;
-            return Ok(None);
-        }
-        let mut pending = Vec::new();
-        let mut pending_capacity = 0;
-        let mut values = Vec::new();
-        let mut values_capacity = 0;
-        reserve_vec(self.budget, &mut pending, &mut pending_capacity, 1)?;
-        pending.push(Step::Enter(shallow, true));
-        let mut top = None;
-        while let Some(step) = pending.pop() {
-            self.budget.work(1)?;
-            match step {
-                Step::Enter(ty, widens) => {
-                    let mut shallow = self.shallow(&ty)?;
-                    let Ty::Fn(params, ret, own) = &mut shallow else {
-                        retire::finish(self.budget, shallow, Ok(()))?;
-                        let required = values.len() + 1;
-                        reserve_vec(self.budget, &mut values, &mut values_capacity, required)?;
-                        values.push(ty);
-                        continue;
-                    };
-                    let (params, ret, own) = (std::mem::take(params), ret.take(), own.clone());
-                    retire::finish(self.budget, shallow, Ok(()))?;
-                    retire::finish(self.budget, ty, Ok(()))?;
-                    let required = pending.len() + params.len() + 2;
-                    reserve_vec(self.budget, &mut pending, &mut pending_capacity, required)?;
-                    pending.push(Step::Finish {
-                        count: params.len(),
-                        own,
-                        widens,
-                    });
-                    pending.push(Step::Enter(ret, widens));
-                    for param in params.into_iter().rev() {
-                        self.budget.work(1)?;
-                        pending.push(Step::Enter(param, !widens));
-                    }
-                }
-                Step::Finish { count, own, widens } => {
-                    let ret = values.pop().expect("a flowing function's result");
-                    let params = values.split_off(values.len() - count);
-                    let copied = self.fresh_row()?;
-                    if pending.is_empty() {
-                        top = Some((copied.clone(), own));
-                    } else {
-                        self.push_row_check(PendingRowCheck {
-                            span,
-                            own,
-                            copied: copied.clone(),
-                            widens,
-                        })?;
-                    }
-                    let ty = materialize::function_type(self.budget, params, ret, copied)?;
-                    let required = values.len() + 1;
-                    reserve_vec(self.budget, &mut values, &mut values_capacity, required)?;
-                    values.push(ty);
-                }
-            }
-        }
-        let ty = values.pop().expect("a flowing function type");
-        let (row, own) = top.expect("a flowing function's own row");
-        self.push_flow(PendingFlow { expr, row, own })?;
-        let ty = self.share_type(ty)?;
-        Ok(Some(ty))
-    }
-
-    fn push_flow(&mut self, flow: PendingFlow) -> CheckResult<()> {
-        if self.recovery_boundary().is_some() {
-            return retire::finish(self.budget, flow, Ok(()));
-        }
-        let prepared = match self
-            .flows
-            .prepare_push_in(self.budget, &mut self.resources.flows)
-        {
-            Ok(prepared) => prepared,
-            Err(error) => return retire::finish(self.budget, flow, Err(error)),
-        };
-        let producer = match prepared.producer() {
-            Ok(producer) => producer,
-            Err(error) => return retire::finish(self.budget, flow, Err(error)),
-        };
-        producer.publish(|| flow)?;
-        Ok(())
-    }
-
-    fn push_row_check(&mut self, check: PendingRowCheck) -> CheckResult<()> {
-        let prepared = match self
-            .row_checks
-            .prepare_push_in(self.budget, &mut self.resources.row_checks)
-        {
-            Ok(prepared) => prepared,
-            Err(error) => return retire::finish(self.budget, check, Err(error)),
-        };
-        let producer = match prepared.producer() {
-            Ok(producer) => producer,
-            Err(error) => return retire::finish(self.budget, check, Err(error)),
-        };
-        producer.publish(|| check)?;
-        Ok(())
     }
 
     /// Holds a nested row to the row it was copied to. A row still unknown is
@@ -377,6 +234,150 @@ impl Checker<'_> {
         let row = self.u.row_in(&flow.row, self.budget)?;
         let result = finalize::insert_flow(self, flow.expr, row);
         retire::finish(self.budget, flow, result)
+    }
+
+    /// A copy of a function type with fresh rows, the flow of `expr` recorded;
+    /// `None` for any other type.
+    fn flowing(&mut self, expr: ExprId, found: &Ty, span: Span) -> CheckResult<Option<Ty>> {
+        let shallow = self.shallow(found)?;
+        if !matches!(shallow, Ty::Fn(..)) {
+            retire::finish(self.budget, shallow, Ok(()))?;
+            return Ok(None);
+        }
+        let mut pending = Vec::new();
+        let mut pending_capacity = 0;
+        let mut values = Vec::new();
+        let mut values_capacity = 0;
+        reserve_vec(self.budget, &mut pending, &mut pending_capacity, 1)?;
+        pending.push(Step::Enter(shallow, true));
+        let mut top = None;
+        while let Some(step) = pending.pop() {
+            self.budget.work(1)?;
+            match step {
+                Step::Enter(ty, widens) => {
+                    let mut shallow = self.shallow(&ty)?;
+                    let Ty::Fn(params, ret, own) = &mut shallow else {
+                        retire::finish(self.budget, shallow, Ok(()))?;
+                        let required = values.len() + 1;
+                        reserve_vec(self.budget, &mut values, &mut values_capacity, required)?;
+                        values.push(ty);
+                        continue;
+                    };
+                    let (params, ret, own) = (std::mem::take(params), ret.take(), own.clone());
+                    retire::finish(self.budget, shallow, Ok(()))?;
+                    retire::finish(self.budget, ty, Ok(()))?;
+                    let required = pending.len() + params.len() + 2;
+                    reserve_vec(self.budget, &mut pending, &mut pending_capacity, required)?;
+                    pending.push(Step::Finish {
+                        count: params.len(),
+                        own,
+                        widens,
+                    });
+                    pending.push(Step::Enter(ret, widens));
+                    for param in params.into_iter().rev() {
+                        self.budget.work(1)?;
+                        pending.push(Step::Enter(param, !widens));
+                    }
+                }
+                Step::Finish { count, own, widens } => {
+                    let ret = values.pop().expect("a flowing function's result");
+                    let params = values.split_off(values.len() - count);
+                    let copied = self.fresh_row()?;
+                    if pending.is_empty() {
+                        top = Some((copied.clone(), own));
+                    } else {
+                        self.push_row_check(PendingRowCheck {
+                            span,
+                            own,
+                            copied: copied.clone(),
+                            widens,
+                        })?;
+                    }
+                    let ty = materialize::function_type(self.budget, params, ret, copied)?;
+                    let required = values.len() + 1;
+                    reserve_vec(self.budget, &mut values, &mut values_capacity, required)?;
+                    values.push(ty);
+                }
+            }
+        }
+        let ty = values.pop().expect("a flowing function type");
+        let (row, own) = top.expect("a flowing function's own row");
+        self.push_flow(PendingFlow { expr, row, own })?;
+        let ty = self.share_type(ty)?;
+        Ok(Some(ty))
+    }
+
+    fn union_row(&mut self, arm: &Ty, joined: &Ty) -> CheckResult<Option<Row>> {
+        let arm = self.shallow(arm)?;
+        let joined = self.shallow(joined)?;
+        let rows = match (&arm, &joined) {
+            (Ty::Fn(_, _, left), Ty::Fn(_, _, right)) => Some((
+                self.u.row_in(left, self.budget)?,
+                self.u.row_in(right, self.budget)?,
+            )),
+            _ => None,
+        };
+        retire::finish(self.budget, arm, Ok(()))?;
+        retire::finish(self.budget, joined, Ok(()))?;
+        let Some((Row::Uses(left), Row::Uses(right))) = rows else {
+            return Ok(None);
+        };
+        if left == right {
+            return Ok(None);
+        }
+        let mut effects = crate::check::effects::EffectSet::new_in(self.budget)?;
+        for &effect in left.effects().iter().chain(right.effects()) {
+            self.budget.work(1)?;
+            effects.insert_in(self.budget, effect)?;
+        }
+        let row = self.world.declared_row_in(self.budget, &effects)?;
+        effects.retire_in(self.budget)?;
+        Ok(Some(Row::Uses(row)))
+    }
+
+    fn with_own_row(&mut self, ty: &Ty, row: Row) -> CheckResult<Ty> {
+        let mut shallow = self.shallow(ty)?;
+        let Ty::Fn(params, ret, _) = &mut shallow else {
+            unreachable!("a branch's function type")
+        };
+        let (params, ret) = (std::mem::take(params), ret.take());
+        retire::finish(self.budget, shallow, Ok(()))?;
+        self.function_type(params, ret, row)
+    }
+
+    fn push_row_check(&mut self, check: PendingRowCheck) -> CheckResult<()> {
+        let prepared = match self
+            .row_checks
+            .prepare_push_in(self.budget, &mut self.resources.row_checks)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return retire::finish(self.budget, check, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return retire::finish(self.budget, check, Err(error)),
+        };
+        producer.publish(|| check)?;
+        Ok(())
+    }
+
+    fn push_flow(&mut self, flow: PendingFlow) -> CheckResult<()> {
+        if self.recovery_boundary().is_some() {
+            return retire::finish(self.budget, flow, Ok(()));
+        }
+        let prepared = match self
+            .flows
+            .prepare_push_in(self.budget, &mut self.resources.flows)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return retire::finish(self.budget, flow, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return retire::finish(self.budget, flow, Err(error)),
+        };
+        producer.publish(|| flow)?;
+        Ok(())
     }
 }
 

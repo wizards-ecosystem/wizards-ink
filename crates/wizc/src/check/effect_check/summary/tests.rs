@@ -1,50 +1,11 @@
 use super::*;
-use crate::check::effects::EffectId;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+
 use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-fn exact_boundary(
-    work: u64,
-    storage: u64,
-    operation: impl Fn(&dyn Budget) -> Result<(), CompilerError>,
-) {
-    let exact = limited(work, storage);
-    operation(&exact).unwrap();
-    assert_eq!(
-        exact.usage(),
-        CompilerUsage {
-            work,
-            storage,
-            ..CompilerUsage::default()
-        }
-    );
-
-    let work_one_under = limited(work - 1, storage);
-    assert!(matches!(
-        operation(&work_one_under),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-
-    let storage_one_under = limited(work, storage - 1);
-    assert!(matches!(
-        operation(&storage_one_under),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-}
+use crate::check::effects::EffectId;
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
 #[derive(Clone, Copy)]
 enum AdmissionStop {
@@ -120,6 +81,47 @@ impl Budget for AdmissionBudget {
             AdmissionStop::Panic => panic!("retirement admission {target}"),
         }
     }
+}
+
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn exact_boundary(
+    work: u64,
+    storage: u64,
+    operation: impl Fn(&dyn Budget) -> Result<(), CompilerError>,
+) {
+    let exact = limited(work, storage);
+    operation(&exact).unwrap();
+    assert_eq!(
+        exact.usage(),
+        CompilerUsage {
+            work,
+            storage,
+            ..CompilerUsage::default()
+        }
+    );
+
+    let work_one_under = limited(work - 1, storage);
+    assert!(matches!(
+        operation(&work_one_under),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+
+    let storage_one_under = limited(work, storage - 1);
+    assert!(matches!(
+        operation(&storage_one_under),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
 }
 
 fn assert_owner_boundaries(

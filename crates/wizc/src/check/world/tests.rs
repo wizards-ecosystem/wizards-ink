@@ -1,10 +1,60 @@
-use super::overlap::overlaps;
 use super::*;
+
 use crate::check::types::materialize::{Controlled, Ordinary, Producer};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };
+
+use super::overlap::overlaps;
+
+/// An interface, a struct whose fields repeat a name, and a conformance:
+/// signature lowering reads all three.
+const LATE_SIGNATURES: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Record {
+    value: Int
+    value: Int
+}
+
+conform Record to Describe {
+    fn describe(record: Record) -> String {
+        \"record\"
+    }
+}
+";
+
+/// A conformance whose implementation returns the wrong type.
+const LATE_CONFORMANCES: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {}
+
+conform Point to Describe {
+    fn describe(point: Point) -> Int {
+        0
+    }
+}
+";
+
+/// A bound that names a trait with arguments, and a conformance to a trait.
+const REFUSED_BOUNDS: &str = "interface Describe {
+    fn describe(value: Self) -> String
+}
+
+struct Point {}
+
+fn show<T: Ord<Int>>(value: T) {}
+
+conform Point to Ord {
+    fn describe(point: Point) -> String {
+        \"point\"
+    }
+}
+";
 
 #[derive(Clone, Copy)]
 enum PreludeSortStop {
@@ -43,6 +93,464 @@ impl Budget for StopAtPreludeSort {
             }
             PreludeSortStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LoweringPublicationStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtDiagnosticAppend {
+    control: CompilerControl,
+    stop: LoweringPublicationStop,
+    diagnostic_seen: std::cell::Cell<bool>,
+    stopped_at: std::cell::Cell<Option<CompilerUsage>>,
+}
+
+impl StopAtDiagnosticAppend {
+    fn new(stop: LoweringPublicationStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            stop,
+            diagnostic_seen: std::cell::Cell::new(false),
+            stopped_at: std::cell::Cell::new(None),
+        }
+    }
+}
+
+impl Budget for StopAtDiagnosticAppend {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if usage.diagnostics > 0 {
+            self.diagnostic_seen.set(true);
+            return Ok(());
+        }
+        let append_node = usage
+            == (CompilerUsage {
+                storage: crate::compiler_control::LOGICAL_NODE_BYTES,
+                ..CompilerUsage::default()
+            });
+        if !self.diagnostic_seen.get() || !append_node || self.stopped_at.get().is_some() {
+            return Ok(());
+        }
+        self.stopped_at.set(Some(self.control.usage()));
+        match self.stop {
+            LoweringPublicationStop::Error => {
+                Err(self.control.stop_error(CompilerError::Invalidated))
+            }
+            LoweringPublicationStop::Cancel => {
+                assert!(self.control.cancel_handle().cancel());
+                Ok(())
+            }
+            LoweringPublicationStop::Panic => panic!("diagnostic append node"),
+        }
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LateBoundary {
+    LowerSignatures,
+    OpaqueCopy,
+    Overloads,
+    PublicSignatures,
+    ResourceCleanups,
+    Conformances,
+}
+
+struct LateFixture {
+    kind: LateBoundary,
+    world: World,
+    module: ast::Module,
+    module_id: ModuleId,
+    primary: StructId,
+    diagnostics: Vec<Diagnostic>,
+    storage: TableStorage,
+}
+
+impl LateFixture {
+    fn new(kind: LateBoundary) -> Self {
+        let mut module = match kind {
+            LateBoundary::LowerSignatures => late_source(LATE_SIGNATURES),
+            LateBoundary::Conformances => late_source(LATE_CONFORMANCES),
+            _ => ast::Module::default(),
+        };
+        module.exprs.push(ast::Expr {
+            kind: ast::ExprKind::Tuple(Vec::new()),
+            span: Span::new(0, 1),
+        });
+        match kind {
+            LateBoundary::LowerSignatures | LateBoundary::Conformances => {}
+            LateBoundary::OpaqueCopy => {
+                module.items.extend([
+                    late_struct("Linear", 2, true, false, false),
+                    late_struct("Hidden", 3, false, true, true),
+                ]);
+            }
+            LateBoundary::Overloads => {
+                for index in 0..2 {
+                    module.items.push(ast::Item::Fn(ast::FnDef {
+                        site: ast::ItemId::Item(index),
+                        docs: String::new(),
+                        name: late_name("f", 2 + index),
+                        generics: Vec::new(),
+                        params: Vec::new(),
+                        ret: None,
+                        uses: None,
+                        sig_end: 0,
+                        body: ast::ExprId(0),
+                        is_pub: false,
+                        span: Span::new(2 + index, 3 + index),
+                        conformance: None,
+                    }));
+                }
+            }
+            LateBoundary::PublicSignatures => {
+                module.items.extend([
+                    late_struct("Hidden", 2, false, false, false),
+                    late_struct("Visible", 3, false, false, true),
+                ]);
+            }
+            LateBoundary::ResourceCleanups => {
+                module
+                    .items
+                    .push(late_struct("Handle", 2, true, false, false));
+            }
+        }
+        let mut world = World::new();
+        let mut registration = Vec::new();
+        let module_id = world.register_module("late", &module, &mut registration);
+        assert!(registration.is_empty());
+        let primary_name = match kind {
+            LateBoundary::LowerSignatures => "Record",
+            LateBoundary::OpaqueCopy | LateBoundary::PublicSignatures => "Hidden",
+            LateBoundary::Overloads => "Range",
+            LateBoundary::ResourceCleanups => "Handle",
+            LateBoundary::Conformances => "Point",
+        };
+        let primary = if matches!(kind, LateBoundary::Overloads) {
+            world.range
+        } else {
+            match world.module(module_id).types[primary_name] {
+                TypeDef::Struct(id) => id,
+                TypeDef::Enum(_) => unreachable!(),
+            }
+        };
+        match kind {
+            LateBoundary::OpaqueCopy => {
+                let linear = match world.module(module_id).types["Linear"] {
+                    TypeDef::Struct(id) => id,
+                    TypeDef::Enum(_) => unreachable!(),
+                };
+                let hidden = match world.module(module_id).types["Hidden"] {
+                    TypeDef::Struct(id) => id,
+                    TypeDef::Enum(_) => unreachable!(),
+                };
+                world.structs[hidden.0 as usize]
+                    .fields
+                    .push(("value".into(), Ty::Struct(linear, Vec::new())));
+            }
+            LateBoundary::PublicSignatures => {
+                let visible = match world.module(module_id).types["Visible"] {
+                    TypeDef::Struct(id) => id,
+                    TypeDef::Enum(_) => unreachable!(),
+                };
+                world.structs[visible.0 as usize]
+                    .fields
+                    .push(("value".into(), Ty::Struct(primary, Vec::new())));
+            }
+            LateBoundary::ResourceCleanups => {
+                world.structs[primary.0 as usize].close = Some(FnId(u32::MAX));
+            }
+            LateBoundary::Conformances => {
+                let budget = CompilerControl::new(CompilerProfile::default());
+                let mut lowered = Vec::new();
+                world
+                    .lower_signatures(
+                        &budget,
+                        module_id,
+                        &module,
+                        &mut lowered,
+                        &TableStorage::default(),
+                    )
+                    .unwrap();
+                assert!(lowered.is_empty(), "{lowered:?}");
+            }
+            _ => {}
+        }
+        Self {
+            kind,
+            world,
+            module,
+            module_id,
+            primary,
+            diagnostics: vec![Diagnostic::error("prefix", Span::new(0, 1), "earlier")],
+            storage: TableStorage::default(),
+        }
+    }
+
+    fn run(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        match self.kind {
+            LateBoundary::LowerSignatures => self
+                .world
+                .lower_signatures(
+                    budget,
+                    self.module_id,
+                    &self.module,
+                    &mut self.diagnostics,
+                    &self.storage,
+                )
+                .map(drop),
+            LateBoundary::OpaqueCopy => self.world.validate_opaque_copy_contracts_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
+            LateBoundary::Overloads => self.world.check_overloads_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
+            LateBoundary::PublicSignatures => self.world.check_public_signatures_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
+            LateBoundary::ResourceCleanups => self.world.resolve_resource_cleanups_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
+            LateBoundary::Conformances => self.world.check_conformances_in(
+                budget,
+                self.module_id,
+                &mut self.diagnostics,
+                &self.storage,
+            ),
+        }
+    }
+
+    fn assert_unchanged(&self) {
+        assert_eq!(
+            self.diagnostics
+                .iter()
+                .map(|value| value.code)
+                .collect::<Vec<_>>(),
+            ["prefix"],
+            "{:?}",
+            self.kind
+        );
+        match self.kind {
+            LateBoundary::LowerSignatures => {
+                assert!(self.world.struct_info(self.primary).fields.is_empty());
+                let interface = self.world.interfaces.last().expect("the interface");
+                assert!(interface.requirements[0].params.is_empty());
+                let conformance = self.world.conformances.last().expect("the conformance");
+                assert_eq!((conformance.head, conformance.interface), (None, None));
+            }
+            LateBoundary::ResourceCleanups => {
+                assert_eq!(
+                    self.world.struct_info(self.primary).close,
+                    Some(FnId(u32::MAX))
+                );
+            }
+            _ => {}
+        }
+    }
+
+    fn assert_committed(&self) {
+        let expected = match self.kind {
+            LateBoundary::LowerSignatures => "duplicate-field",
+            LateBoundary::OpaqueCopy => "opaque-copy-contract",
+            LateBoundary::Overloads => "duplicate-name",
+            LateBoundary::PublicSignatures => "private-in-public",
+            LateBoundary::ResourceCleanups => "resource-without-close",
+            LateBoundary::Conformances => "requirement-mismatch",
+        };
+        assert_eq!(
+            self.diagnostics
+                .iter()
+                .map(|value| value.code)
+                .collect::<Vec<_>>(),
+            ["prefix", expected],
+            "{:?}",
+            self.kind
+        );
+        match self.kind {
+            LateBoundary::LowerSignatures => {
+                assert_eq!(self.world.struct_info(self.primary).fields.len(), 1);
+                let interface = self.world.interfaces.last().expect("the interface");
+                assert_eq!(interface.requirements[0].params.len(), 1);
+                let conformance = self.world.conformances.last().expect("the conformance");
+                assert_eq!(
+                    conformance.head,
+                    Some(super::conformances::Head::Struct(self.primary))
+                );
+                assert!(conformance.implementations[0].is_some());
+            }
+            LateBoundary::ResourceCleanups => {
+                assert_eq!(self.world.struct_info(self.primary).close, None);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FinalPollStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtPoll {
+    control: CompilerControl,
+    target: usize,
+    polls: std::cell::Cell<usize>,
+    stop: Option<FinalPollStop>,
+}
+
+impl StopAtPoll {
+    fn counting() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target: usize::MAX,
+            polls: std::cell::Cell::new(0),
+            stop: None,
+        }
+    }
+
+    fn stopping(target: usize, stop: FinalPollStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            polls: std::cell::Cell::new(0),
+            stop: Some(stop),
+        }
+    }
+}
+
+impl Budget for StopAtPoll {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == self.target {
+            match self.stop.expect("a configured final-poll stop") {
+                FinalPollStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::Invalidated));
+                }
+                FinalPollStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                }
+                FinalPollStop::Panic => panic!("late world final poll"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PassStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+/// Counts admissions and polls, and stops at one of them when armed, keeping
+/// the bill at the stop.
+struct PassStopBudget {
+    control: CompilerControl,
+    target: Option<(bool, usize, PassStop)>,
+    admissions: std::cell::Cell<usize>,
+    polls: std::cell::Cell<usize>,
+    usage_at_stop: std::cell::Cell<Option<CompilerUsage>>,
+}
+
+impl PassStopBudget {
+    fn new(target: Option<(bool, usize, PassStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            admissions: std::cell::Cell::new(0),
+            polls: std::cell::Cell::new(0),
+            usage_at_stop: std::cell::Cell::new(None),
+        }
+    }
+
+    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
+        let Some((at_admission, at, stop)) = self.target else {
+            return Ok(());
+        };
+        if at_admission != admission || at != index {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            PassStop::Error => Err(CompilerError::Invalidated),
+            PassStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            PassStop::Panic => panic!("injected stop in the conformance pass"),
+        }
+    }
+}
+
+impl Budget for PassStopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        self.stop(false, poll)?;
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let admission = self.admissions.get() + 1;
+        self.admissions.set(admission);
+        self.stop(true, admission)
     }
 }
 
@@ -89,6 +597,126 @@ fn publication_usage(
     let usage = control.usage();
     control.try_publish()?;
     Ok(usage)
+}
+
+fn missing_type_module() -> ast::Module {
+    let span = Span::new(3, 7);
+    let mut module = ast::Module::default();
+    module.types.push(ast::TypeRef {
+        kind: ast::TypeRefKind::Path {
+            segments: vec![ast::Name {
+                text: "Missing".into(),
+                span,
+            }],
+            args: Vec::new(),
+        },
+        span,
+    });
+    module
+}
+
+fn lower_missing_type(profile: CompilerProfile) -> Result<CompilerUsage, CompilerError> {
+    let budget = CompilerControl::new(profile);
+    let module = missing_type_module();
+    let (ty, diagnostics) = World::new().lower_type(
+        &budget,
+        ModuleId(0),
+        &module,
+        &[],
+        &[],
+        ast::TypeId(0),
+        &mut || Ok(Row::free()),
+    )?;
+    assert_eq!(ty, Ty::Error);
+    assert_eq!(diagnostics.as_ref().len(), 1);
+    assert_eq!(diagnostics.as_ref()[0].code, "unknown-type");
+    assert_eq!(
+        diagnostics.as_ref()[0].message,
+        "cannot find type `Missing`"
+    );
+    retire::finish(&budget, ty, Ok(()))?;
+    diagnostics.retire_in(&budget)?;
+    let usage = budget.usage();
+    budget.try_publish()?;
+    Ok(usage)
+}
+
+fn late_source(source: &str) -> ast::Module {
+    let lowered = crate::lower::lower(source).unwrap();
+    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
+    lowered.module.clone()
+}
+
+fn late_name(text: &str, start: u32) -> ast::Name {
+    ast::Name {
+        text: text.into(),
+        span: Span::new(start, start + 1),
+    }
+}
+
+fn late_struct(name: &str, start: u32, resource: bool, opaque: bool, public: bool) -> ast::Item {
+    ast::Item::Struct(ast::StructDef {
+        docs: String::new(),
+        is_resource: resource,
+        is_opaque: opaque,
+        name: late_name(name, start),
+        generics: Vec::new(),
+        fields: Vec::new(),
+        is_pub: public,
+        span: Span::new(start, start + 1),
+    })
+}
+
+fn late_boundary_usage(
+    kind: LateBoundary,
+    profile: CompilerProfile,
+) -> Result<CompilerUsage, CompilerError> {
+    let budget = CompilerControl::new(profile);
+    let mut fixture = LateFixture::new(kind);
+    fixture.run(&budget)?;
+    fixture.assert_committed();
+    let usage = budget.usage();
+    budget.try_publish()?;
+    Ok(usage)
+}
+
+/// Runs `run` on a fresh `setup()` to count its admissions and polls, then
+/// stops it at each with an error, a cancellation and a panic: each stop comes
+/// back as itself, nothing is charged after it, and `unchanged` holds of what
+/// the stopped run left.
+fn sweep_stops<S>(
+    setup: impl Fn() -> S,
+    run: impl Fn(&mut S, &PassStopBudget) -> Result<(), CompilerError>,
+    committed: impl FnOnce(&S),
+    unchanged: impl Fn(&S),
+) {
+    let counting = PassStopBudget::new(None);
+    let mut state = setup();
+    run(&mut state, &counting).unwrap();
+    committed(&state);
+    let targets = (1..=counting.admissions.get())
+        .map(|index| (true, index))
+        .chain((1..=counting.polls.get()).map(|index| (false, index)));
+    for (admission, index) in targets {
+        for stop in [PassStop::Error, PassStop::Cancel, PassStop::Panic] {
+            let budget = PassStopBudget::new(Some((admission, index, stop)));
+            let mut state = setup();
+            let result =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut state, &budget)));
+            match (stop, result) {
+                (PassStop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
+                (PassStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+                (PassStop::Panic, Err(_)) => {}
+                _ => panic!("an unexpected outcome at {admission} {index}"),
+            }
+            assert_eq!(
+                budget.control.usage(),
+                budget.usage_at_stop.get().expect("the stop was reached"),
+                "charged after a stop at {admission} {index}"
+            );
+            unchanged(&state);
+        }
+    }
 }
 
 #[test]
@@ -355,48 +983,6 @@ fn overload_parameters_require_finite_consistent_bindings() {
     assert!(!overlaps(&Ty::Tuple(left), &Ty::Tuple(right)));
 }
 
-fn missing_type_module() -> ast::Module {
-    let span = Span::new(3, 7);
-    let mut module = ast::Module::default();
-    module.types.push(ast::TypeRef {
-        kind: ast::TypeRefKind::Path {
-            segments: vec![ast::Name {
-                text: "Missing".into(),
-                span,
-            }],
-            args: Vec::new(),
-        },
-        span,
-    });
-    module
-}
-
-fn lower_missing_type(profile: CompilerProfile) -> Result<CompilerUsage, CompilerError> {
-    let budget = CompilerControl::new(profile);
-    let module = missing_type_module();
-    let (ty, diagnostics) = World::new().lower_type(
-        &budget,
-        ModuleId(0),
-        &module,
-        &[],
-        &[],
-        ast::TypeId(0),
-        &mut || Ok(Row::free()),
-    )?;
-    assert_eq!(ty, Ty::Error);
-    assert_eq!(diagnostics.as_ref().len(), 1);
-    assert_eq!(diagnostics.as_ref()[0].code, "unknown-type");
-    assert_eq!(
-        diagnostics.as_ref()[0].message,
-        "cannot find type `Missing`"
-    );
-    retire::finish(&budget, ty, Ok(()))?;
-    diagnostics.retire_in(&budget)?;
-    let usage = budget.usage();
-    budget.try_publish()?;
-    Ok(usage)
-}
-
 #[test]
 fn controlled_type_lowering_has_exact_diagnostic_accounting() {
     let measured = lower_missing_type(CompilerProfile::default()).unwrap();
@@ -436,72 +1022,6 @@ fn controlled_type_lowering_has_exact_diagnostic_accounting() {
             lower_missing_type(limits.validate().unwrap()),
             Err(CompilerError::BudgetExceeded { .. })
         ));
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
-enum LoweringPublicationStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct StopAtDiagnosticAppend {
-    control: CompilerControl,
-    stop: LoweringPublicationStop,
-    diagnostic_seen: std::cell::Cell<bool>,
-    stopped_at: std::cell::Cell<Option<CompilerUsage>>,
-}
-
-impl StopAtDiagnosticAppend {
-    fn new(stop: LoweringPublicationStop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            stop,
-            diagnostic_seen: std::cell::Cell::new(false),
-            stopped_at: std::cell::Cell::new(None),
-        }
-    }
-}
-
-impl Budget for StopAtDiagnosticAppend {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if usage.diagnostics > 0 {
-            self.diagnostic_seen.set(true);
-            return Ok(());
-        }
-        let append_node = usage
-            == (CompilerUsage {
-                storage: crate::compiler_control::LOGICAL_NODE_BYTES,
-                ..CompilerUsage::default()
-            });
-        if !self.diagnostic_seen.get() || !append_node || self.stopped_at.get().is_some() {
-            return Ok(());
-        }
-        self.stopped_at.set(Some(self.control.usage()));
-        match self.stop {
-            LoweringPublicationStop::Error => {
-                Err(self.control.stop_error(CompilerError::Invalidated))
-            }
-            LoweringPublicationStop::Cancel => {
-                assert!(self.control.cancel_handle().cancel());
-                Ok(())
-            }
-            LoweringPublicationStop::Panic => panic!("diagnostic append node"),
-        }
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
     }
 }
 
@@ -680,329 +1200,6 @@ fn type_lowering_reports_a_row_after_the_types_it_follows() {
     diagnostics.retire_in(&budget).unwrap();
 }
 
-#[derive(Clone, Copy, Debug)]
-enum LateBoundary {
-    LowerSignatures,
-    OpaqueCopy,
-    Overloads,
-    PublicSignatures,
-    ResourceCleanups,
-    Conformances,
-}
-
-/// An interface, a struct whose fields repeat a name, and a conformance:
-/// signature lowering reads all three.
-const LATE_SIGNATURES: &str = "interface Describe {
-    fn describe(value: Self) -> String
-}
-
-struct Record {
-    value: Int
-    value: Int
-}
-
-conform Record to Describe {
-    fn describe(record: Record) -> String {
-        \"record\"
-    }
-}
-";
-
-/// A conformance whose implementation returns the wrong type.
-const LATE_CONFORMANCES: &str = "interface Describe {
-    fn describe(value: Self) -> String
-}
-
-struct Point {}
-
-conform Point to Describe {
-    fn describe(point: Point) -> Int {
-        0
-    }
-}
-";
-
-fn late_source(source: &str) -> ast::Module {
-    let lowered = crate::lower::lower(source).unwrap();
-    assert!(lowered.diagnostics.is_empty(), "{:?}", lowered.diagnostics);
-    lowered.module.clone()
-}
-
-fn late_name(text: &str, start: u32) -> ast::Name {
-    ast::Name {
-        text: text.into(),
-        span: Span::new(start, start + 1),
-    }
-}
-
-fn late_struct(name: &str, start: u32, resource: bool, opaque: bool, public: bool) -> ast::Item {
-    ast::Item::Struct(ast::StructDef {
-        docs: String::new(),
-        is_resource: resource,
-        is_opaque: opaque,
-        name: late_name(name, start),
-        generics: Vec::new(),
-        fields: Vec::new(),
-        is_pub: public,
-        span: Span::new(start, start + 1),
-    })
-}
-
-struct LateFixture {
-    kind: LateBoundary,
-    world: World,
-    module: ast::Module,
-    module_id: ModuleId,
-    primary: StructId,
-    diagnostics: Vec<Diagnostic>,
-    storage: TableStorage,
-}
-
-impl LateFixture {
-    fn new(kind: LateBoundary) -> Self {
-        let mut module = match kind {
-            LateBoundary::LowerSignatures => late_source(LATE_SIGNATURES),
-            LateBoundary::Conformances => late_source(LATE_CONFORMANCES),
-            _ => ast::Module::default(),
-        };
-        module.exprs.push(ast::Expr {
-            kind: ast::ExprKind::Tuple(Vec::new()),
-            span: Span::new(0, 1),
-        });
-        match kind {
-            LateBoundary::LowerSignatures | LateBoundary::Conformances => {}
-            LateBoundary::OpaqueCopy => {
-                module.items.extend([
-                    late_struct("Linear", 2, true, false, false),
-                    late_struct("Hidden", 3, false, true, true),
-                ]);
-            }
-            LateBoundary::Overloads => {
-                for index in 0..2 {
-                    module.items.push(ast::Item::Fn(ast::FnDef {
-                        site: ast::ItemId::Item(index),
-                        docs: String::new(),
-                        name: late_name("f", 2 + index),
-                        generics: Vec::new(),
-                        params: Vec::new(),
-                        ret: None,
-                        uses: None,
-                        sig_end: 0,
-                        body: ast::ExprId(0),
-                        is_pub: false,
-                        span: Span::new(2 + index, 3 + index),
-                        conformance: None,
-                    }));
-                }
-            }
-            LateBoundary::PublicSignatures => {
-                module.items.extend([
-                    late_struct("Hidden", 2, false, false, false),
-                    late_struct("Visible", 3, false, false, true),
-                ]);
-            }
-            LateBoundary::ResourceCleanups => {
-                module
-                    .items
-                    .push(late_struct("Handle", 2, true, false, false));
-            }
-        }
-        let mut world = World::new();
-        let mut registration = Vec::new();
-        let module_id = world.register_module("late", &module, &mut registration);
-        assert!(registration.is_empty());
-        let primary_name = match kind {
-            LateBoundary::LowerSignatures => "Record",
-            LateBoundary::OpaqueCopy | LateBoundary::PublicSignatures => "Hidden",
-            LateBoundary::Overloads => "Range",
-            LateBoundary::ResourceCleanups => "Handle",
-            LateBoundary::Conformances => "Point",
-        };
-        let primary = if matches!(kind, LateBoundary::Overloads) {
-            world.range
-        } else {
-            match world.module(module_id).types[primary_name] {
-                TypeDef::Struct(id) => id,
-                TypeDef::Enum(_) => unreachable!(),
-            }
-        };
-        match kind {
-            LateBoundary::OpaqueCopy => {
-                let linear = match world.module(module_id).types["Linear"] {
-                    TypeDef::Struct(id) => id,
-                    TypeDef::Enum(_) => unreachable!(),
-                };
-                let hidden = match world.module(module_id).types["Hidden"] {
-                    TypeDef::Struct(id) => id,
-                    TypeDef::Enum(_) => unreachable!(),
-                };
-                world.structs[hidden.0 as usize]
-                    .fields
-                    .push(("value".into(), Ty::Struct(linear, Vec::new())));
-            }
-            LateBoundary::PublicSignatures => {
-                let visible = match world.module(module_id).types["Visible"] {
-                    TypeDef::Struct(id) => id,
-                    TypeDef::Enum(_) => unreachable!(),
-                };
-                world.structs[visible.0 as usize]
-                    .fields
-                    .push(("value".into(), Ty::Struct(primary, Vec::new())));
-            }
-            LateBoundary::ResourceCleanups => {
-                world.structs[primary.0 as usize].close = Some(FnId(u32::MAX));
-            }
-            LateBoundary::Conformances => {
-                let budget = CompilerControl::new(CompilerProfile::default());
-                let mut lowered = Vec::new();
-                world
-                    .lower_signatures(
-                        &budget,
-                        module_id,
-                        &module,
-                        &mut lowered,
-                        &TableStorage::default(),
-                    )
-                    .unwrap();
-                assert!(lowered.is_empty(), "{lowered:?}");
-            }
-            _ => {}
-        }
-        Self {
-            kind,
-            world,
-            module,
-            module_id,
-            primary,
-            diagnostics: vec![Diagnostic::error("prefix", Span::new(0, 1), "earlier")],
-            storage: TableStorage::default(),
-        }
-    }
-
-    fn run(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        match self.kind {
-            LateBoundary::LowerSignatures => self
-                .world
-                .lower_signatures(
-                    budget,
-                    self.module_id,
-                    &self.module,
-                    &mut self.diagnostics,
-                    &self.storage,
-                )
-                .map(drop),
-            LateBoundary::OpaqueCopy => self.world.validate_opaque_copy_contracts_in(
-                budget,
-                self.module_id,
-                &mut self.diagnostics,
-                &self.storage,
-            ),
-            LateBoundary::Overloads => self.world.check_overloads_in(
-                budget,
-                self.module_id,
-                &mut self.diagnostics,
-                &self.storage,
-            ),
-            LateBoundary::PublicSignatures => self.world.check_public_signatures_in(
-                budget,
-                self.module_id,
-                &mut self.diagnostics,
-                &self.storage,
-            ),
-            LateBoundary::ResourceCleanups => self.world.resolve_resource_cleanups_in(
-                budget,
-                self.module_id,
-                &mut self.diagnostics,
-                &self.storage,
-            ),
-            LateBoundary::Conformances => self.world.check_conformances_in(
-                budget,
-                self.module_id,
-                &mut self.diagnostics,
-                &self.storage,
-            ),
-        }
-    }
-
-    fn assert_unchanged(&self) {
-        assert_eq!(
-            self.diagnostics
-                .iter()
-                .map(|value| value.code)
-                .collect::<Vec<_>>(),
-            ["prefix"],
-            "{:?}",
-            self.kind
-        );
-        match self.kind {
-            LateBoundary::LowerSignatures => {
-                assert!(self.world.struct_info(self.primary).fields.is_empty());
-                let interface = self.world.interfaces.last().expect("the interface");
-                assert!(interface.requirements[0].params.is_empty());
-                let conformance = self.world.conformances.last().expect("the conformance");
-                assert_eq!((conformance.head, conformance.interface), (None, None));
-            }
-            LateBoundary::ResourceCleanups => {
-                assert_eq!(
-                    self.world.struct_info(self.primary).close,
-                    Some(FnId(u32::MAX))
-                );
-            }
-            _ => {}
-        }
-    }
-
-    fn assert_committed(&self) {
-        let expected = match self.kind {
-            LateBoundary::LowerSignatures => "duplicate-field",
-            LateBoundary::OpaqueCopy => "opaque-copy-contract",
-            LateBoundary::Overloads => "duplicate-name",
-            LateBoundary::PublicSignatures => "private-in-public",
-            LateBoundary::ResourceCleanups => "resource-without-close",
-            LateBoundary::Conformances => "requirement-mismatch",
-        };
-        assert_eq!(
-            self.diagnostics
-                .iter()
-                .map(|value| value.code)
-                .collect::<Vec<_>>(),
-            ["prefix", expected],
-            "{:?}",
-            self.kind
-        );
-        match self.kind {
-            LateBoundary::LowerSignatures => {
-                assert_eq!(self.world.struct_info(self.primary).fields.len(), 1);
-                let interface = self.world.interfaces.last().expect("the interface");
-                assert_eq!(interface.requirements[0].params.len(), 1);
-                let conformance = self.world.conformances.last().expect("the conformance");
-                assert_eq!(
-                    conformance.head,
-                    Some(super::conformances::Head::Struct(self.primary))
-                );
-                assert!(conformance.implementations[0].is_some());
-            }
-            LateBoundary::ResourceCleanups => {
-                assert_eq!(self.world.struct_info(self.primary).close, None);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn late_boundary_usage(
-    kind: LateBoundary,
-    profile: CompilerProfile,
-) -> Result<CompilerUsage, CompilerError> {
-    let budget = CompilerControl::new(profile);
-    let mut fixture = LateFixture::new(kind);
-    fixture.run(&budget)?;
-    fixture.assert_committed();
-    let usage = budget.usage();
-    budget.try_publish()?;
-    Ok(usage)
-}
-
 #[test]
 fn late_world_boundaries_have_exact_and_one_under_bills() {
     for kind in [
@@ -1055,71 +1252,6 @@ fn late_world_boundaries_have_exact_and_one_under_bills() {
     }
 }
 
-#[derive(Clone, Copy)]
-enum FinalPollStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct StopAtPoll {
-    control: CompilerControl,
-    target: usize,
-    polls: std::cell::Cell<usize>,
-    stop: Option<FinalPollStop>,
-}
-
-impl StopAtPoll {
-    fn counting() -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target: usize::MAX,
-            polls: std::cell::Cell::new(0),
-            stop: None,
-        }
-    }
-
-    fn stopping(target: usize, stop: FinalPollStop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            polls: std::cell::Cell::new(0),
-            stop: Some(stop),
-        }
-    }
-}
-
-impl Budget for StopAtPoll {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if poll == self.target {
-            match self.stop.expect("a configured final-poll stop") {
-                FinalPollStop::Error => {
-                    return Err(self.control.stop_error(CompilerError::Invalidated));
-                }
-                FinalPollStop::Cancel => {
-                    assert!(self.control.cancel_handle().cancel());
-                }
-                FinalPollStop::Panic => panic!("late world final poll"),
-            }
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
 #[test]
 fn late_world_boundaries_publish_only_after_the_final_poll() {
     for kind in [
@@ -1153,120 +1285,6 @@ fn late_world_boundaries_publish_only_after_the_final_poll() {
     }
 }
 
-#[derive(Clone, Copy)]
-enum PassStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-/// Counts admissions and polls, and stops at one of them when armed, keeping
-/// the bill at the stop.
-struct PassStopBudget {
-    control: CompilerControl,
-    target: Option<(bool, usize, PassStop)>,
-    admissions: std::cell::Cell<usize>,
-    polls: std::cell::Cell<usize>,
-    usage_at_stop: std::cell::Cell<Option<CompilerUsage>>,
-}
-
-impl PassStopBudget {
-    fn new(target: Option<(bool, usize, PassStop)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            admissions: std::cell::Cell::new(0),
-            polls: std::cell::Cell::new(0),
-            usage_at_stop: std::cell::Cell::new(None),
-        }
-    }
-
-    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
-        let Some((at_admission, at, stop)) = self.target else {
-            return Ok(());
-        };
-        if at_admission != admission || at != index {
-            return Ok(());
-        }
-        self.usage_at_stop.set(Some(self.control.usage()));
-        match stop {
-            PassStop::Error => Err(CompilerError::Invalidated),
-            PassStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            PassStop::Panic => panic!("injected stop in the conformance pass"),
-        }
-    }
-}
-
-impl Budget for PassStopBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        self.stop(false, poll)?;
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        let admission = self.admissions.get() + 1;
-        self.admissions.set(admission);
-        self.stop(true, admission)
-    }
-}
-
-/// Runs `run` on a fresh `setup()` to count its admissions and polls, then
-/// stops it at each with an error, a cancellation and a panic: each stop comes
-/// back as itself, nothing is charged after it, and `unchanged` holds of what
-/// the stopped run left.
-fn sweep_stops<S>(
-    setup: impl Fn() -> S,
-    run: impl Fn(&mut S, &PassStopBudget) -> Result<(), CompilerError>,
-    committed: impl FnOnce(&S),
-    unchanged: impl Fn(&S),
-) {
-    let counting = PassStopBudget::new(None);
-    let mut state = setup();
-    run(&mut state, &counting).unwrap();
-    committed(&state);
-    let targets = (1..=counting.admissions.get())
-        .map(|index| (true, index))
-        .chain((1..=counting.polls.get()).map(|index| (false, index)));
-    for (admission, index) in targets {
-        for stop in [PassStop::Error, PassStop::Cancel, PassStop::Panic] {
-            let budget = PassStopBudget::new(Some((admission, index, stop)));
-            let mut state = setup();
-            let result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut state, &budget)));
-            match (stop, result) {
-                (PassStop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
-                (PassStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
-                (PassStop::Panic, Err(_)) => {}
-                _ => panic!("an unexpected outcome at {admission} {index}"),
-            }
-            assert_eq!(
-                budget.control.usage(),
-                budget.usage_at_stop.get().expect("the stop was reached"),
-                "charged after a stop at {admission} {index}"
-            );
-            unchanged(&state);
-        }
-    }
-}
-
 /// The conformance pass, an implementation's signature match and its report
 /// among it, stops at any admission or poll with that error, cancellation or
 /// panic, publishing nothing and charging nothing after the stop.
@@ -1279,22 +1297,6 @@ fn the_conformance_pass_stops_cleanly_at_every_admission_and_poll() {
         LateFixture::assert_unchanged,
     );
 }
-
-/// A bound that names a trait with arguments, and a conformance to a trait.
-const REFUSED_BOUNDS: &str = "interface Describe {
-    fn describe(value: Self) -> String
-}
-
-struct Point {}
-
-fn show<T: Ord<Int>>(value: T) {}
-
-conform Point to Ord {
-    fn describe(point: Point) -> String {
-        \"point\"
-    }
-}
-";
 
 /// Signature lowering that refuses a bound and a conformance's interface stops
 /// at any admission or poll with that error, cancellation or panic, publishing

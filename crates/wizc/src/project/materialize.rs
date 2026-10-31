@@ -12,28 +12,6 @@ use crate::diagnostics::Diagnostic;
 
 use super::ModuleData;
 
-pub(crate) fn copy_modules<T: Borrow<ModuleData>>(
-    request: &CompilerRequest,
-    modules: &[T],
-) -> Result<Vec<ModuleData>, CompilerError> {
-    super::admit_module_data_collection_owner(request)?;
-    let meter = request.control();
-    let mut copied = Vec::new();
-    let mut capacity = 0;
-    reserve_vec(meter, &mut copied, &mut capacity, modules.len())?;
-    for module in modules {
-        let module = module.borrow();
-        super::admit_module_data_owner(request)?;
-        meter.charge(CompilerUsage {
-            work: 1,
-            ..CompilerUsage::default()
-        })?;
-        copied.push(module.copy_with_meter(meter)?);
-    }
-    meter.poll()?;
-    Ok(copied)
-}
-
 impl ModuleData {
     pub(crate) fn visit_frontend_diagnostics_with_budget<'module_data>(
         &'module_data self,
@@ -115,6 +93,28 @@ impl ModuleData {
             standard: self.standard,
         })
     }
+}
+
+pub(crate) fn copy_modules<T: Borrow<ModuleData>>(
+    request: &CompilerRequest,
+    modules: &[T],
+) -> Result<Vec<ModuleData>, CompilerError> {
+    super::admit_module_data_collection_owner(request)?;
+    let meter = request.control();
+    let mut copied = Vec::new();
+    let mut capacity = 0;
+    reserve_vec(meter, &mut copied, &mut capacity, modules.len())?;
+    for module in modules {
+        let module = module.borrow();
+        super::admit_module_data_owner(request)?;
+        meter.charge(CompilerUsage {
+            work: 1,
+            ..CompilerUsage::default()
+        })?;
+        copied.push(module.copy_with_meter(meter)?);
+    }
+    meter.poll()?;
+    Ok(copied)
 }
 
 #[cfg(test)]

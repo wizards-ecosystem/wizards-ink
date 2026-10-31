@@ -1,13 +1,15 @@
+use std::cmp::Ordering;
+
+use crate::check::determinism::{ExprId, Owner, ScopeFacts, Site};
+use crate::check::types::{FnId, ModuleId};
+use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::{CompilerError, materialize};
+
 use super::{
     CanonicalCandidates, ChannelFact, ChannelFormula, ChannelId, CleanupLeaf, DriverFact,
     ReachEdge, ReachStep, RetirementFact, Segment, Stack, UnknownFact, UnknownKind, ValueId,
     Workspace,
 };
-use crate::check::determinism::{ExprId, Owner, ScopeFacts, Site};
-use crate::check::types::{FnId, ModuleId};
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
-use crate::compiler_control::{CompilerError, materialize};
-use std::cmp::Ordering;
 
 impl<'paths> Workspace<'paths> {
     /// Returns the facts to the lengths of `mark`, discarding what a loop
@@ -364,38 +366,6 @@ impl<'paths> Workspace<'paths> {
         pending.finish(budget, result)
     }
 
-    fn reach_edge_range(
-        &self,
-        budget: &dyn Budget,
-        callee: usize,
-    ) -> Result<Segment, CompilerError> {
-        let callee = u32::try_from(callee).map_err(|_| budget.overflow_error())?;
-        let bound = |upper: bool| -> Result<usize, CompilerError> {
-            let mut low = 0usize;
-            let mut high = self.reach_edges.values.len();
-            while low < high {
-                budget.work(1)?;
-                let middle = low + (high - low) / 2;
-                let found = self.reach_edges.values[middle].callee.0;
-                if found < callee || (upper && found == callee) {
-                    low = middle + 1;
-                } else {
-                    high = middle;
-                }
-            }
-            Ok(low)
-        };
-        let start = bound(false)?;
-        let end = bound(true)?;
-        budget.poll()?;
-        Ok(Segment {
-            start,
-            len: end
-                .checked_sub(start)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?,
-        })
-    }
-
     pub(crate) fn reach_push(
         &mut self,
         budget: &dyn Budget,
@@ -440,16 +410,6 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    fn owner_cmp(
-        &self,
-        budget: &dyn Budget,
-        left: Owner,
-        right: Owner,
-    ) -> Result<Ordering, CompilerError> {
-        budget.work(1)?;
-        Ok(left.cmp(&right))
-    }
-
     pub(crate) fn fact_driver(
         &mut self,
         budget: &dyn Budget,
@@ -466,21 +426,6 @@ impl<'paths> Workspace<'paths> {
                 owner,
                 operation,
             })
-    }
-
-    fn channel_fact_cmp(
-        &self,
-        budget: &dyn Budget,
-        left: ChannelFact,
-        right: ChannelFact,
-    ) -> Result<Ordering, CompilerError> {
-        match self.channel_cmp(budget, left.channel, right.channel)? {
-            Ordering::Equal => match (!left.send).cmp(&(!right.send)) {
-                Ordering::Equal => self.owner_cmp(budget, left.owner, right.owner),
-                ordering => Ok(ordering),
-            },
-            ordering => Ok(ordering),
-        }
     }
 
     pub(crate) fn fact_channel(
@@ -548,6 +493,54 @@ impl<'paths> Workspace<'paths> {
         self.canonicalize_driver_facts(budget, facts)?;
         self.canonicalize_channel_facts(budget, facts)?;
         self.canonicalize_unknown_facts(budget, facts)
+    }
+
+    pub(crate) fn driver_fact(&self, facts: ScopeFacts, index: usize) -> DriverFact {
+        self.driver_facts.values[facts.drivers.start + index]
+    }
+
+    pub(crate) fn channel_fact(&self, facts: ScopeFacts, index: usize) -> ChannelFact {
+        self.channel_facts.values[facts.channels.start + index]
+    }
+
+    pub(crate) fn retirement_fact(&self, facts: ScopeFacts, index: usize) -> RetirementFact {
+        self.retirement_facts.values[facts.retirements.start + index]
+    }
+
+    pub(crate) fn unknown_fact(&self, facts: ScopeFacts, index: usize) -> UnknownFact {
+        self.unknown_facts.values[facts.unknown.start + index]
+    }
+
+    fn reach_edge_range(
+        &self,
+        budget: &dyn Budget,
+        callee: usize,
+    ) -> Result<Segment, CompilerError> {
+        let callee = u32::try_from(callee).map_err(|_| budget.overflow_error())?;
+        let bound = |upper: bool| -> Result<usize, CompilerError> {
+            let mut low = 0usize;
+            let mut high = self.reach_edges.values.len();
+            while low < high {
+                budget.work(1)?;
+                let middle = low + (high - low) / 2;
+                let found = self.reach_edges.values[middle].callee.0;
+                if found < callee || (upper && found == callee) {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            Ok(low)
+        };
+        let start = bound(false)?;
+        let end = bound(true)?;
+        budget.poll()?;
+        Ok(Segment {
+            start,
+            len: end
+                .checked_sub(start)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?,
+        })
     }
 
     fn canonicalize_driver_facts(
@@ -682,19 +675,28 @@ impl<'paths> Workspace<'paths> {
         Ok(())
     }
 
-    pub(crate) fn driver_fact(&self, facts: ScopeFacts, index: usize) -> DriverFact {
-        self.driver_facts.values[facts.drivers.start + index]
+    fn owner_cmp(
+        &self,
+        budget: &dyn Budget,
+        left: Owner,
+        right: Owner,
+    ) -> Result<Ordering, CompilerError> {
+        budget.work(1)?;
+        Ok(left.cmp(&right))
     }
 
-    pub(crate) fn channel_fact(&self, facts: ScopeFacts, index: usize) -> ChannelFact {
-        self.channel_facts.values[facts.channels.start + index]
-    }
-
-    pub(crate) fn retirement_fact(&self, facts: ScopeFacts, index: usize) -> RetirementFact {
-        self.retirement_facts.values[facts.retirements.start + index]
-    }
-
-    pub(crate) fn unknown_fact(&self, facts: ScopeFacts, index: usize) -> UnknownFact {
-        self.unknown_facts.values[facts.unknown.start + index]
+    fn channel_fact_cmp(
+        &self,
+        budget: &dyn Budget,
+        left: ChannelFact,
+        right: ChannelFact,
+    ) -> Result<Ordering, CompilerError> {
+        match self.channel_cmp(budget, left.channel, right.channel)? {
+            Ordering::Equal => match (!left.send).cmp(&(!right.send)) {
+                Ordering::Equal => self.owner_cmp(budget, left.owner, right.owner),
+                ordering => Ok(ordering),
+            },
+            ordering => Ok(ordering),
+        }
     }
 }

@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::compiler_control::{CompilerControl, CompilerLimits};
 
 fn append(module: &mut ast::Module, kind: ExprKind) -> ExprId {

@@ -1,10 +1,11 @@
+use crate::check::transaction::retire::{self, Retirement};
+use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::{CompilerError, materialize};
+
 use super::{
     Binding, BindingBatch, CallableValueId, CaptureSnapshot, EnvId, EnvMergeBuild, EnvRecord,
     LocalUpdates, PreparedEnv, Stack, TrieRoot, ValueId, Workspace,
 };
-use crate::check::transaction::retire::{self, Retirement};
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
-use crate::compiler_control::{CompilerError, materialize};
 
 impl Workspace<'_> {
     pub(crate) fn begin_captures(
@@ -63,31 +64,6 @@ impl Workspace<'_> {
         }
     }
 
-    fn prepare_env(&mut self, budget: &dyn Budget) -> Result<PreparedEnv, CompilerError> {
-        budget.work(1)?;
-        let index = self.envs.values.len();
-        let required = index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut capacity = self.envs.capacity;
-        materialize::reserve_vec(budget, &mut self.envs.values, &mut capacity, required)?;
-        budget.nodes(1)?;
-        let permit = RetirementPermit::new(budget, 1)?;
-        Ok(PreparedEnv {
-            index,
-            capacity,
-            permit,
-        })
-    }
-
-    fn publish_env(&mut self, prepared: PreparedEnv, record: EnvRecord) -> EnvId {
-        let record = prepared.permit.create(|| record).into_inner();
-        debug_assert_eq!(self.envs.values.len(), prepared.index);
-        self.envs.capacity = prepared.capacity;
-        self.envs.values.push(record);
-        Some(prepared.index)
-    }
-
     pub(crate) fn env_from_capture_build(
         &mut self,
         budget: &dyn Budget,
@@ -128,43 +104,6 @@ impl Workspace<'_> {
                 captures,
             },
         ))
-    }
-
-    fn env_record(&self, env: EnvId) -> EnvRecord {
-        env.map_or(
-            EnvRecord {
-                locals: TrieRoot::EMPTY,
-                captures: CaptureSnapshot::default(),
-            },
-            |id| self.envs.values[id],
-        )
-    }
-
-    fn env_local_binding(
-        &self,
-        budget: &dyn Budget,
-        env: EnvId,
-        slot: u32,
-    ) -> Result<Option<Binding>, CompilerError> {
-        self.bindings.get(budget, self.env_record(env).locals, slot)
-    }
-
-    fn env_capture_binding(
-        &self,
-        budget: &dyn Budget,
-        env: EnvId,
-        index: u32,
-    ) -> Result<Option<Binding>, CompilerError> {
-        let captures = self.env_record(env).captures;
-        if index >= captures.len {
-            budget.work(1)?;
-            budget.poll()?;
-            return Ok(None);
-        }
-        match self.bindings.get(budget, captures.root, index)? {
-            Some(binding) => Ok(Some(binding)),
-            None => Err(budget.stop_error(CompilerError::Invalidated)),
-        }
     }
 
     pub(crate) fn env_local(
@@ -286,67 +225,6 @@ impl Workspace<'_> {
         self.env_with_local_batch(budget, record, batch)
     }
 
-    fn env_with_local_batch(
-        &mut self,
-        budget: &dyn Budget,
-        record: EnvRecord,
-        batch: BindingBatch,
-    ) -> Result<EnvId, CompilerError> {
-        let retirement = match batch.retirement_work_in(budget) {
-            Ok(retirement) => retirement,
-            Err(error) => return batch.finish(budget, Err(error)),
-        };
-        let prepared = match self.prepare_env(budget) {
-            Ok(prepared) => prepared,
-            Err(error) => return batch.finish(budget, Err(error)),
-        };
-        let inserted = self.bindings.insert_sorted_many_retiring(
-            budget,
-            [record.locals],
-            [&batch.values],
-            retirement,
-        );
-        match inserted {
-            Ok([locals]) => {
-                drop(batch);
-                Ok(self.publish_env(
-                    prepared,
-                    EnvRecord {
-                        locals,
-                        captures: record.captures,
-                    },
-                ))
-            }
-            Err(error) => batch.finish(budget, Err(error)),
-        }
-    }
-
-    fn rebuild_env_local(
-        &mut self,
-        budget: &dyn Budget,
-        env: EnvId,
-        slot: u32,
-        update: impl FnOnce(Option<Binding>) -> Binding,
-    ) -> Result<EnvId, CompilerError> {
-        let record = self.env_record(env);
-        let previous = self.bindings.get(budget, record.locals, slot)?;
-        let binding = update(previous);
-        if previous == Some(binding) {
-            budget.work(1)?;
-            budget.poll()?;
-            return Ok(env);
-        }
-        let prepared = self.prepare_env(budget)?;
-        let locals = self.bindings.insert(budget, record.locals, slot, binding)?;
-        Ok(self.publish_env(
-            prepared,
-            EnvRecord {
-                locals,
-                captures: record.captures,
-            },
-        ))
-    }
-
     pub(crate) fn env_bind_local(
         &mut self,
         budget: &dyn Budget,
@@ -403,46 +281,6 @@ impl Workspace<'_> {
             callable: callable.unwrap_or_else(|| previous.and_then(|binding| binding.callable)),
             born: previous.and_then(|binding| binding.born),
         })
-    }
-
-    fn rebuild_env_capture(
-        &mut self,
-        budget: &dyn Budget,
-        env: EnvId,
-        index: u32,
-        value: Option<ValueId>,
-        callable: Option<CallableValueId>,
-    ) -> Result<EnvId, CompilerError> {
-        let record = self.env_record(env);
-        let Some(mut binding) = self.env_capture_binding(budget, env, index)? else {
-            return Ok(env);
-        };
-        let previous = binding;
-        if let Some(value) = value {
-            binding.value = value;
-        }
-        if let Some(callable) = callable {
-            binding.callable = callable;
-        }
-        if binding == previous {
-            budget.work(1)?;
-            budget.poll()?;
-            return Ok(env);
-        }
-        let prepared = self.prepare_env(budget)?;
-        let root = self
-            .bindings
-            .insert(budget, record.captures.root, index, binding)?;
-        Ok(self.publish_env(
-            prepared,
-            EnvRecord {
-                locals: record.locals,
-                captures: CaptureSnapshot {
-                    root,
-                    len: record.captures.len,
-                },
-            },
-        ))
     }
 
     pub(crate) fn env_set_capture_value(
@@ -584,68 +422,6 @@ impl Workspace<'_> {
         grown.finish(budget, widened)
     }
 
-    fn collect_env_merge(
-        &self,
-        budget: &dyn Budget,
-        build: &mut EnvMergeBuild,
-        left: EnvRecord,
-        right: EnvRecord,
-    ) -> Result<(), CompilerError> {
-        for (root, lane) in [
-            (left.locals, EnvMergeBuild::LEFT_LOCALS),
-            (right.locals, EnvMergeBuild::RIGHT_LOCALS),
-            (left.captures.root, EnvMergeBuild::LEFT_CAPTURES),
-            (right.captures.root, EnvMergeBuild::RIGHT_CAPTURES),
-        ] {
-            self.bindings.for_each(budget, root, |key, binding| {
-                build.push(budget, lane, key, binding)
-            })?;
-        }
-        Ok(())
-    }
-
-    fn merge_env_lane(
-        &mut self,
-        budget: &dyn Budget,
-        build: &mut EnvMergeBuild,
-        left_lane: usize,
-        right_lane: usize,
-        output_lane: usize,
-    ) -> Result<(), CompilerError> {
-        let (mut left_index, mut right_index) = (0usize, 0usize);
-        while left_index < build.values[left_lane].len()
-            || right_index < build.values[right_lane].len()
-        {
-            budget.work(1)?;
-            let left = build.values[left_lane].get(left_index).copied();
-            let right = build.values[right_lane].get(right_index).copied();
-            match (left, right) {
-                (Some((left_key, _)), Some((right_key, _))) if left_key < right_key => {
-                    left_index += 1;
-                }
-                (Some((left_key, left)), Some((right_key, right))) if left_key == right_key => {
-                    left_index += 1;
-                    right_index += 1;
-                    let merged = Binding {
-                        value: self.value_merge(budget, left.value, right.value)?,
-                        callable: self.callable_merge(budget, left.callable, right.callable)?,
-                        born: left.born.or(right.born),
-                    };
-                    if merged != left {
-                        build.push(budget, output_lane, left_key, merged)?;
-                    }
-                }
-                (_, Some((key, right))) => {
-                    right_index += 1;
-                    build.push(budget, output_lane, key, right)?;
-                }
-                (Some(_), None) => left_index += 1,
-                (None, None) => break,
-            }
-        }
-        Ok(())
-    }
-
     pub(crate) fn env_merge(
         &mut self,
         budget: &dyn Budget,
@@ -726,5 +502,230 @@ impl Workspace<'_> {
             }
             Err(error) => build.finish(budget, Err(error)),
         }
+    }
+
+    fn prepare_env(&mut self, budget: &dyn Budget) -> Result<PreparedEnv, CompilerError> {
+        budget.work(1)?;
+        let index = self.envs.values.len();
+        let required = index
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        let mut capacity = self.envs.capacity;
+        materialize::reserve_vec(budget, &mut self.envs.values, &mut capacity, required)?;
+        budget.nodes(1)?;
+        let permit = RetirementPermit::new(budget, 1)?;
+        Ok(PreparedEnv {
+            index,
+            capacity,
+            permit,
+        })
+    }
+
+    fn publish_env(&mut self, prepared: PreparedEnv, record: EnvRecord) -> EnvId {
+        let record = prepared.permit.create(|| record).into_inner();
+        debug_assert_eq!(self.envs.values.len(), prepared.index);
+        self.envs.capacity = prepared.capacity;
+        self.envs.values.push(record);
+        Some(prepared.index)
+    }
+
+    fn env_local_binding(
+        &self,
+        budget: &dyn Budget,
+        env: EnvId,
+        slot: u32,
+    ) -> Result<Option<Binding>, CompilerError> {
+        self.bindings.get(budget, self.env_record(env).locals, slot)
+    }
+
+    fn env_capture_binding(
+        &self,
+        budget: &dyn Budget,
+        env: EnvId,
+        index: u32,
+    ) -> Result<Option<Binding>, CompilerError> {
+        let captures = self.env_record(env).captures;
+        if index >= captures.len {
+            budget.work(1)?;
+            budget.poll()?;
+            return Ok(None);
+        }
+        match self.bindings.get(budget, captures.root, index)? {
+            Some(binding) => Ok(Some(binding)),
+            None => Err(budget.stop_error(CompilerError::Invalidated)),
+        }
+    }
+
+    fn env_record(&self, env: EnvId) -> EnvRecord {
+        env.map_or(
+            EnvRecord {
+                locals: TrieRoot::EMPTY,
+                captures: CaptureSnapshot::default(),
+            },
+            |id| self.envs.values[id],
+        )
+    }
+
+    fn env_with_local_batch(
+        &mut self,
+        budget: &dyn Budget,
+        record: EnvRecord,
+        batch: BindingBatch,
+    ) -> Result<EnvId, CompilerError> {
+        let retirement = match batch.retirement_work_in(budget) {
+            Ok(retirement) => retirement,
+            Err(error) => return batch.finish(budget, Err(error)),
+        };
+        let prepared = match self.prepare_env(budget) {
+            Ok(prepared) => prepared,
+            Err(error) => return batch.finish(budget, Err(error)),
+        };
+        let inserted = self.bindings.insert_sorted_many_retiring(
+            budget,
+            [record.locals],
+            [&batch.values],
+            retirement,
+        );
+        match inserted {
+            Ok([locals]) => {
+                drop(batch);
+                Ok(self.publish_env(
+                    prepared,
+                    EnvRecord {
+                        locals,
+                        captures: record.captures,
+                    },
+                ))
+            }
+            Err(error) => batch.finish(budget, Err(error)),
+        }
+    }
+
+    fn rebuild_env_local(
+        &mut self,
+        budget: &dyn Budget,
+        env: EnvId,
+        slot: u32,
+        update: impl FnOnce(Option<Binding>) -> Binding,
+    ) -> Result<EnvId, CompilerError> {
+        let record = self.env_record(env);
+        let previous = self.bindings.get(budget, record.locals, slot)?;
+        let binding = update(previous);
+        if previous == Some(binding) {
+            budget.work(1)?;
+            budget.poll()?;
+            return Ok(env);
+        }
+        let prepared = self.prepare_env(budget)?;
+        let locals = self.bindings.insert(budget, record.locals, slot, binding)?;
+        Ok(self.publish_env(
+            prepared,
+            EnvRecord {
+                locals,
+                captures: record.captures,
+            },
+        ))
+    }
+
+    fn rebuild_env_capture(
+        &mut self,
+        budget: &dyn Budget,
+        env: EnvId,
+        index: u32,
+        value: Option<ValueId>,
+        callable: Option<CallableValueId>,
+    ) -> Result<EnvId, CompilerError> {
+        let record = self.env_record(env);
+        let Some(mut binding) = self.env_capture_binding(budget, env, index)? else {
+            return Ok(env);
+        };
+        let previous = binding;
+        if let Some(value) = value {
+            binding.value = value;
+        }
+        if let Some(callable) = callable {
+            binding.callable = callable;
+        }
+        if binding == previous {
+            budget.work(1)?;
+            budget.poll()?;
+            return Ok(env);
+        }
+        let prepared = self.prepare_env(budget)?;
+        let root = self
+            .bindings
+            .insert(budget, record.captures.root, index, binding)?;
+        Ok(self.publish_env(
+            prepared,
+            EnvRecord {
+                locals: record.locals,
+                captures: CaptureSnapshot {
+                    root,
+                    len: record.captures.len,
+                },
+            },
+        ))
+    }
+
+    fn collect_env_merge(
+        &self,
+        budget: &dyn Budget,
+        build: &mut EnvMergeBuild,
+        left: EnvRecord,
+        right: EnvRecord,
+    ) -> Result<(), CompilerError> {
+        for (root, lane) in [
+            (left.locals, EnvMergeBuild::LEFT_LOCALS),
+            (right.locals, EnvMergeBuild::RIGHT_LOCALS),
+            (left.captures.root, EnvMergeBuild::LEFT_CAPTURES),
+            (right.captures.root, EnvMergeBuild::RIGHT_CAPTURES),
+        ] {
+            self.bindings.for_each(budget, root, |key, binding| {
+                build.push(budget, lane, key, binding)
+            })?;
+        }
+        Ok(())
+    }
+
+    fn merge_env_lane(
+        &mut self,
+        budget: &dyn Budget,
+        build: &mut EnvMergeBuild,
+        left_lane: usize,
+        right_lane: usize,
+        output_lane: usize,
+    ) -> Result<(), CompilerError> {
+        let (mut left_index, mut right_index) = (0usize, 0usize);
+        while left_index < build.values[left_lane].len()
+            || right_index < build.values[right_lane].len()
+        {
+            budget.work(1)?;
+            let left = build.values[left_lane].get(left_index).copied();
+            let right = build.values[right_lane].get(right_index).copied();
+            match (left, right) {
+                (Some((left_key, _)), Some((right_key, _))) if left_key < right_key => {
+                    left_index += 1;
+                }
+                (Some((left_key, left)), Some((right_key, right))) if left_key == right_key => {
+                    left_index += 1;
+                    right_index += 1;
+                    let merged = Binding {
+                        value: self.value_merge(budget, left.value, right.value)?,
+                        callable: self.callable_merge(budget, left.callable, right.callable)?,
+                        born: left.born.or(right.born),
+                    };
+                    if merged != left {
+                        build.push(budget, output_lane, left_key, merged)?;
+                    }
+                }
+                (_, Some((key, right))) => {
+                    right_index += 1;
+                    build.push(budget, output_lane, key, right)?;
+                }
+                (Some(_), None) => left_index += 1,
+                (None, None) => break,
+            }
+        }
+        Ok(())
     }
 }

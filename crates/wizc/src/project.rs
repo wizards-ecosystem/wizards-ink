@@ -9,6 +9,8 @@ mod materialize;
 mod provenance;
 mod read;
 
+#[cfg(all(not(target_family = "wasm"), windows))]
+pub(super) use crate::compiler_control::materialize::retire_text as charge_text_retirement_walk;
 #[cfg(test)]
 pub(crate) use analysis::reanalyze_source;
 pub use analysis::{
@@ -66,8 +68,6 @@ use cap_std::fs::Dir;
 
 use crate::ast;
 use crate::check;
-#[cfg(all(not(target_family = "wasm"), windows))]
-pub(super) use crate::compiler_control::materialize::retire_text as charge_text_retirement_walk;
 use crate::compiler_control::materialize::{
     Budget, append_owned_text, copy_owned_text, format_owned_text, retire_text, text_eq,
 };
@@ -78,6 +78,12 @@ use crate::diagnostics::Diagnostic;
 use crate::lower::Lowered;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
+
+/// What the prelude is called, as a module and as a file.
+///
+/// This is a reserved display name, not the prelude's identity. Prelude status
+/// is private metadata, so a host path or raw checker module cannot forge it.
+pub const PRELUDE: &str = "<prelude>";
 
 /// Why a program could not be loaded, as data.
 ///
@@ -91,15 +97,22 @@ pub struct LoadError {
     pub message: String,
 }
 
-impl fmt::Display for LoadError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for LoadError {}
-
 impl LoadError {
+    #[doc(hidden)]
+    pub fn missing_buffer_with_request(
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Self, CompilerError> {
+        let control = request.control();
+        Self::admit(control)?;
+        let path = copy_owned_text(control, file)?;
+        let message = format_owned_text(
+            control,
+            format_args!("virtual document `{file}` has no open buffer"),
+        )?;
+        Self::finish(control, "missing-buffer", path, message)
+    }
+
     fn admit(control: &CompilerControl) -> Result<(), CompilerError> {
         control.charge(CompilerUsage {
             work: 1,
@@ -230,261 +243,15 @@ impl LoadError {
         )?;
         Self::finish(control, "no-sources", root, message)
     }
+}
 
-    #[doc(hidden)]
-    pub fn missing_buffer_with_request(
-        request: &CompilerRequest,
-        file: &str,
-    ) -> Result<Self, CompilerError> {
-        let control = request.control();
-        Self::admit(control)?;
-        let path = copy_owned_text(control, file)?;
-        let message = format_owned_text(
-            control,
-            format_args!("virtual document `{file}` has no open buffer"),
-        )?;
-        Self::finish(control, "missing-buffer", path, message)
+impl fmt::Display for LoadError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
     }
 }
 
-fn controlled_io_error_reason(error: &std::io::Error) -> &'static str {
-    match error.kind() {
-        std::io::ErrorKind::NotFound => "not found",
-        std::io::ErrorKind::PermissionDenied => "permission denied",
-        std::io::ErrorKind::AlreadyExists => "already exists",
-        std::io::ErrorKind::InvalidInput => "invalid input",
-        std::io::ErrorKind::InvalidData => "invalid data",
-        std::io::ErrorKind::TimedOut => "timed out",
-        std::io::ErrorKind::Interrupted => "interrupted",
-        std::io::ErrorKind::Unsupported => "unsupported operation",
-        std::io::ErrorKind::UnexpectedEof => "unexpected end of file",
-        std::io::ErrorKind::OutOfMemory => "out of memory",
-        _ => "I/O error",
-    }
-}
-
-fn stop_load_error(
-    request: &CompilerRequest,
-    error: Result<LoadError, CompilerError>,
-) -> CompilerError {
-    match error {
-        Ok(error) => request.fail(CompilerError::Load(error)),
-        Err(error) => request.fail(error),
-    }
-}
-
-fn scan_bytes(budget: &dyn Budget, bytes: usize) -> Result<(), CompilerError> {
-    let bytes = u64::try_from(bytes).map_err(|_| budget.overflow_error())?;
-    budget.work(
-        bytes
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?,
-    )
-}
-
-fn scan_pair(budget: &dyn Budget, left: usize, right: usize) -> Result<(), CompilerError> {
-    let bytes = left
-        .checked_add(right)
-        .ok_or_else(|| budget.overflow_error())?;
-    scan_bytes(budget, bytes)
-}
-
-fn path_file_stem_with_budget<'path>(
-    budget: &dyn Budget,
-    path: &'path Path,
-) -> Result<Option<&'path OsStr>, CompilerError> {
-    scan_bytes(budget, path.as_os_str().len())?;
-    Ok(path.file_stem())
-}
-
-fn os_str_text_with_budget<'text>(
-    budget: &dyn Budget,
-    text: &'text OsStr,
-) -> Result<Option<&'text str>, CompilerError> {
-    scan_bytes(budget, text.len())?;
-    Ok(text.to_str())
-}
-
-pub fn module_stem_text_with_request<'path>(
-    request: &CompilerRequest,
-    path: &'path Path,
-) -> Result<Option<&'path str>, CompilerError> {
-    let budget = request.control();
-    let Some(stem) = path_file_stem_with_budget(budget, path)? else {
-        return Ok(None);
-    };
-    os_str_text_with_budget(budget, stem)
-}
-
-pub fn module_path_text_with_request<'path>(
-    request: &CompilerRequest,
-    path: &'path Path,
-) -> Result<&'path str, CompilerError> {
-    scan_bytes(request.control(), path.as_os_str().len())?;
-    path.to_str().ok_or_else(|| {
-        stop_load_error(
-            request,
-            LoadError::invalid_module_path_with_control(request.control(), path),
-        )
-    })
-}
-
-pub fn path_display_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-) -> Result<String, CompilerError> {
-    let meter = request.control();
-    let mut remaining = path.as_os_str().as_encoded_bytes();
-    let mut output = String::new();
-    let mut capacity = 0;
-    while !remaining.is_empty() {
-        match std::str::from_utf8(remaining) {
-            Ok(text) => {
-                scan_bytes(meter, remaining.len())?;
-                append_owned_text(meter, &mut output, &mut capacity, text)?;
-                remaining = &[];
-            }
-            Err(error) => {
-                let valid = error.valid_up_to();
-                let invalid = error.error_len().unwrap_or(remaining.len() - valid);
-                scan_bytes(
-                    meter,
-                    valid
-                        .checked_add(invalid)
-                        .ok_or_else(|| meter.overflow_error())?,
-                )?;
-                let text = std::str::from_utf8(&remaining[..valid])
-                    .map_err(|_| meter.stop_error(CompilerError::Invalidated))?;
-                append_owned_text(meter, &mut output, &mut capacity, text)?;
-                append_owned_text(meter, &mut output, &mut capacity, "\u{fffd}")?;
-                remaining = &remaining[valid + invalid..];
-            }
-        }
-    }
-    meter.poll()?;
-    Ok(output)
-}
-
-pub(crate) fn path_extension_is_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-    expected: &str,
-) -> Result<bool, CompilerError> {
-    let budget = request.control();
-    scan_bytes(budget, path.as_os_str().len())?;
-    let Some(extension) = path.extension() else {
-        return Ok(false);
-    };
-    scan_pair(budget, extension.len(), expected.len())?;
-    Ok(extension == expected)
-}
-
-pub(crate) fn path_file_stem_is_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-    expected: &str,
-) -> Result<bool, CompilerError> {
-    let budget = request.control();
-    let Some(stem) = path_file_stem_with_budget(budget, path)? else {
-        return Ok(false);
-    };
-    scan_pair(budget, stem.len(), expected.len())?;
-    Ok(stem == expected)
-}
-
-pub(crate) fn path_file_name_is_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-    expected: &str,
-) -> Result<bool, CompilerError> {
-    let budget = request.control();
-    scan_bytes(budget, path.as_os_str().len())?;
-    let Some(name) = path.file_name() else {
-        return Ok(false);
-    };
-    scan_pair(budget, name.len(), expected.len())?;
-    Ok(name == expected)
-}
-
-fn path_overflow(request: &CompilerRequest) -> CompilerError {
-    request.fail(request.control().budget_error())
-}
-
-fn charge_path_allocation(request: &CompilerRequest, bytes: usize) -> Result<usize, CompilerError> {
-    let capacity = bytes.max(4);
-    let work = u64::try_from(bytes).map_err(|_| path_overflow(request))?;
-    let work = work.checked_add(1).ok_or_else(|| path_overflow(request))?;
-    let storage = u64::try_from(capacity).map_err(|_| path_overflow(request))?;
-    let storage = storage
-        .checked_add(LOGICAL_NODE_BYTES)
-        .ok_or_else(|| path_overflow(request))?;
-    request.control().charge(CompilerUsage {
-        work,
-        storage,
-        ..CompilerUsage::default()
-    })?;
-    Ok(capacity)
-}
-
-fn prepare_path(request: &CompilerRequest, capacity: usize) -> Result<PathBuf, CompilerError> {
-    request.poll()?;
-    let mut output = PathBuf::new();
-    output
-        .try_reserve_exact(capacity)
-        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-    request.poll()?;
-    Ok(output)
-}
-
-#[doc(hidden)]
-pub fn copy_path_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-) -> Result<PathBuf, CompilerError> {
-    let capacity = charge_path_allocation(request, path.as_os_str().len())?;
-    let mut output = prepare_path(request, capacity)?;
-    output.push(path);
-    request.poll()?;
-    Ok(output)
-}
-
-pub(crate) fn join_path_with_request(
-    request: &CompilerRequest,
-    base: &Path,
-    path: &Path,
-) -> Result<PathBuf, CompilerError> {
-    let bytes = base
-        .as_os_str()
-        .len()
-        .checked_add(path.as_os_str().len())
-        .and_then(|bytes| bytes.checked_add(1))
-        .ok_or_else(|| path_overflow(request))?;
-    let capacity = charge_path_allocation(request, bytes)?;
-    let mut output = prepare_path(request, capacity)?;
-    output.push(base);
-    output.push(path);
-    request.poll()?;
-    Ok(output)
-}
-
-pub(crate) fn replace_file_name_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-    file_name: &OsStr,
-) -> Result<PathBuf, CompilerError> {
-    let bytes = path
-        .as_os_str()
-        .len()
-        .checked_add(file_name.len())
-        .and_then(|bytes| bytes.checked_add(1))
-        .ok_or_else(|| path_overflow(request))?;
-    let capacity = charge_path_allocation(request, bytes)?;
-    let mut output = prepare_path(request, capacity)?;
-    output.push(path);
-    output.set_file_name(file_name);
-    request.poll()?;
-    Ok(output)
-}
+impl std::error::Error for LoadError {}
 
 /// A retained directory capability for source loading without ambient path access.
 #[cfg(not(target_family = "wasm"))]
@@ -607,142 +374,6 @@ enum RelativeWithRequestError {
     OutsideRoot,
 }
 
-#[cfg(not(target_family = "wasm"))]
-fn absolute_path_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-    ambient_base: &Path,
-) -> Result<PathBuf, RelativeWithRequestError> {
-    scan_bytes(request.control(), path.as_os_str().len())
-        .map_err(RelativeWithRequestError::Compiler)?;
-    let absolute = if path.is_absolute() {
-        copy_path_with_request(request, path)
-    } else {
-        join_path_with_request(request, ambient_base, path)
-    };
-    absolute.map_err(RelativeWithRequestError::Compiler)
-}
-
-#[cfg(windows)]
-fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
-    let path_components: Vec<_> = path.components().collect();
-    let root_components: Vec<_> = root.components().collect();
-    if path_components.len() < root_components.len()
-        || !path_components
-            .iter()
-            .zip(&root_components)
-            .all(|(path, root)| path.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
-    {
-        return Err(());
-    }
-    Ok(path_components[root_components.len()..]
-        .iter()
-        .map(|component| component.as_os_str())
-        .collect())
-}
-
-#[cfg(all(not(target_family = "wasm"), windows))]
-fn confined_relative_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-    root: &Path,
-) -> Result<PathBuf, RelativeWithRequestError> {
-    let mut path_components = path.components();
-    for root_component in root.components() {
-        let Some(path_component) = path_components.next() else {
-            return Err(RelativeWithRequestError::OutsideRoot);
-        };
-        scan_pair(
-            request.control(),
-            path_component.as_os_str().len(),
-            root_component.as_os_str().len(),
-        )
-        .map_err(RelativeWithRequestError::Compiler)?;
-        if !path_component
-            .as_os_str()
-            .eq_ignore_ascii_case(root_component.as_os_str())
-        {
-            return Err(RelativeWithRequestError::OutsideRoot);
-        }
-    }
-    path_from_components_with_request(request, path_components)
-        .map_err(RelativeWithRequestError::Compiler)
-}
-
-#[cfg(all(not(target_family = "wasm"), windows))]
-fn path_from_components_with_request(
-    request: &CompilerRequest,
-    components: std::path::Components<'_>,
-) -> Result<PathBuf, CompilerError> {
-    let mut bytes = 0usize;
-    for component in components.clone() {
-        scan_bytes(request.control(), component.as_os_str().len())?;
-        if bytes != 0 {
-            bytes = bytes.checked_add(1).ok_or_else(|| path_overflow(request))?;
-        }
-        bytes = bytes
-            .checked_add(component.as_os_str().len())
-            .ok_or_else(|| path_overflow(request))?;
-    }
-    let capacity = charge_path_allocation(request, bytes)?;
-    let mut output = PathBuf::new();
-    output
-        .try_reserve_exact(capacity)
-        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-    for component in components {
-        output.push(component.as_os_str());
-    }
-    request.poll()?;
-    Ok(output)
-}
-
-#[cfg(all(not(target_family = "wasm"), not(windows)))]
-fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
-    path.strip_prefix(root)
-        .map(Path::to_path_buf)
-        .map_err(|_| ())
-}
-
-#[cfg(all(not(target_family = "wasm"), not(windows)))]
-fn confined_relative_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-    root: &Path,
-) -> Result<PathBuf, RelativeWithRequestError> {
-    scan_pair(
-        request.control(),
-        path.as_os_str().len(),
-        root.as_os_str().len(),
-    )
-    .map_err(RelativeWithRequestError::Compiler)?;
-    let relative = path
-        .strip_prefix(root)
-        .map_err(|_| RelativeWithRequestError::OutsideRoot)?;
-    copy_path_with_request(request, relative).map_err(RelativeWithRequestError::Compiler)
-}
-
-#[cfg(all(not(target_family = "wasm"), windows))]
-fn forbidden_windows_path(path: &Path) -> bool {
-    use std::path::{Component, Prefix};
-
-    match path.components().next() {
-        Some(Component::Prefix(prefix)) => match prefix.kind() {
-            Prefix::Disk(_) => !path.is_absolute(),
-            Prefix::Verbatim(_)
-            | Prefix::VerbatimUNC(_, _)
-            | Prefix::VerbatimDisk(_)
-            | Prefix::DeviceNS(_)
-            | Prefix::UNC(_, _) => true,
-        },
-        _ => false,
-    }
-}
-
-#[cfg(all(not(target_family = "wasm"), not(windows)))]
-fn forbidden_windows_path(_path: &Path) -> bool {
-    false
-}
-
 #[derive(Clone, Debug)]
 pub struct ModuleData {
     pub name: String,
@@ -796,60 +427,155 @@ impl ModuleData {
     }
 }
 
-/// What the prelude is called, as a module and as a file.
-///
-/// This is a reserved display name, not the prelude's identity. Prelude status
-/// is private metadata, so a host path or raw checker module cannot forge it.
-pub const PRELUDE: &str = "<prelude>";
-
-fn prelude_position(
-    budget: &dyn Budget,
-    modules: &[ModuleData],
-) -> Result<Option<usize>, CompilerError> {
-    for (index, module) in modules.iter().enumerate() {
-        budget.work(1)?;
-        if module.is_prelude() {
-            return Ok(Some(index));
-        }
-    }
-    Ok(None)
-}
-
-fn standard_position(
-    budget: &dyn Budget,
-    modules: &[ModuleData],
-    name: &str,
-) -> Result<Option<usize>, CompilerError> {
-    for (index, module) in modules.iter().enumerate() {
-        budget.work(1)?;
-        if module.is_standard() && text_eq(budget, &module.name, name)? {
-            return Ok(Some(index));
-        }
-    }
-    Ok(None)
-}
-
-fn append_filename_diagnostic(
-    budget: &dyn Budget,
-    diagnostics: &mut check::FilenameDiagnostics,
-    module: usize,
-    path: &str,
-) -> Result<(), CompilerError> {
-    if is_virtual_uri_with_budget(budget, path)? {
-        return Ok(());
-    }
-    let path = Path::new(path);
+pub fn module_stem_text_with_request<'path>(
+    request: &CompilerRequest,
+    path: &'path Path,
+) -> Result<Option<&'path str>, CompilerError> {
+    let budget = request.control();
     let Some(stem) = path_file_stem_with_budget(budget, path)? else {
-        return Ok(());
+        return Ok(None);
     };
-    let Some(stem) = os_str_text_with_budget(budget, stem)? else {
-        return Ok(());
-    };
-    if crate::naming::is_canonical_in(budget, stem, crate::naming::NameClass::Snake)? {
-        return Ok(());
+    os_str_text_with_budget(budget, stem)
+}
+
+pub fn module_path_text_with_request<'path>(
+    request: &CompilerRequest,
+    path: &'path Path,
+) -> Result<&'path str, CompilerError> {
+    scan_bytes(request.control(), path.as_os_str().len())?;
+    path.to_str().ok_or_else(|| {
+        stop_load_error(
+            request,
+            LoadError::invalid_module_path_with_control(request.control(), path),
+        )
+    })
+}
+
+pub fn path_display_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+) -> Result<String, CompilerError> {
+    let meter = request.control();
+    let mut remaining = path.as_os_str().as_encoded_bytes();
+    let mut output = String::new();
+    let mut capacity = 0;
+    while !remaining.is_empty() {
+        match std::str::from_utf8(remaining) {
+            Ok(text) => {
+                scan_bytes(meter, remaining.len())?;
+                append_owned_text(meter, &mut output, &mut capacity, text)?;
+                remaining = &[];
+            }
+            Err(error) => {
+                let valid = error.valid_up_to();
+                let invalid = error.error_len().unwrap_or(remaining.len() - valid);
+                scan_bytes(
+                    meter,
+                    valid
+                        .checked_add(invalid)
+                        .ok_or_else(|| meter.overflow_error())?,
+                )?;
+                let text = std::str::from_utf8(&remaining[..valid])
+                    .map_err(|_| meter.stop_error(CompilerError::Invalidated))?;
+                append_owned_text(meter, &mut output, &mut capacity, text)?;
+                append_owned_text(meter, &mut output, &mut capacity, "\u{fffd}")?;
+                remaining = &remaining[valid + invalid..];
+            }
+        }
     }
-    let canonical = crate::naming::canonicalize_in(budget, stem, crate::naming::NameClass::Snake)?;
-    diagnostics.push_noncanonical(budget, module, stem, canonical)
+    meter.poll()?;
+    Ok(output)
+}
+
+pub(crate) fn path_extension_is_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+    expected: &str,
+) -> Result<bool, CompilerError> {
+    let budget = request.control();
+    scan_bytes(budget, path.as_os_str().len())?;
+    let Some(extension) = path.extension() else {
+        return Ok(false);
+    };
+    scan_pair(budget, extension.len(), expected.len())?;
+    Ok(extension == expected)
+}
+
+pub(crate) fn path_file_stem_is_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+    expected: &str,
+) -> Result<bool, CompilerError> {
+    let budget = request.control();
+    let Some(stem) = path_file_stem_with_budget(budget, path)? else {
+        return Ok(false);
+    };
+    scan_pair(budget, stem.len(), expected.len())?;
+    Ok(stem == expected)
+}
+
+pub(crate) fn path_file_name_is_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+    expected: &str,
+) -> Result<bool, CompilerError> {
+    let budget = request.control();
+    scan_bytes(budget, path.as_os_str().len())?;
+    let Some(name) = path.file_name() else {
+        return Ok(false);
+    };
+    scan_pair(budget, name.len(), expected.len())?;
+    Ok(name == expected)
+}
+
+#[doc(hidden)]
+pub fn copy_path_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+) -> Result<PathBuf, CompilerError> {
+    let capacity = charge_path_allocation(request, path.as_os_str().len())?;
+    let mut output = prepare_path(request, capacity)?;
+    output.push(path);
+    request.poll()?;
+    Ok(output)
+}
+
+pub(crate) fn join_path_with_request(
+    request: &CompilerRequest,
+    base: &Path,
+    path: &Path,
+) -> Result<PathBuf, CompilerError> {
+    let bytes = base
+        .as_os_str()
+        .len()
+        .checked_add(path.as_os_str().len())
+        .and_then(|bytes| bytes.checked_add(1))
+        .ok_or_else(|| path_overflow(request))?;
+    let capacity = charge_path_allocation(request, bytes)?;
+    let mut output = prepare_path(request, capacity)?;
+    output.push(base);
+    output.push(path);
+    request.poll()?;
+    Ok(output)
+}
+
+pub(crate) fn replace_file_name_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+    file_name: &OsStr,
+) -> Result<PathBuf, CompilerError> {
+    let bytes = path
+        .as_os_str()
+        .len()
+        .checked_add(file_name.len())
+        .and_then(|bytes| bytes.checked_add(1))
+        .ok_or_else(|| path_overflow(request))?;
+    let capacity = charge_path_allocation(request, bytes)?;
+    let mut output = prepare_path(request, capacity)?;
+    output.push(path);
+    output.set_file_name(file_name);
+    request.poll()?;
+    Ok(output)
 }
 
 pub(crate) fn check_modules_inner(
@@ -926,6 +652,249 @@ pub(crate) fn check_modules_recording_with_world_inner(
     })
 }
 
+pub(super) fn charge_path_retirement_walk(request: &CompilerRequest) -> Result<(), CompilerError> {
+    request.work(1)
+}
+
+/// A project-local module named by an import, whether the path names the
+/// module or a type inside it ([ADR-0093]).
+pub(crate) fn local_imports(
+    request: &CompilerRequest,
+    module: &ast::Module,
+) -> Result<Vec<String>, CompilerError> {
+    let control = request.control();
+    control.work(1)?;
+    let mut imports = Vec::new();
+    let mut capacity = 0;
+    for item in &module.items {
+        control.charge_work(1)?;
+        let ast::Item::Import(import) = item else {
+            continue;
+        };
+        let name = match import.path.as_slice() {
+            [name] => name,
+            [name, ty] => {
+                if !crate::naming::is_canonical_in(
+                    control,
+                    &ty.text,
+                    crate::naming::NameClass::UpperCamel,
+                )? {
+                    continue;
+                }
+                name
+            }
+            _ => continue,
+        };
+        control.charge_storage(LOGICAL_NODE_BYTES)?;
+        let name = copy_owned_text(control, &name.text)?;
+        let required = imports
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| control.stop_error(control.budget_error()))?;
+        control.reserve_vec(&mut imports, &mut capacity, required)?;
+        imports.push(name);
+    }
+    control.poll()?;
+    Ok(imports)
+}
+
+fn controlled_io_error_reason(error: &std::io::Error) -> &'static str {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "not found",
+        std::io::ErrorKind::PermissionDenied => "permission denied",
+        std::io::ErrorKind::AlreadyExists => "already exists",
+        std::io::ErrorKind::InvalidInput => "invalid input",
+        std::io::ErrorKind::InvalidData => "invalid data",
+        std::io::ErrorKind::TimedOut => "timed out",
+        std::io::ErrorKind::Interrupted => "interrupted",
+        std::io::ErrorKind::Unsupported => "unsupported operation",
+        std::io::ErrorKind::UnexpectedEof => "unexpected end of file",
+        std::io::ErrorKind::OutOfMemory => "out of memory",
+        _ => "I/O error",
+    }
+}
+
+fn stop_load_error(
+    request: &CompilerRequest,
+    error: Result<LoadError, CompilerError>,
+) -> CompilerError {
+    match error {
+        Ok(error) => request.fail(CompilerError::Load(error)),
+        Err(error) => request.fail(error),
+    }
+}
+
+#[cfg(all(not(target_family = "wasm"), windows))]
+fn forbidden_windows_path(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) => !path.is_absolute(),
+            Prefix::Verbatim(_)
+            | Prefix::VerbatimUNC(_, _)
+            | Prefix::VerbatimDisk(_)
+            | Prefix::DeviceNS(_)
+            | Prefix::UNC(_, _) => true,
+        },
+        _ => false,
+    }
+}
+
+#[cfg(all(not(target_family = "wasm"), not(windows)))]
+fn forbidden_windows_path(_path: &Path) -> bool {
+    false
+}
+
+#[cfg(windows)]
+fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
+    let path_components: Vec<_> = path.components().collect();
+    let root_components: Vec<_> = root.components().collect();
+    if path_components.len() < root_components.len()
+        || !path_components
+            .iter()
+            .zip(&root_components)
+            .all(|(path, root)| path.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
+    {
+        return Err(());
+    }
+    Ok(path_components[root_components.len()..]
+        .iter()
+        .map(|component| component.as_os_str())
+        .collect())
+}
+
+#[cfg(all(not(target_family = "wasm"), not(windows)))]
+fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
+    path.strip_prefix(root)
+        .map(Path::to_path_buf)
+        .map_err(|_| ())
+}
+
+fn scan_bytes(budget: &dyn Budget, bytes: usize) -> Result<(), CompilerError> {
+    let bytes = u64::try_from(bytes).map_err(|_| budget.overflow_error())?;
+    budget.work(
+        bytes
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?,
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn absolute_path_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+    ambient_base: &Path,
+) -> Result<PathBuf, RelativeWithRequestError> {
+    scan_bytes(request.control(), path.as_os_str().len())
+        .map_err(RelativeWithRequestError::Compiler)?;
+    let absolute = if path.is_absolute() {
+        copy_path_with_request(request, path)
+    } else {
+        join_path_with_request(request, ambient_base, path)
+    };
+    absolute.map_err(RelativeWithRequestError::Compiler)
+}
+
+#[cfg(all(not(target_family = "wasm"), windows))]
+fn confined_relative_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+    root: &Path,
+) -> Result<PathBuf, RelativeWithRequestError> {
+    let mut path_components = path.components();
+    for root_component in root.components() {
+        let Some(path_component) = path_components.next() else {
+            return Err(RelativeWithRequestError::OutsideRoot);
+        };
+        scan_pair(
+            request.control(),
+            path_component.as_os_str().len(),
+            root_component.as_os_str().len(),
+        )
+        .map_err(RelativeWithRequestError::Compiler)?;
+        if !path_component
+            .as_os_str()
+            .eq_ignore_ascii_case(root_component.as_os_str())
+        {
+            return Err(RelativeWithRequestError::OutsideRoot);
+        }
+    }
+    path_from_components_with_request(request, path_components)
+        .map_err(RelativeWithRequestError::Compiler)
+}
+
+#[cfg(all(not(target_family = "wasm"), not(windows)))]
+fn confined_relative_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+    root: &Path,
+) -> Result<PathBuf, RelativeWithRequestError> {
+    scan_pair(
+        request.control(),
+        path.as_os_str().len(),
+        root.as_os_str().len(),
+    )
+    .map_err(RelativeWithRequestError::Compiler)?;
+    let relative = path
+        .strip_prefix(root)
+        .map_err(|_| RelativeWithRequestError::OutsideRoot)?;
+    copy_path_with_request(request, relative).map_err(RelativeWithRequestError::Compiler)
+}
+
+fn path_file_stem_with_budget<'path>(
+    budget: &dyn Budget,
+    path: &'path Path,
+) -> Result<Option<&'path OsStr>, CompilerError> {
+    scan_bytes(budget, path.as_os_str().len())?;
+    Ok(path.file_stem())
+}
+
+fn os_str_text_with_budget<'text>(
+    budget: &dyn Budget,
+    text: &'text OsStr,
+) -> Result<Option<&'text str>, CompilerError> {
+    scan_bytes(budget, text.len())?;
+    Ok(text.to_str())
+}
+
+fn scan_pair(budget: &dyn Budget, left: usize, right: usize) -> Result<(), CompilerError> {
+    let bytes = left
+        .checked_add(right)
+        .ok_or_else(|| budget.overflow_error())?;
+    scan_bytes(budget, bytes)
+}
+
+fn charge_path_allocation(request: &CompilerRequest, bytes: usize) -> Result<usize, CompilerError> {
+    let capacity = bytes.max(4);
+    let work = u64::try_from(bytes).map_err(|_| path_overflow(request))?;
+    let work = work.checked_add(1).ok_or_else(|| path_overflow(request))?;
+    let storage = u64::try_from(capacity).map_err(|_| path_overflow(request))?;
+    let storage = storage
+        .checked_add(LOGICAL_NODE_BYTES)
+        .ok_or_else(|| path_overflow(request))?;
+    request.control().charge(CompilerUsage {
+        work,
+        storage,
+        ..CompilerUsage::default()
+    })?;
+    Ok(capacity)
+}
+
+fn prepare_path(request: &CompilerRequest, capacity: usize) -> Result<PathBuf, CompilerError> {
+    request.poll()?;
+    let mut output = PathBuf::new();
+    output
+        .try_reserve_exact(capacity)
+        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    request.poll()?;
+    Ok(output)
+}
+
+fn path_overflow(request: &CompilerRequest) -> CompilerError {
+    request.fail(request.control().budget_error())
+}
+
 fn check_modules_inner_with_inference(
     budget: &dyn Budget,
     modules: &[ModuleData],
@@ -980,6 +949,83 @@ fn check_modules_inner_with_inference(
     checked.bind_execution_modules(budget, modules, bound_fallback)
 }
 
+fn prelude_position(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+) -> Result<Option<usize>, CompilerError> {
+    for (index, module) in modules.iter().enumerate() {
+        budget.work(1)?;
+        if module.is_prelude() {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(all(not(target_family = "wasm"), windows))]
+fn path_from_components_with_request(
+    request: &CompilerRequest,
+    components: std::path::Components<'_>,
+) -> Result<PathBuf, CompilerError> {
+    let mut bytes = 0usize;
+    for component in components.clone() {
+        scan_bytes(request.control(), component.as_os_str().len())?;
+        if bytes != 0 {
+            bytes = bytes.checked_add(1).ok_or_else(|| path_overflow(request))?;
+        }
+        bytes = bytes
+            .checked_add(component.as_os_str().len())
+            .ok_or_else(|| path_overflow(request))?;
+    }
+    let capacity = charge_path_allocation(request, bytes)?;
+    let mut output = PathBuf::new();
+    output
+        .try_reserve_exact(capacity)
+        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    for component in components {
+        output.push(component.as_os_str());
+    }
+    request.poll()?;
+    Ok(output)
+}
+
+fn standard_position(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    name: &str,
+) -> Result<Option<usize>, CompilerError> {
+    for (index, module) in modules.iter().enumerate() {
+        budget.work(1)?;
+        if module.is_standard() && text_eq(budget, &module.name, name)? {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+fn append_filename_diagnostic(
+    budget: &dyn Budget,
+    diagnostics: &mut check::FilenameDiagnostics,
+    module: usize,
+    path: &str,
+) -> Result<(), CompilerError> {
+    if is_virtual_uri_with_budget(budget, path)? {
+        return Ok(());
+    }
+    let path = Path::new(path);
+    let Some(stem) = path_file_stem_with_budget(budget, path)? else {
+        return Ok(());
+    };
+    let Some(stem) = os_str_text_with_budget(budget, stem)? else {
+        return Ok(());
+    };
+    if crate::naming::is_canonical_in(budget, stem, crate::naming::NameClass::Snake)? {
+        return Ok(());
+    }
+    let canonical = crate::naming::canonicalize_in(budget, stem, crate::naming::NameClass::Snake)?;
+    diagnostics.push_noncanonical(budget, module, stem, canonical)
+}
+
 #[cfg(test)]
 #[cfg(unix)]
 fn module_name(path: &Path) -> Result<String, LoadError> {
@@ -1002,52 +1048,6 @@ fn module_name_with_request(
         ));
     };
     copy_owned_text(request.control(), stem)
-}
-
-pub(super) fn charge_path_retirement_walk(request: &CompilerRequest) -> Result<(), CompilerError> {
-    request.work(1)
-}
-
-/// A project-local module named by an import, whether the path names the
-/// module or a type inside it ([ADR-0093]).
-pub(crate) fn local_imports(
-    request: &CompilerRequest,
-    module: &ast::Module,
-) -> Result<Vec<String>, CompilerError> {
-    let control = request.control();
-    control.work(1)?;
-    let mut imports = Vec::new();
-    let mut capacity = 0;
-    for item in &module.items {
-        control.charge_work(1)?;
-        let ast::Item::Import(import) = item else {
-            continue;
-        };
-        let name = match import.path.as_slice() {
-            [name] => name,
-            [name, ty] => {
-                if !crate::naming::is_canonical_in(
-                    control,
-                    &ty.text,
-                    crate::naming::NameClass::UpperCamel,
-                )? {
-                    continue;
-                }
-                name
-            }
-            _ => continue,
-        };
-        control.charge_storage(LOGICAL_NODE_BYTES)?;
-        let name = copy_owned_text(control, &name.text)?;
-        let required = imports
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| control.stop_error(control.budget_error()))?;
-        control.reserve_vec(&mut imports, &mut capacity, required)?;
-        imports.push(name);
-    }
-    control.poll()?;
-    Ok(imports)
 }
 
 #[cfg(test)]

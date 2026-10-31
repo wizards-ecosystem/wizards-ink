@@ -1,17 +1,18 @@
+pub(super) mod module;
+pub(super) mod target;
+
+pub(in crate::db) use module::AdmittedModule;
+
+use std::sync::Arc;
+
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::db::accounting::{ArenaStore, ModuleHandle, ProgramHandle, SourceHandle};
 use crate::db::root::{Owned, RootHandle};
 use crate::db::{Db, ModuleFile, Program, SourceFile};
 use crate::project::ModuleData;
-use std::sync::Arc;
 
 use super::{Request, RequestLease};
-
-pub(super) mod module;
-pub(super) mod target;
-
-pub(in crate::db) use module::AdmittedModule;
 
 /// What admitting a program hands its operation: every module input with its
 /// source, the program's files in order and then its implicit prelude.
@@ -22,14 +23,6 @@ pub(in crate::db) struct ProgramInputs {
 }
 
 impl Request {
-    fn module_registry(&self) -> Result<RequestLease<'_, module::ModuleRegistry>, CompilerError> {
-        RequestLease::take(&self.control, &self.modules)
-    }
-
-    fn target_registry(&self) -> Result<RequestLease<'_, target::TargetRegistry>, CompilerError> {
-        RequestLease::take(&self.control, &self.targets)
-    }
-
     /// Admits the program version `program` names, its modules and its target
     /// to this request, and then makes the request's root in `db` one of its
     /// owners.
@@ -143,23 +136,6 @@ impl Request {
         store.retain_program(control, bound.root(), &modules, entry, implicit_prelude)
     }
 
-    fn stored_module_admission(
-        &self,
-        store: &ArenaStore,
-        module: ModuleHandle,
-    ) -> Result<AdmittedModule, CompilerError> {
-        let texts = store.resolve_module(self.control(), module)?;
-        let source =
-            self.immutable_source_admission(Arc::clone(&texts.path), Arc::clone(&texts.text))?;
-        self.module_registry()?.admit(
-            self.control(),
-            source,
-            &texts.path,
-            &texts.name,
-            texts.is_standard,
-        )
-    }
-
     pub(crate) fn admit_modules(
         &self,
         modules: &[ModuleData],
@@ -179,16 +155,6 @@ impl Request {
             .map(|_| ())
     }
 
-    fn admit_target(
-        &self,
-        modules: impl IntoIterator<Item = Result<AdmittedModule, CompilerError>>,
-        entry: usize,
-        implicit_prelude: Option<AdmittedModule>,
-    ) -> Result<target::AdmittedProgram, CompilerError> {
-        let key = target::prepare(self.control(), modules, entry, implicit_prelude)?;
-        self.target_registry()?.admit(self.control(), key)
-    }
-
     pub(in crate::db) fn module_admission(
         &self,
         path: &str,
@@ -199,6 +165,41 @@ impl Request {
         let source = self.source_admission(path, text)?;
         self.module_registry()?
             .admit(self.control(), source, path, name, is_standard)
+    }
+
+    fn stored_module_admission(
+        &self,
+        store: &ArenaStore,
+        module: ModuleHandle,
+    ) -> Result<AdmittedModule, CompilerError> {
+        let texts = store.resolve_module(self.control(), module)?;
+        let source =
+            self.immutable_source_admission(Arc::clone(&texts.path), Arc::clone(&texts.text))?;
+        self.module_registry()?.admit(
+            self.control(),
+            source,
+            &texts.path,
+            &texts.name,
+            texts.is_standard,
+        )
+    }
+
+    fn admit_target(
+        &self,
+        modules: impl IntoIterator<Item = Result<AdmittedModule, CompilerError>>,
+        entry: usize,
+        implicit_prelude: Option<AdmittedModule>,
+    ) -> Result<target::AdmittedProgram, CompilerError> {
+        let key = target::prepare(self.control(), modules, entry, implicit_prelude)?;
+        self.target_registry()?.admit(self.control(), key)
+    }
+
+    fn module_registry(&self) -> Result<RequestLease<'_, module::ModuleRegistry>, CompilerError> {
+        RequestLease::take(&self.control, &self.modules)
+    }
+
+    fn target_registry(&self) -> Result<RequestLease<'_, target::TargetRegistry>, CompilerError> {
+        RequestLease::take(&self.control, &self.targets)
     }
 }
 

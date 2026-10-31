@@ -1,5 +1,6 @@
-use super::*;
 use crate::compiler_control::materialize::text_eq;
+
+use super::*;
 
 impl Checker<'_> {
     pub(super) fn resolve_name(&mut self, name: &str) -> CheckResult<Resolved> {
@@ -32,69 +33,6 @@ impl Checker<'_> {
             });
         }
         self.resolve_nonlocal_name(name)
-    }
-
-    fn resolve_local_name(&mut self, name: &str) -> CheckResult<Option<Resolved>> {
-        if let Some(marked) = self.resolve_marked_local(name)? {
-            return Ok(Some(marked));
-        }
-        Ok(self
-            .lookup_local(name)?
-            .map(|(res, ty, _, _)| Resolved::Value(res, ty)))
-    }
-
-    fn resolve_nonlocal_name(&mut self, name: &str) -> CheckResult<Resolved> {
-        if let Some(lookups) = self.lookup_dependencies {
-            lookups.value(self.budget, self.module_id, name)?;
-        }
-        let world = self.world;
-        let module = world.module(self.module_id);
-        self.budget.lookup(name.len() as u64)?;
-        if let Some(def) = module.values.get(name) {
-            return self.value_def_to_resolved(materialize::copy_value_def(self.budget, def)?);
-        }
-        self.budget.lookup(name.len() as u64)?;
-        if let Some(&id) = module.imports.get(name) {
-            return Ok(Resolved::Module(id));
-        }
-        self.budget.lookup(name.len() as u64)?;
-        if module.marked_imports.contains(name) {
-            return Ok(Resolved::MarkedImport);
-        }
-        let variants = world.bare_variants(self.module_id, name);
-        if !variants.is_empty() {
-            self.budget.lookup(name.len() as u64)?;
-            return Ok(match module.types.get(name).copied() {
-                Some(TypeDef::Struct(id)) => Resolved::StructVariants(id, variants),
-                _ => Resolved::BareVariants(variants),
-            });
-        }
-        self.budget.lookup(name.len() as u64)?;
-        if let Some(def) = world.prelude_values.get(name) {
-            self.budget.lookup(name.len() as u64)?;
-            if world.prelude_fns.contains_key(name)
-                && !matches!(def, ValueDef::Builtins(set) if set.is_empty())
-            {
-                return Ok(Resolved::AmbiguousBuiltin);
-            }
-            return self.value_def_to_resolved(materialize::copy_value_def(self.budget, def)?);
-        }
-        self.budget.lookup(name.len() as u64)?;
-        if let Some(set) = world.prelude_fns.get(name) {
-            let value = materialize::copy_function_value(self.budget, set)?;
-            return self.value_def_to_resolved(value);
-        }
-        self.budget.lookup(name.len() as u64)?;
-        if let Some(def) = module.types.get(name) {
-            return Ok(match *def {
-                TypeDef::Enum(id) => Resolved::EnumType(id),
-                TypeDef::Struct(id) => Resolved::StructType(id),
-            });
-        }
-        self.budget.lookup(name.len() as u64)?;
-        Ok(world
-            .prelude_enum(name)
-            .map_or(Resolved::Unknown, Resolved::EnumType))
     }
 
     pub(super) fn resolve_call_name(&mut self, name: &str) -> CheckResult<Resolved> {
@@ -287,5 +225,68 @@ impl Checker<'_> {
             [one] => Ok(Some(*one)),
             _ => Err(()),
         })
+    }
+
+    fn resolve_local_name(&mut self, name: &str) -> CheckResult<Option<Resolved>> {
+        if let Some(marked) = self.resolve_marked_local(name)? {
+            return Ok(Some(marked));
+        }
+        Ok(self
+            .lookup_local(name)?
+            .map(|(res, ty, _, _)| Resolved::Value(res, ty)))
+    }
+
+    fn resolve_nonlocal_name(&mut self, name: &str) -> CheckResult<Resolved> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.value(self.budget, self.module_id, name)?;
+        }
+        let world = self.world;
+        let module = world.module(self.module_id);
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(def) = module.values.get(name) {
+            return self.value_def_to_resolved(materialize::copy_value_def(self.budget, def)?);
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(&id) = module.imports.get(name) {
+            return Ok(Resolved::Module(id));
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if module.marked_imports.contains(name) {
+            return Ok(Resolved::MarkedImport);
+        }
+        let variants = world.bare_variants(self.module_id, name);
+        if !variants.is_empty() {
+            self.budget.lookup(name.len() as u64)?;
+            return Ok(match module.types.get(name).copied() {
+                Some(TypeDef::Struct(id)) => Resolved::StructVariants(id, variants),
+                _ => Resolved::BareVariants(variants),
+            });
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(def) = world.prelude_values.get(name) {
+            self.budget.lookup(name.len() as u64)?;
+            if world.prelude_fns.contains_key(name)
+                && !matches!(def, ValueDef::Builtins(set) if set.is_empty())
+            {
+                return Ok(Resolved::AmbiguousBuiltin);
+            }
+            return self.value_def_to_resolved(materialize::copy_value_def(self.budget, def)?);
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(set) = world.prelude_fns.get(name) {
+            let value = materialize::copy_function_value(self.budget, set)?;
+            return self.value_def_to_resolved(value);
+        }
+        self.budget.lookup(name.len() as u64)?;
+        if let Some(def) = module.types.get(name) {
+            return Ok(match *def {
+                TypeDef::Enum(id) => Resolved::EnumType(id),
+                TypeDef::Struct(id) => Resolved::StructType(id),
+            });
+        }
+        self.budget.lookup(name.len() as u64)?;
+        Ok(world
+            .prelude_enum(name)
+            .map_or(Resolved::Unknown, Resolved::EnumType))
     }
 }

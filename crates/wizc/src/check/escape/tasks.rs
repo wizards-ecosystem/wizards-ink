@@ -16,7 +16,6 @@
 //! pass in program order is enough. A handle a callee stores through a
 //! callback it was given is not seen here; joining it fails at run time.
 
-use super::Pending;
 use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
 use crate::check::traits::{self, Trait};
 use crate::check::transaction::TransferredVec;
@@ -29,45 +28,7 @@ use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
-/// Reports every handle in `body` that outlives the scope of its task.
-pub(in crate::check) fn check_body(
-    budget: &dyn Budget,
-    world: &World,
-    module: ModuleId,
-    ast: &ast::Module,
-    tables: &ModuleTables,
-    body: ExprId,
-    diagnostics: &mut TransferredVec<Diagnostic>,
-) -> Result<(), CompilerError> {
-    let mut walk = Walk {
-        budget,
-        world,
-        module,
-        ast,
-        tables,
-        diagnostics,
-        depth: 0,
-        steps: Pending::new(budget)?,
-        values: Pending::new(budget)?,
-        frames: Pending::new(budget)?,
-        slots: Pending::new(budget)?,
-    };
-    walk.enter_body(body, None)?;
-    walk.steps.push(|| Step::Discard)?;
-    walk.steps.push(|| Step::Expr(body))?;
-    walk.run()?;
-    let Walk {
-        steps,
-        values,
-        frames,
-        slots,
-        ..
-    } = walk;
-    steps.finish()?;
-    values.finish()?;
-    frames.finish()?;
-    slots.finish()
-}
+use super::Pending;
 
 #[derive(Clone, Copy)]
 enum Step<'stmt> {
@@ -89,6 +50,17 @@ enum Step<'stmt> {
     Leave(ExprId, Exit),
     LeaveScope(ExprId),
     LeaveClosure(u32),
+}
+
+impl FixedRetirement for Step<'_> {
+    const RETIREMENT_WORK: u64 = 1;
+}
+
+impl Retirement for Step<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -114,24 +86,6 @@ struct Frame {
     depth: u32,
 }
 
-/// A slot's declaration depth and the region of what it may hold.
-#[derive(Clone, Copy)]
-struct Slot {
-    decl: u32,
-    region: u32,
-}
-
-impl FixedRetirement for Step<'_> {
-    const RETIREMENT_WORK: u64 = 1;
-}
-
-impl Retirement for Step<'_> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
-
 impl FixedRetirement for Frame {
     const RETIREMENT_WORK: u64 = 1;
 }
@@ -141,6 +95,13 @@ impl Retirement for Frame {
         budget.work(1)?;
         Ok(1)
     }
+}
+
+/// A slot's declaration depth and the region of what it may hold.
+#[derive(Clone, Copy)]
+struct Slot {
+    decl: u32,
+    region: u32,
 }
 
 impl FixedRetirement for Slot {
@@ -808,6 +769,46 @@ impl<'budget> Walk<'budget, '_> {
         )?;
         self.diagnostics.push(self.budget, diagnostic)
     }
+}
+
+/// Reports every handle in `body` that outlives the scope of its task.
+pub(in crate::check) fn check_body(
+    budget: &dyn Budget,
+    world: &World,
+    module: ModuleId,
+    ast: &ast::Module,
+    tables: &ModuleTables,
+    body: ExprId,
+    diagnostics: &mut TransferredVec<Diagnostic>,
+) -> Result<(), CompilerError> {
+    let mut walk = Walk {
+        budget,
+        world,
+        module,
+        ast,
+        tables,
+        diagnostics,
+        depth: 0,
+        steps: Pending::new(budget)?,
+        values: Pending::new(budget)?,
+        frames: Pending::new(budget)?,
+        slots: Pending::new(budget)?,
+    };
+    walk.enter_body(body, None)?;
+    walk.steps.push(|| Step::Discard)?;
+    walk.steps.push(|| Step::Expr(body))?;
+    walk.run()?;
+    let Walk {
+        steps,
+        values,
+        frames,
+        slots,
+        ..
+    } = walk;
+    steps.finish()?;
+    values.finish()?;
+    frames.finish()?;
+    slots.finish()
 }
 
 #[cfg(test)]

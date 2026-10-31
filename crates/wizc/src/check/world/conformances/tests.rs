@@ -1,8 +1,69 @@
 use super::*;
+
 use crate::check::types::materialize::Ordinary;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 const USER: ModuleId = ModuleId(STD_MODULES as u32);
+
+const EMPTY: BoundScope<'static> = BoundScope {
+    traits: &[],
+    interfaces: &[],
+};
+
+#[derive(Clone, Copy)]
+enum Halt {
+    Error,
+    Cancel,
+    Panic,
+}
+
+/// Counts polls, and stops at one of them when armed.
+struct PollStop {
+    control: CompilerControl,
+    target: Option<(usize, Halt)>,
+    polls: std::cell::Cell<usize>,
+}
+
+impl PollStop {
+    fn new(target: Option<(usize, Halt)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            polls: std::cell::Cell::new(0),
+        }
+    }
+}
+
+impl Budget for PollStop {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if let Some((at, halt)) = self.target
+            && at == poll
+        {
+            match halt {
+                Halt::Error => return Err(CompilerError::Invalidated),
+                Halt::Cancel => {
+                    self.control.cancel_handle().cancel();
+                }
+                Halt::Panic => panic!("injected stop in entailment"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
 
 fn interface(world: &mut World, name: &str, generics: u32) -> InterfaceId {
     let id = InterfaceId(world.interfaces.len() as u32);
@@ -65,10 +126,88 @@ fn ask(
         .unwrap()
 }
 
-const EMPTY: BoundScope<'static> = BoundScope {
-    traits: &[],
-    interfaces: &[],
-};
+/// A program's enum named `name`, with no type parameters.
+fn program_enum(world: &mut World, name: &str) -> EnumId {
+    let id = EnumId(world.enums.len() as u32);
+    world.enums.push(EnumInfo {
+        module: USER,
+        name: name.to_string(),
+        name_span: Span::new(0, 0),
+        docs: String::new(),
+        generics: 0,
+        generic_names: Vec::new(),
+        bounds: Vec::new(),
+        variants: Vec::new(),
+        labels: Vec::new(),
+        is_pub: true,
+        is_opaque: false,
+        span: Span::new(0, 0),
+    });
+    id
+}
+
+fn param(label: &str, inout: bool, ty: Ty, nonescaping: bool) -> ParamSig {
+    ParamSig {
+        label: Some(label.to_string()),
+        pattern: ast::PatId(0),
+        inout,
+        read: false,
+        ty,
+        default: None,
+        span: Span::new(0, 0),
+        nonescaping,
+    }
+}
+
+fn requirement(params: Vec<ParamSig>, ret: Ty) -> RequirementInfo {
+    RequirementInfo {
+        name: "next".to_string(),
+        name_span: Span::new(0, 0),
+        docs: String::new(),
+        params,
+        ret,
+        declared_effects: EffectSet::new(),
+        uses_span: None,
+        effect_params: Vec::new(),
+        span: Span::new(0, 0),
+    }
+}
+
+fn implementation(generics: u32, params: Vec<ParamSig>, ret: Ty) -> FnInfo {
+    FnInfo {
+        module: USER,
+        site: ast::ItemId::Item(0),
+        name: "next".to_string(),
+        name_span: Span::new(0, 0),
+        docs: String::new(),
+        generics,
+        generic_names: (0..generics).map(|index| format!("T{index}")).collect(),
+        bounds: no_bounds(generics),
+        witnesses: Vec::new(),
+        conformance: None,
+        params,
+        ret,
+        declared_effects: EffectSet::new(),
+        uses_span: None,
+        sig_end: 0,
+        effect_params: Vec::new(),
+        body: ast::ExprId(0),
+        is_pub: false,
+        span: Span::new(0, 0),
+    }
+}
+
+fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
 
 #[test]
 fn a_head_is_the_type_constructor() {
@@ -108,26 +247,6 @@ fn only_modules_the_program_declares_count_as_its_own() {
     assert!(world.declared_by_program(USER));
     world.prelude_module = Some(USER);
     assert!(!world.declared_by_program(USER));
-}
-
-/// A program's enum named `name`, with no type parameters.
-fn program_enum(world: &mut World, name: &str) -> EnumId {
-    let id = EnumId(world.enums.len() as u32);
-    world.enums.push(EnumInfo {
-        module: USER,
-        name: name.to_string(),
-        name_span: Span::new(0, 0),
-        docs: String::new(),
-        generics: 0,
-        generic_names: Vec::new(),
-        bounds: Vec::new(),
-        variants: Vec::new(),
-        labels: Vec::new(),
-        is_pub: true,
-        is_opaque: false,
-        span: Span::new(0, 0),
-    });
-    id
 }
 
 #[test]
@@ -493,57 +612,6 @@ fn interface_arguments_that_could_be_equal_make_one_pair() {
     assert_eq!(found(int_to_str_again), Some(int_to_str));
 }
 
-fn param(label: &str, inout: bool, ty: Ty, nonescaping: bool) -> ParamSig {
-    ParamSig {
-        label: Some(label.to_string()),
-        pattern: ast::PatId(0),
-        inout,
-        read: false,
-        ty,
-        default: None,
-        span: Span::new(0, 0),
-        nonescaping,
-    }
-}
-
-fn requirement(params: Vec<ParamSig>, ret: Ty) -> RequirementInfo {
-    RequirementInfo {
-        name: "next".to_string(),
-        name_span: Span::new(0, 0),
-        docs: String::new(),
-        params,
-        ret,
-        declared_effects: EffectSet::new(),
-        uses_span: None,
-        effect_params: Vec::new(),
-        span: Span::new(0, 0),
-    }
-}
-
-fn implementation(generics: u32, params: Vec<ParamSig>, ret: Ty) -> FnInfo {
-    FnInfo {
-        module: USER,
-        site: ast::ItemId::Item(0),
-        name: "next".to_string(),
-        name_span: Span::new(0, 0),
-        docs: String::new(),
-        generics,
-        generic_names: (0..generics).map(|index| format!("T{index}")).collect(),
-        bounds: no_bounds(generics),
-        witnesses: Vec::new(),
-        conformance: None,
-        params,
-        ret,
-        declared_effects: EffectSet::new(),
-        uses_span: None,
-        sig_end: 0,
-        effect_params: Vec::new(),
-        body: ast::ExprId(0),
-        is_pub: false,
-        span: Span::new(0, 0),
-    }
-}
-
 /// `interface Iterator<Item> { fn next(items: inout Self) -> Option<Item> }`,
 /// conformed to by `List<T>` as `Iterator<T>`.
 #[test]
@@ -676,18 +744,6 @@ fn an_implementation_keeps_its_requirement_names_and_lends_its_callbacks() {
     assert_eq!(check(&wrong_receiver), Some(Mismatch::Type(0, Ty::Int)));
 }
 
-fn control(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
 #[test]
 fn nested_interface_argument_retirement_visits_every_owned_type_and_container() {
     let values = vec![Ty::Map(
@@ -798,60 +854,5 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
                 _ => panic!("an unexpected outcome at poll {at}"),
             }
         }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Halt {
-    Error,
-    Cancel,
-    Panic,
-}
-
-/// Counts polls, and stops at one of them when armed.
-struct PollStop {
-    control: CompilerControl,
-    target: Option<(usize, Halt)>,
-    polls: std::cell::Cell<usize>,
-}
-
-impl PollStop {
-    fn new(target: Option<(usize, Halt)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            polls: std::cell::Cell::new(0),
-        }
-    }
-}
-
-impl Budget for PollStop {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if let Some((at, halt)) = self.target
-            && at == poll
-        {
-            match halt {
-                Halt::Error => return Err(CompilerError::Invalidated),
-                Halt::Cancel => {
-                    self.control.cancel_handle().cancel();
-                }
-                Halt::Panic => panic!("injected stop in entailment"),
-            }
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
     }
 }

@@ -1,12 +1,203 @@
 use super::*;
+
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::rc::Rc;
+
 use crate::check::traits::TraitSet;
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{Builtin, EnumInfo, StructInfo};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
-use std::cell::{Cell, RefCell};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::rc::Rc;
+
+struct CancelAt {
+    control: CompilerControl,
+    work: u64,
+    fired: Cell<bool>,
+}
+
+impl Budget for CancelAt {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().work == self.work && !self.fired.replace(true) {
+            assert!(self.control.cancel_handle().cancel());
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+#[derive(Clone, Copy)]
+enum PopBoundary {
+    Admission,
+    AdmissionPoll,
+    FinalPoll,
+}
+
+struct PopBudget {
+    control: CompilerControl,
+    boundary: PopBoundary,
+    stop: AdmissionStop,
+    admissions: Cell<usize>,
+    polls: Cell<usize>,
+}
+
+impl PopBudget {
+    fn new(boundary: PopBoundary, stop: AdmissionStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            boundary,
+            stop,
+            admissions: Cell::new(0),
+            polls: Cell::new(0),
+        }
+    }
+
+    fn stop_at_poll(&self) -> Result<(), CompilerError> {
+        match self.stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            AdmissionStop::Panic => panic!("prepaid option poll"),
+        }
+    }
+}
+
+impl Budget for PopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let polls = self.polls.get() + 1;
+        self.polls.set(polls);
+        if matches!(
+            (self.boundary, polls),
+            (PopBoundary::AdmissionPoll, 1) | (PopBoundary::FinalPoll, 2)
+        ) {
+            self.stop_at_poll()
+        } else {
+            self.control.poll()
+        }
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admissions.set(self.admissions.get() + 1);
+        if !matches!(self.boundary, PopBoundary::Admission) {
+            return Ok(());
+        }
+        match self.stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("prepaid option admission"),
+        }
+    }
+}
+
+struct PopProbe(Rc<Cell<usize>>);
+
+impl Drop for PopProbe {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() + 1);
+    }
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_stopped_without_cleanup_charge(&self, target: usize) {
+        assert_eq!(self.seen.get(), target);
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop.get().expect("admission stop usage")
+        );
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("retirement admission {target}"),
+        }
+    }
+}
 
 fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -79,6 +270,50 @@ fn structure(fields: Vec<(String, Ty)>, resource: bool, close: Option<FnId>) -> 
         close,
         span: Span::new(0, 0),
     }
+}
+
+fn pop_sequence(value: Option<PopProbe>) -> PrepaidSequence<PopProbe> {
+    let mut sequence = ordinary(PrepaidSequence::new_for(&Ordinary));
+    if let Some(value) = value {
+        ordinary(Ordinary.grow(&mut sequence.values, &mut sequence.capacity, 1));
+        ordinary(Ordinary.prepay_retirement(1));
+        sequence.values.push(value);
+    }
+    sequence
+}
+
+fn nested_resource_world() -> (World, Ty) {
+    let mut world = world_with(&[]);
+    world
+        .structs
+        .push(structure(Vec::new(), true, Some(FnId(7))));
+    world.structs.push(structure(
+        vec![("resource".into(), Ty::Struct(StructId(0), Vec::new()))],
+        false,
+        None,
+    ));
+    world.enums.push(EnumInfo {
+        module: ModuleId(0),
+        name: "E".into(),
+        name_span: Span::new(0, 0),
+        docs: String::new(),
+        generics: 0,
+        generic_names: Vec::new(),
+        bounds: Vec::new(),
+        variants: vec![("Nested".into(), vec![Ty::Struct(StructId(1), Vec::new())])],
+        labels: Vec::new(),
+        is_pub: false,
+        is_opaque: false,
+        span: Span::new(0, 0),
+    });
+    (
+        world,
+        Ty::Tuple(vec![
+            Ty::List(Box::new(Ty::Int)),
+            Ty::Map(Box::new(Ty::Int), Box::new(Ty::Bool)),
+            Ty::Enum(EnumId(0), Vec::new()),
+        ]),
+    )
 }
 
 #[test]
@@ -288,31 +523,6 @@ fn forbidden_paths_keep_exact_and_dotted_prefix_semantics_with_typed_refusal() {
     }
 }
 
-struct CancelAt {
-    control: CompilerControl,
-    work: u64,
-    fired: Cell<bool>,
-}
-
-impl Budget for CancelAt {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work && !self.fired.replace(true) {
-            assert!(self.control.cancel_handle().cancel());
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
 #[test]
 fn cancelled_world_queries_never_return_partial_success() {
     let world = world_with(&[Builtin::TimeNowMs]);
@@ -370,112 +580,6 @@ fn cancelled_world_queries_never_return_partial_success() {
         world.deterministically_forbidden_in(&limited(13, 0), "time"),
         Ok(true)
     );
-}
-
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-#[derive(Clone, Copy)]
-enum PopBoundary {
-    Admission,
-    AdmissionPoll,
-    FinalPoll,
-}
-
-struct PopBudget {
-    control: CompilerControl,
-    boundary: PopBoundary,
-    stop: AdmissionStop,
-    admissions: Cell<usize>,
-    polls: Cell<usize>,
-}
-
-impl PopBudget {
-    fn new(boundary: PopBoundary, stop: AdmissionStop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            boundary,
-            stop,
-            admissions: Cell::new(0),
-            polls: Cell::new(0),
-        }
-    }
-
-    fn stop_at_poll(&self) -> Result<(), CompilerError> {
-        match self.stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            AdmissionStop::Panic => panic!("prepaid option poll"),
-        }
-    }
-}
-
-impl Budget for PopBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let polls = self.polls.get() + 1;
-        self.polls.set(polls);
-        if matches!(
-            (self.boundary, polls),
-            (PopBoundary::AdmissionPoll, 1) | (PopBoundary::FinalPoll, 2)
-        ) {
-            self.stop_at_poll()
-        } else {
-            self.control.poll()
-        }
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        self.admissions.set(self.admissions.get() + 1);
-        if !matches!(self.boundary, PopBoundary::Admission) {
-            return Ok(());
-        }
-        match self.stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Panic => panic!("prepaid option admission"),
-        }
-    }
-}
-
-struct PopProbe(Rc<Cell<usize>>);
-
-impl Drop for PopProbe {
-    fn drop(&mut self) {
-        self.0.set(self.0.get() + 1);
-    }
-}
-
-fn pop_sequence(value: Option<PopProbe>) -> PrepaidSequence<PopProbe> {
-    let mut sequence = ordinary(PrepaidSequence::new_for(&Ordinary));
-    if let Some(value) = value {
-        ordinary(Ordinary.grow(&mut sequence.values, &mut sequence.capacity, 1));
-        ordinary(Ordinary.prepay_retirement(1));
-        sequence.values.push(value);
-    }
-    sequence
 }
 
 #[test]
@@ -564,108 +668,6 @@ fn prepaid_pop_preserves_the_sequence_at_every_abnormal_boundary() {
             }
         }
     }
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
-    seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-    usage_at_stop: Cell<Option<CompilerUsage>>,
-}
-
-impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            seen: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-            usage_at_stop: Cell::new(None),
-        }
-    }
-
-    fn assert_stopped_without_cleanup_charge(&self, target: usize) {
-        assert_eq!(self.seen.get(), target);
-        assert_eq!(
-            self.control.usage(),
-            self.usage_at_stop.get().expect("admission stop usage")
-        );
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        self.admitted.borrow_mut().push(work);
-        let seen = self.seen.get() + 1;
-        self.seen.set(seen);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if seen != target {
-            return Ok(());
-        }
-        self.usage_at_stop.set(Some(self.control.usage()));
-        match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Panic => panic!("retirement admission {target}"),
-        }
-    }
-}
-
-fn nested_resource_world() -> (World, Ty) {
-    let mut world = world_with(&[]);
-    world
-        .structs
-        .push(structure(Vec::new(), true, Some(FnId(7))));
-    world.structs.push(structure(
-        vec![("resource".into(), Ty::Struct(StructId(0), Vec::new()))],
-        false,
-        None,
-    ));
-    world.enums.push(EnumInfo {
-        module: ModuleId(0),
-        name: "E".into(),
-        name_span: Span::new(0, 0),
-        docs: String::new(),
-        generics: 0,
-        generic_names: Vec::new(),
-        bounds: Vec::new(),
-        variants: vec![("Nested".into(), vec![Ty::Struct(StructId(1), Vec::new())])],
-        labels: Vec::new(),
-        is_pub: false,
-        is_opaque: false,
-        span: Span::new(0, 0),
-    });
-    (
-        world,
-        Ty::Tuple(vec![
-            Ty::List(Box::new(Ty::Int)),
-            Ty::Map(Box::new(Ty::Int), Box::new(Ty::Bool)),
-            Ty::Enum(EnumId(0), Vec::new()),
-        ]),
-    )
 }
 
 #[test]

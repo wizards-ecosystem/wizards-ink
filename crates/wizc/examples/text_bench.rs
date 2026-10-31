@@ -56,61 +56,6 @@ struct Report {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn load(path: &Path) -> Result<(Vec<ModuleData>, usize), String> {
-    if path.is_dir() {
-        project::load_project(path).map_err(|error| error.to_string())
-    } else {
-        let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-        Ok((
-            project::with_prelude(vec![
-                project::analyze_source("main", "main.wzi", source)
-                    .map_err(|error| error.to_string())?,
-            ])
-            .map_err(|error| error.to_string())?,
-            0,
-        ))
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn run_tree(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<String, String> {
-    let mut stdout = Vec::new();
-    wizc::interp::run_main(
-        checked,
-        units,
-        vec!["text_bench".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut stdout,
-    )?;
-    String::from_utf8(stdout).map_err(|error| error.to_string())
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn run_vm(program: &vm::Program, checked: &Checked, main: FnId) -> Result<String, String> {
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let mut driver = ProductionDriver::new(
-        vec!["text_bench".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut stdout,
-        &mut stderr,
-    );
-    let result = {
-        let mut machine =
-            vm::Vm::new(program, checked, &mut driver).map_err(|error| error.to_string())?;
-        machine.call_named_fn(main)
-    };
-    if let Err(panic) = result {
-        return Err(panic.message);
-    }
-    drop(driver);
-    if !stderr.is_empty() {
-        return Err(String::from_utf8_lossy(&stderr).into_owned());
-    }
-    String::from_utf8(stdout).map_err(|error| error.to_string())
-}
-
-#[cfg(not(target_family = "wasm"))]
 fn main() -> Result<(), String> {
     let mut args = std::env::args_os().skip(1);
     let path = args
@@ -188,4 +133,59 @@ fn main() -> Result<(), String> {
 #[cfg(target_family = "wasm")]
 fn main() -> Result<(), String> {
     Err("the text benchmark is unavailable on WebAssembly".to_string())
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn load(path: &Path) -> Result<(Vec<ModuleData>, usize), String> {
+    if path.is_dir() {
+        project::load_project(path).map_err(|error| error.to_string())
+    } else {
+        let source = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        Ok((
+            project::with_prelude(vec![
+                project::analyze_source("main", "main.wzi", source)
+                    .map_err(|error| error.to_string())?,
+            ])
+            .map_err(|error| error.to_string())?,
+            0,
+        ))
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn run_tree(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<String, String> {
+    let mut stdout = Vec::new();
+    wizc::interp::run_main(
+        checked,
+        units,
+        vec!["text_bench".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut stdout,
+    )?;
+    String::from_utf8(stdout).map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn run_vm(program: &vm::Program, checked: &Checked, main: FnId) -> Result<String, String> {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut driver = ProductionDriver::new(
+        vec!["text_bench".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut stdout,
+        &mut stderr,
+    );
+    let result = {
+        let mut machine =
+            vm::Vm::new(program, checked, &mut driver).map_err(|error| error.to_string())?;
+        machine.call_named_fn(main)
+    };
+    if let Err(panic) = result {
+        return Err(panic.message);
+    }
+    drop(driver);
+    if !stderr.is_empty() {
+        return Err(String::from_utf8_lossy(&stderr).into_owned());
+    }
+    String::from_utf8(stdout).map_err(|error| error.to_string())
 }

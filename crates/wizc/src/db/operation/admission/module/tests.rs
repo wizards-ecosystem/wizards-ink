@@ -1,12 +1,26 @@
+use super::*;
+
 use std::hash::BuildHasherDefault;
 
-use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerRequest};
 use crate::db::intern::tests::Collision;
 use crate::db::operation::source::tests::{
     FOUR_SLOTS, FRESH_BUCKET_WORK, ONE_BYTE_VERSION, RECORD_STORAGE, bill, copied, empty_admission,
     five_files, known_empty_spelling,
 };
+
+/// Finding the known file "p\0": its fingerprint, its bucket's lookup, and its
+/// visit and comparison.
+const KNOWN_EMPTY_FILE_WORK: u64 = (2 + 2) + (9 + 1 + (1 + 2 * 2));
+/// An identity named "" with the requested origin: its visit, its name's
+/// comparison and its origin.
+const EMPTY_IDENTITY_WORK: u64 = 1 + 1 + 1;
+/// A version spelled "" holding the same text: its visit, its spelling's
+/// comparison and the text's identity.
+const EMPTY_VERSION_WORK: u64 = 1 + 1 + 1;
+/// An identity with a one-byte name that differs from the requested one-byte
+/// name: its visit and the comparison up to that byte.
+const ONE_BYTE_NAME_WORK: u64 = 1 + (1 + 2);
 
 fn request(work: u64, storage: u64) -> CompilerRequest {
     CompilerRequest::new(
@@ -23,19 +37,6 @@ fn request(work: u64, storage: u64) -> CompilerRequest {
 fn generous() -> CompilerRequest {
     request(1_000_000, 1_000_000)
 }
-
-/// Finding the known file "p\0": its fingerprint, its bucket's lookup, and its
-/// visit and comparison.
-const KNOWN_EMPTY_FILE_WORK: u64 = (2 + 2) + (9 + 1 + (1 + 2 * 2));
-/// An identity named "" with the requested origin: its visit, its name's
-/// comparison and its origin.
-const EMPTY_IDENTITY_WORK: u64 = 1 + 1 + 1;
-/// A version spelled "" holding the same text: its visit, its spelling's
-/// comparison and the text's identity.
-const EMPTY_VERSION_WORK: u64 = 1 + 1 + 1;
-/// An identity with a one-byte name that differs from the requested one-byte
-/// name: its visit and the comparison up to that byte.
-const ONE_BYTE_NAME_WORK: u64 = 1 + (1 + 2);
 
 /// A module under a fresh file of `file` canonical bytes, named by `name` bytes
 /// and spelled by `path` bytes: the entry, the file's fingerprint and lookup,
@@ -75,6 +76,30 @@ fn new_version(version_walk: u64) -> CompilerUsage {
         1 + KNOWN_EMPTY_FILE_WORK + EMPTY_IDENTITY_WORK + version_walk + 2 + 1,
         2 * RECORD_STORAGE,
     )
+}
+
+fn empty_source(file: &str) -> AdmittedSource {
+    AdmittedSource {
+        file: Arc::from(file),
+        text: Arc::from(""),
+    }
+}
+
+/// A registry holding module `main` and then module `mail`, and the second admission's bill.
+fn two_files<S: BuildHasher + Default>(
+    main: &AdmittedSource,
+    mail: &AdmittedSource,
+) -> (ModuleRegistry<S>, CompilerUsage) {
+    let mut modules = ModuleRegistry::<S>::default();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    modules
+        .admit(&setup, main.clone(), "main.wzi", "main", false)
+        .unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    modules
+        .admit(&budget, mail.clone(), "mail.wzi", "mail", false)
+        .unwrap();
+    (modules, budget.usage())
 }
 
 #[test]
@@ -247,30 +272,6 @@ fn canonical_module_files_grow_in_metered_buckets() {
     let state = request.module_registry().unwrap();
     assert_eq!(state.files(), 5);
     assert_eq!(state.capacities(0).0, 8);
-}
-
-fn empty_source(file: &str) -> AdmittedSource {
-    AdmittedSource {
-        file: Arc::from(file),
-        text: Arc::from(""),
-    }
-}
-
-/// A registry holding module `main` and then module `mail`, and the second admission's bill.
-fn two_files<S: BuildHasher + Default>(
-    main: &AdmittedSource,
-    mail: &AdmittedSource,
-) -> (ModuleRegistry<S>, CompilerUsage) {
-    let mut modules = ModuleRegistry::<S>::default();
-    let setup = CompilerControl::new(CompilerProfile::default());
-    modules
-        .admit(&setup, main.clone(), "main.wzi", "main", false)
-        .unwrap();
-    let budget = CompilerControl::new(CompilerProfile::default());
-    modules
-        .admit(&budget, mail.clone(), "mail.wzi", "mail", false)
-        .unwrap();
-    (modules, budget.usage())
 }
 
 #[test]

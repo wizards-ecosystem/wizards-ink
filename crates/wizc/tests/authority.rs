@@ -5,6 +5,10 @@ use wizc::authority::{Allowance, manifest};
 use wizc::check::effects::EffectSet;
 use wizc::project;
 
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/authority/any_session-01.wzi");
+const RICH: &str =
+    include_str!("fixtures/embedded/programs/authority/g053_manifest_rich_facts.wzi");
+
 fn session(source: &str) -> Session {
     let session = any_session(source);
     let found = session.diagnostics().unwrap();
@@ -17,10 +21,6 @@ fn any_session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0).unwrap()
 }
-
-const PROGRAM: &str = include_str!("fixtures/embedded/programs/authority/any_session-01.wzi");
-const RICH: &str =
-    include_str!("fixtures/embedded/programs/authority/g053_manifest_rich_facts.wzi");
 
 fn point(source: &str, offset: usize) -> wizc::api::At {
     let prefix = &source[..offset];
@@ -47,6 +47,17 @@ fn declaration<'category>(
         .iter()
         .find(|row| row.module == module && row.name == name)
         .unwrap()
+}
+
+fn ground(session: &Session, name: &str) -> EffectSet {
+    let index = session
+        .checked
+        .world()
+        .fns
+        .iter()
+        .position(|f| f.name == name)
+        .expect("a function");
+    session.checked.effects().fns[index].ground.clone()
 }
 
 #[test]
@@ -240,17 +251,6 @@ fn manifest_declarations_track_body_and_ceiling_transitions_in_their_real_module
             }
         );
     }
-}
-
-fn ground(session: &Session, name: &str) -> EffectSet {
-    let index = session
-        .checked
-        .world()
-        .fns
-        .iter()
-        .position(|f| f.name == name)
-        .expect("a function");
-    session.checked.effects().fns[index].ground.clone()
 }
 
 #[test]

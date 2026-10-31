@@ -1,8 +1,10 @@
 use super::*;
+
+use std::collections::HashSet;
+
 use crate::api::{RetireWithRequest, Session};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::diagnostics::{Applicability, Label, TextEdit};
-use std::collections::HashSet;
 
 fn diagnostic() -> FileDiagnostic {
     FileDiagnostic {

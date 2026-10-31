@@ -216,58 +216,6 @@ pub(super) fn function_recurses(program: &Program, start: BodyId) -> bool {
     false
 }
 
-fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
-    let caller = program.body(body);
-    caller
-        .code
-        .iter()
-        .enumerate()
-        .filter_map(|(pc, op)| match *op {
-            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
-                program.call_body(caller, pc, callee)
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// Whether a path from `producer` to `before` that keeps `reg` passes a native
-/// region entry: native code entered there holds `reg` as the VM passed it.
-fn entry_intervenes(
-    body: &Body,
-    program: &Program,
-    entries: &[bool],
-    producer: usize,
-    before: usize,
-    reg: Reg,
-) -> bool {
-    let mut seen = vec![[false; 2]; body.code.len()];
-    let mut work: Vec<_> = op_successors(body, producer)
-        .into_iter()
-        .map(|pc| (pc, false))
-        .collect();
-    while let Some((pc, entered)) = work.pop() {
-        let Some(&entry) = entries.get(pc) else {
-            continue;
-        };
-        let entered = entered || entry;
-        if pc == before && entered {
-            return true;
-        }
-        if std::mem::replace(&mut seen[pc][usize::from(entered)], true)
-            || kills(body.code[pc], program).contains(&reg)
-        {
-            continue;
-        }
-        work.extend(
-            op_successors(body, pc)
-                .into_iter()
-                .map(|next| (next, entered)),
-        );
-    }
-    false
-}
-
 pub(super) fn guaranteed_tree_value(
     body: &Body,
     program: &Program,
@@ -394,4 +342,56 @@ pub(super) fn loop_regions(body: &Body) -> Vec<usize> {
         }
     }
     regions
+}
+
+fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
+    let caller = program.body(body);
+    caller
+        .code
+        .iter()
+        .enumerate()
+        .filter_map(|(pc, op)| match *op {
+            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                program.call_body(caller, pc, callee)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether a path from `producer` to `before` that keeps `reg` passes a native
+/// region entry: native code entered there holds `reg` as the VM passed it.
+fn entry_intervenes(
+    body: &Body,
+    program: &Program,
+    entries: &[bool],
+    producer: usize,
+    before: usize,
+    reg: Reg,
+) -> bool {
+    let mut seen = vec![[false; 2]; body.code.len()];
+    let mut work: Vec<_> = op_successors(body, producer)
+        .into_iter()
+        .map(|pc| (pc, false))
+        .collect();
+    while let Some((pc, entered)) = work.pop() {
+        let Some(&entry) = entries.get(pc) else {
+            continue;
+        };
+        let entered = entered || entry;
+        if pc == before && entered {
+            return true;
+        }
+        if std::mem::replace(&mut seen[pc][usize::from(entered)], true)
+            || kills(body.code[pc], program).contains(&reg)
+        {
+            continue;
+        }
+        work.extend(
+            op_successors(body, pc)
+                .into_iter()
+                .map(|next| (next, entered)),
+        );
+    }
+    false
 }

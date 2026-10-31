@@ -73,18 +73,6 @@ pub(super) struct Arena<T> {
     live: usize,
 }
 
-impl<T> Default for Arena<T> {
-    fn default() -> Self {
-        Self {
-            records: Vec::new(),
-            capacity: 0,
-            free: Vec::new(),
-            free_capacity: 0,
-            live: 0,
-        }
-    }
-}
-
 impl<T> Arena<T> {
     pub(super) fn live(&self) -> usize {
         self.live
@@ -129,12 +117,6 @@ impl<T> Arena<T> {
             value: Some(value),
         });
         Handle::new(slot, 1)
-    }
-
-    fn record_mut(&mut self, handle: Handle<T>) -> Option<&mut Record<T>> {
-        self.records
-            .get_mut(handle.slot as usize)
-            .filter(|record| record.generation == handle.generation && record.value.is_some())
     }
 
     pub(super) fn resolve(
@@ -203,6 +185,24 @@ impl<T> Arena<T> {
             self.free.push(handle.slot);
         }
         value
+    }
+
+    fn record_mut(&mut self, handle: Handle<T>) -> Option<&mut Record<T>> {
+        self.records
+            .get_mut(handle.slot as usize)
+            .filter(|record| record.generation == handle.generation && record.value.is_some())
+    }
+}
+
+impl<T> Default for Arena<T> {
+    fn default() -> Self {
+        Self {
+            records: Vec::new(),
+            capacity: 0,
+            free: Vec::new(),
+            free_capacity: 0,
+            live: 0,
+        }
     }
 }
 

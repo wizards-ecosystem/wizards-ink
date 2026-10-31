@@ -1,5 +1,28 @@
 use super::*;
 
+/// Four arms set `r3` and meet at pc 10, arriving in reverse postorder with
+/// 1, 2, 3 and 4.
+fn four_arm_merge() -> Program {
+    integer_program(
+        vec![
+            Op::JumpIfTrue(0, 3),
+            Op::Int(3, 4),
+            Op::Jump(10),
+            Op::JumpIfTrue(1, 6),
+            Op::Int(3, 3),
+            Op::Jump(10),
+            Op::JumpIfTrue(2, 9),
+            Op::Int(3, 2),
+            Op::Jump(10),
+            Op::Int(3, 1),
+            Op::Return(3),
+        ],
+        4,
+        3,
+        &[0, 1, 2],
+    )
+}
+
 #[test]
 fn the_loop_review_example_proves_the_remainder_source() {
     let program = loop_review();
@@ -252,29 +275,6 @@ fn a_join_takes_the_larger_bound_and_loses_it_to_any_unknown_predecessor() {
     let after = facts(&program);
     assert!(!after.nonnegative_at(7, 2));
     assert_eq!(after.upper_bound_at(7, 2), None);
-}
-
-/// Four arms set `r3` and meet at pc 10, arriving in reverse postorder with
-/// 1, 2, 3 and 4.
-fn four_arm_merge() -> Program {
-    integer_program(
-        vec![
-            Op::JumpIfTrue(0, 3),
-            Op::Int(3, 4),
-            Op::Jump(10),
-            Op::JumpIfTrue(1, 6),
-            Op::Int(3, 3),
-            Op::Jump(10),
-            Op::JumpIfTrue(2, 9),
-            Op::Int(3, 2),
-            Op::Jump(10),
-            Op::Int(3, 1),
-            Op::Return(3),
-        ],
-        4,
-        3,
-        &[0, 1, 2],
-    )
 }
 
 #[test]

@@ -1,5 +1,3 @@
-use super::retirement::RetireWithRequest;
-use super::{At, FileDiagnostic, SourcePositions};
 use crate::compiler_control::materialize::{
     Budget, OwnedText, admit_aggregate_owner, admit_collection_shell, reserve_vec,
     retire_aggregate_owner, retire_collection, retire_owned_text, text_eq,
@@ -7,29 +5,8 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::{self, ModuleData};
 
-/// Diagnostics as SARIF 2.1.0, for code scanning and CI interop.
-///
-/// SARIF is an interchange format, never the internal model. This projects the
-/// diagnostics every other frontend receives into SARIF locations and fixes.
-pub fn sarif(
-    found: &[FileDiagnostic],
-    sources: &[(String, String)],
-) -> Result<String, CompilerError> {
-    super::publish_unbounded(|request| sarif_with_request(request, found, sources))
-}
-
-fn sarif_with_request(
-    request: &CompilerRequest,
-    found: &[FileDiagnostic],
-    sources: &[(String, String)],
-) -> Result<String, CompilerError> {
-    let report = prepare_report(request, found, SarifSources::OwnedPairs(sources))?;
-    let mut answer = request.answer()?;
-    answer.push_json_pretty(&report)?;
-    let rendered = answer.finish()?;
-    report.retire_with_request()?;
-    Ok(rendered)
-}
+use super::retirement::RetireWithRequest;
+use super::{At, FileDiagnostic, SourcePositions};
 
 /// A metered SARIF 2.1.0 report that serializes without an intermediate JSON tree.
 ///
@@ -63,6 +40,12 @@ impl SarifReport<'_, '_> {
     }
 }
 
+impl serde::Serialize for SarifReport<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        report_view(self.found, &self.rules, &self.files, &self.results).serialize(serializer)
+    }
+}
+
 /// An owned metered SARIF report for a response that outlives query assembly.
 #[doc(hidden)]
 #[must_use = "retire the owned SARIF report before publishing its compiler request"]
@@ -93,30 +76,16 @@ impl OwnedSarifReport<'_> {
     }
 }
 
+impl serde::Serialize for OwnedSarifReport<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        report_view(&self.found, &self.rules, &self.files, &self.results).serialize(serializer)
+    }
+}
+
 impl RetireWithRequest for OwnedSarifReport<'_> {
     fn retire_with_request(self, _request: &CompilerRequest) -> Result<(), CompilerError> {
         Self::retire_with_request(self)
     }
-}
-
-/// Prepares diagnostics as SARIF under the operation that will publish them.
-pub fn sarif_report_with_request<'source, 'request>(
-    request: &'request CompilerRequest,
-    found: &'source [FileDiagnostic],
-    modules: &'source [ModuleData],
-) -> Result<SarifReport<'source, 'request>, CompilerError> {
-    prepare_report(request, found, SarifSources::Modules(modules))
-}
-
-/// Prepares an owned report for a streaming protocol response.
-#[doc(hidden)]
-pub fn owned_sarif_report_with_request<'request>(
-    request: &'request CompilerRequest,
-    found: Vec<FileDiagnostic>,
-    sources: &[(&str, &str)],
-) -> Result<OwnedSarifReport<'request>, CompilerError> {
-    let prepared = prepare_parts(request, &found, SarifSources::BorrowedPairs(sources))?;
-    prepared.into_owned(request, found)
 }
 
 #[derive(Clone, Copy)]
@@ -197,51 +166,46 @@ struct PreparedReport {
     results: Vec<PreparedResult>,
 }
 
+impl PreparedReport {
+    fn into_borrowed<'source, 'request>(
+        self,
+        request: &'request CompilerRequest,
+        found: &'source [FileDiagnostic],
+    ) -> Result<SarifReport<'source, 'request>, CompilerError> {
+        admit_aggregate_owner(request.control())?;
+        retire_aggregate_owner(request.control())?;
+        Ok(SarifReport {
+            request,
+            found,
+            rules: self.rules,
+            files: self.files,
+            results: self.results,
+        })
+    }
+
+    fn into_owned(
+        self,
+        request: &CompilerRequest,
+        found: Vec<FileDiagnostic>,
+    ) -> Result<OwnedSarifReport<'_>, CompilerError> {
+        admit_aggregate_owner(request.control())?;
+        retire_aggregate_owner(request.control())?;
+        Ok(OwnedSarifReport {
+            request,
+            found,
+            rules: self.rules,
+            files: self.files,
+            results: self.results,
+        })
+    }
+}
+
 struct Preparation<'source, 'request> {
     request: &'request CompilerRequest,
     sources: OwnedVec<PreparedSource<'source>>,
     rules: OwnedVec<PreparedRule>,
     files: OwnedVec<WorkingFile<'request>>,
     results: OwnedVec<PreparedResult>,
-}
-
-struct OwnedVec<T> {
-    values: Vec<T>,
-    capacity: u64,
-}
-
-impl<T> OwnedVec<T> {
-    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        admit_collection_shell(budget)?;
-        Ok(Self {
-            values: Vec::new(),
-            capacity: 0,
-        })
-    }
-
-    fn reserve_slot(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        let required = self
-            .values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        budget.work(1)?;
-        reserve_vec(budget, &mut self.values, &mut self.capacity, required)
-    }
-
-    fn push_reserved(&mut self, value: T) {
-        self.values.push(value);
-    }
-
-    fn into_values(self) -> Vec<T> {
-        self.values
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum PreparationEvent {
-    Source,
-    Result,
 }
 
 impl<'source, 'request> Preparation<'source, 'request> {
@@ -340,38 +304,584 @@ impl<'source, 'request> Preparation<'source, 'request> {
     }
 }
 
-impl PreparedReport {
-    fn into_borrowed<'source, 'request>(
-        self,
-        request: &'request CompilerRequest,
-        found: &'source [FileDiagnostic],
-    ) -> Result<SarifReport<'source, 'request>, CompilerError> {
-        admit_aggregate_owner(request.control())?;
-        retire_aggregate_owner(request.control())?;
-        Ok(SarifReport {
-            request,
-            found,
-            rules: self.rules,
-            files: self.files,
-            results: self.results,
+struct OwnedVec<T> {
+    values: Vec<T>,
+    capacity: u64,
+}
+
+impl<T> OwnedVec<T> {
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        admit_collection_shell(budget)?;
+        Ok(Self {
+            values: Vec::new(),
+            capacity: 0,
         })
     }
 
-    fn into_owned(
-        self,
-        request: &CompilerRequest,
-        found: Vec<FileDiagnostic>,
-    ) -> Result<OwnedSarifReport<'_>, CompilerError> {
-        admit_aggregate_owner(request.control())?;
-        retire_aggregate_owner(request.control())?;
-        Ok(OwnedSarifReport {
-            request,
-            found,
-            rules: self.rules,
-            files: self.files,
-            results: self.results,
-        })
+    fn reserve_slot(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        let required = self
+            .values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        budget.work(1)?;
+        reserve_vec(budget, &mut self.values, &mut self.capacity, required)
     }
+
+    fn push_reserved(&mut self, value: T) {
+        self.values.push(value);
+    }
+
+    fn into_values(self) -> Vec<T> {
+        self.values
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PreparationEvent {
+    Source,
+    Result,
+}
+
+#[derive(serde::Serialize)]
+struct SarifLog<'runs> {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    runs: [SarifRun<'runs>; 1],
+    version: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct SarifRun<'results> {
+    results: SarifResults<'results>,
+    tool: SarifTool<'results>,
+}
+
+#[derive(serde::Serialize)]
+struct SarifTool<'driver> {
+    driver: SarifDriver<'driver>,
+}
+
+#[derive(serde::Serialize)]
+struct SarifDriver<'rules> {
+    #[serde(rename = "informationUri")]
+    information_uri: &'static str,
+    name: &'static str,
+    rules: SarifRules<'rules>,
+    version: &'static str,
+}
+
+struct SarifRules<'prepared_rule>(&'prepared_rule [PreparedRule]);
+
+impl serde::Serialize for SarifRules<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+
+        let mut rules = serializer.serialize_seq(Some(self.0.len()))?;
+        for rule in self.0 {
+            rules.serialize_element(&SarifRule {
+                id: rule.code,
+                name: rule.code,
+                short_description: SarifText { text: rule.summary },
+                full_description: rule.explanation.map(|text| SarifText { text }),
+            })?;
+        }
+        rules.end()
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SarifRule<'full_description> {
+    #[serde(rename = "fullDescription", skip_serializing_if = "Option::is_none")]
+    full_description: Option<SarifText<'full_description>>,
+    id: &'full_description str,
+    name: &'full_description str,
+    #[serde(rename = "shortDescription")]
+    short_description: SarifText<'full_description>,
+}
+
+#[derive(serde::Serialize)]
+struct SarifText<'text> {
+    text: &'text str,
+}
+
+#[derive(Clone, Copy)]
+struct SarifResults<'found> {
+    found: &'found [FileDiagnostic],
+    files: &'found [PreparedFile],
+    prepared: &'found [PreparedResult],
+}
+
+impl serde::Serialize for SarifResults<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+
+        let mut results = serializer.serialize_seq(Some(self.found.len()))?;
+        for (entry, prepared) in self.found.iter().zip(self.prepared) {
+            results.serialize_element(&SarifResult {
+                entry,
+                file: &self.files[prepared.file],
+                prepared,
+            })?;
+        }
+        results.end()
+    }
+}
+
+struct SarifResult<'entry> {
+    entry: &'entry FileDiagnostic,
+    file: &'entry PreparedFile,
+    prepared: &'entry PreparedResult,
+}
+
+impl serde::Serialize for SarifResult<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let entry = self.entry;
+        SarifResultFields {
+            rule_id: entry.diagnostic.code,
+            level: match entry.diagnostic.severity {
+                crate::diagnostics::Severity::Error => "error",
+                crate::diagnostics::Severity::Warning => "warning",
+            },
+            message: SarifText {
+                text: &entry.diagnostic.message,
+            },
+            fixes: SarifFixes {
+                fixits: &entry.diagnostic.fixits,
+                prepared: &self.prepared.fixes,
+                uri: &self.file.uri,
+            },
+            locations: [SarifLocation {
+                physical_location: SarifPhysicalLocation {
+                    artifact_location: SarifArtifactLocation {
+                        uri: &self.file.uri,
+                    },
+                    region: sarif_region(entry.start, entry.end),
+                },
+            }],
+        }
+        .serialize(serializer)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SarifResultFields<'fixes> {
+    fixes: SarifFixes<'fixes>,
+    level: &'static str,
+    locations: [SarifLocation<'fixes>; 1],
+    message: SarifText<'fixes>,
+    #[serde(rename = "ruleId")]
+    rule_id: &'fixes str,
+}
+
+#[derive(serde::Serialize)]
+struct SarifLocation<'physical_location> {
+    #[serde(rename = "physicalLocation")]
+    physical_location: SarifPhysicalLocation<'physical_location>,
+}
+
+#[derive(serde::Serialize)]
+struct SarifPhysicalLocation<'artifact_location> {
+    #[serde(rename = "artifactLocation")]
+    artifact_location: SarifArtifactLocation<'artifact_location>,
+    region: SarifRegion,
+}
+
+#[derive(serde::Serialize)]
+struct SarifArtifactLocation<'uri> {
+    uri: &'uri str,
+}
+
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+struct SarifRegion {
+    #[serde(rename = "endColumn")]
+    end_column: u32,
+    #[serde(rename = "endLine")]
+    end_line: u32,
+    #[serde(rename = "startColumn")]
+    start_column: u32,
+    #[serde(rename = "startLine")]
+    start_line: u32,
+}
+
+#[derive(Clone, Copy)]
+struct SarifFixes<'fixits> {
+    fixits: &'fixits [crate::diagnostics::FixIt],
+    prepared: &'fixits [PreparedFix],
+    uri: &'fixits str,
+}
+
+impl serde::Serialize for SarifFixes<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+
+        let mut fixes = serializer.serialize_seq(Some(self.prepared.len()))?;
+        for prepared in self.prepared {
+            let fix = &self.fixits[prepared.index];
+            fixes.serialize_element(&SarifFix {
+                message: &fix.message,
+                edits: &fix.edits,
+                regions: &prepared.regions,
+                uri: self.uri,
+            })?;
+        }
+        fixes.end()
+    }
+}
+
+struct SarifFix<'message> {
+    message: &'message str,
+    edits: &'message [crate::diagnostics::TextEdit],
+    regions: &'message [SarifRegion],
+    uri: &'message str,
+}
+
+impl serde::Serialize for SarifFix<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        SarifFixFields {
+            description: SarifText { text: self.message },
+            artifact_changes: [SarifArtifactChange {
+                artifact_location: SarifArtifactLocation { uri: self.uri },
+                replacements: SarifReplacements {
+                    edits: self.edits,
+                    regions: self.regions,
+                },
+            }],
+        }
+        .serialize(serializer)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SarifFixFields<'artifact_changes> {
+    #[serde(rename = "artifactChanges")]
+    artifact_changes: [SarifArtifactChange<'artifact_changes>; 1],
+    description: SarifText<'artifact_changes>,
+}
+
+#[derive(serde::Serialize)]
+struct SarifArtifactChange<'artifact_location> {
+    #[serde(rename = "artifactLocation")]
+    artifact_location: SarifArtifactLocation<'artifact_location>,
+    replacements: SarifReplacements<'artifact_location>,
+}
+
+#[derive(Clone, Copy)]
+struct SarifReplacements<'edits> {
+    edits: &'edits [crate::diagnostics::TextEdit],
+    regions: &'edits [SarifRegion],
+}
+
+impl serde::Serialize for SarifReplacements<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+
+        let mut replacements = serializer.serialize_seq(Some(self.edits.len()))?;
+        for (edit, region) in self.edits.iter().zip(self.regions) {
+            replacements.serialize_element(&SarifReplacement {
+                deleted_region: *region,
+                inserted_content: SarifText {
+                    text: &edit.replacement,
+                },
+            })?;
+        }
+        replacements.end()
+    }
+}
+
+#[derive(serde::Serialize)]
+struct SarifReplacement<'inserted_content> {
+    #[serde(rename = "deletedRegion")]
+    deleted_region: SarifRegion,
+    #[serde(rename = "insertedContent")]
+    inserted_content: SarifText<'inserted_content>,
+}
+
+#[derive(serde::Serialize)]
+struct SarifFailureLog<'runs> {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    runs: [SarifFailureRun<'runs>; 1],
+    version: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct SarifFailureRun<'invocations> {
+    invocations: [SarifInvocation<'invocations>; 1],
+    results: [(); 0],
+    tool: SarifTool<'static>,
+}
+
+#[derive(serde::Serialize)]
+struct SarifInvocation<'notifications> {
+    #[serde(rename = "executionSuccessful")]
+    execution_successful: bool,
+    #[serde(rename = "toolExecutionNotifications")]
+    tool_execution_notifications: [SarifNotification<'notifications>; 1],
+}
+
+#[derive(serde::Serialize)]
+struct SarifNotification<'descriptor> {
+    descriptor: SarifDescriptor<'descriptor>,
+    level: &'static str,
+    message: SarifText<'descriptor>,
+}
+
+#[derive(serde::Serialize)]
+struct SarifDescriptor<'id> {
+    id: &'id str,
+}
+
+/// Diagnostics as SARIF 2.1.0, for code scanning and CI interop.
+///
+/// SARIF is an interchange format, never the internal model. This projects the
+/// diagnostics every other frontend receives into SARIF locations and fixes.
+pub fn sarif(
+    found: &[FileDiagnostic],
+    sources: &[(String, String)],
+) -> Result<String, CompilerError> {
+    super::publish_unbounded(|request| sarif_with_request(request, found, sources))
+}
+
+/// Prepares diagnostics as SARIF under the operation that will publish them.
+pub fn sarif_report_with_request<'source, 'request>(
+    request: &'request CompilerRequest,
+    found: &'source [FileDiagnostic],
+    modules: &'source [ModuleData],
+) -> Result<SarifReport<'source, 'request>, CompilerError> {
+    prepare_report(request, found, SarifSources::Modules(modules))
+}
+
+/// Prepares an owned report for a streaming protocol response.
+#[doc(hidden)]
+pub fn owned_sarif_report_with_request<'request>(
+    request: &'request CompilerRequest,
+    found: Vec<FileDiagnostic>,
+    sources: &[(&str, &str)],
+) -> Result<OwnedSarifReport<'request>, CompilerError> {
+    let prepared = prepare_parts(request, &found, SarifSources::BorrowedPairs(sources))?;
+    prepared.into_owned(request, found)
+}
+
+/// A failure to run at all, as SARIF.
+///
+/// SARIF has a place for this: an invocation that was not successful, with a
+/// notification saying why. A CI consumer that gets prose on stderr instead has
+/// nothing to show and no way to tell this apart from a clean run.
+pub fn sarif_failure(code: &str, message: &str) -> Result<String, CompilerError> {
+    super::publish_unbounded(|request| sarif_failure_with_request(request, code, message))
+}
+
+#[doc(hidden)]
+pub fn sarif_failure_with_request(
+    request: &CompilerRequest,
+    code: &str,
+    message: &str,
+) -> Result<String, CompilerError> {
+    let failure = SarifFailureLog {
+        schema: "https://json.schemastore.org/sarif-2.1.0.json",
+        version: "2.1.0",
+        runs: [SarifFailureRun {
+            invocations: [SarifInvocation {
+                execution_successful: false,
+                tool_execution_notifications: [SarifNotification {
+                    descriptor: SarifDescriptor { id: code },
+                    level: "error",
+                    message: SarifText { text: message },
+                }],
+            }],
+            results: [],
+            tool: SarifTool {
+                driver: SarifDriver {
+                    information_uri: "https://github.com/wizards-ecosystem/wizards-ink",
+                    name: "wzi",
+                    rules: SarifRules(&[]),
+                    version: env!("CARGO_PKG_VERSION"),
+                },
+            },
+        }],
+    };
+    let mut answer = request.answer()?;
+    answer.push_json_pretty(&failure)?;
+    answer.finish()
+}
+
+fn retire_prepared_rules(
+    budget: &dyn Budget,
+    rules: Vec<PreparedRule>,
+) -> Result<(), CompilerError> {
+    retire_collection(budget, rules.into_iter(), true, |budget, _rule| {
+        retire_aggregate_owner(budget)
+    })
+}
+
+fn retire_prepared_files(
+    budget: &dyn Budget,
+    files: Vec<PreparedFile>,
+) -> Result<(), CompilerError> {
+    retire_collection(budget, files.into_iter(), true, |budget, file| {
+        retire_aggregate_owner(budget)?;
+        retire_owned_text(budget, file.uri)
+    })
+}
+
+fn retire_prepared_results(
+    budget: &dyn Budget,
+    results: Vec<PreparedResult>,
+) -> Result<(), CompilerError> {
+    retire_collection(budget, results.into_iter(), true, |budget, result| {
+        retire_aggregate_owner(budget)?;
+        retire_fixes(budget, result.fixes)
+    })
+}
+
+fn report_view<'found>(
+    found: &'found [FileDiagnostic],
+    rules: &'found [PreparedRule],
+    files: &'found [PreparedFile],
+    results: &'found [PreparedResult],
+) -> SarifLog<'found> {
+    SarifLog {
+        schema: "https://json.schemastore.org/sarif-2.1.0.json",
+        version: "2.1.0",
+        runs: [SarifRun {
+            tool: SarifTool {
+                driver: SarifDriver {
+                    name: "wzi",
+                    version: env!("CARGO_PKG_VERSION"),
+                    information_uri: "https://github.com/wizards-ecosystem/wizards-ink",
+                    rules: SarifRules(rules),
+                },
+            },
+            results: SarifResults {
+                found,
+                files,
+                prepared: results,
+            },
+        }],
+    }
+}
+
+/// SARIF wants a URI, and a Windows path is not one.
+fn file_uri_with_request(request: &CompilerRequest, path: &str) -> Result<String, CompilerError> {
+    let meter = request.control();
+    let mut uri = OwnedText::default();
+    if path.starts_with("file://") {
+        uri.append(meter, path)?;
+        return Ok(uri.into_inner());
+    }
+    if path.starts_with(['/', '\\']) {
+        uri.append(meter, "file://")?;
+    } else if path.len() > 1 && path.as_bytes()[1] == b':' {
+        uri.append(meter, "file:///")?;
+    }
+    for character in path.chars() {
+        meter.work(1)?;
+        match character {
+            '\\' => uri.append(meter, "/")?,
+            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '.' | '_' | '~' | '/' | ':' => {
+                let mut encoded = [0; 4];
+                uri.append(meter, character.encode_utf8(&mut encoded))?;
+            }
+            other => {
+                let mut encoded = [0; 4];
+                for byte in other.encode_utf8(&mut encoded).bytes() {
+                    uri.append_format(meter, format_args!("%{byte:02X}"))?;
+                }
+            }
+        }
+    }
+    meter.poll()?;
+    Ok(uri.into_inner())
+}
+
+fn retire_sources(
+    budget: &dyn Budget,
+    sources: OwnedVec<PreparedSource<'_>>,
+) -> Result<(), CompilerError> {
+    retire_collection(
+        budget,
+        sources.values.into_iter(),
+        true,
+        |budget, source| {
+            retire_aggregate_owner(budget)?;
+            retire_owned_text(budget, source.key)
+        },
+    )
+}
+
+fn finish_files<'request>(
+    request: &'request CompilerRequest,
+    files: OwnedVec<WorkingFile<'request>>,
+) -> Result<OwnedVec<PreparedFile>, CompilerError> {
+    let meter = request.control();
+    let mut prepared = OwnedVec::new(meter)?;
+    retire_collection(meter, files.values.into_iter(), true, |meter, file| {
+        prepared.reserve_slot(meter)?;
+        admit_aggregate_owner(meter)?;
+        retire_aggregate_owner(meter)?;
+        let WorkingFile {
+            key,
+            uri,
+            positions,
+        } = file;
+        positions.retire_with_request(request)?;
+        retire_owned_text(meter, key)?;
+        prepared.push_reserved(PreparedFile { uri });
+        Ok(())
+    })?;
+    Ok(prepared)
+}
+
+fn retire_rules(budget: &dyn Budget, rules: OwnedVec<PreparedRule>) -> Result<(), CompilerError> {
+    retire_prepared_rules(budget, rules.values)
+}
+
+fn retire_working_files(
+    request: &CompilerRequest,
+    files: OwnedVec<WorkingFile<'_>>,
+) -> Result<(), CompilerError> {
+    let meter = request.control();
+    retire_collection(meter, files.values.into_iter(), true, |meter, file| {
+        retire_aggregate_owner(meter)?;
+        let WorkingFile {
+            key,
+            uri,
+            positions,
+        } = file;
+        positions.retire_with_request(request)?;
+        retire_owned_text(meter, key)?;
+        retire_owned_text(meter, uri)
+    })
+}
+
+fn retire_results(
+    budget: &dyn Budget,
+    results: OwnedVec<PreparedResult>,
+) -> Result<(), CompilerError> {
+    retire_prepared_results(budget, results.values)
+}
+
+fn sarif_region(start: At, end: At) -> SarifRegion {
+    SarifRegion {
+        start_line: start.line + 1,
+        start_column: start.column + 1,
+        end_line: end.line + 1,
+        end_column: end.column + 1,
+    }
+}
+
+fn sarif_with_request(
+    request: &CompilerRequest,
+    found: &[FileDiagnostic],
+    sources: &[(String, String)],
+) -> Result<String, CompilerError> {
+    let report = prepare_report(request, found, SarifSources::OwnedPairs(sources))?;
+    let mut answer = request.answer()?;
+    answer.push_json_pretty(&report)?;
+    let rendered = answer.finish()?;
+    report.retire_with_request()?;
+    Ok(rendered)
 }
 
 fn prepare_report<'source, 'request>(
@@ -389,6 +899,13 @@ fn prepare_parts<'source>(
     sources: SarifSources<'source>,
 ) -> Result<PreparedReport, CompilerError> {
     prepare_parts_with_hook(request, found, sources, &mut |_| Ok(()))
+}
+
+fn retire_fixes(budget: &dyn Budget, fixes: Vec<PreparedFix>) -> Result<(), CompilerError> {
+    retire_collection(budget, fixes.into_iter(), true, |budget, fix| {
+        retire_aggregate_owner(budget)?;
+        retire_regions(budget, fix.regions)
+    })
 }
 
 fn prepare_parts_with_hook<'source>(
@@ -464,6 +981,12 @@ fn prepare_parts_with_hook<'source>(
     }
 }
 
+fn retire_regions(budget: &dyn Budget, regions: Vec<SarifRegion>) -> Result<(), CompilerError> {
+    retire_collection(budget, regions.into_iter(), true, |budget, _| {
+        retire_aggregate_owner(budget)
+    })
+}
+
 fn first_line_with_request(
     request: &CompilerRequest,
     text: &'static str,
@@ -489,528 +1012,6 @@ fn first_line_with_request(
     }
     request.poll()?;
     Ok(Some(text))
-}
-
-fn finish_files<'request>(
-    request: &'request CompilerRequest,
-    files: OwnedVec<WorkingFile<'request>>,
-) -> Result<OwnedVec<PreparedFile>, CompilerError> {
-    let meter = request.control();
-    let mut prepared = OwnedVec::new(meter)?;
-    retire_collection(meter, files.values.into_iter(), true, |meter, file| {
-        prepared.reserve_slot(meter)?;
-        admit_aggregate_owner(meter)?;
-        retire_aggregate_owner(meter)?;
-        let WorkingFile {
-            key,
-            uri,
-            positions,
-        } = file;
-        positions.retire_with_request(request)?;
-        retire_owned_text(meter, key)?;
-        prepared.push_reserved(PreparedFile { uri });
-        Ok(())
-    })?;
-    Ok(prepared)
-}
-
-fn retire_sources(
-    budget: &dyn Budget,
-    sources: OwnedVec<PreparedSource<'_>>,
-) -> Result<(), CompilerError> {
-    retire_collection(
-        budget,
-        sources.values.into_iter(),
-        true,
-        |budget, source| {
-            retire_aggregate_owner(budget)?;
-            retire_owned_text(budget, source.key)
-        },
-    )
-}
-
-fn retire_rules(budget: &dyn Budget, rules: OwnedVec<PreparedRule>) -> Result<(), CompilerError> {
-    retire_prepared_rules(budget, rules.values)
-}
-
-fn retire_prepared_rules(
-    budget: &dyn Budget,
-    rules: Vec<PreparedRule>,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, rules.into_iter(), true, |budget, _rule| {
-        retire_aggregate_owner(budget)
-    })
-}
-
-fn retire_prepared_files(
-    budget: &dyn Budget,
-    files: Vec<PreparedFile>,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, files.into_iter(), true, |budget, file| {
-        retire_aggregate_owner(budget)?;
-        retire_owned_text(budget, file.uri)
-    })
-}
-
-fn retire_working_files(
-    request: &CompilerRequest,
-    files: OwnedVec<WorkingFile<'_>>,
-) -> Result<(), CompilerError> {
-    let meter = request.control();
-    retire_collection(meter, files.values.into_iter(), true, |meter, file| {
-        retire_aggregate_owner(meter)?;
-        let WorkingFile {
-            key,
-            uri,
-            positions,
-        } = file;
-        positions.retire_with_request(request)?;
-        retire_owned_text(meter, key)?;
-        retire_owned_text(meter, uri)
-    })
-}
-
-fn retire_results(
-    budget: &dyn Budget,
-    results: OwnedVec<PreparedResult>,
-) -> Result<(), CompilerError> {
-    retire_prepared_results(budget, results.values)
-}
-
-fn retire_prepared_results(
-    budget: &dyn Budget,
-    results: Vec<PreparedResult>,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, results.into_iter(), true, |budget, result| {
-        retire_aggregate_owner(budget)?;
-        retire_fixes(budget, result.fixes)
-    })
-}
-
-fn retire_fixes(budget: &dyn Budget, fixes: Vec<PreparedFix>) -> Result<(), CompilerError> {
-    retire_collection(budget, fixes.into_iter(), true, |budget, fix| {
-        retire_aggregate_owner(budget)?;
-        retire_regions(budget, fix.regions)
-    })
-}
-
-fn retire_regions(budget: &dyn Budget, regions: Vec<SarifRegion>) -> Result<(), CompilerError> {
-    retire_collection(budget, regions.into_iter(), true, |budget, _| {
-        retire_aggregate_owner(budget)
-    })
-}
-
-#[derive(serde::Serialize)]
-struct SarifLog<'runs> {
-    #[serde(rename = "$schema")]
-    schema: &'static str,
-    runs: [SarifRun<'runs>; 1],
-    version: &'static str,
-}
-
-#[derive(serde::Serialize)]
-struct SarifRun<'results> {
-    results: SarifResults<'results>,
-    tool: SarifTool<'results>,
-}
-
-#[derive(serde::Serialize)]
-struct SarifTool<'driver> {
-    driver: SarifDriver<'driver>,
-}
-
-#[derive(serde::Serialize)]
-struct SarifDriver<'rules> {
-    #[serde(rename = "informationUri")]
-    information_uri: &'static str,
-    name: &'static str,
-    rules: SarifRules<'rules>,
-    version: &'static str,
-}
-
-struct SarifRules<'prepared_rule>(&'prepared_rule [PreparedRule]);
-
-#[derive(serde::Serialize)]
-struct SarifRule<'full_description> {
-    #[serde(rename = "fullDescription", skip_serializing_if = "Option::is_none")]
-    full_description: Option<SarifText<'full_description>>,
-    id: &'full_description str,
-    name: &'full_description str,
-    #[serde(rename = "shortDescription")]
-    short_description: SarifText<'full_description>,
-}
-
-#[derive(serde::Serialize)]
-struct SarifText<'text> {
-    text: &'text str,
-}
-
-impl serde::Serialize for SarifRules<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-
-        let mut rules = serializer.serialize_seq(Some(self.0.len()))?;
-        for rule in self.0 {
-            rules.serialize_element(&SarifRule {
-                id: rule.code,
-                name: rule.code,
-                short_description: SarifText { text: rule.summary },
-                full_description: rule.explanation.map(|text| SarifText { text }),
-            })?;
-        }
-        rules.end()
-    }
-}
-
-#[derive(Clone, Copy)]
-struct SarifResults<'found> {
-    found: &'found [FileDiagnostic],
-    files: &'found [PreparedFile],
-    prepared: &'found [PreparedResult],
-}
-
-impl serde::Serialize for SarifResults<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-
-        let mut results = serializer.serialize_seq(Some(self.found.len()))?;
-        for (entry, prepared) in self.found.iter().zip(self.prepared) {
-            results.serialize_element(&SarifResult {
-                entry,
-                file: &self.files[prepared.file],
-                prepared,
-            })?;
-        }
-        results.end()
-    }
-}
-
-struct SarifResult<'entry> {
-    entry: &'entry FileDiagnostic,
-    file: &'entry PreparedFile,
-    prepared: &'entry PreparedResult,
-}
-
-#[derive(serde::Serialize)]
-struct SarifResultFields<'fixes> {
-    fixes: SarifFixes<'fixes>,
-    level: &'static str,
-    locations: [SarifLocation<'fixes>; 1],
-    message: SarifText<'fixes>,
-    #[serde(rename = "ruleId")]
-    rule_id: &'fixes str,
-}
-
-#[derive(serde::Serialize)]
-struct SarifLocation<'physical_location> {
-    #[serde(rename = "physicalLocation")]
-    physical_location: SarifPhysicalLocation<'physical_location>,
-}
-
-#[derive(serde::Serialize)]
-struct SarifPhysicalLocation<'artifact_location> {
-    #[serde(rename = "artifactLocation")]
-    artifact_location: SarifArtifactLocation<'artifact_location>,
-    region: SarifRegion,
-}
-
-#[derive(serde::Serialize)]
-struct SarifArtifactLocation<'uri> {
-    uri: &'uri str,
-}
-
-#[derive(Clone, Copy, Debug, serde::Serialize)]
-struct SarifRegion {
-    #[serde(rename = "endColumn")]
-    end_column: u32,
-    #[serde(rename = "endLine")]
-    end_line: u32,
-    #[serde(rename = "startColumn")]
-    start_column: u32,
-    #[serde(rename = "startLine")]
-    start_line: u32,
-}
-
-impl serde::Serialize for SarifResult<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let entry = self.entry;
-        SarifResultFields {
-            rule_id: entry.diagnostic.code,
-            level: match entry.diagnostic.severity {
-                crate::diagnostics::Severity::Error => "error",
-                crate::diagnostics::Severity::Warning => "warning",
-            },
-            message: SarifText {
-                text: &entry.diagnostic.message,
-            },
-            fixes: SarifFixes {
-                fixits: &entry.diagnostic.fixits,
-                prepared: &self.prepared.fixes,
-                uri: &self.file.uri,
-            },
-            locations: [SarifLocation {
-                physical_location: SarifPhysicalLocation {
-                    artifact_location: SarifArtifactLocation {
-                        uri: &self.file.uri,
-                    },
-                    region: sarif_region(entry.start, entry.end),
-                },
-            }],
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct SarifFixes<'fixits> {
-    fixits: &'fixits [crate::diagnostics::FixIt],
-    prepared: &'fixits [PreparedFix],
-    uri: &'fixits str,
-}
-
-impl serde::Serialize for SarifFixes<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-
-        let mut fixes = serializer.serialize_seq(Some(self.prepared.len()))?;
-        for prepared in self.prepared {
-            let fix = &self.fixits[prepared.index];
-            fixes.serialize_element(&SarifFix {
-                message: &fix.message,
-                edits: &fix.edits,
-                regions: &prepared.regions,
-                uri: self.uri,
-            })?;
-        }
-        fixes.end()
-    }
-}
-
-struct SarifFix<'message> {
-    message: &'message str,
-    edits: &'message [crate::diagnostics::TextEdit],
-    regions: &'message [SarifRegion],
-    uri: &'message str,
-}
-
-#[derive(serde::Serialize)]
-struct SarifFixFields<'artifact_changes> {
-    #[serde(rename = "artifactChanges")]
-    artifact_changes: [SarifArtifactChange<'artifact_changes>; 1],
-    description: SarifText<'artifact_changes>,
-}
-
-#[derive(serde::Serialize)]
-struct SarifArtifactChange<'artifact_location> {
-    #[serde(rename = "artifactLocation")]
-    artifact_location: SarifArtifactLocation<'artifact_location>,
-    replacements: SarifReplacements<'artifact_location>,
-}
-
-impl serde::Serialize for SarifFix<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        SarifFixFields {
-            description: SarifText { text: self.message },
-            artifact_changes: [SarifArtifactChange {
-                artifact_location: SarifArtifactLocation { uri: self.uri },
-                replacements: SarifReplacements {
-                    edits: self.edits,
-                    regions: self.regions,
-                },
-            }],
-        }
-        .serialize(serializer)
-    }
-}
-
-#[derive(Clone, Copy)]
-struct SarifReplacements<'edits> {
-    edits: &'edits [crate::diagnostics::TextEdit],
-    regions: &'edits [SarifRegion],
-}
-
-impl serde::Serialize for SarifReplacements<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeSeq;
-
-        let mut replacements = serializer.serialize_seq(Some(self.edits.len()))?;
-        for (edit, region) in self.edits.iter().zip(self.regions) {
-            replacements.serialize_element(&SarifReplacement {
-                deleted_region: *region,
-                inserted_content: SarifText {
-                    text: &edit.replacement,
-                },
-            })?;
-        }
-        replacements.end()
-    }
-}
-
-#[derive(serde::Serialize)]
-struct SarifReplacement<'inserted_content> {
-    #[serde(rename = "deletedRegion")]
-    deleted_region: SarifRegion,
-    #[serde(rename = "insertedContent")]
-    inserted_content: SarifText<'inserted_content>,
-}
-
-fn sarif_region(start: At, end: At) -> SarifRegion {
-    SarifRegion {
-        start_line: start.line + 1,
-        start_column: start.column + 1,
-        end_line: end.line + 1,
-        end_column: end.column + 1,
-    }
-}
-
-impl serde::Serialize for SarifReport<'_, '_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        report_view(self.found, &self.rules, &self.files, &self.results).serialize(serializer)
-    }
-}
-
-impl serde::Serialize for OwnedSarifReport<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        report_view(&self.found, &self.rules, &self.files, &self.results).serialize(serializer)
-    }
-}
-
-fn report_view<'found>(
-    found: &'found [FileDiagnostic],
-    rules: &'found [PreparedRule],
-    files: &'found [PreparedFile],
-    results: &'found [PreparedResult],
-) -> SarifLog<'found> {
-    SarifLog {
-        schema: "https://json.schemastore.org/sarif-2.1.0.json",
-        version: "2.1.0",
-        runs: [SarifRun {
-            tool: SarifTool {
-                driver: SarifDriver {
-                    name: "wzi",
-                    version: env!("CARGO_PKG_VERSION"),
-                    information_uri: "https://github.com/wizards-ecosystem/wizards-ink",
-                    rules: SarifRules(rules),
-                },
-            },
-            results: SarifResults {
-                found,
-                files,
-                prepared: results,
-            },
-        }],
-    }
-}
-
-/// A failure to run at all, as SARIF.
-///
-/// SARIF has a place for this: an invocation that was not successful, with a
-/// notification saying why. A CI consumer that gets prose on stderr instead has
-/// nothing to show and no way to tell this apart from a clean run.
-pub fn sarif_failure(code: &str, message: &str) -> Result<String, CompilerError> {
-    super::publish_unbounded(|request| sarif_failure_with_request(request, code, message))
-}
-
-#[doc(hidden)]
-pub fn sarif_failure_with_request(
-    request: &CompilerRequest,
-    code: &str,
-    message: &str,
-) -> Result<String, CompilerError> {
-    let failure = SarifFailureLog {
-        schema: "https://json.schemastore.org/sarif-2.1.0.json",
-        version: "2.1.0",
-        runs: [SarifFailureRun {
-            invocations: [SarifInvocation {
-                execution_successful: false,
-                tool_execution_notifications: [SarifNotification {
-                    descriptor: SarifDescriptor { id: code },
-                    level: "error",
-                    message: SarifText { text: message },
-                }],
-            }],
-            results: [],
-            tool: SarifTool {
-                driver: SarifDriver {
-                    information_uri: "https://github.com/wizards-ecosystem/wizards-ink",
-                    name: "wzi",
-                    rules: SarifRules(&[]),
-                    version: env!("CARGO_PKG_VERSION"),
-                },
-            },
-        }],
-    };
-    let mut answer = request.answer()?;
-    answer.push_json_pretty(&failure)?;
-    answer.finish()
-}
-
-#[derive(serde::Serialize)]
-struct SarifFailureLog<'runs> {
-    #[serde(rename = "$schema")]
-    schema: &'static str,
-    runs: [SarifFailureRun<'runs>; 1],
-    version: &'static str,
-}
-
-#[derive(serde::Serialize)]
-struct SarifFailureRun<'invocations> {
-    invocations: [SarifInvocation<'invocations>; 1],
-    results: [(); 0],
-    tool: SarifTool<'static>,
-}
-
-#[derive(serde::Serialize)]
-struct SarifInvocation<'notifications> {
-    #[serde(rename = "executionSuccessful")]
-    execution_successful: bool,
-    #[serde(rename = "toolExecutionNotifications")]
-    tool_execution_notifications: [SarifNotification<'notifications>; 1],
-}
-
-#[derive(serde::Serialize)]
-struct SarifNotification<'descriptor> {
-    descriptor: SarifDescriptor<'descriptor>,
-    level: &'static str,
-    message: SarifText<'descriptor>,
-}
-
-#[derive(serde::Serialize)]
-struct SarifDescriptor<'id> {
-    id: &'id str,
-}
-
-/// SARIF wants a URI, and a Windows path is not one.
-fn file_uri_with_request(request: &CompilerRequest, path: &str) -> Result<String, CompilerError> {
-    let meter = request.control();
-    let mut uri = OwnedText::default();
-    if path.starts_with("file://") {
-        uri.append(meter, path)?;
-        return Ok(uri.into_inner());
-    }
-    if path.starts_with(['/', '\\']) {
-        uri.append(meter, "file://")?;
-    } else if path.len() > 1 && path.as_bytes()[1] == b':' {
-        uri.append(meter, "file:///")?;
-    }
-    for character in path.chars() {
-        meter.work(1)?;
-        match character {
-            '\\' => uri.append(meter, "/")?,
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '.' | '_' | '~' | '/' | ':' => {
-                let mut encoded = [0; 4];
-                uri.append(meter, character.encode_utf8(&mut encoded))?;
-            }
-            other => {
-                let mut encoded = [0; 4];
-                for byte in other.encode_utf8(&mut encoded).bytes() {
-                    uri.append_format(meter, format_args!("%{byte:02X}"))?;
-                }
-            }
-        }
-    }
-    meter.poll()?;
-    Ok(uri.into_inner())
 }
 
 #[cfg(test)]

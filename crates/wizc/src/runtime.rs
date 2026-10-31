@@ -1,11 +1,11 @@
+pub mod observations;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 use std::io::{self, Write};
 
 use crate::execution::{ConfigurationError, ExecutionProfile};
-
-pub mod observations;
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct EffectEvent {
@@ -23,12 +23,6 @@ impl EffectOperation {
     }
 }
 
-impl fmt::Display for EffectOperation {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
-    }
-}
-
 impl From<String> for EffectOperation {
     fn from(value: String) -> Self {
         Self(Cow::Owned(value))
@@ -38,6 +32,12 @@ impl From<String> for EffectOperation {
 impl From<&'static str> for EffectOperation {
     fn from(value: &'static str) -> Self {
         Self(Cow::Borrowed(value))
+    }
+}
+
+impl fmt::Display for EffectOperation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
     }
 }
 
@@ -212,14 +212,6 @@ pub struct ProductionDriver<'stdout> {
     exits: Vec<u8>,
 }
 
-impl fmt::Debug for ProductionDriver<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ProductionDriver")
-            .finish_non_exhaustive()
-    }
-}
-
 impl<'stdout> ProductionDriver<'stdout> {
     pub fn new(
         args: Vec<String>,
@@ -250,6 +242,14 @@ impl<'stdout> ProductionDriver<'stdout> {
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         z ^ (z >> 31)
+    }
+}
+
+impl fmt::Debug for ProductionDriver<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ProductionDriver")
+            .finish_non_exhaustive()
     }
 }
 
@@ -419,16 +419,6 @@ pub struct SimulationDriver {
     lowest_priority: u64,
 }
 
-pub(crate) struct MatrixRecord {
-    pub host_occurrences: Vec<HostOccurrence>,
-    pub fault_files: Option<BTreeMap<String, Vec<u8>>>,
-    pub fault_stdin: Option<Vec<String>>,
-    pub fault_now_ms: Option<i64>,
-    pub decisions: Vec<usize>,
-    pub effects: Vec<EffectEvent>,
-    pub requested_exits: Vec<u8>,
-}
-
 impl SimulationDriver {
     pub fn new(seed: u64) -> Self {
         Self::with_profile(seed, ExecutionProfile::default())
@@ -527,73 +517,12 @@ impl SimulationDriver {
         self.faults.iter().filter(|fault| fault.fired).count()
     }
 
-    fn host_result<T>(&mut self, result: &io::Result<T>) {
-        if let Some(occurrence) = self.host_occurrences.last_mut() {
-            occurrence.error = result
-                .as_ref()
-                .err()
-                .map(|error| format!("{:?}", error.kind()));
-        }
-    }
-
     pub fn decisions(&self) -> &[usize] {
         &self.decisions
     }
 
     pub fn divergence(&self) -> Option<&str> {
         self.divergence.as_deref()
-    }
-
-    fn event(&mut self, operation: impl Into<EffectOperation>) {
-        let event = EffectEvent {
-            index: self.trace.len() as u64,
-            operation: operation.into(),
-        };
-        if let Some(expected) = &self.expected_effects {
-            match expected.get(event.index as usize) {
-                Some(wanted) if wanted == &event => {}
-                Some(wanted) => {
-                    self.divergence.get_or_insert_with(|| {
-                        format!(
-                            "effect replay diverged at event {}: expected {:?}, got {:?}",
-                            event.index, wanted.operation, event.operation
-                        )
-                    });
-                }
-                None => {
-                    self.divergence.get_or_insert_with(|| {
-                        format!(
-                            "effect replay ended before event {} ({:?})",
-                            event.index, event.operation
-                        )
-                    });
-                }
-            }
-        }
-        self.trace.push(event);
-    }
-
-    fn record_choice(&mut self, task: usize) {
-        self.replay_at += 1;
-        self.last_task = Some(task);
-        self.decisions.push(task);
-        self.event("schedule");
-    }
-
-    fn draw_entropy(&mut self) -> u64 {
-        Self::draw(&mut self.entropy_rng)
-    }
-
-    fn draw_schedule(&mut self) -> u64 {
-        Self::draw(&mut self.schedule_rng)
-    }
-
-    fn draw(state: &mut u64) -> u64 {
-        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = *state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
     }
 
     fn fault(&mut self, operation: &str, request: HostRequest) -> Option<io::Error> {
@@ -662,6 +591,67 @@ impl SimulationDriver {
             }
         }
         None
+    }
+
+    fn host_result<T>(&mut self, result: &io::Result<T>) {
+        if let Some(occurrence) = self.host_occurrences.last_mut() {
+            occurrence.error = result
+                .as_ref()
+                .err()
+                .map(|error| format!("{:?}", error.kind()));
+        }
+    }
+
+    fn event(&mut self, operation: impl Into<EffectOperation>) {
+        let event = EffectEvent {
+            index: self.trace.len() as u64,
+            operation: operation.into(),
+        };
+        if let Some(expected) = &self.expected_effects {
+            match expected.get(event.index as usize) {
+                Some(wanted) if wanted == &event => {}
+                Some(wanted) => {
+                    self.divergence.get_or_insert_with(|| {
+                        format!(
+                            "effect replay diverged at event {}: expected {:?}, got {:?}",
+                            event.index, wanted.operation, event.operation
+                        )
+                    });
+                }
+                None => {
+                    self.divergence.get_or_insert_with(|| {
+                        format!(
+                            "effect replay ended before event {} ({:?})",
+                            event.index, event.operation
+                        )
+                    });
+                }
+            }
+        }
+        self.trace.push(event);
+    }
+
+    fn record_choice(&mut self, task: usize) {
+        self.replay_at += 1;
+        self.last_task = Some(task);
+        self.decisions.push(task);
+        self.event("schedule");
+    }
+
+    fn draw_entropy(&mut self) -> u64 {
+        Self::draw(&mut self.entropy_rng)
+    }
+
+    fn draw_schedule(&mut self) -> u64 {
+        Self::draw(&mut self.schedule_rng)
+    }
+
+    fn draw(state: &mut u64) -> u64 {
+        *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = *state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
     }
 
     fn is_directory(&self, path: &str) -> bool {
@@ -1046,25 +1036,19 @@ impl RuntimeDriver for SimulationDriver {
     }
 }
 
-fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
-    name.into_string().map_err(|name| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("directory entry name is not valid Unicode: {name:?}"),
-        )
-    })
+pub(crate) struct MatrixRecord {
+    pub host_occurrences: Vec<HostOccurrence>,
+    pub fault_files: Option<BTreeMap<String, Vec<u8>>>,
+    pub fault_stdin: Option<Vec<String>>,
+    pub fault_now_ms: Option<i64>,
+    pub decisions: Vec<usize>,
+    pub effects: Vec<EffectEvent>,
+    pub requested_exits: Vec<u8>,
 }
 
 /// Bytes in a trace or request, as `Bytes` shows them.
 fn hex(bytes: &[u8]) -> String {
     crate::interp::value::WzBytes::new(bytes.to_vec()).to_string()
-}
-
-fn bytes_result(result: &io::Result<Vec<u8>>) -> String {
-    match result {
-        Ok(bytes) => format!("Ok({})", hex(bytes)),
-        Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
-    }
 }
 
 fn io_result<T: std::fmt::Debug>(result: &io::Result<T>) -> String {
@@ -1082,6 +1066,22 @@ fn trim_line_end(mut line: String) -> String {
         }
     }
     line
+}
+
+fn bytes_result(result: &io::Result<Vec<u8>>) -> String {
+    match result {
+        Ok(bytes) => format!("Ok({})", hex(bytes)),
+        Err(error) => format!("Err({:?}, {:?})", error.kind(), error.to_string()),
+    }
+}
+
+fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
+    name.into_string().map_err(|name| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("directory entry name is not valid Unicode: {name:?}"),
+        )
+    })
 }
 
 #[cfg(test)]

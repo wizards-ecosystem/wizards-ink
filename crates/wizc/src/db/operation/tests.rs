@@ -1,9 +1,42 @@
+use super::*;
+
 use std::fmt;
 
-use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile};
 use crate::db::Database;
 use crate::db::accounting::{AnalysisPurpose, PhaseKey};
+
+type ProbeState = Mutex<RequestState<LeaseDropProbe>>;
+
+struct LeaseDropProbe {
+    state: Arc<Mutex<Option<std::sync::Weak<ProbeState>>>>,
+    dropped_unlocked: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Drop for LeaseDropProbe {
+    fn drop(&mut self) {
+        use std::sync::atomic::Ordering;
+
+        let state = self
+            .state
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|state| state.upgrade());
+        if let Some(state) = state {
+            self.dropped_unlocked
+                .store(state.try_lock().is_ok(), Ordering::SeqCst);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Exit {
+    Success,
+    Error,
+    Cancellation,
+    Panic,
+}
 
 fn poll(db: &dyn Db) -> Result<(), CompilerError> {
     context(db).request.control.poll()
@@ -23,6 +56,47 @@ fn speculative_role() -> AnalysisRole {
             selection: "completion".into(),
         },
     }
+}
+
+fn role_handle(request: &Request, bound: &Bound) -> RoleHandle {
+    bound
+        .store()
+        .retain_role(request.control(), bound.root(), &role())
+        .unwrap()
+}
+
+fn lex_key(request: &Request, bound: &Bound) -> PhaseKey {
+    PhaseKey::Lex(
+        bound
+            .store()
+            .retain_source(
+                request.control(),
+                bound.root(),
+                &Arc::from("main.wzi"),
+                &Arc::from(""),
+            )
+            .unwrap(),
+    )
+}
+
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn ordinary_work(db: &dyn Db) -> Result<u32, CompilerError> {
+    context(db).request.control.charge(CompilerUsage {
+        work: 2,
+        ..CompilerUsage::default()
+    })?;
+    Ok(7)
 }
 
 #[test]
@@ -110,27 +184,6 @@ fn speculative_operation_classification_is_restored_on_every_exit() {
         .unwrap();
         next.try_publish().unwrap();
     }
-}
-
-fn role_handle(request: &Request, bound: &Bound) -> RoleHandle {
-    bound
-        .store()
-        .retain_role(request.control(), bound.root(), &role())
-        .unwrap()
-}
-
-fn lex_key(request: &Request, bound: &Bound) -> PhaseKey {
-    PhaseKey::Lex(
-        bound
-            .store()
-            .retain_source(
-                request.control(),
-                bound.root(),
-                &Arc::from("main.wzi"),
-                &Arc::from(""),
-            )
-            .unwrap(),
-    )
 }
 
 #[test]
@@ -326,30 +379,6 @@ fn a_stopped_request_cannot_bind_and_binding_charges_its_root() {
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(cancelled.bind(&db).err(), Some(CompilerError::Cancelled));
     assert_eq!(db.arena_store().counts().roots, 3);
-}
-
-struct LeaseDropProbe {
-    state: Arc<Mutex<Option<std::sync::Weak<ProbeState>>>>,
-    dropped_unlocked: Arc<std::sync::atomic::AtomicBool>,
-}
-
-type ProbeState = Mutex<RequestState<LeaseDropProbe>>;
-
-impl Drop for LeaseDropProbe {
-    fn drop(&mut self) {
-        use std::sync::atomic::Ordering;
-
-        let state = self
-            .state
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|state| state.upgrade());
-        if let Some(state) = state {
-            self.dropped_unlocked
-                .store(state.try_lock().is_ok(), Ordering::SeqCst);
-        }
-    }
 }
 
 #[test]
@@ -607,18 +636,6 @@ fn public_container_and_failure_helpers_share_the_sticky_request_boundary() {
     assert_eq!(failed.try_publish(), Err(CompilerError::Invalidated));
 }
 
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
 #[test]
 fn a_remembered_input_grows_the_cache_exactly_and_refuses_one_unit_short() {
     use crate::compiler_control::LOGICAL_SLOT_BYTES;
@@ -693,14 +710,6 @@ fn cancellation_or_a_panic_at_each_input_cache_boundary_leaves_no_entry() {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Exit {
-    Success,
-    Error,
-    Cancellation,
-    Panic,
-}
-
 #[test]
 fn an_operation_forgets_the_inputs_it_was_seeded_with_however_it_ends() {
     for exit in [Exit::Success, Exit::Error, Exit::Cancellation, Exit::Panic] {
@@ -743,14 +752,6 @@ fn an_operation_forgets_the_inputs_it_was_seeded_with_however_it_ends() {
         });
         assert_eq!(inputs, Ok((0, 0, 0, 0)), "{exit:?}");
     }
-}
-
-fn ordinary_work(db: &dyn Db) -> Result<u32, CompilerError> {
-    context(db).request.control.charge(CompilerUsage {
-        work: 2,
-        ..CompilerUsage::default()
-    })?;
-    Ok(7)
 }
 
 /// The warm-up request stays alive so every later request finds its role

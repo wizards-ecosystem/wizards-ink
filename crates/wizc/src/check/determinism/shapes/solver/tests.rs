@@ -1,13 +1,131 @@
+use super::*;
+
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::check::traits::TraitSet;
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{EnumInfo, StructInfo};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
+
+#[derive(Clone, Copy, Debug)]
+enum InjectedStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct PollBudget {
+    control: CompilerControl,
+    target: Cell<Option<(usize, InjectedStop)>>,
+    polls: Cell<usize>,
+    triggered: Cell<bool>,
+}
+
+impl PollBudget {
+    fn new() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target: Cell::new(None),
+            polls: Cell::new(0),
+            triggered: Cell::new(false),
+        }
+    }
+
+    fn arm(&self, target: Option<(usize, InjectedStop)>) {
+        self.target.set(target);
+        self.polls.set(0);
+        self.triggered.set(false);
+    }
+}
+
+impl Budget for PollBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if let Some((target, stop)) = self.target.get()
+            && poll == target
+        {
+            self.triggered.set(true);
+            return match stop {
+                InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+                InjectedStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                    self.control.poll()
+                }
+                InjectedStop::Panic => panic!("injected shape-solver poll {target}"),
+            };
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    limit: Cell<Option<u64>>,
+    admitted: Cell<u64>,
+}
+
+impl AdmissionBudget {
+    fn new() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            limit: Cell::new(None),
+            admitted: Cell::new(0),
+        }
+    }
+
+    fn arm(&self, limit: Option<u64>) {
+        self.limit.set(limit);
+        self.admitted.set(0);
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        let admitted = self
+            .admitted
+            .get()
+            .checked_add(work)
+            .ok_or_else(|| self.control.overflow_error())?;
+        if self.limit.get().is_some_and(|limit| admitted > limit) {
+            return Err(self.control.stop_error(CompilerError::Invalidated));
+        }
+        Budget::admit_retirement(&self.control, work)?;
+        self.admitted.set(admitted);
+        Ok(())
+    }
+}
 
 fn empty_world() -> World {
     let mut world = World::new();
@@ -71,6 +189,73 @@ fn solved(world: &World, check: impl FnOnce(&Workspace<'_>)) {
     solve(&budget, world, &mut workspace, None).unwrap();
     check(&workspace);
     retire::finish(&budget, workspace, Ok(())).unwrap();
+}
+
+fn failure_world() -> World {
+    let mut world = empty_world();
+    world
+        .structs
+        .push(structure("Cycle", 0, vec![Ty::Enum(EnumId(0), Vec::new())]));
+    world.structs.push(structure(
+        "Dependent",
+        0,
+        vec![Ty::Struct(StructId(0), Vec::new())],
+    ));
+    world.enums.push(enumeration(
+        "SeededCycle",
+        vec![
+            vec![Ty::Struct(StructId(0), Vec::new())],
+            vec![Ty::Chan(Box::new(Ty::Int))],
+        ],
+    ));
+    world
+}
+
+fn workspace_retirement(workspace: &Workspace<'_>) -> u64 {
+    let probe = CompilerControl::new(CompilerProfile::default());
+    workspace.retirement_work_in(&probe).unwrap()
+}
+
+fn assert_unpublished(workspace: &Workspace<'_>, baseline: u64) {
+    assert!(workspace.struct_shapes.values.is_empty());
+    assert!(workspace.enum_shapes.values.is_empty());
+    assert_eq!(workspace_retirement(workspace), baseline);
+}
+
+fn assert_injected_result(
+    stop: InjectedStop,
+    result: std::thread::Result<Result<(), CompilerError>>,
+) {
+    match stop {
+        InjectedStop::Error => assert_eq!(result.unwrap(), Err(CompilerError::Invalidated)),
+        InjectedStop::Cancel => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
+        InjectedStop::Panic => assert!(result.is_err()),
+    }
+}
+
+fn profile(work: u64, storage: u64) -> CompilerProfile {
+    CompilerLimits {
+        work,
+        storage,
+        ..CompilerLimits::V1
+    }
+    .validate()
+    .unwrap()
+}
+
+fn metered_run(
+    world: &World,
+    profile: CompilerProfile,
+) -> (Result<(), CompilerError>, CompilerUsage) {
+    let budget = CompilerControl::new(profile);
+    let result = match Workspace::new(&budget) {
+        Ok(mut workspace) => {
+            let result = solve(&budget, world, &mut workspace, None);
+            retire::finish(&budget, workspace, result)
+        }
+        Err(error) => Err(error),
+    };
+    (result, budget.usage())
 }
 
 #[test]
@@ -171,112 +356,6 @@ fn nested_nominal_arguments_register_direct_wake_dependencies() {
     });
 }
 
-#[derive(Clone, Copy, Debug)]
-enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct PollBudget {
-    control: CompilerControl,
-    target: Cell<Option<(usize, InjectedStop)>>,
-    polls: Cell<usize>,
-    triggered: Cell<bool>,
-}
-
-impl PollBudget {
-    fn new() -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target: Cell::new(None),
-            polls: Cell::new(0),
-            triggered: Cell::new(false),
-        }
-    }
-
-    fn arm(&self, target: Option<(usize, InjectedStop)>) {
-        self.target.set(target);
-        self.polls.set(0);
-        self.triggered.set(false);
-    }
-}
-
-impl Budget for PollBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if let Some((target, stop)) = self.target.get()
-            && poll == target
-        {
-            self.triggered.set(true);
-            return match stop {
-                InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-                InjectedStop::Cancel => {
-                    assert!(self.control.cancel_handle().cancel());
-                    self.control.poll()
-                }
-                InjectedStop::Panic => panic!("injected shape-solver poll {target}"),
-            };
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-fn failure_world() -> World {
-    let mut world = empty_world();
-    world
-        .structs
-        .push(structure("Cycle", 0, vec![Ty::Enum(EnumId(0), Vec::new())]));
-    world.structs.push(structure(
-        "Dependent",
-        0,
-        vec![Ty::Struct(StructId(0), Vec::new())],
-    ));
-    world.enums.push(enumeration(
-        "SeededCycle",
-        vec![
-            vec![Ty::Struct(StructId(0), Vec::new())],
-            vec![Ty::Chan(Box::new(Ty::Int))],
-        ],
-    ));
-    world
-}
-
-fn workspace_retirement(workspace: &Workspace<'_>) -> u64 {
-    let probe = CompilerControl::new(CompilerProfile::default());
-    workspace.retirement_work_in(&probe).unwrap()
-}
-
-fn assert_unpublished(workspace: &Workspace<'_>, baseline: u64) {
-    assert!(workspace.struct_shapes.values.is_empty());
-    assert!(workspace.enum_shapes.values.is_empty());
-    assert_eq!(workspace_retirement(workspace), baseline);
-}
-
-fn assert_injected_result(
-    stop: InjectedStop,
-    result: std::thread::Result<Result<(), CompilerError>>,
-) {
-    match stop {
-        InjectedStop::Error => assert_eq!(result.unwrap(), Err(CompilerError::Invalidated)),
-        InjectedStop::Cancel => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
-        InjectedStop::Panic => assert!(result.is_err()),
-    }
-}
-
 #[test]
 fn every_solver_poll_is_atomic_on_error_cancellation_and_panic() {
     let world = failure_world();
@@ -336,31 +415,6 @@ fn every_solver_poll_is_atomic_on_error_cancellation_and_panic() {
     }
 }
 
-fn profile(work: u64, storage: u64) -> CompilerProfile {
-    CompilerLimits {
-        work,
-        storage,
-        ..CompilerLimits::V1
-    }
-    .validate()
-    .unwrap()
-}
-
-fn metered_run(
-    world: &World,
-    profile: CompilerProfile,
-) -> (Result<(), CompilerError>, CompilerUsage) {
-    let budget = CompilerControl::new(profile);
-    let result = match Workspace::new(&budget) {
-        Ok(mut workspace) => {
-            let result = solve(&budget, world, &mut workspace, None);
-            retire::finish(&budget, workspace, result)
-        }
-        Err(error) => Err(error),
-    };
-    (result, budget.usage())
-}
-
 #[test]
 fn solver_work_and_storage_limits_accept_exactly_and_refuse_one_under() {
     let world = failure_world();
@@ -383,59 +437,6 @@ fn solver_work_and_storage_limits_accept_exactly_and_refuse_one_under() {
         short_storage,
         Err(CompilerError::BudgetExceeded { .. })
     ));
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    limit: Cell<Option<u64>>,
-    admitted: Cell<u64>,
-}
-
-impl AdmissionBudget {
-    fn new() -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            limit: Cell::new(None),
-            admitted: Cell::new(0),
-        }
-    }
-
-    fn arm(&self, limit: Option<u64>) {
-        self.limit.set(limit);
-        self.admitted.set(0);
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        let admitted = self
-            .admitted
-            .get()
-            .checked_add(work)
-            .ok_or_else(|| self.control.overflow_error())?;
-        if self.limit.get().is_some_and(|limit| admitted > limit) {
-            return Err(self.control.stop_error(CompilerError::Invalidated));
-        }
-        Budget::admit_retirement(&self.control, work)?;
-        self.admitted.set(admitted);
-        Ok(())
-    }
 }
 
 #[test]

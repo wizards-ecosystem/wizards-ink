@@ -1,7 +1,8 @@
+use super::*;
+
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::ast::Module;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, LOGICAL_NODE_BYTES};
 use crate::db::Database;
@@ -15,6 +16,28 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree};
+
+/// What a miss admits before its work to publish its result.
+const PUBLISHED: CompilerUsage = CompilerUsage {
+    work: PUBLICATION_WORK,
+    storage: PUBLICATION_NODES * LOGICAL_NODE_BYTES,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
+type SourceBuilder = fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, CompilerError>;
+
+/// The store calls of a phase meter, each of which leases the store.
+#[derive(Clone, Copy, Debug)]
+enum StoreCall {
+    Resolve,
+    Text,
+    Finish,
+}
 
 fn request() -> Request {
     Request::new(CompilerLimits::default().validate().unwrap())
@@ -74,18 +97,6 @@ fn usage(work: u64, storage: u64) -> CompilerUsage {
         ..CompilerUsage::default()
     }
 }
-
-/// What a miss admits before its work to publish its result.
-const PUBLISHED: CompilerUsage = CompilerUsage {
-    work: PUBLICATION_WORK,
-    storage: PUBLICATION_NODES * LOGICAL_NODE_BYTES,
-    operation_source_bytes: 0,
-    modules: 0,
-    import_edges: 0,
-    program_targets: 0,
-    diagnostics: 0,
-    answer_bytes: 0,
-};
 
 /// Each test phase's declared bill plus its publication.
 fn exclusive(work: u64, storage: u64) -> CompilerUsage {
@@ -193,6 +204,97 @@ fn retained_phase(
         .unwrap()
 }
 
+/// Begins an analysis of `file` whose key names a module over the lowered source.
+fn analysis_meter(
+    db: &dyn Db,
+    file: SourceFile,
+) -> Result<(PhaseMeter<'_>, Arc<CompletedPhase>), CompilerError> {
+    let lower = lower_phase(db, file)?;
+    let PhaseKey::Lower(source) = lower.key() else {
+        panic!("lowering returned another key")
+    };
+    let active = operation::context(db);
+    let module = active.bound.store().retain_module(
+        active.request.control(),
+        active.bound.root(),
+        &Arc::from("ordinary"),
+        &Arc::from("ordinary.wzi"),
+        source,
+        false,
+    )?;
+    let key = PhaseKey::Analyze { module, source };
+    Ok((PhaseMeter::begin(db, key)?, lower))
+}
+
+fn call_store(
+    meter: PhaseMeter<'_>,
+    lower: Arc<CompletedPhase>,
+    call: StoreCall,
+) -> Result<(), CompilerError> {
+    let PhaseKey::Analyze { module, source } = meter.key else {
+        panic!("the meter analyzes a module")
+    };
+    match call {
+        StoreCall::Resolve => meter.resolve_module(module).map(drop),
+        StoreCall::Text => meter.source_text(source).map(drop),
+        StoreCall::Finish => {
+            let (PhaseValue::Lower(lowered), PhaseDependencies::Lower { lex, parse }) =
+                (&lower.value, &lower.dependencies)
+            else {
+                panic!("lowering returned another phase")
+            };
+            let (PhaseValue::Lex(lexed), PhaseValue::Parse(parsed)) = (&lex.value, &parse.value)
+            else {
+                panic!("lowering depends on other phases")
+            };
+            let identity = AnalysisIdentity::new(
+                Arc::from("ordinary"),
+                Arc::from("ordinary.wzi"),
+                Arc::from("a"),
+                Arc::clone(lexed),
+                Arc::clone(parsed),
+                Arc::clone(lowered),
+            );
+            let value = ModuleData::from_analysis(
+                "ordinary".into(),
+                "ordinary.wzi".into(),
+                "a".into(),
+                identity,
+                None,
+            );
+            meter
+                .finish(
+                    PhaseValue::Analyze(Arc::new(value)),
+                    PhaseDependencies::Analyze {
+                        lower: Arc::clone(&lower),
+                    },
+                )
+                .map(drop)
+        }
+    }
+}
+
+/// With the database and every request gone nothing holds a record, and the
+/// store still leases.
+fn assert_released_and_usable(store: &ArenaStore) {
+    let counts = store.counts();
+    assert_eq!(
+        (
+            counts.texts,
+            counts.sources,
+            counts.modules,
+            counts.programs,
+            counts.roles,
+            counts.roots,
+            counts.cache_cells
+        ),
+        (0, 0, 0, 0, 0, 0, 0)
+    );
+    let control = CompilerControl::new(CompilerProfile::default());
+    let root = store.create_root(&control).unwrap();
+    store.release_root(root);
+}
+
 #[test]
 fn a_warm_parent_admits_all_children_without_double_billing_shared_dependencies() {
     let db = Database::default();
@@ -219,8 +321,6 @@ fn a_warm_parent_admits_all_children_without_double_billing_shared_dependencies(
     }
     drop(cold);
 }
-
-type SourceBuilder = fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, CompilerError>;
 
 /// Two inputs with one file and text are one source version. Each read of the
 /// second runs in a request of its own while the first request still owns the
@@ -456,105 +556,6 @@ fn a_refusal_after_publication_leaves_the_paid_result_to_the_next_request() {
             .is_some()
     );
     drop(refused);
-}
-
-/// The store calls of a phase meter, each of which leases the store.
-#[derive(Clone, Copy, Debug)]
-enum StoreCall {
-    Resolve,
-    Text,
-    Finish,
-}
-
-/// Begins an analysis of `file` whose key names a module over the lowered source.
-fn analysis_meter(
-    db: &dyn Db,
-    file: SourceFile,
-) -> Result<(PhaseMeter<'_>, Arc<CompletedPhase>), CompilerError> {
-    let lower = lower_phase(db, file)?;
-    let PhaseKey::Lower(source) = lower.key() else {
-        panic!("lowering returned another key")
-    };
-    let active = operation::context(db);
-    let module = active.bound.store().retain_module(
-        active.request.control(),
-        active.bound.root(),
-        &Arc::from("ordinary"),
-        &Arc::from("ordinary.wzi"),
-        source,
-        false,
-    )?;
-    let key = PhaseKey::Analyze { module, source };
-    Ok((PhaseMeter::begin(db, key)?, lower))
-}
-
-fn call_store(
-    meter: PhaseMeter<'_>,
-    lower: Arc<CompletedPhase>,
-    call: StoreCall,
-) -> Result<(), CompilerError> {
-    let PhaseKey::Analyze { module, source } = meter.key else {
-        panic!("the meter analyzes a module")
-    };
-    match call {
-        StoreCall::Resolve => meter.resolve_module(module).map(drop),
-        StoreCall::Text => meter.source_text(source).map(drop),
-        StoreCall::Finish => {
-            let (PhaseValue::Lower(lowered), PhaseDependencies::Lower { lex, parse }) =
-                (&lower.value, &lower.dependencies)
-            else {
-                panic!("lowering returned another phase")
-            };
-            let (PhaseValue::Lex(lexed), PhaseValue::Parse(parsed)) = (&lex.value, &parse.value)
-            else {
-                panic!("lowering depends on other phases")
-            };
-            let identity = AnalysisIdentity::new(
-                Arc::from("ordinary"),
-                Arc::from("ordinary.wzi"),
-                Arc::from("a"),
-                Arc::clone(lexed),
-                Arc::clone(parsed),
-                Arc::clone(lowered),
-            );
-            let value = ModuleData::from_analysis(
-                "ordinary".into(),
-                "ordinary.wzi".into(),
-                "a".into(),
-                identity,
-                None,
-            );
-            meter
-                .finish(
-                    PhaseValue::Analyze(Arc::new(value)),
-                    PhaseDependencies::Analyze {
-                        lower: Arc::clone(&lower),
-                    },
-                )
-                .map(drop)
-        }
-    }
-}
-
-/// With the database and every request gone nothing holds a record, and the
-/// store still leases.
-fn assert_released_and_usable(store: &ArenaStore) {
-    let counts = store.counts();
-    assert_eq!(
-        (
-            counts.texts,
-            counts.sources,
-            counts.modules,
-            counts.programs,
-            counts.roles,
-            counts.roots,
-            counts.cache_cells
-        ),
-        (0, 0, 0, 0, 0, 0, 0)
-    );
-    let control = CompilerControl::new(CompilerProfile::default());
-    let root = store.create_root(&control).unwrap();
-    store.release_root(root);
 }
 
 #[test]

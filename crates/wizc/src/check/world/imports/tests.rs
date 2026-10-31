@@ -1,4 +1,5 @@
 use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -6,6 +7,106 @@ use crate::check::types::{ConstId, EnumId};
 use crate::check::world::ValueDef;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::span::Span;
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(Default::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_stopped_without_cleanup_charge(&self, expected: &[u64]) {
+        assert_eq!(self.seen.get(), expected.len());
+        assert_eq!(self.admitted.borrow().as_slice(), expected);
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop.get().expect("admission stop usage")
+        );
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("import retirement admission {target}"),
+        }
+    }
+}
+
+struct CancelAt {
+    control: CompilerControl,
+    work: u64,
+}
+
+impl Budget for CancelAt {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().work == self.work {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
 
 fn control(work: u64, storage: u64, diagnostics: u64) -> CompilerControl {
     CompilerControl::new(
@@ -63,6 +164,64 @@ fn world() -> (World, ModuleId, HashMap<String, ModuleId>) {
         main,
         HashMap::from([("x".into(), target), ("m".into(), main)]),
     )
+}
+
+fn assert_fresh_import_admission_stops(ast: &ast::Module, admissions: &[u64]) {
+    for target in 1..=admissions.len() {
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let (mut world, main, users) = world();
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let mut diagnostics = Vec::new();
+            match stop {
+                AdmissionStop::Error | AdmissionStop::Cancel => {
+                    let result = world.resolve_imports_in(
+                        &budget,
+                        main,
+                        ast,
+                        &users,
+                        &mut diagnostics,
+                        &TableStorage::default(),
+                    );
+                    match stop {
+                        AdmissionStop::Error => {
+                            assert_eq!(result, Err(CompilerError::Invalidated));
+                        }
+                        AdmissionStop::Cancel => {
+                            assert_eq!(result, Err(CompilerError::Cancelled));
+                        }
+                        AdmissionStop::Panic => unreachable!(),
+                    }
+                }
+                AdmissionStop::Panic => {
+                    let result = catch_unwind(AssertUnwindSafe(|| {
+                        world.resolve_imports_in(
+                            &budget,
+                            main,
+                            ast,
+                            &users,
+                            &mut diagnostics,
+                            &TableStorage::default(),
+                        )
+                    }));
+                    assert!(result.is_err());
+                }
+            }
+            budget.assert_stopped_without_cleanup_charge(&admissions[..target]);
+            let info = world.module(main);
+            assert!(info.imports.is_empty());
+            assert!(info.marked_imports.is_empty());
+            assert!(info.types.is_empty());
+            let storage = &world.modules[main.0 as usize].storage;
+            assert_eq!(storage.imports.key_bytes, 0);
+            assert_eq!(storage.marked_imports.key_bytes, 0);
+            assert_eq!(storage.types.key_bytes, 0);
+            assert!(diagnostics.is_empty());
+        }
+    }
 }
 
 #[test]
@@ -341,140 +500,6 @@ fn type_targets_keep_declared_ownership_visibility_and_path_classification() {
     }
 }
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
-    seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-    usage_at_stop: Cell<Option<CompilerUsage>>,
-}
-
-impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
-        Self {
-            control: CompilerControl::new(Default::default()),
-            target,
-            seen: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-            usage_at_stop: Cell::new(None),
-        }
-    }
-
-    fn assert_stopped_without_cleanup_charge(&self, expected: &[u64]) {
-        assert_eq!(self.seen.get(), expected.len());
-        assert_eq!(self.admitted.borrow().as_slice(), expected);
-        assert_eq!(
-            self.control.usage(),
-            self.usage_at_stop.get().expect("admission stop usage")
-        );
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        self.admitted.borrow_mut().push(work);
-        let seen = self.seen.get() + 1;
-        self.seen.set(seen);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if seen != target {
-            return Ok(());
-        }
-        self.usage_at_stop.set(Some(self.control.usage()));
-        match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Panic => panic!("import retirement admission {target}"),
-        }
-    }
-}
-
-fn assert_fresh_import_admission_stops(ast: &ast::Module, admissions: &[u64]) {
-    for target in 1..=admissions.len() {
-        for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
-        ] {
-            let (mut world, main, users) = world();
-            let budget = AdmissionBudget::new(Some((target, stop)));
-            let mut diagnostics = Vec::new();
-            match stop {
-                AdmissionStop::Error | AdmissionStop::Cancel => {
-                    let result = world.resolve_imports_in(
-                        &budget,
-                        main,
-                        ast,
-                        &users,
-                        &mut diagnostics,
-                        &TableStorage::default(),
-                    );
-                    match stop {
-                        AdmissionStop::Error => {
-                            assert_eq!(result, Err(CompilerError::Invalidated));
-                        }
-                        AdmissionStop::Cancel => {
-                            assert_eq!(result, Err(CompilerError::Cancelled));
-                        }
-                        AdmissionStop::Panic => unreachable!(),
-                    }
-                }
-                AdmissionStop::Panic => {
-                    let result = catch_unwind(AssertUnwindSafe(|| {
-                        world.resolve_imports_in(
-                            &budget,
-                            main,
-                            ast,
-                            &users,
-                            &mut diagnostics,
-                            &TableStorage::default(),
-                        )
-                    }));
-                    assert!(result.is_err());
-                }
-            }
-            budget.assert_stopped_without_cleanup_charge(&admissions[..target]);
-            let info = world.module(main);
-            assert!(info.imports.is_empty());
-            assert!(info.marked_imports.is_empty());
-            assert!(info.types.is_empty());
-            let storage = &world.modules[main.0 as usize].storage;
-            assert_eq!(storage.imports.key_bytes, 0);
-            assert_eq!(storage.marked_imports.key_bytes, 0);
-            assert_eq!(storage.types.key_bytes, 0);
-            assert!(diagnostics.is_empty());
-        }
-    }
-}
-
 #[test]
 fn ordinary_import_admits_every_owner_before_abnormal_exit() {
     const ADMISSIONS: [u64; 5] = [1, 1, 1, 1, 1];
@@ -640,30 +665,6 @@ fn type_import_values_have_their_own_admissions() {
     );
     assert!(diagnostics.is_empty());
     assert_fresh_import_admission_stops(&ast, &[1, 1, 1, 1, 1]);
-}
-
-struct CancelAt {
-    control: CompilerControl,
-    work: u64,
-}
-
-impl Budget for CancelAt {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
 }
 
 #[test]

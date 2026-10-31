@@ -1,7 +1,8 @@
+use super::*;
+
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;
 
-use super::*;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerLimits, CompilerUsage, LOGICAL_SLOT_BYTES};
 
@@ -48,6 +49,30 @@ fn request(work: u64, storage: u64) -> Request {
         .validate()
         .unwrap(),
     )
+}
+
+fn assert_final_poll_stop(poll: InjectedFinalPoll, expected: Result<Arc<()>, CompilerError>) {
+    let request = Request::new(CompilerLimits::V1.validate().unwrap());
+    let value = Arc::new(());
+    let selected = Cell::new(false);
+    let result = with_result_handle(
+        &request,
+        || {
+            operation::finish_success(
+                &poll,
+                ResultOwner {
+                    value: Arc::clone(&value),
+                },
+            )
+        },
+        |owner| {
+            selected.set(true);
+            &owner.value
+        },
+    );
+    assert_eq!(result, expected);
+    assert!(!selected.get());
+    assert_eq!(Arc::strong_count(&value), 1);
 }
 
 #[test]
@@ -115,30 +140,6 @@ fn final_operation_poll_cancellation_does_not_select_or_clone_the_payload() {
         InjectedFinalPoll::Cancellation,
         Err(CompilerError::Cancelled),
     );
-}
-
-fn assert_final_poll_stop(poll: InjectedFinalPoll, expected: Result<Arc<()>, CompilerError>) {
-    let request = Request::new(CompilerLimits::V1.validate().unwrap());
-    let value = Arc::new(());
-    let selected = Cell::new(false);
-    let result = with_result_handle(
-        &request,
-        || {
-            operation::finish_success(
-                &poll,
-                ResultOwner {
-                    value: Arc::clone(&value),
-                },
-            )
-        },
-        |owner| {
-            selected.set(true);
-            &owner.value
-        },
-    );
-    assert_eq!(result, expected);
-    assert!(!selected.get());
-    assert_eq!(Arc::strong_count(&value), 1);
 }
 
 #[test]

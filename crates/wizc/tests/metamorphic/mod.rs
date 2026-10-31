@@ -12,7 +12,16 @@ use crate::generated::outcome;
 use crate::generated::{Admission, NativeObserved, NativeRan, every_outcome};
 use crate::generated::{Piece, Ran, Rng, SEEDS, assemble, first_line, per_seed, program};
 use crate::shrink;
+
 use transform::Target;
+
+/// Rewritten programs per seed, as many as the backend differential runs.
+const CASES: usize = 60;
+/// Programs a seed may draw to find its cases; inlining fits the fewest.
+const DRAWS: usize = 40 * CASES;
+
+/// A rewrite of a program's pieces; `None` when its target does not apply.
+pub(crate) type Rewrite<'value> = &'value (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sync);
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Relation {
@@ -60,13 +69,16 @@ impl Relation {
     }
 }
 
-/// A rewrite of a program's pieces; `None` when its target does not apply.
-pub(crate) type Rewrite<'value> = &'value (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sync);
-
-/// Rewritten programs per seed, as many as the backend differential runs.
-const CASES: usize = 60;
-/// Programs a seed may draw to find its cases; inlining fits the fewest.
-const DRAWS: usize = 40 * CASES;
+/// What a program did on every backend, and how much of its native-enabled
+/// run was compiled code.
+#[derive(Debug)]
+pub(crate) struct Observed {
+    ran: Ran,
+    #[cfg(not(target_family = "wasm"))]
+    native: NativeRan,
+    #[cfg(not(target_family = "wasm"))]
+    admission: Admission,
+}
 
 /// The same output and the same panic on each backend, the panic compared by
 /// its message because a rewrite moves the code it names. A generated program
@@ -84,17 +96,6 @@ fn native_agrees(before: &NativeRan, after: &NativeRan) -> bool {
         before.0 == after.0 && before.1 == after.1 && first_line(&before.2) == first_line(&after.2)
     };
     same(&before.0, &after.0) && same(&before.1, &after.1)
-}
-
-/// What a program did on every backend, and how much of its native-enabled
-/// run was compiled code.
-#[derive(Debug)]
-pub(crate) struct Observed {
-    ran: Ran,
-    #[cfg(not(target_family = "wasm"))]
-    native: NativeRan,
-    #[cfg(not(target_family = "wasm"))]
-    admission: Admission,
 }
 
 fn observe(source: &str) -> Result<Observed, String> {

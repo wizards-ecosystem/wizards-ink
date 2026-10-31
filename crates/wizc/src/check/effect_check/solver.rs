@@ -1,6 +1,3 @@
-use super::summary::OrderedSet;
-use super::walker::{Outcome, Position, Walker};
-use super::{EffectAnalysis, FnEffects, SlotEffects, module_ast, tables_mut, tables_of, verify};
 use crate::ast;
 use crate::check::ModuleTables;
 use crate::check::infer::TableStorage;
@@ -12,8 +9,66 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 use crate::diagnostics::Diagnostic;
 
-#[cfg(test)]
-mod tests;
+use super::summary::OrderedSet;
+use super::walker::{Outcome, Position, Walker};
+use super::{EffectAnalysis, FnEffects, SlotEffects, module_ast, tables_mut, tables_of, verify};
+
+struct Progress<'counters> {
+    counters: Option<&'counters crate::check::definitions::InferenceCounters>,
+    observed: Vec<bool>,
+}
+
+impl<'counters> Progress<'counters> {
+    fn new(
+        budget: &dyn Budget,
+        count: usize,
+        counters: Option<&'counters crate::check::definitions::InferenceCounters>,
+    ) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        let owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
+        let mut observed = sequence(budget, count)?;
+        for _ in 0..count {
+            budget.nodes(1)?;
+            observed.push(retire::admit(budget, 1, || false)?);
+        }
+        Ok(owner.create(|| Self { counters, observed }).into_inner())
+    }
+
+    fn enter(&mut self, budget: &dyn Budget, index: usize) -> Result<(), CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        if let Some(counters) = self.counters {
+            use std::sync::atomic::Ordering;
+            if !self.observed[index] {
+                counters.effect_executions.fetch_add(1, Ordering::Relaxed);
+            }
+            counters.effect_iterations.fetch_add(1, Ordering::Relaxed);
+        }
+        self.observed[index] = true;
+        Ok(())
+    }
+}
+
+impl Retirement for Progress<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        crate::check::transaction::retire::record(budget, [&self.observed])
+    }
+}
+
+pub(in crate::check) struct Components {
+    pub(in crate::check) members: Vec<Vec<usize>>,
+    pub(in crate::check) owners: Vec<usize>,
+    pub(in crate::check) callers: Vec<Vec<usize>>,
+}
+
+impl Retirement for Components {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        crate::check::transaction::retire::record(
+            budget,
+            [&self.members, &self.owners, &self.callers],
+        )
+    }
+}
 
 pub(crate) fn check(
     budget: &dyn Budget,
@@ -363,317 +418,6 @@ pub(in crate::check) fn check_reusing(
     Ok(analysis)
 }
 
-#[expect(clippy::too_many_arguments)]
-fn walk_function(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    analysis: &EffectAnalysis,
-    index: usize,
-    slots: SlotEffects,
-    report: bool,
-    progress: &mut Progress<'_>,
-) -> Result<Outcome, CompilerError> {
-    let info = &world.fns[index];
-    let mut walker = Walker::new(
-        budget,
-        report,
-        world,
-        module_ast(modules, info.module),
-        analysis,
-        tables_of(tables, info.module),
-        tables,
-        slots,
-    )?;
-    progress.enter(budget, index)?;
-    walker.enter_fn(function_id(budget, index)?)?;
-    walker.expr(info.body, Position::Value)?;
-    walker.finish()
-}
-
-/// Holds the function values each constant and default argument builds to
-/// the rows of the positions they flow into. Neither exercises authority: a
-/// call through what it built is charged where the call is written.
-fn check_initializers(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    storage: &[TableStorage],
-    analysis: &EffectAnalysis,
-) -> Result<bool, CompilerError> {
-    let constants = world
-        .consts
-        .iter()
-        .map(|info| (info.module, info.value, Position::Constant));
-    let defaults = world.fns.iter().flat_map(|info| {
-        info.params
-            .iter()
-            .filter_map(move |param| Some((info.module, param.default?, Position::Value)))
-    });
-    let mut erased = false;
-    for (module, value, position) in constants.chain(defaults) {
-        budget.work(1)?;
-        let mut walker = Walker::new(
-            budget,
-            true,
-            world,
-            module_ast(modules, module),
-            analysis,
-            tables_of(tables, module),
-            tables,
-            SlotEffects::new_in(budget)?,
-        )?;
-        walker.enter_test()?;
-        walker.expr(value, position)?;
-        let Outcome {
-            effects,
-            slots,
-            calls,
-            diagnostics,
-            erased: walked,
-            slots_grew: _,
-        } = walker.finish()?;
-        retire::finish(budget, effects, Ok(()))?;
-        retire::finish(budget, slots, Ok(()))?;
-        retire::finish(budget, calls, Ok(()))?;
-        append_diagnostics(budget, diagnostics, module, tables, storage)?;
-        erased |= walked;
-    }
-    Ok(erased)
-}
-
-fn check_test_body(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    analysis: &mut EffectAnalysis,
-    index: usize,
-    progress: &mut Progress<'_>,
-) -> Result<super::BodyEffects, CompilerError> {
-    let info = &world.tests[index];
-    let mut slots = SlotEffects::new_in(budget)?;
-    loop {
-        let mut walker = Walker::new(
-            budget,
-            false,
-            world,
-            module_ast(modules, info.module),
-            analysis,
-            tables_of(tables, info.module),
-            tables,
-            slots,
-        )?;
-        progress.enter(budget, world.fns.len() + index)?;
-        walker.enter_test()?;
-        walker.expr(info.body, Position::Value)?;
-        let Outcome {
-            effects,
-            slots: next_slots,
-            slots_grew,
-            calls,
-            diagnostics,
-            erased: _,
-        } = walker.finish()?;
-        replace_summary(budget, &mut analysis.tests[index], effects)?;
-        slots = next_slots;
-        retire::finish(budget, calls, Ok(()))?;
-        diagnostics.finish_in(budget, Ok(()))?;
-        if !slots_grew {
-            break;
-        }
-    }
-    let mut walker = Walker::new(
-        budget,
-        true,
-        world,
-        module_ast(modules, info.module),
-        analysis,
-        tables_of(tables, info.module),
-        tables,
-        slots,
-    )?;
-    progress.enter(budget, world.fns.len() + index)?;
-    walker.enter_test()?;
-    walker.expr(info.body, Position::Value)?;
-    own_outcome(budget, walker.finish()?)
-}
-
-struct Progress<'counters> {
-    counters: Option<&'counters crate::check::definitions::InferenceCounters>,
-    observed: Vec<bool>,
-}
-
-impl<'counters> Progress<'counters> {
-    fn new(
-        budget: &dyn Budget,
-        count: usize,
-        counters: Option<&'counters crate::check::definitions::InferenceCounters>,
-    ) -> Result<Self, CompilerError> {
-        budget.nodes(1)?;
-        let owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
-        let mut observed = sequence(budget, count)?;
-        for _ in 0..count {
-            budget.nodes(1)?;
-            observed.push(retire::admit(budget, 1, || false)?);
-        }
-        Ok(owner.create(|| Self { counters, observed }).into_inner())
-    }
-
-    fn enter(&mut self, budget: &dyn Budget, index: usize) -> Result<(), CompilerError> {
-        budget.work(1)?;
-        budget.poll()?;
-        if let Some(counters) = self.counters {
-            use std::sync::atomic::Ordering;
-            if !self.observed[index] {
-                counters.effect_executions.fetch_add(1, Ordering::Relaxed);
-            }
-            counters.effect_iterations.fetch_add(1, Ordering::Relaxed);
-        }
-        self.observed[index] = true;
-        Ok(())
-    }
-}
-
-impl Retirement for Progress<'_> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        crate::check::transaction::retire::record(budget, [&self.observed])
-    }
-}
-
-fn replace_summary(
-    budget: &dyn Budget,
-    target: &mut FnEffects,
-    next: FnEffects,
-) -> Result<(), CompilerError> {
-    let work = target.retirement_work_in(budget)?;
-    budget.work(work)?;
-    budget.work(1)?;
-    budget.poll()?;
-    *target = next;
-    Ok(())
-}
-
-fn copy_calls(
-    budget: &dyn Budget,
-    calls: &OrderedSet<FnId>,
-) -> Result<OrderedSet<FnId>, CompilerError> {
-    let mut output = OrderedSet::<FnId>::new_in(budget)?;
-    for callee in calls {
-        budget.work(1)?;
-        output.insert_in(budget, *callee)?;
-    }
-    Ok(output)
-}
-
-fn same_calls(
-    budget: &dyn Budget,
-    left: &OrderedSet<FnId>,
-    right: &OrderedSet<FnId>,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (left, right) in left.iter().zip(right.iter()) {
-        budget.work(1)?;
-        if left != right {
-            return Ok(false);
-        }
-    }
-    budget.poll()?;
-    Ok(true)
-}
-
-fn dependencies_match(
-    budget: &dyn Budget,
-    dependencies: &[(FnId, FnEffects)],
-    analysis: &EffectAnalysis,
-) -> Result<bool, CompilerError> {
-    for (callee, expected) in dependencies {
-        budget.work(1)?;
-        let found = analysis
-            .fns
-            .get(callee.0 as usize)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        if !expected.equal_for(&Controlled(budget), found)? {
-            return Ok(false);
-        }
-    }
-    budget.poll()?;
-    Ok(true)
-}
-
-fn copy_dependencies(
-    budget: &dyn Budget,
-    calls: &OrderedSet<FnId>,
-    analysis: &EffectAnalysis,
-) -> Result<Vec<(FnId, FnEffects)>, CompilerError> {
-    let mut output = sequence(budget, calls.len())?;
-    for &callee in calls {
-        budget.work(1)?;
-        budget.nodes(2)?;
-        let summary = analysis
-            .fns
-            .get(callee.0 as usize)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-            .copy_in(budget)?;
-        let record = crate::compiler_control::materialize::RetirementPermit::new(budget, 2)?;
-        output.push(record.create(|| (callee, summary)).into_inner());
-    }
-    budget.poll()?;
-    Ok(output)
-}
-
-fn sequence<T>(budget: &dyn Budget, count: usize) -> Result<Vec<T>, CompilerError> {
-    budget.nodes(1)?;
-    let mut values = crate::check::transaction::retire::admit(budget, 1, Vec::new)?;
-    reserve_vec(budget, &mut values, &mut 0, count)?;
-    Ok(values)
-}
-
-fn push_index(
-    budget: &dyn Budget,
-    values: &mut Vec<usize>,
-    capacity: &mut u64,
-    value: usize,
-) -> Result<(), CompilerError> {
-    let needed = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, needed)?;
-    budget.nodes(1)?;
-    let value = crate::check::transaction::retire::admit(budget, 1, || value)?;
-    budget.work(1)?;
-    budget.poll()?;
-    values.push(value);
-    Ok(())
-}
-
-fn pop_index(budget: &dyn Budget, values: &mut Vec<usize>) -> Result<Option<usize>, CompilerError> {
-    budget.work(1 + u64::from(!values.is_empty()))?;
-    budget.poll()?;
-    Ok(values.pop())
-}
-
-pub(in crate::check) struct Components {
-    pub(in crate::check) members: Vec<Vec<usize>>,
-    pub(in crate::check) owners: Vec<usize>,
-    pub(in crate::check) callers: Vec<Vec<usize>>,
-}
-
-impl Retirement for Components {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        crate::check::transaction::retire::record(
-            budget,
-            [&self.members, &self.owners, &self.callers],
-        )
-    }
-}
-
 pub(in crate::check) fn components<T: Copy>(
     budget: &dyn Budget,
     graph: &[OrderedSet<T>],
@@ -785,6 +529,13 @@ pub(in crate::check) fn components<T: Copy>(
         .into_inner())
 }
 
+fn sequence<T>(budget: &dyn Budget, count: usize) -> Result<Vec<T>, CompilerError> {
+    budget.nodes(1)?;
+    let mut values = crate::check::transaction::retire::admit(budget, 1, Vec::new)?;
+    reserve_vec(budget, &mut values, &mut 0, count)?;
+    Ok(values)
+}
+
 fn validate(
     budget: &dyn Budget,
     world: &World,
@@ -816,13 +567,6 @@ fn validate(
     budget.poll()
 }
 
-fn function_id(budget: &dyn Budget, index: usize) -> Result<FnId, CompilerError> {
-    budget.work(1)?;
-    Ok(FnId(
-        u32::try_from(index).map_err(|_| budget.overflow_error())?,
-    ))
-}
-
 fn new_analysis(
     budget: &dyn Budget,
     functions: usize,
@@ -847,6 +591,74 @@ fn new_analysis(
     }
     budget.poll()?;
     Ok(analysis)
+}
+
+fn function_id(budget: &dyn Budget, index: usize) -> Result<FnId, CompilerError> {
+    budget.work(1)?;
+    Ok(FnId(
+        u32::try_from(index).map_err(|_| budget.overflow_error())?,
+    ))
+}
+
+fn replace_summary(
+    budget: &dyn Budget,
+    target: &mut FnEffects,
+    next: FnEffects,
+) -> Result<(), CompilerError> {
+    let work = target.retirement_work_in(budget)?;
+    budget.work(work)?;
+    budget.work(1)?;
+    budget.poll()?;
+    *target = next;
+    Ok(())
+}
+
+#[expect(clippy::too_many_arguments)]
+fn walk_function(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    analysis: &EffectAnalysis,
+    index: usize,
+    slots: SlotEffects,
+    report: bool,
+    progress: &mut Progress<'_>,
+) -> Result<Outcome, CompilerError> {
+    let info = &world.fns[index];
+    let mut walker = Walker::new(
+        budget,
+        report,
+        world,
+        module_ast(modules, info.module),
+        analysis,
+        tables_of(tables, info.module),
+        tables,
+        slots,
+    )?;
+    progress.enter(budget, index)?;
+    walker.enter_fn(function_id(budget, index)?)?;
+    walker.expr(info.body, Position::Value)?;
+    walker.finish()
+}
+
+fn dependencies_match(
+    budget: &dyn Budget,
+    dependencies: &[(FnId, FnEffects)],
+    analysis: &EffectAnalysis,
+) -> Result<bool, CompilerError> {
+    for (callee, expected) in dependencies {
+        budget.work(1)?;
+        let found = analysis
+            .fns
+            .get(callee.0 as usize)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        if !expected.equal_for(&Controlled(budget), found)? {
+            return Ok(false);
+        }
+    }
+    budget.poll()?;
+    Ok(true)
 }
 
 fn wake(
@@ -878,9 +690,10 @@ fn wake(
     Ok(())
 }
 
-fn retire_effects(budget: &dyn Budget, effects: FnEffects) -> Result<(), CompilerError> {
-    budget.work(effects.retirement_work_in(budget)?)?;
-    Ok(())
+fn pop_index(budget: &dyn Budget, values: &mut Vec<usize>) -> Result<Option<usize>, CompilerError> {
+    budget.work(1 + u64::from(!values.is_empty()))?;
+    budget.poll()?;
+    Ok(values.pop())
 }
 
 fn own_outcome(budget: &dyn Budget, outcome: Outcome) -> Result<super::BodyEffects, CompilerError> {
@@ -908,6 +721,58 @@ fn own_outcome(budget: &dyn Budget, outcome: Outcome) -> Result<super::BodyEffec
             erased,
         })
         .into_inner())
+}
+
+fn same_calls(
+    budget: &dyn Budget,
+    left: &OrderedSet<FnId>,
+    right: &OrderedSet<FnId>,
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.iter().zip(right.iter()) {
+        budget.work(1)?;
+        if left != right {
+            return Ok(false);
+        }
+    }
+    budget.poll()?;
+    Ok(true)
+}
+
+fn copy_calls(
+    budget: &dyn Budget,
+    calls: &OrderedSet<FnId>,
+) -> Result<OrderedSet<FnId>, CompilerError> {
+    let mut output = OrderedSet::<FnId>::new_in(budget)?;
+    for callee in calls {
+        budget.work(1)?;
+        output.insert_in(budget, *callee)?;
+    }
+    Ok(output)
+}
+
+fn copy_dependencies(
+    budget: &dyn Budget,
+    calls: &OrderedSet<FnId>,
+    analysis: &EffectAnalysis,
+) -> Result<Vec<(FnId, FnEffects)>, CompilerError> {
+    let mut output = sequence(budget, calls.len())?;
+    for &callee in calls {
+        budget.work(1)?;
+        budget.nodes(2)?;
+        let summary = analysis
+            .fns
+            .get(callee.0 as usize)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+            .copy_in(budget)?;
+        let record = crate::compiler_control::materialize::RetirementPermit::new(budget, 2)?;
+        output.push(record.create(|| (callee, summary)).into_inner());
+    }
+    budget.poll()?;
+    Ok(output)
 }
 
 fn publish_body(
@@ -942,6 +807,139 @@ fn publish_body(
     Ok(erased)
 }
 
+fn check_test_body(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    analysis: &mut EffectAnalysis,
+    index: usize,
+    progress: &mut Progress<'_>,
+) -> Result<super::BodyEffects, CompilerError> {
+    let info = &world.tests[index];
+    let mut slots = SlotEffects::new_in(budget)?;
+    loop {
+        let mut walker = Walker::new(
+            budget,
+            false,
+            world,
+            module_ast(modules, info.module),
+            analysis,
+            tables_of(tables, info.module),
+            tables,
+            slots,
+        )?;
+        progress.enter(budget, world.fns.len() + index)?;
+        walker.enter_test()?;
+        walker.expr(info.body, Position::Value)?;
+        let Outcome {
+            effects,
+            slots: next_slots,
+            slots_grew,
+            calls,
+            diagnostics,
+            erased: _,
+        } = walker.finish()?;
+        replace_summary(budget, &mut analysis.tests[index], effects)?;
+        slots = next_slots;
+        retire::finish(budget, calls, Ok(()))?;
+        diagnostics.finish_in(budget, Ok(()))?;
+        if !slots_grew {
+            break;
+        }
+    }
+    let mut walker = Walker::new(
+        budget,
+        true,
+        world,
+        module_ast(modules, info.module),
+        analysis,
+        tables_of(tables, info.module),
+        tables,
+        slots,
+    )?;
+    progress.enter(budget, world.fns.len() + index)?;
+    walker.enter_test()?;
+    walker.expr(info.body, Position::Value)?;
+    own_outcome(budget, walker.finish()?)
+}
+
+/// Holds the function values each constant and default argument builds to
+/// the rows of the positions they flow into. Neither exercises authority: a
+/// call through what it built is charged where the call is written.
+fn check_initializers(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+    analysis: &EffectAnalysis,
+) -> Result<bool, CompilerError> {
+    let constants = world
+        .consts
+        .iter()
+        .map(|info| (info.module, info.value, Position::Constant));
+    let defaults = world.fns.iter().flat_map(|info| {
+        info.params
+            .iter()
+            .filter_map(move |param| Some((info.module, param.default?, Position::Value)))
+    });
+    let mut erased = false;
+    for (module, value, position) in constants.chain(defaults) {
+        budget.work(1)?;
+        let mut walker = Walker::new(
+            budget,
+            true,
+            world,
+            module_ast(modules, module),
+            analysis,
+            tables_of(tables, module),
+            tables,
+            SlotEffects::new_in(budget)?,
+        )?;
+        walker.enter_test()?;
+        walker.expr(value, position)?;
+        let Outcome {
+            effects,
+            slots,
+            calls,
+            diagnostics,
+            erased: walked,
+            slots_grew: _,
+        } = walker.finish()?;
+        retire::finish(budget, effects, Ok(()))?;
+        retire::finish(budget, slots, Ok(()))?;
+        retire::finish(budget, calls, Ok(()))?;
+        append_diagnostics(budget, diagnostics, module, tables, storage)?;
+        erased |= walked;
+    }
+    Ok(erased)
+}
+
+fn push_index(
+    budget: &dyn Budget,
+    values: &mut Vec<usize>,
+    capacity: &mut u64,
+    value: usize,
+) -> Result<(), CompilerError> {
+    let needed = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, values, capacity, needed)?;
+    budget.nodes(1)?;
+    let value = crate::check::transaction::retire::admit(budget, 1, || value)?;
+    budget.work(1)?;
+    budget.poll()?;
+    values.push(value);
+    Ok(())
+}
+
+fn retire_effects(budget: &dyn Budget, effects: FnEffects) -> Result<(), CompilerError> {
+    budget.work(effects.retirement_work_in(budget)?)?;
+    Ok(())
+}
+
 fn append_diagnostics(
     budget: &dyn Budget,
     diagnostics: Transferred<Vec<Diagnostic>>,
@@ -961,3 +959,6 @@ fn append_diagnostics(
         .commit()?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

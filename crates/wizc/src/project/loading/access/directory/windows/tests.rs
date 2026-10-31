@@ -1,3 +1,5 @@
+use super::*;
+
 use std::ffi::OsString;
 use std::fs;
 use std::os::windows::ffi::OsStringExt;
@@ -5,7 +7,6 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use cap_std::ambient_authority;
 
-use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile};
 
 static FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
@@ -75,6 +76,65 @@ fn grow_and_admit_twice(
     scratch.grow(request)?;
     scratch.admit_native_write(request)?;
     Ok(())
+}
+
+fn assert_invalid(request: &CompilerRequest, bytes: Vec<u8>) {
+    let mut invalid_candidates = InvalidCandidates::default();
+    let result = parse_batch(
+        request,
+        &bytes,
+        Path::new("src"),
+        InvalidSource::Reject,
+        &mut invalid_candidates,
+        &mut |_| Ok(()),
+    );
+    let Err(EntryError::Io(error)) = result else {
+        panic!("malformed record was accepted")
+    };
+    assert_eq!(error.raw_os_error(), Some(ERROR_INVALID_DATA as i32));
+}
+
+fn collect_invalid_candidate(
+    request: &CompilerRequest,
+    candidates: &mut InvalidCandidates,
+    name: &[u8],
+) -> Result<(), CompilerError> {
+    let decoded = decoded_name(request, name)?;
+    assert!(!decoded.valid);
+    candidates.push(request, name, decoded.utf8_bytes)
+}
+
+fn batch(names: &[&[u16]]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for (index, name) in names.iter().enumerate() {
+        let start = bytes.len();
+        let unaligned = NAME_OFFSET + size_of_val(*name);
+        let record_bytes = unaligned.next_multiple_of(WORD_BYTES);
+        bytes.resize(start + record_bytes, 0);
+        if index + 1 < names.len() {
+            write_u32(&mut bytes, start, record_bytes as u32);
+        }
+        write_u32(
+            &mut bytes,
+            start + NAME_LENGTH_OFFSET,
+            size_of_val(*name) as u32,
+        );
+        for (unit, output) in name
+            .iter()
+            .zip(bytes[start + NAME_OFFSET..start + unaligned].chunks_exact_mut(2))
+        {
+            output.copy_from_slice(&unit.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..offset + size_of::<u32>()].copy_from_slice(&value.to_le_bytes());
+}
+
+fn wide_bytes(units: &[u16]) -> Vec<u8> {
+    units.iter().flat_map(|unit| unit.to_le_bytes()).collect()
 }
 
 #[test]
@@ -639,63 +699,4 @@ fn callback_error_stops_before_a_later_record() {
         result,
         Err(EntryError::Compiler(CompilerError::Invalidated))
     ));
-}
-
-fn assert_invalid(request: &CompilerRequest, bytes: Vec<u8>) {
-    let mut invalid_candidates = InvalidCandidates::default();
-    let result = parse_batch(
-        request,
-        &bytes,
-        Path::new("src"),
-        InvalidSource::Reject,
-        &mut invalid_candidates,
-        &mut |_| Ok(()),
-    );
-    let Err(EntryError::Io(error)) = result else {
-        panic!("malformed record was accepted")
-    };
-    assert_eq!(error.raw_os_error(), Some(ERROR_INVALID_DATA as i32));
-}
-
-fn collect_invalid_candidate(
-    request: &CompilerRequest,
-    candidates: &mut InvalidCandidates,
-    name: &[u8],
-) -> Result<(), CompilerError> {
-    let decoded = decoded_name(request, name)?;
-    assert!(!decoded.valid);
-    candidates.push(request, name, decoded.utf8_bytes)
-}
-
-fn batch(names: &[&[u16]]) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    for (index, name) in names.iter().enumerate() {
-        let start = bytes.len();
-        let unaligned = NAME_OFFSET + size_of_val(*name);
-        let record_bytes = unaligned.next_multiple_of(WORD_BYTES);
-        bytes.resize(start + record_bytes, 0);
-        if index + 1 < names.len() {
-            write_u32(&mut bytes, start, record_bytes as u32);
-        }
-        write_u32(
-            &mut bytes,
-            start + NAME_LENGTH_OFFSET,
-            size_of_val(*name) as u32,
-        );
-        for (unit, output) in name
-            .iter()
-            .zip(bytes[start + NAME_OFFSET..start + unaligned].chunks_exact_mut(2))
-        {
-            output.copy_from_slice(&unit.to_le_bytes());
-        }
-    }
-    bytes
-}
-
-fn write_u32(bytes: &mut [u8], offset: usize, value: u32) {
-    bytes[offset..offset + size_of::<u32>()].copy_from_slice(&value.to_le_bytes());
-}
-
-fn wide_bytes(units: &[u16]) -> Vec<u8> {
-    units.iter().flat_map(|unit| unit.to_le_bytes()).collect()
 }

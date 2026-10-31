@@ -1,5 +1,6 @@
-use super::*;
 use crate::compiler_control::materialize::text_eq;
+
+use super::*;
 
 pub(super) struct RejectedFrame {
     pub(super) names: Vec<String>,

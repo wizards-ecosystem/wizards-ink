@@ -1,8 +1,5 @@
 use super::*;
 
-#[cfg(test)]
-mod tests;
-
 pub(super) struct PreparedTransaction<'checkpoint> {
     checkpoint: Option<PreparedCheckpoint<'checkpoint>>,
     candidate: Option<probes::PreparedCandidate>,
@@ -73,19 +70,6 @@ impl<'checkpoint> Transaction<'checkpoint> {
         self.checkpoint.is_some()
     }
 
-    fn prepare_settlement(
-        &self,
-        checker: &Checker<'checkpoint>,
-        rollback: bool,
-    ) -> CheckResult<()> {
-        if let Some(checkpoint) = &self.checkpoint {
-            let work =
-                checker.settlement_work(checkpoint, rollback, self.enclosing_candidate.as_ref())?;
-            checker.budget.work(work)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn restore_after_stop(&mut self, checker: &mut Checker<'checkpoint>) {
         if let Some(checkpoint) = self.checkpoint.take() {
             if let Some(candidate) = self.enclosing_candidate.take() {
@@ -109,6 +93,19 @@ impl<'checkpoint> Transaction<'checkpoint> {
             }
             checker.commit(checkpoint);
             checker.probes.committed(checker.tables.active());
+        }
+        Ok(())
+    }
+
+    fn prepare_settlement(
+        &self,
+        checker: &Checker<'checkpoint>,
+        rollback: bool,
+    ) -> CheckResult<()> {
+        if let Some(checkpoint) = &self.checkpoint {
+            let work =
+                checker.settlement_work(checkpoint, rollback, self.enclosing_candidate.as_ref())?;
+            checker.budget.work(work)?;
         }
         Ok(())
     }
@@ -151,15 +148,20 @@ impl<'input> std::ops::Deref for InferenceTxn<'_, 'input> {
         self.checker
     }
 }
+
 #[cfg(test)]
 impl std::ops::DerefMut for InferenceTxn<'_, '_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.checker
     }
 }
+
 #[cfg(test)]
 impl Drop for InferenceTxn<'_, '_> {
     fn drop(&mut self) {
         self.transaction.restore_after_stop(self.checker);
     }
 }
+
+#[cfg(test)]
+mod tests;

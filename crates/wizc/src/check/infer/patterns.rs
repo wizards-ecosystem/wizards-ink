@@ -1,56 +1,15 @@
-use super::*;
+mod alternatives;
+mod nominal;
+
 use crate::check::transaction::retire;
 use crate::compiler_control::materialize::{
     append_text, copy_text, format_text, reserve_set, reserve_vec, text_eq,
 };
 use crate::db::phase::scan::character;
 
-mod alternatives;
-mod nominal;
-#[cfg(test)]
-mod tests;
+use super::*;
 
 type Shared = Option<std::rc::Rc<Vec<(String, u32)>>>;
-
-fn push<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> CheckResult<()> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
-    values.push(value);
-    Ok(())
-}
-
-fn shared_bindings(budget: &dyn Budget, bindings: &[(String, u32)]) -> CheckResult<Shared> {
-    let copied = materialize::sequence(budget, bindings, |(name, slot)| {
-        budget.nodes(1)?;
-        Ok((copy_text(budget, name)?, *slot))
-    })?;
-    budget.nodes(1)?;
-    Ok(Some(std::rc::Rc::new(copied)))
-}
-
-fn named<T>(
-    budget: &dyn Budget,
-    values: &[(String, T)],
-    wanted: &str,
-) -> CheckResult<Option<usize>> {
-    for (index, (name, _)) in values.iter().enumerate() {
-        budget.work(1)?;
-        if text_eq(budget, name, wanted)? {
-            return Ok(Some(index));
-        }
-    }
-    Ok(None)
-}
 
 struct PatternInput {
     pat: PatId,
@@ -659,3 +618,46 @@ impl Checker<'_> {
         Patterns::new(self, Mode::Match).current_scope_bindings()
     }
 }
+
+fn shared_bindings(budget: &dyn Budget, bindings: &[(String, u32)]) -> CheckResult<Shared> {
+    let copied = materialize::sequence(budget, bindings, |(name, slot)| {
+        budget.nodes(1)?;
+        Ok((copy_text(budget, name)?, *slot))
+    })?;
+    budget.nodes(1)?;
+    Ok(Some(std::rc::Rc::new(copied)))
+}
+
+fn push<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> CheckResult<()> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, values, capacity, required)?;
+    values.push(value);
+    Ok(())
+}
+
+fn named<T>(
+    budget: &dyn Budget,
+    values: &[(String, T)],
+    wanted: &str,
+) -> CheckResult<Option<usize>> {
+    for (index, (name, _)) in values.iter().enumerate() {
+        budget.work(1)?;
+        if text_eq(budget, name, wanted)? {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests;

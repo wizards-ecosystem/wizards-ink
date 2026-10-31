@@ -1,7 +1,6 @@
-use std::path::{Path, PathBuf};
-
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 use crate::compiler_control::materialize::{
@@ -11,18 +10,17 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::materialize::{retire_aggregate_owner, retire_collection};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-use super::{LoadError, stop_load_error};
-#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-use super::{format_owned_text, path_display_with_request};
-
 #[cfg(all(not(target_family = "wasm"), windows))]
 use super::charge_text_retirement_walk;
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 use super::loading::{LoadFailure, access};
+use super::{LoadError, stop_load_error};
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 use super::{
     file_key_with_request, module_path_text_with_request, path_extension_is_with_request, read,
 };
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+use super::{format_owned_text, path_display_with_request};
 
 #[cfg(all(not(target_family = "wasm"), windows))]
 type TargetKey = String;
@@ -72,51 +70,6 @@ impl FormatSourceFile {
         let Self { target, text } = self;
         retire_aggregate_owner(request.control())?;
         Ok((target, text))
-    }
-}
-
-pub fn discover_format_sources_with_request(
-    request: &CompilerRequest,
-    paths: &[PathBuf],
-) -> Result<Vec<FormatSource>, CompilerError> {
-    request.poll()?;
-
-    #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-    {
-        discover_native(request, paths)
-    }
-
-    #[cfg(not(all(not(target_family = "wasm"), any(unix, windows))))]
-    {
-        let path = paths.first().map_or(Path::new("."), PathBuf::as_path);
-        Err(operation_io(
-            request,
-            path,
-            std::io::ErrorKind::Unsupported.into(),
-        ))
-    }
-}
-
-pub fn path_is_directory_with_request(
-    request: &CompilerRequest,
-    path: &Path,
-) -> Result<bool, CompilerError> {
-    request.poll()?;
-    #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-    {
-        match recover_entry(request, path, access::inspect_path_follow(request, path))? {
-            Ok(kind) => Ok(kind == access::PathKind::Directory),
-            Err(error) => Err(CompilerError::Load(error)),
-        }
-    }
-    #[cfg(not(all(not(target_family = "wasm"), any(unix, windows))))]
-    {
-        let error = LoadError::unreadable_with_control(
-            request.control(),
-            path,
-            &std::io::Error::from(std::io::ErrorKind::Unsupported),
-        )?;
-        Err(CompilerError::Load(error))
     }
 }
 
@@ -197,6 +150,62 @@ impl PendingDirectories {
             retire_collection_shell_owner(request.control())
         }
     }
+}
+
+pub fn discover_format_sources_with_request(
+    request: &CompilerRequest,
+    paths: &[PathBuf],
+) -> Result<Vec<FormatSource>, CompilerError> {
+    request.poll()?;
+
+    #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+    {
+        discover_native(request, paths)
+    }
+
+    #[cfg(not(all(not(target_family = "wasm"), any(unix, windows))))]
+    {
+        let path = paths.first().map_or(Path::new("."), PathBuf::as_path);
+        Err(operation_io(
+            request,
+            path,
+            std::io::ErrorKind::Unsupported.into(),
+        ))
+    }
+}
+
+pub fn path_is_directory_with_request(
+    request: &CompilerRequest,
+    path: &Path,
+) -> Result<bool, CompilerError> {
+    request.poll()?;
+    #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+    {
+        match recover_entry(request, path, access::inspect_path_follow(request, path))? {
+            Ok(kind) => Ok(kind == access::PathKind::Directory),
+            Err(error) => Err(CompilerError::Load(error)),
+        }
+    }
+    #[cfg(not(all(not(target_family = "wasm"), any(unix, windows))))]
+    {
+        let error = LoadError::unreadable_with_control(
+            request.control(),
+            path,
+            &std::io::Error::from(std::io::ErrorKind::Unsupported),
+        )?;
+        Err(CompilerError::Load(error))
+    }
+}
+
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+fn push_owned_value<T>(
+    request: &CompilerRequest,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    request.work(u64::from(*capacity == 0))?;
+    request.push_vec(values, capacity, value)
 }
 
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
@@ -345,15 +354,40 @@ fn discover_native(
     materialize_candidates(request, candidates)
 }
 
+fn operation_io(request: &CompilerRequest, path: &Path, error: std::io::Error) -> CompilerError {
+    stop_load_error(
+        request,
+        LoadError::unreadable_with_control(request.control(), path, &error),
+    )
+}
+
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn push_owned_value<T>(
+fn recover_entry<T>(
     request: &CompilerRequest,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    request.work(u64::from(*capacity == 0))?;
-    request.push_vec(values, capacity, value)
+    path: &Path,
+    result: Result<T, access::EntryError>,
+) -> Result<Result<T, LoadError>, CompilerError> {
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(access::EntryError::Compiler(error)) => Err(error),
+        Err(access::EntryError::Io(error)) => Ok(Err(LoadError::unreadable_with_control(
+            request.control(),
+            path,
+            &error,
+        )?)),
+    }
+}
+
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+fn operation_entry(
+    request: &CompilerRequest,
+    path: &Path,
+    error: access::EntryError,
+) -> CompilerError {
+    match error {
+        access::EntryError::Compiler(error) => error,
+        access::EntryError::Io(error) => operation_io(request, path, error),
+    }
 }
 
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
@@ -390,6 +424,21 @@ fn push_candidate(
 }
 
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+fn not_regular(request: &CompilerRequest, path: &Path) -> CompilerError {
+    stop_load_error(request, not_regular_error(request, path))
+}
+
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+fn no_sources(request: &CompilerRequest, path: &Path, defaults: bool) -> CompilerError {
+    stop_load_error(request, no_sources_error(request, path, defaults))
+}
+
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+fn overflow(request: &CompilerRequest) -> CompilerError {
+    request.fail(request.control().budget_error())
+}
+
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 fn materialize_candidates(
     request: &CompilerRequest,
     candidates: Vec<Candidate>,
@@ -422,6 +471,38 @@ fn materialize_candidates(
         |_, target| retire_target_key(request, target),
     )?;
     Ok(sources)
+}
+
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+fn not_regular_error(request: &CompilerRequest, path: &Path) -> Result<LoadError, CompilerError> {
+    let control = request.control();
+    LoadError::admit(control)?;
+    let path = path_display_with_request(request, path)?;
+    let message = format_owned_text(control, format_args!("{path} is not a regular source file"))?;
+    LoadError::finish(control, "not-regular-file", path, message)
+}
+
+#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+fn no_sources_error(
+    request: &CompilerRequest,
+    path: &Path,
+    defaults: bool,
+) -> Result<LoadError, CompilerError> {
+    let control = request.control();
+    LoadError::admit(control)?;
+    let path = path_display_with_request(request, path)?;
+    let message = if defaults {
+        format_owned_text(
+            control,
+            format_args!("no .wzi files under {path}/src or {path}/tests"),
+        )?
+    } else {
+        format_owned_text(
+            control,
+            format_args!("no .wzi source files found under {path}"),
+        )?
+    };
+    LoadError::finish(control, "no-sources", path, message)
 }
 
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
@@ -515,6 +596,16 @@ fn materialize_candidate(
     })
 }
 
+#[cfg(all(not(target_family = "wasm"), windows))]
+fn retire_target_key(request: &CompilerRequest, target: TargetKey) -> Result<(), CompilerError> {
+    retire_text_owner(request, target)
+}
+
+#[cfg(all(not(target_family = "wasm"), unix))]
+fn retire_target_key(request: &CompilerRequest, target: TargetKey) -> Result<(), CompilerError> {
+    retire_path_owner(request, target)
+}
+
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 fn failed_source(
     request: &CompilerRequest,
@@ -525,21 +616,6 @@ fn failed_source(
     Ok(FormatSource {
         display,
         file: Err(error),
-    })
-}
-
-#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn loaded_source(
-    request: &CompilerRequest,
-    display: String,
-    target: PathBuf,
-    text: String,
-) -> Result<FormatSource, CompilerError> {
-    admit_aggregate_owner(request.control())?;
-    admit_aggregate_owner(request.control())?;
-    Ok(FormatSource {
-        display,
-        file: Ok(FormatSourceFile { target, text }),
     })
 }
 
@@ -567,16 +643,6 @@ fn target_key_bytes(request: &CompilerRequest, target: &TargetKey) -> Result<u64
     u64::try_from(target.as_os_str().len()).map_err(|_| overflow(request))
 }
 
-#[cfg(all(not(target_family = "wasm"), windows))]
-fn retire_target_key(request: &CompilerRequest, target: TargetKey) -> Result<(), CompilerError> {
-    retire_text_owner(request, target)
-}
-
-#[cfg(all(not(target_family = "wasm"), unix))]
-fn retire_target_key(request: &CompilerRequest, target: TargetKey) -> Result<(), CompilerError> {
-    retire_path_owner(request, target)
-}
-
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 fn retire_path_owner(request: &CompilerRequest, path: PathBuf) -> Result<(), CompilerError> {
     let retirement = super::charge_path_retirement_walk(request);
@@ -592,86 +658,18 @@ fn retire_text_owner(request: &CompilerRequest, text: String) -> Result<(), Comp
 }
 
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn recover_entry<T>(
+fn loaded_source(
     request: &CompilerRequest,
-    path: &Path,
-    result: Result<T, access::EntryError>,
-) -> Result<Result<T, LoadError>, CompilerError> {
-    match result {
-        Ok(value) => Ok(Ok(value)),
-        Err(access::EntryError::Compiler(error)) => Err(error),
-        Err(access::EntryError::Io(error)) => Ok(Err(LoadError::unreadable_with_control(
-            request.control(),
-            path,
-            &error,
-        )?)),
-    }
-}
-
-#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn operation_entry(
-    request: &CompilerRequest,
-    path: &Path,
-    error: access::EntryError,
-) -> CompilerError {
-    match error {
-        access::EntryError::Compiler(error) => error,
-        access::EntryError::Io(error) => operation_io(request, path, error),
-    }
-}
-
-fn operation_io(request: &CompilerRequest, path: &Path, error: std::io::Error) -> CompilerError {
-    stop_load_error(
-        request,
-        LoadError::unreadable_with_control(request.control(), path, &error),
-    )
-}
-
-#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn not_regular(request: &CompilerRequest, path: &Path) -> CompilerError {
-    stop_load_error(request, not_regular_error(request, path))
-}
-
-#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn not_regular_error(request: &CompilerRequest, path: &Path) -> Result<LoadError, CompilerError> {
-    let control = request.control();
-    LoadError::admit(control)?;
-    let path = path_display_with_request(request, path)?;
-    let message = format_owned_text(control, format_args!("{path} is not a regular source file"))?;
-    LoadError::finish(control, "not-regular-file", path, message)
-}
-
-#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn no_sources(request: &CompilerRequest, path: &Path, defaults: bool) -> CompilerError {
-    stop_load_error(request, no_sources_error(request, path, defaults))
-}
-
-#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn no_sources_error(
-    request: &CompilerRequest,
-    path: &Path,
-    defaults: bool,
-) -> Result<LoadError, CompilerError> {
-    let control = request.control();
-    LoadError::admit(control)?;
-    let path = path_display_with_request(request, path)?;
-    let message = if defaults {
-        format_owned_text(
-            control,
-            format_args!("no .wzi files under {path}/src or {path}/tests"),
-        )?
-    } else {
-        format_owned_text(
-            control,
-            format_args!("no .wzi source files found under {path}"),
-        )?
-    };
-    LoadError::finish(control, "no-sources", path, message)
-}
-
-#[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-fn overflow(request: &CompilerRequest) -> CompilerError {
-    request.fail(request.control().budget_error())
+    display: String,
+    target: PathBuf,
+    text: String,
+) -> Result<FormatSource, CompilerError> {
+    admit_aggregate_owner(request.control())?;
+    admit_aggregate_owner(request.control())?;
+    Ok(FormatSource {
+        display,
+        file: Ok(FormatSourceFile { target, text }),
+    })
 }
 
 #[cfg(test)]

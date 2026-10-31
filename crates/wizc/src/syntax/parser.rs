@@ -9,6 +9,9 @@ mod patterns;
 mod statements;
 mod types;
 
+use NodeKind::*;
+use TokenKind as T;
+
 use crate::compiler_control::CompilerError;
 use crate::db::phase::PhaseMeter;
 use crate::diagnostics::{Applicability, Diagnostic};
@@ -18,6 +21,16 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree, is_trivia};
 
+use metering::{build_tree, next_len};
+
+/// Shared budget for nested constructs and left-associated expression chains.
+const MAX_NESTING: u32 = 256;
+
+const PREFIX_BP: u8 = 21;
+const POSTFIX_BP: u8 = 23;
+/// `<<`, and `>>` written as two flush `>` tokens.
+const SHIFT_BP: (u8, u8) = (15, 16);
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Parsed {
     pub tree: SyntaxTree,
@@ -26,57 +39,6 @@ pub struct Parsed {
     /// were not an expression. Every lexical complaint inside one is about a
     /// reading the parser has retracted ([ADR-0047]).
     pub unparsed_holes: Vec<Span>,
-}
-
-pub(crate) fn parse_with_meter(
-    source: &str,
-    lexed: &Lexed,
-    meter: &PhaseMeter<'_>,
-) -> Result<Parsed, CompilerError> {
-    meter.poll()?;
-    meter.nodes(1)?;
-    let mut sig = Vec::new();
-    let mut sig_capacity = 0;
-    for (index, token) in lexed.tokens.iter().enumerate() {
-        meter.work(1)?;
-        if !is_trivia(token.kind) && token.kind != TokenKind::Eof {
-            let required = next_len(sig.len(), meter)?;
-            meter.reserve_vec(&mut sig, &mut sig_capacity, required)?;
-            meter.work(1)?;
-            sig.push(index);
-        }
-    }
-    let mut parser = Parser {
-        meter,
-        source,
-        lexed,
-        sig,
-        pos: 0,
-        events: Vec::new(),
-        event_capacity: 0,
-        diagnostics: Vec::new(),
-        diagnostic_capacity: 0,
-        unparsed_holes: Vec::new(),
-        hole_capacity: 0,
-        nl_significant: true,
-        depth: 0,
-        depth_refusals: 0,
-        reported_too_deep: false,
-    };
-    parser.module()?;
-    let tree = build_tree(lexed, &mut parser.events, meter)?;
-    #[cfg(debug_assertions)]
-    assert!(
-        super::invariants::tree(source, lexed, &tree, meter)?,
-        "lossless syntax-tree invariant"
-    );
-    meter.nodes(1)?;
-    meter.poll()?;
-    Ok(Parsed {
-        tree,
-        diagnostics: parser.diagnostics,
-        unparsed_holes: parser.unparsed_holes,
-    })
 }
 
 enum Event {
@@ -121,14 +83,6 @@ struct Parser<'source, 'meter, 'db> {
     /// Whether this statement has already been refused for nesting too deep.
     reported_too_deep: bool,
 }
-
-/// Shared budget for nested constructs and left-associated expression chains.
-const MAX_NESTING: u32 = 256;
-
-use metering::{build_tree, next_len};
-
-use NodeKind::*;
-use TokenKind as T;
 
 impl<'source> Parser<'source, '_, '_> {
     fn open(&mut self) -> Result<MarkOpened, CompilerError> {
@@ -1197,10 +1151,56 @@ impl<'source> Parser<'source, '_, '_> {
     }
 }
 
-const PREFIX_BP: u8 = 21;
-const POSTFIX_BP: u8 = 23;
-/// `<<`, and `>>` written as two flush `>` tokens.
-const SHIFT_BP: (u8, u8) = (15, 16);
+pub(crate) fn parse_with_meter(
+    source: &str,
+    lexed: &Lexed,
+    meter: &PhaseMeter<'_>,
+) -> Result<Parsed, CompilerError> {
+    meter.poll()?;
+    meter.nodes(1)?;
+    let mut sig = Vec::new();
+    let mut sig_capacity = 0;
+    for (index, token) in lexed.tokens.iter().enumerate() {
+        meter.work(1)?;
+        if !is_trivia(token.kind) && token.kind != TokenKind::Eof {
+            let required = next_len(sig.len(), meter)?;
+            meter.reserve_vec(&mut sig, &mut sig_capacity, required)?;
+            meter.work(1)?;
+            sig.push(index);
+        }
+    }
+    let mut parser = Parser {
+        meter,
+        source,
+        lexed,
+        sig,
+        pos: 0,
+        events: Vec::new(),
+        event_capacity: 0,
+        diagnostics: Vec::new(),
+        diagnostic_capacity: 0,
+        unparsed_holes: Vec::new(),
+        hole_capacity: 0,
+        nl_significant: true,
+        depth: 0,
+        depth_refusals: 0,
+        reported_too_deep: false,
+    };
+    parser.module()?;
+    let tree = build_tree(lexed, &mut parser.events, meter)?;
+    #[cfg(debug_assertions)]
+    assert!(
+        super::invariants::tree(source, lexed, &tree, meter)?,
+        "lossless syntax-tree invariant"
+    );
+    meter.nodes(1)?;
+    meter.poll()?;
+    Ok(Parsed {
+        tree,
+        diagnostics: parser.diagnostics,
+        unparsed_holes: parser.unparsed_holes,
+    })
+}
 
 /// Whether a line ending in this token continues onto the next
 /// ([spec/01](../../../../docs/spec/01-lexical.md) rule 2: a binary operator,
@@ -1243,91 +1243,6 @@ pub fn continues_before(kind: TokenKind, flush_right: bool) -> bool {
         || (infix_bp(kind).is_some() && !matches!(kind, T::DotDot | T::DotDotEq))
 }
 
-fn starts_word_operand(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        T::Ident
-            | T::Int
-            | T::Float
-            | T::True
-            | T::False
-            | T::StringOpen
-            | T::Hole
-            | T::Bang
-            | T::Try
-    )
-}
-
-fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
-    Some(match kind {
-        // Loosest, and its right side is parsed at 0: the bounds of a range
-        // are whole expressions, so `a + 1..b * 2` is the range anyone reading
-        // it expects.
-        T::DotDot | T::DotDotEq => (1, 0),
-        T::QuestionQuestion => (1, 2),
-        T::PipePipe => (3, 4),
-        T::AmpAmp => (5, 6),
-        T::EqEq | T::BangEq | T::Lt | T::LtEq | T::Gt | T::GtEq => (7, 8),
-        T::Pipe => (9, 10),
-        T::Caret => (11, 12),
-        T::Amp => (13, 14),
-        T::LtLt => SHIFT_BP,
-        T::Plus | T::Minus => (17, 18),
-        T::Star | T::Slash | T::Percent => (19, 20),
-        _ => return None,
-    })
-}
-
-fn is_cmp(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        T::EqEq | T::BangEq | T::Lt | T::LtEq | T::Gt | T::GtEq
-    )
-}
-
-/// Whether an ordering operator ascends (`<`, `<=`) or descends (`>`, `>=`);
-/// `None` for the rest, which never chain.
-fn ordering_direction(kind: TokenKind) -> Option<bool> {
-    match kind {
-        T::Lt | T::LtEq => Some(true),
-        T::Gt | T::GtEq => Some(false),
-        _ => None,
-    }
-}
-
-fn is_operator_token(kind: TokenKind) -> bool {
-    infix_bp(kind).is_some()
-        || matches!(
-            kind,
-            T::Bang
-                | T::Tilde
-                | T::LBracket
-                | T::RBracket
-                | T::PlusEq
-                | T::MinusEq
-                | T::StarEq
-                | T::SlashEq
-                | T::PercentEq
-        )
-}
-
-fn is_closer(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        T::RParen
-            | T::RBracket
-            | T::RBrace
-            | T::Comma
-            | T::Newline
-            | T::FatArrow
-            | T::Colon
-            | T::HoleClose
-            | T::HoleRejected
-            | T::StringClose
-            | T::StringRejected
-    )
-}
-
 fn token_name(kind: TokenKind) -> &'static str {
     match kind {
         T::Ident => "an identifier",
@@ -1368,6 +1283,91 @@ fn token_name(kind: TokenKind) -> &'static str {
         T::StringClose => "the end of the string",
         T::HoleClose => "`}` closing the interpolation hole",
         _ => "a token",
+    }
+}
+
+fn starts_word_operand(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        T::Ident
+            | T::Int
+            | T::Float
+            | T::True
+            | T::False
+            | T::StringOpen
+            | T::Hole
+            | T::Bang
+            | T::Try
+    )
+}
+
+fn is_closer(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        T::RParen
+            | T::RBracket
+            | T::RBrace
+            | T::Comma
+            | T::Newline
+            | T::FatArrow
+            | T::Colon
+            | T::HoleClose
+            | T::HoleRejected
+            | T::StringClose
+            | T::StringRejected
+    )
+}
+
+fn is_operator_token(kind: TokenKind) -> bool {
+    infix_bp(kind).is_some()
+        || matches!(
+            kind,
+            T::Bang
+                | T::Tilde
+                | T::LBracket
+                | T::RBracket
+                | T::PlusEq
+                | T::MinusEq
+                | T::StarEq
+                | T::SlashEq
+                | T::PercentEq
+        )
+}
+
+fn infix_bp(kind: TokenKind) -> Option<(u8, u8)> {
+    Some(match kind {
+        // Loosest, and its right side is parsed at 0: the bounds of a range
+        // are whole expressions, so `a + 1..b * 2` is the range anyone reading
+        // it expects.
+        T::DotDot | T::DotDotEq => (1, 0),
+        T::QuestionQuestion => (1, 2),
+        T::PipePipe => (3, 4),
+        T::AmpAmp => (5, 6),
+        T::EqEq | T::BangEq | T::Lt | T::LtEq | T::Gt | T::GtEq => (7, 8),
+        T::Pipe => (9, 10),
+        T::Caret => (11, 12),
+        T::Amp => (13, 14),
+        T::LtLt => SHIFT_BP,
+        T::Plus | T::Minus => (17, 18),
+        T::Star | T::Slash | T::Percent => (19, 20),
+        _ => return None,
+    })
+}
+
+fn is_cmp(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        T::EqEq | T::BangEq | T::Lt | T::LtEq | T::Gt | T::GtEq
+    )
+}
+
+/// Whether an ordering operator ascends (`<`, `<=`) or descends (`>`, `>=`);
+/// `None` for the rest, which never chain.
+fn ordering_direction(kind: TokenKind) -> Option<bool> {
+    match kind {
+        T::Lt | T::LtEq => Some(true),
+        T::Gt | T::GtEq => Some(false),
+        _ => None,
     }
 }
 

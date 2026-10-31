@@ -157,6 +157,43 @@ impl Lowerer<'_, '_, '_> {
         result
     }
 
+    /// The operands and operators of the comparisons chained at `node`, left
+    /// to right, when it joins three or more operands. The parser has already
+    /// refused every chain that does not run in one ordering direction.
+    pub(super) fn comparison_chain(
+        &self,
+        node: NodeId,
+    ) -> Result<Option<ComparisonChain>, CompilerError> {
+        let mut operands = Vec::new();
+        let mut ops = Vec::new();
+        let mut capacity = [0, 0];
+        let mut link = node;
+        while self.kind(link)? == N::BinaryExpr {
+            self.meter.work(1)?;
+            let Some(op) = self
+                .find_token(link, |token| binop(token.kind).is_some())?
+                .and_then(|token| binop(token.kind))
+                .filter(|op| op.is_comparison())
+            else {
+                break;
+            };
+            let children = self.expr_children(link)?;
+            if children.len() != 2 {
+                break;
+            }
+            push(self.meter, &mut operands, &mut capacity[0], children[1])?;
+            push(self.meter, &mut ops, &mut capacity[1], op)?;
+            link = children[0];
+        }
+        if ops.len() < 2 {
+            return Ok(None);
+        }
+        push(self.meter, &mut operands, &mut capacity[0], link)?;
+        operands.reverse();
+        ops.reverse();
+        Ok(Some(ComparisonChain { operands, ops }))
+    }
+
     fn enter(&mut self, input: Input) -> Result<(), CompilerError> {
         let Some(node) = input.node else {
             self.meter.nodes(1)?;
@@ -221,18 +258,6 @@ impl Lowerer<'_, '_, '_> {
             )?;
         }
         Ok(())
-    }
-
-    fn dependency(
-        &self,
-        children: &mut Vec<Input>,
-        capacity: &mut u64,
-        role: Role,
-        node: Option<NodeId>,
-        span: Span,
-    ) -> Result<(), CompilerError> {
-        let input = Input::new(self.meter, role, node, span)?;
-        push(self.meter, children, capacity, input)
     }
 
     fn dependencies(&self, input: Input, node: NodeId) -> Result<Vec<Input>, CompilerError> {
@@ -364,6 +389,18 @@ impl Lowerer<'_, '_, '_> {
         Ok(children)
     }
 
+    fn dependency(
+        &self,
+        children: &mut Vec<Input>,
+        capacity: &mut u64,
+        role: Role,
+        node: Option<NodeId>,
+        span: Span,
+    ) -> Result<(), CompilerError> {
+        let input = Input::new(self.meter, role, node, span)?;
+        push(self.meter, children, capacity, input)
+    }
+
     fn expr_dependencies(&self, node: NodeId) -> Result<Vec<Input>, CompilerError> {
         let span = self.span(node)?;
         let mut children = Vec::new();
@@ -486,43 +523,6 @@ impl Lowerer<'_, '_, '_> {
             _ => {}
         }
         Ok(children)
-    }
-
-    /// The operands and operators of the comparisons chained at `node`, left
-    /// to right, when it joins three or more operands. The parser has already
-    /// refused every chain that does not run in one ordering direction.
-    pub(super) fn comparison_chain(
-        &self,
-        node: NodeId,
-    ) -> Result<Option<ComparisonChain>, CompilerError> {
-        let mut operands = Vec::new();
-        let mut ops = Vec::new();
-        let mut capacity = [0, 0];
-        let mut link = node;
-        while self.kind(link)? == N::BinaryExpr {
-            self.meter.work(1)?;
-            let Some(op) = self
-                .find_token(link, |token| binop(token.kind).is_some())?
-                .and_then(|token| binop(token.kind))
-                .filter(|op| op.is_comparison())
-            else {
-                break;
-            };
-            let children = self.expr_children(link)?;
-            if children.len() != 2 {
-                break;
-            }
-            push(self.meter, &mut operands, &mut capacity[0], children[1])?;
-            push(self.meter, &mut ops, &mut capacity[1], op)?;
-            link = children[0];
-        }
-        if ops.len() < 2 {
-            return Ok(None);
-        }
-        push(self.meter, &mut operands, &mut capacity[0], link)?;
-        operands.reverse();
-        ops.reverse();
-        Ok(Some(ComparisonChain { operands, ops }))
     }
 
     fn stmt_dependencies(&self, node: NodeId) -> Result<Vec<Input>, CompilerError> {

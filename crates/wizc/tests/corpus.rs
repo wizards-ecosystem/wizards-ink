@@ -28,6 +28,45 @@ fn lex_failures(paths: &[PathBuf]) -> Vec<String> {
     failures
 }
 
+fn parse_failures(version: &str) -> Vec<String> {
+    let mut failures = Vec::new();
+    for path in corpus(version) {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let lexed = syntax::lex(&source).unwrap();
+        let parsed = syntax::parse(&source).unwrap();
+        for d in lexed.diagnostics.iter().chain(&parsed.diagnostics) {
+            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+        }
+        if parsed.tree.reconstruct(&lexed, &source) != source {
+            failures.push(format!("{}: syntax tree is not lossless", path.display()));
+        }
+    }
+    failures
+}
+
+/// Each example loaded as the compiler loads a program, so the standard
+/// modules it imports come with it.
+fn check_failures(version: &str) -> Vec<String> {
+    let mut failures = Vec::new();
+    for path in corpus(version) {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let file = format!("{name}.wzi");
+        let module = wizc::project::analyze_source(&name, &file, source).unwrap();
+        for d in module.syntax_diagnostics() {
+            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+        }
+        let modules = wizc::project::with_prelude(vec![module]).unwrap();
+        let checked = wizc::project::check_modules(&modules, 0).unwrap();
+        for tables in checked.module_tables() {
+            for d in &tables.diagnostics {
+                failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
+            }
+        }
+    }
+    failures
+}
+
 #[test]
 fn v01_examples_lex_clean() {
     let failures = lex_failures(&corpus("v0.1"));
@@ -85,45 +124,6 @@ fn v01_examples_lower_clean() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-}
-
-fn parse_failures(version: &str) -> Vec<String> {
-    let mut failures = Vec::new();
-    for path in corpus(version) {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let lexed = syntax::lex(&source).unwrap();
-        let parsed = syntax::parse(&source).unwrap();
-        for d in lexed.diagnostics.iter().chain(&parsed.diagnostics) {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-        }
-        if parsed.tree.reconstruct(&lexed, &source) != source {
-            failures.push(format!("{}: syntax tree is not lossless", path.display()));
-        }
-    }
-    failures
-}
-
-/// Each example loaded as the compiler loads a program, so the standard
-/// modules it imports come with it.
-fn check_failures(version: &str) -> Vec<String> {
-    let mut failures = Vec::new();
-    for path in corpus(version) {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let name = path.file_stem().unwrap().to_string_lossy().to_string();
-        let file = format!("{name}.wzi");
-        let module = wizc::project::analyze_source(&name, &file, source).unwrap();
-        for d in module.syntax_diagnostics() {
-            failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-        }
-        let modules = wizc::project::with_prelude(vec![module]).unwrap();
-        let checked = wizc::project::check_modules(&modules, 0).unwrap();
-        for tables in checked.module_tables() {
-            for d in &tables.diagnostics {
-                failures.push(format!("{}: [{}] {}", path.display(), d.code, d.message));
-            }
-        }
-    }
-    failures
 }
 
 #[test]

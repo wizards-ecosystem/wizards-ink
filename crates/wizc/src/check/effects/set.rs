@@ -13,41 +13,6 @@ pub struct EffectSet {
     capacity: u64,
 }
 
-impl Default for EffectSet {
-    fn default() -> Self {
-        ordinary(Self::new_for(&Ordinary))
-    }
-}
-
-impl Clone for EffectSet {
-    fn clone(&self) -> Self {
-        ordinary(self.copy_for(&Ordinary))
-    }
-}
-
-impl PartialEq for EffectSet {
-    fn eq(&self, other: &Self) -> bool {
-        ordinary(self.equal_for(&Ordinary, other))
-    }
-}
-
-impl Eq for EffectSet {}
-
-impl fmt::Debug for EffectSet {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        struct Members<'effect_id>(&'effect_id [EffectId]);
-        impl fmt::Debug for Members<'_> {
-            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.debug_set().entries(self.0).finish()
-            }
-        }
-        formatter
-            .debug_tuple("EffectSet")
-            .field(&Members(&self.items))
-            .finish()
-    }
-}
-
 impl EffectSet {
     pub fn new() -> Self {
         Self::default()
@@ -71,21 +36,6 @@ impl EffectSet {
 
     pub fn of(ids: impl IntoIterator<Item = EffectId>) -> Self {
         ordinary(Self::of_for(&Ordinary, ids))
-    }
-
-    fn of_for<M: Producer>(
-        meter: &M,
-        ids: impl IntoIterator<Item = EffectId>,
-    ) -> Result<Self, M::Error> {
-        let mut output = Self::new_for(meter)?;
-        let mut ids = ids.into_iter();
-        loop {
-            meter.work(1)?;
-            let Some(id) = ids.next() else { break };
-            output.insert_for(meter, id)?;
-        }
-        meter.poll()?;
-        Ok(output)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -149,31 +99,6 @@ impl EffectSet {
         id: EffectId,
     ) -> Result<bool, CompilerError> {
         self.contains_for(&Controlled(budget), id)
-    }
-
-    fn contains_for<M: Materializer>(&self, meter: &M, id: EffectId) -> Result<bool, M::Error> {
-        let found = self.position(meter, id)?.is_ok();
-        meter.poll()?;
-        Ok(found)
-    }
-
-    fn position<M: Materializer>(
-        &self,
-        meter: &M,
-        id: EffectId,
-    ) -> Result<Result<usize, usize>, M::Error> {
-        let mut low = 0;
-        let mut high = self.items.len();
-        while low < high {
-            meter.work(2)?;
-            let middle = low + (high - low) / 2;
-            match self.items[middle].cmp(&id) {
-                Ordering::Less => low = middle + 1,
-                Ordering::Equal => return Ok(Ok(middle)),
-                Ordering::Greater => high = middle,
-            }
-        }
-        Ok(Err(low))
     }
 
     pub fn extend(&mut self, other: &Self) -> bool {
@@ -289,6 +214,81 @@ impl EffectSet {
         meter: &M,
     ) -> Result<(), M::Error> {
         meter.work(self.retirement_work_for(meter)?)
+    }
+
+    fn of_for<M: Producer>(
+        meter: &M,
+        ids: impl IntoIterator<Item = EffectId>,
+    ) -> Result<Self, M::Error> {
+        let mut output = Self::new_for(meter)?;
+        let mut ids = ids.into_iter();
+        loop {
+            meter.work(1)?;
+            let Some(id) = ids.next() else { break };
+            output.insert_for(meter, id)?;
+        }
+        meter.poll()?;
+        Ok(output)
+    }
+
+    fn position<M: Materializer>(
+        &self,
+        meter: &M,
+        id: EffectId,
+    ) -> Result<Result<usize, usize>, M::Error> {
+        let mut low = 0;
+        let mut high = self.items.len();
+        while low < high {
+            meter.work(2)?;
+            let middle = low + (high - low) / 2;
+            match self.items[middle].cmp(&id) {
+                Ordering::Less => low = middle + 1,
+                Ordering::Equal => return Ok(Ok(middle)),
+                Ordering::Greater => high = middle,
+            }
+        }
+        Ok(Err(low))
+    }
+
+    fn contains_for<M: Materializer>(&self, meter: &M, id: EffectId) -> Result<bool, M::Error> {
+        let found = self.position(meter, id)?.is_ok();
+        meter.poll()?;
+        Ok(found)
+    }
+}
+
+impl Default for EffectSet {
+    fn default() -> Self {
+        ordinary(Self::new_for(&Ordinary))
+    }
+}
+
+impl Clone for EffectSet {
+    fn clone(&self) -> Self {
+        ordinary(self.copy_for(&Ordinary))
+    }
+}
+
+impl PartialEq for EffectSet {
+    fn eq(&self, other: &Self) -> bool {
+        ordinary(self.equal_for(&Ordinary, other))
+    }
+}
+
+impl Eq for EffectSet {}
+
+impl fmt::Debug for EffectSet {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        struct Members<'effect_id>(&'effect_id [EffectId]);
+        impl fmt::Debug for Members<'_> {
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.debug_set().entries(self.0).finish()
+            }
+        }
+        formatter
+            .debug_tuple("EffectSet")
+            .field(&Members(&self.items))
+            .finish()
     }
 }
 

@@ -48,26 +48,6 @@ impl Lowerer<'_, '_, '_> {
         }))
     }
 
-    /// The exact magnitude of an integer token. The checker decides whether
-    /// its domain holds it; only a magnitude past every domain stops here.
-    fn exact_int(&mut self, token: Token) -> Result<Option<Exact>, CompilerError> {
-        let source = token.span.text(self.source);
-        self.meter.work(source.len() as u64)?;
-        self.meter.work(1)?;
-        match Exact::parse(source) {
-            Ok(value) => return Ok(Some(value)),
-            Err(LiteralFault::Malformed) => {}
-            Err(LiteralFault::TooLarge) => self.error(
-                "int-literal-range",
-                token.span,
-                format_args!(
-                    "this integer literal is larger than every integer type: the widest, Uint128, holds at most 340282366920938463463374607431768211455"
-                ),
-            )?,
-        }
-        Ok(None)
-    }
-
     pub(super) fn literal(&mut self, node: NodeId) -> Result<ExprKind, CompilerError> {
         let Some(token) = self.find_token(node, |_| true)? else {
             return Ok(ExprKind::Missing(Vec::new()));
@@ -176,6 +156,41 @@ impl Lowerer<'_, '_, '_> {
         })
     }
 
+    /// The exact magnitude of an integer token. The checker decides whether
+    /// its domain holds it; only a magnitude past every domain stops here.
+    fn exact_int(&mut self, token: Token) -> Result<Option<Exact>, CompilerError> {
+        let source = token.span.text(self.source);
+        self.meter.work(source.len() as u64)?;
+        self.meter.work(1)?;
+        match Exact::parse(source) {
+            Ok(value) => return Ok(Some(value)),
+            Err(LiteralFault::Malformed) => {}
+            Err(LiteralFault::TooLarge) => self.error(
+                "int-literal-range",
+                token.span,
+                format_args!(
+                    "this integer literal is larger than every integer type: the widest, Uint128, holds at most 340282366920938463463374607431768211455"
+                ),
+            )?,
+        }
+        Ok(None)
+    }
+
+    fn literal_pat(&mut self, node: NodeId) -> Result<PatKind, CompilerError> {
+        let Some(token) = self.find_token(node, |_| true)? else {
+            return Ok(PatKind::Missing(Vec::new()));
+        };
+        Ok(match token.kind {
+            T::Int | T::Minus => match self.pattern_ints(node)?.as_deref() {
+                Some([value]) => PatKind::LitInt(*value),
+                _ => PatKind::Missing(Vec::new()),
+            },
+            T::True => PatKind::LitBool(true),
+            T::False => PatKind::LitBool(false),
+            _ => PatKind::Missing(Vec::new()),
+        })
+    }
+
     fn pattern_ints(&mut self, node: NodeId) -> Result<Option<Vec<Exact>>, CompilerError> {
         let mut cursor = self.children(node)?;
         let mut tokens = Vec::new();
@@ -206,20 +221,5 @@ impl Lowerer<'_, '_, '_> {
             }
         }
         Ok(whole.then_some(output))
-    }
-
-    fn literal_pat(&mut self, node: NodeId) -> Result<PatKind, CompilerError> {
-        let Some(token) = self.find_token(node, |_| true)? else {
-            return Ok(PatKind::Missing(Vec::new()));
-        };
-        Ok(match token.kind {
-            T::Int | T::Minus => match self.pattern_ints(node)?.as_deref() {
-                Some([value]) => PatKind::LitInt(*value),
-                _ => PatKind::Missing(Vec::new()),
-            },
-            T::True => PatKind::LitBool(true),
-            T::False => PatKind::LitBool(false),
-            _ => PatKind::Missing(Vec::new()),
-        })
     }
 }

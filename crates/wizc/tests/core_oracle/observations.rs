@@ -1,10 +1,11 @@
-use super::core_reference::cleanup::{Cause, Failure, Observation};
 use wizc::authority::Launch;
 use wizc::execution::{ExecutionOptions, FailureCause, FailureSite, TaskKey};
 use wizc::interp::{self, Panic};
 use wizc::project;
 use wizc::runtime::{EffectEvent, RuntimeDriver, ScheduleStrategy, SimulationDriver};
 use wizc::vm;
+
+use super::core_reference::cleanup::{Cause, Failure, Observation};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Backend {
@@ -31,15 +32,6 @@ pub(super) struct Parking {
     pub choices: Vec<ParkChoice>,
 }
 
-#[derive(Debug)]
-pub(super) struct ParkChoice {
-    pub phase: u8,
-    pub event: u64,
-    pub actor: usize,
-    pub runnable: Vec<usize>,
-    pub selected: usize,
-}
-
 impl Parking {
     pub(crate) fn witness(&self, phase: u8) -> Option<&ParkChoice> {
         assert!(
@@ -54,6 +46,15 @@ impl Parking {
                 && choice.runnable.contains(&choice.selected)
         })
     }
+}
+
+#[derive(Debug)]
+pub(super) struct ParkChoice {
+    pub phase: u8,
+    pub event: u64,
+    pub actor: usize,
+    pub runnable: Vec<usize>,
+    pub selected: usize,
 }
 
 struct ObservedDriver<'inner> {

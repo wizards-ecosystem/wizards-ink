@@ -1,7 +1,8 @@
-use super::{Action, AfterCleanup, Cont, LoopState, Machine, OwnedDrop};
 use crate::check::ArgSource;
 use crate::interp::eval::{Flow, Signal, Slot};
 use crate::interp::value::{Value, cleanup_plan};
+
+use super::{Action, AfterCleanup, Cont, LoopState, Machine, OwnedDrop};
 
 impl Machine<'_, '_> {
     pub(super) fn unwind(&mut self, mut signal: Signal) -> Flow<Action> {

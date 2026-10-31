@@ -1,7 +1,3 @@
-use super::{
-    Action, AfterCleanup, Bound, Cont, LoopState, Machine, PlaceState, PlaceStep, Resume,
-    TupleTarget,
-};
 use crate::ast::{self, ExprId, PatId};
 use crate::check::types::ModuleId;
 use crate::check::{NameRes, PatRes};
@@ -11,6 +7,11 @@ use crate::interp::eval::{
 };
 use crate::interp::value::Value;
 use crate::span::Span;
+
+use super::{
+    Action, AfterCleanup, Bound, Cont, LoopState, Machine, PlaceState, PlaceStep, Resume,
+    TupleTarget,
+};
 
 impl Machine<'_, '_> {
     pub(super) fn resume_place(&mut self, cont: Cont, place: Place) -> Action {
@@ -161,60 +162,6 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn static_place(&self, expr: ExprId) -> Option<Place> {
-        let module = self.module();
-        let span = self.interp.ast(module).expr(expr).span;
-        let mut fields = Vec::new();
-        let mut current = expr;
-        let root = loop {
-            match self.interp.ast(module).expr(current).kind.clone() {
-                ast::ExprKind::Name(_) => break self.interp.tables(module).name_res[&current],
-                ast::ExprKind::Field { base, .. } => {
-                    fields.push(self.interp.tables(module).field_res[&current]);
-                    current = base;
-                }
-                _ => return None,
-            }
-        };
-        fields.reverse();
-        Some(Place {
-            root,
-            projs: fields.into_iter().map(Proj::Field).collect(),
-            span,
-        })
-    }
-
-    fn swap_tuple_part(
-        &mut self,
-        source: ExprId,
-        local: &mut Option<Value>,
-        path: &[u32],
-        value: Value,
-    ) -> Value {
-        if let Some(local) = local {
-            return Self::swap_tuple_path(local, path, value);
-        }
-        let slot = self
-            .ownership()
-            .linear_temp(source)
-            .expect("a moved tuple source has a temporary");
-        let frame = self.frames.last_mut().expect("active frame");
-        let mut tuple = self.interp.take_slot(frame, slot);
-        let previous = Self::swap_tuple_path(&mut tuple, path, value);
-        self.interp.write_slot(frame, slot, tuple);
-        previous
-    }
-
-    fn swap_tuple_path(target: &mut Value, path: &[u32], value: Value) -> Value {
-        let Some((field, rest)) = path.split_first() else {
-            return std::mem::replace(target, value);
-        };
-        let Value::Tuple(parts) = target else {
-            unreachable!("a tuple assignment temporary holds its checked tuple")
-        };
-        Self::swap_tuple_path(&mut parts.make_mut()[*field as usize], rest, value)
-    }
-
     pub(super) fn next_match(
         &mut self,
         value: Value,
@@ -312,31 +259,6 @@ impl Machine<'_, '_> {
         })
     }
 
-    fn start_inout_iter(&mut self, place: Place, pat: PatId, body: ExprId) -> Action {
-        let len = match self
-            .interp
-            .with_place(self.frame(), &place, |value| match value {
-                PlaceValue::Value(Value::List(items)) => items.len(),
-                PlaceValue::Window(_, start, end) => end - start,
-                _ => unreachable!("mutating iteration over a non-List survived checking"),
-            }) {
-            Ok(len) => len,
-            Err(signal) => return Action::Signal(*signal),
-        };
-        let module = self.module();
-        let Some(PatRes::Binding(binder)) = self.interp.tables(module).pat_res.get(&pat) else {
-            unreachable!("a mutating iteration binder survived checking without one slot")
-        };
-        self.next_loop(LoopState::InoutItems {
-            pat,
-            body,
-            place,
-            binder: *binder,
-            next: 0,
-            len,
-        })
-    }
-
     pub(super) fn commit_inout(&mut self, state: &LoopState) -> Result<(), (Box<Signal>, Value)> {
         let LoopState::InoutItems {
             place,
@@ -373,6 +295,85 @@ impl Machine<'_, '_> {
     ) -> Action {
         Action::Signal(*self.interp.panic_at(module, span, text))
     }
+
+    fn static_place(&self, expr: ExprId) -> Option<Place> {
+        let module = self.module();
+        let span = self.interp.ast(module).expr(expr).span;
+        let mut fields = Vec::new();
+        let mut current = expr;
+        let root = loop {
+            match self.interp.ast(module).expr(current).kind.clone() {
+                ast::ExprKind::Name(_) => break self.interp.tables(module).name_res[&current],
+                ast::ExprKind::Field { base, .. } => {
+                    fields.push(self.interp.tables(module).field_res[&current]);
+                    current = base;
+                }
+                _ => return None,
+            }
+        };
+        fields.reverse();
+        Some(Place {
+            root,
+            projs: fields.into_iter().map(Proj::Field).collect(),
+            span,
+        })
+    }
+
+    fn swap_tuple_part(
+        &mut self,
+        source: ExprId,
+        local: &mut Option<Value>,
+        path: &[u32],
+        value: Value,
+    ) -> Value {
+        if let Some(local) = local {
+            return Self::swap_tuple_path(local, path, value);
+        }
+        let slot = self
+            .ownership()
+            .linear_temp(source)
+            .expect("a moved tuple source has a temporary");
+        let frame = self.frames.last_mut().expect("active frame");
+        let mut tuple = self.interp.take_slot(frame, slot);
+        let previous = Self::swap_tuple_path(&mut tuple, path, value);
+        self.interp.write_slot(frame, slot, tuple);
+        previous
+    }
+
+    fn swap_tuple_path(target: &mut Value, path: &[u32], value: Value) -> Value {
+        let Some((field, rest)) = path.split_first() else {
+            return std::mem::replace(target, value);
+        };
+        let Value::Tuple(parts) = target else {
+            unreachable!("a tuple assignment temporary holds its checked tuple")
+        };
+        Self::swap_tuple_path(&mut parts.make_mut()[*field as usize], rest, value)
+    }
+
+    fn start_inout_iter(&mut self, place: Place, pat: PatId, body: ExprId) -> Action {
+        let len = match self
+            .interp
+            .with_place(self.frame(), &place, |value| match value {
+                PlaceValue::Value(Value::List(items)) => items.len(),
+                PlaceValue::Window(_, start, end) => end - start,
+                _ => unreachable!("mutating iteration over a non-List survived checking"),
+            }) {
+            Ok(len) => len,
+            Err(signal) => return Action::Signal(*signal),
+        };
+        let module = self.module();
+        let Some(PatRes::Binding(binder)) = self.interp.tables(module).pat_res.get(&pat) else {
+            unreachable!("a mutating iteration binder survived checking without one slot")
+        };
+        self.next_loop(LoopState::InoutItems {
+            pat,
+            body,
+            place,
+            binder: *binder,
+            next: 0,
+            len,
+        })
+    }
 }
 
 impl Machine<'_, '_> {
@@ -392,101 +393,6 @@ impl Machine<'_, '_> {
                 Action::Eval(tail)
             }
             None => self.start_cleanup(span, AfterCleanup::Value(Value::unit())),
-        }
-    }
-
-    fn start_stmt(&mut self, stmt: ast::Stmt) -> Action {
-        let module = self.module();
-        match stmt.kind {
-            ast::StmtKind::RejectedFunction(_) => {
-                unreachable!("rejected declaration survived checking")
-            }
-            ast::StmtKind::Let { target, value, .. } => {
-                self.conts.push(Cont::Let {
-                    pattern: target,
-                    value,
-                    span: stmt.span,
-                });
-                Action::Eval(value)
-            }
-            ast::StmtKind::Assign { target, op, value } => {
-                if let ast::ExprKind::Tuple(targets) =
-                    self.interp.ast(module).expr(target).kind.clone()
-                {
-                    self.conts.push(Cont::TupleAssignValue {
-                        targets,
-                        source: value,
-                        span: stmt.span,
-                    });
-                    Action::Eval(value)
-                } else {
-                    self.conts.push(Cont::AssignPlace {
-                        op,
-                        value,
-                        module,
-                        span: stmt.span,
-                    });
-                    Action::EvalPlace(target)
-                }
-            }
-            ast::StmtKind::Expr(expr) => {
-                self.conts.push(Cont::Discard(stmt.span));
-                Action::Eval(expr)
-            }
-            ast::StmtKind::Loop(loop_) => match loop_ {
-                ast::LoopKind::Iter {
-                    inout,
-                    pat,
-                    iterable,
-                    body,
-                } => {
-                    if inout {
-                        self.conts.push(Cont::InoutIterStart { pat, body });
-                        return Action::EvalPlace(iterable);
-                    }
-                    let slot = self.interp.tables(module).iter_slots[&iterable];
-                    let linear = self.ownership().linear_expr(iterable);
-                    self.conts.push(Cont::IterStart {
-                        pat,
-                        body,
-                        span: stmt.span,
-                        slot,
-                        linear,
-                    });
-                    Action::Eval(iterable)
-                }
-                ast::LoopKind::While {
-                    condition: cond,
-                    body,
-                } => self.next_loop(LoopState::While { cond, body }),
-                ast::LoopKind::Infinite { body } => self.next_loop(LoopState::Infinite { body }),
-            },
-            ast::StmtKind::Assert { cond, message } => {
-                let compared = match &self.interp.ast(module).expr(cond).kind {
-                    ast::ExprKind::Binary { op, lhs, rhs }
-                        if message.is_none() && op.is_comparison() =>
-                    {
-                        Some((*op, *lhs, *rhs))
-                    }
-                    _ => None,
-                };
-                if let Some((op, lhs, rhs)) = compared {
-                    self.conts.push(Cont::AssertLhs {
-                        op,
-                        rhs,
-                        module,
-                        span: stmt.span,
-                    });
-                    Action::Eval(lhs)
-                } else {
-                    self.conts.push(Cont::AssertCond {
-                        message,
-                        module,
-                        span: stmt.span,
-                    });
-                    Action::Eval(cond)
-                }
-            }
         }
     }
 
@@ -679,5 +585,100 @@ impl Machine<'_, '_> {
     pub(super) fn take_place(&mut self, place: &Place) -> Flow<Value> {
         let frame = self.frames.last_mut().expect("active frame");
         self.interp.place_take(frame, place)
+    }
+
+    fn start_stmt(&mut self, stmt: ast::Stmt) -> Action {
+        let module = self.module();
+        match stmt.kind {
+            ast::StmtKind::RejectedFunction(_) => {
+                unreachable!("rejected declaration survived checking")
+            }
+            ast::StmtKind::Let { target, value, .. } => {
+                self.conts.push(Cont::Let {
+                    pattern: target,
+                    value,
+                    span: stmt.span,
+                });
+                Action::Eval(value)
+            }
+            ast::StmtKind::Assign { target, op, value } => {
+                if let ast::ExprKind::Tuple(targets) =
+                    self.interp.ast(module).expr(target).kind.clone()
+                {
+                    self.conts.push(Cont::TupleAssignValue {
+                        targets,
+                        source: value,
+                        span: stmt.span,
+                    });
+                    Action::Eval(value)
+                } else {
+                    self.conts.push(Cont::AssignPlace {
+                        op,
+                        value,
+                        module,
+                        span: stmt.span,
+                    });
+                    Action::EvalPlace(target)
+                }
+            }
+            ast::StmtKind::Expr(expr) => {
+                self.conts.push(Cont::Discard(stmt.span));
+                Action::Eval(expr)
+            }
+            ast::StmtKind::Loop(loop_) => match loop_ {
+                ast::LoopKind::Iter {
+                    inout,
+                    pat,
+                    iterable,
+                    body,
+                } => {
+                    if inout {
+                        self.conts.push(Cont::InoutIterStart { pat, body });
+                        return Action::EvalPlace(iterable);
+                    }
+                    let slot = self.interp.tables(module).iter_slots[&iterable];
+                    let linear = self.ownership().linear_expr(iterable);
+                    self.conts.push(Cont::IterStart {
+                        pat,
+                        body,
+                        span: stmt.span,
+                        slot,
+                        linear,
+                    });
+                    Action::Eval(iterable)
+                }
+                ast::LoopKind::While {
+                    condition: cond,
+                    body,
+                } => self.next_loop(LoopState::While { cond, body }),
+                ast::LoopKind::Infinite { body } => self.next_loop(LoopState::Infinite { body }),
+            },
+            ast::StmtKind::Assert { cond, message } => {
+                let compared = match &self.interp.ast(module).expr(cond).kind {
+                    ast::ExprKind::Binary { op, lhs, rhs }
+                        if message.is_none() && op.is_comparison() =>
+                    {
+                        Some((*op, *lhs, *rhs))
+                    }
+                    _ => None,
+                };
+                if let Some((op, lhs, rhs)) = compared {
+                    self.conts.push(Cont::AssertLhs {
+                        op,
+                        rhs,
+                        module,
+                        span: stmt.span,
+                    });
+                    Action::Eval(lhs)
+                } else {
+                    self.conts.push(Cont::AssertCond {
+                        message,
+                        module,
+                        span: stmt.span,
+                    });
+                    Action::Eval(cond)
+                }
+            }
+        }
     }
 }

@@ -1,13 +1,11 @@
 use std::fmt;
 use std::ops::Deref;
 
-use super::super::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
-use super::FnId;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-#[cfg(test)]
-mod tests;
+use super::super::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
+use super::FnId;
 
 pub struct FunctionSet {
     ids: Vec<FnId>,
@@ -133,3 +131,6 @@ impl FromIterator<FnId> for FunctionSet {
         result
     }
 }
+
+#[cfg(test)]
+mod tests;

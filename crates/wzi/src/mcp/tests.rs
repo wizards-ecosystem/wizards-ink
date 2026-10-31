@@ -4,6 +4,66 @@ use serde_json::{Value, json};
 
 use crate::serve::tests::{PROGRAM, scratch};
 
+fn talk(messages: &[Value]) -> Vec<Value> {
+    let mut input = String::new();
+    for message in messages {
+        input.push_str(&message.to_string());
+        input.push('\n');
+    }
+    let mut out = Vec::new();
+    super::run(
+        &std::env::temp_dir(),
+        &mut Cursor::new(input.into_bytes()),
+        &mut out,
+    )
+    .expect("the server runs");
+    String::from_utf8(out)
+        .expect("utf-8")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("one object per line"))
+        .collect()
+}
+
+fn initialize(id: u32, version: &str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": version,
+            "capabilities": {},
+            "clientInfo": { "name": "wzi-test", "version": "1" },
+        },
+    })
+}
+
+fn initialized() -> Value {
+    json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
+}
+
+fn modern(id: u32, method: &str, mut params: Value) -> Value {
+    params
+        .as_object_mut()
+        .expect("modern request parameters")
+        .insert(
+            "_meta".to_string(),
+            json!({
+                "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
+                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientInfo": {
+                    "name": "wzi-modern-test",
+                    "version": "1",
+                },
+            }),
+        );
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    })
+}
+
 #[test]
 fn legacy_answer_bytes_include_the_envelope_and_text_twin() {
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
@@ -691,66 +751,6 @@ fn modern_workspace_close_has_exact_request_boundaries() {
     assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
 }
 
-fn talk(messages: &[Value]) -> Vec<Value> {
-    let mut input = String::new();
-    for message in messages {
-        input.push_str(&message.to_string());
-        input.push('\n');
-    }
-    let mut out = Vec::new();
-    super::run(
-        &std::env::temp_dir(),
-        &mut Cursor::new(input.into_bytes()),
-        &mut out,
-    )
-    .expect("the server runs");
-    String::from_utf8(out)
-        .expect("utf-8")
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("one object per line"))
-        .collect()
-}
-
-fn initialize(id: u32, version: &str) -> Value {
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": version,
-            "capabilities": {},
-            "clientInfo": { "name": "wzi-test", "version": "1" },
-        },
-    })
-}
-
-fn initialized() -> Value {
-    json!({ "jsonrpc": "2.0", "method": "notifications/initialized" })
-}
-
-fn modern(id: u32, method: &str, mut params: Value) -> Value {
-    params
-        .as_object_mut()
-        .expect("modern request parameters")
-        .insert(
-            "_meta".to_string(),
-            json!({
-                "io.modelcontextprotocol/protocolVersion": super::MODERN_PROTOCOL,
-                "io.modelcontextprotocol/clientCapabilities": {},
-                "io.modelcontextprotocol/clientInfo": {
-                    "name": "wzi-modern-test",
-                    "version": "1",
-                },
-            }),
-        );
-    json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "method": method,
-        "params": params,
-    })
-}
-
 #[test]
 fn the_tool_list_is_the_query_table() {
     let out = talk(&[
@@ -1244,6 +1244,7 @@ fn an_unknown_tool_is_a_protocol_error() {
     assert_eq!(out[1]["error"]["code"], json!(-32602));
     assert!(out[1].get("result").is_none());
 }
+
 #[test]
 fn the_client_version_is_answered_when_it_is_one_we_speak() {
     let out = talk(&[initialize(1, "2024-11-05")]);

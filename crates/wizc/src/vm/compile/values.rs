@@ -1,5 +1,6 @@
-use super::*;
 use crate::vm::code::Mode as OperandMode;
+
+use super::*;
 
 /// An ordering chain being compiled: every comparison writes `dst`, and each
 /// one but the last jumps to the end when it fails.

@@ -1,7 +1,12 @@
+mod admission;
+mod cells;
+mod phases;
+
+use super::*;
+
 use std::hash::BuildHasherDefault;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::ast::Module;
 use crate::compiler_control::{CompilerLimits, LOGICAL_SLOT_BYTES};
 use crate::db::arena::tests::{Fault, ProbeBudget};
@@ -13,37 +18,7 @@ use crate::syntax::kind::NodeKind;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree};
 
-mod admission;
-mod cells;
-mod phases;
-
-pub(super) fn usage(work: u64, storage: u64) -> CompilerUsage {
-    CompilerUsage {
-        work,
-        storage,
-        ..CompilerUsage::default()
-    }
-}
-
-pub(super) fn control(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::default()
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-pub(super) fn generous_control() -> CompilerControl {
-    control(1_000_000, 1_000_000)
-}
-
-pub(super) fn text(value: &str) -> Arc<str> {
-    Arc::from(value)
-}
+pub(super) const SCHEDULES: [Schedule; 3] = [Schedule::Cold, Schedule::Warm, Schedule::Mixed];
 
 /// One store with one root, paid for by its own control so ledger bills stay pure.
 pub(super) struct Fixture {
@@ -148,18 +123,6 @@ impl Fixture {
     }
 }
 
-/// One checked program, published into every check cell these tests fill.
-pub(super) fn checked_program() -> Arc<CheckedProgram> {
-    let module =
-        crate::project::analyze_source("main", "main.wzi", "fn main() {}\n".into()).unwrap();
-    let checked = crate::project::check_modules(std::slice::from_ref(&module), 0).unwrap();
-    Arc::new(CheckedProgram {
-        modules: vec![module],
-        checked: Arc::new(checked),
-        inference: None,
-    })
-}
-
 pub(super) struct Graph {
     lex: Arc<CompletedPhase>,
     parse: Arc<CompletedPhase>,
@@ -179,6 +142,75 @@ impl Graph {
                 total.checked_add(node.exclusive).unwrap()
             })
     }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct RoleSnapshot {
+    role: RoleHandle,
+    capacity: u64,
+    phases: Vec<(PhaseKey, usize)>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct EntrySnapshot {
+    charged: CompilerUsage,
+    begun: bool,
+    completed: Option<(usize, PhaseKey)>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct LedgerSnapshot {
+    roles_capacity: u64,
+    entries_capacity: u64,
+    roles: Vec<RoleSnapshot>,
+    entries: Vec<EntrySnapshot>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Schedule {
+    Cold,
+    Warm,
+    Mixed,
+}
+
+pub(super) fn usage(work: u64, storage: u64) -> CompilerUsage {
+    CompilerUsage {
+        work,
+        storage,
+        ..CompilerUsage::default()
+    }
+}
+
+pub(super) fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::default()
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+pub(super) fn generous_control() -> CompilerControl {
+    control(1_000_000, 1_000_000)
+}
+
+pub(super) fn text(value: &str) -> Arc<str> {
+    Arc::from(value)
+}
+
+/// One checked program, published into every check cell these tests fill.
+pub(super) fn checked_program() -> Arc<CheckedProgram> {
+    let module =
+        crate::project::analyze_source("main", "main.wzi", "fn main() {}\n".into()).unwrap();
+    let checked = crate::project::check_modules(std::slice::from_ref(&module), 0).unwrap();
+    Arc::new(CheckedProgram {
+        modules: vec![module],
+        checked: Arc::new(checked),
+        inference: None,
+    })
 }
 
 fn lexed() -> Arc<Lexed> {
@@ -305,28 +337,6 @@ pub(super) fn with_dependencies(
     fixture.phase(node.key(), node.value.clone(), node.exclusive, dependencies)
 }
 
-#[derive(Clone, PartialEq, Eq, Debug)]
-struct RoleSnapshot {
-    role: RoleHandle,
-    capacity: u64,
-    phases: Vec<(PhaseKey, usize)>,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-struct EntrySnapshot {
-    charged: CompilerUsage,
-    begun: bool,
-    completed: Option<(usize, PhaseKey)>,
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct LedgerSnapshot {
-    roles_capacity: u64,
-    entries_capacity: u64,
-    roles: Vec<RoleSnapshot>,
-    entries: Vec<EntrySnapshot>,
-}
-
 pub(super) fn snapshot(ledger: &Ledger) -> LedgerSnapshot {
     let mut roles = ledger
         .roles
@@ -364,15 +374,6 @@ pub(super) fn snapshot(ledger: &Ledger) -> LedgerSnapshot {
             .collect(),
     }
 }
-
-#[derive(Clone, Copy)]
-pub(super) enum Schedule {
-    Cold,
-    Warm,
-    Mixed,
-}
-
-pub(super) const SCHEDULES: [Schedule; 3] = [Schedule::Cold, Schedule::Warm, Schedule::Mixed];
 
 fn run_schedule(
     ledger: &mut Ledger,

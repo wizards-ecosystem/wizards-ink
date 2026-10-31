@@ -86,6 +86,17 @@ fn stays_linear(program: impl Fn(usize) -> String) {
     assert!(running < budget, "VM took {running:?}");
 }
 
+fn codes(source: &str) -> Vec<&'static str> {
+    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+    Session::from_modules(modules, 0)
+        .unwrap()
+        .diagnostics()
+        .unwrap()
+        .iter()
+        .map(|entry| entry.diagnostic.code)
+        .collect()
+}
+
 #[test]
 fn pushing_to_a_local_list_is_linear() {
     stays_linear(|n| {
@@ -193,17 +204,6 @@ fn two_disjoint_paths_of_one_value_are_both_written_back() {
         "fixtures/embedded/programs/in_place/two_disjoint_paths_of_one_value_are_both_written_back-01.wzi"
     ));
     assert_eq!(out, "[0, 1] [9, 2]\n");
-}
-
-fn codes(source: &str) -> Vec<&'static str> {
-    let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
-    Session::from_modules(modules, 0)
-        .unwrap()
-        .diagnostics()
-        .unwrap()
-        .iter()
-        .map(|entry| entry.diagnostic.code)
-        .collect()
 }
 
 /// Nothing that can run while the call holds the place may read it, in *any*

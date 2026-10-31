@@ -1,11 +1,3 @@
-use super::positions::Index;
-use super::*;
-use crate::check::types::{TypeNames, display_for_parent_in as materialize_display};
-use crate::compiler_control::materialize::{
-    AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,
-    TEXT_RETIREMENT_WORK, finish_collection, push_prepaid, retire_collection,
-};
-
 mod authority;
 mod callables;
 pub(super) mod context;
@@ -14,12 +6,19 @@ mod holes;
 mod hover;
 mod members;
 mod symbols;
-#[cfg(test)]
-mod tests;
 mod texts;
 
 pub(super) use members::{finish_members, finish_qualifier_members, sort_member_names};
 pub(super) use symbols::append_symbol;
+
+use crate::check::types::{TypeNames, display_for_parent_in as materialize_display};
+use crate::compiler_control::materialize::{
+    AGGREGATE_RETIREMENT_WORK, Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, RetirementPermit,
+    TEXT_RETIREMENT_WORK, finish_collection, push_prepaid, retire_collection,
+};
+
+use super::positions::Index;
+use super::*;
 
 pub(super) struct Projection<'session, 'request> {
     session: ProgramView<'session>,
@@ -27,11 +26,6 @@ pub(super) struct Projection<'session, 'request> {
     positions: Vec<(usize, Index)>,
     positions_capacity: u64,
     admitted: std::cell::Cell<bool>,
-}
-
-pub(super) struct DotReceiver<'ty> {
-    pub(super) ty: &'ty Ty,
-    pub(super) usage: ReceiverUse,
 }
 
 impl<'session, 'request> Projection<'session, 'request> {
@@ -73,15 +67,6 @@ impl<'session, 'request> Projection<'session, 'request> {
             .admit_program()
             .and_then(|()| work(&mut projection));
         projection.finish(result)
-    }
-
-    fn admit_program(&self) -> Result<(), CompilerError> {
-        self.meter().work(1)?;
-        if !self.admitted.get() {
-            self.session.validate_snapshot(self.request)?;
-            self.admitted.set(true);
-        }
-        Ok(())
     }
 
     pub(super) fn meter(&self) -> &crate::compiler_control::CompilerControl {
@@ -148,6 +133,15 @@ impl<'session, 'request> Projection<'session, 'request> {
         }
         meter.poll()?;
         Ok(best.map(|(id, _)| id))
+    }
+
+    fn admit_program(&self) -> Result<(), CompilerError> {
+        self.meter().work(1)?;
+        if !self.admitted.get() {
+            self.session.validate_snapshot(self.request)?;
+            self.admitted.set(true);
+        }
+        Ok(())
     }
 
     fn pat_at(&self, index: usize, offset: u32) -> Result<Option<ast::PatId>, CompilerError> {
@@ -283,6 +277,11 @@ impl<'session, 'request> Projection<'session, 'request> {
         meter.poll()?;
         Ok(Some((id, field, ty)))
     }
+}
+
+pub(super) struct DotReceiver<'ty> {
+    pub(super) ty: &'ty Ty,
+    pub(super) usage: ReceiverUse,
 }
 
 impl Session {
@@ -474,29 +473,28 @@ impl Session {
     }
 }
 
-fn display_owned_type(
-    ty: &Ty,
-    names: &dyn TypeNames,
-    budget: &dyn Budget,
-) -> Result<String, CompilerError> {
-    materialize_display(
-        ty,
-        names,
-        budget,
-        RetirementPermit::new(budget, TEXT_RETIREMENT_WORK)?,
-    )
-}
-
-fn admit_ty_container_owner(budget: &dyn Budget, containers: u64) -> Result<(), CompilerError> {
-    let retirement = AGGREGATE_RETIREMENT_WORK
-        .checked_add(containers)
-        .ok_or_else(|| budget.overflow_error())?;
-    budget.work(retirement)?;
-    budget.nodes(1)
-}
-
-fn admit_ty_vector_owner<T>(budget: &dyn Budget, values: &[T]) -> Result<(), CompilerError> {
-    admit_ty_container_owner(budget, u64::from(values.is_empty()))
+impl ProgramView<'_> {
+    pub(super) fn written_hole_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+    ) -> Result<Option<(HoleAt, Ty)>, CompilerError> {
+        Projection::run_view(*self, request, |projection| {
+            projection.written_hole(file, offset)
+        })
+    }
+    pub(super) fn written_context_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        revision: u64,
+    ) -> Result<Option<HoleContext>, CompilerError> {
+        Projection::run_view(*self, request, |projection| {
+            projection.written_context(file, offset, revision)
+        })
+    }
 }
 
 pub(super) fn retire_ty(budget: &dyn Budget, ty: &Ty) -> Result<(), CompilerError> {
@@ -504,10 +502,23 @@ pub(super) fn retire_ty(budget: &dyn Budget, ty: &Ty) -> Result<(), CompilerErro
     budget.work(work)
 }
 
-fn copy_owned_ty(budget: &dyn Budget, ty: &Ty) -> Result<Ty, CompilerError> {
-    let retirement = type_retirement_work(budget, ty, None)?;
-    budget.work(retirement)?;
-    ty.copy_in(budget)
+pub(super) fn push_slot<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+    push_prepaid(budget, values, capacity, value)
+}
+
+pub(super) fn finish_scalar_buffer<T, U>(
+    budget: &dyn Budget,
+    values: Vec<U>,
+    capacity: u64,
+    result: Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    finish_collection(budget, values, capacity != 0, result, |_, _| Ok(()))
 }
 
 fn instantiate_owned_ty(
@@ -518,6 +529,10 @@ fn instantiate_owned_ty(
     let retirement = type_retirement_work(budget, ty, Some(arguments))?;
     budget.work(retirement)?;
     ty.instantiate_in(arguments, budget)
+}
+
+fn retire_scalar_collection<T>(budget: &dyn Budget, values: &[T]) -> Result<(), CompilerError> {
+    retire_collection(budget, values.iter(), !values.is_empty(), |_, _| Ok(()))
 }
 
 fn type_retirement_work(
@@ -642,22 +657,43 @@ fn type_retirement_work(
     Ok(retirement)
 }
 
-pub(super) fn push_slot<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-    push_prepaid(budget, values, capacity, value)
-}
-
 fn pop_slot<T>(budget: &dyn Budget, values: &mut Vec<T>) -> Result<Option<T>, CompilerError> {
     if values.is_empty() {
         return Ok(None);
     }
     budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
     Ok(values.pop())
+}
+
+fn display_owned_type(
+    ty: &Ty,
+    names: &dyn TypeNames,
+    budget: &dyn Budget,
+) -> Result<String, CompilerError> {
+    materialize_display(
+        ty,
+        names,
+        budget,
+        RetirementPermit::new(budget, TEXT_RETIREMENT_WORK)?,
+    )
+}
+
+fn admit_ty_container_owner(budget: &dyn Budget, containers: u64) -> Result<(), CompilerError> {
+    let retirement = AGGREGATE_RETIREMENT_WORK
+        .checked_add(containers)
+        .ok_or_else(|| budget.overflow_error())?;
+    budget.work(retirement)?;
+    budget.nodes(1)
+}
+
+fn admit_ty_vector_owner<T>(budget: &dyn Budget, values: &[T]) -> Result<(), CompilerError> {
+    admit_ty_container_owner(budget, u64::from(values.is_empty()))
+}
+
+fn copy_owned_ty(budget: &dyn Budget, ty: &Ty) -> Result<Ty, CompilerError> {
+    let retirement = type_retirement_work(budget, ty, None)?;
+    budget.work(retirement)?;
+    ty.copy_in(budget)
 }
 
 fn push_node<T>(
@@ -670,19 +706,6 @@ fn push_node<T>(
     push_prepaid(budget, values, capacity, value)
 }
 
-fn retire_scalar_collection<T>(budget: &dyn Budget, values: &[T]) -> Result<(), CompilerError> {
-    retire_collection(budget, values.iter(), !values.is_empty(), |_, _| Ok(()))
-}
-
-pub(super) fn finish_scalar_buffer<T, U>(
-    budget: &dyn Budget,
-    values: Vec<U>,
-    capacity: u64,
-    result: Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    finish_collection(budget, values, capacity != 0, result, |_, _| Ok(()))
-}
-
 fn retire_hash_set_structure(
     budget: &dyn Budget,
     capacity: u64,
@@ -691,26 +714,5 @@ fn retire_hash_set_structure(
     retire_collection(budget, 0..length, capacity != 0, |_, _| Ok(()))
 }
 
-impl ProgramView<'_> {
-    pub(super) fn written_hole_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-    ) -> Result<Option<(HoleAt, Ty)>, CompilerError> {
-        Projection::run_view(*self, request, |projection| {
-            projection.written_hole(file, offset)
-        })
-    }
-    pub(super) fn written_context_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-        revision: u64,
-    ) -> Result<Option<HoleContext>, CompilerError> {
-        Projection::run_view(*self, request, |projection| {
-            projection.written_context(file, offset, revision)
-        })
-    }
-}
+#[cfg(test)]
+mod tests;

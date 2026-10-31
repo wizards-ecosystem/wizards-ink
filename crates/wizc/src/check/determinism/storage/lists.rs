@@ -1,9 +1,10 @@
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+
 use super::{
     AggregateKind, CallableListEntry, CallableListId, CallableValueId, IndexKey, MapEntry,
     MapListId, Projection, TypeRef, ValueId, ValueListEntry, ValueListId, Workspace,
 };
-use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
 
 impl<'paths> Workspace<'paths> {
     pub(crate) fn value_list_push(

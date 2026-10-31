@@ -1,15 +1,12 @@
+pub(crate) mod bounds;
+
+pub use bounds::{AggregatePhase, AggregateReason, AggregateRefusal, AggregateUsage};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::execution::ExecutionProfile;
 use crate::runtime::{Recording, SimulationDriver};
-
-pub(crate) mod bounds;
-
-#[cfg(test)]
-mod tests;
-
-pub use bounds::{AggregatePhase, AggregateReason, AggregateRefusal, AggregateUsage};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -86,54 +83,6 @@ pub struct SimulationWorld {
     pub now_ms: i64,
 }
 
-fn unique_text_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    struct TextMap;
-    impl<'de> serde::de::Visitor<'de> for TextMap {
-        type Value = BTreeMap<String, String>;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a map with unique text keys")
-        }
-
-        fn visit_map<A>(self, mut entries: A) -> Result<Self::Value, A::Error>
-        where
-            A: serde::de::MapAccess<'de>,
-        {
-            let mut map = BTreeMap::new();
-            while let Some((key, value)) = entries.next_entry::<String, String>()? {
-                if map.insert(key.clone(), value).is_some() {
-                    return Err(serde::de::Error::custom(format!(
-                        "duplicate simulated key `{key}`"
-                    )));
-                }
-            }
-            Ok(map)
-        }
-    }
-    deserializer.deserialize_map(TextMap)
-}
-
-fn unique_directories<'de, D>(deserializer: D) -> Result<BTreeSet<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    use serde::Deserialize;
-
-    let entries = Vec::<String>::deserialize(deserializer)?;
-    let mut directories = BTreeSet::new();
-    for path in entries {
-        if !directories.insert(path.clone()) {
-            return Err(serde::de::Error::custom(format!(
-                "duplicate simulated directory `{path}`"
-            )));
-        }
-    }
-    Ok(directories)
-}
-
 impl SimulationWorld {
     pub fn from_json(text: &str) -> Result<Self, String> {
         let world: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
@@ -146,6 +95,35 @@ impl SimulationWorld {
 
     pub(crate) fn validate_borrowed(&self) -> Result<(), String> {
         self.validate_entries().map_err(WorldError::message)
+    }
+
+    pub fn driver(&self, seed: u64, profile: ExecutionProfile) -> SimulationDriver {
+        let mut driver = SimulationDriver::with_profile(seed, profile);
+        self.populate(&mut driver);
+        driver
+    }
+
+    pub fn replay(&self, recording: Recording) -> SimulationDriver {
+        let mut driver = SimulationDriver::replay(recording);
+        self.populate(&mut driver);
+        driver
+    }
+
+    fn validate_owned(self) -> Result<Self, WorldError> {
+        self.validate_entries()?;
+        let mut files = BTreeMap::new();
+        for (path, contents) in self.files {
+            files.insert(normalized_path(path)?, contents);
+        }
+        let mut directories = BTreeSet::new();
+        for path in self.directories {
+            directories.insert(normalized_path(path)?);
+        }
+        Ok(Self {
+            files,
+            directories,
+            ..self
+        })
     }
 
     fn validate_entries(&self) -> Result<(), WorldError> {
@@ -224,35 +202,6 @@ impl SimulationWorld {
             ));
         }
         Ok(())
-    }
-
-    fn validate_owned(self) -> Result<Self, WorldError> {
-        self.validate_entries()?;
-        let mut files = BTreeMap::new();
-        for (path, contents) in self.files {
-            files.insert(normalized_path(path)?, contents);
-        }
-        let mut directories = BTreeSet::new();
-        for path in self.directories {
-            directories.insert(normalized_path(path)?);
-        }
-        Ok(Self {
-            files,
-            directories,
-            ..self
-        })
-    }
-
-    pub fn driver(&self, seed: u64, profile: ExecutionProfile) -> SimulationDriver {
-        let mut driver = SimulationDriver::with_profile(seed, profile);
-        self.populate(&mut driver);
-        driver
-    }
-
-    pub fn replay(&self, recording: Recording) -> SimulationDriver {
-        let mut driver = SimulationDriver::replay(recording);
-        self.populate(&mut driver);
-        driver
     }
 
     fn populate(&self, driver: &mut SimulationDriver) {
@@ -349,47 +298,6 @@ impl<'text> PathView<'text> {
             .map(normalize_separators)
             .map_err(|_| WorldError::Allocation)
     }
-}
-
-fn normalize_separators(path: String) -> String {
-    let mut bytes = path.into_bytes();
-    for byte in &mut bytes {
-        if *byte == b'\\' {
-            *byte = b'/';
-        }
-    }
-    String::from_utf8(bytes).expect("ASCII replacement preserves UTF-8")
-}
-
-fn normalized_path(path: String) -> Result<String, WorldError> {
-    let length = PathView::checked(&path)?.length;
-    let mut path = normalize_separators(path);
-    path.truncate(length);
-    Ok(path)
-}
-
-fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReason> {
-    let mut copy = SimulationWorld::default();
-    for (path, contents) in &world.files {
-        copy.files
-            .insert(bounds::text(path)?, bounds::text(contents)?);
-    }
-    for path in &world.directories {
-        copy.directories.insert(bounds::text(path)?);
-    }
-    bounds::reserve(&mut copy.stdin, world.stdin.len())?;
-    for line in &world.stdin {
-        copy.stdin.push(bounds::text(line)?);
-    }
-    for (key, value) in &world.env {
-        copy.env.insert(bounds::text(key)?, bounds::text(value)?);
-    }
-    bounds::reserve(&mut copy.args, world.args.len())?;
-    for argument in &world.args {
-        copy.args.push(bounds::text(argument)?);
-    }
-    copy.now_ms = world.now_ms;
-    Ok(copy)
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -536,25 +444,6 @@ pub struct CaseFacts {
     pub coverage: super::coverage::Report,
 }
 
-#[expect(
-    clippy::ref_option,
-    reason = "serialize_with hands the field over by reference"
-)]
-fn serialize_failure<S>(
-    failure: &Option<crate::interp::Panic>,
-    serializer: S,
-) -> Result<S::Ok, S::Error>
-where
-    S: serde::Serializer,
-{
-    use serde::Serialize;
-
-    failure
-        .as_ref()
-        .map(crate::interp::Panic::to_json)
-        .serialize(serializer)
-}
-
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaseReport {
@@ -600,6 +489,45 @@ pub struct MatrixOutcome {
     pub interrupted: Option<CaseFacts>,
     pub refusal: Option<AggregateRefusal>,
     pub usage: AggregateUsage,
+}
+
+struct Stop {
+    target: Option<(u64, u64)>,
+    reason: AggregateReason,
+    phase: AggregatePhase,
+    known_targets: Option<usize>,
+}
+
+struct CaseOutcome {
+    report: Option<CaseReport>,
+    facts: Option<CaseFacts>,
+    bytes: usize,
+    stop: Option<(AggregateReason, AggregatePhase)>,
+}
+
+impl CaseOutcome {
+    fn complete(report: CaseReport) -> Self {
+        Self {
+            report: Some(report),
+            facts: None,
+            bytes: 0,
+            stop: None,
+        }
+    }
+
+    fn stopped(
+        facts: Option<CaseFacts>,
+        bytes: usize,
+        reason: AggregateReason,
+        phase: AggregatePhase,
+    ) -> Self {
+        Self {
+            report: None,
+            facts,
+            bytes,
+            stop: Some((reason, phase)),
+        }
+    }
 }
 
 pub fn run(
@@ -816,19 +744,74 @@ pub(crate) fn run_with_ledger(
     })
 }
 
-fn retain_interrupted(ledger: &mut bounds::Ledger, start: usize, bytes: usize) {
-    ledger.truncate(start);
-    ledger
-        .admit(bytes)
-        .expect("partial facts fit their previously admitted owner");
-    ledger.interrupted_bytes = bytes;
+fn replay_divergence<'driver>(
+    driver: Option<&'driver str>,
+    facts: &CaseFacts,
+    replay: &CaseFacts,
+) -> Option<&'driver str> {
+    driver.or_else(|| (facts != replay).then_some("matrix facts differ on independent replay"))
 }
 
-struct Stop {
-    target: Option<(u64, u64)>,
-    reason: AggregateReason,
-    phase: AggregatePhase,
-    known_targets: Option<usize>,
+fn execution_replay_complete(
+    target: Option<&crate::runtime::HostOccurrence>,
+    facts: &CaseFacts,
+    replay: &CaseFacts,
+    diverged: bool,
+) -> bool {
+    facts.coverage.cleanup_complete
+        && replay.coverage.cleanup_complete
+        && facts.coverage.origin_errors.is_empty()
+        && replay.coverage.origin_errors.is_empty()
+        && facts.refusal.is_none()
+        && replay.refusal.is_none()
+        && applied_fault_matches(target, facts)
+        && applied_fault_matches(target, replay)
+        && !diverged
+}
+
+fn uncovered(baseline: &CaseFacts, case: &CaseReport) -> bool {
+    case.target.is_some()
+        && case.execution_replay_complete
+        && case.facts.failure.is_none()
+        && case.facts.stdout == baseline.stdout
+        && case.facts.stderr == baseline.stderr
+        && case.facts.requested_exits == baseline.requested_exits
+}
+
+fn recording(
+    facts: &CaseFacts,
+    seed: u64,
+    profile: ExecutionProfile,
+) -> Result<Recording, AggregateReason> {
+    let mut decisions = Vec::new();
+    bounds::reserve(&mut decisions, facts.decisions.len())?;
+    decisions.extend_from_slice(&facts.decisions);
+    let mut effects = Vec::new();
+    bounds::reserve(&mut effects, facts.effects.len())?;
+    for event in &facts.effects {
+        effects.push(crate::runtime::EffectEvent {
+            index: event.index,
+            operation: bounds::text(event.operation.as_str())?.into(),
+        });
+    }
+    Ok(Recording::matrix_parts(seed, profile, decisions, effects))
+}
+
+fn normalized_path(path: String) -> Result<String, WorldError> {
+    let length = PathView::checked(&path)?.length;
+    let mut path = normalize_separators(path);
+    path.truncate(length);
+    Ok(path)
+}
+
+fn normalize_separators(path: String) -> String {
+    let mut bytes = path.into_bytes();
+    for byte in &mut bytes {
+        if *byte == b'\\' {
+            *byte = b'/';
+        }
+    }
+    String::from_utf8(bytes).expect("ASCII replacement preserves UTF-8")
 }
 
 fn stopped(
@@ -867,36 +850,28 @@ fn stopped(
     }
 }
 
-struct CaseOutcome {
-    report: Option<CaseReport>,
-    facts: Option<CaseFacts>,
-    bytes: usize,
-    stop: Option<(AggregateReason, AggregatePhase)>,
-}
-
-impl CaseOutcome {
-    fn complete(report: CaseReport) -> Self {
-        Self {
-            report: Some(report),
-            facts: None,
-            bytes: 0,
-            stop: None,
-        }
+fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReason> {
+    let mut copy = SimulationWorld::default();
+    for (path, contents) in &world.files {
+        copy.files
+            .insert(bounds::text(path)?, bounds::text(contents)?);
     }
-
-    fn stopped(
-        facts: Option<CaseFacts>,
-        bytes: usize,
-        reason: AggregateReason,
-        phase: AggregatePhase,
-    ) -> Self {
-        Self {
-            report: None,
-            facts,
-            bytes,
-            stop: Some((reason, phase)),
-        }
+    for path in &world.directories {
+        copy.directories.insert(bounds::text(path)?);
     }
+    bounds::reserve(&mut copy.stdin, world.stdin.len())?;
+    for line in &world.stdin {
+        copy.stdin.push(bounds::text(line)?);
+    }
+    for (key, value) in &world.env {
+        copy.env.insert(bounds::text(key)?, bounds::text(value)?);
+    }
+    bounds::reserve(&mut copy.args, world.args.len())?;
+    for argument in &world.args {
+        copy.args.push(bounds::text(argument)?);
+    }
+    copy.now_ms = world.now_ms;
+    Ok(copy)
 }
 
 fn run_case(
@@ -1109,124 +1084,12 @@ fn run_case(
     }))
 }
 
-fn replay_divergence<'driver>(
-    driver: Option<&'driver str>,
-    facts: &CaseFacts,
-    replay: &CaseFacts,
-) -> Option<&'driver str> {
-    driver.or_else(|| (facts != replay).then_some("matrix facts differ on independent replay"))
-}
-
-fn execution_replay_complete(
-    target: Option<&crate::runtime::HostOccurrence>,
-    facts: &CaseFacts,
-    replay: &CaseFacts,
-    diverged: bool,
-) -> bool {
-    facts.coverage.cleanup_complete
-        && replay.coverage.cleanup_complete
-        && facts.coverage.origin_errors.is_empty()
-        && replay.coverage.origin_errors.is_empty()
-        && facts.refusal.is_none()
-        && replay.refusal.is_none()
-        && applied_fault_matches(target, facts)
-        && applied_fault_matches(target, replay)
-        && !diverged
-}
-
-fn case_reasons(
-    target: Option<&crate::runtime::HostOccurrence>,
-    facts: &CaseFacts,
-    replay: &CaseFacts,
-    diverged: bool,
-    violated: bool,
-) -> [Option<&'static str>; 6] {
-    [
-        (target.is_none() && facts.failure.is_some()).then_some("baseline-guest-failure"),
-        (facts.refusal.is_some() || replay.refusal.is_some()).then_some("matrix-execution-limit"),
-        (!facts.coverage.cleanup_complete || !replay.coverage.cleanup_complete)
-            .then_some("cleanup-incomplete"),
-        (!applied_fault_matches(target, facts) || !applied_fault_matches(target, replay))
-            .then_some("fault-not-applied-at-target"),
-        diverged.then_some("replay-divergence"),
-        violated.then_some("publication-contract-violation"),
-    ]
-}
-
-fn uncovered(baseline: &CaseFacts, case: &CaseReport) -> bool {
-    case.target.is_some()
-        && case.execution_replay_complete
-        && case.facts.failure.is_none()
-        && case.facts.stdout == baseline.stdout
-        && case.facts.stderr == baseline.stderr
-        && case.facts.requested_exits == baseline.requested_exits
-}
-
-fn aggregate_stop(facts: &CaseFacts) -> Option<AggregateReason> {
-    match facts.refusal.as_ref()?.code {
-        "matrix-aggregate-ordinary-limit" => Some(AggregateReason::OrdinarySteps),
-        "matrix-aggregate-cleanup-limit" => Some(AggregateReason::CleanupSteps),
-        _ => None,
-    }
-}
-
-fn copy_target(
-    target: &crate::runtime::HostOccurrence,
-) -> Result<crate::runtime::HostOccurrence, AggregateReason> {
-    use crate::runtime::HostRequest;
-    let request = match &target.request {
-        HostRequest::Stdout { text } => HostRequest::Stdout {
-            text: bounds::text(text)?,
-        },
-        HostRequest::Stderr { text } => HostRequest::Stderr {
-            text: bounds::text(text)?,
-        },
-        HostRequest::ReadLine => HostRequest::ReadLine,
-        HostRequest::ReadText { path } => HostRequest::ReadText {
-            path: bounds::text(path)?,
-        },
-        HostRequest::WriteText { path, text } => HostRequest::WriteText {
-            path: bounds::text(path)?,
-            text: bounds::text(text)?,
-        },
-        HostRequest::ReadBytes { path } => HostRequest::ReadBytes {
-            path: bounds::text(path)?,
-        },
-        HostRequest::WriteBytes { path, bytes } => HostRequest::WriteBytes {
-            path: bounds::text(path)?,
-            bytes: bounds::bytes(bytes)?,
-        },
-        HostRequest::ListDirectory { path } => HostRequest::ListDirectory {
-            path: bounds::text(path)?,
-        },
-    };
-    Ok(crate::runtime::HostOccurrence {
-        index: target.index,
-        operation: bounds::text(&target.operation)?,
-        request,
-        occurrence: target.occurrence,
-        injected: target.injected,
-        error: target.error.as_deref().map(bounds::text).transpose()?,
-    })
-}
-
-fn recording(
-    facts: &CaseFacts,
-    seed: u64,
-    profile: ExecutionProfile,
-) -> Result<Recording, AggregateReason> {
-    let mut decisions = Vec::new();
-    bounds::reserve(&mut decisions, facts.decisions.len())?;
-    decisions.extend_from_slice(&facts.decisions);
-    let mut effects = Vec::new();
-    bounds::reserve(&mut effects, facts.effects.len())?;
-    for event in &facts.effects {
-        effects.push(crate::runtime::EffectEvent {
-            index: event.index,
-            operation: bounds::text(event.operation.as_str())?.into(),
-        });
-    }
-    Ok(Recording::matrix_parts(seed, profile, decisions, effects))
+fn retain_interrupted(ledger: &mut bounds::Ledger, start: usize, bytes: usize) {
+    ledger.truncate(start);
+    ledger
+        .admit(bytes)
+        .expect("partial facts fit their previously admitted owner");
+    ledger.interrupted_bytes = bytes;
 }
 
 fn applied_fault_matches(
@@ -1401,3 +1264,140 @@ fn execute(
         owner_bytes,
     )))
 }
+
+fn aggregate_stop(facts: &CaseFacts) -> Option<AggregateReason> {
+    match facts.refusal.as_ref()?.code {
+        "matrix-aggregate-ordinary-limit" => Some(AggregateReason::OrdinarySteps),
+        "matrix-aggregate-cleanup-limit" => Some(AggregateReason::CleanupSteps),
+        _ => None,
+    }
+}
+
+fn case_reasons(
+    target: Option<&crate::runtime::HostOccurrence>,
+    facts: &CaseFacts,
+    replay: &CaseFacts,
+    diverged: bool,
+    violated: bool,
+) -> [Option<&'static str>; 6] {
+    [
+        (target.is_none() && facts.failure.is_some()).then_some("baseline-guest-failure"),
+        (facts.refusal.is_some() || replay.refusal.is_some()).then_some("matrix-execution-limit"),
+        (!facts.coverage.cleanup_complete || !replay.coverage.cleanup_complete)
+            .then_some("cleanup-incomplete"),
+        (!applied_fault_matches(target, facts) || !applied_fault_matches(target, replay))
+            .then_some("fault-not-applied-at-target"),
+        diverged.then_some("replay-divergence"),
+        violated.then_some("publication-contract-violation"),
+    ]
+}
+
+fn copy_target(
+    target: &crate::runtime::HostOccurrence,
+) -> Result<crate::runtime::HostOccurrence, AggregateReason> {
+    use crate::runtime::HostRequest;
+    let request = match &target.request {
+        HostRequest::Stdout { text } => HostRequest::Stdout {
+            text: bounds::text(text)?,
+        },
+        HostRequest::Stderr { text } => HostRequest::Stderr {
+            text: bounds::text(text)?,
+        },
+        HostRequest::ReadLine => HostRequest::ReadLine,
+        HostRequest::ReadText { path } => HostRequest::ReadText {
+            path: bounds::text(path)?,
+        },
+        HostRequest::WriteText { path, text } => HostRequest::WriteText {
+            path: bounds::text(path)?,
+            text: bounds::text(text)?,
+        },
+        HostRequest::ReadBytes { path } => HostRequest::ReadBytes {
+            path: bounds::text(path)?,
+        },
+        HostRequest::WriteBytes { path, bytes } => HostRequest::WriteBytes {
+            path: bounds::text(path)?,
+            bytes: bounds::bytes(bytes)?,
+        },
+        HostRequest::ListDirectory { path } => HostRequest::ListDirectory {
+            path: bounds::text(path)?,
+        },
+    };
+    Ok(crate::runtime::HostOccurrence {
+        index: target.index,
+        operation: bounds::text(&target.operation)?,
+        request,
+        occurrence: target.occurrence,
+        injected: target.injected,
+        error: target.error.as_deref().map(bounds::text).transpose()?,
+    })
+}
+
+fn unique_text_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct TextMap;
+    impl<'de> serde::de::Visitor<'de> for TextMap {
+        type Value = BTreeMap<String, String>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a map with unique text keys")
+        }
+
+        fn visit_map<A>(self, mut entries: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut map = BTreeMap::new();
+            while let Some((key, value)) = entries.next_entry::<String, String>()? {
+                if map.insert(key.clone(), value).is_some() {
+                    return Err(serde::de::Error::custom(format!(
+                        "duplicate simulated key `{key}`"
+                    )));
+                }
+            }
+            Ok(map)
+        }
+    }
+    deserializer.deserialize_map(TextMap)
+}
+
+fn unique_directories<'de, D>(deserializer: D) -> Result<BTreeSet<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize;
+
+    let entries = Vec::<String>::deserialize(deserializer)?;
+    let mut directories = BTreeSet::new();
+    for path in entries {
+        if !directories.insert(path.clone()) {
+            return Err(serde::de::Error::custom(format!(
+                "duplicate simulated directory `{path}`"
+            )));
+        }
+    }
+    Ok(directories)
+}
+
+#[expect(
+    clippy::ref_option,
+    reason = "serialize_with hands the field over by reference"
+)]
+fn serialize_failure<S>(
+    failure: &Option<crate::interp::Panic>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    use serde::Serialize;
+
+    failure
+        .as_ref()
+        .map(crate::interp::Panic::to_json)
+        .serialize(serializer)
+}
+
+#[cfg(test)]
+mod tests;

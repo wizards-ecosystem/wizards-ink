@@ -1,8 +1,8 @@
-use super::*;
-
 mod cow;
 pub(super) mod faults;
 mod literals;
+
+use super::*;
 
 struct DropProbe(Rc<Cell<u64>>);
 

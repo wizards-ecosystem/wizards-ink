@@ -1,5 +1,45 @@
 use super::*;
 
+fn select_path(
+    state: &mut NativeState,
+    dst: Reg,
+    src: Reg,
+    fields: &[u32],
+    mode: OperandMode,
+) -> i32 {
+    // SAFETY: state and the aligned path remain live exclusively through the call.
+    unsafe {
+        select_field_object(
+            state,
+            dst,
+            src,
+            fields.as_ptr(),
+            fields.len() as u32,
+            u32::from(mode == OperandMode::Move),
+        )
+    }
+}
+
+fn nested_guest() -> GuestValue {
+    structure(
+        PAIR,
+        vec![
+            GuestValue::Tuple(Heap::new(vec![
+                GuestValue::Enum {
+                    id: CHOICE,
+                    variant: 0,
+                    payload: Heap::new(vec![structure(
+                        BOX,
+                        vec![GuestValue::Int(7), GuestValue::Int(8)],
+                    )]),
+                },
+                GuestValue::Int(9),
+            ])),
+            GuestValue::Int(10),
+        ],
+    )
+}
+
 /// Selection and an explicit release retire the structural residue.
 #[test]
 fn select_and_release_takes_tree_and_object_fields() {
@@ -132,46 +172,6 @@ fn selected_field_preserves_the_source_until_explicit_retirement() {
         take_value(&mut state, 0),
         "Struct { id: StructId(80), fields: [Unit, Int(2)] }"
     );
-}
-
-fn select_path(
-    state: &mut NativeState,
-    dst: Reg,
-    src: Reg,
-    fields: &[u32],
-    mode: OperandMode,
-) -> i32 {
-    // SAFETY: state and the aligned path remain live exclusively through the call.
-    unsafe {
-        select_field_object(
-            state,
-            dst,
-            src,
-            fields.as_ptr(),
-            fields.len() as u32,
-            u32::from(mode == OperandMode::Move),
-        )
-    }
-}
-
-fn nested_guest() -> GuestValue {
-    structure(
-        PAIR,
-        vec![
-            GuestValue::Tuple(Heap::new(vec![
-                GuestValue::Enum {
-                    id: CHOICE,
-                    variant: 0,
-                    payload: Heap::new(vec![structure(
-                        BOX,
-                        vec![GuestValue::Int(7), GuestValue::Int(8)],
-                    )]),
-                },
-                GuestValue::Int(9),
-            ])),
-            GuestValue::Int(10),
-        ],
-    )
 }
 
 #[test]

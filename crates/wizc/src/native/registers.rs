@@ -34,24 +34,6 @@ pub(super) struct NativeRegisters {
     pub(super) handoffs: RefCell<Vec<usize>>,
 }
 
-pub(super) struct NativeRegisterInit<'direct_entry> {
-    pub(super) base: Value,
-    pub(super) exit: Value,
-    pub(super) body_id: BodyId,
-    pub(super) count: u32,
-    pub(super) published: Vec<Vec<bool>>,
-    pub(super) unwind: Vec<Vec<bool>>,
-    pub(super) direct_entry: Option<DirectEntry<'direct_entry>>,
-}
-
-/// What a direct call passes its callee: the remaining fuel and each
-/// parameter's value, with its tag unless the parameter's kind fixes it.
-pub(super) struct DirectEntry<'arguments> {
-    pub(super) fuel: Value,
-    pub(super) arguments: &'arguments [Value],
-    pub(super) kinds: &'arguments [DirectParameterKind],
-}
-
 impl NativeRegisters {
     pub(super) fn new(builder: &mut FunctionBuilder<'_>, init: NativeRegisterInit<'_>) -> Self {
         let NativeRegisterInit {
@@ -311,27 +293,22 @@ impl NativeRegisters {
     }
 }
 
-fn path_regs(program: &Program, path: u32) -> Option<Vec<Reg>> {
-    let path = program.paths.get(path as usize)?;
-    path.iter()
-        .map(|projection| match projection {
-            Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => Some(*reg),
-            Proj::Field(_) => None,
-        })
-        .collect()
+pub(super) struct NativeRegisterInit<'direct_entry> {
+    pub(super) base: Value,
+    pub(super) exit: Value,
+    pub(super) body_id: BodyId,
+    pub(super) count: u32,
+    pub(super) published: Vec<Vec<bool>>,
+    pub(super) unwind: Vec<Vec<bool>>,
+    pub(super) direct_entry: Option<DirectEntry<'direct_entry>>,
 }
 
-pub(super) fn list_push_writeback(program: &Program, writebacks: u32) -> Option<Reg> {
-    let [writeback] = program.writebacks.get(writebacks as usize)?.as_slice() else {
-        return None;
-    };
-    let Root::Local(root) = writeback.source.place.root else {
-        return None;
-    };
-    (writeback.param == 0
-        && writeback.source.mode == OperandMode::Move
-        && path_is_empty(program, writeback.source.place.path))
-    .then_some(root)
+/// What a direct call passes its callee: the remaining fuel and each
+/// parameter's value, with its tag unless the parameter's kind fixes it.
+pub(super) struct DirectEntry<'arguments> {
+    pub(super) fuel: Value,
+    pub(super) arguments: &'arguments [Value],
+    pub(super) kinds: &'arguments [DirectParameterKind],
 }
 
 pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
@@ -541,6 +518,19 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         Op::JumpIfIntGe(value, limit, _) => vec![value, limit],
         _ => Vec::new(),
     }
+}
+
+pub(super) fn list_push_writeback(program: &Program, writebacks: u32) -> Option<Reg> {
+    let [writeback] = program.writebacks.get(writebacks as usize)?.as_slice() else {
+        return None;
+    };
+    let Root::Local(root) = writeback.source.place.root else {
+        return None;
+    };
+    (writeback.param == 0
+        && writeback.source.mode == OperandMode::Move
+        && path_is_empty(program, writeback.source.place.path))
+    .then_some(root)
 }
 
 pub(super) fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
@@ -829,4 +819,14 @@ pub(super) fn abnormal_cleanup_publication(
         }
     }
     Ok(publication)
+}
+
+fn path_regs(program: &Program, path: u32) -> Option<Vec<Reg>> {
+    let path = program.paths.get(path as usize)?;
+    path.iter()
+        .map(|projection| match projection {
+            Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => Some(*reg),
+            Proj::Field(_) => None,
+        })
+        .collect()
 }

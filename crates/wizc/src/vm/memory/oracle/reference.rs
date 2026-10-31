@@ -96,56 +96,6 @@ struct Machine {
     borrowed: Vec<(usize, usize, usize)>,
 }
 
-pub(super) fn run(
-    instructions: &[Instruction],
-    registers: usize,
-    inputs: &[Datum],
-) -> Result<Run, String> {
-    if inputs.len() > registers {
-        return Err("input window exceeds frame".into());
-    }
-    let mut machine = Machine {
-        slots: (0..registers).map(|_| Slot::Empty).collect(),
-        generations: vec![0; registers],
-        claims: Vec::new(),
-        resources: BTreeSet::new(),
-        closed: Vec::new(),
-        visited: Vec::new(),
-        releases: Vec::new(),
-        borrowed: Vec::new(),
-    };
-    for (register, value) in inputs.iter().enumerate() {
-        for id in value.resources() {
-            if !machine.resources.insert(id) {
-                return Err("duplicate input resource".into());
-            }
-        }
-        machine.put_value(register, value.clone())?;
-    }
-    machine.check_ownership()?;
-    let mut pc = 0;
-    for _ in 0..instructions.len().saturating_mul(2).saturating_add(1) {
-        let instruction = instructions
-            .get(pc)
-            .ok_or_else(|| format!("control left the body at {pc}"))?;
-        machine.visited.push(pc);
-        match machine.step(instruction, pc) {
-            Ok(Step::Next) => pc += 1,
-            Ok(Step::Jump(target)) => pc = target,
-            Ok(Step::Return(value)) => return machine.finish(value),
-            Err(error) => return Err(format!("pc {pc} {instruction:?}: {error}")),
-        }
-        machine.check_ownership()?;
-    }
-    Err("acyclic instruction budget exceeded".into())
-}
-
-enum Step {
-    Next,
-    Jump(usize),
-    Return(Owned),
-}
-
 impl Machine {
     fn value(&self, register: usize) -> Result<&Datum, String> {
         match self.slots.get(register) {
@@ -411,4 +361,54 @@ impl Machine {
             claims_retired: self.claims.iter().filter(|live| !**live).count(),
         })
     }
+}
+
+enum Step {
+    Next,
+    Jump(usize),
+    Return(Owned),
+}
+
+pub(super) fn run(
+    instructions: &[Instruction],
+    registers: usize,
+    inputs: &[Datum],
+) -> Result<Run, String> {
+    if inputs.len() > registers {
+        return Err("input window exceeds frame".into());
+    }
+    let mut machine = Machine {
+        slots: (0..registers).map(|_| Slot::Empty).collect(),
+        generations: vec![0; registers],
+        claims: Vec::new(),
+        resources: BTreeSet::new(),
+        closed: Vec::new(),
+        visited: Vec::new(),
+        releases: Vec::new(),
+        borrowed: Vec::new(),
+    };
+    for (register, value) in inputs.iter().enumerate() {
+        for id in value.resources() {
+            if !machine.resources.insert(id) {
+                return Err("duplicate input resource".into());
+            }
+        }
+        machine.put_value(register, value.clone())?;
+    }
+    machine.check_ownership()?;
+    let mut pc = 0;
+    for _ in 0..instructions.len().saturating_mul(2).saturating_add(1) {
+        let instruction = instructions
+            .get(pc)
+            .ok_or_else(|| format!("control left the body at {pc}"))?;
+        machine.visited.push(pc);
+        match machine.step(instruction, pc) {
+            Ok(Step::Next) => pc += 1,
+            Ok(Step::Jump(target)) => pc = target,
+            Ok(Step::Return(value)) => return machine.finish(value),
+            Err(error) => return Err(format!("pc {pc} {instruction:?}: {error}")),
+        }
+        machine.check_ownership()?;
+    }
+    Err("acyclic instruction budget exceeded".into())
 }

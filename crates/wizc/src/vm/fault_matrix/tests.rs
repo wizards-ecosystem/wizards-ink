@@ -1,5 +1,36 @@
 use super::*;
+
 use crate::runtime::{RuntimeDriver, ScriptedFault};
+
+fn uncovered_fixture_reports() -> Vec<MatrixReport> {
+    let source = include_str!(
+        "../../../tests/fixtures/embedded/programs/coverage/uncovered_host_failures.wzi"
+    );
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = crate::project::check_modules(&modules, 0).unwrap();
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = super::super::compile(&checked, &units).unwrap();
+    let world = SimulationWorld::default();
+    (0..3)
+        .map(|test| {
+            let request = MatrixRequest {
+                test,
+                seed: 5,
+                profile: ExecutionProfile::default(),
+                world: &world,
+                options: MatrixOptions::default(),
+                assess_publication: None,
+            };
+            run(&program, &checked, &units, request)
+                .unwrap()
+                .report
+                .unwrap()
+        })
+        .collect()
+}
 
 #[test]
 fn simulation_consumes_every_field_and_replays_host_results() {
@@ -518,36 +549,6 @@ fn borrowed_world_validation_preserves_canonical_identity_and_rejection_order() 
             [expected.to_string()].into()
         );
     }
-}
-
-fn uncovered_fixture_reports() -> Vec<MatrixReport> {
-    let source = include_str!(
-        "../../../tests/fixtures/embedded/programs/coverage/uncovered_host_failures.wzi"
-    );
-    let modules = crate::project::with_prelude(vec![
-        crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
-    let checked = crate::project::check_modules(&modules, 0).unwrap();
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = super::super::compile(&checked, &units).unwrap();
-    let world = SimulationWorld::default();
-    (0..3)
-        .map(|test| {
-            let request = MatrixRequest {
-                test,
-                seed: 5,
-                profile: ExecutionProfile::default(),
-                world: &world,
-                options: MatrixOptions::default(),
-                assess_publication: None,
-            };
-            run(&program, &checked, &units, request)
-                .unwrap()
-                .report
-                .unwrap()
-        })
-        .collect()
 }
 
 #[test]

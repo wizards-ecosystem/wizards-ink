@@ -1,3 +1,5 @@
+pub(in crate::check) use projection::{BindingCollector, Projection};
+
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
@@ -18,6 +20,12 @@ struct Coordinate {
     ordinal: u32,
 }
 
+impl Retirement for Coordinate {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [])
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Group {
     owner: usize,
@@ -25,9 +33,21 @@ struct Group {
     end: u32,
 }
 
+impl Retirement for Group {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [])
+    }
+}
+
 pub(in crate::check) struct Owner {
     pub(in crate::check) key: Arc<Identity>,
     pub(in crate::check) span: Span,
+}
+
+impl Retirement for Owner {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.key])
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -35,6 +55,12 @@ pub(in crate::check) struct Node {
     pub(in crate::check) owner: usize,
     pub(in crate::check) span: Span,
     pub(in crate::check) ordinal: u32,
+}
+
+impl Retirement for Node {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [])
+    }
 }
 
 pub(in crate::check) struct ModuleCoordinates {
@@ -46,37 +72,74 @@ pub(in crate::check) struct ModuleCoordinates {
     pattern_ids: HashMap<Coordinate, PatId>,
 }
 
-pub(in crate::check) struct CoordinateData {
-    pub(in crate::check) modules: Vec<ModuleCoordinates>,
-    owners: HashMap<u64, (Vec<(usize, usize)>, u64)>,
-}
-
-pub(in crate::check) struct Coordinates {
-    data: Arc<CoordinateData>,
-    mappings: super::identity::Mappings<(usize, usize)>,
-}
-
-impl std::ops::Deref for Coordinates {
-    type Target = CoordinateData;
-
-    fn deref(&self) -> &Self::Target {
-        &self.data
-    }
-}
-
-impl CoordinateData {
-    pub(in crate::check) fn same_allocation(
-        budget: &dyn Budget,
-        current: &Arc<Self>,
-        captured: &Weak<Self>,
-    ) -> Result<bool, CompilerError> {
-        budget.work(1)?;
-        budget.poll()?;
-        Ok(captured.strong_count() != 0 && std::ptr::eq(captured.as_ptr(), Arc::as_ptr(current)))
-    }
-}
-
 impl ModuleCoordinates {
+    pub(in crate::check) fn owner_at(
+        &self,
+        budget: &dyn Budget,
+        span: Span,
+    ) -> Result<usize, CompilerError> {
+        let (mut low, mut high) = (1, self.owners.len());
+        while low < high {
+            budget.lookup(8)?;
+            let middle = low + (high - low) / 2;
+            if self.owners[middle].span.start <= span.start {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        if low > 1 {
+            let index = low - 1;
+            if span.end <= self.owners[index].span.end {
+                return Ok(index);
+            }
+        }
+        budget.lookup(1)?;
+        if span.end <= self.owners[0].span.end {
+            Ok(0)
+        } else {
+            Err(budget.stop_error(CompilerError::Invalidated))
+        }
+    }
+
+    pub(in crate::check) fn expression(
+        &self,
+        budget: &dyn Budget,
+        owner: usize,
+        span: Span,
+        ordinal: u32,
+    ) -> Result<Option<ExprId>, CompilerError> {
+        budget.lookup(20)?;
+        Ok(self
+            .expression_ids
+            .get(&Coordinate {
+                owner,
+                start: span.start,
+                end: span.end,
+                ordinal,
+            })
+            .copied())
+    }
+
+    pub(in crate::check) fn pattern(
+        &self,
+        budget: &dyn Budget,
+        owner: usize,
+        span: Span,
+        ordinal: u32,
+    ) -> Result<Option<PatId>, CompilerError> {
+        budget.lookup(20)?;
+        Ok(self
+            .pattern_ids
+            .get(&Coordinate {
+                owner,
+                start: span.start,
+                end: span.end,
+                ordinal,
+            })
+            .copied())
+    }
+
     fn new(budget: &dyn Budget, key: &Arc<Identity>, length: usize) -> Result<Self, CompilerError> {
         budget.nodes(6)?;
         let owner = RetirementPermit::new(budget, 1)?;
@@ -123,35 +186,6 @@ impl ModuleCoordinates {
         self.owners
             .push(retire::admit(budget, 1, || Owner { key, span })?);
         Ok(())
-    }
-
-    pub(in crate::check) fn owner_at(
-        &self,
-        budget: &dyn Budget,
-        span: Span,
-    ) -> Result<usize, CompilerError> {
-        let (mut low, mut high) = (1, self.owners.len());
-        while low < high {
-            budget.lookup(8)?;
-            let middle = low + (high - low) / 2;
-            if self.owners[middle].span.start <= span.start {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        if low > 1 {
-            let index = low - 1;
-            if span.end <= self.owners[index].span.end {
-                return Ok(index);
-            }
-        }
-        budget.lookup(1)?;
-        if span.end <= self.owners[0].span.end {
-            Ok(0)
-        } else {
-            Err(budget.stop_error(CompilerError::Invalidated))
-        }
     }
 
     fn build_nodes<I: Copy + Retirement>(
@@ -224,44 +258,49 @@ impl ModuleCoordinates {
         retire::finish(budget, counts, outcome)?;
         Ok((nodes, ids))
     }
+}
 
-    pub(in crate::check) fn expression(
-        &self,
-        budget: &dyn Budget,
-        owner: usize,
-        span: Span,
-        ordinal: u32,
-    ) -> Result<Option<ExprId>, CompilerError> {
-        budget.lookup(20)?;
-        Ok(self
-            .expression_ids
-            .get(&Coordinate {
-                owner,
-                start: span.start,
-                end: span.end,
-                ordinal,
-            })
-            .copied())
+impl Retirement for ModuleCoordinates {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.owners,
+                &self.expressions,
+                &self.patterns,
+                &self.expression_ids,
+                &self.pattern_ids,
+            ],
+        )
     }
+}
 
-    pub(in crate::check) fn pattern(
-        &self,
+pub(in crate::check) struct CoordinateData {
+    pub(in crate::check) modules: Vec<ModuleCoordinates>,
+    owners: HashMap<u64, (Vec<(usize, usize)>, u64)>,
+}
+
+impl CoordinateData {
+    pub(in crate::check) fn same_allocation(
         budget: &dyn Budget,
-        owner: usize,
-        span: Span,
-        ordinal: u32,
-    ) -> Result<Option<PatId>, CompilerError> {
-        budget.lookup(20)?;
-        Ok(self
-            .pattern_ids
-            .get(&Coordinate {
-                owner,
-                start: span.start,
-                end: span.end,
-                ordinal,
-            })
-            .copied())
+        current: &Arc<Self>,
+        captured: &Weak<Self>,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(captured.strong_count() != 0 && std::ptr::eq(captured.as_ptr(), Arc::as_ptr(current)))
     }
+}
+
+impl Retirement for CoordinateData {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.modules as &dyn Retirement, &self.owners])
+    }
+}
+
+pub(in crate::check) struct Coordinates {
+    data: Arc<CoordinateData>,
+    mappings: super::identity::Mappings<(usize, usize)>,
 }
 
 impl Coordinates {
@@ -273,14 +312,6 @@ impl Coordinates {
         let owner = RetirementPermit::new(budget, 1)?;
         budget.poll()?;
         Ok(owner.create(|| Arc::downgrade(&self.data)).into_inner())
-    }
-
-    fn same_data(
-        &self,
-        budget: &dyn Budget,
-        captured: &Weak<CoordinateData>,
-    ) -> Result<bool, CompilerError> {
-        CoordinateData::same_allocation(budget, &self.data, captured)
     }
 
     pub(in crate::check) fn create(
@@ -441,6 +472,7 @@ impl Coordinates {
         let data = handle.create(|| Arc::new(data)).into_inner();
         Ok(owner.create(|| Self { data, mappings }).into_inner())
     }
+
     pub(in crate::check) fn share_data(
         &self,
         budget: &dyn Budget,
@@ -495,41 +527,21 @@ impl Coordinates {
         }
         Ok(found)
     }
-}
 
-impl Retirement for Owner {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.key])
-    }
-}
-impl Retirement for Node {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [])
-    }
-}
-impl Retirement for ModuleCoordinates {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(
-            budget,
-            [
-                &self.owners,
-                &self.expressions,
-                &self.patterns,
-                &self.expression_ids,
-                &self.pattern_ids,
-            ],
-        )
-    }
-}
-impl Retirement for CoordinateData {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.modules as &dyn Retirement, &self.owners])
+    fn same_data(
+        &self,
+        budget: &dyn Budget,
+        captured: &Weak<CoordinateData>,
+    ) -> Result<bool, CompilerError> {
+        CoordinateData::same_allocation(budget, &self.data, captured)
     }
 }
 
-impl Retirement for Arc<CoordinateData> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+impl std::ops::Deref for Coordinates {
+    type Target = CoordinateData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
     }
 }
 
@@ -539,18 +551,11 @@ impl Retirement for Coordinates {
     }
 }
 
-impl Retirement for Coordinate {
+impl Retirement for Arc<CoordinateData> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [])
+        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
     }
 }
-impl Retirement for Group {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [])
-    }
-}
-
-pub(in crate::check) use projection::{BindingCollector, Projection};
 
 mod projection {
     use std::cell::{Cell, RefCell};

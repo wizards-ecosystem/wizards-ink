@@ -1,126 +1,8 @@
-use super::*;
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
+use super::*;
+
 impl Compiler<'_> {
-    fn inout_for(&mut self, pat: PatId, iterable: ExprId, body: ExprId, span: Span) {
-        let module = self.module();
-        let mark = self.mark();
-        let element_ty = self.tables(module).pat_tys[&pat].clone();
-        let element_scalar = scalar_type(&element_ty);
-        let collection_ownership = self.ownership_class(
-            module,
-            &Ty::List(Box::new(element_ty)),
-            &self.frames.last().expect("an iteration body").param_bounds,
-        );
-        self.place_of(
-            iterable,
-            Box::new(move |this, (root, collection_path)| {
-                let index = this.temp();
-                let limit = this.temp();
-                let collection = this.temp();
-                this.emit(Op::Int(index, 0), span);
-                this.note_ownership(collection, collection_ownership);
-                this.emit(
-                    Op::Load(
-                        collection,
-                        Operand {
-                            place: Place {
-                                root,
-                                path: collection_path,
-                            },
-                            mode: if collection_ownership == OwnershipClass::Linear {
-                                OperandMode::Borrow
-                            } else {
-                                OperandMode::Copy
-                            },
-                        },
-                    ),
-                    span,
-                );
-                this.emit(Op::IterLen(limit, collection), span);
-                this.emit(Op::Release(collection), span);
-
-                let mut element_path = this.program.paths[collection_path as usize].clone();
-                element_path.push(Proj::Index(index));
-                let element_path = this.intern_path(element_path);
-                let Some(PatRes::Binding(binder)) = this.tables(module).pat_res.get(&pat) else {
-                    unreachable!("a mutating iteration binder survived checking without one slot")
-                };
-                let binder = *binder;
-                let commit = InoutCommit {
-                    root,
-                    path: element_path,
-                    binder,
-                };
-
-                let top = this.here();
-                let exit = this.emit(Op::JumpIfIntGe(index, limit, 0), span);
-                let ownership = this
-                    .frames
-                    .last()
-                    .expect("an iteration body")
-                    .slot_ownership[binder as usize];
-                this.note_ownership(binder, ownership);
-                this.set_scalar_hint(binder, element_scalar);
-                let acquisition = this.here() as usize;
-                this.emit(
-                    Op::Load(
-                        binder,
-                        Operand {
-                            place: Place {
-                                root,
-                                path: element_path,
-                            },
-                            mode: OperandMode::Move,
-                        },
-                    ),
-                    span,
-                );
-
-                this.frame()
-                    .acquisitions
-                    .push(super::super::memory::Acquisition {
-                        pc: acquisition,
-                        reg: binder,
-                        binding: true,
-                    });
-                let scopes = this.frame().scopes.len() as u32;
-                this.frame().loops.push(LoopCtx {
-                    scopes,
-                    breaks: Vec::new(),
-                    continues: Vec::new(),
-                    inout: Some(commit),
-                });
-                let scratch = this.temp();
-                this.after_expr(body, scratch, move |this| {
-                    if !matches!(this.ast(module).expr(body).kind, ExprKind::Block(_)) {
-                        this.abandon(this.ast(module).expr(body).span);
-                    }
-                    let ctx = this.frame().loops.pop().expect("loop");
-
-                    let step = this.here();
-                    this.emit_inout_commit(commit, span);
-                    this.emit(Op::IncrementInt(index, top), span);
-
-                    let break_step = this.here();
-                    this.emit_inout_commit(commit, span);
-                    let break_exit = this.emit(Op::Jump(0), span);
-
-                    let end = this.here();
-                    this.patch(exit, end);
-                    this.patch(break_exit, end);
-                    for jump in ctx.breaks {
-                        this.patch(jump, break_step);
-                    }
-                    for jump in ctx.continues {
-                        this.patch(jump, step);
-                    }
-                    this.release(mark);
-                });
-            }),
-        );
-    }
-
     pub(super) fn loop_stmt(&mut self, loop_kind: ast::LoopKind, span: Span) {
         match loop_kind {
             ast::LoopKind::Iter {
@@ -392,5 +274,124 @@ impl Compiler<'_> {
                 });
             }
         }
+    }
+
+    fn inout_for(&mut self, pat: PatId, iterable: ExprId, body: ExprId, span: Span) {
+        let module = self.module();
+        let mark = self.mark();
+        let element_ty = self.tables(module).pat_tys[&pat].clone();
+        let element_scalar = scalar_type(&element_ty);
+        let collection_ownership = self.ownership_class(
+            module,
+            &Ty::List(Box::new(element_ty)),
+            &self.frames.last().expect("an iteration body").param_bounds,
+        );
+        self.place_of(
+            iterable,
+            Box::new(move |this, (root, collection_path)| {
+                let index = this.temp();
+                let limit = this.temp();
+                let collection = this.temp();
+                this.emit(Op::Int(index, 0), span);
+                this.note_ownership(collection, collection_ownership);
+                this.emit(
+                    Op::Load(
+                        collection,
+                        Operand {
+                            place: Place {
+                                root,
+                                path: collection_path,
+                            },
+                            mode: if collection_ownership == OwnershipClass::Linear {
+                                OperandMode::Borrow
+                            } else {
+                                OperandMode::Copy
+                            },
+                        },
+                    ),
+                    span,
+                );
+                this.emit(Op::IterLen(limit, collection), span);
+                this.emit(Op::Release(collection), span);
+
+                let mut element_path = this.program.paths[collection_path as usize].clone();
+                element_path.push(Proj::Index(index));
+                let element_path = this.intern_path(element_path);
+                let Some(PatRes::Binding(binder)) = this.tables(module).pat_res.get(&pat) else {
+                    unreachable!("a mutating iteration binder survived checking without one slot")
+                };
+                let binder = *binder;
+                let commit = InoutCommit {
+                    root,
+                    path: element_path,
+                    binder,
+                };
+
+                let top = this.here();
+                let exit = this.emit(Op::JumpIfIntGe(index, limit, 0), span);
+                let ownership = this
+                    .frames
+                    .last()
+                    .expect("an iteration body")
+                    .slot_ownership[binder as usize];
+                this.note_ownership(binder, ownership);
+                this.set_scalar_hint(binder, element_scalar);
+                let acquisition = this.here() as usize;
+                this.emit(
+                    Op::Load(
+                        binder,
+                        Operand {
+                            place: Place {
+                                root,
+                                path: element_path,
+                            },
+                            mode: OperandMode::Move,
+                        },
+                    ),
+                    span,
+                );
+
+                this.frame()
+                    .acquisitions
+                    .push(super::super::memory::Acquisition {
+                        pc: acquisition,
+                        reg: binder,
+                        binding: true,
+                    });
+                let scopes = this.frame().scopes.len() as u32;
+                this.frame().loops.push(LoopCtx {
+                    scopes,
+                    breaks: Vec::new(),
+                    continues: Vec::new(),
+                    inout: Some(commit),
+                });
+                let scratch = this.temp();
+                this.after_expr(body, scratch, move |this| {
+                    if !matches!(this.ast(module).expr(body).kind, ExprKind::Block(_)) {
+                        this.abandon(this.ast(module).expr(body).span);
+                    }
+                    let ctx = this.frame().loops.pop().expect("loop");
+
+                    let step = this.here();
+                    this.emit_inout_commit(commit, span);
+                    this.emit(Op::IncrementInt(index, top), span);
+
+                    let break_step = this.here();
+                    this.emit_inout_commit(commit, span);
+                    let break_exit = this.emit(Op::Jump(0), span);
+
+                    let end = this.here();
+                    this.patch(exit, end);
+                    this.patch(break_exit, end);
+                    for jump in ctx.breaks {
+                        this.patch(jump, break_step);
+                    }
+                    for jump in ctx.continues {
+                        this.patch(jump, step);
+                    }
+                    this.release(mark);
+                });
+            }),
+        );
     }
 }

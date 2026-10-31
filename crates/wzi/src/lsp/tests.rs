@@ -1,10 +1,3 @@
-use std::io::Cursor;
-
-use serde_json::{Value, json};
-use wizc::compiler_control::{CompilerLimits, CompilerProfile};
-
-use crate::lsp::identity::to_uri;
-
 #[path = "tests/documents.rs"]
 mod documents;
 #[path = "tests/features.rs"]
@@ -17,6 +10,15 @@ mod metering;
 mod protocol;
 #[path = "tests/transport.rs"]
 mod transport;
+
+use std::io::Cursor;
+
+use serde_json::{Value, json};
+use wizc::compiler_control::{CompilerLimits, CompilerProfile};
+
+use crate::lsp::identity::to_uri;
+
+pub(super) const BROKEN: &str = "fn main() {\n    print(\"hi\")\n}\n";
 
 pub(super) fn request_profile(work: u64, storage: u64) -> CompilerProfile {
     CompilerLimits {
@@ -142,5 +144,3 @@ pub(super) fn reply(out: &[Value], id: i64) -> Value {
         .unwrap_or_else(|| panic!("a reply to {id}"))
         .clone()
 }
-
-pub(super) const BROKEN: &str = "fn main() {\n    print(\"hi\")\n}\n";

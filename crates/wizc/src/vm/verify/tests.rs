@@ -1,5 +1,6 @@
+mod failure;
+
 use super::*;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use crate::ast::{ClosureId, ItemId};
 use crate::check::types::{BuiltinId, ModuleId, StructId};
@@ -7,8 +8,14 @@ use crate::check::world::Builtin;
 use crate::project;
 use crate::span::Span;
 use crate::vm::code::{CleanupDrop, Writeback};
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
-mod failure;
+const COPY_PLANS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
+     let count = fn(ys: List<T>) -> Int { ys.len() }\n\
+     count(xs)\n\
+     }\n\
+     fn wrap<U>(xs: List<U>) -> Int {\n pick(xs)\n}\n\
+     fn main() {\n let _ = pick([1])\n let _ = wrap([2])\n}\n";
 
 fn program(code: Vec<Op>) -> Program {
     Program {
@@ -75,6 +82,109 @@ fn compile_source(source: &str) -> Program {
 
 fn verify_program(program: &Program) -> Result<(), ExecutionError> {
     verify(program)
+}
+
+fn scope_plan(slot: Reg) -> CleanupPlan {
+    CleanupPlan {
+        retiring: None,
+        vacancies: Vec::new(),
+        entries: vec![CleanupDrop {
+            slot,
+            moved: Vec::new(),
+        }],
+        kind: PlanKind::Scope,
+    }
+}
+
+fn pending_plan(resume: u32) -> CleanupPlan {
+    CleanupPlan {
+        retiring: None,
+        vacancies: Vec::new(),
+        entries: Vec::new(),
+        kind: PlanKind::PendingCall { resume },
+    }
+}
+
+/// One builtin call writing parameter zero back to local zero, under the
+/// pending-call plan at index 1: the smallest program with a return plan.
+fn writeback_program() -> Program {
+    let mut program = program(vec![
+        Op::Call(1, Callee::Builtin(BuiltinId(0)), 1, 1, 1),
+        Op::Return(1),
+    ]);
+    let body = &mut program.bodies[0];
+    body.params = vec![
+        crate::vm::code::ParamDecl {
+            mode: crate::vm::code::ParamMode::ByValue,
+            ownership: crate::vm::code::OwnershipClass::Counted
+        };
+        1
+    ];
+    body.registers = 2;
+    body.scalar = vec![false; 2];
+    body.scalar_types = vec![None; 2];
+    body.unwind[0] = 1;
+    program.cleanups.push(pending_plan(0));
+    program.builtins.push(crate::vm::code::BuiltinDecl {
+        kind: Builtin::ListPush,
+        first_inout: true,
+        first_read: false,
+    });
+    program.paths.push(Vec::new());
+    program.writebacks.push(vec![Writeback {
+        param: 0,
+        ownership: crate::vm::code::OwnershipClass::Counted,
+        source: crate::vm::code::Operand {
+            place: crate::vm::code::Place {
+                root: Root::Local(0),
+                path: 0,
+            },
+            mode: crate::vm::code::Mode::Move,
+        },
+        span: Span::new(0, 0),
+        return_plan: 0,
+    }]);
+    program
+}
+
+fn refused(program: &Program) -> &'static str {
+    match verify_program(program) {
+        Err(ExecutionError::InvalidBytecode { invariant, .. }) => invariant,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The closure instruction of `body`, with its pc and target.
+fn closure_op(program: &Program, body: BodyId) -> (usize, BodyId) {
+    program
+        .body(body)
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(pc, op)| match *op {
+            Op::Closure(_, target, _) => Some((pc, target)),
+            _ => None,
+        })
+        .expect("the body creates a closure")
+}
+
+/// The general body of `name` and its first default fill, with its pc.
+fn general_default(program: &Program, name: &str) -> (BodyId, usize, Reg, BodyId) {
+    (0..program.bodies().len())
+        .map(|index| BodyId(index as u32))
+        .filter(|body| program.body(*body).name == name && !program.copy_of.contains_key(body))
+        .find_map(|body| {
+            program
+                .body(body)
+                .code
+                .iter()
+                .enumerate()
+                .find_map(|(pc, op)| match *op {
+                    Op::CallDefault(dst, default) => Some((body, pc, dst, default)),
+                    _ => None,
+                })
+        })
+        .expect("the general body fills a default")
 }
 
 #[test]
@@ -188,69 +298,6 @@ fn constant_and_test_entries_cannot_assume_unsupplied_parameters() {
             })
         );
     }
-}
-
-fn scope_plan(slot: Reg) -> CleanupPlan {
-    CleanupPlan {
-        retiring: None,
-        vacancies: Vec::new(),
-        entries: vec![CleanupDrop {
-            slot,
-            moved: Vec::new(),
-        }],
-        kind: PlanKind::Scope,
-    }
-}
-
-fn pending_plan(resume: u32) -> CleanupPlan {
-    CleanupPlan {
-        retiring: None,
-        vacancies: Vec::new(),
-        entries: Vec::new(),
-        kind: PlanKind::PendingCall { resume },
-    }
-}
-
-/// One builtin call writing parameter zero back to local zero, under the
-/// pending-call plan at index 1: the smallest program with a return plan.
-fn writeback_program() -> Program {
-    let mut program = program(vec![
-        Op::Call(1, Callee::Builtin(BuiltinId(0)), 1, 1, 1),
-        Op::Return(1),
-    ]);
-    let body = &mut program.bodies[0];
-    body.params = vec![
-        crate::vm::code::ParamDecl {
-            mode: crate::vm::code::ParamMode::ByValue,
-            ownership: crate::vm::code::OwnershipClass::Counted
-        };
-        1
-    ];
-    body.registers = 2;
-    body.scalar = vec![false; 2];
-    body.scalar_types = vec![None; 2];
-    body.unwind[0] = 1;
-    program.cleanups.push(pending_plan(0));
-    program.builtins.push(crate::vm::code::BuiltinDecl {
-        kind: Builtin::ListPush,
-        first_inout: true,
-        first_read: false,
-    });
-    program.paths.push(Vec::new());
-    program.writebacks.push(vec![Writeback {
-        param: 0,
-        ownership: crate::vm::code::OwnershipClass::Counted,
-        source: crate::vm::code::Operand {
-            place: crate::vm::code::Place {
-                root: Root::Local(0),
-                path: 0,
-            },
-            mode: crate::vm::code::Mode::Move,
-        },
-        span: Span::new(0, 0),
-        return_plan: 0,
-    }]);
-    program
 }
 
 #[test]
@@ -970,34 +1017,6 @@ fn snapshots_refuse_borrow_and_nonempty_source_places() {
     }
 }
 
-const COPY_PLANS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
-     let count = fn(ys: List<T>) -> Int { ys.len() }\n\
-     count(xs)\n\
-     }\n\
-     fn wrap<U>(xs: List<U>) -> Int {\n pick(xs)\n}\n\
-     fn main() {\n let _ = pick([1])\n let _ = wrap([2])\n}\n";
-
-fn refused(program: &Program) -> &'static str {
-    match verify_program(program) {
-        Err(ExecutionError::InvalidBytecode { invariant, .. }) => invariant,
-        other => panic!("{other:?}"),
-    }
-}
-
-/// The closure instruction of `body`, with its pc and target.
-fn closure_op(program: &Program, body: BodyId) -> (usize, BodyId) {
-    program
-        .body(body)
-        .code
-        .iter()
-        .enumerate()
-        .find_map(|(pc, op)| match *op {
-            Op::Closure(_, target, _) => Some((pc, target)),
-            _ => None,
-        })
-        .expect("the body creates a closure")
-}
-
 #[test]
 fn a_closure_and_a_default_run_the_plan_of_their_creator() {
     let program = compile_source(COPY_PLANS);
@@ -1049,25 +1068,6 @@ fn a_closure_and_a_default_run_the_plan_of_their_creator() {
         refused(&changed),
         "a default runs the plan of the call it fills"
     );
-}
-
-/// The general body of `name` and its first default fill, with its pc.
-fn general_default(program: &Program, name: &str) -> (BodyId, usize, Reg, BodyId) {
-    (0..program.bodies().len())
-        .map(|index| BodyId(index as u32))
-        .filter(|body| program.body(*body).name == name && !program.copy_of.contains_key(body))
-        .find_map(|body| {
-            program
-                .body(body)
-                .code
-                .iter()
-                .enumerate()
-                .find_map(|(pc, op)| match *op {
-                    Op::CallDefault(dst, default) => Some((body, pc, dst, default)),
-                    _ => None,
-                })
-        })
-        .expect("the general body fills a default")
 }
 
 #[test]

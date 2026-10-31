@@ -147,14 +147,6 @@ impl Table {
     }
 }
 
-fn replace(budget: &dyn Budget, slot: &mut Formula, next: Formula) -> Result<bool> {
-    let changed = !slot.equal(budget, &next)?;
-    slot.prepare_drop(budget)?;
-    budget.work(1)?;
-    *slot = next;
-    Ok(changed)
-}
-
 enum Step<'ty> {
     Enter(&'ty Ty),
     Tuple(usize),
@@ -205,4 +197,12 @@ impl<'pending> Walk<'pending> {
         self.values.push(value);
         Ok(())
     }
+}
+
+fn replace(budget: &dyn Budget, slot: &mut Formula, next: Formula) -> Result<bool> {
+    let changed = !slot.equal(budget, &next)?;
+    slot.prepare_drop(budget)?;
+    budget.work(1)?;
+    *slot = next;
+    Ok(changed)
 }

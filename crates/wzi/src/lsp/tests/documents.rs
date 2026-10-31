@@ -1,3 +1,5 @@
+use super::*;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 
@@ -8,8 +10,6 @@ use crate::lsp::documents::diagnostic_publications;
 use crate::lsp::identity::to_uri;
 use crate::queries::QueryError;
 use crate::serve::tests::{PROGRAM, scratch};
-
-use super::*;
 
 fn stage_changed_document(
     request: &CompilerRequest,

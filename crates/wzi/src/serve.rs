@@ -13,6 +13,20 @@ use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use crate::queries::{ParamRule, ParamType, QUERIES, QueryError, Service, prepare_query_error};
 use crate::wire::{Line, MAX_MESSAGE_BYTES};
 
+#[derive(serde::Serialize)]
+struct SuccessResponse<'id, T: ?Sized> {
+    id: &'id Value,
+    ok: bool,
+    result: &'id T,
+}
+
+#[derive(serde::Serialize)]
+struct ErrorResponse<'id> {
+    id: &'id Value,
+    ok: bool,
+    error: &'id QueryError,
+}
+
 #[cfg(test)]
 pub(crate) fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
     run_with_profile(CompilerProfile::default(), input, out)
@@ -26,15 +40,6 @@ pub(crate) fn run_with_profile(
     #[cfg(feature = "stack-profile")]
     wizc::stack_profile::sample("service.serve");
     run_with_limits(profile, input, out, MAX_MESSAGE_BYTES)
-}
-
-#[cfg(test)]
-fn run_with_limit(
-    input: &mut dyn BufRead,
-    out: &mut dyn Write,
-    message_limit: usize,
-) -> std::io::Result<()> {
-    run_with_limits(CompilerProfile::default(), input, out, message_limit)
 }
 
 fn run_with_limits(
@@ -123,6 +128,22 @@ fn run_with_limits(
     }
 }
 
+fn respond_error<E: serde::Serialize + ?Sized>(
+    out: &mut dyn Write,
+    id: &Value,
+    error: &E,
+) -> std::io::Result<()> {
+    let payload = json!({ "id": id, "ok": false, "error": error });
+    writeln!(out, "{payload}")?;
+    out.flush()
+}
+
+fn respond_success(out: &mut dyn Write, id: &Value, result: Value) -> std::io::Result<()> {
+    let payload = json!({ "id": id, "ok": true, "result": result });
+    writeln!(out, "{payload}")?;
+    out.flush()
+}
+
 fn prepare_response<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     id: &Value,
@@ -136,29 +157,6 @@ fn prepare_response<T: serde::Serialize + ?Sized>(
             result,
         },
     )?)
-}
-
-#[derive(serde::Serialize)]
-struct SuccessResponse<'id, T: ?Sized> {
-    id: &'id Value,
-    ok: bool,
-    result: &'id T,
-}
-
-#[derive(serde::Serialize)]
-struct ErrorResponse<'id> {
-    id: &'id Value,
-    ok: bool,
-    error: &'id QueryError,
-}
-
-fn prepare_json<T: serde::Serialize + ?Sized>(
-    request: &CompilerRequest,
-    value: &T,
-) -> Result<String, wizc::compiler_control::CompilerError> {
-    let mut answer = request.answer()?;
-    answer.push_json(value)?;
-    answer.finish()
 }
 
 fn respond_with_request(
@@ -191,20 +189,22 @@ fn respond_with_request(
     }
 }
 
-fn respond_success(out: &mut dyn Write, id: &Value, result: Value) -> std::io::Result<()> {
-    let payload = json!({ "id": id, "ok": true, "result": result });
-    writeln!(out, "{payload}")?;
-    out.flush()
+fn prepare_json<T: serde::Serialize + ?Sized>(
+    request: &CompilerRequest,
+    value: &T,
+) -> Result<String, wizc::compiler_control::CompilerError> {
+    let mut answer = request.answer()?;
+    answer.push_json(value)?;
+    answer.finish()
 }
 
-fn respond_error<E: serde::Serialize + ?Sized>(
+#[cfg(test)]
+fn run_with_limit(
+    input: &mut dyn BufRead,
     out: &mut dyn Write,
-    id: &Value,
-    error: &E,
+    message_limit: usize,
 ) -> std::io::Result<()> {
-    let payload = json!({ "id": id, "ok": false, "error": error });
-    writeln!(out, "{payload}")?;
-    out.flush()
+    run_with_limits(CompilerProfile::default(), input, out, message_limit)
 }
 
 #[cfg(test)]

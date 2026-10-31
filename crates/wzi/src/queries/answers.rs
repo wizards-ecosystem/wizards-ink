@@ -17,6 +17,58 @@ pub(crate) enum QueryError {
     Compiler(CompilerError),
 }
 
+impl QueryError {
+    pub(crate) fn retire_with_request(
+        self,
+        request: &CompilerRequest,
+    ) -> Result<(), CompilerError> {
+        match self {
+            Self::Request(message) => message.retire_with_request(request),
+            Self::Compiler(CompilerError::Load(error)) => match request.poll() {
+                Ok(()) => error.retire_with_request(request),
+                Err(sticky) => {
+                    drop(error);
+                    Err(sticky)
+                }
+            },
+            Self::Compiler(error) => {
+                drop(error);
+                match request.poll() {
+                    Err(error) => Err(error),
+                    Ok(()) => Err(request.fail(CompilerError::Invalidated)),
+                }
+            }
+        }
+    }
+}
+
+impl From<CompilerError> for QueryError {
+    fn from(error: CompilerError) -> Self {
+        Self::Compiler(error)
+    }
+}
+
+impl fmt::Display for QueryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Request(message) => formatter.write_str(message),
+            Self::Compiler(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for QueryError {}
+
+impl serde::Serialize for QueryError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Request(message) => serializer.serialize_str(message),
+            Self::Compiler(CompilerError::Load(error)) => serializer.serialize_str(&error.message),
+            Self::Compiler(error) => serde::Serialize::serialize(error, serializer),
+        }
+    }
+}
+
 pub(crate) enum QueryAnswer<'request> {
     Files {
         files: Vec<String>,
@@ -47,50 +99,6 @@ pub(crate) enum QueryAnswer<'request> {
     },
     Explained(Vec<&'static str>),
     Sarif(OwnedSarifReport<'request>),
-}
-
-impl serde::Serialize for QueryAnswer<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Files { files, workspace } => FilesAnswer {
-                files,
-                workspace: workspace.as_deref(),
-            }
-            .serialize(serializer),
-            Self::Edited => EditedAnswer { ok: true }.serialize(serializer),
-            Self::Closed => ClosedAnswer { closed: true }.serialize(serializer),
-            Self::Diagnostics(found) => found.serialize(serializer),
-            Self::TypeAt(ty) => TypeAnswer { ty }.serialize(serializer),
-            Self::ExpectedType(expected_type) => {
-                ExpectedTypeAnswer { expected_type }.serialize(serializer)
-            }
-            Self::AllowedEffects(allowed_effects) => {
-                AllowedEffectsAnswer { allowed_effects }.serialize(serializer)
-            }
-            Self::Symbols(symbols) => symbols.serialize(serializer),
-            Self::Hover(hover) => hover.serialize(serializer),
-            Self::Definition(definition) => definition.serialize(serializer),
-            Self::Rename(change) => change.serialize(serializer),
-            Self::Holes(holes) => holes.serialize(serializer),
-            Self::Fits(hole) => hole.serialize(serializer),
-            Self::ContextFor(context) => context.serialize(serializer),
-            Self::PrefixTypability(answer) => answer.serialize(serializer),
-            Self::Effects(effects) => effects.serialize(serializer),
-            Self::Capabilities(manifest) => manifest.serialize(serializer),
-            Self::AuthorityTransition(transition) => transition.serialize(serializer),
-            Self::Formatted(text) => FormattedAnswer { text }.serialize(serializer),
-            Self::FormatDiagnostics(diagnostics) => {
-                FormatDiagnosticsAnswer { diagnostics }.serialize(serializer)
-            }
-            Self::Explain { code, explanation } => ExplainAnswer {
-                code,
-                explanation: *explanation,
-            }
-            .serialize(serializer),
-            Self::Explained(codes) => codes.serialize(serializer),
-            Self::Sarif(report) => report.serialize(serializer),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -137,14 +145,48 @@ impl QueryAnswer<'_> {
     }
 }
 
-pub(crate) fn prepare_query_answer<'request, R>(
-    request: &'request CompilerRequest,
-    answer: QueryAnswer<'request>,
-    prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
-) -> Result<R, QueryError> {
-    let response = request.run_external_callback(|| prepare(&answer));
-    answer.retire_with_request(request)?;
-    response
+impl serde::Serialize for QueryAnswer<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Files { files, workspace } => FilesAnswer {
+                files,
+                workspace: workspace.as_deref(),
+            }
+            .serialize(serializer),
+            Self::Edited => EditedAnswer { ok: true }.serialize(serializer),
+            Self::Closed => ClosedAnswer { closed: true }.serialize(serializer),
+            Self::Diagnostics(found) => found.serialize(serializer),
+            Self::TypeAt(ty) => TypeAnswer { ty }.serialize(serializer),
+            Self::ExpectedType(expected_type) => {
+                ExpectedTypeAnswer { expected_type }.serialize(serializer)
+            }
+            Self::AllowedEffects(allowed_effects) => {
+                AllowedEffectsAnswer { allowed_effects }.serialize(serializer)
+            }
+            Self::Symbols(symbols) => symbols.serialize(serializer),
+            Self::Hover(hover) => hover.serialize(serializer),
+            Self::Definition(definition) => definition.serialize(serializer),
+            Self::Rename(change) => change.serialize(serializer),
+            Self::Holes(holes) => holes.serialize(serializer),
+            Self::Fits(hole) => hole.serialize(serializer),
+            Self::ContextFor(context) => context.serialize(serializer),
+            Self::PrefixTypability(answer) => answer.serialize(serializer),
+            Self::Effects(effects) => effects.serialize(serializer),
+            Self::Capabilities(manifest) => manifest.serialize(serializer),
+            Self::AuthorityTransition(transition) => transition.serialize(serializer),
+            Self::Formatted(text) => FormattedAnswer { text }.serialize(serializer),
+            Self::FormatDiagnostics(diagnostics) => {
+                FormatDiagnosticsAnswer { diagnostics }.serialize(serializer)
+            }
+            Self::Explain { code, explanation } => ExplainAnswer {
+                code,
+                explanation: *explanation,
+            }
+            .serialize(serializer),
+            Self::Explained(codes) => codes.serialize(serializer),
+            Self::Sarif(report) => report.serialize(serializer),
+        }
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -196,45 +238,14 @@ struct ExplainAnswer<'code> {
     explanation: Option<&'static str>,
 }
 
-impl From<CompilerError> for QueryError {
-    fn from(error: CompilerError) -> Self {
-        Self::Compiler(error)
-    }
-}
-
-impl QueryError {
-    pub(crate) fn retire_with_request(
-        self,
-        request: &CompilerRequest,
-    ) -> Result<(), CompilerError> {
-        match self {
-            Self::Request(message) => message.retire_with_request(request),
-            Self::Compiler(CompilerError::Load(error)) => match request.poll() {
-                Ok(()) => error.retire_with_request(request),
-                Err(sticky) => {
-                    drop(error);
-                    Err(sticky)
-                }
-            },
-            Self::Compiler(error) => {
-                drop(error);
-                match request.poll() {
-                    Err(error) => Err(error),
-                    Ok(()) => Err(request.fail(CompilerError::Invalidated)),
-                }
-            }
-        }
-    }
-}
-
-pub(crate) fn request_error(
-    request: &CompilerRequest,
-    arguments: fmt::Arguments<'_>,
-) -> QueryError {
-    match request.format_temporary_text(arguments) {
-        Ok(message) => QueryError::Request(message),
-        Err(error) => QueryError::Compiler(error),
-    }
+pub(crate) fn prepare_query_answer<'request, R>(
+    request: &'request CompilerRequest,
+    answer: QueryAnswer<'request>,
+    prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+) -> Result<R, QueryError> {
+    let response = request.run_external_callback(|| prepare(&answer));
+    answer.retire_with_request(request)?;
+    response
 }
 
 pub(crate) fn prepare_query_error<R>(
@@ -268,27 +279,6 @@ pub(crate) fn publish_prepared_query<T>(
     }
 }
 
-impl fmt::Display for QueryError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Request(message) => formatter.write_str(message),
-            Self::Compiler(error) => error.fmt(formatter),
-        }
-    }
-}
-
-impl std::error::Error for QueryError {}
-
-impl serde::Serialize for QueryError {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Request(message) => serializer.serialize_str(message),
-            Self::Compiler(CompilerError::Load(error)) => serializer.serialize_str(&error.message),
-            Self::Compiler(error) => serde::Serialize::serialize(error, serializer),
-        }
-    }
-}
-
 pub(crate) fn rename_query_error(
     request: &CompilerRequest,
     error: wizc::api::RenameError,
@@ -305,5 +295,15 @@ pub(crate) fn rename_query_error(
             }
         }
         wizc::api::RenameError::Compiler(error) => QueryError::Compiler(error),
+    }
+}
+
+pub(crate) fn request_error(
+    request: &CompilerRequest,
+    arguments: fmt::Arguments<'_>,
+) -> QueryError {
+    match request.format_temporary_text(arguments) {
+        Ok(message) => QueryError::Request(message),
+        Err(error) => QueryError::Compiler(error),
     }
 }

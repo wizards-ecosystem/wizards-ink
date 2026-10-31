@@ -5,44 +5,6 @@ use serde_json::{Value, json};
 use wizc::QueryCounts;
 use wizc::api::Session;
 
-fn timed<T>(work: impl FnOnce() -> T) -> (T, u128) {
-    let started = Instant::now();
-    let value = work();
-    (value, started.elapsed().as_nanos())
-}
-
-fn delta(after: QueryCounts, before: QueryCounts) -> Value {
-    json!({
-        "lex": after.lex - before.lex,
-        "parse": after.parse - before.parse,
-        "lower": after.lower - before.lower,
-        "analyze": after.analyze - before.analyze,
-        "check": after.check - before.check,
-    })
-}
-
-fn file_ending(session: &Session, ending: &str) -> String {
-    session
-        .files()
-        .expect("file query completes")
-        .into_iter()
-        .find(|file| file.replace('\\', "/").ends_with(ending))
-        .unwrap_or_else(|| panic!("project has {ending}"))
-}
-
-fn insert_after_function_open(source: &str, name: &str) -> String {
-    let function = source
-        .find(name)
-        .unwrap_or_else(|| panic!("source has {name}"));
-    let open = source[function..]
-        .find('{')
-        .map(|offset| function + offset + 1)
-        .expect("function has a body");
-    let mut edited = source.to_string();
-    edited.insert(open, '\n');
-    edited
-}
-
 fn main() {
     let root = std::env::args()
         .nth(1)
@@ -151,4 +113,42 @@ fn main() {
         }))
         .expect("measurement serializes")
     );
+}
+
+fn timed<T>(work: impl FnOnce() -> T) -> (T, u128) {
+    let started = Instant::now();
+    let value = work();
+    (value, started.elapsed().as_nanos())
+}
+
+fn file_ending(session: &Session, ending: &str) -> String {
+    session
+        .files()
+        .expect("file query completes")
+        .into_iter()
+        .find(|file| file.replace('\\', "/").ends_with(ending))
+        .unwrap_or_else(|| panic!("project has {ending}"))
+}
+
+fn insert_after_function_open(source: &str, name: &str) -> String {
+    let function = source
+        .find(name)
+        .unwrap_or_else(|| panic!("source has {name}"));
+    let open = source[function..]
+        .find('{')
+        .map(|offset| function + offset + 1)
+        .expect("function has a body");
+    let mut edited = source.to_string();
+    edited.insert(open, '\n');
+    edited
+}
+
+fn delta(after: QueryCounts, before: QueryCounts) -> Value {
+    json!({
+        "lex": after.lex - before.lex,
+        "parse": after.parse - before.parse,
+        "lower": after.lower - before.lower,
+        "analyze": after.analyze - before.analyze,
+        "check": after.check - before.check,
+    })
 }

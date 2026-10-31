@@ -11,6 +11,27 @@ pub(super) enum UnifyOutcome {
     Mismatch(PrepaidMismatch),
 }
 
+impl UnifyOutcome {
+    pub(super) fn into_compatibility<M: Producer>(self, meter: &M) -> Result<bool, M::Error> {
+        meter.poll()?;
+        match self {
+            Self::Compatible => Ok(true),
+            Self::Mismatch(mismatch) => {
+                mismatch.discard(meter)?;
+                Ok(false)
+            }
+        }
+    }
+
+    fn publish<M: Materializer>(self, meter: &M) -> Result<Result<(), (Ty, Ty)>, M::Error> {
+        meter.poll()?;
+        match self {
+            Self::Compatible => Ok(Ok(())),
+            Self::Mismatch(mismatch) => Ok(Err(mismatch.into_pair())),
+        }
+    }
+}
+
 pub(super) struct PrepaidMismatch {
     left: Ty,
     right: Ty,
@@ -46,27 +67,6 @@ impl PrepaidMismatch {
                 drop(self);
                 stopped?;
                 Err(error)
-            }
-        }
-    }
-}
-
-impl UnifyOutcome {
-    fn publish<M: Materializer>(self, meter: &M) -> Result<Result<(), (Ty, Ty)>, M::Error> {
-        meter.poll()?;
-        match self {
-            Self::Compatible => Ok(Ok(())),
-            Self::Mismatch(mismatch) => Ok(Err(mismatch.into_pair())),
-        }
-    }
-
-    pub(super) fn into_compatibility<M: Producer>(self, meter: &M) -> Result<bool, M::Error> {
-        meter.poll()?;
-        match self {
-            Self::Compatible => Ok(true),
-            Self::Mismatch(mismatch) => {
-                mismatch.discard(meter)?;
-                Ok(false)
             }
         }
     }
@@ -408,13 +408,6 @@ impl Unifier {
     }
 }
 
-fn retire_owner<M: Materializer>(meter: &M, owner: Ty) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.poll()?;
-    drop(owner);
-    Ok(())
-}
-
 fn retire_shells<M: Materializer>(meter: &M, work: usize) -> Result<(), M::Error> {
     meter.work(work)?;
     meter.poll()
@@ -444,13 +437,10 @@ fn retire_whole_pair<M: Producer>(meter: &M, left: Ty, right: Ty) -> Result<(), 
     }
 }
 
-fn drain_pending<M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidWorkspace<OwnedPair>,
-) -> Result<(), M::Error> {
-    while let Some(OwnedPair { left, right }) = pending.pop(meter)? {
-        retire_whole_pair(meter, left, right)?;
-    }
+fn retire_owner<M: Materializer>(meter: &M, owner: Ty) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.poll()?;
+    drop(owner);
     Ok(())
 }
 
@@ -465,6 +455,16 @@ fn schedule_pairs<M: Producer>(
         meter.work(2)?;
         let right = right.pop().expect("a pending right type");
         pending.frame(meter, || OwnedPair { left, right })?;
+    }
+    Ok(())
+}
+
+fn drain_pending<M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidWorkspace<OwnedPair>,
+) -> Result<(), M::Error> {
+    while let Some(OwnedPair { left, right }) = pending.pop(meter)? {
+        retire_whole_pair(meter, left, right)?;
     }
     Ok(())
 }

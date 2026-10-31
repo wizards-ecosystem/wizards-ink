@@ -1,6 +1,8 @@
 use super::*;
-use crate::authority::prepare_capabilities;
+
 use wizc::compiler_control::{CompilerLimits, CompilerUsage};
+
+use crate::authority::prepare_capabilities;
 
 fn missing_path() -> PathBuf {
     let nonce = std::time::SystemTime::now()
@@ -43,6 +45,24 @@ fn limits_for(usage: CompilerUsage) -> CompilerLimits {
         answer_bytes: usage.answer_bytes,
         ..CompilerLimits::V1
     }
+}
+
+fn manifest_fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../wizc/tests/fixtures/embedded/programs/authority")
+        .join(name)
+}
+
+fn published_capabilities(
+    request: &CompilerRequest,
+    path: &Path,
+    json: bool,
+) -> Result<(String, String, bool), CompilerError> {
+    let session = open_session_with_request(request, Some(path))?;
+    let (output, incomplete) = prepare_capabilities(request, &session, json)?;
+    request.try_publish()?;
+    let (stdout, stderr) = output.into_parts();
+    Ok((stdout, stderr, incomplete))
 }
 
 #[test]
@@ -120,24 +140,6 @@ fn missing_file_failure_has_exact_refusal_and_cancellation_boundaries() {
     assert_eq!(error, CompilerError::Cancelled);
     assert_eq!(cancelled.usage(), before);
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
-}
-
-fn manifest_fixture(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../wizc/tests/fixtures/embedded/programs/authority")
-        .join(name)
-}
-
-fn published_capabilities(
-    request: &CompilerRequest,
-    path: &Path,
-    json: bool,
-) -> Result<(String, String, bool), CompilerError> {
-    let session = open_session_with_request(request, Some(path))?;
-    let (output, incomplete) = prepare_capabilities(request, &session, json)?;
-    request.try_publish()?;
-    let (stdout, stderr) = output.into_parts();
-    Ok((stdout, stderr, incomplete))
 }
 
 #[test]

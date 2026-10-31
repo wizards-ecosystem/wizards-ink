@@ -1,7 +1,8 @@
-use super::driver::{Frame, Traversal};
-use super::*;
 use crate::check::types::with_display_in;
 use crate::check::{CallTarget, PatRes};
+
+use super::driver::{Frame, Traversal};
+use super::*;
 
 #[derive(Clone, Copy)]
 enum Item<'stmt> {
@@ -116,6 +117,70 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
+    pub(super) fn report_retirements(&mut self, facts: ScopeFacts) -> Result<(), CompilerError> {
+        for index in 0..facts.retirements.len {
+            self.budget.work(1)?;
+            let RetirementFact::Sent {
+                channel,
+                close,
+                operation,
+            } = self.workspace.retirement_fact(facts, index)
+            else {
+                continue;
+            };
+            let mut settled = false;
+            for other in 0..facts.retirements.len {
+                self.budget.work(1)?;
+                settled = match self.workspace.retirement_fact(facts, other) {
+                    RetirementFact::Drained(drained) => {
+                        self.workspace.channel_cmp(self.budget, drained, channel)?
+                            == Ordering::Equal
+                    }
+                    RetirementFact::Sent {
+                        channel: earlier, ..
+                    } => {
+                        other < index
+                            && self.workspace.channel_cmp(self.budget, earlier, channel)?
+                                == Ordering::Equal
+                    }
+                };
+                if settled {
+                    break;
+                }
+            }
+            if settled {
+                continue;
+            }
+            let Some(param) = self.world.fn_info(close).params.first() else {
+                return Err(self.budget.stop_error(CompilerError::Invalidated));
+            };
+            let channel_name = ChannelName {
+                world: self.world,
+                channel,
+            };
+            let diagnostic = with_display_in(&param.ty, self.world, self.budget, |payload| {
+                retire::diagnostic(
+                    self.budget,
+                    Severity::Error,
+                    "nondeterministic-scope",
+                    facts.scope.span(),
+                    format_args!(
+                        "a `{payload}` left in {channel_name} is closed by whichever task drops \
+                         the channel last"
+                    ),
+                )
+            })?;
+            let diagnostic = self.add_label(
+                diagnostic,
+                facts.module,
+                operation,
+                format_args!("sent here: drain the channel before the scope ends"),
+            )?;
+            self.push_diagnostic(facts.module, diagnostic)?;
+        }
+        self.budget.poll()
+    }
+
     fn received_channel(
         &self,
         module: ModuleId,
@@ -195,15 +260,6 @@ impl<'budget> Checker<'budget, '_> {
             Ok(false)
         })();
         pending.finish(self.budget, result)
-    }
-
-    fn stmt_leaves_early(&self, module: ModuleId, stmt: &ast::Stmt) -> Result<bool, CompilerError> {
-        for child in stmt.expression_children_in(self.budget)? {
-            if self.leaves_early(module, child, true)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
     }
 
     /// Whether the loop whose body is `target` is a statement of `body`, or
@@ -293,67 +349,12 @@ impl<'budget> Checker<'budget, '_> {
         matches!(ast.expr(inner).kind, ExprKind::Block(_)).then_some(inner)
     }
 
-    pub(super) fn report_retirements(&mut self, facts: ScopeFacts) -> Result<(), CompilerError> {
-        for index in 0..facts.retirements.len {
-            self.budget.work(1)?;
-            let RetirementFact::Sent {
-                channel,
-                close,
-                operation,
-            } = self.workspace.retirement_fact(facts, index)
-            else {
-                continue;
-            };
-            let mut settled = false;
-            for other in 0..facts.retirements.len {
-                self.budget.work(1)?;
-                settled = match self.workspace.retirement_fact(facts, other) {
-                    RetirementFact::Drained(drained) => {
-                        self.workspace.channel_cmp(self.budget, drained, channel)?
-                            == Ordering::Equal
-                    }
-                    RetirementFact::Sent {
-                        channel: earlier, ..
-                    } => {
-                        other < index
-                            && self.workspace.channel_cmp(self.budget, earlier, channel)?
-                                == Ordering::Equal
-                    }
-                };
-                if settled {
-                    break;
-                }
+    fn stmt_leaves_early(&self, module: ModuleId, stmt: &ast::Stmt) -> Result<bool, CompilerError> {
+        for child in stmt.expression_children_in(self.budget)? {
+            if self.leaves_early(module, child, true)? {
+                return Ok(true);
             }
-            if settled {
-                continue;
-            }
-            let Some(param) = self.world.fn_info(close).params.first() else {
-                return Err(self.budget.stop_error(CompilerError::Invalidated));
-            };
-            let channel_name = ChannelName {
-                world: self.world,
-                channel,
-            };
-            let diagnostic = with_display_in(&param.ty, self.world, self.budget, |payload| {
-                retire::diagnostic(
-                    self.budget,
-                    Severity::Error,
-                    "nondeterministic-scope",
-                    facts.scope.span(),
-                    format_args!(
-                        "a `{payload}` left in {channel_name} is closed by whichever task drops \
-                         the channel last"
-                    ),
-                )
-            })?;
-            let diagnostic = self.add_label(
-                diagnostic,
-                facts.module,
-                operation,
-                format_args!("sent here: drain the channel before the scope ends"),
-            )?;
-            self.push_diagnostic(facts.module, diagnostic)?;
         }
-        self.budget.poll()
+        Ok(false)
     }
 }

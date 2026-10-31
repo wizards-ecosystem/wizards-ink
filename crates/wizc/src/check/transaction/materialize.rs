@@ -1,11 +1,12 @@
-use super::restore_slots::{MapStorage, RestoreCredit};
-use super::retire::Retirement;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 use crate::compiler_control::allocation::{self, BoxReservation};
 use crate::compiler_control::materialize::{self, Budget};
 use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
+
+use super::restore_slots::{MapStorage, RestoreCredit};
+use super::retire::Retirement;
 
 pub(super) trait Reservation<T> {
     fn write(self, value: T) -> Box<T>;

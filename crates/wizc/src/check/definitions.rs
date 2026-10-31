@@ -9,27 +9,23 @@ pub(super) use body::BodyResult;
 pub(super) use dependencies::LookupRecorder;
 pub(crate) use identity::SourceModule;
 
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
+
+use crate::check::transaction::retire::{self, Retirement};
+use crate::compiler_control::{
+    CompilerError,
+    materialize::{Budget, RetirementPermit, reserve_map, reserve_vec},
+};
+
 pub(crate) struct AuthorityHeaders {
     records: Vec<AuthorityHeader>,
     imports: Vec<String>,
     protected: Vec<String>,
-}
-
-struct AuthorityHeader {
-    key: Arc<identity::Identity>,
-    outline: outline::Outline,
-}
-
-impl Retirement for AuthorityHeader {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.key, &self.outline])
-    }
-}
-
-impl Retirement for AuthorityHeaders {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.records, &self.imports, &self.protected])
-    }
 }
 
 impl AuthorityHeaders {
@@ -76,107 +72,22 @@ impl AuthorityHeaders {
     }
 }
 
-impl super::Checked {
-    pub(crate) fn authority_headers(
-        &self,
-        budget: &dyn Budget,
-        modules: &[crate::project::ModuleData],
-    ) -> Result<AuthorityHeaders, CompilerError> {
-        use crate::ast::Item;
-        use outline::Outline;
-        with_inference_sources(budget, modules, None, |sources| {
-            let keys = identity::DefinitionKeys::create(budget, &self.world, sources)?;
-            let mut records = retire::admit(budget, 1, Vec::new)?;
-            let mut capacity = 0;
-            let mut append = |key: &Arc<identity::Identity>, outline| {
-                let needed = records
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, &mut records, &mut capacity, needed)?;
-                budget.nodes(1)?;
-                let row = RetirementPermit::new(budget, 1)?;
-                let key = identity::Identity::share(budget, key)?;
-                records.push(row.create(|| AuthorityHeader { key, outline }).into_inner());
-                Ok::<_, CompilerError>(())
-            };
-            for (index, key) in keys.functions.iter().enumerate() {
-                budget.work(1)?;
-                if matches!(self.world.fns[index].site, crate::ast::ItemId::Main) {
-                    continue;
-                }
-                append(
-                    key,
-                    Outline::authority_header(budget, &self.world, &keys, sources, index)?,
-                )?;
-            }
-            for (index, key) in keys.structs.iter().enumerate() {
-                append(key, Outline::structure(budget, &self.world, &keys, index)?)?;
-            }
-            for (index, key) in keys.enums.iter().enumerate() {
-                append(
-                    key,
-                    Outline::enumeration(budget, &self.world, &keys, index)?,
-                )?;
-            }
-            for (index, key) in keys.interfaces.iter().enumerate() {
-                append(key, Outline::interface(budget, &self.world, &keys, index)?)?;
-            }
-            let mut protected = retire::admit(budget, 1, Vec::new)?;
-            let mut protected_capacity = 0;
-            let mut imports = retire::admit(budget, 1, Vec::new)?;
-            let mut import_capacity = 0;
-            for source in sources {
-                budget.work(1)?;
-                for item in source.ast.written_items() {
-                    budget.work(1)?;
-                    let span = match item {
-                        Item::Import(item) => item.span,
-                        Item::Const(item) => item.span,
-                        Item::Test(item) => item.span,
-                        Item::Conform(item) => item.span,
-                        _ => continue,
-                    };
-                    let text = identity::source_slice(budget, source.text, span)?;
-                    let (values, capacity) = if matches!(item, Item::Import(_)) {
-                        (&mut imports, &mut import_capacity)
-                    } else {
-                        (&mut protected, &mut protected_capacity)
-                    };
-                    let needed = values
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| budget.overflow_error())?;
-                    reserve_vec(budget, values, capacity, needed)?;
-                    let row = RetirementPermit::new(budget, 1)?;
-                    let text = identity::owned_text(budget, text)?;
-                    values.push(row.create(|| text).into_inner());
-                }
-            }
-            retire::finish(budget, keys, Ok(()))?;
-            budget.nodes(1)?;
-            Ok(RetirementPermit::new(budget, 1)?
-                .create(|| AuthorityHeaders {
-                    records,
-                    imports,
-                    protected,
-                })
-                .into_inner())
-        })
+impl Retirement for AuthorityHeaders {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.records, &self.imports, &self.protected])
     }
 }
 
-use crate::check::transaction::retire::{self, Retirement};
-use crate::compiler_control::{
-    CompilerError,
-    materialize::{Budget, RetirementPermit, reserve_map, reserve_vec},
-};
-use std::collections::HashMap;
-use std::fmt;
-use std::sync::{
-    Arc,
-    atomic::{AtomicU64, Ordering},
-};
+struct AuthorityHeader {
+    key: Arc<identity::Identity>,
+    outline: outline::Outline,
+}
+
+impl Retirement for AuthorityHeader {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.key, &self.outline])
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct InferenceCounters {
@@ -407,15 +318,6 @@ pub struct RetainedSemanticOwners {
     pub catalog_coordinate_anchors: u64,
 }
 
-pub(super) fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
-    budget.work(1)?;
-    budget.poll()?;
-    *count = count
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    Ok(())
-}
-
 pub(crate) struct InferenceArchive {
     bodies: Vec<BodyEntry>,
     shapes: Vec<Arc<globals::StoredShape>>,
@@ -463,288 +365,6 @@ impl InferenceArchive {
     }
 }
 
-struct BodyEntry {
-    result: Arc<body::StoredBody>,
-    span: crate::span::Span,
-    linearity: Option<Arc<globals::StoredLinear>>,
-    effects: Option<Arc<globals::StoredEffects>>,
-    reach: Option<Arc<globals::StoredReach>>,
-    determinism: Option<Arc<globals::StoredDiagnostics>>,
-}
-
-impl Retirement for BodyEntry {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(
-            budget,
-            [
-                &self.result as &dyn Retirement,
-                &self.span,
-                &self.linearity,
-                &self.effects,
-                &self.reach,
-                &self.determinism,
-            ],
-        )
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum InferenceKind {
-    Function,
-    Constant,
-    Test,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ShapeKind {
-    Struct,
-    Enum,
-}
-pub struct ShapeResultIdentity {
-    result: Arc<globals::StoredShape>,
-}
-impl Clone for ShapeResultIdentity {
-    fn clone(&self) -> Self {
-        Self {
-            result: Arc::clone(&self.result),
-        }
-    }
-}
-impl PartialEq for ShapeResultIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.result, &other.result)
-    }
-}
-impl Eq for ShapeResultIdentity {}
-impl fmt::Debug for ShapeResultIdentity {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ShapeResultIdentity")
-            .finish_non_exhaustive()
-    }
-}
-impl Retirement for ShapeResultIdentity {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.result])
-    }
-}
-impl Retirement for ShapeKind {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
-#[derive(Debug)]
-pub struct ShapeResult {
-    pub module: String,
-    pub name: String,
-    pub kind: ShapeKind,
-    pub identity: ShapeResultIdentity,
-}
-impl Retirement for ShapeResult {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(
-            budget,
-            [
-                &self.module as &dyn Retirement,
-                &self.name,
-                &self.kind,
-                &self.identity,
-            ],
-        )
-    }
-}
-
-pub struct InferenceResultIdentity {
-    result: Arc<body::StoredBody>,
-}
-
-pub struct LinearityResultIdentity {
-    result: Arc<globals::StoredLinear>,
-}
-
-pub struct EffectResultIdentity {
-    result: Arc<globals::StoredEffects>,
-}
-
-impl Clone for EffectResultIdentity {
-    fn clone(&self) -> Self {
-        Self {
-            result: Arc::clone(&self.result),
-        }
-    }
-}
-impl PartialEq for EffectResultIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.result, &other.result)
-    }
-}
-impl Eq for EffectResultIdentity {}
-impl fmt::Debug for EffectResultIdentity {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("EffectResultIdentity")
-            .finish_non_exhaustive()
-    }
-}
-impl Retirement for EffectResultIdentity {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.result])
-    }
-}
-
-pub struct ReachResultIdentity {
-    result: Arc<globals::StoredReach>,
-}
-
-impl Clone for ReachResultIdentity {
-    fn clone(&self) -> Self {
-        Self {
-            result: Arc::clone(&self.result),
-        }
-    }
-}
-impl PartialEq for ReachResultIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.result, &other.result)
-    }
-}
-impl Eq for ReachResultIdentity {}
-impl fmt::Debug for ReachResultIdentity {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ReachResultIdentity")
-            .finish_non_exhaustive()
-    }
-}
-impl Retirement for ReachResultIdentity {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.result])
-    }
-}
-
-pub struct DeterminismResultIdentity {
-    result: Arc<globals::StoredDiagnostics>,
-}
-
-impl Clone for DeterminismResultIdentity {
-    fn clone(&self) -> Self {
-        Self {
-            result: Arc::clone(&self.result),
-        }
-    }
-}
-impl PartialEq for DeterminismResultIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.result, &other.result)
-    }
-}
-impl Eq for DeterminismResultIdentity {}
-impl fmt::Debug for DeterminismResultIdentity {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("DeterminismResultIdentity")
-            .finish_non_exhaustive()
-    }
-}
-impl Retirement for DeterminismResultIdentity {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.result])
-    }
-}
-
-impl Clone for LinearityResultIdentity {
-    fn clone(&self) -> Self {
-        Self {
-            result: Arc::clone(&self.result),
-        }
-    }
-}
-impl PartialEq for LinearityResultIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.result, &other.result)
-    }
-}
-impl Eq for LinearityResultIdentity {}
-impl fmt::Debug for LinearityResultIdentity {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("LinearityResultIdentity")
-            .finish_non_exhaustive()
-    }
-}
-impl Retirement for LinearityResultIdentity {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.result])
-    }
-}
-
-impl Clone for InferenceResultIdentity {
-    fn clone(&self) -> Self {
-        Self {
-            result: Arc::clone(&self.result),
-        }
-    }
-}
-impl PartialEq for InferenceResultIdentity {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.result, &other.result)
-    }
-}
-impl Eq for InferenceResultIdentity {}
-impl fmt::Debug for InferenceResultIdentity {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("InferenceResultIdentity")
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Debug)]
-pub struct InferenceResult {
-    pub module: String,
-    pub name: String,
-    pub kind: InferenceKind,
-    pub declaration: crate::span::Span,
-    pub identity: InferenceResultIdentity,
-    pub linearity_identity: Option<LinearityResultIdentity>,
-    pub effect_identity: Option<EffectResultIdentity>,
-    pub reach_identity: Option<ReachResultIdentity>,
-    pub determinism_identity: Option<DeterminismResultIdentity>,
-}
-
-impl Retirement for InferenceResultIdentity {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.result])
-    }
-}
-
-impl Retirement for InferenceKind {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
-
-impl Retirement for InferenceResult {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(
-            budget,
-            [
-                &self.module,
-                &self.name,
-                &self.kind,
-                &self.declaration,
-                &self.identity,
-                &self.linearity_identity,
-                &self.effect_identity,
-                &self.reach_identity,
-                &self.determinism_identity,
-            ],
-        )
-    }
-}
-
 impl InferenceArchive {
     pub(crate) fn shape_results(
         &self,
@@ -788,6 +408,7 @@ impl InferenceArchive {
         budget.poll()?;
         Ok(results)
     }
+
     pub(crate) fn results(
         &self,
         budget: &dyn Budget,
@@ -880,11 +501,13 @@ impl InferenceArchive {
         budget.poll()?;
         Ok(results)
     }
+
     pub(crate) fn prepare_retirement(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
         let work = self.retirement_work_in(budget)?;
         budget.work(work)?;
         budget.poll()
     }
+
     fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(5)?;
         let record = RetirementPermit::new(budget, 1)?;
@@ -900,40 +523,6 @@ impl InferenceArchive {
                 assembly,
             })
             .into_inner())
-    }
-
-    fn find(
-        &self,
-        budget: &dyn Budget,
-        key: &Arc<identity::Identity>,
-    ) -> Result<Option<&Arc<body::StoredBody>>, CompilerError> {
-        Ok(self
-            .find_position(budget, key)?
-            .map(|index| &self.bodies[index].result))
-    }
-
-    fn find_position(
-        &self,
-        budget: &dyn Budget,
-        key: &Arc<identity::Identity>,
-    ) -> Result<Option<usize>, CompilerError> {
-        budget.lookup(8)?;
-        let Some((indices, _)) = self.buckets.get(&key.fingerprint) else {
-            return Ok(None);
-        };
-        let mut found = None;
-        for index in indices {
-            budget.work(1)?;
-            let body = &self.bodies[*index].result;
-            if body.key().same(budget, key)? {
-                if found.is_some() {
-                    return Ok(None);
-                }
-                found = Some(*index);
-            }
-        }
-        budget.poll()?;
-        Ok(found)
     }
 
     fn push(
@@ -995,6 +584,40 @@ impl InferenceArchive {
         values.push(retire::admit(budget, 1, || slot)?);
         budget.poll()
     }
+
+    fn find(
+        &self,
+        budget: &dyn Budget,
+        key: &Arc<identity::Identity>,
+    ) -> Result<Option<&Arc<body::StoredBody>>, CompilerError> {
+        Ok(self
+            .find_position(budget, key)?
+            .map(|index| &self.bodies[index].result))
+    }
+
+    fn find_position(
+        &self,
+        budget: &dyn Budget,
+        key: &Arc<identity::Identity>,
+    ) -> Result<Option<usize>, CompilerError> {
+        budget.lookup(8)?;
+        let Some((indices, _)) = self.buckets.get(&key.fingerprint) else {
+            return Ok(None);
+        };
+        let mut found = None;
+        for index in indices {
+            budget.work(1)?;
+            let body = &self.bodies[*index].result;
+            if body.key().same(budget, key)? {
+                if found.is_some() {
+                    return Ok(None);
+                }
+                found = Some(*index);
+            }
+        }
+        budget.poll()?;
+        Ok(found)
+    }
 }
 
 impl Retirement for InferenceArchive {
@@ -1006,6 +629,316 @@ impl Retirement for InferenceArchive {
                 &self.buckets,
                 &self.shapes,
                 &self.assembly,
+            ],
+        )
+    }
+}
+
+struct BodyEntry {
+    result: Arc<body::StoredBody>,
+    span: crate::span::Span,
+    linearity: Option<Arc<globals::StoredLinear>>,
+    effects: Option<Arc<globals::StoredEffects>>,
+    reach: Option<Arc<globals::StoredReach>>,
+    determinism: Option<Arc<globals::StoredDiagnostics>>,
+}
+
+impl Retirement for BodyEntry {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.result as &dyn Retirement,
+                &self.span,
+                &self.linearity,
+                &self.effects,
+                &self.reach,
+                &self.determinism,
+            ],
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum InferenceKind {
+    Function,
+    Constant,
+    Test,
+}
+
+impl Retirement for InferenceKind {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShapeKind {
+    Struct,
+    Enum,
+}
+
+impl Retirement for ShapeKind {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
+pub struct ShapeResultIdentity {
+    result: Arc<globals::StoredShape>,
+}
+
+impl Clone for ShapeResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+
+impl PartialEq for ShapeResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+
+impl Eq for ShapeResultIdentity {}
+
+impl fmt::Debug for ShapeResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ShapeResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Retirement for ShapeResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
+}
+
+#[derive(Debug)]
+pub struct ShapeResult {
+    pub module: String,
+    pub name: String,
+    pub kind: ShapeKind,
+    pub identity: ShapeResultIdentity,
+}
+
+impl Retirement for ShapeResult {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.module as &dyn Retirement,
+                &self.name,
+                &self.kind,
+                &self.identity,
+            ],
+        )
+    }
+}
+
+pub struct InferenceResultIdentity {
+    result: Arc<body::StoredBody>,
+}
+
+impl Clone for InferenceResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+
+impl PartialEq for InferenceResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+
+impl Eq for InferenceResultIdentity {}
+
+impl fmt::Debug for InferenceResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("InferenceResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Retirement for InferenceResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
+}
+
+pub struct LinearityResultIdentity {
+    result: Arc<globals::StoredLinear>,
+}
+
+impl Clone for LinearityResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+
+impl PartialEq for LinearityResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+
+impl Eq for LinearityResultIdentity {}
+
+impl fmt::Debug for LinearityResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LinearityResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Retirement for LinearityResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
+}
+
+pub struct EffectResultIdentity {
+    result: Arc<globals::StoredEffects>,
+}
+
+impl Clone for EffectResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+
+impl PartialEq for EffectResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+
+impl Eq for EffectResultIdentity {}
+
+impl fmt::Debug for EffectResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("EffectResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Retirement for EffectResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
+}
+
+pub struct ReachResultIdentity {
+    result: Arc<globals::StoredReach>,
+}
+
+impl Clone for ReachResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+
+impl PartialEq for ReachResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+
+impl Eq for ReachResultIdentity {}
+
+impl fmt::Debug for ReachResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ReachResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Retirement for ReachResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
+}
+
+pub struct DeterminismResultIdentity {
+    result: Arc<globals::StoredDiagnostics>,
+}
+
+impl Clone for DeterminismResultIdentity {
+    fn clone(&self) -> Self {
+        Self {
+            result: Arc::clone(&self.result),
+        }
+    }
+}
+
+impl PartialEq for DeterminismResultIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.result, &other.result)
+    }
+}
+
+impl Eq for DeterminismResultIdentity {}
+
+impl fmt::Debug for DeterminismResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DeterminismResultIdentity")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Retirement for DeterminismResultIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.result])
+    }
+}
+
+#[derive(Debug)]
+pub struct InferenceResult {
+    pub module: String,
+    pub name: String,
+    pub kind: InferenceKind,
+    pub declaration: crate::span::Span,
+    pub identity: InferenceResultIdentity,
+    pub linearity_identity: Option<LinearityResultIdentity>,
+    pub effect_identity: Option<EffectResultIdentity>,
+    pub reach_identity: Option<ReachResultIdentity>,
+    pub determinism_identity: Option<DeterminismResultIdentity>,
+}
+
+impl Retirement for InferenceResult {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(
+            budget,
+            [
+                &self.module,
+                &self.name,
+                &self.kind,
+                &self.declaration,
+                &self.identity,
+                &self.linearity_identity,
+                &self.effect_identity,
+                &self.reach_identity,
+                &self.determinism_identity,
             ],
         )
     }
@@ -1129,8 +1062,104 @@ impl<'world> InferencePass<'world> {
     }
 }
 
-#[cfg(test)]
-mod tests;
+impl super::Checked {
+    pub(crate) fn authority_headers(
+        &self,
+        budget: &dyn Budget,
+        modules: &[crate::project::ModuleData],
+    ) -> Result<AuthorityHeaders, CompilerError> {
+        use crate::ast::Item;
+        use outline::Outline;
+        with_inference_sources(budget, modules, None, |sources| {
+            let keys = identity::DefinitionKeys::create(budget, &self.world, sources)?;
+            let mut records = retire::admit(budget, 1, Vec::new)?;
+            let mut capacity = 0;
+            let mut append = |key: &Arc<identity::Identity>, outline| {
+                let needed = records
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| budget.overflow_error())?;
+                reserve_vec(budget, &mut records, &mut capacity, needed)?;
+                budget.nodes(1)?;
+                let row = RetirementPermit::new(budget, 1)?;
+                let key = identity::Identity::share(budget, key)?;
+                records.push(row.create(|| AuthorityHeader { key, outline }).into_inner());
+                Ok::<_, CompilerError>(())
+            };
+            for (index, key) in keys.functions.iter().enumerate() {
+                budget.work(1)?;
+                if matches!(self.world.fns[index].site, crate::ast::ItemId::Main) {
+                    continue;
+                }
+                append(
+                    key,
+                    Outline::authority_header(budget, &self.world, &keys, sources, index)?,
+                )?;
+            }
+            for (index, key) in keys.structs.iter().enumerate() {
+                append(key, Outline::structure(budget, &self.world, &keys, index)?)?;
+            }
+            for (index, key) in keys.enums.iter().enumerate() {
+                append(
+                    key,
+                    Outline::enumeration(budget, &self.world, &keys, index)?,
+                )?;
+            }
+            for (index, key) in keys.interfaces.iter().enumerate() {
+                append(key, Outline::interface(budget, &self.world, &keys, index)?)?;
+            }
+            let mut protected = retire::admit(budget, 1, Vec::new)?;
+            let mut protected_capacity = 0;
+            let mut imports = retire::admit(budget, 1, Vec::new)?;
+            let mut import_capacity = 0;
+            for source in sources {
+                budget.work(1)?;
+                for item in source.ast.written_items() {
+                    budget.work(1)?;
+                    let span = match item {
+                        Item::Import(item) => item.span,
+                        Item::Const(item) => item.span,
+                        Item::Test(item) => item.span,
+                        Item::Conform(item) => item.span,
+                        _ => continue,
+                    };
+                    let text = identity::source_slice(budget, source.text, span)?;
+                    let (values, capacity) = if matches!(item, Item::Import(_)) {
+                        (&mut imports, &mut import_capacity)
+                    } else {
+                        (&mut protected, &mut protected_capacity)
+                    };
+                    let needed = values
+                        .len()
+                        .checked_add(1)
+                        .ok_or_else(|| budget.overflow_error())?;
+                    reserve_vec(budget, values, capacity, needed)?;
+                    let row = RetirementPermit::new(budget, 1)?;
+                    let text = identity::owned_text(budget, text)?;
+                    values.push(row.create(|| text).into_inner());
+                }
+            }
+            retire::finish(budget, keys, Ok(()))?;
+            budget.nodes(1)?;
+            Ok(RetirementPermit::new(budget, 1)?
+                .create(|| AuthorityHeaders {
+                    records,
+                    imports,
+                    protected,
+                })
+                .into_inner())
+        })
+    }
+}
+
+pub(super) fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
+    budget.work(1)?;
+    budget.poll()?;
+    *count = count
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    Ok(())
+}
 
 pub(crate) fn with_inference_sources<R>(
     budget: &dyn Budget,
@@ -2441,3 +2470,6 @@ mod authority_transition_headers {
         before.retire(request.control()).unwrap();
     }
 }
+
+#[cfg(test)]
+mod tests;

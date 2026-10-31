@@ -1,6 +1,6 @@
-use super::*;
-
 mod ordering;
+
+use super::*;
 
 const SCALAR: &str = include_str!(
     "../../../../tests/fixtures/embedded/programs/guest_depth_portable/positive-01.wzi"
@@ -66,10 +66,6 @@ pub(super) fn call(program: &Program, checked: &Checked, root: BodyId, callee: &
     found.into_iter().next().expect("one checked call")
 }
 
-fn stage(vm: &mut Vm<'_>, root: BodyId, args: Vec<Value>, call: &Call) -> Site {
-    stage_at(vm, root, args, call.pc)
-}
-
 /// Pushes the root frame and steps it straight to `pc`.
 pub(super) fn stage_at(vm: &mut Vm<'_>, root: BodyId, args: Vec<Value>, pc: usize) -> Site {
     let body = vm.program.body(root);
@@ -106,6 +102,10 @@ pub(super) fn stage_at(vm: &mut Vm<'_>, root: BodyId, args: Vec<Value>, pc: usiz
         );
     }
     panic!("the fixed fixture reaches its one call without a loop")
+}
+
+fn stage(vm: &mut Vm<'_>, root: BodyId, args: Vec<Value>, call: &Call) -> Site {
+    stage_at(vm, root, args, call.pc)
 }
 
 fn arguments(vm: &Vm<'_>, base: usize, start: Reg, resources: bool) {

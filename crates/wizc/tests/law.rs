@@ -1,58 +1,42 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+/// The sections CONTRIBUTING's template requires of every record from
+/// ADR-0125 on, in the template's order. Earlier records predate the template
+/// and are exempt by that same rule.
+const REQUIRED_SECTIONS: [&str; 9] = [
+    "Problem",
+    "Program",
+    "Decision",
+    "Rejected",
+    "Interactions",
+    "Migration status",
+    "Acceptance",
+    "Rationale",
+    "Revisit if",
+];
+const TEMPLATE_FROM: u32 = 125;
+
+/// The closed set of lifecycle labels the research index defines in its legend.
+const LIFECYCLES: &[&str] = &[
+    "study",
+    "audit",
+    "proposal",
+    "implementation record",
+    "measurement",
+    "declaration",
+    "reconciliation",
+    "historical handoff",
+    "retired plan",
+    "archive",
+    "index",
+];
+
+/// Lifecycles that describe a closed record.
+const ARCHIVED: &[&str] = &["historical handoff", "retired plan", "archive"];
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-#[test]
-fn every_decision_is_indexed_by_the_foundation_matrix() {
-    let root = root();
-    let matrix = std::fs::read_to_string(root.join("docs/research/foundation-law-matrix.md"))
-        .expect("foundation law matrix");
-    let decisions = root.join("docs/decisions");
-    let mut missing = Vec::new();
-    for entry in std::fs::read_dir(decisions).expect("decision directory") {
-        let name = entry.expect("decision entry").file_name();
-        let name = name.to_string_lossy();
-        if name.len() >= 5
-            && name.as_bytes()[..4].iter().all(u8::is_ascii_digit)
-            && name.ends_with(".md")
-            && !matrix.contains(&format!("../decisions/{name}"))
-        {
-            missing.push(name.into_owned());
-        }
-    }
-    assert!(
-        missing.is_empty(),
-        "decisions absent from matrix: {missing:?}"
-    );
-}
-
-#[test]
-fn every_matrix_row_is_complete_and_uniquely_indexed() {
-    let matrix = std::fs::read_to_string(root().join("docs/research/foundation-law-matrix.md"))
-        .expect("foundation law matrix");
-    let mut ids = BTreeSet::new();
-    let mut rows = 0;
-    for line in matrix.lines().filter(|line| line.starts_with("| F")) {
-        let fields: Vec<_> = line.split('|').map(str::trim).collect();
-        assert_eq!(
-            fields.len(),
-            11,
-            "matrix row has the wrong column count: {line}"
-        );
-        assert!(ids.insert(fields[1]), "duplicate matrix id: {}", fields[1]);
-        for field in &fields[1..10] {
-            assert!(!field.is_empty(), "empty matrix field: {line}");
-            assert!(!field.contains("TBD"), "unsettled matrix field: {line}");
-        }
-        rows += 1;
-    }
-    assert!(
-        rows >= 34,
-        "foundation matrix unexpectedly shrank to {rows} rows"
-    );
 }
 
 /// The pages a reader reaches without the evidence trail, plus the trail's
@@ -114,22 +98,6 @@ fn decision_records<'names>(names: impl IntoIterator<Item = &'names str>) -> Vec
     records.sort();
     records
 }
-
-/// The sections CONTRIBUTING's template requires of every record from
-/// ADR-0125 on, in the template's order. Earlier records predate the template
-/// and are exempt by that same rule.
-const REQUIRED_SECTIONS: [&str; 9] = [
-    "Problem",
-    "Program",
-    "Decision",
-    "Rejected",
-    "Interactions",
-    "Migration status",
-    "Acceptance",
-    "Rationale",
-    "Revisit if",
-];
-const TEMPLATE_FROM: u32 = 125;
 
 /// The required sections `text` lacks, and whether the ones it carries follow
 /// the template's order; extra sections between them are allowed.
@@ -276,6 +244,111 @@ fn dangling_index_targets(index: &str, dir: &Path) -> Vec<String> {
         }
     }
     dangling
+}
+
+/// The body of one `## ` section, whitespace-normalized so a phrase may wrap.
+fn section_words(text: &str, heading: &str) -> Option<String> {
+    let (_, section) = text.split_once(&format!("\n## {heading}"))?;
+    let section = section.split("\n## ").next()?;
+    Some(section.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// What CONTRIBUTING.md and GOVERNANCE.md must say for the hand-off path
+/// [ADR-0150] decides, or `main` quietly regains several writers.
+fn hand_off_defects(contributing: &str, governance: &str) -> Vec<String> {
+    let record = "0150-work-reaches-main-daily-by-reviewed-pull-request.md";
+    let mut defects = Vec::new();
+    let mut require = |file: &str, heading: &str, text: &str, phrases: &[&str]| {
+        let Some(section) = section_words(text, heading) else {
+            defects.push(format!("{file} has no section {heading:?}"));
+            return;
+        };
+        for phrase in phrases {
+            if !section.contains(phrase) {
+                defects.push(format!("{file} {heading:?} does not state {phrase:?}"));
+            }
+        }
+    };
+    require(
+        "CONTRIBUTING.md",
+        "Handing work to main",
+        contributing,
+        &[
+            record,
+            "their own worktree or clone",
+            "their own build directory",
+            "pull request against `main`",
+            "Someone other than the author reviews",
+            "Once a day the integrator merges",
+            "--tier merge",
+        ],
+    );
+    require(
+        "GOVERNANCE.md",
+        "Delegation",
+        governance,
+        &[
+            "One integrator owns `main`",
+            "Only the integrator updates `main`",
+        ],
+    );
+    require(
+        "GOVERNANCE.md",
+        "Proposals",
+        governance,
+        &[record, "at the weekly sitting"],
+    );
+    defects
+}
+
+#[test]
+fn every_decision_is_indexed_by_the_foundation_matrix() {
+    let root = root();
+    let matrix = std::fs::read_to_string(root.join("docs/research/foundation-law-matrix.md"))
+        .expect("foundation law matrix");
+    let decisions = root.join("docs/decisions");
+    let mut missing = Vec::new();
+    for entry in std::fs::read_dir(decisions).expect("decision directory") {
+        let name = entry.expect("decision entry").file_name();
+        let name = name.to_string_lossy();
+        if name.len() >= 5
+            && name.as_bytes()[..4].iter().all(u8::is_ascii_digit)
+            && name.ends_with(".md")
+            && !matrix.contains(&format!("../decisions/{name}"))
+        {
+            missing.push(name.into_owned());
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "decisions absent from matrix: {missing:?}"
+    );
+}
+
+#[test]
+fn every_matrix_row_is_complete_and_uniquely_indexed() {
+    let matrix = std::fs::read_to_string(root().join("docs/research/foundation-law-matrix.md"))
+        .expect("foundation law matrix");
+    let mut ids = BTreeSet::new();
+    let mut rows = 0;
+    for line in matrix.lines().filter(|line| line.starts_with("| F")) {
+        let fields: Vec<_> = line.split('|').map(str::trim).collect();
+        assert_eq!(
+            fields.len(),
+            11,
+            "matrix row has the wrong column count: {line}"
+        );
+        assert!(ids.insert(fields[1]), "duplicate matrix id: {}", fields[1]);
+        for field in &fields[1..10] {
+            assert!(!field.is_empty(), "empty matrix field: {line}");
+            assert!(!field.contains("TBD"), "unsettled matrix field: {line}");
+        }
+        rows += 1;
+    }
+    assert!(
+        rows >= 34,
+        "foundation matrix unexpectedly shrank to {rows} rows"
+    );
 }
 
 /// A decision that is named must exist: a typo or a renamed record is a
@@ -490,21 +563,6 @@ fn the_decision_scanner_catches_a_number_claimed_twice() {
     );
 }
 
-/// The closed set of lifecycle labels the research index defines in its legend.
-const LIFECYCLES: &[&str] = &[
-    "study",
-    "audit",
-    "proposal",
-    "implementation record",
-    "measurement",
-    "declaration",
-    "reconciliation",
-    "historical handoff",
-    "retired plan",
-    "archive",
-    "index",
-];
-
 /// Every indexed report says how it is to be read, so a closed handoff or a
 /// retired plan can never pass for current guidance by omission.
 #[test]
@@ -559,9 +617,6 @@ fn every_research_report_is_listed_by_its_index() {
         "reports absent from the index: {missing:?}"
     );
 }
-
-/// Lifecycles that describe a closed record.
-const ARCHIVED: &[&str] = &["historical handoff", "retired plan", "archive"];
 
 /// A closed record lives in `archive/` and opens by saying so; a live record
 /// does not live there. The split is what lets a reader skip the trail.
@@ -653,61 +708,6 @@ fn the_sign_off_rule_names_who_it_binds() {
             "the sign-off section does not state {required:?}"
         );
     }
-}
-
-/// The body of one `## ` section, whitespace-normalized so a phrase may wrap.
-fn section_words(text: &str, heading: &str) -> Option<String> {
-    let (_, section) = text.split_once(&format!("\n## {heading}"))?;
-    let section = section.split("\n## ").next()?;
-    Some(section.split_whitespace().collect::<Vec<_>>().join(" "))
-}
-
-/// What CONTRIBUTING.md and GOVERNANCE.md must say for the hand-off path
-/// [ADR-0150] decides, or `main` quietly regains several writers.
-fn hand_off_defects(contributing: &str, governance: &str) -> Vec<String> {
-    let record = "0150-work-reaches-main-daily-by-reviewed-pull-request.md";
-    let mut defects = Vec::new();
-    let mut require = |file: &str, heading: &str, text: &str, phrases: &[&str]| {
-        let Some(section) = section_words(text, heading) else {
-            defects.push(format!("{file} has no section {heading:?}"));
-            return;
-        };
-        for phrase in phrases {
-            if !section.contains(phrase) {
-                defects.push(format!("{file} {heading:?} does not state {phrase:?}"));
-            }
-        }
-    };
-    require(
-        "CONTRIBUTING.md",
-        "Handing work to main",
-        contributing,
-        &[
-            record,
-            "their own worktree or clone",
-            "their own build directory",
-            "pull request against `main`",
-            "Someone other than the author reviews",
-            "Once a day the integrator merges",
-            "--tier merge",
-        ],
-    );
-    require(
-        "GOVERNANCE.md",
-        "Delegation",
-        governance,
-        &[
-            "One integrator owns `main`",
-            "Only the integrator updates `main`",
-        ],
-    );
-    require(
-        "GOVERNANCE.md",
-        "Proposals",
-        governance,
-        &[record, "at the weekly sitting"],
-    );
-    defects
 }
 
 #[test]

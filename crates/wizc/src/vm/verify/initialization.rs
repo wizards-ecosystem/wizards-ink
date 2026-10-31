@@ -44,12 +44,33 @@ impl State {
         state
     }
 
-    fn contains(bits: &[u64], reg: Reg) -> bool {
-        bits[reg as usize / 64] & (1 << (reg % 64)) != 0
+    fn places(
+        &mut self,
+        apply: impl FnOnce(&mut Places, &Slots<'_>) -> Result<(), ExecutionError>,
+    ) -> Result<(), ExecutionError> {
+        let Self {
+            cells,
+            may_cells,
+            borrowed,
+            places,
+            ..
+        } = self;
+        apply(
+            places,
+            &Slots {
+                cell: &|reg| Self::contains(cells, reg),
+                may_cell: &|reg| Self::contains(may_cells, reg),
+                borrowed: &|reg| Self::contains(borrowed, reg),
+            },
+        )
     }
 
     fn insert(bits: &mut [u64], reg: Reg) {
         bits[reg as usize / 64] |= 1 << (reg % 64);
+    }
+
+    fn contains(bits: &[u64], reg: Reg) -> bool {
+        bits[reg as usize / 64] & (1 << (reg % 64)) != 0
     }
 
     fn read(&self, reg: Reg, site: Site) -> Result<(), ExecutionError> {
@@ -833,38 +854,6 @@ impl State {
         }
         places
     }
-
-    fn places(
-        &mut self,
-        apply: impl FnOnce(&mut Places, &Slots<'_>) -> Result<(), ExecutionError>,
-    ) -> Result<(), ExecutionError> {
-        let Self {
-            cells,
-            may_cells,
-            borrowed,
-            places,
-            ..
-        } = self;
-        apply(
-            places,
-            &Slots {
-                cell: &|reg| Self::contains(cells, reg),
-                may_cell: &|reg| Self::contains(may_cells, reg),
-                borrowed: &|reg| Self::contains(borrowed, reg),
-            },
-        )
-    }
-}
-
-fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
-    match op {
-        Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
-        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
-            [Some(next), Some(target as usize)]
-        }
-        Op::Return(_) | Op::Panic(_) | Op::Unreachable => [None, None],
-        _ => [Some(next), None],
-    }
 }
 
 pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
@@ -992,6 +981,17 @@ fn verify_body(
         }
     }
     Ok(summary)
+}
+
+fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
+    match op {
+        Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
+        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
+            [Some(next), Some(target as usize)]
+        }
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => [None, None],
+        _ => [Some(next), None],
+    }
 }
 
 #[cfg(test)]

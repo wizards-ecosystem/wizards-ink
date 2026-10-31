@@ -1,13 +1,14 @@
 mod facets;
 mod ordered;
 
+pub(super) use facets::FacetSet;
+pub(crate) use ordered::OrderedSet;
+
 use crate::check::effects::{EffectId, EffectSet};
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-pub(super) use facets::FacetSet;
-pub(crate) use ordered::OrderedSet;
 use ordered::{origin_compare, scalar_compare};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -18,6 +19,7 @@ pub enum BehaviorFacet {
     Terminate,
     Nonportable,
 }
+
 impl BehaviorFacet {
     pub fn name(self) -> &'static str {
         match self {
@@ -29,6 +31,7 @@ impl BehaviorFacet {
         }
     }
 }
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum CaptureProvenance {
     Ambient,
@@ -38,6 +41,7 @@ pub enum CaptureProvenance {
     /// a typed position: not exercised by calling the function.
     Retained,
 }
+
 impl CaptureProvenance {
     pub fn name(self) -> &'static str {
         match self {
@@ -48,6 +52,7 @@ impl CaptureProvenance {
         }
     }
 }
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct CaptureOrigin {
     pub effect: EffectId,
@@ -69,6 +74,7 @@ impl FnEffects {
     pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         Self::new_for(&Controlled(budget))
     }
+
     pub(in crate::check) fn rebound(
         &self,
         rebind: &crate::check::definitions::rebind::Rebinding<'_>,
@@ -110,6 +116,7 @@ impl FnEffects {
     pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
         self.copy_for(&Controlled(budget))
     }
+
     pub(crate) fn absorb_in(
         &mut self,
         budget: &dyn Budget,
@@ -117,6 +124,7 @@ impl FnEffects {
     ) -> Result<bool, CompilerError> {
         self.absorb_for(&Controlled(budget), other, false)
     }
+
     pub(crate) fn absorb_direct_in(
         &mut self,
         budget: &dyn Budget,
@@ -124,15 +132,19 @@ impl FnEffects {
     ) -> Result<bool, CompilerError> {
         self.absorb_for(&Controlled(budget), other, true)
     }
+
     pub(crate) fn captured_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
         self.copy_with_origins(&Controlled(budget), true)
     }
+
     pub(crate) fn is_empty_in(&self, budget: &dyn Budget) -> Result<bool, CompilerError> {
         self.empty_for(&Controlled(budget), false)
     }
+
     pub(crate) fn is_authority_free_in(&self, budget: &dyn Budget) -> Result<bool, CompilerError> {
         self.empty_for(&Controlled(budget), true)
     }
+
     pub(crate) fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         let work = self.retirement_work_for(&Controlled(budget))?;
         u64::try_from(work).map_err(|_| budget.overflow_error())
@@ -159,41 +171,6 @@ impl FnEffects {
 
     pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         self.copy_with_origins(meter, false)
-    }
-
-    fn copy_with_origins<M: Producer>(&self, meter: &M, captured: bool) -> Result<Self, M::Error> {
-        let ground = self.ground.copy_for(meter)?;
-        let origins = if captured {
-            let mut origins = OrderedSet::new_for(meter)?;
-            for index in 0..self.origins.len() {
-                meter.work(1)?;
-                origins.insert_for(
-                    meter,
-                    CaptureOrigin {
-                        effect: self.origins.as_slice()[index].effect,
-                        provenance: CaptureProvenance::Captured,
-                    },
-                    origin_compare,
-                )?;
-            }
-            origins
-        } else {
-            self.origins.copy_for(meter)?
-        };
-        let params = self.params.copy_for(meter)?;
-        let cleanup_params = self.cleanup_params.copy_for(meter)?;
-        let facets = self.facets.copy_for(meter)?;
-        meter.work(1)?;
-        meter.nodes(1)?;
-        meter.prepay_retirement(1)?;
-        Ok(Self {
-            ground,
-            origins,
-            params,
-            cleanup_params,
-            facets,
-            unknown: self.unknown,
-        })
     }
 
     // A stopped Check discards this unpublished monotone state.
@@ -254,6 +231,55 @@ impl FnEffects {
         Ok(equal)
     }
 
+    pub(super) fn retirement_work_for<M: Materializer>(
+        &self,
+        meter: &M,
+    ) -> Result<usize, M::Error> {
+        meter.work(1)?;
+        let mut work = meter.add(1, self.ground.retirement_work_for(meter)?)?;
+        work = meter.add(work, self.origins.retirement_work_for(meter)?)?;
+        work = meter.add(work, self.params.retirement_work_for(meter)?)?;
+        work = meter.add(work, self.cleanup_params.retirement_work_for(meter)?)?;
+        work = meter.add(work, self.facets.retirement_work_for(meter)?)?;
+        meter.poll()?;
+        Ok(work)
+    }
+
+    fn copy_with_origins<M: Producer>(&self, meter: &M, captured: bool) -> Result<Self, M::Error> {
+        let ground = self.ground.copy_for(meter)?;
+        let origins = if captured {
+            let mut origins = OrderedSet::new_for(meter)?;
+            for index in 0..self.origins.len() {
+                meter.work(1)?;
+                origins.insert_for(
+                    meter,
+                    CaptureOrigin {
+                        effect: self.origins.as_slice()[index].effect,
+                        provenance: CaptureProvenance::Captured,
+                    },
+                    origin_compare,
+                )?;
+            }
+            origins
+        } else {
+            self.origins.copy_for(meter)?
+        };
+        let params = self.params.copy_for(meter)?;
+        let cleanup_params = self.cleanup_params.copy_for(meter)?;
+        let facets = self.facets.copy_for(meter)?;
+        meter.work(1)?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
+        Ok(Self {
+            ground,
+            origins,
+            params,
+            cleanup_params,
+            facets,
+            unknown: self.unknown,
+        })
+    }
+
     fn empty_for<M: Materializer>(
         &self,
         meter: &M,
@@ -286,20 +312,6 @@ impl FnEffects {
         meter.poll()?;
         Ok(true)
     }
-
-    pub(super) fn retirement_work_for<M: Materializer>(
-        &self,
-        meter: &M,
-    ) -> Result<usize, M::Error> {
-        meter.work(1)?;
-        let mut work = meter.add(1, self.ground.retirement_work_for(meter)?)?;
-        work = meter.add(work, self.origins.retirement_work_for(meter)?)?;
-        work = meter.add(work, self.params.retirement_work_for(meter)?)?;
-        work = meter.add(work, self.cleanup_params.retirement_work_for(meter)?)?;
-        work = meter.add(work, self.facets.retirement_work_for(meter)?)?;
-        meter.poll()?;
-        Ok(work)
-    }
 }
 
 impl Default for FnEffects {
@@ -307,16 +319,19 @@ impl Default for FnEffects {
         ordinary(Self::new_for(&Ordinary))
     }
 }
+
 impl Clone for FnEffects {
     fn clone(&self) -> Self {
         ordinary(self.copy_for(&Ordinary))
     }
 }
+
 impl PartialEq for FnEffects {
     fn eq(&self, other: &Self) -> bool {
         ordinary(self.equal_for(&Ordinary, other))
     }
 }
+
 impl Eq for FnEffects {}
 
 #[cfg(test)]

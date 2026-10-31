@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::ast::ExprId;
 use crate::check::ModuleTables;
 use crate::check::types::{EnumId, StructId};
@@ -33,16 +34,6 @@ fn mixed(depth: usize) -> Ty {
     ty
 }
 
-#[test]
-fn mixed_public_types_drop_implicitly_on_the_default_stack() {
-    std::thread::spawn(|| {
-        let _ty = mixed(100_000);
-        let _wide = Ty::Tuple((0..20_000).map(|_| mixed(8)).collect());
-    })
-    .join()
-    .expect("owned type destruction uses the ordinary thread stack");
-}
-
 fn populated() -> (World, ModuleTables) {
     let mut world = World::new();
     world.builtins[0].params.push(mixed(20_000));
@@ -54,6 +45,16 @@ fn populated() -> (World, ModuleTables) {
     tables.expr_tys.insert(ExprId(0), mixed(20_000));
     tables.call_type_args.insert(ExprId(1), vec![mixed(20_000)]);
     (world, tables)
+}
+
+#[test]
+fn mixed_public_types_drop_implicitly_on_the_default_stack() {
+    std::thread::spawn(|| {
+        let _ty = mixed(100_000);
+        let _wide = Ty::Tuple((0..20_000).map(|_| mixed(8)).collect());
+    })
+    .join()
+    .expect("owned type destruction uses the ordinary thread stack");
 }
 
 #[test]

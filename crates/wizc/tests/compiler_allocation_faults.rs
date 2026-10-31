@@ -20,6 +20,25 @@ use wizc::check::types::Ty;
 use wizc::compiler_control::{CancellationHandle, CompilerError, CompilerProfile, CompilerRequest};
 use wizc::project;
 
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static PLAN: Cell<Option<Plan>> = const { Cell::new(None) };
+    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static CANCEL: RefCell<Option<CancellationHandle>> = const { RefCell::new(None) };
+}
+
+#[global_allocator]
+static ALLOCATOR: Injecting = Injecting;
+
+const SOURCE: &str = include_str!(
+    "fixtures/embedded/programs/project/an_import_matches_the_file_name_exactly-02.wzi"
+);
+
+const TYPED_HOLE_SITE: &str = include_str!("../../../examples/site/diagnostics/typed_hole.wzi");
+const CLEAN_PREFIX_SITE: &str = include_str!(
+    "fixtures/embedded/programs/compiler_allocation_faults/a_prefix_query_ends_at_allocation_failure_and_leaves_its_session_published-01.wzi"
+);
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Event {
     Fail,
@@ -37,62 +56,6 @@ struct Plan {
     freed: usize,
     injected: bool,
     live: isize,
-}
-
-thread_local! {
-    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    static PLAN: Cell<Option<Plan>> = const { Cell::new(None) };
-    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    static CANCEL: RefCell<Option<CancellationHandle>> = const { RefCell::new(None) };
-}
-
-fn with_plan<R>(update: impl FnOnce(&mut Plan) -> R) -> Option<R> {
-    PLAN.try_with(|slot| {
-        let mut plan = slot.get()?;
-        let result = update(&mut plan);
-        slot.set(Some(plan));
-        Some(result)
-    })
-    .ok()
-    .flatten()
-}
-
-/// A block of `size` at `align` comes into existence. The planned event fires
-/// only from `alloc`, the path `prepare_box` takes; zeroed and reallocated
-/// blocks of the layout are counted and never refused.
-fn created(size: usize, align: usize, refusable: bool) -> Option<Event> {
-    with_plan(|plan| {
-        if (plan.layout.size(), plan.layout.align()) != (size, align) {
-            return None;
-        }
-        plan.seen += 1;
-        let (event, at) = plan.event?;
-        if !refusable || at != plan.seen {
-            return None;
-        }
-        plan.injected = true;
-        Some(event)
-    })
-    .flatten()
-}
-
-fn released(layout: Layout) {
-    with_plan(|plan| {
-        if plan.layout == layout {
-            plan.freed += 1;
-        }
-    });
-}
-
-fn account(bytes: isize) {
-    with_plan(|plan| plan.live += bytes);
-}
-
-fn cancel_operation() {
-    let handle = CANCEL.try_with(|slot| slot.borrow().clone()).ok().flatten();
-    if let Some(handle) = handle {
-        handle.cancel();
-    }
 }
 
 struct Injecting;
@@ -143,18 +106,60 @@ unsafe impl GlobalAlloc for Injecting {
     }
 }
 
-#[global_allocator]
-static ALLOCATOR: Injecting = Injecting;
-
-const SOURCE: &str = include_str!(
-    "fixtures/embedded/programs/project/an_import_matches_the_file_name_exactly-02.wzi"
-);
-
 struct Trial {
     checked: Result<bool, CompilerError>,
     poll: Result<(), CompilerError>,
     publish: Result<(), CompilerError>,
     plan: Plan,
+}
+
+fn with_plan<R>(update: impl FnOnce(&mut Plan) -> R) -> Option<R> {
+    PLAN.try_with(|slot| {
+        let mut plan = slot.get()?;
+        let result = update(&mut plan);
+        slot.set(Some(plan));
+        Some(result)
+    })
+    .ok()
+    .flatten()
+}
+
+/// A block of `size` at `align` comes into existence. The planned event fires
+/// only from `alloc`, the path `prepare_box` takes; zeroed and reallocated
+/// blocks of the layout are counted and never refused.
+fn created(size: usize, align: usize, refusable: bool) -> Option<Event> {
+    with_plan(|plan| {
+        if (plan.layout.size(), plan.layout.align()) != (size, align) {
+            return None;
+        }
+        plan.seen += 1;
+        let (event, at) = plan.event?;
+        if !refusable || at != plan.seen {
+            return None;
+        }
+        plan.injected = true;
+        Some(event)
+    })
+    .flatten()
+}
+
+fn released(layout: Layout) {
+    with_plan(|plan| {
+        if plan.layout == layout {
+            plan.freed += 1;
+        }
+    });
+}
+
+fn account(bytes: isize) {
+    with_plan(|plan| plan.live += bytes);
+}
+
+fn cancel_operation() {
+    let handle = CANCEL.try_with(|slot| slot.borrow().clone()).ok().flatten();
+    if let Some(handle) = handle {
+        handle.cancel();
+    }
 }
 
 /// One check of the fixture under `event`, with the whole trial's allocations
@@ -229,6 +234,77 @@ fn assert_nothing_retained(trial: &Trial) {
     assert_eq!(trial.plan.live, 0, "the trial retains no bytes");
 }
 
+/// One prefix-typability query on an already published session under `event`.
+fn prefix_under(
+    session: &wizc::api::Session,
+    offset: u32,
+    event: Option<(Event, usize)>,
+) -> (
+    Result<Option<wizc::api::PrefixVerdict>, CompilerError>,
+    Plan,
+) {
+    PLAN.with(|slot| {
+        slot.set(Some(Plan {
+            layout: Layout::new::<MaybeUninit<Ty>>(),
+            event,
+            seen: 0,
+            freed: 0,
+            injected: false,
+            live: 0,
+        }))
+    });
+    let answered = {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        CANCEL.with(|slot| *slot.borrow_mut() = Some(request.cancel_handle()));
+        let answered = session
+            .prefix_typability_with_request(&request, "main.wzi", offset, 0)
+            .map(|answer| answer.map(|answer| answer.verdict));
+        CANCEL.with(|slot| *slot.borrow_mut() = None);
+        answered.and_then(|verdict| request.try_publish().map(|()| verdict))
+    };
+    let plan = PLAN
+        .with(|slot| slot.replace(None))
+        .expect("the plan stays armed for the trial");
+    (answered, plan)
+}
+
+/// A prefix query at the end of `needle`, ended by allocation failure at a
+/// quarter, half and three quarters of its type reservations and by
+/// cancellation halfway.
+fn prefix_ends_at_allocation_failure(source: &str, needle: &str) {
+    let published = || {
+        let modules =
+            vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
+        wizc::api::Session::from_modules(modules, 0).unwrap()
+    };
+    let session = published();
+    let offset = (source.find(needle).unwrap() + needle.len()) as u32;
+    let diagnostics = serde_json::to_value(session.diagnostics().unwrap()).unwrap();
+    let (control, plan) = prefix_under(&session, offset, None);
+    assert_eq!(control, Ok(Some(wizc::api::PrefixVerdict::Possible)));
+    assert!(plan.seen >= 16, "the query reserves types: {}", plan.seen);
+    for at in [plan.seen / 4, plan.seen / 2, plan.seen * 3 / 4] {
+        let session = published();
+        let (refused, trial) = prefix_under(&session, offset, Some((Event::Fail, at)));
+        assert!(trial.injected, "the failure at reservation {at} landed");
+        assert_eq!(
+            refused,
+            Err(CompilerError::AllocationFailed),
+            "reservation {at}"
+        );
+        assert_eq!(
+            serde_json::to_value(session.diagnostics().unwrap()).unwrap(),
+            diagnostics
+        );
+        let (again, _) = prefix_under(&session, offset, None);
+        assert_eq!(again, Ok(Some(wizc::api::PrefixVerdict::Possible)));
+    }
+    let (cancelled, trial) =
+        prefix_under(&published(), offset, Some((Event::Cancel, plan.seen / 2)));
+    assert!(trial.injected);
+    assert_eq!(cancelled, Err(CompilerError::Cancelled));
+}
+
 #[test]
 fn a_clean_check_publishes_and_retains_nothing() {
     let count = reservations();
@@ -289,86 +365,10 @@ fn a_failure_planned_past_the_last_reservation_is_never_injected() {
     assert_nothing_retained(&trial);
 }
 
-const TYPED_HOLE_SITE: &str = include_str!("../../../examples/site/diagnostics/typed_hole.wzi");
-const CLEAN_PREFIX_SITE: &str = include_str!(
-    "fixtures/embedded/programs/compiler_allocation_faults/a_prefix_query_ends_at_allocation_failure_and_leaves_its_session_published-01.wzi"
-);
-
-/// One prefix-typability query on an already published session under `event`.
-fn prefix_under(
-    session: &wizc::api::Session,
-    offset: u32,
-    event: Option<(Event, usize)>,
-) -> (
-    Result<Option<wizc::api::PrefixVerdict>, CompilerError>,
-    Plan,
-) {
-    PLAN.with(|slot| {
-        slot.set(Some(Plan {
-            layout: Layout::new::<MaybeUninit<Ty>>(),
-            event,
-            seen: 0,
-            freed: 0,
-            injected: false,
-            live: 0,
-        }))
-    });
-    let answered = {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        CANCEL.with(|slot| *slot.borrow_mut() = Some(request.cancel_handle()));
-        let answered = session
-            .prefix_typability_with_request(&request, "main.wzi", offset, 0)
-            .map(|answer| answer.map(|answer| answer.verdict));
-        CANCEL.with(|slot| *slot.borrow_mut() = None);
-        answered.and_then(|verdict| request.try_publish().map(|()| verdict))
-    };
-    let plan = PLAN
-        .with(|slot| slot.replace(None))
-        .expect("the plan stays armed for the trial");
-    (answered, plan)
-}
-
 #[test]
 fn a_prefix_query_ends_at_allocation_failure_and_leaves_its_session_published() {
     prefix_ends_at_allocation_failure(TYPED_HOLE_SITE, "else { ");
     prefix_ends_at_allocation_failure(CLEAN_PREFIX_SITE, "else { ");
-}
-
-/// A prefix query at the end of `needle`, ended by allocation failure at a
-/// quarter, half and three quarters of its type reservations and by
-/// cancellation halfway.
-fn prefix_ends_at_allocation_failure(source: &str, needle: &str) {
-    let published = || {
-        let modules =
-            vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
-        wizc::api::Session::from_modules(modules, 0).unwrap()
-    };
-    let session = published();
-    let offset = (source.find(needle).unwrap() + needle.len()) as u32;
-    let diagnostics = serde_json::to_value(session.diagnostics().unwrap()).unwrap();
-    let (control, plan) = prefix_under(&session, offset, None);
-    assert_eq!(control, Ok(Some(wizc::api::PrefixVerdict::Possible)));
-    assert!(plan.seen >= 16, "the query reserves types: {}", plan.seen);
-    for at in [plan.seen / 4, plan.seen / 2, plan.seen * 3 / 4] {
-        let session = published();
-        let (refused, trial) = prefix_under(&session, offset, Some((Event::Fail, at)));
-        assert!(trial.injected, "the failure at reservation {at} landed");
-        assert_eq!(
-            refused,
-            Err(CompilerError::AllocationFailed),
-            "reservation {at}"
-        );
-        assert_eq!(
-            serde_json::to_value(session.diagnostics().unwrap()).unwrap(),
-            diagnostics
-        );
-        let (again, _) = prefix_under(&session, offset, None);
-        assert_eq!(again, Ok(Some(wizc::api::PrefixVerdict::Possible)));
-    }
-    let (cancelled, trial) =
-        prefix_under(&published(), offset, Some((Event::Cancel, plan.seen / 2)));
-    assert!(trial.injected);
-    assert_eq!(cancelled, Err(CompilerError::Cancelled));
 }
 
 #[test]

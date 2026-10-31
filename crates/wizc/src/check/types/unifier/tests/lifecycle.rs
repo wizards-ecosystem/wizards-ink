@@ -1,5 +1,18 @@
 use super::*;
 
+fn checkpoint_unifier() -> Unifier {
+    Unifier {
+        bindings: vec![Some(Ty::Int)]
+            .into_iter()
+            .map(super::super::Slot::Variable)
+            .collect(),
+        trail: vec![(0, None)],
+        row_trail: Vec::new(),
+        transactions: 1,
+        term_heads: std::collections::HashMap::new(),
+    }
+}
+
 #[test]
 fn controlled_constructor_admits_the_unifier_before_publication() {
     boundary(5, 64, Unifier::new_in, |unifier| {
@@ -140,19 +153,6 @@ fn scoped_temporary_unifier_retires_success_and_every_failure_exit() {
             });
             assert_admitted_prefix(&budget, ADMISSIONS);
         }
-    }
-}
-
-fn checkpoint_unifier() -> Unifier {
-    Unifier {
-        bindings: vec![Some(Ty::Int)]
-            .into_iter()
-            .map(super::super::Slot::Variable)
-            .collect(),
-        trail: vec![(0, None)],
-        row_trail: Vec::new(),
-        transactions: 1,
-        term_heads: std::collections::HashMap::new(),
     }
 }
 

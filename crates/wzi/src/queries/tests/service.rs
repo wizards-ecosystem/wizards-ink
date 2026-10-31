@@ -1,8 +1,8 @@
+use super::*;
+
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use serde_json::json;
-
-use super::*;
 
 fn scratch(name: &str) -> PathBuf {
     static NEXT: AtomicU32 = AtomicU32::new(0);

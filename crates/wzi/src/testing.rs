@@ -8,44 +8,6 @@ use super::{
     rendered_diagnostics, units,
 };
 
-/// The attenuation `run` applies to `main`, applied to the union of the
-/// selected test blocks' ground effects.
-fn tests_permitted(
-    analyzed: &Analyzed,
-    selected: &[usize],
-    allow: &[String],
-    deny_all: bool,
-) -> Result<(), Failure> {
-    use wizc::authority::Allowance;
-    let world = analyzed.checked.world();
-    let allowance = Allowance::parse(world, allow, deny_all).map_err(|error| Failure::Message {
-        code: "bad-allowance",
-        message: allowance_error(&error)
-            .trim_start_matches("error: ")
-            .to_string(),
-    })?;
-    let mut needed = wizc::check::effects::EffectSet::new();
-    for index in selected {
-        needed.extend(&analyzed.checked.effects().tests[*index].ground);
-    }
-    let missing = allowance.missing(world, &needed);
-    if missing.is_empty() {
-        return Ok(());
-    }
-    Err(Failure::Message {
-        code: "authority-withheld",
-        message: format!(
-            "these tests use {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything the program declares",
-            missing.join(", "),
-            missing
-                .iter()
-                .map(|effect| format!("--allow {effect}"))
-                .collect::<Vec<_>>()
-                .join(" ")
-        ),
-    })
-}
-
 #[derive(clap::Args)]
 pub(super) struct TestRun {
     /// Seed every `std.random` draw
@@ -540,6 +502,44 @@ pub(super) fn test(run: &TestRun) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// The attenuation `run` applies to `main`, applied to the union of the
+/// selected test blocks' ground effects.
+fn tests_permitted(
+    analyzed: &Analyzed,
+    selected: &[usize],
+    allow: &[String],
+    deny_all: bool,
+) -> Result<(), Failure> {
+    use wizc::authority::Allowance;
+    let world = analyzed.checked.world();
+    let allowance = Allowance::parse(world, allow, deny_all).map_err(|error| Failure::Message {
+        code: "bad-allowance",
+        message: allowance_error(&error)
+            .trim_start_matches("error: ")
+            .to_string(),
+    })?;
+    let mut needed = wizc::check::effects::EffectSet::new();
+    for index in selected {
+        needed.extend(&analyzed.checked.effects().tests[*index].ground);
+    }
+    let missing = allowance.missing(world, &needed);
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(Failure::Message {
+        code: "authority-withheld",
+        message: format!(
+            "these tests use {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything the program declares",
+            missing.join(", "),
+            missing
+                .iter()
+                .map(|effect| format!("--allow {effect}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ),
+    })
 }
 
 /// Names the source lines of one kind's declared failure sites whose failure path never ran.

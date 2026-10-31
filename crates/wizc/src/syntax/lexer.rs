@@ -44,54 +44,6 @@ enum Hides {
     Code,
 }
 
-/// What a hidden character is and what it does to the text around it.
-///
-/// The bidirectional set is the nine controls of CVE-2021-42574. The zero-width
-/// joiner and non-joiner are deliberately absent: an emoji sequence and a
-/// Persian word are written with them.
-fn hidden(c: char) -> Option<(&'static str, &'static str)> {
-    const NOTHING: &str = "renders as nothing";
-    match c {
-        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => Some((
-            "a bidirectional control character",
-            "reorders the text around it",
-        )),
-        '\u{00AD}' => Some(("a soft hyphen", NOTHING)),
-        '\u{200B}' => Some(("a zero-width space", NOTHING)),
-        '\u{2060}' => Some(("a word joiner", NOTHING)),
-        '\u{FEFF}' => Some(("a byte-order mark away from the start of the file", NOTHING)),
-        '\u{2061}'..='\u{2064}' => Some(("an invisible operator", NOTHING)),
-        // ADR-0138: viewers break the line here; the lexer never saw a newline.
-        '\u{2028}' => Some(("a line separator", "renders as a line break")),
-        '\u{2029}' => Some(("a paragraph separator", "renders as a line break")),
-        '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' => Some(("a Hangul filler", NOTHING)),
-        _ => None,
-    }
-}
-
-pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lexed, CompilerError> {
-    meter.poll()?;
-    u32::try_from(source.len()).map_err(|_| meter.overflow_error())?;
-    let lexed = Lexer {
-        source,
-        meter,
-        token_capacity: 0,
-        diagnostic_capacity: 0,
-        stack_capacity: 0,
-        pos: 0,
-        tokens: Vec::new(),
-        diagnostics: Vec::new(),
-        stack: Vec::new(),
-    }
-    .run()?;
-    #[cfg(debug_assertions)]
-    assert!(
-        super::invariants::lexed(source, &lexed, meter)?,
-        "lossless lexer invariant"
-    );
-    Ok(lexed)
-}
-
 struct Lexer<'source, 'meter, 'db> {
     meter: &'meter PhaseMeter<'db>,
     token_capacity: u64,
@@ -147,32 +99,6 @@ impl<'source> Lexer<'source, '_, '_> {
         &self.source[self.pos as usize..]
     }
 
-    fn at_eof(&self) -> bool {
-        self.pos as usize >= self.source.len()
-    }
-
-    fn peek(&self) -> Result<Option<char>, CompilerError> {
-        scan::nth(self.meter, self.rest(), 0)
-    }
-
-    fn peek2(&self) -> Result<Option<char>, CompilerError> {
-        scan::nth(self.meter, self.rest(), 1)
-    }
-
-    fn peek3(&self) -> Result<Option<char>, CompilerError> {
-        scan::nth(self.meter, self.rest(), 2)
-    }
-
-    fn line_ending_len(&self) -> Result<Option<u32>, CompilerError> {
-        if scan::starts_with(self.meter, self.rest(), "\r\n")? {
-            Ok(Some(2))
-        } else if matches!(self.peek()?, Some('\r' | '\n')) {
-            Ok(Some(1))
-        } else {
-            Ok(None)
-        }
-    }
-
     fn bump(&mut self) -> Result<Option<char>, CompilerError> {
         let Some(c) = self.peek()? else {
             return Ok(None);
@@ -199,44 +125,8 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    fn emit_at(&mut self, kind: TokenKind, at: u32) -> Result<(), CompilerError> {
-        self.emit(kind, at)
-    }
-
-    fn reserve_frame(&mut self) -> Result<(), CompilerError> {
-        self.meter.nodes(1)?;
-        let required = self
-            .stack
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.meter.overflow_error())?;
-        self.meter
-            .reserve_vec(&mut self.stack, &mut self.stack_capacity, required)
-    }
-
-    fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> Result<(), CompilerError> {
-        let required = self
-            .diagnostics
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.meter.overflow_error())?;
-        self.meter.reserve_vec(
-            &mut self.diagnostics,
-            &mut self.diagnostic_capacity,
-            required,
-        )?;
-        self.diagnostics.push(diagnostic);
-        Ok(())
-    }
-
-    fn error_span(
-        &mut self,
-        code: &'static str,
-        span: Span,
-        message: std::fmt::Arguments<'_>,
-    ) -> Result<(), CompilerError> {
-        let diagnostic = self.meter.diagnostic(code, span, message)?;
-        self.push_diagnostic(diagnostic)
+    fn at_eof(&self) -> bool {
+        self.pos as usize >= self.source.len()
     }
 
     fn error_here(
@@ -245,6 +135,150 @@ impl<'source> Lexer<'source, '_, '_> {
         message: std::fmt::Arguments<'_>,
     ) -> Result<(), CompilerError> {
         self.error_span(code, Span::new(self.pos, self.pos), message)
+    }
+
+    fn reject_string_owners(&mut self, eof: bool) -> Result<(), CompilerError> {
+        loop {
+            self.meter.work(1)?;
+            let kind = match self.stack.last() {
+                None => return Ok(()),
+                Some(Frame::Str {
+                    multiline: true, ..
+                }) if !eof => return Ok(()),
+                Some(Frame::Str { .. }) => TokenKind::StringRejected,
+                Some(Frame::Hole { .. }) => TokenKind::HoleRejected,
+            };
+            self.emit_at(kind, self.pos)?;
+            self.stack.pop();
+        }
+    }
+
+    fn string_piece(&mut self) -> Result<(), CompilerError> {
+        let (multiline, from_escape, raw) = match self.stack.last() {
+            Some(Frame::Str {
+                multiline,
+                from_escape,
+                raw,
+                ..
+            }) => (*multiline, *from_escape, *raw),
+            _ => unreachable!("string_piece called outside a string"),
+        };
+        let start = self.pos;
+        loop {
+            self.meter.work(1)?;
+            match self.peek()? {
+                None => {
+                    self.flush_text(start)?;
+                    self.error_here(
+                        "unterminated-string",
+                        format_args!("{}", "string literal is never closed"),
+                    )?;
+                    self.reject_string_owners(true)?;
+                    return Ok(());
+                }
+                Some('\r' | '\n') if !multiline => {
+                    self.flush_text(start)?;
+                    self.error_here(
+                        "unterminated-string",
+                        format_args!("{}", "string literal is never closed"),
+                    )?;
+                    self.reject_string_owners(false)?;
+                    return Ok(());
+                }
+                Some('\r') => {
+                    self.bump()?;
+                    if self.peek()? == Some('\n') {
+                        self.bump()?;
+                    }
+                    self.record_string_line_start()?;
+                }
+                Some('\n') => {
+                    self.bump()?;
+                    self.record_string_line_start()?;
+                }
+                Some('"') if multiline && scan::starts_with(self.meter, self.rest(), "\"\"\"")? => {
+                    self.flush_text(start)?;
+                    let quote = self.pos;
+                    self.bump()?;
+                    self.bump()?;
+                    self.bump()?;
+                    self.emit(TokenKind::StringClose, quote)?;
+                    let frame = self.stack.pop().expect("multiline string frame");
+                    let Frame::Str {
+                        opener_valid,
+                        content_start,
+                        line_starts,
+                        ..
+                    } = frame
+                    else {
+                        unreachable!("multiline close belongs to a string")
+                    };
+                    if opener_valid {
+                        self.validate_multiline_string(content_start, &line_starts, quote)?;
+                    }
+                    return Ok(());
+                }
+                Some('"') if !multiline => {
+                    self.flush_text(start)?;
+                    let quote = self.pos;
+                    self.bump()?;
+                    self.emit(TokenKind::StringClose, quote)?;
+                    self.stack.pop();
+                    return Ok(());
+                }
+                Some('{') if !raw && self.peek2()? == Some('{') => {
+                    self.bump()?;
+                    self.bump()?;
+                }
+                Some('}') if !raw && self.peek2()? == Some('}') => {
+                    self.bump()?;
+                    self.bump()?;
+                }
+                Some('{') if !raw => {
+                    self.flush_text(start)?;
+                    let brace = self.pos;
+                    self.bump()?;
+                    self.emit(TokenKind::HoleOpen, brace)?;
+                    self.reserve_frame()?;
+                    self.stack.push(Frame::Hole { nesting: 0 });
+                    return Ok(());
+                }
+                Some('}') if !raw => {
+                    let brace = self.pos;
+                    self.bump()?;
+                    self.error_span(
+                        "stray-brace",
+                        Span::new(brace, self.pos),
+                        format_args!("{}", "lone `}` in a string: write `}}` for a literal brace"),
+                    )?;
+                }
+                // A string whose opening quote was escaped closes on an
+                // escaped quote too: the author escaped both, and reading the
+                // second as text leaves the rest of the file inside a string.
+                Some('\\') if self.peek2()? == Some('"') && from_escape => {
+                    self.flush_text(start)?;
+                    let quote = self.pos;
+                    self.escaped_quote(quote)?;
+                    self.bump()?;
+                    self.bump()?;
+                    self.emit(TokenKind::StringClose, quote)?;
+                    self.stack.pop();
+                    return Ok(());
+                }
+                Some('\\') if !raw => self.escape()?,
+                Some(c) => {
+                    let at = self.pos;
+                    self.bump()?;
+                    if hidden(c).is_some() {
+                        self.hidden_character(
+                            at,
+                            c,
+                            if raw { Hides::RawText } else { Hides::Text },
+                        )?;
+                    }
+                }
+            }
+        }
     }
 
     fn normal_token(&mut self) -> Result<(), CompilerError> {
@@ -586,699 +620,29 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    /// Refused wherever it sits ([ADR-0124]); the fix depends on where.
-    fn hidden_character(&mut self, start: u32, c: char, hides: Hides) -> Result<(), CompilerError> {
-        let (what, does) = hidden(c).expect("only called on a hidden character");
-        let span = Span::new(start, self.pos);
-        self.meter.work(1)?;
-        let escape = self
-            .meter
-            .format_text(format_args!("\\u{{{:X}}}", c as u32))?;
-        self.meter.work(1)?;
-        let mut diagnostic = self.meter.diagnostic(
-            "hidden-character",
-            span,
-            format_args!(
-                "U+{:04X} is {what}, which {does}: the source reads differently from how it lexes",
-                c as u32
-            ),
-        )?;
-        let mut fixit_capacity = 0;
-        match hides {
-            Hides::Text => {
-                self.meter.work(1)?;
-                self.meter.fixit(
-                    &mut diagnostic,
-                    &mut fixit_capacity,
-                    format_args!("write it as `\\u{{{:X}}}`", c as u32),
-                    [(span, escape)],
-                    Applicability::MachineApplicable,
-                )?;
-            }
-            Hides::RawText => self.meter.fixit(
-                &mut diagnostic,
-                &mut fixit_capacity,
-                format_args!("a raw string has no escapes: write `{escape}` in a plain string"),
-                [],
-                Applicability::MaybeIncorrect,
-            )?,
-            Hides::Comment => self.meter.fixit(
-                &mut diagnostic,
-                &mut fixit_capacity,
-                format_args!("remove it, or name it in words"),
-                [(span, String::new())],
-                Applicability::MaybeIncorrect,
-            )?,
-            Hides::Code => {}
-        }
-        self.push_diagnostic(diagnostic)
+    fn emit_at(&mut self, kind: TokenKind, at: u32) -> Result<(), CompilerError> {
+        self.emit(kind, at)
     }
 
-    /// `/* ... */`, which Wizzy does not have.
-    ///
-    /// Every language a newcomer arrives from has it, so it needs an answer
-    /// rather than the pair of arithmetic operators `/*` otherwise lexes as.
-    /// The text is taken as a comment: it is trivia, so nothing downstream
-    /// sees it and one mistake stays one diagnostic.
-    fn block_comment(&mut self, start: u32) -> Result<(), CompilerError> {
-        self.bump()?;
-        let closed = loop {
-            self.meter.work(1)?;
-            match self.bump()? {
-                None => break false,
-                Some('*') if self.peek()? == Some('/') => {
-                    self.bump()?;
-                    break true;
-                }
-                Some(_) => {}
-            }
-        };
-        let span = Span::new(start, self.pos);
-        let message = if closed {
-            "Wizzy has no block comments: a comment is `//` to the end of the line"
-        } else {
-            "Wizzy has no block comments, and this one has no `*/`: everything after it is inside it"
-        };
-        let mut diagnostic =
-            self.meter
-                .diagnostic("no-block-comments", span, format_args!("{message}"))?;
-        let text = span.text(self.source);
-        if closed && scan::line_end(self.meter, text, 0)? == text.len() {
-            let inner = scan::trim(self.meter, &text[2..text.len() - 2])?;
-            let replacement = self.meter.format_text(format_args!("// {inner}"))?;
-            let mut fixit_capacity = 0;
-            self.meter.fixit(
-                &mut diagnostic,
-                &mut fixit_capacity,
-                format_args!("write `//`"),
-                [(span, replacement)],
-                Applicability::MachineApplicable,
-            )?;
-        }
-        self.push_diagnostic(diagnostic)?;
-        self.emit(TokenKind::Comment, start)
+    fn peek(&self) -> Result<Option<char>, CompilerError> {
+        scan::nth(self.meter, self.rest(), 0)
     }
 
-    /// `'outer` where a quote would otherwise open a Char literal.
-    fn quoted_label(&mut self, start: u32) -> Result<bool, CompilerError> {
-        let bytes = self.source.as_bytes();
-        let from = self.pos as usize;
-        if !bytes
-            .get(from)
-            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
-        {
-            return Ok(false);
-        }
-        let mut end = from;
-        while bytes
-            .get(end)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-        {
-            self.meter.work(1)?;
-            end += 1;
-        }
-        if bytes.get(end) == Some(&b'\'') {
-            return Ok(false);
-        }
-        self.loop_label(start, end, true)
-    }
-
-    /// A loop label, quoted (`'outer: loop`, `break 'outer`) or bare
-    /// (`outer: loop`, `continue outer`), whose name ends at `name_end`.
-    ///
-    /// Taken as trivia, like a block comment, so the loop or the jump around it
-    /// reads as written and one mistake stays one diagnostic. A bare name after
-    /// `break` is a label only once a label of that name was refused, since
-    /// otherwise it reads as the loop value it would be anywhere else.
-    fn loop_label(
+    fn error_span(
         &mut self,
-        start: u32,
-        name_end: usize,
-        quoted: bool,
-    ) -> Result<bool, CompilerError> {
-        let bytes = self.source.as_bytes();
-        let name = &self.source[start as usize + usize::from(quoted)..name_end];
-        let jump = self
-            .tokens
-            .iter()
-            .rev()
-            .find(|token| !matches!(token.kind, TokenKind::Whitespace | TokenKind::Comment))
-            .map(|token| token.kind)
-            .filter(|kind| matches!(kind, TokenKind::Break | TokenKind::Continue));
-        let refers = match jump {
-            Some(TokenKind::Break) if !quoted => self.label_declared(name)?,
-            Some(_) => true,
-            None => false,
-        };
-        let mut colon = name_end;
-        let declares = !refers && {
-            colon = self.skip_blanks(colon)?;
-            bytes.get(colon) == Some(&b':')
-                && bytes.get(colon + 1) != Some(&b':')
-                && self.loop_keyword_at(colon + 1)?
-        };
-        if !refers && !declares {
-            return Ok(false);
-        }
-        let stop = if declares { colon + 1 } else { name_end };
-        while (self.pos as usize) < stop {
-            self.bump()?;
-        }
-        let span = Span::new(start, self.pos);
-        match jump.filter(|_| refers) {
-            Some(kind) => self.error_span(
-                "no-loop-labels",
-                span,
-                format_args!(
-                    "`{}` takes no label: it applies to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops",
-                    if kind == TokenKind::Break { "break" } else { "continue" }
-                ),
-            )?,
-            None => self.error_span(
-                "no-loop-labels",
-                span,
-                format_args!(
-                    "Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops"
-                ),
-            )?,
-        }
-        self.emit(TokenKind::Comment, start)?;
-        Ok(true)
-    }
-
-    fn skip_blanks(&self, mut at: usize) -> Result<usize, CompilerError> {
-        while matches!(self.source.as_bytes().get(at), Some(b' ' | b'\t')) {
-            self.meter.work(1)?;
-            at += 1;
-        }
-        Ok(at)
-    }
-
-    /// Whether `for`, `while` or `loop` starts at `at`, after any blanks.
-    fn loop_keyword_at(&self, at: usize) -> Result<bool, CompilerError> {
-        let at = self.skip_blanks(at)?;
-        let bytes = self.source.as_bytes();
-        let mut end = at;
-        while bytes
-            .get(end)
-            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-        {
-            self.meter.work(1)?;
-            end += 1;
-        }
-        Ok(matches!(
-            keyword(&self.source[at..end]),
-            Some(TokenKind::For | TokenKind::While | TokenKind::Loop)
-        ))
-    }
-
-    fn label_declared(&self, name: &str) -> Result<bool, CompilerError> {
-        for diagnostic in &self.diagnostics {
-            self.meter.work(1)?;
-            if diagnostic.code != "no-loop-labels" {
-                continue;
-            }
-            let text = diagnostic.span.text(self.source);
-            let text = text.strip_prefix('\'').unwrap_or(text);
-            let end = text
-                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-                .unwrap_or(text.len());
-            self.meter.work(end as u64)?;
-            if &text[..end] == name {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// `@name(...)` or `#[...]`, read to its end so the refusal is one token.
-    fn attribute(&mut self, start: u32, c: char) -> Result<bool, CompilerError> {
-        let bytes = self.source.as_bytes();
-        let from = self.pos as usize;
-        let mut end = from;
-        if c == '@' {
-            while bytes
-                .get(end)
-                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
-            {
-                self.meter.work(1)?;
-                end += 1;
-            }
-            if end == from {
-                return Ok(false);
-            }
-        } else {
-            if bytes.get(end) == Some(&b'!') {
-                end += 1;
-            }
-            if bytes.get(end) != Some(&b'[') {
-                return Ok(false);
-            }
-        }
-        if matches!(bytes.get(end), Some(b'(' | b'[')) {
-            let mut depth = 0u32;
-            while let Some(&b) = bytes.get(end) {
-                self.meter.work(1)?;
-                match b {
-                    b'\n' | b'\r' => break,
-                    b'(' | b'[' => depth += 1,
-                    b')' | b']' => depth -= 1,
-                    b'"' => {
-                        end += 1;
-                        while let Some(&inner) = bytes.get(end) {
-                            self.meter.work(1)?;
-                            match inner {
-                                b'\n' | b'\r' | b'"' => break,
-                                b'\\' => end += 1,
-                                _ => {}
-                            }
-                            end += 1;
-                        }
-                        if bytes.get(end) != Some(&b'"') {
-                            break;
-                        }
-                    }
-                    _ => {}
-                }
-                end += 1;
-                if depth == 0 {
-                    break;
-                }
-            }
-        }
-        let end = end.min(bytes.len());
-        while (self.pos as usize) < end {
-            self.bump()?;
-        }
-        let shape = if c == '@' { "`@`" } else { "`#[...]`" };
-        self.error_span(
-            "closed-punctuation",
-            Span::new(start, self.pos),
-            format_args!(
-                "Wizzy has no attributes: diagnostics are answered in code, not suppressed with {shape}"
-            ),
-        )?;
-        self.emit(TokenKind::Error, start)?;
-        Ok(true)
-    }
-
-    /// `raw "text"`, where the prefix must touch its quote.
-    fn raw_prefix_gap(&mut self, at: u32, gap: u32) -> Result<(), CompilerError> {
-        let span = Span::new(at, at + gap);
-        let mut diagnostic = self.meter.diagnostic(
-            "raw-prefix-touches-quote",
-            span,
-            format_args!("a raw string's `raw` touches its opening quote"),
-        )?;
-        let mut fixit_capacity = 0;
-        self.meter.fixit(
-            &mut diagnostic,
-            &mut fixit_capacity,
-            format_args!("remove the space"),
-            [(span, String::new())],
-            Applicability::MachineApplicable,
-        )?;
-        self.push_diagnostic(diagnostic)
-    }
-
-    /// `\"` where a bare `"` was meant, at `start`.
-    fn escaped_quote(&mut self, start: u32) -> Result<(), CompilerError> {
-        let span = Span::new(start, start + 1);
-        let mut diagnostic = self.meter.diagnostic(
-            "escaped-quote-in-hole",
-            span,
-            format_args!("a `{{}}` hole holds code, and a string in code needs no escape"),
-        )?;
-        let mut fixit_capacity = 0;
-        self.meter.fixit(
-            &mut diagnostic,
-            &mut fixit_capacity,
-            format_args!("remove the `\\`"),
-            [(span, String::new())],
-            Applicability::MachineApplicable,
-        )?;
-        self.push_diagnostic(diagnostic)
-    }
-
-    fn maybe_eq(
-        &mut self,
-        start: u32,
-        plain: TokenKind,
-        with_eq: TokenKind,
+        code: &'static str,
+        span: Span,
+        message: std::fmt::Arguments<'_>,
     ) -> Result<(), CompilerError> {
-        if self.peek()? == Some('=') {
-            self.bump()?;
-            self.emit(with_eq, start)?;
-        } else {
-            self.emit(plain, start)?;
+        let diagnostic = self.meter.diagnostic(code, span, message)?;
+        self.push_diagnostic(diagnostic)
+    }
+
+    fn flush_text(&mut self, start: u32) -> Result<(), CompilerError> {
+        if self.pos > start {
+            self.emit(TokenKind::StringText, start)?;
         }
         Ok(())
-    }
-
-    fn comment(&mut self, start: u32) -> Result<(), CompilerError> {
-        self.bump()?;
-        let doc = self.peek()? == Some('/') && self.peek2()? != Some('/');
-        while let Some(c) = self.peek()?
-            && !matches!(c, '\n' | '\r')
-        {
-            let at = self.pos;
-            self.bump()?;
-            if hidden(c).is_some() {
-                self.hidden_character(at, c, Hides::Comment)?;
-            }
-        }
-        self.emit(
-            if doc {
-                TokenKind::DocComment
-            } else {
-                TokenKind::Comment
-            },
-            start,
-        )?;
-        Ok(())
-    }
-
-    /// The opening `"` is consumed; `start` is where the token begins, which
-    /// is the `raw` of a raw string.
-    fn open_string(
-        &mut self,
-        start: u32,
-        from_escape: bool,
-        raw: bool,
-    ) -> Result<(), CompilerError> {
-        let multiline = scan::starts_with(self.meter, self.rest(), "\"\"")?;
-        if multiline {
-            self.bump()?;
-            self.bump()?;
-        }
-        self.emit(TokenKind::StringOpen, start)?;
-        let (content_start, opener_valid) = if multiline {
-            match self.line_ending_len()? {
-                Some(len) => (self.pos + len, true),
-                None => {
-                    self.error_span(
-                        "multiline-string-opener",
-                        Span::new(start, self.pos), format_args!("{}", "a triple-quoted string starts its content on the next line: put a newline after `\"\"\"`"),
-                    )?;
-                    (self.pos, false)
-                }
-            }
-        } else {
-            (self.pos, true)
-        };
-        let mut line_starts = Vec::new();
-        let mut line_capacity = 0;
-        if multiline {
-            self.meter
-                .reserve_vec(&mut line_starts, &mut line_capacity, 1)?;
-            self.meter.work(1)?;
-            line_starts.push(content_start);
-        }
-        self.reserve_frame()?;
-        self.stack.push(Frame::Str {
-            from_escape,
-            multiline,
-            raw,
-            opener_valid,
-            content_start,
-            line_starts,
-            line_capacity,
-        });
-        Ok(())
-    }
-
-    /// How far past `raw` the opening quote of a raw string sits, if it does.
-    fn raw_string_gap(&self) -> Result<Option<u32>, CompilerError> {
-        let rest = self.rest();
-        let gap = scan::indentation(self.meter, rest)?;
-        Ok(scan::starts_with(self.meter, &rest[gap..], "\"")?.then_some(gap as u32))
-    }
-
-    fn ident(&mut self, start: u32) -> Result<(), CompilerError> {
-        while matches!(self.peek()?, Some('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) {
-            self.bump()?;
-        }
-        let text = Span::new(start, self.pos).text(self.source);
-        // `raw` is an ordinary name everywhere except touching a quote, so
-        // nothing loses the name and the prefix needs no keyword.
-        if text.len() == 3
-            && scan::starts_with(self.meter, text, "raw")?
-            && let Some(gap) = self.raw_string_gap()?
-        {
-            if gap > 0 {
-                self.raw_prefix_gap(self.pos, gap)?;
-            }
-            for _ in 0..=gap {
-                self.bump()?;
-            }
-            self.open_string(start, false, true)?;
-            return Ok(());
-        }
-        self.meter.lookup(text.len() as u64)?;
-        match keyword(text) {
-            Some(kind) => self.emit(kind, start)?,
-            None if self.loop_label(start, self.pos as usize, false)? => {}
-            None => self.emit(TokenKind::Ident, start)?,
-        }
-        Ok(())
-    }
-
-    // A dot joins the number only when a digit follows, so `1.5` is a Float
-    // while `1..10` and `1.doubled()` lex as Int, then `..` / `.`.
-    fn number(&mut self, start: u32) -> Result<(), CompilerError> {
-        if self.source.as_bytes()[start as usize] == b'0'
-            && let Some(prefix @ ('x' | 'b')) = self.peek()?
-        {
-            return self.radix_number(start, prefix);
-        }
-        self.digits()?;
-        let mut is_float = self.peek()? == Some('.') && matches!(self.peek2()?, Some('0'..='9'));
-        if is_float {
-            self.bump()?;
-            self.digits()?;
-        }
-        if self.at_exponent()? {
-            self.bump()?;
-            if matches!(self.peek()?, Some('+' | '-')) {
-                self.bump()?;
-            }
-            self.digits()?;
-            is_float = true;
-        }
-        self.emit(
-            if is_float {
-                TokenKind::Float
-            } else {
-                TokenKind::Int
-            },
-            start,
-        )?;
-        Ok(())
-    }
-
-    /// `0x` hexadecimal and `0b` binary integers. Every letter and digit after
-    /// the prefix belongs to the literal, so a stray one is reported here
-    /// rather than read as a name glued to a number.
-    fn radix_number(&mut self, start: u32, prefix: char) -> Result<(), CompilerError> {
-        self.bump()?;
-        let (radix, what) = if prefix == 'x' {
-            (16, "hexadecimal")
-        } else {
-            (2, "binary")
-        };
-        let mut digits = 0usize;
-        while let Some(c @ ('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) = self.peek()? {
-            let at = self.pos;
-            self.bump()?;
-            if c == '_' {
-                continue;
-            }
-            if c.is_digit(radix) {
-                digits += 1;
-            } else {
-                self.error_span(
-                    "malformed-int-literal",
-                    Span::new(at, self.pos),
-                    format_args!("`{c}` is not a {what} digit"),
-                )?;
-            }
-        }
-        if digits == 0 {
-            self.error_span(
-                "malformed-int-literal",
-                Span::new(start, self.pos),
-                format_args!("`0{prefix}` needs at least one {what} digit after it"),
-            )?;
-        }
-        self.emit(TokenKind::Int, start)?;
-        Ok(())
-    }
-
-    /// Whether an `e` here starts an exponent rather than a name.
-    ///
-    /// It does only when digits follow, optionally through one sign, which is
-    /// what keeps `1.doubled()` and `5.each(f)` reading as calls: an `e`
-    /// with no digits behind it is the start of an identifier.
-    fn at_exponent(&self) -> Result<bool, CompilerError> {
-        if !matches!(self.peek()?, Some('e' | 'E')) {
-            return Ok(false);
-        }
-        Ok(match self.peek2()? {
-            Some('0'..='9') => true,
-            Some('+' | '-') => matches!(self.peek3()?, Some('0'..='9')),
-            _ => false,
-        })
-    }
-
-    fn digits(&mut self) -> Result<(), CompilerError> {
-        while matches!(self.peek()?, Some('0'..='9' | '_')) {
-            self.bump()?;
-        }
-        Ok(())
-    }
-
-    fn string_piece(&mut self) -> Result<(), CompilerError> {
-        let (multiline, from_escape, raw) = match self.stack.last() {
-            Some(Frame::Str {
-                multiline,
-                from_escape,
-                raw,
-                ..
-            }) => (*multiline, *from_escape, *raw),
-            _ => unreachable!("string_piece called outside a string"),
-        };
-        let start = self.pos;
-        loop {
-            self.meter.work(1)?;
-            match self.peek()? {
-                None => {
-                    self.flush_text(start)?;
-                    self.error_here(
-                        "unterminated-string",
-                        format_args!("{}", "string literal is never closed"),
-                    )?;
-                    self.reject_string_owners(true)?;
-                    return Ok(());
-                }
-                Some('\r' | '\n') if !multiline => {
-                    self.flush_text(start)?;
-                    self.error_here(
-                        "unterminated-string",
-                        format_args!("{}", "string literal is never closed"),
-                    )?;
-                    self.reject_string_owners(false)?;
-                    return Ok(());
-                }
-                Some('\r') => {
-                    self.bump()?;
-                    if self.peek()? == Some('\n') {
-                        self.bump()?;
-                    }
-                    self.record_string_line_start()?;
-                }
-                Some('\n') => {
-                    self.bump()?;
-                    self.record_string_line_start()?;
-                }
-                Some('"') if multiline && scan::starts_with(self.meter, self.rest(), "\"\"\"")? => {
-                    self.flush_text(start)?;
-                    let quote = self.pos;
-                    self.bump()?;
-                    self.bump()?;
-                    self.bump()?;
-                    self.emit(TokenKind::StringClose, quote)?;
-                    let frame = self.stack.pop().expect("multiline string frame");
-                    let Frame::Str {
-                        opener_valid,
-                        content_start,
-                        line_starts,
-                        ..
-                    } = frame
-                    else {
-                        unreachable!("multiline close belongs to a string")
-                    };
-                    if opener_valid {
-                        self.validate_multiline_string(content_start, &line_starts, quote)?;
-                    }
-                    return Ok(());
-                }
-                Some('"') if !multiline => {
-                    self.flush_text(start)?;
-                    let quote = self.pos;
-                    self.bump()?;
-                    self.emit(TokenKind::StringClose, quote)?;
-                    self.stack.pop();
-                    return Ok(());
-                }
-                Some('{') if !raw && self.peek2()? == Some('{') => {
-                    self.bump()?;
-                    self.bump()?;
-                }
-                Some('}') if !raw && self.peek2()? == Some('}') => {
-                    self.bump()?;
-                    self.bump()?;
-                }
-                Some('{') if !raw => {
-                    self.flush_text(start)?;
-                    let brace = self.pos;
-                    self.bump()?;
-                    self.emit(TokenKind::HoleOpen, brace)?;
-                    self.reserve_frame()?;
-                    self.stack.push(Frame::Hole { nesting: 0 });
-                    return Ok(());
-                }
-                Some('}') if !raw => {
-                    let brace = self.pos;
-                    self.bump()?;
-                    self.error_span(
-                        "stray-brace",
-                        Span::new(brace, self.pos),
-                        format_args!("{}", "lone `}` in a string: write `}}` for a literal brace"),
-                    )?;
-                }
-                // A string whose opening quote was escaped closes on an
-                // escaped quote too: the author escaped both, and reading the
-                // second as text leaves the rest of the file inside a string.
-                Some('\\') if self.peek2()? == Some('"') && from_escape => {
-                    self.flush_text(start)?;
-                    let quote = self.pos;
-                    self.escaped_quote(quote)?;
-                    self.bump()?;
-                    self.bump()?;
-                    self.emit(TokenKind::StringClose, quote)?;
-                    self.stack.pop();
-                    return Ok(());
-                }
-                Some('\\') if !raw => self.escape()?,
-                Some(c) => {
-                    let at = self.pos;
-                    self.bump()?;
-                    if hidden(c).is_some() {
-                        self.hidden_character(
-                            at,
-                            c,
-                            if raw { Hides::RawText } else { Hides::Text },
-                        )?;
-                    }
-                }
-            }
-        }
-    }
-
-    fn reject_string_owners(&mut self, eof: bool) -> Result<(), CompilerError> {
-        loop {
-            self.meter.work(1)?;
-            let kind = match self.stack.last() {
-                None => return Ok(()),
-                Some(Frame::Str {
-                    multiline: true, ..
-                }) if !eof => return Ok(()),
-                Some(Frame::Str { .. }) => TokenKind::StringRejected,
-                Some(Frame::Hole { .. }) => TokenKind::HoleRejected,
-            };
-            self.emit_at(kind, self.pos)?;
-            self.stack.pop();
-        }
     }
 
     fn record_string_line_start(&mut self) -> Result<(), CompilerError> {
@@ -1379,11 +743,38 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
-    fn flush_text(&mut self, start: u32) -> Result<(), CompilerError> {
-        if self.pos > start {
-            self.emit(TokenKind::StringText, start)?;
-        }
-        Ok(())
+    fn peek2(&self) -> Result<Option<char>, CompilerError> {
+        scan::nth(self.meter, self.rest(), 1)
+    }
+
+    fn reserve_frame(&mut self) -> Result<(), CompilerError> {
+        self.meter.nodes(1)?;
+        let required = self
+            .stack
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        self.meter
+            .reserve_vec(&mut self.stack, &mut self.stack_capacity, required)
+    }
+
+    /// `\"` where a bare `"` was meant, at `start`.
+    fn escaped_quote(&mut self, start: u32) -> Result<(), CompilerError> {
+        let span = Span::new(start, start + 1);
+        let mut diagnostic = self.meter.diagnostic(
+            "escaped-quote-in-hole",
+            span,
+            format_args!("a `{{}}` hole holds code, and a string in code needs no escape"),
+        )?;
+        let mut fixit_capacity = 0;
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut fixit_capacity,
+            format_args!("remove the `\\`"),
+            [(span, String::new())],
+            Applicability::MachineApplicable,
+        )?;
+        self.push_diagnostic(diagnostic)
     }
 
     fn escape(&mut self) -> Result<(), CompilerError> {
@@ -1462,6 +853,233 @@ impl<'source> Lexer<'source, '_, '_> {
         Ok(())
     }
 
+    /// Refused wherever it sits ([ADR-0124]); the fix depends on where.
+    fn hidden_character(&mut self, start: u32, c: char, hides: Hides) -> Result<(), CompilerError> {
+        let (what, does) = hidden(c).expect("only called on a hidden character");
+        let span = Span::new(start, self.pos);
+        self.meter.work(1)?;
+        let escape = self
+            .meter
+            .format_text(format_args!("\\u{{{:X}}}", c as u32))?;
+        self.meter.work(1)?;
+        let mut diagnostic = self.meter.diagnostic(
+            "hidden-character",
+            span,
+            format_args!(
+                "U+{:04X} is {what}, which {does}: the source reads differently from how it lexes",
+                c as u32
+            ),
+        )?;
+        let mut fixit_capacity = 0;
+        match hides {
+            Hides::Text => {
+                self.meter.work(1)?;
+                self.meter.fixit(
+                    &mut diagnostic,
+                    &mut fixit_capacity,
+                    format_args!("write it as `\\u{{{:X}}}`", c as u32),
+                    [(span, escape)],
+                    Applicability::MachineApplicable,
+                )?;
+            }
+            Hides::RawText => self.meter.fixit(
+                &mut diagnostic,
+                &mut fixit_capacity,
+                format_args!("a raw string has no escapes: write `{escape}` in a plain string"),
+                [],
+                Applicability::MaybeIncorrect,
+            )?,
+            Hides::Comment => self.meter.fixit(
+                &mut diagnostic,
+                &mut fixit_capacity,
+                format_args!("remove it, or name it in words"),
+                [(span, String::new())],
+                Applicability::MaybeIncorrect,
+            )?,
+            Hides::Code => {}
+        }
+        self.push_diagnostic(diagnostic)
+    }
+
+    fn comment(&mut self, start: u32) -> Result<(), CompilerError> {
+        self.bump()?;
+        let doc = self.peek()? == Some('/') && self.peek2()? != Some('/');
+        while let Some(c) = self.peek()?
+            && !matches!(c, '\n' | '\r')
+        {
+            let at = self.pos;
+            self.bump()?;
+            if hidden(c).is_some() {
+                self.hidden_character(at, c, Hides::Comment)?;
+            }
+        }
+        self.emit(
+            if doc {
+                TokenKind::DocComment
+            } else {
+                TokenKind::Comment
+            },
+            start,
+        )?;
+        Ok(())
+    }
+
+    /// `/* ... */`, which Wizzy does not have.
+    ///
+    /// Every language a newcomer arrives from has it, so it needs an answer
+    /// rather than the pair of arithmetic operators `/*` otherwise lexes as.
+    /// The text is taken as a comment: it is trivia, so nothing downstream
+    /// sees it and one mistake stays one diagnostic.
+    fn block_comment(&mut self, start: u32) -> Result<(), CompilerError> {
+        self.bump()?;
+        let closed = loop {
+            self.meter.work(1)?;
+            match self.bump()? {
+                None => break false,
+                Some('*') if self.peek()? == Some('/') => {
+                    self.bump()?;
+                    break true;
+                }
+                Some(_) => {}
+            }
+        };
+        let span = Span::new(start, self.pos);
+        let message = if closed {
+            "Wizzy has no block comments: a comment is `//` to the end of the line"
+        } else {
+            "Wizzy has no block comments, and this one has no `*/`: everything after it is inside it"
+        };
+        let mut diagnostic =
+            self.meter
+                .diagnostic("no-block-comments", span, format_args!("{message}"))?;
+        let text = span.text(self.source);
+        if closed && scan::line_end(self.meter, text, 0)? == text.len() {
+            let inner = scan::trim(self.meter, &text[2..text.len() - 2])?;
+            let replacement = self.meter.format_text(format_args!("// {inner}"))?;
+            let mut fixit_capacity = 0;
+            self.meter.fixit(
+                &mut diagnostic,
+                &mut fixit_capacity,
+                format_args!("write `//`"),
+                [(span, replacement)],
+                Applicability::MachineApplicable,
+            )?;
+        }
+        self.push_diagnostic(diagnostic)?;
+        self.emit(TokenKind::Comment, start)
+    }
+
+    /// The opening `"` is consumed; `start` is where the token begins, which
+    /// is the `raw` of a raw string.
+    fn open_string(
+        &mut self,
+        start: u32,
+        from_escape: bool,
+        raw: bool,
+    ) -> Result<(), CompilerError> {
+        let multiline = scan::starts_with(self.meter, self.rest(), "\"\"")?;
+        if multiline {
+            self.bump()?;
+            self.bump()?;
+        }
+        self.emit(TokenKind::StringOpen, start)?;
+        let (content_start, opener_valid) = if multiline {
+            match self.line_ending_len()? {
+                Some(len) => (self.pos + len, true),
+                None => {
+                    self.error_span(
+                        "multiline-string-opener",
+                        Span::new(start, self.pos), format_args!("{}", "a triple-quoted string starts its content on the next line: put a newline after `\"\"\"`"),
+                    )?;
+                    (self.pos, false)
+                }
+            }
+        } else {
+            (self.pos, true)
+        };
+        let mut line_starts = Vec::new();
+        let mut line_capacity = 0;
+        if multiline {
+            self.meter
+                .reserve_vec(&mut line_starts, &mut line_capacity, 1)?;
+            self.meter.work(1)?;
+            line_starts.push(content_start);
+        }
+        self.reserve_frame()?;
+        self.stack.push(Frame::Str {
+            from_escape,
+            multiline,
+            raw,
+            opener_valid,
+            content_start,
+            line_starts,
+            line_capacity,
+        });
+        Ok(())
+    }
+
+    fn ident(&mut self, start: u32) -> Result<(), CompilerError> {
+        while matches!(self.peek()?, Some('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) {
+            self.bump()?;
+        }
+        let text = Span::new(start, self.pos).text(self.source);
+        // `raw` is an ordinary name everywhere except touching a quote, so
+        // nothing loses the name and the prefix needs no keyword.
+        if text.len() == 3
+            && scan::starts_with(self.meter, text, "raw")?
+            && let Some(gap) = self.raw_string_gap()?
+        {
+            if gap > 0 {
+                self.raw_prefix_gap(self.pos, gap)?;
+            }
+            for _ in 0..=gap {
+                self.bump()?;
+            }
+            self.open_string(start, false, true)?;
+            return Ok(());
+        }
+        self.meter.lookup(text.len() as u64)?;
+        match keyword(text) {
+            Some(kind) => self.emit(kind, start)?,
+            None if self.loop_label(start, self.pos as usize, false)? => {}
+            None => self.emit(TokenKind::Ident, start)?,
+        }
+        Ok(())
+    }
+
+    // A dot joins the number only when a digit follows, so `1.5` is a Float
+    // while `1..10` and `1.doubled()` lex as Int, then `..` / `.`.
+    fn number(&mut self, start: u32) -> Result<(), CompilerError> {
+        if self.source.as_bytes()[start as usize] == b'0'
+            && let Some(prefix @ ('x' | 'b')) = self.peek()?
+        {
+            return self.radix_number(start, prefix);
+        }
+        self.digits()?;
+        let mut is_float = self.peek()? == Some('.') && matches!(self.peek2()?, Some('0'..='9'));
+        if is_float {
+            self.bump()?;
+            self.digits()?;
+        }
+        if self.at_exponent()? {
+            self.bump()?;
+            if matches!(self.peek()?, Some('+' | '-')) {
+                self.bump()?;
+            }
+            self.digits()?;
+            is_float = true;
+        }
+        self.emit(
+            if is_float {
+                TokenKind::Float
+            } else {
+                TokenKind::Int
+            },
+            start,
+        )?;
+        Ok(())
+    }
+
     fn format_spec(&mut self, start: u32) -> Result<(), CompilerError> {
         while !matches!(self.peek()?, None | Some('}' | '\n' | '\r' | '"')) {
             self.bump()?;
@@ -1480,6 +1098,388 @@ impl<'source> Lexer<'source, '_, '_> {
             self.stack.pop();
         }
         Ok(())
+    }
+
+    fn push_diagnostic(&mut self, diagnostic: Diagnostic) -> Result<(), CompilerError> {
+        let required = self
+            .diagnostics
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.meter.overflow_error())?;
+        self.meter.reserve_vec(
+            &mut self.diagnostics,
+            &mut self.diagnostic_capacity,
+            required,
+        )?;
+        self.diagnostics.push(diagnostic);
+        Ok(())
+    }
+
+    fn maybe_eq(
+        &mut self,
+        start: u32,
+        plain: TokenKind,
+        with_eq: TokenKind,
+    ) -> Result<(), CompilerError> {
+        if self.peek()? == Some('=') {
+            self.bump()?;
+            self.emit(with_eq, start)?;
+        } else {
+            self.emit(plain, start)?;
+        }
+        Ok(())
+    }
+
+    /// `'outer` where a quote would otherwise open a Char literal.
+    fn quoted_label(&mut self, start: u32) -> Result<bool, CompilerError> {
+        let bytes = self.source.as_bytes();
+        let from = self.pos as usize;
+        if !bytes
+            .get(from)
+            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+        {
+            return Ok(false);
+        }
+        let mut end = from;
+        while bytes
+            .get(end)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            self.meter.work(1)?;
+            end += 1;
+        }
+        if bytes.get(end) == Some(&b'\'') {
+            return Ok(false);
+        }
+        self.loop_label(start, end, true)
+    }
+
+    /// `@name(...)` or `#[...]`, read to its end so the refusal is one token.
+    fn attribute(&mut self, start: u32, c: char) -> Result<bool, CompilerError> {
+        let bytes = self.source.as_bytes();
+        let from = self.pos as usize;
+        let mut end = from;
+        if c == '@' {
+            while bytes
+                .get(end)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+            {
+                self.meter.work(1)?;
+                end += 1;
+            }
+            if end == from {
+                return Ok(false);
+            }
+        } else {
+            if bytes.get(end) == Some(&b'!') {
+                end += 1;
+            }
+            if bytes.get(end) != Some(&b'[') {
+                return Ok(false);
+            }
+        }
+        if matches!(bytes.get(end), Some(b'(' | b'[')) {
+            let mut depth = 0u32;
+            while let Some(&b) = bytes.get(end) {
+                self.meter.work(1)?;
+                match b {
+                    b'\n' | b'\r' => break,
+                    b'(' | b'[' => depth += 1,
+                    b')' | b']' => depth -= 1,
+                    b'"' => {
+                        end += 1;
+                        while let Some(&inner) = bytes.get(end) {
+                            self.meter.work(1)?;
+                            match inner {
+                                b'\n' | b'\r' | b'"' => break,
+                                b'\\' => end += 1,
+                                _ => {}
+                            }
+                            end += 1;
+                        }
+                        if bytes.get(end) != Some(&b'"') {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                end += 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        let end = end.min(bytes.len());
+        while (self.pos as usize) < end {
+            self.bump()?;
+        }
+        let shape = if c == '@' { "`@`" } else { "`#[...]`" };
+        self.error_span(
+            "closed-punctuation",
+            Span::new(start, self.pos),
+            format_args!(
+                "Wizzy has no attributes: diagnostics are answered in code, not suppressed with {shape}"
+            ),
+        )?;
+        self.emit(TokenKind::Error, start)?;
+        Ok(true)
+    }
+
+    fn digits(&mut self) -> Result<(), CompilerError> {
+        while matches!(self.peek()?, Some('0'..='9' | '_')) {
+            self.bump()?;
+        }
+        Ok(())
+    }
+
+    fn line_ending_len(&self) -> Result<Option<u32>, CompilerError> {
+        if scan::starts_with(self.meter, self.rest(), "\r\n")? {
+            Ok(Some(2))
+        } else if matches!(self.peek()?, Some('\r' | '\n')) {
+            Ok(Some(1))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// How far past `raw` the opening quote of a raw string sits, if it does.
+    fn raw_string_gap(&self) -> Result<Option<u32>, CompilerError> {
+        let rest = self.rest();
+        let gap = scan::indentation(self.meter, rest)?;
+        Ok(scan::starts_with(self.meter, &rest[gap..], "\"")?.then_some(gap as u32))
+    }
+
+    /// `raw "text"`, where the prefix must touch its quote.
+    fn raw_prefix_gap(&mut self, at: u32, gap: u32) -> Result<(), CompilerError> {
+        let span = Span::new(at, at + gap);
+        let mut diagnostic = self.meter.diagnostic(
+            "raw-prefix-touches-quote",
+            span,
+            format_args!("a raw string's `raw` touches its opening quote"),
+        )?;
+        let mut fixit_capacity = 0;
+        self.meter.fixit(
+            &mut diagnostic,
+            &mut fixit_capacity,
+            format_args!("remove the space"),
+            [(span, String::new())],
+            Applicability::MachineApplicable,
+        )?;
+        self.push_diagnostic(diagnostic)
+    }
+
+    /// A loop label, quoted (`'outer: loop`, `break 'outer`) or bare
+    /// (`outer: loop`, `continue outer`), whose name ends at `name_end`.
+    ///
+    /// Taken as trivia, like a block comment, so the loop or the jump around it
+    /// reads as written and one mistake stays one diagnostic. A bare name after
+    /// `break` is a label only once a label of that name was refused, since
+    /// otherwise it reads as the loop value it would be anywhere else.
+    fn loop_label(
+        &mut self,
+        start: u32,
+        name_end: usize,
+        quoted: bool,
+    ) -> Result<bool, CompilerError> {
+        let bytes = self.source.as_bytes();
+        let name = &self.source[start as usize + usize::from(quoted)..name_end];
+        let jump = self
+            .tokens
+            .iter()
+            .rev()
+            .find(|token| !matches!(token.kind, TokenKind::Whitespace | TokenKind::Comment))
+            .map(|token| token.kind)
+            .filter(|kind| matches!(kind, TokenKind::Break | TokenKind::Continue));
+        let refers = match jump {
+            Some(TokenKind::Break) if !quoted => self.label_declared(name)?,
+            Some(_) => true,
+            None => false,
+        };
+        let mut colon = name_end;
+        let declares = !refers && {
+            colon = self.skip_blanks(colon)?;
+            bytes.get(colon) == Some(&b':')
+                && bytes.get(colon + 1) != Some(&b':')
+                && self.loop_keyword_at(colon + 1)?
+        };
+        if !refers && !declares {
+            return Ok(false);
+        }
+        let stop = if declares { colon + 1 } else { name_end };
+        while (self.pos as usize) < stop {
+            self.bump()?;
+        }
+        let span = Span::new(start, self.pos);
+        match jump.filter(|_| refers) {
+            Some(kind) => self.error_span(
+                "no-loop-labels",
+                span,
+                format_args!(
+                    "`{}` takes no label: it applies to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops",
+                    if kind == TokenKind::Break { "break" } else { "continue" }
+                ),
+            )?,
+            None => self.error_span(
+                "no-loop-labels",
+                span,
+                format_args!(
+                    "Wizzy has no loop labels: `break` and `continue` apply to the nearest loop, and leaving an outer loop is a `return` from a function that holds the loops"
+                ),
+            )?,
+        }
+        self.emit(TokenKind::Comment, start)?;
+        Ok(true)
+    }
+
+    /// `0x` hexadecimal and `0b` binary integers. Every letter and digit after
+    /// the prefix belongs to the literal, so a stray one is reported here
+    /// rather than read as a name glued to a number.
+    fn radix_number(&mut self, start: u32, prefix: char) -> Result<(), CompilerError> {
+        self.bump()?;
+        let (radix, what) = if prefix == 'x' {
+            (16, "hexadecimal")
+        } else {
+            (2, "binary")
+        };
+        let mut digits = 0usize;
+        while let Some(c @ ('a'..='z' | 'A'..='Z' | '0'..='9' | '_')) = self.peek()? {
+            let at = self.pos;
+            self.bump()?;
+            if c == '_' {
+                continue;
+            }
+            if c.is_digit(radix) {
+                digits += 1;
+            } else {
+                self.error_span(
+                    "malformed-int-literal",
+                    Span::new(at, self.pos),
+                    format_args!("`{c}` is not a {what} digit"),
+                )?;
+            }
+        }
+        if digits == 0 {
+            self.error_span(
+                "malformed-int-literal",
+                Span::new(start, self.pos),
+                format_args!("`0{prefix}` needs at least one {what} digit after it"),
+            )?;
+        }
+        self.emit(TokenKind::Int, start)?;
+        Ok(())
+    }
+
+    /// Whether an `e` here starts an exponent rather than a name.
+    ///
+    /// It does only when digits follow, optionally through one sign, which is
+    /// what keeps `1.doubled()` and `5.each(f)` reading as calls: an `e`
+    /// with no digits behind it is the start of an identifier.
+    fn at_exponent(&self) -> Result<bool, CompilerError> {
+        if !matches!(self.peek()?, Some('e' | 'E')) {
+            return Ok(false);
+        }
+        Ok(match self.peek2()? {
+            Some('0'..='9') => true,
+            Some('+' | '-') => matches!(self.peek3()?, Some('0'..='9')),
+            _ => false,
+        })
+    }
+
+    fn label_declared(&self, name: &str) -> Result<bool, CompilerError> {
+        for diagnostic in &self.diagnostics {
+            self.meter.work(1)?;
+            if diagnostic.code != "no-loop-labels" {
+                continue;
+            }
+            let text = diagnostic.span.text(self.source);
+            let text = text.strip_prefix('\'').unwrap_or(text);
+            let end = text
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .unwrap_or(text.len());
+            self.meter.work(end as u64)?;
+            if &text[..end] == name {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn skip_blanks(&self, mut at: usize) -> Result<usize, CompilerError> {
+        while matches!(self.source.as_bytes().get(at), Some(b' ' | b'\t')) {
+            self.meter.work(1)?;
+            at += 1;
+        }
+        Ok(at)
+    }
+
+    /// Whether `for`, `while` or `loop` starts at `at`, after any blanks.
+    fn loop_keyword_at(&self, at: usize) -> Result<bool, CompilerError> {
+        let at = self.skip_blanks(at)?;
+        let bytes = self.source.as_bytes();
+        let mut end = at;
+        while bytes
+            .get(end)
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            self.meter.work(1)?;
+            end += 1;
+        }
+        Ok(matches!(
+            keyword(&self.source[at..end]),
+            Some(TokenKind::For | TokenKind::While | TokenKind::Loop)
+        ))
+    }
+
+    fn peek3(&self) -> Result<Option<char>, CompilerError> {
+        scan::nth(self.meter, self.rest(), 2)
+    }
+}
+
+pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lexed, CompilerError> {
+    meter.poll()?;
+    u32::try_from(source.len()).map_err(|_| meter.overflow_error())?;
+    let lexed = Lexer {
+        source,
+        meter,
+        token_capacity: 0,
+        diagnostic_capacity: 0,
+        stack_capacity: 0,
+        pos: 0,
+        tokens: Vec::new(),
+        diagnostics: Vec::new(),
+        stack: Vec::new(),
+    }
+    .run()?;
+    #[cfg(debug_assertions)]
+    assert!(
+        super::invariants::lexed(source, &lexed, meter)?,
+        "lossless lexer invariant"
+    );
+    Ok(lexed)
+}
+
+/// What a hidden character is and what it does to the text around it.
+///
+/// The bidirectional set is the nine controls of CVE-2021-42574. The zero-width
+/// joiner and non-joiner are deliberately absent: an emoji sequence and a
+/// Persian word are written with them.
+fn hidden(c: char) -> Option<(&'static str, &'static str)> {
+    const NOTHING: &str = "renders as nothing";
+    match c {
+        '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => Some((
+            "a bidirectional control character",
+            "reorders the text around it",
+        )),
+        '\u{00AD}' => Some(("a soft hyphen", NOTHING)),
+        '\u{200B}' => Some(("a zero-width space", NOTHING)),
+        '\u{2060}' => Some(("a word joiner", NOTHING)),
+        '\u{FEFF}' => Some(("a byte-order mark away from the start of the file", NOTHING)),
+        '\u{2061}'..='\u{2064}' => Some(("an invisible operator", NOTHING)),
+        // ADR-0138: viewers break the line here; the lexer never saw a newline.
+        '\u{2028}' => Some(("a line separator", "renders as a line break")),
+        '\u{2029}' => Some(("a paragraph separator", "renders as a line break")),
+        '\u{115F}' | '\u{1160}' | '\u{3164}' | '\u{FFA0}' => Some(("a Hangul filler", NOTHING)),
+        _ => None,
     }
 }
 

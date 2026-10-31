@@ -1,6 +1,7 @@
+use super::*;
+
 use std::fmt;
 
-use super::*;
 use crate::check::infer::probes::ProbeViability;
 use crate::check::infer::tests::append_expr;
 use crate::check::infer::walk::methods::MethodInput;

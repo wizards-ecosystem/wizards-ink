@@ -8,152 +8,6 @@ use crate::queries::{QueryError, prepare_query_error};
 
 use super::server_info;
 
-fn tool_error(error: QueryError) -> Value {
-    json!({
-        "content": [{ "type": "text", "text": error.to_string() }],
-        "structuredContent": { "error": error },
-        "isError": true,
-    })
-}
-
-pub(super) fn publish_legacy_tool_error(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    id: &Value,
-    error: QueryError,
-) -> std::io::Result<()> {
-    let prepared = prepare_query_error(request, error, |error| {
-        prepare_legacy_tool_error(request, id, error)
-    })
-    .and_then(|payload| {
-        request.try_publish()?;
-        Ok(payload)
-    });
-    match prepared {
-        Ok(payload) => write_line(out, &payload),
-        Err(refusal) => reply_legacy(out, Some(id.clone()), tool_error(refusal)),
-    }
-}
-
-pub(super) fn publish_modern_tool_error(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    id: &Value,
-    error: QueryError,
-) -> std::io::Result<()> {
-    let prepared = prepare_query_error(request, error, |error| {
-        prepare_modern_tool_error(request, id, error)
-    })
-    .and_then(|payload| {
-        request.try_publish()?;
-        Ok(payload)
-    });
-    match prepared {
-        Ok(payload) => write_line(out, &payload),
-        Err(refusal) => reply_modern(out, Some(id.clone()), tool_error(refusal)),
-    }
-}
-
-fn prepare_legacy_tool_error(
-    request: &CompilerRequest,
-    id: &Value,
-    error: &QueryError,
-) -> Result<String, QueryError> {
-    let mut answer = request.answer()?;
-    answer.push_json(&LegacyToolFailureReply {
-        id,
-        jsonrpc: "2.0",
-        result: ToolFailureResult {
-            content: [ToolFailureContent {
-                text: DisplayError(error),
-                kind: "text",
-            }],
-            is_error: true,
-            structured_content: StructuredToolError { error },
-        },
-    })?;
-    Ok(answer.finish()?)
-}
-
-fn prepare_modern_tool_error(
-    request: &CompilerRequest,
-    id: &Value,
-    error: &QueryError,
-) -> Result<String, QueryError> {
-    let mut answer = request.answer()?;
-    answer.push_json(&ModernToolFailureReply {
-        id,
-        jsonrpc: "2.0",
-        result: ModernToolFailureResult {
-            meta: ToolMetadata {
-                server_info: ToolServerInfo {
-                    name: "wzi",
-                    title: "Wizzy compiler",
-                    version: env!("CARGO_PKG_VERSION"),
-                },
-            },
-            content: [ToolFailureContent {
-                text: DisplayError(error),
-                kind: "text",
-            }],
-            is_error: true,
-            result_type: "complete",
-            structured_content: StructuredToolError { error },
-        },
-    })?;
-    Ok(answer.finish()?)
-}
-
-pub(super) fn prepare_legacy_tool_response<T: serde::Serialize + ?Sized>(
-    request: &CompilerRequest,
-    id: &Value,
-    value: &T,
-) -> Result<String, QueryError> {
-    let mut answer = request.answer()?;
-    answer.push_json(&LegacyToolReply {
-        id,
-        jsonrpc: "2.0",
-        result: ToolResult {
-            content: [ToolContent {
-                text: PrettyJson(value),
-                kind: "text",
-            }],
-            is_error: false,
-            structured_content: value,
-        },
-    })?;
-    Ok(answer.finish()?)
-}
-
-pub(super) fn prepare_modern_tool_response<T: serde::Serialize + ?Sized>(
-    request: &CompilerRequest,
-    id: &Value,
-    value: &T,
-) -> Result<String, QueryError> {
-    let mut answer = request.answer()?;
-    answer.push_json(&ModernToolReply {
-        id,
-        jsonrpc: "2.0",
-        result: ModernToolResult {
-            meta: ToolMetadata {
-                server_info: ToolServerInfo {
-                    name: "wzi",
-                    title: "Wizzy compiler",
-                    version: env!("CARGO_PKG_VERSION"),
-                },
-            },
-            content: [ToolContent {
-                text: PrettyJson(value),
-                kind: "text",
-            }],
-            is_error: false,
-            result_type: "complete",
-            structured_content: value,
-        },
-    })?;
-    Ok(answer.finish()?)
-}
-
 #[derive(serde::Serialize)]
 struct LegacyToolReply<'id, T: ?Sized> {
     id: &'id Value,
@@ -268,12 +122,6 @@ struct ToolServerInfo {
 
 struct PrettyJson<'value, T: ?Sized>(&'value T);
 
-impl<T: serde::Serialize + ?Sized> serde::Serialize for PrettyJson<'_, T> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self)
-    }
-}
-
 impl<T: serde::Serialize + ?Sized> fmt::Display for PrettyJson<'_, T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut writer = Utf8FormatWriter::new(formatter);
@@ -282,6 +130,12 @@ impl<T: serde::Serialize + ?Sized> fmt::Display for PrettyJson<'_, T> {
             .serialize(&mut serde_json::Serializer::pretty(&mut writer))
             .map_err(|_| fmt::Error);
         result.and_then(|()| writer.finish())
+    }
+}
+
+impl<T: serde::Serialize + ?Sized> serde::Serialize for PrettyJson<'_, T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
@@ -361,6 +215,94 @@ impl<W: std::fmt::Write + ?Sized> std::io::Write for Utf8FormatWriter<'_, W> {
     }
 }
 
+pub(super) fn publish_legacy_tool_error(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: &Value,
+    error: QueryError,
+) -> std::io::Result<()> {
+    let prepared = prepare_query_error(request, error, |error| {
+        prepare_legacy_tool_error(request, id, error)
+    })
+    .and_then(|payload| {
+        request.try_publish()?;
+        Ok(payload)
+    });
+    match prepared {
+        Ok(payload) => write_line(out, &payload),
+        Err(refusal) => reply_legacy(out, Some(id.clone()), tool_error(refusal)),
+    }
+}
+
+pub(super) fn publish_modern_tool_error(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: &Value,
+    error: QueryError,
+) -> std::io::Result<()> {
+    let prepared = prepare_query_error(request, error, |error| {
+        prepare_modern_tool_error(request, id, error)
+    })
+    .and_then(|payload| {
+        request.try_publish()?;
+        Ok(payload)
+    });
+    match prepared {
+        Ok(payload) => write_line(out, &payload),
+        Err(refusal) => reply_modern(out, Some(id.clone()), tool_error(refusal)),
+    }
+}
+
+pub(super) fn prepare_legacy_tool_response<T: serde::Serialize + ?Sized>(
+    request: &CompilerRequest,
+    id: &Value,
+    value: &T,
+) -> Result<String, QueryError> {
+    let mut answer = request.answer()?;
+    answer.push_json(&LegacyToolReply {
+        id,
+        jsonrpc: "2.0",
+        result: ToolResult {
+            content: [ToolContent {
+                text: PrettyJson(value),
+                kind: "text",
+            }],
+            is_error: false,
+            structured_content: value,
+        },
+    })?;
+    Ok(answer.finish()?)
+}
+
+pub(super) fn prepare_modern_tool_response<T: serde::Serialize + ?Sized>(
+    request: &CompilerRequest,
+    id: &Value,
+    value: &T,
+) -> Result<String, QueryError> {
+    let mut answer = request.answer()?;
+    answer.push_json(&ModernToolReply {
+        id,
+        jsonrpc: "2.0",
+        result: ModernToolResult {
+            meta: ToolMetadata {
+                server_info: ToolServerInfo {
+                    name: "wzi",
+                    title: "Wizzy compiler",
+                    version: env!("CARGO_PKG_VERSION"),
+                },
+            },
+            content: [ToolContent {
+                text: PrettyJson(value),
+                kind: "text",
+            }],
+            is_error: false,
+            result_type: "complete",
+            structured_content: value,
+        },
+    })?;
+    Ok(answer.finish()?)
+}
+
 pub(super) fn reply_legacy(
     out: &mut dyn Write,
     id: Option<Value>,
@@ -411,14 +353,6 @@ pub(super) fn modern_payload(id: &Value, mut result: Value) -> std::io::Result<V
     Ok(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
-pub(super) fn write_line<T: std::fmt::Display + ?Sized>(
-    out: &mut dyn Write,
-    payload: &T,
-) -> std::io::Result<()> {
-    writeln!(out, "{payload}")?;
-    out.flush()
-}
-
 pub(super) fn write_error(
     out: &mut dyn Write,
     id: Value,
@@ -454,4 +388,70 @@ pub(super) fn write_error_data(
         payload["id"] = id;
     }
     write_line(out, &payload)
+}
+
+pub(super) fn write_line<T: std::fmt::Display + ?Sized>(
+    out: &mut dyn Write,
+    payload: &T,
+) -> std::io::Result<()> {
+    writeln!(out, "{payload}")?;
+    out.flush()
+}
+
+fn prepare_legacy_tool_error(
+    request: &CompilerRequest,
+    id: &Value,
+    error: &QueryError,
+) -> Result<String, QueryError> {
+    let mut answer = request.answer()?;
+    answer.push_json(&LegacyToolFailureReply {
+        id,
+        jsonrpc: "2.0",
+        result: ToolFailureResult {
+            content: [ToolFailureContent {
+                text: DisplayError(error),
+                kind: "text",
+            }],
+            is_error: true,
+            structured_content: StructuredToolError { error },
+        },
+    })?;
+    Ok(answer.finish()?)
+}
+
+fn tool_error(error: QueryError) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": error.to_string() }],
+        "structuredContent": { "error": error },
+        "isError": true,
+    })
+}
+
+fn prepare_modern_tool_error(
+    request: &CompilerRequest,
+    id: &Value,
+    error: &QueryError,
+) -> Result<String, QueryError> {
+    let mut answer = request.answer()?;
+    answer.push_json(&ModernToolFailureReply {
+        id,
+        jsonrpc: "2.0",
+        result: ModernToolFailureResult {
+            meta: ToolMetadata {
+                server_info: ToolServerInfo {
+                    name: "wzi",
+                    title: "Wizzy compiler",
+                    version: env!("CARGO_PKG_VERSION"),
+                },
+            },
+            content: [ToolFailureContent {
+                text: DisplayError(error),
+                kind: "text",
+            }],
+            is_error: true,
+            result_type: "complete",
+            structured_content: StructuredToolError { error },
+        },
+    })?;
+    Ok(answer.finish()?)
 }

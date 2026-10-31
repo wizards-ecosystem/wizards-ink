@@ -10,34 +10,17 @@ use super::accounting::{CompletedPhase, PhaseDependencies, PhaseKey, PhaseValue,
 use super::phase::{self, PhaseMeter};
 use super::{Db, ModuleFile, SourceFile, operation};
 
-fn source_key(db: &dyn Db, file: SourceFile) -> Result<SourceHandle, CompilerError> {
-    operation::seeded_source(db, file)
-}
-
-/// The analysis key of `module` and the source it reads.
-fn module_key(db: &dyn Db, module: ModuleFile) -> Result<(PhaseKey, SourceFile), CompilerError> {
-    let (module, source) = operation::seeded_module(db, module)?;
-    Ok((PhaseKey::Analyze { module, source }, SourceFile(source)))
-}
-
-pub(super) fn lex(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
-    let source = source_key(db, file)?;
-    phase::phase(db, PhaseKey::Lex(source), |meter| {
-        let text = meter.source_text(source)?;
-        let value = lexer::lex_with_meter(&text, meter)?;
-        Ok((PhaseValue::Lex(Arc::new(value)), PhaseDependencies::Lex))
-    })
-}
-
-pub(super) fn parse(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
-    let source = source_key(db, file)?;
-    phase::phase(db, PhaseKey::Parse(source), |meter| {
-        let lex = lex(db, file)?;
-        let text = meter.source_text(source)?;
-        let value = parser::parse_with_meter(&text, lexed(&lex), meter)?;
+pub(super) fn analyze(
+    db: &dyn Db,
+    module: ModuleFile,
+) -> Result<Arc<CompletedPhase>, CompilerError> {
+    let (key, source) = module_key(db, module)?;
+    phase::phase(db, key, |meter| {
+        let lower = lower(db, source)?;
+        let value = module_value(meter, key, &lower)?;
         Ok((
-            PhaseValue::Parse(Arc::new(value)),
-            PhaseDependencies::Parse { lex },
+            PhaseValue::Analyze(Arc::new(value)),
+            PhaseDependencies::Analyze { lower },
         ))
     })
 }
@@ -56,18 +39,25 @@ pub(super) fn lower(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>
     })
 }
 
-pub(super) fn analyze(
-    db: &dyn Db,
-    module: ModuleFile,
-) -> Result<Arc<CompletedPhase>, CompilerError> {
-    let (key, source) = module_key(db, module)?;
-    phase::phase(db, key, |meter| {
-        let lower = lower(db, source)?;
-        let value = module_value(meter, key, &lower)?;
+pub(super) fn parse(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
+    let source = source_key(db, file)?;
+    phase::phase(db, PhaseKey::Parse(source), |meter| {
+        let lex = lex(db, file)?;
+        let text = meter.source_text(source)?;
+        let value = parser::parse_with_meter(&text, lexed(&lex), meter)?;
         Ok((
-            PhaseValue::Analyze(Arc::new(value)),
-            PhaseDependencies::Analyze { lower },
+            PhaseValue::Parse(Arc::new(value)),
+            PhaseDependencies::Parse { lex },
         ))
+    })
+}
+
+pub(super) fn lex(db: &dyn Db, file: SourceFile) -> Result<Arc<CompletedPhase>, CompilerError> {
+    let source = source_key(db, file)?;
+    phase::phase(db, PhaseKey::Lex(source), |meter| {
+        let text = meter.source_text(source)?;
+        let value = lexer::lex_with_meter(&text, meter)?;
+        Ok((PhaseValue::Lex(Arc::new(value)), PhaseDependencies::Lex))
     })
 }
 
@@ -97,6 +87,12 @@ pub(super) fn analyzed(node: &CompletedPhase) -> &Arc<ModuleData> {
         PhaseValue::Analyze(value) => value,
         _ => unreachable!("analysis query returned another phase"),
     }
+}
+
+/// The analysis key of `module` and the source it reads.
+fn module_key(db: &dyn Db, module: ModuleFile) -> Result<(PhaseKey, SourceFile), CompilerError> {
+    let (module, source) = operation::seeded_module(db, module)?;
+    Ok((PhaseKey::Analyze { module, source }, SourceFile(source)))
 }
 
 fn module_value(
@@ -139,6 +135,10 @@ fn module_value(
         ),
         standard,
     ))
+}
+
+fn source_key(db: &dyn Db, file: SourceFile) -> Result<SourceHandle, CompilerError> {
+    operation::seeded_source(db, file)
 }
 
 #[cfg(test)]

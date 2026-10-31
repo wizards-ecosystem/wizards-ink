@@ -31,27 +31,6 @@ pub(crate) struct Case {
     pub initial: [[i64; 2]; 2],
 }
 
-pub(crate) fn cases() -> Vec<Case> {
-    let mut cases = Vec::new();
-    for mask in 0..8 {
-        for return_kind in [ReturnKind::Tail, ReturnKind::EarlyOk, ReturnKind::EarlyErr] {
-            for indices in [[0, 1], [1, 0]] {
-                let seed = 0xC023_5EED_u64 + cases.len() as u64;
-                let offset = (seed % 7) as i64;
-                cases.push(Case {
-                    seed,
-                    booleans: [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0],
-                    return_kind,
-                    indices,
-                    arguments: [2 + offset, 11 + offset],
-                    initial: [[10 + offset, 20 + offset], [30 + offset, 40 + offset]],
-                });
-            }
-        }
-    }
-    cases
-}
-
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Observation {
     pub events: Vec<u8>,
@@ -147,6 +126,27 @@ enum Phase {
     Right,
     Writeback(Result<i64, i64>),
     Continue(Result<i64, i64>),
+}
+
+pub(crate) fn cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for mask in 0..8 {
+        for return_kind in [ReturnKind::Tail, ReturnKind::EarlyOk, ReturnKind::EarlyErr] {
+            for indices in [[0, 1], [1, 0]] {
+                let seed = 0xC023_5EED_u64 + cases.len() as u64;
+                let offset = (seed % 7) as i64;
+                cases.push(Case {
+                    seed,
+                    booleans: [mask & 1 != 0, mask & 2 != 0, mask & 4 != 0],
+                    return_kind,
+                    indices,
+                    arguments: [2 + offset, 11 + offset],
+                    initial: [[10 + offset, 20 + offset], [30 + offset, 40 + offset]],
+                });
+            }
+        }
+    }
+    cases
 }
 
 pub(crate) fn evaluate(case: &Case) -> Observation {

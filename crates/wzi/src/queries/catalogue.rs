@@ -5,77 +5,6 @@ use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use super::answers::{QueryError, request_error};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParamType {
-    String,
-    Position,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ParamRule {
-    Required,
-    ExactlyOne(&'static str),
-}
-
-pub(crate) struct Param {
-    pub name: &'static str,
-    pub kind: ParamType,
-    pub rule: ParamRule,
-    pub about: &'static str,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(super) enum QueryKind {
-    Open,
-    Edit,
-    Diagnostics,
-    TypeAt,
-    ExpectedType,
-    AllowedEffects,
-    Symbols,
-    Members,
-    Hover,
-    Definition,
-    Rename,
-    Holes,
-    Fits,
-    ContextFor,
-    PrefixTypability,
-    Effects,
-    Capabilities,
-    AuthorityTransition,
-    Format,
-    Explain,
-    Explained,
-    Sarif,
-}
-
-const fn text(name: &'static str, rule: ParamRule, about: &'static str) -> Param {
-    Param {
-        name,
-        kind: ParamType::String,
-        rule,
-        about,
-    }
-}
-
-const fn position(name: &'static str, about: &'static str) -> Param {
-    Param {
-        name,
-        kind: ParamType::Position,
-        rule: ParamRule::Required,
-        about,
-    }
-}
-
-/// One query the service answers, with the shape of its parameters.
-pub(crate) struct Query {
-    pub(super) kind: QueryKind,
-    pub name: &'static str,
-    pub summary: &'static str,
-    pub params: &'static [Param],
-}
-
 pub(crate) const QUERIES: &[Query] = &[
     Query {
         kind: QueryKind::Open,
@@ -313,6 +242,80 @@ pub(crate) const QUERIES: &[Query] = &[
     },
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParamType {
+    String,
+    Position,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParamRule {
+    Required,
+    ExactlyOne(&'static str),
+}
+
+pub(crate) struct Param {
+    pub name: &'static str,
+    pub kind: ParamType,
+    pub rule: ParamRule,
+    pub about: &'static str,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum QueryKind {
+    Open,
+    Edit,
+    Diagnostics,
+    TypeAt,
+    ExpectedType,
+    AllowedEffects,
+    Symbols,
+    Members,
+    Hover,
+    Definition,
+    Rename,
+    Holes,
+    Fits,
+    ContextFor,
+    PrefixTypability,
+    Effects,
+    Capabilities,
+    AuthorityTransition,
+    Format,
+    Explain,
+    Explained,
+    Sarif,
+}
+
+/// One query the service answers, with the shape of its parameters.
+pub(crate) struct Query {
+    pub(super) kind: QueryKind,
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub params: &'static [Param],
+}
+
+struct ExclusiveNames<'query> {
+    query: &'query Query,
+    group: &'static str,
+}
+
+impl fmt::Display for ExclusiveNames<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut separator = "";
+        for member in self
+            .query
+            .params
+            .iter()
+            .filter(|member| member.rule == ParamRule::ExactlyOne(self.group))
+        {
+            write!(formatter, "{separator}`{}`", member.name)?;
+            separator = " or ";
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn validate_query(
     request: &CompilerRequest,
     method: &str,
@@ -443,32 +446,6 @@ pub(super) fn validate_query(
     Ok(query.kind)
 }
 
-fn wire_len(request: &CompilerRequest, value: usize) -> Result<u64, QueryError> {
-    u64::try_from(value)
-        .map_err(|_| QueryError::Compiler(request.fail(CompilerError::AllocationFailed)))
-}
-
-struct ExclusiveNames<'query> {
-    query: &'query Query,
-    group: &'static str,
-}
-
-impl fmt::Display for ExclusiveNames<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut separator = "";
-        for member in self
-            .query
-            .params
-            .iter()
-            .filter(|member| member.rule == ParamRule::ExactlyOne(self.group))
-        {
-            write!(formatter, "{separator}`{}`", member.name)?;
-            separator = " or ";
-        }
-        Ok(())
-    }
-}
-
 pub(super) fn value_text<'value>(
     request: &CompilerRequest,
     value: &'value Value,
@@ -499,4 +476,27 @@ pub(super) fn number(
                 format_args!("`{name}` must be a number that fits a file"),
             )
         })
+}
+
+const fn text(name: &'static str, rule: ParamRule, about: &'static str) -> Param {
+    Param {
+        name,
+        kind: ParamType::String,
+        rule,
+        about,
+    }
+}
+
+const fn position(name: &'static str, about: &'static str) -> Param {
+    Param {
+        name,
+        kind: ParamType::Position,
+        rule: ParamRule::Required,
+        about,
+    }
+}
+
+fn wire_len(request: &CompilerRequest, value: usize) -> Result<u64, QueryError> {
+    u64::try_from(value)
+        .map_err(|_| QueryError::Compiler(request.fail(CompilerError::AllocationFailed)))
 }

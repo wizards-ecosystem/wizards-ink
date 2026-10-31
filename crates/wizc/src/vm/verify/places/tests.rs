@@ -1,13 +1,12 @@
-use super::{CURSOR, HOLE, SHARED};
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
-use super::super::*;
 use crate::ast::{ClosureId, ItemId};
 use crate::check::types::{FnId, ModuleId};
 use crate::project;
 use crate::span::Span;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use super::super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
+use super::super::*;
+use super::{CURSOR, HOLE, SHARED};
 
 const WINDOW: &str = "a closure capture window covers every capture its body uses";
 
@@ -89,6 +88,108 @@ fn refuses(program: &Program, body: u32, pc: u32, invariant: &'static str) {
 
 fn field(index: u32) -> Vec<Proj> {
     vec![Proj::Field(index)]
+}
+
+fn consuming_loop(exit: Op) -> Program {
+    program(
+        5,
+        1,
+        vec![
+            Op::Int(1, 0),
+            Op::IterLen(2, 0),
+            Op::JumpIfIntGe(1, 2, 5),
+            Op::IterElem(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                1,
+            ),
+            Op::IncrementInt(1, 2),
+            exit,
+            Op::Unit(4),
+            Op::Return(4),
+        ],
+        Vec::new(),
+    )
+}
+
+fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
+    let mut program = program(
+        2,
+        1,
+        vec![Op::Closure(1, BodyId(1), 0), Op::Return(1)],
+        vec![field(0)],
+    );
+    let site = ClosureId::new(ItemId::Main, 0);
+    let mut body = body(3, 0, closure);
+    body.site = Some((ModuleId(0), site));
+    let required = body
+        .code
+        .iter()
+        .filter_map(|op| match op {
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            )
+            | Op::WritePath(
+                Place {
+                    root: Root::Capture(index),
+                    path: _,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => Some(*index as usize + 1),
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+        .max(window.len());
+    body.captures = (0..required)
+        .map(|index| crate::vm::code::CaptureDecl {
+            storage: match window.get(index) {
+                Some(
+                    CaptureSrc::Shared(Root::Local(_))
+                    | CaptureSrc::Boxed(Root::Local(_))
+                    | CaptureSrc::Shared(Root::Capture(_))
+                    | CaptureSrc::Boxed(Root::Capture(_)),
+                ) => crate::vm::code::CaptureStorage::Cell,
+                _ => crate::vm::code::CaptureStorage::Snapshot,
+            },
+            ownership: crate::vm::code::OwnershipClass::Counted,
+        })
+        .collect();
+    program.bodies.push(body);
+    program.closure_bodies.insert((0, site), BodyId(1));
+    program.captures.push(window);
+    program
+}
+
+fn compile_source(source: &str) -> Result<Program, ExecutionError> {
+    let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
+    assert!(module.syntax_diagnostics().is_empty());
+    let modules = project::with_prelude(vec![module]).unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    super::super::super::compile(&checked, &units)
 }
 
 #[test]
@@ -358,34 +459,6 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
     refuses(&possibly_same_element, 0, 1, HOLE);
 }
 
-fn consuming_loop(exit: Op) -> Program {
-    program(
-        5,
-        1,
-        vec![
-            Op::Int(1, 0),
-            Op::IterLen(2, 0),
-            Op::JumpIfIntGe(1, 2, 5),
-            Op::IterElem(
-                3,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-                1,
-            ),
-            Op::IncrementInt(1, 2),
-            exit,
-            Op::Unit(4),
-            Op::Return(4),
-        ],
-        Vec::new(),
-    )
-}
-
 #[test]
 fn consuming_iteration_takes_only_elements_past_its_cursor() {
     assert_eq!(check(&consuming_loop(Op::Release(0))), Ok(()));
@@ -523,70 +596,6 @@ fn a_tuple_assignment_source_leaf_is_taken_once() {
         crate::vm::code::OwnershipClass::None
     };
     refuses(&program, 0, 2, HOLE);
-}
-
-fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
-    let mut program = program(
-        2,
-        1,
-        vec![Op::Closure(1, BodyId(1), 0), Op::Return(1)],
-        vec![field(0)],
-    );
-    let site = ClosureId::new(ItemId::Main, 0);
-    let mut body = body(3, 0, closure);
-    body.site = Some((ModuleId(0), site));
-    let required = body
-        .code
-        .iter()
-        .filter_map(|op| match op {
-            Op::Load(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Capture(index),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                },
-            )
-            | Op::WritePath(
-                Place {
-                    root: Root::Capture(index),
-                    path: _,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(_),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                },
-            ) => Some(*index as usize + 1),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0)
-        .max(window.len());
-    body.captures = (0..required)
-        .map(|index| crate::vm::code::CaptureDecl {
-            storage: match window.get(index) {
-                Some(
-                    CaptureSrc::Shared(Root::Local(_))
-                    | CaptureSrc::Boxed(Root::Local(_))
-                    | CaptureSrc::Shared(Root::Capture(_))
-                    | CaptureSrc::Boxed(Root::Capture(_)),
-                ) => crate::vm::code::CaptureStorage::Cell,
-                _ => crate::vm::code::CaptureStorage::Snapshot,
-            },
-            ownership: crate::vm::code::OwnershipClass::Counted,
-        })
-        .collect();
-    program.bodies.push(body);
-    program.closure_bodies.insert((0, site), BodyId(1));
-    program.captures.push(window);
-    program
 }
 
 #[test]
@@ -833,16 +842,6 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
     assert_eq!(check(&closes), Ok(()));
     closes.bodies[0].code.swap(1, 2);
     refuses(&closes, 0, 1, SHARED);
-}
-
-fn compile_source(source: &str) -> Result<Program, ExecutionError> {
-    let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
-    assert!(module.syntax_diagnostics().is_empty());
-    let modules = project::with_prelude(vec![module]).unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(!checked.has_errors());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    super::super::super::compile(&checked, &units)
 }
 
 #[test]

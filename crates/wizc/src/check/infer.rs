@@ -1,47 +1,34 @@
-use std::collections::{HashMap, HashSet};
-
 mod before_images;
 mod bindings;
 mod conversions;
+mod exclusivity;
 mod finalize;
 mod flows;
 mod materialize;
 mod members;
 mod names;
-mod operations;
-mod primitives;
-mod resources;
-mod retirement;
-mod suggestions;
-use finalize::*;
-use resources::{InferenceResources, ScopeBindings};
-pub(crate) use resources::{PreparedDiagnosticCapacity, TableStorage};
-use suggestions::*;
-mod exclusivity;
 mod obligations;
+mod operations;
 mod patterns;
+mod primitives;
 mod probes;
 mod recovery;
 mod rejected;
+mod resources;
+mod retirement;
+mod suggestions;
 mod transactions;
 mod walk;
 
 pub use exclusivity::Seg;
-use exclusivity::{AccessPath, Exclusivity};
-use obligations::{Obligations, Phase};
-use probes::{ProbeContext, ProbeOutcome, Probed, Probes};
-use recovery::collect_recovery_marks;
+pub(crate) use resources::{PreparedDiagnosticCapacity, TableStorage};
 
-use super::transaction::retire;
-use super::transaction::{
-    Append, Appended, Cloned, ControlledSnapshot, Journal, Journaled, Snapshot,
-};
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
 use crate::check::exhaust;
-use crate::check::types::*;
-
 use crate::check::traits::{Trait, TraitSet};
+use crate::check::types::*;
 use crate::check::world::{
     BoundScope, BoundWitness, Builtin, Entailment, Evidence, ParamSig, ReceiverUse, TypeDef,
     UfcsCandidates, UfcsSelection, ValueDef, World,
@@ -50,359 +37,117 @@ use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
     InoutMode, InoutSource, MarkedName, ModuleTables, NameRes, PatRes, StorageRoot,
 };
-use crate::compiler_control::{CompilerError, CompilerRequest};
-type CheckResult<T> = Result<T, CompilerError>;
-type RecoveredBindings = (recovery::Bindings, HashMap<Span, (usize, usize)>);
-use super::transaction::copy::BeforeImage;
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, copy_text, format_text, reserve_vec,
 };
+use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
-pub fn check_fn_body(
-    request: &CompilerRequest,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    fn_id: FnId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-) -> CheckResult<ModuleTables> {
-    check_fn_body_in(
-        request.control(),
-        world,
-        module_id,
-        ast,
-        fn_id,
-        const_tys,
-        tables,
-        &mut TableStorage::default(),
-    )
+use super::transaction::copy::BeforeImage;
+use super::transaction::retire;
+use super::transaction::{
+    Append, Appended, Cloned, ControlledSnapshot, Journal, Journaled, Snapshot,
+};
+use exclusivity::{AccessPath, Exclusivity};
+use finalize::*;
+use obligations::{Obligations, Phase};
+use probes::{ProbeContext, ProbeOutcome, Probed, Probes};
+use recovery::collect_recovery_marks;
+use resources::{InferenceResources, ScopeBindings};
+use suggestions::*;
+
+macro_rules! settlement_field {
+    (probes, $policy:ty, $value:expr, $saved:expr, $rollback:expr, $budget:expr, $enclosing:expr) => {
+        probes::Probed::settlement_work_with_candidate(
+            $value, $saved, $rollback, $budget, $enclosing,
+        )
+    };
+    ($field:ident, $policy:ty, $value:expr, $saved:expr, $rollback:expr, $budget:expr, $enclosing:expr) => {
+        <$policy as ControlledSnapshot<_>>::settlement_work($value, $saved, $rollback, $budget)
+    };
 }
 
-#[expect(clippy::too_many_arguments)]
-pub(crate) fn check_fn_body_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    fn_id: FnId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-) -> CheckResult<ModuleTables> {
-    check_fn_body_recording_in(
-        budget,
-        world,
-        module_id,
-        ast,
-        fn_id,
-        const_tys,
-        tables,
-        table_storage,
-        None,
-    )
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(in crate::check) fn check_fn_body_recording_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    fn_id: FnId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-    lookups: Option<&super::definitions::LookupRecorder>,
-) -> CheckResult<ModuleTables> {
-    let info = world.fn_info(fn_id);
-    let generics = fn_generic_names(budget, ast, info.body)?;
-    let bounds = info.bounds.copy_in(budget)?;
-    let mut checker = Checker::new(
-        budget,
-        world,
-        module_id,
-        ast,
-        const_tys,
-        tables,
-        table_storage,
-        generics,
-        bounds,
-    )?;
-    checker.lookup_dependencies = lookups;
-    checker.derived_body = world.is_derived(fn_id);
-    checker.witnesses = &info.witnesses;
-    checker.params = &info.params;
-    let ret = checker.copy_ty(&info.ret)?;
-    let ret = checker.share_type(ret)?;
-    checker.push_body(info.body, ret, false)?;
-    let mut roots = Vec::new();
-    reserve_vec(budget, &mut roots, &mut 0, info.params.len())?;
-    for param in &info.params {
-        budget.work(1)?;
-        budget.nodes(1)?;
-        let ty = checker.copy_ty(&param.ty)?;
-        let ty = checker.share_type(ty)?;
-        roots.push(checker.reserve_param(param.inout, ty)?);
-    }
-    // A caller passes one dictionary per interface bound after the arguments,
-    // so they land in the slots right after the parameters.
-    for _ in &info.witnesses {
-        budget.work(1)?;
-        checker.reserve_hidden(materialize::dictionary_type(budget)?)?;
-    }
-    for (param, root) in info.params.iter().zip(roots) {
-        budget.work(1)?;
-        if param.inout
-            && !matches!(ast.pat(param.pattern).kind, ast::PatKind::Path { ref segments, args: None } if segments.len() == 1)
-        {
-            checker.error("inout-pattern", param.span,
-                "an `inout` parameter must be one plain name so its value has one place to write back to")?;
+macro_rules! inference_checker {
+    (
+        inputs { $( $input:ident: &'input $input_ty:ty, )* }
+        state { $( $field:ident: $ty:ty => $policy:ty, )* }
+    ) => {
+        struct Checker<'input> {
+            $( $input: &'input $input_ty, )*
+            lookup_dependencies: Option<&'input super::definitions::LookupRecorder>,
+            /// A derived codec's body: its dot calls resolve where their
+            /// receivers' types are declared, so nothing the module itself
+            /// declares can stand in for `std.json`'s functions.
+            derived_body: bool,
+            resources: InferenceResources,
+            table_storage: &'input TableStorage,
+            $( $field: $ty, )*
         }
-        if param.read
-            && !matches!(ast.pat(param.pattern).kind, ast::PatKind::Path { ref segments, args: None } if segments.len() == 1)
-        {
-            checker.error("read-pattern", param.span,
-                "a `read` parameter must be one plain name: taking it apart would move the caller's value")?;
+
+        struct PreparedCheckpoint<'input> {
+            $( $field: <$policy as Snapshot<$ty>>::Prepared, )*
+            lifetime: std::marker::PhantomData<&'input ()>,
         }
-        checker.bind_binder_pattern(param.pattern, &param.ty, false, true, Some(root))?;
-    }
-    for param in &info.params {
-        budget.work(1)?;
-        if let Some(default) = param.default {
-            checker.push_body(default, checker.copy_ty(&param.ty)?, false)?;
-            checker.const_mode = true;
-            checker.infer_expr(default, Some(&param.ty))?;
-            checker.const_mode = false;
-            checker.pop_body()?;
+
+        struct Checkpoint<'input> {
+            $( $field: <$policy as Snapshot<$ty>>::Saved, )*
+            lifetime: std::marker::PhantomData<&'input ()>,
         }
-    }
-    if checker.names_numeric_domain(&info.ret)? {
-        // The result type is the context a returned literal takes its domain
-        // from, and inference unifies against it.
-        checker.infer_expr(info.body, Some(&info.ret))?;
-    } else {
-        let body_ty = checker.infer_expr(info.body, None)?;
-        checker.check_body_result(info.body, &body_ty, &info.ret)?;
-    }
-    checker.pop_body()?;
-    checker.finish()
-}
 
-pub fn check_test_body(
-    request: &CompilerRequest,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    test_index: usize,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-) -> CheckResult<ModuleTables> {
-    check_test_body_in(
-        request.control(),
-        world,
-        module_id,
-        ast,
-        test_index,
-        const_tys,
-        tables,
-        &mut TableStorage::default(),
-    )
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(crate) fn check_test_body_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    test_index: usize,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-) -> CheckResult<ModuleTables> {
-    check_test_body_recording_in(
-        budget,
-        world,
-        module_id,
-        ast,
-        test_index,
-        const_tys,
-        tables,
-        table_storage,
-        None,
-    )
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(in crate::check) fn check_test_body_recording_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    test_index: usize,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-    lookups: Option<&super::definitions::LookupRecorder>,
-) -> CheckResult<ModuleTables> {
-    let body = world.tests[test_index].body;
-    let mut checker = Checker::new(
-        budget,
-        world,
-        module_id,
-        ast,
-        const_tys,
-        tables,
-        table_storage,
-        Vec::new(),
-        Vec::new(),
-    )?;
-    checker.lookup_dependencies = lookups;
-    let unit = checker.unit_type()?;
-    let result = (|| {
-        checker.push_body(body, checker.copy_ty(&unit)?, false)?;
-        let body_ty = checker.infer_expr(body, None)?;
-        let result = checker.check_body_result(body, &body_ty, &unit);
-        retire::finish(budget, body_ty, result)?;
-        checker.pop_body()
-    })();
-    retire::finish(budget, unit, result)?;
-    checker.finish()
-}
-
-#[expect(clippy::too_many_arguments)]
-pub fn check_const_body(
-    request: &CompilerRequest,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    const_id: ConstId,
-    value: ExprId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-) -> CheckResult<(Ty, ModuleTables)> {
-    let (ty, tables) = check_const_body_in(
-        request.control(),
-        world,
-        module_id,
-        ast,
-        const_id,
-        value,
-        const_tys,
-        tables,
-        &mut TableStorage::default(),
-    )?;
-    Ok((ty.transfer(), tables))
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(in crate::check) fn check_const_body_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    const_id: ConstId,
-    value: ExprId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-) -> CheckResult<(PrepaidTy, ModuleTables)> {
-    check_const_body_recording_in(
-        budget,
-        world,
-        module_id,
-        ast,
-        const_id,
-        value,
-        const_tys,
-        tables,
-        table_storage,
-        None,
-    )
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(in crate::check) fn check_const_body_recording_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    const_id: ConstId,
-    value: ExprId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-    lookups: Option<&super::definitions::LookupRecorder>,
-) -> CheckResult<(PrepaidTy, ModuleTables)> {
-    if let Some(lookups) = lookups {
-        lookups.constant_signature(budget, const_id)?;
-    }
-    let annotation =
-        materialize::copy_optional_ty(budget, world.const_info(const_id).annotation.as_ref())?;
-    let mut checker = Checker::new(
-        budget,
-        world,
-        module_id,
-        ast,
-        const_tys,
-        tables,
-        table_storage,
-        Vec::new(),
-        Vec::new(),
-    )?;
-    checker.lookup_dependencies = lookups;
-    let unit = checker.unit_type()?;
-    checker.push_body(value, unit, false)?;
-    checker.const_mode = true;
-    let ty = checker.infer_expr(value, annotation.as_ref())?;
-    checker.const_mode = false;
-    checker.settle_constant_rows()?;
-    // A constant has the type it is declared with, whose rows may be wider than its value's.
-    let resolved = checker.resolve_settled_prepaid(annotation.as_ref().unwrap_or(&ty))?;
-    checker.pop_body()?;
-    Ok((resolved, checker.finish()?))
-}
-
-/// The names a function's type parameters are written with: a conformance's
-/// parameters lead those of the functions its block declares.
-fn fn_generic_names(
-    budget: &dyn Budget,
-    ast: &ast::Module,
-    body: ExprId,
-) -> CheckResult<Vec<String>> {
-    for item in &ast.items {
-        budget.work(1)?;
-        if let ast::Item::Fn(def) = item
-            && def.body == body
-        {
-            let leading: &[ast::GenericParam] =
-                match def.conformance.map(|item| &ast.items[item as usize]) {
-                    Some(ast::Item::Conform(conform)) => &conform.generics,
-                    _ => &[],
-                };
-            budget.nodes(1)?;
-            let mut names = RetirementPermit::new(budget, 1)?.create(Vec::new);
-            reserve_vec(
-                budget,
-                names.as_mut(),
-                &mut 0,
-                leading.len() + def.generics.len(),
-            )?;
-            for generic in leading.iter().chain(&def.generics) {
+        impl<'input> Checker<'input> {
+            fn prepare_checkpoint_in(&self, budget: &dyn Budget) -> Result<PreparedCheckpoint<'input>, CompilerError> {
                 budget.work(1)?;
                 budget.nodes(1)?;
-                let name = copy_text(budget, &generic.name.text)?;
-                names.as_mut().push(name);
+                Ok(PreparedCheckpoint {
+                    $( $field: <$policy as ControlledSnapshot<$ty>>::prepare_in(&self.$field, budget)?, )*
+                    lifetime: std::marker::PhantomData,
+                })
             }
-            budget.poll()?;
-            return Ok(names.into_inner());
+
+            fn open_checkpoint(&mut self, prepared: PreparedCheckpoint<'input>) -> Checkpoint<'input> {
+                Checkpoint {
+                    $( $field: <$policy as Snapshot<$ty>>::open(&mut self.$field, prepared.$field), )*
+                    lifetime: std::marker::PhantomData,
+                }
+            }
+
+            fn settlement_work(&self, checkpoint: &Checkpoint<'input>, rollback: bool,
+                enclosing: Option<&probes::SuspendedCandidate>) -> CheckResult<u64> {
+                self.budget.work(1)?;
+                let mut work = 1;
+                $( work = super::transaction::retire::add(self.budget, work,
+                    settlement_field!($field, $policy, &self.$field, &checkpoint.$field, rollback, self.budget, enclosing)?)?; )*
+                if !rollback {
+                    work = super::transaction::retire::add(self.budget, work,
+                        self.probes.committed_work(self.tables.nested_after_commit(), self.budget)?)?;
+                }
+                Ok(work)
+            }
+
+            fn restore(&mut self, checkpoint: Checkpoint<'input>) {
+                $( <$policy as Snapshot<$ty>>::restore(&mut self.$field, checkpoint.$field); )*
+            }
+
+            fn commit(&mut self, checkpoint: Checkpoint<'input>) {
+                $( <$policy as Snapshot<$ty>>::commit(&mut self.$field, checkpoint.$field); )*
+            }
+
+            fn assert_settled(&self) {
+                $( assert!(<$policy as Snapshot<$ty>>::settled(&self.$field),
+                    concat!("unclosed inference transaction: ", stringify!($field))); )*
+            }
+
+            #[cfg(test)]
+            fn assert_same(&self, other: &Self) {
+                $( assert_eq!(self.$field, other.$field, stringify!($field)); )*
+            }
         }
-    }
-    Ok(Vec::new())
+    };
 }
+
+type CheckResult<T> = Result<T, CompilerError>;
+type RecoveredBindings = (recovery::Bindings, HashMap<Span, (usize, usize)>);
 
 #[derive(Clone, PartialEq, Debug)]
 struct LocalInfo {
@@ -569,140 +314,12 @@ impl ControlledSnapshot<Unifier> for Unified {
     }
 }
 
-macro_rules! settlement_field {
-    (probes, $policy:ty, $value:expr, $saved:expr, $rollback:expr, $budget:expr, $enclosing:expr) => {
-        probes::Probed::settlement_work_with_candidate(
-            $value, $saved, $rollback, $budget, $enclosing,
-        )
-    };
-    ($field:ident, $policy:ty, $value:expr, $saved:expr, $rollback:expr, $budget:expr, $enclosing:expr) => {
-        <$policy as ControlledSnapshot<_>>::settlement_work($value, $saved, $rollback, $budget)
-    };
-}
-
-macro_rules! inference_checker {
-    (
-        inputs { $( $input:ident: &'input $input_ty:ty, )* }
-        state { $( $field:ident: $ty:ty => $policy:ty, )* }
-    ) => {
-        struct Checker<'input> {
-            $( $input: &'input $input_ty, )*
-            lookup_dependencies: Option<&'input super::definitions::LookupRecorder>,
-            /// A derived codec's body: its dot calls resolve where their
-            /// receivers' types are declared, so nothing the module itself
-            /// declares can stand in for `std.json`'s functions.
-            derived_body: bool,
-            resources: InferenceResources,
-            table_storage: &'input TableStorage,
-            $( $field: $ty, )*
-        }
-
-        struct PreparedCheckpoint<'input> {
-            $( $field: <$policy as Snapshot<$ty>>::Prepared, )*
-            lifetime: std::marker::PhantomData<&'input ()>,
-        }
-
-        struct Checkpoint<'input> {
-            $( $field: <$policy as Snapshot<$ty>>::Saved, )*
-            lifetime: std::marker::PhantomData<&'input ()>,
-        }
-
-        impl<'input> Checker<'input> {
-            fn prepare_checkpoint_in(&self, budget: &dyn Budget) -> Result<PreparedCheckpoint<'input>, CompilerError> {
-                budget.work(1)?;
-                budget.nodes(1)?;
-                Ok(PreparedCheckpoint {
-                    $( $field: <$policy as ControlledSnapshot<$ty>>::prepare_in(&self.$field, budget)?, )*
-                    lifetime: std::marker::PhantomData,
-                })
-            }
-
-            fn open_checkpoint(&mut self, prepared: PreparedCheckpoint<'input>) -> Checkpoint<'input> {
-                Checkpoint {
-                    $( $field: <$policy as Snapshot<$ty>>::open(&mut self.$field, prepared.$field), )*
-                    lifetime: std::marker::PhantomData,
-                }
-            }
-
-            fn settlement_work(&self, checkpoint: &Checkpoint<'input>, rollback: bool,
-                enclosing: Option<&probes::SuspendedCandidate>) -> CheckResult<u64> {
-                self.budget.work(1)?;
-                let mut work = 1;
-                $( work = super::transaction::retire::add(self.budget, work,
-                    settlement_field!($field, $policy, &self.$field, &checkpoint.$field, rollback, self.budget, enclosing)?)?; )*
-                if !rollback {
-                    work = super::transaction::retire::add(self.budget, work,
-                        self.probes.committed_work(self.tables.nested_after_commit(), self.budget)?)?;
-                }
-                Ok(work)
-            }
-
-            fn restore(&mut self, checkpoint: Checkpoint<'input>) {
-                $( <$policy as Snapshot<$ty>>::restore(&mut self.$field, checkpoint.$field); )*
-            }
-
-            fn commit(&mut self, checkpoint: Checkpoint<'input>) {
-                $( <$policy as Snapshot<$ty>>::commit(&mut self.$field, checkpoint.$field); )*
-            }
-
-            fn assert_settled(&self) {
-                $( assert!(<$policy as Snapshot<$ty>>::settled(&self.$field),
-                    concat!("unclosed inference transaction: ", stringify!($field))); )*
-            }
-
-            #[cfg(test)]
-            fn assert_same(&self, other: &Self) {
-                $( assert_eq!(self.$field, other.$field, stringify!($field)); )*
-            }
-        }
-    };
-}
-
 #[derive(Clone, PartialEq, Debug)]
 struct PendingInout {
     call: ExprId,
     param: u32,
     ty: Ty,
     bounds: Vec<TraitSet>,
-}
-
-inference_checker! {
-    inputs {
-        budget: &'input dyn Budget,
-        world: &'input World,
-        ast: &'input ast::Module,
-        const_tys: &'input [Ty],
-        witnesses: &'input [BoundWitness],
-        params: &'input [ParamSig],
-    }
-    state {
-        module_id: ModuleId => Cloned,
-        tables: Journal<ModuleTables> => Journaled,
-        u: Unifier => Unified,
-        bodies: Journal<Vec<BodyCtx>> => Journaled,
-        generic_names: Vec<String> => Cloned,
-        param_bounds: Vec<TraitSet> => Cloned,
-        recovery_witnesses: Option<Vec<BoundWitness>> => Cloned,
-        obligations: Obligations => Appended,
-        span_hint: Span => Cloned,
-        audit: Append<(Span, Ty)> => Appended,
-        expr_tys: Append<(ExprId, Ty)> => Appended,
-        pat_tys: Append<(PatId, Ty)> => Appended,
-        scope_spans: Vec<Span> => Cloned,
-        holes_found: Append<(ExprId, Ty)> => Appended,
-        hole_roots: Append<Ty> => Appended,
-        reported_type_size: bool => Cloned,
-        visible_from: Option<u32> => Cloned,
-        bindings_start: usize => Cloned,
-        call_type_args: Append<(ExprId, Vec<Ty>)> => Appended,
-        inout_types: Append<PendingInout> => Appended,
-        conversions: Append<conversions::PendingConversion> => Appended,
-        flows: Append<flows::PendingFlow> => Appended,
-        row_checks: Append<flows::PendingRowCheck> => Appended,
-        const_mode: bool => Cloned,
-        scope_depth: u32 => Cloned,
-        probes: Probes => Probed,
-    }
 }
 
 impl<'input> Checker<'input> {
@@ -1265,6 +882,389 @@ impl<'input> Checker<'input> {
         values.as_mut().push(receiver);
         Ok(values.into_inner())
     }
+}
+
+inference_checker! {
+    inputs {
+        budget: &'input dyn Budget,
+        world: &'input World,
+        ast: &'input ast::Module,
+        const_tys: &'input [Ty],
+        witnesses: &'input [BoundWitness],
+        params: &'input [ParamSig],
+    }
+    state {
+        module_id: ModuleId => Cloned,
+        tables: Journal<ModuleTables> => Journaled,
+        u: Unifier => Unified,
+        bodies: Journal<Vec<BodyCtx>> => Journaled,
+        generic_names: Vec<String> => Cloned,
+        param_bounds: Vec<TraitSet> => Cloned,
+        recovery_witnesses: Option<Vec<BoundWitness>> => Cloned,
+        obligations: Obligations => Appended,
+        span_hint: Span => Cloned,
+        audit: Append<(Span, Ty)> => Appended,
+        expr_tys: Append<(ExprId, Ty)> => Appended,
+        pat_tys: Append<(PatId, Ty)> => Appended,
+        scope_spans: Vec<Span> => Cloned,
+        holes_found: Append<(ExprId, Ty)> => Appended,
+        hole_roots: Append<Ty> => Appended,
+        reported_type_size: bool => Cloned,
+        visible_from: Option<u32> => Cloned,
+        bindings_start: usize => Cloned,
+        call_type_args: Append<(ExprId, Vec<Ty>)> => Appended,
+        inout_types: Append<PendingInout> => Appended,
+        conversions: Append<conversions::PendingConversion> => Appended,
+        flows: Append<flows::PendingFlow> => Appended,
+        row_checks: Append<flows::PendingRowCheck> => Appended,
+        const_mode: bool => Cloned,
+        scope_depth: u32 => Cloned,
+        probes: Probes => Probed,
+    }
+}
+
+pub fn check_fn_body(
+    request: &CompilerRequest,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    fn_id: FnId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+) -> CheckResult<ModuleTables> {
+    check_fn_body_in(
+        request.control(),
+        world,
+        module_id,
+        ast,
+        fn_id,
+        const_tys,
+        tables,
+        &mut TableStorage::default(),
+    )
+}
+
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn check_fn_body_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    fn_id: FnId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+) -> CheckResult<ModuleTables> {
+    check_fn_body_recording_in(
+        budget,
+        world,
+        module_id,
+        ast,
+        fn_id,
+        const_tys,
+        tables,
+        table_storage,
+        None,
+    )
+}
+
+#[expect(clippy::too_many_arguments)]
+pub(in crate::check) fn check_fn_body_recording_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    fn_id: FnId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+    lookups: Option<&super::definitions::LookupRecorder>,
+) -> CheckResult<ModuleTables> {
+    let info = world.fn_info(fn_id);
+    let generics = fn_generic_names(budget, ast, info.body)?;
+    let bounds = info.bounds.copy_in(budget)?;
+    let mut checker = Checker::new(
+        budget,
+        world,
+        module_id,
+        ast,
+        const_tys,
+        tables,
+        table_storage,
+        generics,
+        bounds,
+    )?;
+    checker.lookup_dependencies = lookups;
+    checker.derived_body = world.is_derived(fn_id);
+    checker.witnesses = &info.witnesses;
+    checker.params = &info.params;
+    let ret = checker.copy_ty(&info.ret)?;
+    let ret = checker.share_type(ret)?;
+    checker.push_body(info.body, ret, false)?;
+    let mut roots = Vec::new();
+    reserve_vec(budget, &mut roots, &mut 0, info.params.len())?;
+    for param in &info.params {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        let ty = checker.copy_ty(&param.ty)?;
+        let ty = checker.share_type(ty)?;
+        roots.push(checker.reserve_param(param.inout, ty)?);
+    }
+    // A caller passes one dictionary per interface bound after the arguments,
+    // so they land in the slots right after the parameters.
+    for _ in &info.witnesses {
+        budget.work(1)?;
+        checker.reserve_hidden(materialize::dictionary_type(budget)?)?;
+    }
+    for (param, root) in info.params.iter().zip(roots) {
+        budget.work(1)?;
+        if param.inout
+            && !matches!(ast.pat(param.pattern).kind, ast::PatKind::Path { ref segments, args: None } if segments.len() == 1)
+        {
+            checker.error("inout-pattern", param.span,
+                "an `inout` parameter must be one plain name so its value has one place to write back to")?;
+        }
+        if param.read
+            && !matches!(ast.pat(param.pattern).kind, ast::PatKind::Path { ref segments, args: None } if segments.len() == 1)
+        {
+            checker.error("read-pattern", param.span,
+                "a `read` parameter must be one plain name: taking it apart would move the caller's value")?;
+        }
+        checker.bind_binder_pattern(param.pattern, &param.ty, false, true, Some(root))?;
+    }
+    for param in &info.params {
+        budget.work(1)?;
+        if let Some(default) = param.default {
+            checker.push_body(default, checker.copy_ty(&param.ty)?, false)?;
+            checker.const_mode = true;
+            checker.infer_expr(default, Some(&param.ty))?;
+            checker.const_mode = false;
+            checker.pop_body()?;
+        }
+    }
+    if checker.names_numeric_domain(&info.ret)? {
+        // The result type is the context a returned literal takes its domain
+        // from, and inference unifies against it.
+        checker.infer_expr(info.body, Some(&info.ret))?;
+    } else {
+        let body_ty = checker.infer_expr(info.body, None)?;
+        checker.check_body_result(info.body, &body_ty, &info.ret)?;
+    }
+    checker.pop_body()?;
+    checker.finish()
+}
+
+pub fn check_test_body(
+    request: &CompilerRequest,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    test_index: usize,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+) -> CheckResult<ModuleTables> {
+    check_test_body_in(
+        request.control(),
+        world,
+        module_id,
+        ast,
+        test_index,
+        const_tys,
+        tables,
+        &mut TableStorage::default(),
+    )
+}
+
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn check_test_body_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    test_index: usize,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+) -> CheckResult<ModuleTables> {
+    check_test_body_recording_in(
+        budget,
+        world,
+        module_id,
+        ast,
+        test_index,
+        const_tys,
+        tables,
+        table_storage,
+        None,
+    )
+}
+
+#[expect(clippy::too_many_arguments)]
+pub(in crate::check) fn check_test_body_recording_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    test_index: usize,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+    lookups: Option<&super::definitions::LookupRecorder>,
+) -> CheckResult<ModuleTables> {
+    let body = world.tests[test_index].body;
+    let mut checker = Checker::new(
+        budget,
+        world,
+        module_id,
+        ast,
+        const_tys,
+        tables,
+        table_storage,
+        Vec::new(),
+        Vec::new(),
+    )?;
+    checker.lookup_dependencies = lookups;
+    let unit = checker.unit_type()?;
+    let result = (|| {
+        checker.push_body(body, checker.copy_ty(&unit)?, false)?;
+        let body_ty = checker.infer_expr(body, None)?;
+        let result = checker.check_body_result(body, &body_ty, &unit);
+        retire::finish(budget, body_ty, result)?;
+        checker.pop_body()
+    })();
+    retire::finish(budget, unit, result)?;
+    checker.finish()
+}
+
+#[expect(clippy::too_many_arguments)]
+pub fn check_const_body(
+    request: &CompilerRequest,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    const_id: ConstId,
+    value: ExprId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+) -> CheckResult<(Ty, ModuleTables)> {
+    let (ty, tables) = check_const_body_in(
+        request.control(),
+        world,
+        module_id,
+        ast,
+        const_id,
+        value,
+        const_tys,
+        tables,
+        &mut TableStorage::default(),
+    )?;
+    Ok((ty.transfer(), tables))
+}
+
+#[expect(clippy::too_many_arguments)]
+pub(in crate::check) fn check_const_body_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    const_id: ConstId,
+    value: ExprId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+) -> CheckResult<(PrepaidTy, ModuleTables)> {
+    check_const_body_recording_in(
+        budget,
+        world,
+        module_id,
+        ast,
+        const_id,
+        value,
+        const_tys,
+        tables,
+        table_storage,
+        None,
+    )
+}
+
+#[expect(clippy::too_many_arguments)]
+pub(in crate::check) fn check_const_body_recording_in(
+    budget: &dyn Budget,
+    world: &World,
+    module_id: ModuleId,
+    ast: &ast::Module,
+    const_id: ConstId,
+    value: ExprId,
+    const_tys: &[Ty],
+    tables: ModuleTables,
+    table_storage: &mut TableStorage,
+    lookups: Option<&super::definitions::LookupRecorder>,
+) -> CheckResult<(PrepaidTy, ModuleTables)> {
+    if let Some(lookups) = lookups {
+        lookups.constant_signature(budget, const_id)?;
+    }
+    let annotation =
+        materialize::copy_optional_ty(budget, world.const_info(const_id).annotation.as_ref())?;
+    let mut checker = Checker::new(
+        budget,
+        world,
+        module_id,
+        ast,
+        const_tys,
+        tables,
+        table_storage,
+        Vec::new(),
+        Vec::new(),
+    )?;
+    checker.lookup_dependencies = lookups;
+    let unit = checker.unit_type()?;
+    checker.push_body(value, unit, false)?;
+    checker.const_mode = true;
+    let ty = checker.infer_expr(value, annotation.as_ref())?;
+    checker.const_mode = false;
+    checker.settle_constant_rows()?;
+    // A constant has the type it is declared with, whose rows may be wider than its value's.
+    let resolved = checker.resolve_settled_prepaid(annotation.as_ref().unwrap_or(&ty))?;
+    checker.pop_body()?;
+    Ok((resolved, checker.finish()?))
+}
+
+/// The names a function's type parameters are written with: a conformance's
+/// parameters lead those of the functions its block declares.
+fn fn_generic_names(
+    budget: &dyn Budget,
+    ast: &ast::Module,
+    body: ExprId,
+) -> CheckResult<Vec<String>> {
+    for item in &ast.items {
+        budget.work(1)?;
+        if let ast::Item::Fn(def) = item
+            && def.body == body
+        {
+            let leading: &[ast::GenericParam] =
+                match def.conformance.map(|item| &ast.items[item as usize]) {
+                    Some(ast::Item::Conform(conform)) => &conform.generics,
+                    _ => &[],
+                };
+            budget.nodes(1)?;
+            let mut names = RetirementPermit::new(budget, 1)?.create(Vec::new);
+            reserve_vec(
+                budget,
+                names.as_mut(),
+                &mut 0,
+                leading.len() + def.generics.len(),
+            )?;
+            for generic in leading.iter().chain(&def.generics) {
+                budget.work(1)?;
+                budget.nodes(1)?;
+                let name = copy_text(budget, &generic.name.text)?;
+                names.as_mut().push(name);
+            }
+            budget.poll()?;
+            return Ok(names.into_inner());
+        }
+    }
+    Ok(Vec::new())
 }
 
 #[cfg(test)]

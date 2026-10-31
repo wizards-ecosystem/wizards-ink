@@ -11,9 +11,6 @@ use crate::naming::NameClass;
 use super::policy::Policy;
 use super::{InterfaceId, ModuleId, STD_MODULES, TypeDef, World};
 
-#[cfg(test)]
-mod tests;
-
 enum ImportTarget {
     Module(ModuleId),
     Type(TypeDef),
@@ -105,6 +102,18 @@ impl World {
             diagnostics,
             bank,
         )
+    }
+
+    pub fn std_module_id(&self, name: &str) -> Option<ModuleId> {
+        ordinary(self.std_module_id_with(&Ordinary, name))
+    }
+
+    pub fn declared_type(&self, module: ModuleId, name: &str) -> Option<TypeDef> {
+        ordinary(self.declared_type_with(&Ordinary, module, name))
+    }
+
+    pub fn type_is_pub(&self, def: TypeDef) -> bool {
+        ordinary(self.type_is_pub_with(&Ordinary, def))
     }
 
     fn resolve_imports_with<M: Policy>(
@@ -225,6 +234,60 @@ impl World {
         }
         declared.prepare_drop(meter)?;
         meter.poll()
+    }
+
+    fn std_module_id_with<M: Materializer>(
+        &self,
+        meter: &M,
+        name: &str,
+    ) -> Result<Option<ModuleId>, M::Error> {
+        meter.work(1)?;
+        for (index, info) in self.modules[..STD_MODULES].iter().enumerate() {
+            meter.work(1)?;
+            if meter.text_eq(&info.name, name)? && !meter.text_eq(name, "std")? {
+                meter.work(1)?;
+                meter.poll()?;
+                return Ok(Some(ModuleId(meter.index(index)?)));
+            }
+        }
+        meter.poll()?;
+        Ok(None)
+    }
+
+    fn declared_type_with<M: Materializer>(
+        &self,
+        meter: &M,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<Option<TypeDef>, M::Error> {
+        meter.work(1)?;
+        let info = self.module(module);
+        meter.work(meter.add(1, name.len())?)?;
+        let Some(def) = info.types.get(name) else {
+            meter.poll()?;
+            return Ok(None);
+        };
+        meter.work(1)?;
+        let def = *def;
+        meter.work(1)?;
+        let owner = match def {
+            TypeDef::Struct(id) => self.struct_info(id).module,
+            TypeDef::Enum(id) => self.enum_info(id).module,
+        };
+        meter.work(1)?;
+        let result = (owner == module).then_some(def);
+        meter.poll()?;
+        Ok(result)
+    }
+
+    fn type_is_pub_with<M: Materializer>(&self, meter: &M, def: TypeDef) -> Result<bool, M::Error> {
+        meter.work(1)?;
+        let result = match def {
+            TypeDef::Struct(id) => self.struct_info(id).is_pub,
+            TypeDef::Enum(id) => self.enum_info(id).is_pub,
+        };
+        meter.poll()?;
+        Ok(result)
     }
 
     fn import_target_with<M: Policy>(
@@ -352,58 +415,6 @@ impl World {
         Ok(None)
     }
 
-    pub fn std_module_id(&self, name: &str) -> Option<ModuleId> {
-        ordinary(self.std_module_id_with(&Ordinary, name))
-    }
-
-    fn std_module_id_with<M: Materializer>(
-        &self,
-        meter: &M,
-        name: &str,
-    ) -> Result<Option<ModuleId>, M::Error> {
-        meter.work(1)?;
-        for (index, info) in self.modules[..STD_MODULES].iter().enumerate() {
-            meter.work(1)?;
-            if meter.text_eq(&info.name, name)? && !meter.text_eq(name, "std")? {
-                meter.work(1)?;
-                meter.poll()?;
-                return Ok(Some(ModuleId(meter.index(index)?)));
-            }
-        }
-        meter.poll()?;
-        Ok(None)
-    }
-
-    pub fn declared_type(&self, module: ModuleId, name: &str) -> Option<TypeDef> {
-        ordinary(self.declared_type_with(&Ordinary, module, name))
-    }
-
-    fn declared_type_with<M: Materializer>(
-        &self,
-        meter: &M,
-        module: ModuleId,
-        name: &str,
-    ) -> Result<Option<TypeDef>, M::Error> {
-        meter.work(1)?;
-        let info = self.module(module);
-        meter.work(meter.add(1, name.len())?)?;
-        let Some(def) = info.types.get(name) else {
-            meter.poll()?;
-            return Ok(None);
-        };
-        meter.work(1)?;
-        let def = *def;
-        meter.work(1)?;
-        let owner = match def {
-            TypeDef::Struct(id) => self.struct_info(id).module,
-            TypeDef::Enum(id) => self.enum_info(id).module,
-        };
-        meter.work(1)?;
-        let result = (owner == module).then_some(def);
-        meter.poll()?;
-        Ok(result)
-    }
-
     /// The interface `module` itself declares under `name`.
     fn declared_interface_with<M: Materializer>(
         &self,
@@ -421,18 +432,7 @@ impl World {
         meter.poll()?;
         Ok(found)
     }
-
-    pub fn type_is_pub(&self, def: TypeDef) -> bool {
-        ordinary(self.type_is_pub_with(&Ordinary, def))
-    }
-
-    fn type_is_pub_with<M: Materializer>(&self, meter: &M, def: TypeDef) -> Result<bool, M::Error> {
-        meter.work(1)?;
-        let result = match def {
-            TypeDef::Struct(id) => self.struct_info(id).is_pub,
-            TypeDef::Enum(id) => self.enum_info(id).is_pub,
-        };
-        meter.poll()?;
-        Ok(result)
-    }
 }
+
+#[cfg(test)]
+mod tests;

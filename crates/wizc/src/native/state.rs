@@ -24,6 +24,48 @@ use super::{
     count_transition, owned_tag,
 };
 
+pub(super) const VIEW_DATA: i32 = std::mem::offset_of!(NativeView, data) as i32;
+
+pub(super) const VIEW_LEN: i32 = std::mem::offset_of!(NativeView, len) as i32;
+
+pub(super) const VIEW_CAPACITY: i32 = std::mem::offset_of!(NativeView, capacity) as i32;
+
+pub(super) const VIEW_DIRTY: i32 = std::mem::offset_of!(NativeView, dirty) as i32;
+
+pub(super) const VIEW_ROOT: i32 = std::mem::offset_of!(NativeView, root) as i32;
+
+pub(super) const STATE_TREE_VIEW: i32 = std::mem::offset_of!(NativeState, tree_view) as i32;
+
+pub(super) const STATE_CALL_ALLOWANCE: i32 =
+    std::mem::offset_of!(NativeState, call_allowance) as i32;
+
+pub(super) const STATE_STACK_FLOOR: i32 = std::mem::offset_of!(NativeState, stack_floor) as i32;
+
+pub(super) const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
+
+pub(super) const TREE_FIELDS: i32 = std::mem::offset_of!(TreeView, fields) as i32;
+
+pub(super) const TREE_FIELD_LEN: i32 = std::mem::offset_of!(TreeView, field_len) as i32;
+
+pub(super) const TREE_FIELD_CAPACITY: i32 = std::mem::offset_of!(TreeView, field_capacity) as i32;
+
+pub(super) const TREE_SCHEMAS: i32 = std::mem::offset_of!(TreeView, schemas) as i32;
+
+pub(super) const TREE_ENABLED: i32 = std::mem::offset_of!(TreeView, enabled) as i32;
+
+pub(super) const TREE_SCHEMA_TAG: i32 = std::mem::offset_of!(TreeSchema, tag) as i32;
+
+pub(super) const TREE_SCHEMA_ID: i32 = std::mem::offset_of!(TreeSchema, id) as i32;
+
+pub(super) const TREE_SCHEMA_VARIANT: i32 = std::mem::offset_of!(TreeSchema, variant) as i32;
+
+pub(super) const TREE_SCHEMA_NESTED: i32 = std::mem::offset_of!(TreeSchema, nested) as i32;
+
+pub(super) const TREE_SCHEMA_SCALAR_FIELDS: i32 =
+    std::mem::offset_of!(TreeSchema, scalar_fields) as i32;
+
+pub(super) const IMMUTABLE_MEMORY: MemFlagsData = MemFlagsData::trusted().with_readonly();
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(super) struct NativeView {
@@ -91,48 +133,6 @@ pub(crate) struct NativeState {
     pub(super) task_profile: ExecutionProfile,
     pub(super) started: Vec<NativeStartedTask>,
 }
-
-pub(super) const VIEW_DATA: i32 = std::mem::offset_of!(NativeView, data) as i32;
-
-pub(super) const VIEW_LEN: i32 = std::mem::offset_of!(NativeView, len) as i32;
-
-pub(super) const VIEW_CAPACITY: i32 = std::mem::offset_of!(NativeView, capacity) as i32;
-
-pub(super) const VIEW_DIRTY: i32 = std::mem::offset_of!(NativeView, dirty) as i32;
-
-pub(super) const VIEW_ROOT: i32 = std::mem::offset_of!(NativeView, root) as i32;
-
-pub(super) const STATE_TREE_VIEW: i32 = std::mem::offset_of!(NativeState, tree_view) as i32;
-
-pub(super) const STATE_CALL_ALLOWANCE: i32 =
-    std::mem::offset_of!(NativeState, call_allowance) as i32;
-
-pub(super) const STATE_STACK_FLOOR: i32 = std::mem::offset_of!(NativeState, stack_floor) as i32;
-
-pub(super) const STATE_MACHINE_BASE: i32 = std::mem::offset_of!(NativeState, machine_base) as i32;
-
-pub(super) const TREE_FIELDS: i32 = std::mem::offset_of!(TreeView, fields) as i32;
-
-pub(super) const TREE_FIELD_LEN: i32 = std::mem::offset_of!(TreeView, field_len) as i32;
-
-pub(super) const TREE_FIELD_CAPACITY: i32 = std::mem::offset_of!(TreeView, field_capacity) as i32;
-
-pub(super) const TREE_SCHEMAS: i32 = std::mem::offset_of!(TreeView, schemas) as i32;
-
-pub(super) const TREE_ENABLED: i32 = std::mem::offset_of!(TreeView, enabled) as i32;
-
-pub(super) const TREE_SCHEMA_TAG: i32 = std::mem::offset_of!(TreeSchema, tag) as i32;
-
-pub(super) const TREE_SCHEMA_ID: i32 = std::mem::offset_of!(TreeSchema, id) as i32;
-
-pub(super) const TREE_SCHEMA_VARIANT: i32 = std::mem::offset_of!(TreeSchema, variant) as i32;
-
-pub(super) const TREE_SCHEMA_NESTED: i32 = std::mem::offset_of!(TreeSchema, nested) as i32;
-
-pub(super) const TREE_SCHEMA_SCALAR_FIELDS: i32 =
-    std::mem::offset_of!(TreeSchema, scalar_fields) as i32;
-
-pub(super) const IMMUTABLE_MEMORY: MemFlagsData = MemFlagsData::trusted().with_readonly();
 
 impl NativeState {
     pub(super) fn new(
@@ -363,19 +363,6 @@ impl NativeState {
         Some(object)
     }
 
-    fn take_object(&mut self, reg: Reg) -> Option<(NativeObject, NativeView)> {
-        if !self.owned(reg) {
-            return None;
-        }
-        let at = reg as usize * 2;
-        let handle = self.object_handle(reg)?;
-        let object = self.objects.get_mut(handle)?.take()?;
-        let view = std::mem::take(self.views.get_mut(handle)?.as_mut());
-        self.free_objects.push(handle);
-        self.registers[at + 1] = SLOT_UNINIT;
-        Some((object, view))
-    }
-
     pub(super) fn object_handle(&self, reg: Reg) -> Option<usize> {
         if !self.owned(reg) && !self.borrowed(reg) {
             return None;
@@ -572,36 +559,6 @@ impl NativeState {
         );
     }
 
-    fn retag_specialized(
-        &mut self,
-        handle: usize,
-        unique: bool,
-        owned: [i64; 2],
-        borrowed: [i64; 2],
-    ) {
-        let owned_tag = owned[usize::from(!unique)];
-        let borrowed_tag = borrowed[usize::from(!unique)];
-        let view = self.views[handle].as_mut() as *mut NativeView as usize as i64;
-        let retag = |registers: &mut [i64]| {
-            for slot in registers.as_chunks_mut::<2>().0.iter_mut() {
-                if slot[0] != view {
-                    continue;
-                }
-                slot[1] = if owned.contains(&slot[1]) {
-                    owned_tag
-                } else if borrowed.contains(&slot[1]) {
-                    borrowed_tag
-                } else {
-                    slot[1]
-                };
-            }
-        };
-        retag(&mut self.registers);
-        for frame in &mut self.call_frames {
-            retag(&mut frame.registers);
-        }
-    }
-
     pub(super) fn clone_object(&mut self, dst: Reg, src: Reg) -> bool {
         if let Some(value) = self.read(src) {
             self.write(dst, value);
@@ -636,87 +593,6 @@ impl NativeState {
             self.retag_packed(handle);
         }
         true
-    }
-
-    fn tree_field_import_cost(&mut self, reg: Reg) -> Option<usize> {
-        if self.read(reg).is_some() {
-            return Some(0);
-        }
-        if self.registers[reg as usize * 2 + 1] == SLOT_TREE_OBJECT {
-            return Some(0);
-        }
-        if !self.owned(reg) {
-            return None;
-        }
-        let handle = self.object_handle(reg)?;
-        if !self.sync_object(handle) {
-            return None;
-        }
-        match self.objects.get(handle)?.as_ref()? {
-            NativeObject::Packed(value) => TreeAggregate::import_packed_field_count(
-                &self.tree_schemas,
-                &self.tree_schema_tags,
-                value,
-            ),
-            NativeObject::Tree(value)
-                if Rc::ptr_eq(&value.storage, &self.tree_storage)
-                    && Rc::ptr_eq(&value.schemas, &self.tree_schemas)
-                    && Rc::ptr_eq(&value.schema_tags, &self.tree_schema_tags) =>
-            {
-                Some(0)
-            }
-            NativeObject::Tree(value) => {
-                value.import_tree_field_count(&self.tree_schemas, &self.tree_schema_tags)
-            }
-            NativeObject::Guest(value) => TreeAggregate::import_value_field_count(
-                &self.tree_schemas,
-                &self.tree_schema_tags,
-                value,
-            ),
-            NativeObject::IntList(_)
-            | NativeObject::IntMap(_)
-            | NativeObject::OptionalInt { .. }
-            | NativeObject::ScalarClosure(_)
-            | NativeObject::ScalarTask(_)
-            | NativeObject::TaskList(_) => None,
-        }
-    }
-
-    fn take_tree_field(&mut self, reg: Reg) -> Option<TreeField> {
-        if let Some(value) = self.read(reg) {
-            self.clear_scalar(reg);
-            return Some(TreeField::scalar(value));
-        }
-        if matches!(
-            self.registers[reg as usize * 2 + 1],
-            SLOT_TREE_OBJECT | SLOT_TREE_BORROWED
-        ) {
-            let handle = self.registers[reg as usize * 2];
-            self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
-            return Some(TreeField::aggregate(handle));
-        }
-        let aggregate = match self.take_native_object(reg)? {
-            NativeObject::Packed(value) => TreeAggregate::import_packed(
-                Rc::clone(&self.tree_storage),
-                Rc::clone(&self.tree_schemas),
-                Rc::clone(&self.tree_schema_tags),
-                value,
-            )?,
-            NativeObject::Tree(value) => TreeAggregate::import_tree(
-                Rc::clone(&self.tree_storage),
-                Rc::clone(&self.tree_schemas),
-                Rc::clone(&self.tree_schema_tags),
-                value,
-            )?,
-            NativeObject::Guest(value) => TreeAggregate::import_value(
-                Rc::clone(&self.tree_storage),
-                Rc::clone(&self.tree_schemas),
-                Rc::clone(&self.tree_schema_tags),
-                value,
-            )?,
-            _ => return None,
-        };
-        Some(TreeField::aggregate(aggregate.handle))
     }
 
     pub(super) fn construct_tree(
@@ -842,5 +718,129 @@ impl NativeState {
         unsafe {
             tree.fields.set_len(len);
         }
+    }
+
+    fn take_object(&mut self, reg: Reg) -> Option<(NativeObject, NativeView)> {
+        if !self.owned(reg) {
+            return None;
+        }
+        let at = reg as usize * 2;
+        let handle = self.object_handle(reg)?;
+        let object = self.objects.get_mut(handle)?.take()?;
+        let view = std::mem::take(self.views.get_mut(handle)?.as_mut());
+        self.free_objects.push(handle);
+        self.registers[at + 1] = SLOT_UNINIT;
+        Some((object, view))
+    }
+
+    fn retag_specialized(
+        &mut self,
+        handle: usize,
+        unique: bool,
+        owned: [i64; 2],
+        borrowed: [i64; 2],
+    ) {
+        let owned_tag = owned[usize::from(!unique)];
+        let borrowed_tag = borrowed[usize::from(!unique)];
+        let view = self.views[handle].as_mut() as *mut NativeView as usize as i64;
+        let retag = |registers: &mut [i64]| {
+            for slot in registers.as_chunks_mut::<2>().0.iter_mut() {
+                if slot[0] != view {
+                    continue;
+                }
+                slot[1] = if owned.contains(&slot[1]) {
+                    owned_tag
+                } else if borrowed.contains(&slot[1]) {
+                    borrowed_tag
+                } else {
+                    slot[1]
+                };
+            }
+        };
+        retag(&mut self.registers);
+        for frame in &mut self.call_frames {
+            retag(&mut frame.registers);
+        }
+    }
+
+    fn tree_field_import_cost(&mut self, reg: Reg) -> Option<usize> {
+        if self.read(reg).is_some() {
+            return Some(0);
+        }
+        if self.registers[reg as usize * 2 + 1] == SLOT_TREE_OBJECT {
+            return Some(0);
+        }
+        if !self.owned(reg) {
+            return None;
+        }
+        let handle = self.object_handle(reg)?;
+        if !self.sync_object(handle) {
+            return None;
+        }
+        match self.objects.get(handle)?.as_ref()? {
+            NativeObject::Packed(value) => TreeAggregate::import_packed_field_count(
+                &self.tree_schemas,
+                &self.tree_schema_tags,
+                value,
+            ),
+            NativeObject::Tree(value)
+                if Rc::ptr_eq(&value.storage, &self.tree_storage)
+                    && Rc::ptr_eq(&value.schemas, &self.tree_schemas)
+                    && Rc::ptr_eq(&value.schema_tags, &self.tree_schema_tags) =>
+            {
+                Some(0)
+            }
+            NativeObject::Tree(value) => {
+                value.import_tree_field_count(&self.tree_schemas, &self.tree_schema_tags)
+            }
+            NativeObject::Guest(value) => TreeAggregate::import_value_field_count(
+                &self.tree_schemas,
+                &self.tree_schema_tags,
+                value,
+            ),
+            NativeObject::IntList(_)
+            | NativeObject::IntMap(_)
+            | NativeObject::OptionalInt { .. }
+            | NativeObject::ScalarClosure(_)
+            | NativeObject::ScalarTask(_)
+            | NativeObject::TaskList(_) => None,
+        }
+    }
+
+    fn take_tree_field(&mut self, reg: Reg) -> Option<TreeField> {
+        if let Some(value) = self.read(reg) {
+            self.clear_scalar(reg);
+            return Some(TreeField::scalar(value));
+        }
+        if matches!(
+            self.registers[reg as usize * 2 + 1],
+            SLOT_TREE_OBJECT | SLOT_TREE_BORROWED
+        ) {
+            let handle = self.registers[reg as usize * 2];
+            self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
+            return Some(TreeField::aggregate(handle));
+        }
+        let aggregate = match self.take_native_object(reg)? {
+            NativeObject::Packed(value) => TreeAggregate::import_packed(
+                Rc::clone(&self.tree_storage),
+                Rc::clone(&self.tree_schemas),
+                Rc::clone(&self.tree_schema_tags),
+                value,
+            )?,
+            NativeObject::Tree(value) => TreeAggregate::import_tree(
+                Rc::clone(&self.tree_storage),
+                Rc::clone(&self.tree_schemas),
+                Rc::clone(&self.tree_schema_tags),
+                value,
+            )?,
+            NativeObject::Guest(value) => TreeAggregate::import_value(
+                Rc::clone(&self.tree_storage),
+                Rc::clone(&self.tree_schemas),
+                Rc::clone(&self.tree_schema_tags),
+                value,
+            )?,
+            _ => return None,
+        };
+        Some(TreeField::aggregate(aggregate.handle))
     }
 }

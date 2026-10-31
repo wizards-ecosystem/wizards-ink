@@ -5,6 +5,9 @@ use wizc::api::{FileDiagnostic, RetireWithRequest, SourcePositions};
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 use wizc::diagnostics::Severity;
 
+use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+use crate::queries::{QueryError, Service, WorkspaceView, request_error};
+
 use super::identity::{to_uri_with_request, version_key_with_request};
 use super::metering::{
     admit_temporary_lsp_collection, admit_temporary_lsp_scalar,
@@ -15,21 +18,6 @@ use super::protocol::{DiagnosticPublication, EmptyDiagnostics, LspDiagnostic, Ra
 use super::transport::{
     Notification, prepare_json, publish_notification_failure, write_prepared_message,
 };
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
-use crate::queries::{QueryError, Service, WorkspaceView, request_error};
-
-fn charge_diagnostic_publications_retirement_walk(
-    request: &CompilerRequest,
-    publications: &[(String, DiagnosticPublication<'_>)],
-) -> Result<(), CompilerError> {
-    charge_lsp_collection_retirement_walk(request, publications.len())?;
-    for (key, publication) in publications {
-        charge_owned_text_retirement_walk(request, key)?;
-        charge_lsp_collection_retirement_walk(request, publication.diagnostics.len())?;
-        charge_owned_text_retirement_walk(request, &publication.uri)?;
-    }
-    Ok(())
-}
 
 pub(super) enum DocumentChange<'file> {
     Open {
@@ -47,6 +35,24 @@ pub(super) struct PreparedDocuments {
     versions: HashMap<String, i64>,
     published_uris: HashMap<String, String>,
     pub(super) bodies: Vec<String>,
+}
+
+impl PreparedDocuments {
+    pub(super) fn commit(
+        self,
+        out: &mut dyn Write,
+        document_uris: &mut HashMap<String, String>,
+        versions: &mut HashMap<String, i64>,
+        published_uris: &mut HashMap<String, String>,
+    ) -> std::io::Result<()> {
+        *document_uris = self.document_uris;
+        *versions = self.versions;
+        *published_uris = self.published_uris;
+        for body in self.bodies {
+            write_prepared_message(out, &body)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -76,45 +82,6 @@ pub(super) struct StagedDocumentMaps {
     pub(super) versions: HashMap<String, i64>,
     version_capacity: u64,
     pub(super) precharged_entries: usize,
-}
-
-pub(super) fn copy_document_maps(
-    request: &CompilerRequest,
-    document_uris: &HashMap<String, String>,
-    versions: &HashMap<String, i64>,
-) -> Result<StagedDocumentMaps, QueryError> {
-    let precharged_entries = document_entry_count(request, document_uris.len(), versions.len(), 0)?;
-    precharge_document_entry_retirement(request, precharged_entries)?;
-    admit_temporary_lsp_collection(request)?;
-    let mut copied_uris = HashMap::new();
-    let mut uri_capacity = 0;
-    request.reserve_map(&mut copied_uris, &mut uri_capacity, document_uris.len())?;
-    for (key, uri) in document_uris {
-        request.work(1)?;
-        let key = request.copy_text(key)?;
-        let uri = request.copy_text(uri)?;
-        request.lookup(request_size(request, key.len())?)?;
-        request.nodes(1)?;
-        copied_uris.insert(key, uri);
-    }
-    admit_temporary_lsp_collection(request)?;
-    let mut copied_versions = HashMap::new();
-    let mut version_capacity = 0;
-    request.reserve_map(&mut copied_versions, &mut version_capacity, versions.len())?;
-    for (key, version) in versions {
-        request.work(1)?;
-        let key = request.copy_text(key)?;
-        request.lookup(request_size(request, key.len())?)?;
-        request.nodes(1)?;
-        copied_versions.insert(key, *version);
-    }
-    Ok(StagedDocumentMaps {
-        document_uris: copied_uris,
-        uri_capacity,
-        versions: copied_versions,
-        version_capacity,
-        precharged_entries,
-    })
 }
 
 pub(super) fn insert_text_entry(
@@ -186,44 +153,72 @@ pub(super) fn remove_entry<V>(
     Ok(())
 }
 
-pub(super) fn document_entry_count(
+pub(super) fn publish(
     request: &CompilerRequest,
-    document_uris: usize,
-    versions: usize,
-    published_uris: usize,
-) -> Result<usize, CompilerError> {
-    let documents = request_capacity(request, document_uris, versions)?;
-    request_capacity(request, documents, published_uris)
-}
-
-pub(super) fn precharge_document_entry_retirement(
-    request: &CompilerRequest,
-    count: usize,
-) -> Result<(), CompilerError> {
-    let mut retirement = 0;
-    for _ in 0..count {
-        request.work(3)?;
-        retirement = request_work_sum(request, retirement, 3)?;
-    }
-    request.work(retirement)
-}
-
-impl PreparedDocuments {
-    pub(super) fn commit(
-        self,
-        out: &mut dyn Write,
-        document_uris: &mut HashMap<String, String>,
-        versions: &mut HashMap<String, i64>,
-        published_uris: &mut HashMap<String, String>,
-    ) -> std::io::Result<()> {
-        *document_uris = self.document_uris;
-        *versions = self.versions;
-        *published_uris = self.published_uris;
-        for body in self.bodies {
-            write_prepared_message(out, &body)?;
+    service: &mut Service,
+    out: &mut dyn Write,
+    document_uris: &mut HashMap<String, String>,
+    versions: &mut HashMap<String, i64>,
+    published_uris: &mut HashMap<String, String>,
+) -> std::io::Result<bool> {
+    let prepared = copy_document_maps(request, document_uris, versions).and_then(|staged| {
+        prepare_documents(
+            request,
+            service,
+            DocumentChange::Unchanged,
+            staged,
+            DocumentState::new(document_uris, versions, published_uris),
+        )
+    });
+    match prepared {
+        Ok(prepared) => {
+            prepared.commit(out, document_uris, versions, published_uris)?;
+            Ok(true)
         }
-        Ok(())
+        Err(failure) => {
+            publish_notification_failure(out, request, "diagnostics were not published", failure)?;
+            Ok(false)
+        }
     }
+}
+
+pub(super) fn copy_document_maps(
+    request: &CompilerRequest,
+    document_uris: &HashMap<String, String>,
+    versions: &HashMap<String, i64>,
+) -> Result<StagedDocumentMaps, QueryError> {
+    let precharged_entries = document_entry_count(request, document_uris.len(), versions.len(), 0)?;
+    precharge_document_entry_retirement(request, precharged_entries)?;
+    admit_temporary_lsp_collection(request)?;
+    let mut copied_uris = HashMap::new();
+    let mut uri_capacity = 0;
+    request.reserve_map(&mut copied_uris, &mut uri_capacity, document_uris.len())?;
+    for (key, uri) in document_uris {
+        request.work(1)?;
+        let key = request.copy_text(key)?;
+        let uri = request.copy_text(uri)?;
+        request.lookup(request_size(request, key.len())?)?;
+        request.nodes(1)?;
+        copied_uris.insert(key, uri);
+    }
+    admit_temporary_lsp_collection(request)?;
+    let mut copied_versions = HashMap::new();
+    let mut version_capacity = 0;
+    request.reserve_map(&mut copied_versions, &mut version_capacity, versions.len())?;
+    for (key, version) in versions {
+        request.work(1)?;
+        let key = request.copy_text(key)?;
+        request.lookup(request_size(request, key.len())?)?;
+        request.nodes(1)?;
+        copied_versions.insert(key, *version);
+    }
+    Ok(StagedDocumentMaps {
+        document_uris: copied_uris,
+        uri_capacity,
+        versions: copied_versions,
+        version_capacity,
+        precharged_entries,
+    })
 }
 
 pub(super) fn prepare_documents(
@@ -384,33 +379,26 @@ pub(super) fn prepare_publications(
         .and(prepared)
 }
 
-pub(super) fn publish(
+pub(super) fn document_entry_count(
     request: &CompilerRequest,
-    service: &mut Service,
-    out: &mut dyn Write,
-    document_uris: &mut HashMap<String, String>,
-    versions: &mut HashMap<String, i64>,
-    published_uris: &mut HashMap<String, String>,
-) -> std::io::Result<bool> {
-    let prepared = copy_document_maps(request, document_uris, versions).and_then(|staged| {
-        prepare_documents(
-            request,
-            service,
-            DocumentChange::Unchanged,
-            staged,
-            DocumentState::new(document_uris, versions, published_uris),
-        )
-    });
-    match prepared {
-        Ok(prepared) => {
-            prepared.commit(out, document_uris, versions, published_uris)?;
-            Ok(true)
-        }
-        Err(failure) => {
-            publish_notification_failure(out, request, "diagnostics were not published", failure)?;
-            Ok(false)
-        }
+    document_uris: usize,
+    versions: usize,
+    published_uris: usize,
+) -> Result<usize, CompilerError> {
+    let documents = request_capacity(request, document_uris, versions)?;
+    request_capacity(request, documents, published_uris)
+}
+
+pub(super) fn precharge_document_entry_retirement(
+    request: &CompilerRequest,
+    count: usize,
+) -> Result<(), CompilerError> {
+    let mut retirement = 0;
+    for _ in 0..count {
+        request.work(3)?;
+        retirement = request_work_sum(request, retirement, 3)?;
     }
+    request.work(retirement)
 }
 
 pub(super) fn diagnostic_publications<'diagnostics>(
@@ -590,4 +578,17 @@ pub(super) fn diagnostic_publications<'diagnostics>(
     }
     request.work(1)?;
     Ok(publications)
+}
+
+fn charge_diagnostic_publications_retirement_walk(
+    request: &CompilerRequest,
+    publications: &[(String, DiagnosticPublication<'_>)],
+) -> Result<(), CompilerError> {
+    charge_lsp_collection_retirement_walk(request, publications.len())?;
+    for (key, publication) in publications {
+        charge_owned_text_retirement_walk(request, key)?;
+        charge_lsp_collection_retirement_walk(request, publication.diagnostics.len())?;
+        charge_owned_text_retirement_walk(request, &publication.uri)?;
+    }
+    Ok(())
 }

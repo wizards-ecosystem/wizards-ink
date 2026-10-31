@@ -1,5 +1,15 @@
 //! Structural linearity and cleanup plans for every exit.
 
+mod collect;
+mod driver;
+mod expressions;
+mod loops;
+mod sends;
+mod statements;
+mod storage;
+
+pub(in crate::check) use storage::ModuleOutput as AnalysisResult;
+
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, ExprId, ExprKind, StmtKind};
@@ -17,23 +27,23 @@ use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_set
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
-mod collect;
-mod driver;
-mod expressions;
-mod loops;
-mod sends;
-mod statements;
-mod storage;
-
-#[cfg(test)]
-mod tests;
-
 use driver::ClosureState;
-pub(in crate::check) use storage::ModuleOutput as AnalysisResult;
 use storage::{
     ModuleOutput, MovedPaths, Ownership, Path, PlanMap, Result, State, Status, TempPlan,
     empty_drop_list, empty_path_list, push_drop, reverse,
 };
+
+const MAP_ENTRY_COMMIT_WORK: u64 = 1;
+const BODY_PATCH_COMMIT_WORK: u64 = 3;
+const MAP_CAPACITY_COMMITS: u64 = 5;
+const MAP_BATCH_COMMITS: u64 = 5;
+const BODY_BATCH_COMMIT: u64 = 1;
+
+/// What every scope exit cleans, keyed by the expression that leaves it.
+pub type Drops = HashMap<Span, Vec<Drop>>;
+
+type CallDrops = HashMap<ExprId, Vec<Drop>>;
+type WritebackDrops = HashMap<(ExprId, u32), Vec<Drop>>;
 
 /// One live binding a scope exit cleans structurally.
 #[derive(Clone, PartialEq, Debug)]
@@ -42,12 +52,6 @@ pub struct Drop {
     pub moved: Vec<Vec<u32>>,
     pub ty: Ty,
 }
-
-/// What every scope exit cleans, keyed by the expression that leaves it.
-pub type Drops = HashMap<Span, Vec<Drop>>;
-
-type CallDrops = HashMap<ExprId, Vec<Drop>>;
-type WritebackDrops = HashMap<(ExprId, u32), Vec<Drop>>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flow {
@@ -71,138 +75,6 @@ impl Flow {
 enum PlaceRoot {
     Local(u32),
     Capture,
-}
-
-fn owned_vec<T>(budget: &dyn Budget) -> Result<Vec<T>> {
-    budget.nodes(1)?;
-    admit(budget, 1, Vec::new)
-}
-
-fn push_scalar<T: retire::FixedRetirement>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    make: impl FnOnce() -> T,
-) -> Result<()> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
-    let value = retire::admit_fixed(budget, make)?;
-    budget.poll()?;
-    values.push(value);
-    Ok(())
-}
-
-fn pop_scalar<T: retire::FixedRetirement>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-) -> Result<Option<T>> {
-    budget.work(1)?;
-    if !values.is_empty() {
-        budget.work(T::RETIREMENT_WORK)?;
-    }
-    budget.poll()?;
-    Ok(values.pop())
-}
-
-fn table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Result<usize> {
-    budget.work(1)?;
-    let id = usize::try_from(id.0).map_err(|_| budget.overflow_error())?;
-    let index = id
-        .checked_sub(crate::check::world::STD_MODULES)
-        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-    if index >= tables {
-        return Err(budget.stop_error(CompilerError::Invalidated));
-    }
-    Ok(index)
-}
-
-fn module_ast<'modules>(
-    budget: &dyn Budget,
-    modules: &[(String, &'modules ast::Module)],
-    id: ModuleId,
-) -> Result<&'modules ast::Module> {
-    let index = table_index(budget, id, modules.len())?;
-    budget.work(1)?;
-    Ok(modules[index].1)
-}
-
-fn published_closure_body(
-    budget: &dyn Budget,
-    tables: &ModuleTables,
-    expr: ExprId,
-) -> Result<bool> {
-    budget.lookup(4)?;
-    let has_body = tables.bodies.contains_key(&expr);
-    budget.lookup(4)?;
-    let has_closure = tables.closures.contains_key(&expr);
-    if has_body != has_closure {
-        return Err(budget.stop_error(CompilerError::Invalidated));
-    }
-    Ok(has_body)
-}
-
-/// Checks every function and test body without exposing a partial table update.
-pub(in crate::check) fn check(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    table_storage: &[TableStorage],
-) -> Result<()> {
-    check_reusing(budget, world, modules, tables, table_storage, None)
-}
-
-pub(in crate::check) fn check_reusing(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &mut [ModuleTables],
-    table_storage: &[TableStorage],
-    mut pass: Option<&mut crate::check::definitions::globals::LinearityPass<'_>>,
-) -> Result<()> {
-    budget.work(1)?;
-    if tables.len() != modules.len() || tables.len() != table_storage.len() {
-        return Err(budget.stop_error(CompilerError::Invalidated));
-    }
-    let mut output = owned_vec(budget)?;
-    let mut output_capacity = 0;
-    reserve_vec(budget, &mut output, &mut output_capacity, tables.len())?;
-    for _ in tables.iter() {
-        budget.work(1)?;
-        budget.nodes(1)?;
-        output.push(ModuleOutput::new(budget)?);
-    }
-
-    for index in 0..world.fns.len() {
-        budget.work(1)?;
-        let info = &world.fns[index];
-        let module = table_index(budget, info.module, tables.len())?;
-        let id = FnId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
-        let definition = Definition::Function(id);
-        let check = || analyze_definition(budget, world, modules, tables, definition);
-        let result = match &mut pass {
-            Some(pass) => pass.body(budget, definition, check)?,
-            None => check()?,
-        };
-        output[module].append(budget, result)?;
-    }
-    for (index, info) in world.tests.iter().enumerate() {
-        budget.work(1)?;
-        let module = table_index(budget, info.module, tables.len())?;
-        let definition = Definition::Test(index);
-        let check = || analyze_definition(budget, world, modules, tables, definition);
-        let result = match &mut pass {
-            Some(pass) => pass.body(budget, definition, check)?,
-            None => check()?,
-        };
-        output[module].append(budget, result)?;
-    }
-    publish(budget, tables, table_storage, output)
 }
 
 #[derive(Clone, Copy)]
@@ -233,218 +105,11 @@ impl Retirement for ObservedBinding {
     }
 }
 
-/// The linear bindings of a definition's walk when it first reaches `offset`,
-/// or `None` when the walk never reaches it.
-pub(crate) fn observe<'modules>(
-    budget: &dyn Budget,
-    checked: &crate::check::Checked,
-    modules: impl Iterator<Item = (&'modules str, &'modules ast::Module)>,
-    definition: Definition,
-    offset: u32,
-) -> Result<Option<Vec<ObservedBinding>>> {
-    let mut references = crate::check::ModuleReferences::new(budget)?;
-    let observed = (|| {
-        for (name, module) in modules {
-            references.push(budget, name, module)?;
-        }
-        let (output, observed) = analyze_observing(
-            budget,
-            &checked.world,
-            references.as_slice(),
-            &checked.module_tables,
-            definition,
-            Some(offset),
-            None,
-        )?;
-        retire::finish(budget, output, Ok(()))?;
-        Ok(observed)
-    })();
-    references.finish(budget, observed)
-}
-
-pub(crate) fn retire_observation(
-    budget: &dyn Budget,
-    observed: Vec<ObservedBinding>,
-) -> Result<()> {
-    retire::finish(budget, observed, Ok(()))
-}
-
-pub(in crate::check) fn analyze_definition(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    definition: Definition,
-) -> Result<AnalysisResult> {
-    let (output, _) = analyze_observing(budget, world, modules, tables, definition, None, None)?;
-    Ok(output)
-}
-
-/// Plans a function's body and parameter defaults as if every type parameter had
-/// `Copy`, over the published tables, temporaries and task entry slots.
-pub(in crate::check) fn analyze_assuming_copy(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    function: FnId,
-    bounds: &[TraitSet],
-) -> Result<AnalysisResult> {
-    let definition = Definition::Function(function);
-    let (output, _) = analyze_observing(
-        budget,
-        world,
-        modules,
-        tables,
-        definition,
-        None,
-        Some(bounds),
-    )?;
-    Ok(output)
-}
-
-fn analyze_observing(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    definition: Definition,
-    observe: Option<u32>,
-    assumed: Option<&[TraitSet]>,
-) -> Result<(AnalysisResult, Option<Vec<ObservedBinding>>)> {
-    let context = AnalysisContext {
-        world,
-        modules,
-        tables,
-        assumed,
-    };
-    budget.nodes(1)?;
-    let mut output = ModuleOutput::new(budget)?;
-    let mut observed = None;
-    if let Definition::Function(id) = definition {
-        budget.lookup(4)?;
-        let info = world
-            .fns
-            .get(id.0 as usize)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let index = table_index(budget, info.module, tables.len())?;
-        let ast = module_ast(budget, modules, info.module)?;
-        if assumed.is_none() {
-            collect::allocate_temps(
-                budget,
-                world,
-                ast,
-                &tables[index],
-                info.module,
-                std::iter::once(info.body)
-                    .chain(info.params.iter().filter_map(|param| param.default)),
-                &mut output,
-            )?;
-        }
-        observed = analyze_body(
-            budget,
-            &context,
-            &mut output,
-            info.module,
-            Some(id),
-            info.body,
-            observe,
-        )?;
-        for param in &info.params {
-            budget.work(1)?;
-            if let Some(default) = param.default {
-                analyze_body(
-                    budget,
-                    &context,
-                    &mut output,
-                    info.module,
-                    None,
-                    default,
-                    None,
-                )?;
-            }
-        }
-    } else if let Definition::Test(index) = definition {
-        budget.lookup(4)?;
-        let info = world
-            .tests
-            .get(index)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let index = table_index(budget, info.module, tables.len())?;
-        let ast = module_ast(budget, modules, info.module)?;
-        collect::allocate_temps(
-            budget,
-            world,
-            ast,
-            &tables[index],
-            info.module,
-            std::iter::once(info.body),
-            &mut output,
-        )?;
-        observed = analyze_body(
-            budget,
-            &context,
-            &mut output,
-            info.module,
-            None,
-            info.body,
-            observe,
-        )?;
-    }
-    budget.poll()?;
-    Ok((output, observed))
-}
-
 struct AnalysisContext<'world> {
     world: &'world World,
     modules: &'world [(String, &'world ast::Module)],
     tables: &'world [ModuleTables],
     assumed: Option<&'world [TraitSet]>,
-}
-
-fn analyze_body(
-    budget: &dyn Budget,
-    context: &AnalysisContext<'_>,
-    output: &mut ModuleOutput,
-    module: ModuleId,
-    function: Option<FnId>,
-    body: ExprId,
-    observe: Option<u32>,
-) -> Result<Option<Vec<ObservedBinding>>> {
-    let index = table_index(budget, module, context.tables.len())?;
-    let ast = module_ast(budget, context.modules, module)?;
-    let mut walk = Walk::new(
-        budget,
-        context.world,
-        module,
-        ast,
-        &context.tables[index],
-        output,
-    )?;
-    walk.assumed = context.assumed;
-    walk.body = walk.expr_span(body)?;
-    if let Some(offset) = observe {
-        walk.observe = Some((offset, walk.body));
-    }
-    if let Some(function) = function {
-        walk.bounds = &context.world.fn_info(function).bounds;
-        walk.enter_fn(function)?;
-    } else {
-        walk.open_block()?;
-    }
-    let flow = walk.expr(body)?;
-    walk.leave_block(flow, walk.expr_span(body)?, Some(body))?;
-    let observed = walk.finish()?;
-    crate::check::escape::check_task_handles(
-        budget,
-        context.world,
-        module,
-        ast,
-        &context.tables[index],
-        body,
-        &mut output.diagnostics,
-    )?;
-    Ok(observed)
 }
 
 struct PreparedModule<'diagnostics> {
@@ -470,257 +135,6 @@ struct PreparedModule<'diagnostics> {
 struct PreparedEntries {
     additional: usize,
     terminal_work: u64,
-}
-
-const MAP_ENTRY_COMMIT_WORK: u64 = 1;
-const BODY_PATCH_COMMIT_WORK: u64 = 3;
-const MAP_CAPACITY_COMMITS: u64 = 5;
-const MAP_BATCH_COMMITS: u64 = 5;
-const BODY_BATCH_COMMIT: u64 = 1;
-
-fn prepare_entries<K: Eq + std::hash::Hash, Staged, Target>(
-    budget: &dyn Budget,
-    staged: &HashMap<K, Staged>,
-    target: &HashMap<K, Target>,
-    key_bytes: u64,
-) -> Result<PreparedEntries> {
-    let mut terminal_work = 0;
-    for key in staged.keys() {
-        budget.work(1)?;
-        budget.lookup(key_bytes)?;
-        if target.contains_key(key) {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        budget.lookup(key_bytes)?;
-        terminal_work = add(budget, terminal_work, MAP_ENTRY_COMMIT_WORK)?;
-    }
-    Ok(PreparedEntries {
-        additional: staged.len(),
-        terminal_work,
-    })
-}
-
-fn validate_body_patch_keys(budget: &dyn Budget, patches: &[storage::BodyPatch]) -> Result<()> {
-    budget.nodes(1)?;
-    let mut seen = admit(budget, 1, HashSet::new)?;
-    let mut capacity = 0;
-    let result = (|| {
-        reserve_set(budget, &mut seen, &mut capacity, patches.len())?;
-        for patch in patches {
-            budget.work(1)?;
-            budget.lookup(4)?;
-            if seen.contains(&patch.key) {
-                return Err(budget.stop_error(CompilerError::Invalidated));
-            }
-            budget.nodes(1)?;
-            let key = retire::admit_fixed(budget, || patch.key)?;
-            budget.lookup(4)?;
-            budget.poll()?;
-            assert!(seen.insert(key), "validated unique linear body key");
-        }
-        Ok(())
-    })();
-    retire::finish(budget, seen, result)
-}
-
-fn prepare_body_capacity(
-    budget: &dyn Budget,
-    bodies: &mut HashMap<ExprId, crate::check::BodyInfo>,
-    patches: &[storage::BodyPatch],
-) -> Result<u64> {
-    let mut terminal_work = 0;
-    for patch in patches {
-        budget.work(1)?;
-        budget.lookup(4)?;
-        let body = bodies
-            .get_mut(&patch.key)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let added = u32::try_from(patch.slots.len()).map_err(|_| budget.overflow_error())?;
-        body.slots
-            .checked_add(added)
-            .ok_or_else(|| budget.overflow_error())?;
-        let required = body
-            .slot_tys
-            .len()
-            .checked_add(patch.slots.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        let current = u64::try_from(body.slot_tys.len()).map_err(|_| budget.overflow_error())?;
-        let mut logical = crate::compiler_control::logical_capacity_growth(0, current)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut body.slot_tys, &mut logical, required)?;
-        if !patch.captures.is_empty() {
-            let required = body
-                .entry_captures
-                .len()
-                .checked_add(patch.captures.len())
-                .ok_or_else(|| budget.overflow_error())?;
-            let current =
-                u64::try_from(body.entry_captures.len()).map_err(|_| budget.overflow_error())?;
-            let mut logical = crate::compiler_control::logical_capacity_growth(0, current)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut body.entry_captures, &mut logical, required)?;
-        }
-        budget.lookup(4)?;
-        let slots = u64::try_from(patch.slots.len()).map_err(|_| budget.overflow_error())?;
-        terminal_work = add(
-            budget,
-            terminal_work,
-            add(budget, BODY_PATCH_COMMIT_WORK, slots)?,
-        )?;
-    }
-    Ok(terminal_work)
-}
-
-fn fixed_terminal_work(budget: &dyn Budget) -> Result<u64> {
-    let work = add(budget, MAP_CAPACITY_COMMITS, MAP_BATCH_COMMITS)?;
-    add(budget, work, BODY_BATCH_COMMIT)
-}
-
-fn publish(
-    budget: &dyn Budget,
-    tables: &mut [ModuleTables],
-    storage: &[TableStorage],
-    output: Vec<ModuleOutput>,
-) -> Result<()> {
-    budget.work(1)?;
-    if tables.len() != storage.len() || tables.len() != output.len() {
-        return Err(budget.stop_error(CompilerError::Invalidated));
-    }
-    let mut prepared = owned_vec(budget)?;
-    let mut prepared_capacity = 0;
-    reserve_vec(budget, &mut prepared, &mut prepared_capacity, output.len())?;
-    let mut output = output.into_iter();
-    for (table, storage) in tables.iter_mut().zip(storage) {
-        budget.work(1)?;
-        let ModuleOutput {
-            temps,
-            diagnostics,
-            drops,
-            unwind_drops,
-            pre_call_drops,
-            writeback_drops,
-        } = output
-            .next()
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let ModuleTables {
-            diagnostics: target_diagnostics,
-            linear_temps: target_temps,
-            drops: target_drops,
-            unwind_drops: target_unwind,
-            pre_call_drops: target_pre_call,
-            writeback_drops: target_writeback,
-            bodies: target_bodies,
-            ..
-        } = table;
-        validate_body_patch_keys(budget, &temps.bodies)?;
-        let temp_entries = prepare_entries(budget, &temps.values, target_temps, 4)?;
-        let drop_entries = prepare_entries(budget, &drops.values, target_drops, 8)?;
-        let unwind_entries = prepare_entries(budget, &unwind_drops.values, target_unwind, 8)?;
-        let pre_call_entries = prepare_entries(budget, &pre_call_drops.values, target_pre_call, 4)?;
-        let writeback_entries =
-            prepare_entries(budget, &writeback_drops.values, target_writeback, 8)?;
-        let writeback_capacity = storage.writeback_drops.prepare_reserve_insertions(
-            budget,
-            target_writeback,
-            writeback_entries.additional,
-        )?;
-        let temp_capacity = storage.linear_temps.prepare_reserve_insertions(
-            budget,
-            target_temps,
-            temp_entries.additional,
-        )?;
-        let drop_capacity = storage.drops.prepare_reserve_insertions(
-            budget,
-            target_drops,
-            drop_entries.additional,
-        )?;
-        let unwind_capacity = storage.unwind_drops.prepare_reserve_insertions(
-            budget,
-            target_unwind,
-            unwind_entries.additional,
-        )?;
-        let pre_call_capacity = storage.pre_call_drops.prepare_reserve_insertions(
-            budget,
-            target_pre_call,
-            pre_call_entries.additional,
-        )?;
-        let body_work = prepare_body_capacity(budget, target_bodies, &temps.bodies)?;
-        let mut terminal_work = fixed_terminal_work(budget)?;
-        for entries in [
-            &temp_entries,
-            &drop_entries,
-            &unwind_entries,
-            &pre_call_entries,
-            &writeback_entries,
-        ] {
-            terminal_work = add(budget, terminal_work, entries.terminal_work)?;
-        }
-        terminal_work = add(budget, terminal_work, body_work)?;
-        let diagnostic_permit = RetirementPermit::new(budget, 1)?;
-        let diagnostics =
-            storage.prepare_diagnostic_batch(budget, target_diagnostics, diagnostics.finish())?;
-        budget.work(1)?;
-        budget.nodes(1)?;
-        let module = diagnostic_permit
-            .create(|| PreparedModule {
-                diagnostics,
-                temp_capacity,
-                drop_capacity,
-                unwind_capacity,
-                pre_call_capacity,
-                writeback_capacity,
-                target_temps,
-                target_drops,
-                target_unwind,
-                target_pre_call,
-                target_writeback,
-                target_bodies,
-                temps,
-                drops,
-                unwind: unwind_drops,
-                pre_call: pre_call_drops,
-                writeback: writeback_drops,
-            })
-            .into_inner();
-        budget.work(terminal_work)?;
-        budget.poll()?;
-        prepared.push(module);
-    }
-    budget.work(2)?;
-    budget.poll()?;
-    drop(output);
-    budget.poll()?;
-    for mut module in prepared {
-        module.diagnostics.commit_after_poll();
-        module.temp_capacity.commit();
-        module.drop_capacity.commit();
-        module.unwind_capacity.commit();
-        module.pre_call_capacity.commit();
-        module.writeback_capacity.commit();
-        module.target_temps.extend(module.temps.values.drain());
-        for (key, drops) in module.drops.values.drain() {
-            module.target_drops.insert(key, drops.into_values());
-        }
-        for (key, drops) in module.unwind.values.drain() {
-            module.target_unwind.insert(key, drops.into_values());
-        }
-        for (key, drops) in module.pre_call.values.drain() {
-            module.target_pre_call.insert(key, drops.into_values());
-        }
-        for (key, drops) in module.writeback.values.drain() {
-            module.target_writeback.insert(key, drops.into_values());
-        }
-        for mut patch in module.temps.bodies.drain(..) {
-            let body = module
-                .target_bodies
-                .get_mut(&patch.key)
-                .expect("prepared linear body");
-            body.slots += patch.slots.len() as u32;
-            body.slot_tys.append(&mut patch.slots);
-            body.entry_captures.append(&mut patch.captures);
-        }
-    }
-    Ok(())
 }
 
 struct Walk<'budget> {
@@ -2489,50 +1903,169 @@ enum MergeAction {
     Replace { index: usize, ownership: Ownership },
 }
 
-fn push_merge_action(
+/// The linear bindings of a definition's walk when it first reaches `offset`,
+/// or `None` when the walk never reaches it.
+pub(crate) fn observe<'modules>(
     budget: &dyn Budget,
-    actions: &mut Vec<MergeAction>,
+    checked: &crate::check::Checked,
+    modules: impl Iterator<Item = (&'modules str, &'modules ast::Module)>,
+    definition: Definition,
+    offset: u32,
+) -> Result<Option<Vec<ObservedBinding>>> {
+    let mut references = crate::check::ModuleReferences::new(budget)?;
+    let observed = (|| {
+        for (name, module) in modules {
+            references.push(budget, name, module)?;
+        }
+        let (output, observed) = analyze_observing(
+            budget,
+            &checked.world,
+            references.as_slice(),
+            &checked.module_tables,
+            definition,
+            Some(offset),
+            None,
+        )?;
+        retire::finish(budget, output, Ok(()))?;
+        Ok(observed)
+    })();
+    references.finish(budget, observed)
+}
+
+pub(crate) fn retire_observation(
+    budget: &dyn Budget,
+    observed: Vec<ObservedBinding>,
+) -> Result<()> {
+    retire::finish(budget, observed, Ok(()))
+}
+
+/// Plans a function's body and parameter defaults as if every type parameter had
+/// `Copy`, over the published tables, temporaries and task entry slots.
+pub(in crate::check) fn analyze_assuming_copy(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    function: FnId,
+    bounds: &[TraitSet],
+) -> Result<AnalysisResult> {
+    let definition = Definition::Function(function);
+    let (output, _) = analyze_observing(
+        budget,
+        world,
+        modules,
+        tables,
+        definition,
+        None,
+        Some(bounds),
+    )?;
+    Ok(output)
+}
+
+/// Checks every function and test body without exposing a partial table update.
+pub(in crate::check) fn check(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    table_storage: &[TableStorage],
+) -> Result<()> {
+    check_reusing(budget, world, modules, tables, table_storage, None)
+}
+
+pub(in crate::check) fn check_reusing(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &mut [ModuleTables],
+    table_storage: &[TableStorage],
+    mut pass: Option<&mut crate::check::definitions::globals::LinearityPass<'_>>,
+) -> Result<()> {
+    budget.work(1)?;
+    if tables.len() != modules.len() || tables.len() != table_storage.len() {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    let mut output = owned_vec(budget)?;
+    let mut output_capacity = 0;
+    reserve_vec(budget, &mut output, &mut output_capacity, tables.len())?;
+    for _ in tables.iter() {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        output.push(ModuleOutput::new(budget)?);
+    }
+
+    for index in 0..world.fns.len() {
+        budget.work(1)?;
+        let info = &world.fns[index];
+        let module = table_index(budget, info.module, tables.len())?;
+        let id = FnId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
+        let definition = Definition::Function(id);
+        let check = || analyze_definition(budget, world, modules, tables, definition);
+        let result = match &mut pass {
+            Some(pass) => pass.body(budget, definition, check)?,
+            None => check()?,
+        };
+        output[module].append(budget, result)?;
+    }
+    for (index, info) in world.tests.iter().enumerate() {
+        budget.work(1)?;
+        let module = table_index(budget, info.module, tables.len())?;
+        let definition = Definition::Test(index);
+        let check = || analyze_definition(budget, world, modules, tables, definition);
+        let result = match &mut pass {
+            Some(pass) => pass.body(budget, definition, check)?,
+            None => check()?,
+        };
+        output[module].append(budget, result)?;
+    }
+    publish(budget, tables, table_storage, output)
+}
+
+pub(in crate::check) fn analyze_definition(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    definition: Definition,
+) -> Result<AnalysisResult> {
+    let (output, _) = analyze_observing(budget, world, modules, tables, definition, None, None)?;
+    Ok(output)
+}
+
+fn owned_vec<T>(budget: &dyn Budget) -> Result<Vec<T>> {
+    budget.nodes(1)?;
+    admit(budget, 1, Vec::new)
+}
+
+fn push_scalar<T: retire::FixedRetirement>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
     capacity: &mut u64,
-    make: impl FnOnce() -> MergeAction,
+    make: impl FnOnce() -> T,
 ) -> Result<()> {
     budget.work(1)?;
     budget.nodes(1)?;
-    let required = actions
+    let required = values
         .len()
         .checked_add(1)
         .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, actions, capacity, required)?;
-    let action = admit(budget, 1, make)?;
+    reserve_vec(budget, values, capacity, required)?;
+    let value = retire::admit_fixed(budget, make)?;
     budget.poll()?;
-    actions.push(action);
+    values.push(value);
     Ok(())
 }
 
-fn merge_replacement(
+fn budgeted_truncate<T>(
     budget: &dyn Budget,
-    left: &Status<'_>,
-    right: &Status<'_>,
-) -> Result<Option<Ownership>> {
-    match (&left.ownership, &right.ownership) {
-        (Ownership::Live { moved: left_paths }, Ownership::Live { moved: right_paths }) => {
-            left_paths
-                .first_difference(budget, right_paths, left.name)?
-                .map(|at| Ownership::maybe(budget, at))
-                .transpose()
-        }
-        (Ownership::Moved { .. }, Ownership::Moved { .. }) => Ok(None),
-        (Ownership::Moved { at }, _) | (_, Ownership::Moved { at }) => {
-            Ok(Some(Ownership::maybe(budget, *at)?))
-        }
-        (Ownership::Borrowed, _) => Ok(None),
-        (_, Ownership::Borrowed) => Ok(Some(Ownership::borrowed(budget)?)),
-        (Ownership::Read, _) => Ok(None),
-        (_, Ownership::Read) => Ok(Some(Ownership::read(budget)?)),
-        (Ownership::Maybe { .. }, _) => Ok(None),
-        (Ownership::Live { .. }, Ownership::Maybe { at }) => {
-            Ok(Some(Ownership::maybe(budget, *at)?))
-        }
-    }
+    values: &mut Vec<T>,
+    length: usize,
+    retirement: u64,
+) -> Result<()> {
+    budget.work(retirement)?;
+    budget.poll()?;
+    values.truncate(length);
+    Ok(())
 }
 
 fn merge<'left>(
@@ -2607,14 +2140,482 @@ fn merge<'left>(
     Ok(left)
 }
 
-fn budgeted_truncate<T>(
+fn pop_scalar<T: retire::FixedRetirement>(
     budget: &dyn Budget,
     values: &mut Vec<T>,
-    length: usize,
-    retirement: u64,
-) -> Result<()> {
-    budget.work(retirement)?;
+) -> Result<Option<T>> {
+    budget.work(1)?;
+    if !values.is_empty() {
+        budget.work(T::RETIREMENT_WORK)?;
+    }
     budget.poll()?;
-    values.truncate(length);
+    Ok(values.pop())
+}
+
+fn analyze_observing(
+    budget: &dyn Budget,
+    world: &World,
+    modules: &[(String, &ast::Module)],
+    tables: &[ModuleTables],
+    definition: Definition,
+    observe: Option<u32>,
+    assumed: Option<&[TraitSet]>,
+) -> Result<(AnalysisResult, Option<Vec<ObservedBinding>>)> {
+    let context = AnalysisContext {
+        world,
+        modules,
+        tables,
+        assumed,
+    };
+    budget.nodes(1)?;
+    let mut output = ModuleOutput::new(budget)?;
+    let mut observed = None;
+    if let Definition::Function(id) = definition {
+        budget.lookup(4)?;
+        let info = world
+            .fns
+            .get(id.0 as usize)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let index = table_index(budget, info.module, tables.len())?;
+        let ast = module_ast(budget, modules, info.module)?;
+        if assumed.is_none() {
+            collect::allocate_temps(
+                budget,
+                world,
+                ast,
+                &tables[index],
+                info.module,
+                std::iter::once(info.body)
+                    .chain(info.params.iter().filter_map(|param| param.default)),
+                &mut output,
+            )?;
+        }
+        observed = analyze_body(
+            budget,
+            &context,
+            &mut output,
+            info.module,
+            Some(id),
+            info.body,
+            observe,
+        )?;
+        for param in &info.params {
+            budget.work(1)?;
+            if let Some(default) = param.default {
+                analyze_body(
+                    budget,
+                    &context,
+                    &mut output,
+                    info.module,
+                    None,
+                    default,
+                    None,
+                )?;
+            }
+        }
+    } else if let Definition::Test(index) = definition {
+        budget.lookup(4)?;
+        let info = world
+            .tests
+            .get(index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let index = table_index(budget, info.module, tables.len())?;
+        let ast = module_ast(budget, modules, info.module)?;
+        collect::allocate_temps(
+            budget,
+            world,
+            ast,
+            &tables[index],
+            info.module,
+            std::iter::once(info.body),
+            &mut output,
+        )?;
+        observed = analyze_body(
+            budget,
+            &context,
+            &mut output,
+            info.module,
+            None,
+            info.body,
+            observe,
+        )?;
+    }
+    budget.poll()?;
+    Ok((output, observed))
+}
+
+fn table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Result<usize> {
+    budget.work(1)?;
+    let id = usize::try_from(id.0).map_err(|_| budget.overflow_error())?;
+    let index = id
+        .checked_sub(crate::check::world::STD_MODULES)
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+    if index >= tables {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    Ok(index)
+}
+
+fn publish(
+    budget: &dyn Budget,
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+    output: Vec<ModuleOutput>,
+) -> Result<()> {
+    budget.work(1)?;
+    if tables.len() != storage.len() || tables.len() != output.len() {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    let mut prepared = owned_vec(budget)?;
+    let mut prepared_capacity = 0;
+    reserve_vec(budget, &mut prepared, &mut prepared_capacity, output.len())?;
+    let mut output = output.into_iter();
+    for (table, storage) in tables.iter_mut().zip(storage) {
+        budget.work(1)?;
+        let ModuleOutput {
+            temps,
+            diagnostics,
+            drops,
+            unwind_drops,
+            pre_call_drops,
+            writeback_drops,
+        } = output
+            .next()
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let ModuleTables {
+            diagnostics: target_diagnostics,
+            linear_temps: target_temps,
+            drops: target_drops,
+            unwind_drops: target_unwind,
+            pre_call_drops: target_pre_call,
+            writeback_drops: target_writeback,
+            bodies: target_bodies,
+            ..
+        } = table;
+        validate_body_patch_keys(budget, &temps.bodies)?;
+        let temp_entries = prepare_entries(budget, &temps.values, target_temps, 4)?;
+        let drop_entries = prepare_entries(budget, &drops.values, target_drops, 8)?;
+        let unwind_entries = prepare_entries(budget, &unwind_drops.values, target_unwind, 8)?;
+        let pre_call_entries = prepare_entries(budget, &pre_call_drops.values, target_pre_call, 4)?;
+        let writeback_entries =
+            prepare_entries(budget, &writeback_drops.values, target_writeback, 8)?;
+        let writeback_capacity = storage.writeback_drops.prepare_reserve_insertions(
+            budget,
+            target_writeback,
+            writeback_entries.additional,
+        )?;
+        let temp_capacity = storage.linear_temps.prepare_reserve_insertions(
+            budget,
+            target_temps,
+            temp_entries.additional,
+        )?;
+        let drop_capacity = storage.drops.prepare_reserve_insertions(
+            budget,
+            target_drops,
+            drop_entries.additional,
+        )?;
+        let unwind_capacity = storage.unwind_drops.prepare_reserve_insertions(
+            budget,
+            target_unwind,
+            unwind_entries.additional,
+        )?;
+        let pre_call_capacity = storage.pre_call_drops.prepare_reserve_insertions(
+            budget,
+            target_pre_call,
+            pre_call_entries.additional,
+        )?;
+        let body_work = prepare_body_capacity(budget, target_bodies, &temps.bodies)?;
+        let mut terminal_work = fixed_terminal_work(budget)?;
+        for entries in [
+            &temp_entries,
+            &drop_entries,
+            &unwind_entries,
+            &pre_call_entries,
+            &writeback_entries,
+        ] {
+            terminal_work = add(budget, terminal_work, entries.terminal_work)?;
+        }
+        terminal_work = add(budget, terminal_work, body_work)?;
+        let diagnostic_permit = RetirementPermit::new(budget, 1)?;
+        let diagnostics =
+            storage.prepare_diagnostic_batch(budget, target_diagnostics, diagnostics.finish())?;
+        budget.work(1)?;
+        budget.nodes(1)?;
+        let module = diagnostic_permit
+            .create(|| PreparedModule {
+                diagnostics,
+                temp_capacity,
+                drop_capacity,
+                unwind_capacity,
+                pre_call_capacity,
+                writeback_capacity,
+                target_temps,
+                target_drops,
+                target_unwind,
+                target_pre_call,
+                target_writeback,
+                target_bodies,
+                temps,
+                drops,
+                unwind: unwind_drops,
+                pre_call: pre_call_drops,
+                writeback: writeback_drops,
+            })
+            .into_inner();
+        budget.work(terminal_work)?;
+        budget.poll()?;
+        prepared.push(module);
+    }
+    budget.work(2)?;
+    budget.poll()?;
+    drop(output);
+    budget.poll()?;
+    for mut module in prepared {
+        module.diagnostics.commit_after_poll();
+        module.temp_capacity.commit();
+        module.drop_capacity.commit();
+        module.unwind_capacity.commit();
+        module.pre_call_capacity.commit();
+        module.writeback_capacity.commit();
+        module.target_temps.extend(module.temps.values.drain());
+        for (key, drops) in module.drops.values.drain() {
+            module.target_drops.insert(key, drops.into_values());
+        }
+        for (key, drops) in module.unwind.values.drain() {
+            module.target_unwind.insert(key, drops.into_values());
+        }
+        for (key, drops) in module.pre_call.values.drain() {
+            module.target_pre_call.insert(key, drops.into_values());
+        }
+        for (key, drops) in module.writeback.values.drain() {
+            module.target_writeback.insert(key, drops.into_values());
+        }
+        for mut patch in module.temps.bodies.drain(..) {
+            let body = module
+                .target_bodies
+                .get_mut(&patch.key)
+                .expect("prepared linear body");
+            body.slots += patch.slots.len() as u32;
+            body.slot_tys.append(&mut patch.slots);
+            body.entry_captures.append(&mut patch.captures);
+        }
+    }
     Ok(())
 }
+
+fn merge_replacement(
+    budget: &dyn Budget,
+    left: &Status<'_>,
+    right: &Status<'_>,
+) -> Result<Option<Ownership>> {
+    match (&left.ownership, &right.ownership) {
+        (Ownership::Live { moved: left_paths }, Ownership::Live { moved: right_paths }) => {
+            left_paths
+                .first_difference(budget, right_paths, left.name)?
+                .map(|at| Ownership::maybe(budget, at))
+                .transpose()
+        }
+        (Ownership::Moved { .. }, Ownership::Moved { .. }) => Ok(None),
+        (Ownership::Moved { at }, _) | (_, Ownership::Moved { at }) => {
+            Ok(Some(Ownership::maybe(budget, *at)?))
+        }
+        (Ownership::Borrowed, _) => Ok(None),
+        (_, Ownership::Borrowed) => Ok(Some(Ownership::borrowed(budget)?)),
+        (Ownership::Read, _) => Ok(None),
+        (_, Ownership::Read) => Ok(Some(Ownership::read(budget)?)),
+        (Ownership::Maybe { .. }, _) => Ok(None),
+        (Ownership::Live { .. }, Ownership::Maybe { at }) => {
+            Ok(Some(Ownership::maybe(budget, *at)?))
+        }
+    }
+}
+
+fn push_merge_action(
+    budget: &dyn Budget,
+    actions: &mut Vec<MergeAction>,
+    capacity: &mut u64,
+    make: impl FnOnce() -> MergeAction,
+) -> Result<()> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    let required = actions
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, actions, capacity, required)?;
+    let action = admit(budget, 1, make)?;
+    budget.poll()?;
+    actions.push(action);
+    Ok(())
+}
+
+fn module_ast<'modules>(
+    budget: &dyn Budget,
+    modules: &[(String, &'modules ast::Module)],
+    id: ModuleId,
+) -> Result<&'modules ast::Module> {
+    let index = table_index(budget, id, modules.len())?;
+    budget.work(1)?;
+    Ok(modules[index].1)
+}
+
+fn analyze_body(
+    budget: &dyn Budget,
+    context: &AnalysisContext<'_>,
+    output: &mut ModuleOutput,
+    module: ModuleId,
+    function: Option<FnId>,
+    body: ExprId,
+    observe: Option<u32>,
+) -> Result<Option<Vec<ObservedBinding>>> {
+    let index = table_index(budget, module, context.tables.len())?;
+    let ast = module_ast(budget, context.modules, module)?;
+    let mut walk = Walk::new(
+        budget,
+        context.world,
+        module,
+        ast,
+        &context.tables[index],
+        output,
+    )?;
+    walk.assumed = context.assumed;
+    walk.body = walk.expr_span(body)?;
+    if let Some(offset) = observe {
+        walk.observe = Some((offset, walk.body));
+    }
+    if let Some(function) = function {
+        walk.bounds = &context.world.fn_info(function).bounds;
+        walk.enter_fn(function)?;
+    } else {
+        walk.open_block()?;
+    }
+    let flow = walk.expr(body)?;
+    walk.leave_block(flow, walk.expr_span(body)?, Some(body))?;
+    let observed = walk.finish()?;
+    crate::check::escape::check_task_handles(
+        budget,
+        context.world,
+        module,
+        ast,
+        &context.tables[index],
+        body,
+        &mut output.diagnostics,
+    )?;
+    Ok(observed)
+}
+
+fn validate_body_patch_keys(budget: &dyn Budget, patches: &[storage::BodyPatch]) -> Result<()> {
+    budget.nodes(1)?;
+    let mut seen = admit(budget, 1, HashSet::new)?;
+    let mut capacity = 0;
+    let result = (|| {
+        reserve_set(budget, &mut seen, &mut capacity, patches.len())?;
+        for patch in patches {
+            budget.work(1)?;
+            budget.lookup(4)?;
+            if seen.contains(&patch.key) {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            budget.nodes(1)?;
+            let key = retire::admit_fixed(budget, || patch.key)?;
+            budget.lookup(4)?;
+            budget.poll()?;
+            assert!(seen.insert(key), "validated unique linear body key");
+        }
+        Ok(())
+    })();
+    retire::finish(budget, seen, result)
+}
+
+fn prepare_entries<K: Eq + std::hash::Hash, Staged, Target>(
+    budget: &dyn Budget,
+    staged: &HashMap<K, Staged>,
+    target: &HashMap<K, Target>,
+    key_bytes: u64,
+) -> Result<PreparedEntries> {
+    let mut terminal_work = 0;
+    for key in staged.keys() {
+        budget.work(1)?;
+        budget.lookup(key_bytes)?;
+        if target.contains_key(key) {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        budget.lookup(key_bytes)?;
+        terminal_work = add(budget, terminal_work, MAP_ENTRY_COMMIT_WORK)?;
+    }
+    Ok(PreparedEntries {
+        additional: staged.len(),
+        terminal_work,
+    })
+}
+
+fn prepare_body_capacity(
+    budget: &dyn Budget,
+    bodies: &mut HashMap<ExprId, crate::check::BodyInfo>,
+    patches: &[storage::BodyPatch],
+) -> Result<u64> {
+    let mut terminal_work = 0;
+    for patch in patches {
+        budget.work(1)?;
+        budget.lookup(4)?;
+        let body = bodies
+            .get_mut(&patch.key)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let added = u32::try_from(patch.slots.len()).map_err(|_| budget.overflow_error())?;
+        body.slots
+            .checked_add(added)
+            .ok_or_else(|| budget.overflow_error())?;
+        let required = body
+            .slot_tys
+            .len()
+            .checked_add(patch.slots.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        let current = u64::try_from(body.slot_tys.len()).map_err(|_| budget.overflow_error())?;
+        let mut logical = crate::compiler_control::logical_capacity_growth(0, current)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut body.slot_tys, &mut logical, required)?;
+        if !patch.captures.is_empty() {
+            let required = body
+                .entry_captures
+                .len()
+                .checked_add(patch.captures.len())
+                .ok_or_else(|| budget.overflow_error())?;
+            let current =
+                u64::try_from(body.entry_captures.len()).map_err(|_| budget.overflow_error())?;
+            let mut logical = crate::compiler_control::logical_capacity_growth(0, current)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_vec(budget, &mut body.entry_captures, &mut logical, required)?;
+        }
+        budget.lookup(4)?;
+        let slots = u64::try_from(patch.slots.len()).map_err(|_| budget.overflow_error())?;
+        terminal_work = add(
+            budget,
+            terminal_work,
+            add(budget, BODY_PATCH_COMMIT_WORK, slots)?,
+        )?;
+    }
+    Ok(terminal_work)
+}
+
+fn fixed_terminal_work(budget: &dyn Budget) -> Result<u64> {
+    let work = add(budget, MAP_CAPACITY_COMMITS, MAP_BATCH_COMMITS)?;
+    add(budget, work, BODY_BATCH_COMMIT)
+}
+
+fn published_closure_body(
+    budget: &dyn Budget,
+    tables: &ModuleTables,
+    expr: ExprId,
+) -> Result<bool> {
+    budget.lookup(4)?;
+    let has_body = tables.bodies.contains_key(&expr);
+    budget.lookup(4)?;
+    let has_closure = tables.closures.contains_key(&expr);
+    if has_body != has_closure {
+        return Err(budget.stop_error(CompilerError::Invalidated));
+    }
+    Ok(has_body)
+}
+
+#[cfg(test)]
+mod tests;

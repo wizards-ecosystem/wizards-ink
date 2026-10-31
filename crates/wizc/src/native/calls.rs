@@ -20,6 +20,15 @@ use super::{
     STATUS_CALL, ScalarKind,
 };
 
+#[derive(Clone, Copy)]
+pub(super) struct NativeCall {
+    pub pc: usize,
+    pub dst: Reg,
+    pub start: Reg,
+    pub count: u32,
+    pub target: BodyId,
+}
+
 /// A guest call to a direct body. It runs as a machine call with its
 /// admission counted inline when the call fits the allowance and the stack
 /// budget, leaves fuel after its entry and has a destination that owns
@@ -264,23 +273,9 @@ pub(super) fn emit_call(
     builder.ins().jump(continuation, &[]);
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct NativeCall {
-    pub pc: usize,
-    pub dst: Reg,
-    pub start: Reg,
-    pub count: u32,
-    pub target: BodyId,
-}
-
-fn summary_result(result: DirectConstant) -> (i64, i64) {
-    match result {
-        DirectConstant::Scalar(value) => (value.bits(), value.kind().tag()),
-        DirectConstant::EmptyTree(schema) => (
-            TreeAggregate::encode_handle(u32::MAX, schema),
-            SLOT_TREE_OBJECT,
-        ),
-    }
+/// Whether a tag names a value the state must release.
+pub(super) fn emit_owns_heap_value(builder: &mut FunctionBuilder<'_>, tag: Value) -> Value {
+    emit_tag_in(builder, tag, HEAP_OWNED_TAGS)
 }
 
 /// Whether `tag` is one of `tags`, all below 64.
@@ -292,11 +287,6 @@ pub(super) fn emit_tag_in(builder: &mut FunctionBuilder<'_>, tag: Value, tags: &
     let hit = builder.ins().band_imm_u(bit, mask as i64);
     let hit = builder.ins().icmp_imm_s(IntCC::NotEqual, hit, 0);
     builder.ins().band(in_range, hit)
-}
-
-/// Whether a tag names a value the state must release.
-pub(super) fn emit_owns_heap_value(builder: &mut FunctionBuilder<'_>, tag: Value) -> Value {
-    emit_tag_in(builder, tag, HEAP_OWNED_TAGS)
 }
 
 /// Hands the call to the trampoline, with the guarded summary that holds for
@@ -326,6 +316,16 @@ fn emit_trampoline_call(
         builder.switch_to_block(next_summary);
     }
     emit_request(builder, context, call, None);
+}
+
+fn summary_result(result: DirectConstant) -> (i64, i64) {
+    match result {
+        DirectConstant::Scalar(value) => (value.bits(), value.kind().tag()),
+        DirectConstant::EmptyTree(schema) => (
+            TreeAggregate::encode_handle(u32::MAX, schema),
+            SLOT_TREE_OBJECT,
+        ),
+    }
 }
 
 fn emit_request(

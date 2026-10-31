@@ -1,30 +1,5 @@
 use super::*;
 
-#[test]
-fn marking_counts_shared_occurrences_and_only_changes_a_free_variable_once() {
-    let budget = CompilerControl::new(CompilerProfile::default());
-    let mut unifier = Unifier::default();
-    let storage = UnifierStorage::new(&unifier);
-    let variable = unifier.fresh_in(&budget, &storage).unwrap();
-    let shared = unifier.fresh_in(&budget, &storage).unwrap();
-    let binding = Ty::List(Box::new(variable.clone()));
-    assert_eq!(
-        unifier.unify_in(&shared, &binding, &budget, &storage),
-        Ok(Ok(()))
-    );
-    let ty = Ty::Tuple(vec![shared.clone(), shared]);
-    assert_eq!(unifier.size_exceeds_in(&ty, 4, &budget), Ok(true));
-    assert_eq!(unifier.size_exceeds_in(&ty, 5, &budget), Ok(false));
-    assert_eq!(unifier.resolve_in(&variable, &budget), Ok(Ty::Error));
-    let checkpoint = unifier.checkpoint();
-    unifier.mark_in(&ty, &budget, &storage).unwrap();
-    assert_eq!(unifier.trail.len(), 1);
-    assert_eq!(unifier.known_in(&variable, &budget), Ok(Ty::Error));
-    assert_eq!(unifier.is_resolved_in(&ty, &budget), Ok(true));
-    unifier.rollback(checkpoint);
-    assert_eq!(unifier.known_in(&variable, &budget), Ok(variable));
-}
-
 fn free_mark_unifier(transactional: bool) -> Unifier {
     Unifier {
         bindings: vec![None]
@@ -52,6 +27,31 @@ fn duplicate_mark_unifier() -> (Unifier, Ty) {
         },
         Ty::Tuple(vec![Ty::Var(1), Ty::Var(0), Ty::Var(1)]),
     )
+}
+
+#[test]
+fn marking_counts_shared_occurrences_and_only_changes_a_free_variable_once() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut unifier = Unifier::default();
+    let storage = UnifierStorage::new(&unifier);
+    let variable = unifier.fresh_in(&budget, &storage).unwrap();
+    let shared = unifier.fresh_in(&budget, &storage).unwrap();
+    let binding = Ty::List(Box::new(variable.clone()));
+    assert_eq!(
+        unifier.unify_in(&shared, &binding, &budget, &storage),
+        Ok(Ok(()))
+    );
+    let ty = Ty::Tuple(vec![shared.clone(), shared]);
+    assert_eq!(unifier.size_exceeds_in(&ty, 4, &budget), Ok(true));
+    assert_eq!(unifier.size_exceeds_in(&ty, 5, &budget), Ok(false));
+    assert_eq!(unifier.resolve_in(&variable, &budget), Ok(Ty::Error));
+    let checkpoint = unifier.checkpoint();
+    unifier.mark_in(&ty, &budget, &storage).unwrap();
+    assert_eq!(unifier.trail.len(), 1);
+    assert_eq!(unifier.known_in(&variable, &budget), Ok(Ty::Error));
+    assert_eq!(unifier.is_resolved_in(&ty, &budget), Ok(true));
+    unifier.rollback(checkpoint);
+    assert_eq!(unifier.known_in(&variable, &budget), Ok(variable));
 }
 
 #[test]

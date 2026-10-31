@@ -1,7 +1,8 @@
 use std::ops::{Deref, DerefMut};
 
-use super::{Budget, FResult};
 use crate::compiler_control::materialize::reserve_vec;
+
+use super::{Budget, FResult};
 
 #[derive(Debug)]
 pub(super) struct Buffer<T> {
@@ -72,24 +73,6 @@ impl<T> Buffer<T> {
         self.extend_kind(budget, items, true)
     }
 
-    fn extend_kind(
-        &mut self,
-        budget: &dyn Budget,
-        items: impl IntoIterator<Item = T>,
-        records: bool,
-    ) -> FResult<()> {
-        let mut items = items.into_iter();
-        loop {
-            budget.work(1)?;
-            let Some(value) = items.next() else { break };
-            if records {
-                budget.nodes(1)?;
-            }
-            self.push(budget, value)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn pop(&mut self) -> Option<T> {
         self.values.pop()
     }
@@ -121,6 +104,24 @@ impl<T> Buffer<T> {
             }
         }
         Ok(None)
+    }
+
+    fn extend_kind(
+        &mut self,
+        budget: &dyn Budget,
+        items: impl IntoIterator<Item = T>,
+        records: bool,
+    ) -> FResult<()> {
+        let mut items = items.into_iter();
+        loop {
+            budget.work(1)?;
+            let Some(value) = items.next() else { break };
+            if records {
+                budget.nodes(1)?;
+            }
+            self.push(budget, value)?;
+        }
+        Ok(())
     }
 }
 

@@ -1,10 +1,11 @@
+use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use super::*;
 use crate::RootDatabase;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest, CompilerUsage,
@@ -14,6 +15,142 @@ use crate::db::accounting::{
 };
 use crate::db::arena::tests::{Fault, ProbeBudget};
 use crate::db::{Db, SourceFile};
+
+/// Each arena reserves its record slots and its free list's alike: eight for
+/// the six texts, four for every other arena.
+const ARENA_SLOTS: u64 = 2 * (8 + 4 + 4 + 4 + 4 + 4);
+/// Six text buckets of four slots in a map of eight, and one program bucket of
+/// four in a map of four.
+const BUCKET_SLOTS: u64 = (8 + 6 * 4) + (4 + 4);
+/// The source, module and role indexes, four slots each.
+const INDEX_SLOTS: u64 = 3 * 4;
+/// The root's five members.
+const MEMBER_SLOTS: u64 = 8;
+
+const CHAIN: ArenaCounts = ArenaCounts {
+    texts: 6,
+    sources: 1,
+    modules: 2,
+    programs: 1,
+    roles: 1,
+    roots: 1,
+    cache_cells: 0,
+    buckets: 6 + 1,
+    free_slots: 0,
+    logical_capacity: ARENA_SLOTS + BUCKET_SLOTS + INDEX_SLOTS + MEMBER_SLOTS,
+};
+
+/// Every slot back on its free list; the buckets and the root's member set go
+/// with their last entries, while the arenas, maps and indexes keep their slots.
+const RELEASED: ArenaCounts = ArenaCounts {
+    texts: 0,
+    sources: 0,
+    modules: 0,
+    programs: 0,
+    roles: 0,
+    roots: 0,
+    cache_cells: 0,
+    buckets: 0,
+    free_slots: 6 + 1 + 2 + 1 + 1 + 1,
+    logical_capacity: ARENA_SLOTS + (8 + 4) + INDEX_SLOTS,
+};
+
+type OneShot<'value> = &'value dyn Fn(&CompilerRequest, &RootDatabase) -> Result<(), CompilerError>;
+
+/// Releases a root of the store it meters from inside that store's lease.
+struct Releasing<'control> {
+    control: &'control CompilerControl,
+    store: &'control ArenaStore,
+    root: Cell<Option<RootHandle>>,
+}
+
+impl Budget for Releasing<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        if let Some(root) = self.root.take() {
+            self.store.release_root(root);
+        }
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
+
+/// Tries a second store operation, budgeted by `inner`, inside its own lease.
+struct Reentrant<'control> {
+    control: &'control CompilerControl,
+    inner: ProbeBudget,
+    store: &'control ArenaStore,
+    observed: RefCell<Option<Result<RootHandle, CompilerError>>>,
+}
+
+impl Budget for Reentrant<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        if self.observed.borrow().is_none() {
+            *self.observed.borrow_mut() = Some(self.store.create_root(&self.inner));
+        }
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
+
+struct Blocking<'control> {
+    control: &'control CompilerControl,
+    entered: mpsc::Sender<()>,
+    resume: mpsc::Receiver<()>,
+    blocked: Cell<bool>,
+}
+
+impl Budget for Blocking<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        if !self.blocked.replace(true) {
+            self.entered.send(()).unwrap();
+            self.resume.recv().unwrap();
+        }
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
+
+/// How a one-shot use of a database ends.
+#[derive(Clone, Copy, Debug)]
+enum Ending {
+    Success,
+    Refusal,
+    Cancellation,
+    Panic,
+}
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -73,44 +210,87 @@ fn chain(
     Ok(Owned::Program(program))
 }
 
-/// Each arena reserves its record slots and its free list's alike: eight for
-/// the six texts, four for every other arena.
-const ARENA_SLOTS: u64 = 2 * (8 + 4 + 4 + 4 + 4 + 4);
-/// Six text buckets of four slots in a map of eight, and one program bucket of
-/// four in a map of four.
-const BUCKET_SLOTS: u64 = (8 + 6 * 4) + (4 + 4);
-/// The source, module and role indexes, four slots each.
-const INDEX_SLOTS: u64 = 3 * 4;
-/// The root's five members.
-const MEMBER_SLOTS: u64 = 8;
+fn chain_usage() -> CompilerUsage {
+    let store = Arc::new(ArenaStore::default());
+    let budget = generous();
+    let root = ScopedRoot::new(Arc::clone(&store), &budget).unwrap();
+    chain(&store, &budget, root.root()).unwrap();
+    budget.usage()
+}
 
-const CHAIN: ArenaCounts = ArenaCounts {
-    texts: 6,
-    sources: 1,
-    modules: 2,
-    programs: 1,
-    roles: 1,
-    roots: 1,
-    cache_cells: 0,
-    buckets: 6 + 1,
-    free_slots: 0,
-    logical_capacity: ARENA_SLOTS + BUCKET_SLOTS + INDEX_SLOTS + MEMBER_SLOTS,
-};
+fn chain_boundaries() -> (usize, usize) {
+    let store = Arc::new(ArenaStore::default());
+    let probe = ProbeBudget::new(generous(), Fault::None);
+    let root = ScopedRoot::new(Arc::clone(&store), &probe).unwrap();
+    chain(&store, &probe, root.root()).unwrap();
+    (probe.charges.get(), probe.polls.get())
+}
 
-/// Every slot back on its free list; the buckets and the root's member set go
-/// with their last entries, while the arenas, maps and indexes keep their slots.
-const RELEASED: ArenaCounts = ArenaCounts {
-    texts: 0,
-    sources: 0,
-    modules: 0,
-    programs: 0,
-    roles: 0,
-    roots: 0,
-    cache_cells: 0,
-    buckets: 0,
-    free_slots: 6 + 1 + 2 + 1 + 1 + 1,
-    logical_capacity: ARENA_SLOTS + (8 + 4) + INDEX_SLOTS,
-};
+/// The records, roles, roots and cells a store holds.
+fn live(counts: ArenaCounts) -> [usize; 7] {
+    [
+        counts.texts,
+        counts.sources,
+        counts.modules,
+        counts.programs,
+        counts.roles,
+        counts.roots,
+        counts.cache_cells,
+    ]
+}
+
+/// Runs `user` as a use of a database of its own, ending as `ending` says: a
+/// refusal at half the work `bill` took, or a cancellation or a panic as soon
+/// as the use holds a source record. Returns the most roots the store held
+/// during the use and what it holds after it, and checks that the database
+/// serves the next use.
+fn end_use(user: OneShot<'_>, ending: Ending, bill: CompilerUsage) -> (usize, [usize; 7]) {
+    let db = RootDatabase::default();
+    let store = Arc::clone(db.database().arena_store());
+    let request = match ending {
+        Ending::Refusal => CompilerRequest::new(
+            CompilerLimits {
+                work: bill.work / 2,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        ),
+        _ => CompilerRequest::new(CompilerProfile::default()),
+    };
+    let peak = Rc::new(Cell::new(0));
+    let observed = Rc::clone(&peak);
+    let fired = Cell::new(false);
+    let handle = request.cancel_handle();
+    let observing = observe_returns(move |counts| {
+        observed.set(observed.get().max(counts.roots));
+        if counts.sources > 0 && !fired.replace(true) {
+            match ending {
+                Ending::Cancellation => {
+                    handle.cancel();
+                }
+                Ending::Panic => panic!("a panic inside a one-shot use"),
+                Ending::Success | Ending::Refusal => {}
+            }
+        }
+    });
+    let result = catch_unwind(AssertUnwindSafe(|| user(&request, &db)));
+    drop(observing);
+    match ending {
+        Ending::Success => assert_eq!(result.unwrap(), Ok(())),
+        Ending::Refusal => assert!(matches!(
+            result.unwrap(),
+            Err(CompilerError::BudgetExceeded { .. })
+        )),
+        Ending::Cancellation => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
+        Ending::Panic => assert!(result.is_err()),
+    }
+    let held = live(store.counts());
+    let next = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(user(&next, &db), Ok(()));
+    assert_eq!(live(store.counts()), held);
+    (peak.get(), held)
+}
 
 #[test]
 fn dropping_a_root_releases_the_whole_chain_into_the_free_lists() {
@@ -251,14 +431,6 @@ fn a_released_root_refuses_further_adoption_without_leaving_a_record() {
     assert_eq!(counts.free_slots, 1 + 2 + 1);
 }
 
-fn chain_usage() -> CompilerUsage {
-    let store = Arc::new(ArenaStore::default());
-    let budget = generous();
-    let root = ScopedRoot::new(Arc::clone(&store), &budget).unwrap();
-    chain(&store, &budget, root.root()).unwrap();
-    budget.usage()
-}
-
 #[test]
 fn retention_refuses_exact_one_under_without_a_live_record() {
     let usage = chain_usage();
@@ -293,14 +465,6 @@ fn retention_refuses_exact_one_under_without_a_live_record() {
             (0, 0, 0, 0, 0, 0)
         );
     }
-}
-
-fn chain_boundaries() -> (usize, usize) {
-    let store = Arc::new(ArenaStore::default());
-    let probe = ProbeBudget::new(generous(), Fault::None);
-    let root = ScopedRoot::new(Arc::clone(&store), &probe).unwrap();
-    chain(&store, &probe, root.root()).unwrap();
-    (probe.charges.get(), probe.polls.get())
 }
 
 #[test]
@@ -357,34 +521,6 @@ fn a_panic_inside_a_store_operation_keeps_the_store_usable_and_releases_what_it_
     }
 }
 
-/// Releases a root of the store it meters from inside that store's lease.
-struct Releasing<'control> {
-    control: &'control CompilerControl,
-    store: &'control ArenaStore,
-    root: Cell<Option<RootHandle>>,
-}
-
-impl Budget for Releasing<'_> {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        if let Some(root) = self.root.take() {
-            self.store.release_root(root);
-        }
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
-    }
-}
-
 #[test]
 fn a_release_on_the_leasing_thread_fails_loudly() {
     let store = ArenaStore::default();
@@ -435,35 +571,6 @@ fn retention_charges_and_stops_with_the_store_mutex_unlocked() {
     assert_eq!(store.counts().sources, 1);
 }
 
-/// Tries a second store operation, budgeted by `inner`, inside its own lease.
-struct Reentrant<'control> {
-    control: &'control CompilerControl,
-    inner: ProbeBudget,
-    store: &'control ArenaStore,
-    observed: RefCell<Option<Result<RootHandle, CompilerError>>>,
-}
-
-impl Budget for Reentrant<'_> {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        if self.observed.borrow().is_none() {
-            *self.observed.borrow_mut() = Some(self.store.create_root(&self.inner));
-        }
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
-    }
-}
-
 #[test]
 fn a_store_operation_inside_another_is_refused_as_invalidated() {
     let store = ArenaStore::default();
@@ -512,35 +619,6 @@ fn a_refused_lease_stops_its_budget_with_the_store_mutex_unlocked() {
     store.release_root(root);
 }
 
-struct Blocking<'control> {
-    control: &'control CompilerControl,
-    entered: mpsc::Sender<()>,
-    resume: mpsc::Receiver<()>,
-    blocked: Cell<bool>,
-}
-
-impl Budget for Blocking<'_> {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        if !self.blocked.replace(true) {
-            self.entered.send(()).unwrap();
-            self.resume.recv().unwrap();
-        }
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
-    }
-}
-
 #[test]
 fn a_release_from_another_thread_waits_for_the_lease_and_then_lands() {
     let store = Arc::new(ArenaStore::default());
@@ -585,83 +663,6 @@ fn a_release_from_another_thread_waits_for_the_lease_and_then_lands() {
     assert_eq!((store.counts().roots, store.counts().sources), (1, 1));
     drop(held);
     assert_eq!((store.counts().roots, store.counts().sources), (0, 0));
-}
-
-/// The records, roles, roots and cells a store holds.
-fn live(counts: ArenaCounts) -> [usize; 7] {
-    [
-        counts.texts,
-        counts.sources,
-        counts.modules,
-        counts.programs,
-        counts.roles,
-        counts.roots,
-        counts.cache_cells,
-    ]
-}
-
-/// How a one-shot use of a database ends.
-#[derive(Clone, Copy, Debug)]
-enum Ending {
-    Success,
-    Refusal,
-    Cancellation,
-    Panic,
-}
-
-type OneShot<'value> = &'value dyn Fn(&CompilerRequest, &RootDatabase) -> Result<(), CompilerError>;
-
-/// Runs `user` as a use of a database of its own, ending as `ending` says: a
-/// refusal at half the work `bill` took, or a cancellation or a panic as soon
-/// as the use holds a source record. Returns the most roots the store held
-/// during the use and what it holds after it, and checks that the database
-/// serves the next use.
-fn end_use(user: OneShot<'_>, ending: Ending, bill: CompilerUsage) -> (usize, [usize; 7]) {
-    let db = RootDatabase::default();
-    let store = Arc::clone(db.database().arena_store());
-    let request = match ending {
-        Ending::Refusal => CompilerRequest::new(
-            CompilerLimits {
-                work: bill.work / 2,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        ),
-        _ => CompilerRequest::new(CompilerProfile::default()),
-    };
-    let peak = Rc::new(Cell::new(0));
-    let observed = Rc::clone(&peak);
-    let fired = Cell::new(false);
-    let handle = request.cancel_handle();
-    let observing = observe_returns(move |counts| {
-        observed.set(observed.get().max(counts.roots));
-        if counts.sources > 0 && !fired.replace(true) {
-            match ending {
-                Ending::Cancellation => {
-                    handle.cancel();
-                }
-                Ending::Panic => panic!("a panic inside a one-shot use"),
-                Ending::Success | Ending::Refusal => {}
-            }
-        }
-    });
-    let result = catch_unwind(AssertUnwindSafe(|| user(&request, &db)));
-    drop(observing);
-    match ending {
-        Ending::Success => assert_eq!(result.unwrap(), Ok(())),
-        Ending::Refusal => assert!(matches!(
-            result.unwrap(),
-            Err(CompilerError::BudgetExceeded { .. })
-        )),
-        Ending::Cancellation => assert_eq!(result.unwrap(), Err(CompilerError::Cancelled)),
-        Ending::Panic => assert!(result.is_err()),
-    }
-    let held = live(store.counts());
-    let next = CompilerRequest::new(CompilerProfile::default());
-    assert_eq!(user(&next, &db), Ok(()));
-    assert_eq!(live(store.counts()), held);
-    (peak.get(), held)
 }
 
 /// Each one-shot user runs as a use of the database it is given: its requests

@@ -1,210 +1,10 @@
+#[path = "support/backends.rs"]
+mod backends;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use wizc::{interp, project, vm};
-
-#[path = "support/backends.rs"]
-mod backends;
-
-#[derive(Debug, serde::Deserialize)]
-#[serde(untagged)]
-enum Expected {
-    Int(i64),
-    Bool(bool),
-}
-
-impl fmt::Display for Expected {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Int(value) => value.fmt(formatter),
-            Self::Bool(value) => value.fmt(formatter),
-        }
-    }
-}
-
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Case {
-    operation: String,
-    arguments: Vec<i64>,
-    expected: Expected,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Vectors {
-    schema: u32,
-    counts: BTreeMap<String, usize>,
-    cases: Vec<Case>,
-}
-
-fn vectors() -> Vectors {
-    let vectors: Vectors =
-        serde_json::from_str(include_str!("fixtures/scalar-oracle.json")).expect("oracle vectors");
-    assert_eq!(vectors.schema, 1);
-    assert_eq!(vectors.cases.len(), 828);
-    assert_eq!(vectors.counts.len(), 20);
-    let mut counts = BTreeMap::new();
-    let mut seen = BTreeSet::new();
-    for case in &vectors.cases {
-        assert!(seen.insert((&case.operation, &case.arguments)));
-        *counts.entry(case.operation.clone()).or_default() += 1usize;
-    }
-    assert_eq!(counts, vectors.counts);
-    vectors
-}
-
-fn source(vectors: &Vectors) -> String {
-    let mut calls = String::new();
-    for case in &vectors.cases {
-        let arguments = case
-            .arguments
-            .iter()
-            .map(i64::to_string)
-            .collect::<Vec<_>>()
-            .join(", ");
-        calls.push_str(&format!(
-            "    print(\"{{{}({arguments})}}\")\n",
-            case.operation
-        ));
-    }
-    include_str!("fixtures/embedded/templates/scalar_oracle/program-01.wzi")
-        .replace("$CALLS", calls.trim_end())
-}
-
-fn checked(source: &str) -> (Vec<project::ModuleData>, wizc::check::Checked) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
-    ])
-    .unwrap();
-    assert!(
-        modules
-            .iter()
-            .all(|module| module.syntax_diagnostics().is_empty())
-    );
-    let checked = project::check_modules(&modules, 0).unwrap();
-    for tables in checked.module_tables() {
-        assert!(tables.diagnostics.is_empty(), "{:?}", tables.diagnostics);
-    }
-    (modules, checked)
-}
-
-fn compare(vectors: &Vectors, output: &[u8], backend: &str) {
-    let output = std::str::from_utf8(output).expect("scalar output is UTF-8");
-    let lines: Vec<_> = output.lines().collect();
-    assert_eq!(lines.len(), vectors.cases.len(), "{backend} output length");
-    for (case, line) in vectors.cases.iter().zip(lines) {
-        assert_eq!(line, case.expected.to_string(), "{backend}: {case:?}");
-    }
-    let expected: String = vectors
-        .cases
-        .iter()
-        .map(|case| format!("{}\n", case.expected))
-        .collect();
-    assert_eq!(output, expected, "{backend} exact output");
-}
-
-#[test]
-fn tree_and_vm_match_independent_integer_vectors() {
-    let vectors = vectors();
-    let (modules, checked) = checked(&source(&vectors));
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let mut tree = Vec::new();
-    interp::run_main(
-        &checked,
-        &units,
-        Vec::new(),
-        interp::eval::TEST_SEED,
-        &mut tree,
-    )
-    .expect("tree scalar execution");
-    compare(&vectors, &tree, "tree");
-    let mut output = Vec::new();
-    vm::run_main(
-        &checked,
-        &units,
-        Vec::new(),
-        interp::eval::TEST_SEED,
-        &mut output,
-    )
-    .expect("VM scalar execution");
-    compare(&vectors, &output, "VM");
-}
-
-#[cfg(not(target_family = "wasm"))]
-#[test]
-fn complete_native_functions_match_independent_integer_vectors() {
-    use wizc::native::{NativeOutcome, NativeProgram, NativeValue};
-
-    let vectors = vectors();
-    let (modules, checked) = checked(&source(&vectors));
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = vm::compile(&checked, &units).expect("executable scalar program");
-    let native = NativeProgram::compile(&program).expect("native scalar program");
-    let mut bodies = BTreeMap::new();
-    for operation in vectors.counts.keys() {
-        let matches: Vec<_> = program
-            .bodies()
-            .iter()
-            .enumerate()
-            .filter(|(_, body)| &body.name == operation)
-            .map(|(index, _)| vm::code::BodyId(index as u32))
-            .collect();
-        assert_eq!(matches.len(), 1, "unique body for {operation}");
-        let body = matches[0];
-        assert!(
-            native.supports(body),
-            "complete native lowering: {operation}"
-        );
-        bodies.insert(operation, body);
-    }
-    for case in &vectors.cases {
-        let arguments: Vec<_> = case
-            .arguments
-            .iter()
-            .copied()
-            .map(NativeValue::Int)
-            .collect();
-        let expected = match case.expected {
-            Expected::Int(value) => NativeValue::Int(value),
-            Expected::Bool(value) => NativeValue::Bool(value),
-        };
-        assert_eq!(
-            native.run_scalar(bodies[&case.operation], &arguments),
-            Ok(NativeOutcome::Returned(expected)),
-            "{case:?}"
-        );
-    }
-}
-
-fn shown<T: fmt::Display>(value: Option<T>) -> String {
-    match value {
-        Some(value) => format!("Some({value})"),
-        None => "None".to_string(),
-    }
-}
-
-/// One fixed-width domain as the host computes it. Every expectation below
-/// comes from the host's own integer types, not from the compiler.
-trait Domain: Copy + fmt::Display + PartialOrd + Ord + 'static {
-    const NAME: &'static str;
-    const SIGNED: bool;
-    const BITS: u32;
-    fn samples() -> Vec<Self>;
-    fn arithmetic(self, other: Self) -> String;
-    /// The negation and absolute-value families, on a signed domain.
-    fn signed(self) -> Option<String>;
-    /// `wrapping_div` and `saturating_div`, on a signed domain and a nonzero divisor.
-    fn division(self, other: Self) -> Option<String>;
-    fn plain(self, other: Self) -> [Option<Self>; 5];
-    fn shifted(self, count: i64) -> (Option<Self>, Option<Self>);
-    fn conversions(self) -> String;
-    /// `&`, `|`, `^` and `~`.
-    fn bits(self, other: Self) -> [Self; 4];
-    fn negative(self) -> bool;
-    fn magnitude(self) -> u128;
-    fn ones(self) -> u32;
-}
 
 macro_rules! conversions {
     ($value:expr, $from:ty; $($to:ty),*) => {{
@@ -353,16 +153,39 @@ macro_rules! domain {
     };
 }
 
-domain!(i8, "Int8", signed);
-domain!(i16, "Int16", signed);
-domain!(i32, "Int32", signed);
-domain!(i64, "Int", signed);
-domain!(i128, "Int128", signed);
-domain!(u8, "Uint8", unsigned);
-domain!(u16, "Uint16", unsigned);
-domain!(u32, "Uint32", unsigned);
-domain!(u64, "Uint64", unsigned);
-domain!(u128, "Uint128", unsigned);
+macro_rules! host_arithmetic_tests {
+    ($($test:ident: $t:ty),* $(,)?) => {
+        $(
+            #[test]
+            fn $test() {
+                host_arithmetic::<$t>();
+            }
+        )*
+    };
+}
+
+macro_rules! trap_tests {
+    ($($test:ident: $t:ty),* $(,)?) => {
+        $(
+            #[test]
+            fn $test() {
+                domain_traps::<$t>();
+            }
+        )*
+    };
+}
+
+macro_rules! native_fixed_tests {
+    ($($test:ident: $t:ty),* $(,)?) => {
+        $(
+            #[cfg(not(target_family = "wasm"))]
+            #[test]
+            fn $test() {
+                native_fixed::<$t>();
+            }
+        )*
+    };
+}
 
 const CHECKED_NAMES: [(&str, &str); 10] = [
     ("Int8", "checked_int8"),
@@ -376,6 +199,189 @@ const CHECKED_NAMES: [(&str, &str); 10] = [
     ("Uint64", "checked_uint64"),
     ("Uint128", "checked_uint128"),
 ];
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(untagged)]
+enum Expected {
+    Int(i64),
+    Bool(bool),
+}
+
+impl fmt::Display for Expected {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Int(value) => value.fmt(formatter),
+            Self::Bool(value) => value.fmt(formatter),
+        }
+    }
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Case {
+    operation: String,
+    arguments: Vec<i64>,
+    expected: Expected,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Vectors {
+    schema: u32,
+    counts: BTreeMap<String, usize>,
+    cases: Vec<Case>,
+}
+
+/// One fixed-width domain as the host computes it. Every expectation below
+/// comes from the host's own integer types, not from the compiler.
+trait Domain: Copy + fmt::Display + PartialOrd + Ord + 'static {
+    const NAME: &'static str;
+    const SIGNED: bool;
+    const BITS: u32;
+    fn samples() -> Vec<Self>;
+    fn arithmetic(self, other: Self) -> String;
+    /// The negation and absolute-value families, on a signed domain.
+    fn signed(self) -> Option<String>;
+    /// `wrapping_div` and `saturating_div`, on a signed domain and a nonzero divisor.
+    fn division(self, other: Self) -> Option<String>;
+    fn plain(self, other: Self) -> [Option<Self>; 5];
+    fn shifted(self, count: i64) -> (Option<Self>, Option<Self>);
+    fn conversions(self) -> String;
+    /// `&`, `|`, `^` and `~`.
+    fn bits(self, other: Self) -> [Self; 4];
+    fn negative(self) -> bool;
+    fn magnitude(self) -> u128;
+    fn ones(self) -> u32;
+}
+
+domain!(i8, "Int8", signed);
+
+domain!(i16, "Int16", signed);
+
+domain!(i32, "Int32", signed);
+
+domain!(i64, "Int", signed);
+
+domain!(i128, "Int128", signed);
+
+domain!(u8, "Uint8", unsigned);
+
+domain!(u16, "Uint16", unsigned);
+
+domain!(u32, "Uint32", unsigned);
+
+domain!(u64, "Uint64", unsigned);
+
+domain!(u128, "Uint128", unsigned);
+
+host_arithmetic_tests! {
+    int8_matches_host_arithmetic_at_every_boundary_on_every_backend: i8,
+    int16_matches_host_arithmetic_at_every_boundary_on_every_backend: i16,
+    int32_matches_host_arithmetic_at_every_boundary_on_every_backend: i32,
+    int_matches_host_arithmetic_at_every_boundary_on_every_backend: i64,
+    int128_matches_host_arithmetic_at_every_boundary_on_every_backend: i128,
+    uint8_matches_host_arithmetic_at_every_boundary_on_every_backend: u8,
+    uint16_matches_host_arithmetic_at_every_boundary_on_every_backend: u16,
+    uint32_matches_host_arithmetic_at_every_boundary_on_every_backend: u32,
+    uint64_matches_host_arithmetic_at_every_boundary_on_every_backend: u64,
+    uint128_matches_host_arithmetic_at_every_boundary_on_every_backend: u128,
+}
+
+trap_tests! {
+    int8_traps_alike_on_every_backend: i8,
+    int16_traps_alike_on_every_backend: i16,
+    int32_traps_alike_on_every_backend: i32,
+    int_traps_alike_on_every_backend: i64,
+    int128_traps_alike_on_every_backend: i128,
+    uint8_traps_alike_on_every_backend: u8,
+    uint16_traps_alike_on_every_backend: u16,
+    uint32_traps_alike_on_every_backend: u32,
+    uint64_traps_alike_on_every_backend: u64,
+    uint128_traps_alike_on_every_backend: u128,
+}
+
+native_fixed_tests! {
+    int8_is_a_complete_native_domain: i8,
+    int16_is_a_complete_native_domain: i16,
+    int32_is_a_complete_native_domain: i32,
+    uint8_is_a_complete_native_domain: u8,
+    uint16_is_a_complete_native_domain: u16,
+    uint32_is_a_complete_native_domain: u32,
+    uint64_is_a_complete_native_domain: u64,
+}
+
+fn vectors() -> Vectors {
+    let vectors: Vectors =
+        serde_json::from_str(include_str!("fixtures/scalar-oracle.json")).expect("oracle vectors");
+    assert_eq!(vectors.schema, 1);
+    assert_eq!(vectors.cases.len(), 828);
+    assert_eq!(vectors.counts.len(), 20);
+    let mut counts = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    for case in &vectors.cases {
+        assert!(seen.insert((&case.operation, &case.arguments)));
+        *counts.entry(case.operation.clone()).or_default() += 1usize;
+    }
+    assert_eq!(counts, vectors.counts);
+    vectors
+}
+
+fn source(vectors: &Vectors) -> String {
+    let mut calls = String::new();
+    for case in &vectors.cases {
+        let arguments = case
+            .arguments
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        calls.push_str(&format!(
+            "    print(\"{{{}({arguments})}}\")\n",
+            case.operation
+        ));
+    }
+    include_str!("fixtures/embedded/templates/scalar_oracle/program-01.wzi")
+        .replace("$CALLS", calls.trim_end())
+}
+
+fn checked(source: &str) -> (Vec<project::ModuleData>, wizc::check::Checked) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
+    ])
+    .unwrap();
+    assert!(
+        modules
+            .iter()
+            .all(|module| module.syntax_diagnostics().is_empty())
+    );
+    let checked = project::check_modules(&modules, 0).unwrap();
+    for tables in checked.module_tables() {
+        assert!(tables.diagnostics.is_empty(), "{:?}", tables.diagnostics);
+    }
+    (modules, checked)
+}
+
+fn compare(vectors: &Vectors, output: &[u8], backend: &str) {
+    let output = std::str::from_utf8(output).expect("scalar output is UTF-8");
+    let lines: Vec<_> = output.lines().collect();
+    assert_eq!(lines.len(), vectors.cases.len(), "{backend} output length");
+    for (case, line) in vectors.cases.iter().zip(lines) {
+        assert_eq!(line, case.expected.to_string(), "{backend}: {case:?}");
+    }
+    let expected: String = vectors
+        .cases
+        .iter()
+        .map(|case| format!("{}\n", case.expected))
+        .collect();
+    assert_eq!(output, expected, "{backend} exact output");
+}
+
+fn shown<T: fmt::Display>(value: Option<T>) -> String {
+    match value {
+        Some(value) => format!("Some({value})"),
+        None => "None".to_string(),
+    }
+}
 
 /// The probe program for one domain, and the lines it must print, at every
 /// pair of boundary samples.
@@ -444,30 +450,6 @@ fn domain_probe<T: Domain>() -> (String, String) {
 fn host_arithmetic<T: Domain>() {
     let (program, expected) = domain_probe::<T>();
     backends::assert_everywhere(&program, &expected, None);
-}
-
-macro_rules! host_arithmetic_tests {
-    ($($test:ident: $t:ty),* $(,)?) => {
-        $(
-            #[test]
-            fn $test() {
-                host_arithmetic::<$t>();
-            }
-        )*
-    };
-}
-
-host_arithmetic_tests! {
-    int8_matches_host_arithmetic_at_every_boundary_on_every_backend: i8,
-    int16_matches_host_arithmetic_at_every_boundary_on_every_backend: i16,
-    int32_matches_host_arithmetic_at_every_boundary_on_every_backend: i32,
-    int_matches_host_arithmetic_at_every_boundary_on_every_backend: i64,
-    int128_matches_host_arithmetic_at_every_boundary_on_every_backend: i128,
-    uint8_matches_host_arithmetic_at_every_boundary_on_every_backend: u8,
-    uint16_matches_host_arithmetic_at_every_boundary_on_every_backend: u16,
-    uint32_matches_host_arithmetic_at_every_boundary_on_every_backend: u32,
-    uint64_matches_host_arithmetic_at_every_boundary_on_every_backend: u64,
-    uint128_matches_host_arithmetic_at_every_boundary_on_every_backend: u128,
 }
 
 /// One binding per declaration, then a `print` of `expression` that traps.
@@ -549,28 +531,168 @@ fn domain_traps<T: Domain>() {
     );
 }
 
-macro_rules! trap_tests {
-    ($($test:ident: $t:ty),* $(,)?) => {
-        $(
-            #[test]
-            fn $test() {
-                domain_traps::<$t>();
-            }
-        )*
+/// Fixed widths of at most 64 bits are complete native functions; a result
+/// outside the domain, a zero divisor or a count outside the width returns the
+/// instruction to the VM rather than an answer.
+#[cfg(not(target_family = "wasm"))]
+fn native_fixed<T: Domain>() {
+    use wizc::native::{NativeOutcome, NativeProgram, NativeValue};
+    use wizc::numeric::{Exact, FixedInt, IntKind};
+
+    let source = include_str!("fixtures/embedded/templates/scalar_oracle/native_fixed-01.wzi")
+        .replace("$TYPE", T::NAME);
+    let (modules, checked) = checked(&source);
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).expect("executable fixed-width functions");
+    let native = NativeProgram::compile(&program).expect("native fixed-width functions");
+    let kind = IntKind::named(T::NAME).expect("a fixed-width domain");
+    let value = |value: T| {
+        NativeValue::Fixed(
+            FixedInt::from_exact(kind, Exact::new(value.negative(), value.magnitude()))
+                .expect("a value of the domain"),
+        )
     };
+    let body = |name: &str| {
+        let index = program
+            .bodies()
+            .iter()
+            .position(|body| body.name == name)
+            .expect("a probe body");
+        let body = vm::code::BodyId(index as u32);
+        assert!(native.supports(body), "complete native lowering: {name}");
+        body
+    };
+    let run = |name: &str, arguments: &[NativeValue]| native.run_scalar(body(name), arguments);
+    let samples = T::samples();
+    for &a in &samples {
+        for &b in &samples {
+            let plain = a.plain(b);
+            for (index, name) in ["add", "subtract", "multiply", "divide", "remainder"]
+                .into_iter()
+                .enumerate()
+            {
+                let outcome = run(name, &[value(a), value(b)]);
+                match plain[index] {
+                    Some(answer) => assert_eq!(
+                        outcome,
+                        Ok(NativeOutcome::Returned(value(answer))),
+                        "{name}({a}, {b})"
+                    ),
+                    None => assert!(outcome.is_err(), "{name}({a}, {b}) returns to the VM"),
+                }
+            }
+            for (answer, name) in a
+                .bits(b)
+                .into_iter()
+                .zip(["and_bits", "or_bits", "xor_bits", "not_bits"])
+            {
+                assert_eq!(
+                    run(name, &[value(a), value(b)]),
+                    Ok(NativeOutcome::Returned(value(answer))),
+                    "{name}({a}, {b})"
+                );
+            }
+            assert_eq!(
+                run("less", &[value(a), value(b)]),
+                Ok(NativeOutcome::Returned(NativeValue::Bool(a < b))),
+                "{a} < {b}"
+            );
+            assert_eq!(
+                run("ones", &[value(a), value(b)]),
+                Ok(NativeOutcome::Returned(NativeValue::Int(i64::from(
+                    a.ones()
+                )))),
+                "{a}.count_ones()"
+            );
+        }
+        for count in [-1, 0, 1, i64::from(T::BITS) - 1, i64::from(T::BITS)] {
+            let (left, right) = a.shifted(count);
+            for (answer, name) in [(left, "left"), (right, "right")] {
+                let outcome = run(name, &[value(a), NativeValue::Int(count)]);
+                match answer {
+                    Some(answer) => assert_eq!(
+                        outcome,
+                        Ok(NativeOutcome::Returned(value(answer))),
+                        "{name}({a}, {count})"
+                    ),
+                    None => assert!(outcome.is_err(), "{name}({a}, {count}) returns to the VM"),
+                }
+            }
+        }
+    }
 }
 
-trap_tests! {
-    int8_traps_alike_on_every_backend: i8,
-    int16_traps_alike_on_every_backend: i16,
-    int32_traps_alike_on_every_backend: i32,
-    int_traps_alike_on_every_backend: i64,
-    int128_traps_alike_on_every_backend: i128,
-    uint8_traps_alike_on_every_backend: u8,
-    uint16_traps_alike_on_every_backend: u16,
-    uint32_traps_alike_on_every_backend: u32,
-    uint64_traps_alike_on_every_backend: u64,
-    uint128_traps_alike_on_every_backend: u128,
+#[test]
+fn tree_and_vm_match_independent_integer_vectors() {
+    let vectors = vectors();
+    let (modules, checked) = checked(&source(&vectors));
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let mut tree = Vec::new();
+    interp::run_main(
+        &checked,
+        &units,
+        Vec::new(),
+        interp::eval::TEST_SEED,
+        &mut tree,
+    )
+    .expect("tree scalar execution");
+    compare(&vectors, &tree, "tree");
+    let mut output = Vec::new();
+    vm::run_main(
+        &checked,
+        &units,
+        Vec::new(),
+        interp::eval::TEST_SEED,
+        &mut output,
+    )
+    .expect("VM scalar execution");
+    compare(&vectors, &output, "VM");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[test]
+fn complete_native_functions_match_independent_integer_vectors() {
+    use wizc::native::{NativeOutcome, NativeProgram, NativeValue};
+
+    let vectors = vectors();
+    let (modules, checked) = checked(&source(&vectors));
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).expect("executable scalar program");
+    let native = NativeProgram::compile(&program).expect("native scalar program");
+    let mut bodies = BTreeMap::new();
+    for operation in vectors.counts.keys() {
+        let matches: Vec<_> = program
+            .bodies()
+            .iter()
+            .enumerate()
+            .filter(|(_, body)| &body.name == operation)
+            .map(|(index, _)| vm::code::BodyId(index as u32))
+            .collect();
+        assert_eq!(matches.len(), 1, "unique body for {operation}");
+        let body = matches[0];
+        assert!(
+            native.supports(body),
+            "complete native lowering: {operation}"
+        );
+        bodies.insert(operation, body);
+    }
+    for case in &vectors.cases {
+        let arguments: Vec<_> = case
+            .arguments
+            .iter()
+            .copied()
+            .map(NativeValue::Int)
+            .collect();
+        let expected = match case.expected {
+            Expected::Int(value) => NativeValue::Int(value),
+            Expected::Bool(value) => NativeValue::Bool(value),
+        };
+        assert_eq!(
+            native.run_scalar(bodies[&case.operation], &arguments),
+            Ok(NativeOutcome::Returned(expected)),
+            "{case:?}"
+        );
+    }
 }
 
 /// The bit operators on `Int` compile into complete native functions, and
@@ -701,117 +823,4 @@ fn module_values_compute_in_their_domain_on_every_backend() {
         "Uint8 overflow in `+`",
         1,
     );
-}
-
-/// Fixed widths of at most 64 bits are complete native functions; a result
-/// outside the domain, a zero divisor or a count outside the width returns the
-/// instruction to the VM rather than an answer.
-#[cfg(not(target_family = "wasm"))]
-fn native_fixed<T: Domain>() {
-    use wizc::native::{NativeOutcome, NativeProgram, NativeValue};
-    use wizc::numeric::{Exact, FixedInt, IntKind};
-
-    let source = include_str!("fixtures/embedded/templates/scalar_oracle/native_fixed-01.wzi")
-        .replace("$TYPE", T::NAME);
-    let (modules, checked) = checked(&source);
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = vm::compile(&checked, &units).expect("executable fixed-width functions");
-    let native = NativeProgram::compile(&program).expect("native fixed-width functions");
-    let kind = IntKind::named(T::NAME).expect("a fixed-width domain");
-    let value = |value: T| {
-        NativeValue::Fixed(
-            FixedInt::from_exact(kind, Exact::new(value.negative(), value.magnitude()))
-                .expect("a value of the domain"),
-        )
-    };
-    let body = |name: &str| {
-        let index = program
-            .bodies()
-            .iter()
-            .position(|body| body.name == name)
-            .expect("a probe body");
-        let body = vm::code::BodyId(index as u32);
-        assert!(native.supports(body), "complete native lowering: {name}");
-        body
-    };
-    let run = |name: &str, arguments: &[NativeValue]| native.run_scalar(body(name), arguments);
-    let samples = T::samples();
-    for &a in &samples {
-        for &b in &samples {
-            let plain = a.plain(b);
-            for (index, name) in ["add", "subtract", "multiply", "divide", "remainder"]
-                .into_iter()
-                .enumerate()
-            {
-                let outcome = run(name, &[value(a), value(b)]);
-                match plain[index] {
-                    Some(answer) => assert_eq!(
-                        outcome,
-                        Ok(NativeOutcome::Returned(value(answer))),
-                        "{name}({a}, {b})"
-                    ),
-                    None => assert!(outcome.is_err(), "{name}({a}, {b}) returns to the VM"),
-                }
-            }
-            for (answer, name) in a
-                .bits(b)
-                .into_iter()
-                .zip(["and_bits", "or_bits", "xor_bits", "not_bits"])
-            {
-                assert_eq!(
-                    run(name, &[value(a), value(b)]),
-                    Ok(NativeOutcome::Returned(value(answer))),
-                    "{name}({a}, {b})"
-                );
-            }
-            assert_eq!(
-                run("less", &[value(a), value(b)]),
-                Ok(NativeOutcome::Returned(NativeValue::Bool(a < b))),
-                "{a} < {b}"
-            );
-            assert_eq!(
-                run("ones", &[value(a), value(b)]),
-                Ok(NativeOutcome::Returned(NativeValue::Int(i64::from(
-                    a.ones()
-                )))),
-                "{a}.count_ones()"
-            );
-        }
-        for count in [-1, 0, 1, i64::from(T::BITS) - 1, i64::from(T::BITS)] {
-            let (left, right) = a.shifted(count);
-            for (answer, name) in [(left, "left"), (right, "right")] {
-                let outcome = run(name, &[value(a), NativeValue::Int(count)]);
-                match answer {
-                    Some(answer) => assert_eq!(
-                        outcome,
-                        Ok(NativeOutcome::Returned(value(answer))),
-                        "{name}({a}, {count})"
-                    ),
-                    None => assert!(outcome.is_err(), "{name}({a}, {count}) returns to the VM"),
-                }
-            }
-        }
-    }
-}
-
-macro_rules! native_fixed_tests {
-    ($($test:ident: $t:ty),* $(,)?) => {
-        $(
-            #[cfg(not(target_family = "wasm"))]
-            #[test]
-            fn $test() {
-                native_fixed::<$t>();
-            }
-        )*
-    };
-}
-
-native_fixed_tests! {
-    int8_is_a_complete_native_domain: i8,
-    int16_is_a_complete_native_domain: i16,
-    int32_is_a_complete_native_domain: i32,
-    uint8_is_a_complete_native_domain: u8,
-    uint16_is_a_complete_native_domain: u16,
-    uint32_is_a_complete_native_domain: u32,
-    uint64_is_a_complete_native_domain: u64,
 }

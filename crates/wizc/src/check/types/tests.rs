@@ -1,6 +1,6 @@
-use super::*;
-
 mod metering;
+
+use super::*;
 
 struct Names;
 

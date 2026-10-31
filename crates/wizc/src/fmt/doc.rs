@@ -4,8 +4,9 @@
 //! break anywhere inside forces every enclosing group to break, which is how a
 //! comment or a nested block propagates layout outward.
 
-use super::{Budget, Buffer, FResult};
 use crate::compiler_control::materialize::{append_text, copy_text};
+
+use super::{Budget, Buffer, FResult};
 
 pub(super) const INDENT: usize = 4;
 
@@ -53,12 +54,6 @@ pub(super) struct Arena<'meter> {
     must_break: Buffer<bool>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Mode {
-    Flat,
-    Break,
-}
-
 impl<'meter> Arena<'meter> {
     pub(super) fn new(budget: &'meter dyn Budget) -> Self {
         Self {
@@ -66,23 +61,6 @@ impl<'meter> Arena<'meter> {
             nodes: Buffer::new(),
             must_break: Buffer::new(),
         }
-    }
-
-    fn push(&mut self, node: Node, must_break: bool) -> FResult<DocId> {
-        Ok({
-            self.meter.nodes(1)?;
-            let index = u32::try_from(self.nodes.len()).map_err(|_| self.meter.overflow_error())?;
-            let required = self
-                .nodes
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| self.meter.overflow_error())?;
-            self.nodes.reserve(self.meter, required)?;
-            self.must_break.reserve(self.meter, required)?;
-            self.nodes.push(self.meter, node)?;
-            self.must_break.push(self.meter, must_break)?;
-            DocId(index)
-        })
     }
 
     /// Whether this document has to be laid out broken.
@@ -288,6 +266,23 @@ impl<'meter> Arena<'meter> {
         })
     }
 
+    fn push(&mut self, node: Node, must_break: bool) -> FResult<DocId> {
+        Ok({
+            self.meter.nodes(1)?;
+            let index = u32::try_from(self.nodes.len()).map_err(|_| self.meter.overflow_error())?;
+            let required = self
+                .nodes
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| self.meter.overflow_error())?;
+            self.nodes.reserve(self.meter, required)?;
+            self.must_break.reserve(self.meter, required)?;
+            self.nodes.push(self.meter, node)?;
+            self.must_break.push(self.meter, must_break)?;
+            DocId(index)
+        })
+    }
+
     /// Whether `start` (and everything after it up to the next real break)
     /// fits in `remaining` columns.
     fn fits(
@@ -358,6 +353,12 @@ impl<'meter> Arena<'meter> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mode {
+    Flat,
+    Break,
+}
+
 /// How many terminal columns `text` occupies.
 ///
 /// Not how many characters it has. A CJK ideograph and most emoji take two
@@ -384,6 +385,14 @@ fn last_width(budget: &dyn Budget, text: &str) -> FResult<usize> {
     width_of(budget, &text[start..])
 }
 
+fn trim_spaces(budget: &dyn Budget, out: &mut String) -> FResult<()> {
+    while ends_with(budget, out, b' ')? {
+        budget.work(1)?;
+        out.pop();
+    }
+    Ok(())
+}
+
 fn ends_with(budget: &dyn Budget, text: &str, byte: u8) -> FResult<bool> {
     if text.is_empty() {
         budget.poll()?;
@@ -407,14 +416,6 @@ fn newline(
         append_text(budget, out, capacity, " ")?;
     }
     *col = indent;
-    Ok(())
-}
-
-fn trim_spaces(budget: &dyn Budget, out: &mut String) -> FResult<()> {
-    while ends_with(budget, out, b' ')? {
-        budget.work(1)?;
-        out.pop();
-    }
     Ok(())
 }
 

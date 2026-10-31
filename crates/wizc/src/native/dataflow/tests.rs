@@ -1,7 +1,23 @@
+use super::*;
+
 use crate::native::tests::program;
 use crate::vm::code::{BodyId, Callee, Mode as OperandMode, Operand, Place, Proj};
 
-use super::*;
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
 
 fn body(code: Vec<Op>, registers: u32) -> Body {
     program(code, registers).bodies.pop().expect("body")
@@ -134,6 +150,127 @@ fn nested_loops() -> Body {
         ],
         5,
     )
+}
+
+/// A body whose jumps go anywhere, so it has retreating edges, cycles entered
+/// in the middle, unreachable code and jumps past its end.
+fn random_body(rng: &mut Rng) -> Body {
+    let len = 2 + rng.below(23);
+    let target = |rng: &mut Rng| rng.below(len + 1) as u32;
+    let code = (0..len)
+        .map(|_| {
+            let reg = rng.below(4) as Reg;
+            match rng.below(9) {
+                0..=2 => Op::Int(reg, 0),
+                3 => Op::Jump(target(rng)),
+                4 => Op::JumpIfTrue(reg, target(rng)),
+                5 => Op::JumpIfIntGe(reg, rng.below(4) as Reg, target(rng)),
+                6 => Op::IncrementInt(reg, target(rng)),
+                7 => Op::JumpIfFalse(reg, target(rng)),
+                _ => Op::Return(reg),
+            }
+        })
+        .collect();
+    body(code, 4)
+}
+
+/// Whether the body has a retreating edge by the test `forward` uses, and
+/// whether one of them enters a cycle at an instruction that does not
+/// dominate the edge's source.
+fn cycle_shape(body: &Body) -> (bool, bool) {
+    let len = body.code.len();
+    let order = reverse_postorder(body);
+    let mut position = vec![usize::MAX; len];
+    for (index, &pc) in order.iter().enumerate() {
+        position[pc] = index;
+    }
+    let reachable: Vec<bool> = (0..len).map(|pc| position[pc] != usize::MAX).collect();
+    let mut dominators: Vec<Vec<bool>> = (0..len)
+        .map(|pc| {
+            if pc == 0 {
+                (0..len).map(|at| at == 0).collect()
+            } else {
+                reachable.clone()
+            }
+        })
+        .collect();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &pc in order.iter().skip(1) {
+            let mut next = reachable.clone();
+            for &predecessor in &order {
+                if op_successors(body, predecessor).contains(&pc) {
+                    for (next, dominates) in next.iter_mut().zip(&dominators[predecessor]) {
+                        *next &= *dominates;
+                    }
+                }
+            }
+            next[pc] = true;
+            if next != dominators[pc] {
+                dominators[pc] = next;
+                changed = true;
+            }
+        }
+    }
+    let mut retreating = false;
+    let mut irreducible = false;
+    for &pc in &order {
+        for successor in op_successors(body, pc) {
+            if successor < len && position[successor] <= position[pc] {
+                retreating = true;
+                irreducible |= !dominators[pc][successor];
+            }
+        }
+    }
+    (retreating, irreducible)
+}
+
+/// Checks `forward` on one body and one lattice: it terminates within the
+/// lattice height, equals the round-robin solver, and is a fixed point.
+fn check_lattice<D: Clone + PartialEq + std::fmt::Debug>(
+    body: &Body,
+    entry: D,
+    height: usize,
+    transfer: impl Fn(usize, usize, &D) -> D,
+    join: impl Fn(&mut D, &D) -> bool,
+) {
+    let len = body.code.len();
+    let mut transfers = 0usize;
+    let limit = 4 * len * len * (height + 2);
+    let fixpoint = forward(
+        body,
+        entry.clone(),
+        |pc, successor, input| {
+            transfers += 1;
+            assert!(transfers <= limit, "forward did not terminate");
+            transfer(pc, successor, input)
+        },
+        |_, _, current, incoming| join(current, incoming),
+    );
+    assert!(
+        fixpoint.sweeps <= len * height + 2,
+        "{} sweeps",
+        fixpoint.sweeps
+    );
+    let states = fixpoint.states(&transfer);
+    let naive = round_robin(body, entry, &transfer, |_, _, current, incoming| {
+        join(current, incoming)
+    });
+    assert_eq!(states, naive, "{:?}", body.code);
+    for (pc, state) in states.iter().enumerate() {
+        let Some(state) = state else {
+            continue;
+        };
+        for successor in op_successors(body, pc) {
+            if successor >= len {
+                continue;
+            }
+            let mut current = states[successor].clone().expect("a successor is reached");
+            let out = transfer(pc, successor, state);
+            assert!(!join(&mut current, &out), "{:?} at {pc}", body.code);
+        }
+    }
 }
 
 #[test]
@@ -902,143 +1039,6 @@ fn producer_tracing_stops_at_a_consumed_register() {
         )]
     );
     assert_eq!(unique_reaching_assignment(body, &program, 3, 0), None);
-}
-
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
-
-/// A body whose jumps go anywhere, so it has retreating edges, cycles entered
-/// in the middle, unreachable code and jumps past its end.
-fn random_body(rng: &mut Rng) -> Body {
-    let len = 2 + rng.below(23);
-    let target = |rng: &mut Rng| rng.below(len + 1) as u32;
-    let code = (0..len)
-        .map(|_| {
-            let reg = rng.below(4) as Reg;
-            match rng.below(9) {
-                0..=2 => Op::Int(reg, 0),
-                3 => Op::Jump(target(rng)),
-                4 => Op::JumpIfTrue(reg, target(rng)),
-                5 => Op::JumpIfIntGe(reg, rng.below(4) as Reg, target(rng)),
-                6 => Op::IncrementInt(reg, target(rng)),
-                7 => Op::JumpIfFalse(reg, target(rng)),
-                _ => Op::Return(reg),
-            }
-        })
-        .collect();
-    body(code, 4)
-}
-
-/// Whether the body has a retreating edge by the test `forward` uses, and
-/// whether one of them enters a cycle at an instruction that does not
-/// dominate the edge's source.
-fn cycle_shape(body: &Body) -> (bool, bool) {
-    let len = body.code.len();
-    let order = reverse_postorder(body);
-    let mut position = vec![usize::MAX; len];
-    for (index, &pc) in order.iter().enumerate() {
-        position[pc] = index;
-    }
-    let reachable: Vec<bool> = (0..len).map(|pc| position[pc] != usize::MAX).collect();
-    let mut dominators: Vec<Vec<bool>> = (0..len)
-        .map(|pc| {
-            if pc == 0 {
-                (0..len).map(|at| at == 0).collect()
-            } else {
-                reachable.clone()
-            }
-        })
-        .collect();
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for &pc in order.iter().skip(1) {
-            let mut next = reachable.clone();
-            for &predecessor in &order {
-                if op_successors(body, predecessor).contains(&pc) {
-                    for (next, dominates) in next.iter_mut().zip(&dominators[predecessor]) {
-                        *next &= *dominates;
-                    }
-                }
-            }
-            next[pc] = true;
-            if next != dominators[pc] {
-                dominators[pc] = next;
-                changed = true;
-            }
-        }
-    }
-    let mut retreating = false;
-    let mut irreducible = false;
-    for &pc in &order {
-        for successor in op_successors(body, pc) {
-            if successor < len && position[successor] <= position[pc] {
-                retreating = true;
-                irreducible |= !dominators[pc][successor];
-            }
-        }
-    }
-    (retreating, irreducible)
-}
-
-/// Checks `forward` on one body and one lattice: it terminates within the
-/// lattice height, equals the round-robin solver, and is a fixed point.
-fn check_lattice<D: Clone + PartialEq + std::fmt::Debug>(
-    body: &Body,
-    entry: D,
-    height: usize,
-    transfer: impl Fn(usize, usize, &D) -> D,
-    join: impl Fn(&mut D, &D) -> bool,
-) {
-    let len = body.code.len();
-    let mut transfers = 0usize;
-    let limit = 4 * len * len * (height + 2);
-    let fixpoint = forward(
-        body,
-        entry.clone(),
-        |pc, successor, input| {
-            transfers += 1;
-            assert!(transfers <= limit, "forward did not terminate");
-            transfer(pc, successor, input)
-        },
-        |_, _, current, incoming| join(current, incoming),
-    );
-    assert!(
-        fixpoint.sweeps <= len * height + 2,
-        "{} sweeps",
-        fixpoint.sweeps
-    );
-    let states = fixpoint.states(&transfer);
-    let naive = round_robin(body, entry, &transfer, |_, _, current, incoming| {
-        join(current, incoming)
-    });
-    assert_eq!(states, naive, "{:?}", body.code);
-    for (pc, state) in states.iter().enumerate() {
-        let Some(state) = state else {
-            continue;
-        };
-        for successor in op_successors(body, pc) {
-            if successor >= len {
-                continue;
-            }
-            let mut current = states[successor].clone().expect("a successor is reached");
-            let out = transfer(pc, successor, state);
-            assert!(!join(&mut current, &out), "{:?} at {pc}", body.code);
-        }
-    }
 }
 
 #[test]

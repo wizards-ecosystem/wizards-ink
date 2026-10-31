@@ -1,6 +1,13 @@
 use wizc::memory::RuntimeCounters;
 use wizc::{interp, vm};
 
+const BACKENDS: &[Backend] = &[
+    Backend::Tree,
+    Backend::Vm,
+    #[cfg(not(target_family = "wasm"))]
+    Backend::Native,
+];
+
 #[derive(Clone, Copy, Debug)]
 enum Backend {
     Tree,
@@ -8,13 +15,6 @@ enum Backend {
     #[cfg(not(target_family = "wasm"))]
     Native,
 }
-
-const BACKENDS: &[Backend] = &[
-    Backend::Tree,
-    Backend::Vm,
-    #[cfg(not(target_family = "wasm"))]
-    Backend::Native,
-];
 
 fn observed(source: String, backend: Backend) -> (String, Option<String>, RuntimeCounters) {
     observed_at_depth(

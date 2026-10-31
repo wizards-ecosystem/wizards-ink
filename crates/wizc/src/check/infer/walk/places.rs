@@ -1,5 +1,6 @@
-use super::*;
 use crate::check::transaction::retire;
+
+use super::*;
 
 impl<'budget> Walk<'budget> {
     pub(in super::super) fn place(&mut self, expr: ExprId, need_mut: bool) -> CheckResult<()> {

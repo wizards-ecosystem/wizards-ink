@@ -13,9 +13,6 @@ use crate::compiler_control::materialize::{Budget, append_text, copy_text, forma
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
-#[cfg(test)]
-mod tests;
-
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Requirement {
     Discarded,
@@ -37,6 +34,32 @@ pub(super) enum Requirement {
     Operator(Operator),
     /// Reported only when the operand's type resolves to something other than `Never` or `Error`.
     Unreached(String),
+}
+
+impl Requirement {
+    fn phase(&self) -> Phase {
+        match self {
+            Self::Discarded => Phase::Discarded,
+            Self::Interpolation(_) => Phase::Interpolation,
+            Self::MapKey | Self::SetElement => Phase::HashMembership,
+            Self::Bound { .. }
+            | Self::Interface { .. }
+            | Self::Operator(_)
+            | Self::Unreached(_) => Phase::Bounds,
+        }
+    }
+}
+
+impl Retirement for Requirement {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        match self {
+            Self::Bound { why, .. } | Self::Interface { why, .. } | Self::Unreached(why) => {
+                add(budget, 1, why.retirement_work_in(budget)?)
+            }
+            _ => Ok(1),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -134,37 +157,11 @@ impl Phase {
     ];
 }
 
-impl Requirement {
-    fn phase(&self) -> Phase {
-        match self {
-            Self::Discarded => Phase::Discarded,
-            Self::Interpolation(_) => Phase::Interpolation,
-            Self::MapKey | Self::SetElement => Phase::HashMembership,
-            Self::Bound { .. }
-            | Self::Interface { .. }
-            | Self::Operator(_)
-            | Self::Unreached(_) => Phase::Bounds,
-        }
-    }
-}
-
 #[derive(Clone, PartialEq, Debug)]
 struct Obligation {
     ty: Ty,
     span: Span,
     requirement: Requirement,
-}
-
-impl Retirement for Requirement {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        match self {
-            Self::Bound { why, .. } | Self::Interface { why, .. } | Self::Unreached(why) => {
-                add(budget, 1, why.retirement_work_in(budget)?)
-            }
-            _ => Ok(1),
-        }
-    }
 }
 
 impl Retirement for Obligation {
@@ -182,70 +179,9 @@ impl Publication for Obligation {
 #[derive(PartialEq, Default, Debug)]
 pub(super) struct Obligations(Append<Obligation>);
 
-impl Snapshot<Obligations> for Appended {
-    type Prepared = usize;
-    type Saved = usize;
-
-    fn prepare(value: &Obligations) -> Self::Prepared {
-        Self::prepare(&value.0)
-    }
-    fn open(value: &mut Obligations, prepared: Self::Prepared) -> Self::Saved {
-        Self::open(&mut value.0, prepared)
-    }
-
-    fn restore(value: &mut Obligations, saved: Self::Saved) {
-        Self::restore(&mut value.0, saved);
-    }
-}
-
-impl ControlledSnapshot<Obligations> for Appended {
-    fn prepare_in(
-        value: &Obligations,
-        budget: &dyn Budget,
-    ) -> Result<Self::Prepared, CompilerError> {
-        Self::prepare_in(&value.0, budget)
-    }
-
-    fn settlement_work(
-        value: &Obligations,
-        saved: &usize,
-        rollback: bool,
-        budget: &dyn Budget,
-    ) -> Result<u64, CompilerError> {
-        Self::settlement_work(&value.0, saved, rollback, budget)
-    }
-}
-
 impl Obligations {
     pub(super) fn len(&self) -> usize {
         self.0.len()
-    }
-
-    fn push_with(
-        &mut self,
-        ty: Ty,
-        span: Span,
-        budget: &dyn Budget,
-        capacity: &mut u64,
-        make: impl FnOnce() -> Result<Requirement, CompilerError>,
-    ) -> Result<(), CompilerError> {
-        let prepared = match self.0.prepare_push_in(budget, capacity) {
-            Ok(prepared) => prepared,
-            Err(error) => return finish(budget, ty, Err(error)),
-        };
-        let producer = match prepare_transfer::<Obligation>(budget) {
-            Ok(producer) => producer,
-            Err(error) => return finish(budget, ty, Err(error)),
-        };
-        let obligation = producer.try_create(|| {
-            Ok(Obligation {
-                ty,
-                span,
-                requirement: make()?,
-            })
-        })?;
-        prepared.publish_transferred(obligation)?;
-        Ok(())
     }
 
     pub(super) fn push_discarded(
@@ -417,6 +353,33 @@ impl Obligations {
         }
         Ok(diagnostics.finish())
     }
+
+    fn push_with(
+        &mut self,
+        ty: Ty,
+        span: Span,
+        budget: &dyn Budget,
+        capacity: &mut u64,
+        make: impl FnOnce() -> Result<Requirement, CompilerError>,
+    ) -> Result<(), CompilerError> {
+        let prepared = match self.0.prepare_push_in(budget, capacity) {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(budget, ty, Err(error)),
+        };
+        let producer = match prepare_transfer::<Obligation>(budget) {
+            Ok(producer) => producer,
+            Err(error) => return finish(budget, ty, Err(error)),
+        };
+        let obligation = producer.try_create(|| {
+            Ok(Obligation {
+                ty,
+                span,
+                requirement: make()?,
+            })
+        })?;
+        prepared.publish_transferred(obligation)?;
+        Ok(())
+    }
 }
 
 pub(super) struct Context<'lookups> {
@@ -428,10 +391,6 @@ pub(super) struct Context<'lookups> {
     pub(super) bounds: &'lookups [TraitSet],
     pub(super) witnesses: &'lookups [BoundWitness],
     pub(super) names: &'lookups [String],
-}
-
-pub(super) fn may_discard(ty: &Ty) -> bool {
-    ty.is_unit() || matches!(ty, Ty::Never | Ty::Error)
 }
 
 impl Context<'_> {
@@ -1028,3 +987,44 @@ impl Context<'_> {
         })
     }
 }
+
+impl Snapshot<Obligations> for Appended {
+    type Prepared = usize;
+    type Saved = usize;
+
+    fn prepare(value: &Obligations) -> Self::Prepared {
+        Self::prepare(&value.0)
+    }
+    fn open(value: &mut Obligations, prepared: Self::Prepared) -> Self::Saved {
+        Self::open(&mut value.0, prepared)
+    }
+
+    fn restore(value: &mut Obligations, saved: Self::Saved) {
+        Self::restore(&mut value.0, saved);
+    }
+}
+
+impl ControlledSnapshot<Obligations> for Appended {
+    fn prepare_in(
+        value: &Obligations,
+        budget: &dyn Budget,
+    ) -> Result<Self::Prepared, CompilerError> {
+        Self::prepare_in(&value.0, budget)
+    }
+
+    fn settlement_work(
+        value: &Obligations,
+        saved: &usize,
+        rollback: bool,
+        budget: &dyn Budget,
+    ) -> Result<u64, CompilerError> {
+        Self::settlement_work(&value.0, saved, rollback, budget)
+    }
+}
+
+pub(super) fn may_discard(ty: &Ty) -> bool {
+    ty.is_unit() || matches!(ty, Ty::Never | Ty::Error)
+}
+
+#[cfg(test)]
+mod tests;

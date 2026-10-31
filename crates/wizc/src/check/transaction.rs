@@ -1,17 +1,18 @@
+pub(super) mod copy;
+mod edits;
+mod materialize;
+mod restore_slots;
+pub(super) mod retire;
+mod undo;
+
+pub(super) use restore_slots::{MapStorage, PreparedMapCapacity};
+pub(super) use retire::TransferredVec;
+
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
-
-pub(super) mod copy;
-mod edits;
-mod materialize;
-mod restore_slots;
-pub(super) use restore_slots::{MapStorage, PreparedMapCapacity};
-pub(super) mod retire;
-pub(super) use retire::TransferredVec;
-mod undo;
 
 use copy::BeforeImage;
 use retire::{
@@ -84,37 +85,55 @@ impl<T: BeforeImage + Retirement> ControlledSnapshot<T> for Cloned {
 
 pub(super) struct Appended;
 
+impl<T> Snapshot<Append<T>> for Appended {
+    type Prepared = usize;
+    type Saved = usize;
+
+    fn prepare(value: &Append<T>) -> usize {
+        value.len()
+    }
+    fn open(value: &mut Append<T>, prepared: usize) -> usize {
+        assert_eq!(value.len(), prepared, "changed prepared append checkpoint");
+        prepared
+    }
+
+    fn restore(value: &mut Append<T>, saved: usize) {
+        assert!(
+            value.len() >= saved,
+            "an append-only inference buffer shrank"
+        );
+        value.0.truncate(saved);
+    }
+}
+
+impl<T: Retirement> ControlledSnapshot<Append<T>> for Appended {
+    fn prepare_in(value: &Append<T>, budget: &dyn Budget) -> Result<usize, CompilerError> {
+        copy::record(budget)?;
+        Ok(Self::prepare(value))
+    }
+    fn settlement_work(
+        value: &Append<T>,
+        saved: &usize,
+        rollback: bool,
+        budget: &dyn Budget,
+    ) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        if value.len() < *saved {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        let mut work = 2;
+        if rollback {
+            for item in &value.0[*saved..] {
+                work = add(budget, work, item.retirement_work_in(budget)?)?;
+            }
+        }
+        budget.poll()?;
+        Ok(work)
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Append<T>(Vec<T>);
-
-impl<T> Default for Append<T> {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
-impl<T> Deref for Append<T> {
-    type Target = Vec<T>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl<T> DerefMut for Append<T> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.0
-    }
-}
-
-impl<T> IntoIterator for Append<T> {
-    type Item = T;
-    type IntoIter = std::vec::IntoIter<T>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
 
 impl<T> Append<T> {
     pub(super) fn into_inner(self) -> Vec<T> {
@@ -156,6 +175,35 @@ impl<T> Append<T> {
     }
 }
 
+impl<T> Default for Append<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T> Deref for Append<T> {
+    type Target = Vec<T>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T> DerefMut for Append<T> {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl<T> IntoIterator for Append<T> {
+    type Item = T;
+    type IntoIter = std::vec::IntoIter<T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
 impl<T: Retirement> Retirement for Append<T> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         self.0.retirement_work_in(budget)
@@ -169,11 +217,6 @@ pub(super) struct PreparedAppend<'target, T> {
     initial_capacity: u64,
     next_capacity: u64,
     index: usize,
-}
-
-pub(super) struct PreparedAppendProducer<'prepared, T> {
-    prepared: PreparedAppend<'prepared, T>,
-    producer: TransferProducer<'prepared, T>,
 }
 
 impl<'target, T> PreparedAppend<'target, T> {
@@ -247,6 +290,11 @@ impl<'target, T> PreparedAppend<'target, T> {
     }
 }
 
+pub(super) struct PreparedAppendProducer<'prepared, T> {
+    prepared: PreparedAppend<'prepared, T>,
+    producer: TransferProducer<'prepared, T>,
+}
+
 impl<T: Publication> PreparedAppendProducer<'_, T> {
     pub(super) fn publish(self, make: impl FnOnce() -> T) -> Result<usize, CompilerError> {
         let value = self.producer.create(make)?;
@@ -260,53 +308,6 @@ impl<T: Publication> PreparedAppendProducer<'_, T> {
     ) -> Result<usize, CompilerError> {
         let value = self.producer.try_create(make)?;
         self.prepared.publish_transferred(value)
-    }
-}
-
-impl<T> Snapshot<Append<T>> for Appended {
-    type Prepared = usize;
-    type Saved = usize;
-
-    fn prepare(value: &Append<T>) -> usize {
-        value.len()
-    }
-    fn open(value: &mut Append<T>, prepared: usize) -> usize {
-        assert_eq!(value.len(), prepared, "changed prepared append checkpoint");
-        prepared
-    }
-
-    fn restore(value: &mut Append<T>, saved: usize) {
-        assert!(
-            value.len() >= saved,
-            "an append-only inference buffer shrank"
-        );
-        value.0.truncate(saved);
-    }
-}
-
-impl<T: Retirement> ControlledSnapshot<Append<T>> for Appended {
-    fn prepare_in(value: &Append<T>, budget: &dyn Budget) -> Result<usize, CompilerError> {
-        copy::record(budget)?;
-        Ok(Self::prepare(value))
-    }
-    fn settlement_work(
-        value: &Append<T>,
-        saved: &usize,
-        rollback: bool,
-        budget: &dyn Budget,
-    ) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        if value.len() < *saved {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        let mut work = 2;
-        if rollback {
-            for item in &value.0[*saved..] {
-                work = add(budget, work, item.retirement_work_in(budget)?)?;
-            }
-        }
-        budget.poll()?;
-        Ok(work)
     }
 }
 
@@ -346,33 +347,6 @@ pub(super) struct Journal<T> {
     value: T,
     undo: Vec<Undo<T>>,
     depth: usize,
-}
-
-impl<T: fmt::Debug> fmt::Debug for Journal<T> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.value.fmt(formatter)
-    }
-}
-
-#[cfg(test)]
-impl<T: PartialEq> PartialEq for Journal<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.value == other.value
-    }
-}
-
-impl<T> Deref for Journal<T> {
-    type Target = T;
-
-    fn deref(&self) -> &T {
-        &self.value
-    }
-}
-
-impl<T: Default> Default for Journal<T> {
-    fn default() -> Self {
-        Self::new(T::default())
-    }
 }
 
 impl<T> Journal<T> {
@@ -501,6 +475,33 @@ impl<T> Journal<T> {
         if !self.active() {
             self.undo.clear();
         }
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Journal<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.value.fmt(formatter)
+    }
+}
+
+#[cfg(test)]
+impl<T: PartialEq> PartialEq for Journal<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.value == other.value
+    }
+}
+
+impl<T> Deref for Journal<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T: Default> Default for Journal<T> {
+    fn default() -> Self {
+        Self::new(T::default())
     }
 }
 

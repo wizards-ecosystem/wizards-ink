@@ -10,20 +10,7 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-fn wzi(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wzi"))
-        .args(args)
-        .output()
-        .expect("the toolchain runs")
-}
-
-fn wzi_without_git(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_wzi"))
-        .args(args)
-        .env("PATH", "")
-        .output()
-        .expect("the toolchain runs")
-}
+const PURE: &str = "fn work(n: Int) -> Int {\n    n + 1\n}\n";
 
 /// A scratch directory holding the three sides git would pass.
 struct Sides {
@@ -73,7 +60,20 @@ impl Drop for Sides {
     }
 }
 
-const PURE: &str = "fn work(n: Int) -> Int {\n    n + 1\n}\n";
+fn wzi(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_wzi"))
+        .args(args)
+        .output()
+        .expect("the toolchain runs")
+}
+
+fn wzi_without_git(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_wzi"))
+        .args(args)
+        .env("PATH", "")
+        .output()
+        .expect("the toolchain runs")
+}
 
 /// Two sides that added different effects to the same clause is the case this
 /// driver exists for: the union is the answer, and neither side has to

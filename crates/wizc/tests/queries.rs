@@ -6,6 +6,11 @@
 use wizc::api::Session;
 use wizc::project;
 
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/queries/nth-01.wzi");
+
+const CALLABLE_TARGETS: &str =
+    include_str!("fixtures/embedded/programs/queries/g053_callable_targets.wzi");
+
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0).unwrap()
@@ -57,7 +62,70 @@ fn run_both(session: &Session) -> String {
     String::from_utf8(compiled).expect("utf-8 output")
 }
 
-const PROGRAM: &str = include_str!("fixtures/embedded/programs/queries/nth-01.wzi");
+fn reported(session: &Session) -> Vec<(&'static str, String)> {
+    session
+        .diagnostics()
+        .unwrap()
+        .iter()
+        .map(|diagnostic| {
+            (
+                diagnostic.diagnostic.code,
+                diagnostic.diagnostic.message.clone(),
+            )
+        })
+        .collect()
+}
+
+fn callable_json(session: &Session, source: &str, needle: &str) -> serde_json::Value {
+    let at = source.rfind(needle).unwrap() as u32 + if needle == "other.answer()" { 6 } else { 0 };
+    let hover = session.hover("main.wzi", at).unwrap().unwrap();
+    serde_json::to_value(hover.callable.expect("callable facts")).unwrap()
+}
+
+fn assert_answer_facts(facts: &serde_json::Value, inferred: bool, expanded: bool) {
+    use serde_json::json;
+    assert_eq!(
+        facts["inferred"],
+        if inferred { json!(["io"]) } else { json!([]) }
+    );
+    assert_eq!(
+        facts["declared"],
+        if expanded {
+            json!(["audit", "io"])
+        } else {
+            json!(["io"])
+        }
+    );
+    assert_eq!(
+        facts["behavior"],
+        if inferred {
+            json!(["state"])
+        } else {
+            json!([])
+        }
+    );
+    assert_eq!(facts["unknown"], json!(false));
+    assert_eq!(
+        facts["reserved"],
+        if expanded {
+            json!(["audit", "io"])
+        } else if inferred {
+            json!([])
+        } else {
+            json!(["io"])
+        }
+    );
+    assert_eq!(facts["forwards"], json!([]));
+    assert_eq!(facts["cleanup_forwards"], json!([]));
+    assert_eq!(
+        facts["origins"],
+        if inferred {
+            json!([{ "module": "std", "effect": "io", "provenance": "ambient" }])
+        } else {
+            json!([])
+        }
+    );
+}
 
 #[test]
 fn hovering_a_binding_declaration_answers_about_the_binding() {
@@ -961,20 +1029,6 @@ fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
     );
 }
 
-fn reported(session: &Session) -> Vec<(&'static str, String)> {
-    session
-        .diagnostics()
-        .unwrap()
-        .iter()
-        .map(|diagnostic| {
-            (
-                diagnostic.diagnostic.code,
-                diagnostic.diagnostic.message.clone(),
-            )
-        })
-        .collect()
-}
-
 #[test]
 fn members_follow_home_module_shadowing_and_prelude_precedence() {
     let main_source = include_str!(
@@ -1748,60 +1802,6 @@ fn qualified_modules_export_only_types_they_declare() {
     for module_item in ["Alias", "PrivateType", "PublicType", "consume", "exported"] {
         assert!(!shadowed.contains(&module_item.to_string()), "{shadowed:?}");
     }
-}
-
-const CALLABLE_TARGETS: &str =
-    include_str!("fixtures/embedded/programs/queries/g053_callable_targets.wzi");
-
-fn callable_json(session: &Session, source: &str, needle: &str) -> serde_json::Value {
-    let at = source.rfind(needle).unwrap() as u32 + if needle == "other.answer()" { 6 } else { 0 };
-    let hover = session.hover("main.wzi", at).unwrap().unwrap();
-    serde_json::to_value(hover.callable.expect("callable facts")).unwrap()
-}
-
-fn assert_answer_facts(facts: &serde_json::Value, inferred: bool, expanded: bool) {
-    use serde_json::json;
-    assert_eq!(
-        facts["inferred"],
-        if inferred { json!(["io"]) } else { json!([]) }
-    );
-    assert_eq!(
-        facts["declared"],
-        if expanded {
-            json!(["audit", "io"])
-        } else {
-            json!(["io"])
-        }
-    );
-    assert_eq!(
-        facts["behavior"],
-        if inferred {
-            json!(["state"])
-        } else {
-            json!([])
-        }
-    );
-    assert_eq!(facts["unknown"], json!(false));
-    assert_eq!(
-        facts["reserved"],
-        if expanded {
-            json!(["audit", "io"])
-        } else if inferred {
-            json!([])
-        } else {
-            json!(["io"])
-        }
-    );
-    assert_eq!(facts["forwards"], json!([]));
-    assert_eq!(facts["cleanup_forwards"], json!([]));
-    assert_eq!(
-        facts["origins"],
-        if inferred {
-            json!([{ "module": "std", "effect": "io", "provenance": "ambient" }])
-        } else {
-            json!([])
-        }
-    );
 }
 
 #[test]

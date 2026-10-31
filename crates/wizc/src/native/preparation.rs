@@ -6,9 +6,6 @@ use crate::vm::code::{Body, Mode as OperandMode, Op, Operand, Place, Reg, Root};
 use super::ScalarKind;
 use super::dataflow::{entry_reaches_without_write, reaching_writes, unique_reaching_assignment};
 
-#[cfg(test)]
-mod tests;
-
 type Query = (usize, Reg);
 
 struct ScalarFrame {
@@ -21,50 +18,6 @@ enum ScalarStep {
     Enter(Query),
     Definitions(ScalarFrame),
     Merge(ScalarFrame),
-}
-
-/// The register a copy writes and the one it reads. The compiler types the
-/// destination by the latest write to the source in program order.
-pub(super) fn copied_register(op: Op) -> Option<(Reg, Reg)> {
-    match op {
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
-            },
-        )
-        | Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        ) => Some((dst, src)),
-        _ => None,
-    }
 }
 
 /// Each register's lifetime scalar kind as native code relies on it: the
@@ -215,6 +168,50 @@ pub(super) fn scalar_kind_at(
     result
 }
 
+/// The register a copy writes and the one it reads. The compiler types the
+/// destination by the latest write to the source in program order.
+pub(super) fn copied_register(op: Op) -> Option<(Reg, Reg)> {
+    match op {
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => Some((dst, src)),
+        _ => None,
+    }
+}
+
 pub(super) fn borrowed_list_origin(
     body: &Body,
     program: &Program,
@@ -259,3 +256,6 @@ pub(super) fn borrowed_list_origin(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

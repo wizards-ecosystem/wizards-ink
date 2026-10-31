@@ -13,16 +13,7 @@ use super::arena::{Arena, Handle};
 
 pub(super) const FINGERPRINT_BYTES: u64 = 8;
 
-pub(super) fn fingerprint(
-    budget: &dyn Budget,
-    hasher: &impl BuildHasher,
-    text: &str,
-) -> Result<u64, CompilerError> {
-    let mut state = hasher.build_hasher();
-    hash_text(budget, &mut state, text)?;
-    budget.work(1)?;
-    Ok(state.finish())
-}
+pub(super) type TextHandle = Handle<Text>;
 
 struct Bucket<H> {
     values: Vec<H>,
@@ -40,16 +31,6 @@ pub(super) struct Buckets<H> {
     map: HashMap<u64, Bucket<H>>,
     map_capacity: u64,
     values_capacity: u64,
-}
-
-impl<H> Default for Buckets<H> {
-    fn default() -> Self {
-        Self {
-            map: HashMap::new(),
-            map_capacity: 0,
-            values_capacity: 0,
-        }
-    }
 }
 
 impl<H: Copy> Buckets<H> {
@@ -141,13 +122,21 @@ impl<H: Copy> Buckets<H> {
     }
 }
 
+impl<H> Default for Buckets<H> {
+    fn default() -> Self {
+        Self {
+            map: HashMap::new(),
+            map_capacity: 0,
+            values_capacity: 0,
+        }
+    }
+}
+
 pub(super) struct Text {
     value: Arc<str>,
     fingerprint: u64,
     position: u32,
 }
-
-pub(super) type TextHandle = Handle<Text>;
 
 #[derive(Default)]
 pub(super) struct Interner<S = RandomState> {
@@ -198,31 +187,6 @@ impl<S: BuildHasher> Interner<S> {
         }
     }
 
-    fn insert(
-        &mut self,
-        budget: &dyn Budget,
-        fingerprint: u64,
-        text: &Arc<str>,
-    ) -> Result<TextHandle, CompilerError> {
-        let reserved = self.texts.reserve(budget)?;
-        let slot = self.buckets.reserve(budget, fingerprint)?;
-        budget.poll()?;
-        let handle = self.texts.insert(
-            reserved,
-            Text {
-                value: Arc::clone(text),
-                fingerprint,
-                position: 0,
-            },
-        );
-        let position = self.buckets.insert(slot, handle);
-        self.texts
-            .update(handle)
-            .expect("inserted text is live")
-            .position = position;
-        Ok(handle)
-    }
-
     pub(super) fn resolve(
         &self,
         budget: &dyn Budget,
@@ -257,6 +221,42 @@ impl<S: BuildHasher> Interner<S> {
     pub(super) fn logical_capacity(&self) -> u64 {
         self.texts.logical_capacity() + self.buckets.logical_capacity()
     }
+
+    fn insert(
+        &mut self,
+        budget: &dyn Budget,
+        fingerprint: u64,
+        text: &Arc<str>,
+    ) -> Result<TextHandle, CompilerError> {
+        let reserved = self.texts.reserve(budget)?;
+        let slot = self.buckets.reserve(budget, fingerprint)?;
+        budget.poll()?;
+        let handle = self.texts.insert(
+            reserved,
+            Text {
+                value: Arc::clone(text),
+                fingerprint,
+                position: 0,
+            },
+        );
+        let position = self.buckets.insert(slot, handle);
+        self.texts
+            .update(handle)
+            .expect("inserted text is live")
+            .position = position;
+        Ok(handle)
+    }
+}
+
+pub(super) fn fingerprint(
+    budget: &dyn Budget,
+    hasher: &impl BuildHasher,
+    text: &str,
+) -> Result<u64, CompilerError> {
+    let mut state = hasher.build_hasher();
+    hash_text(budget, &mut state, text)?;
+    budget.work(1)?;
+    Ok(state.finish())
 }
 
 #[cfg(test)]

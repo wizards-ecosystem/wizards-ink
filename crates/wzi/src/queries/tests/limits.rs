@@ -1,6 +1,6 @@
-use crate::queries::limits::ResidentUsage;
-
 use super::*;
+
+use crate::queries::limits::ResidentUsage;
 
 fn cancel_second_membership(
     request: &CompilerRequest,
@@ -16,6 +16,31 @@ fn cancel_second_membership(
         }
         Ok(true)
     })
+}
+
+fn resident_usage(service: &Service) -> ResidentUsage {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let usage = ResidentUsage::measure(
+        &request,
+        service
+            .sessions()
+            .map(|session| session.retained_input_usage_with_request(&request)),
+        resident_target_text_bytes(
+            &request,
+            service.programs.iter().map(|program| &program.target),
+        )
+        .unwrap(),
+        &service.buffers,
+    )
+    .unwrap();
+    request.try_publish().unwrap();
+    usage
+}
+
+fn one_buffer_usage(file: &str, source: &str) -> ResidentUsage {
+    let mut service = Service::new();
+    service.open_buffer(file, source.to_string()).unwrap();
+    resident_usage(&service)
 }
 
 #[test]
@@ -142,31 +167,6 @@ fn transferred_query_collections_have_exact_and_cancelled_boundaries() {
         cancelled.usage(),
         wizc::compiler_control::CompilerUsage::default()
     );
-}
-
-fn resident_usage(service: &Service) -> ResidentUsage {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let usage = ResidentUsage::measure(
-        &request,
-        service
-            .sessions()
-            .map(|session| session.retained_input_usage_with_request(&request)),
-        resident_target_text_bytes(
-            &request,
-            service.programs.iter().map(|program| &program.target),
-        )
-        .unwrap(),
-        &service.buffers,
-    )
-    .unwrap();
-    request.try_publish().unwrap();
-    usage
-}
-
-fn one_buffer_usage(file: &str, source: &str) -> ResidentUsage {
-    let mut service = Service::new();
-    service.open_buffer(file, source.to_string()).unwrap();
-    resident_usage(&service)
 }
 
 #[test]

@@ -54,218 +54,6 @@ pub struct Repl {
     last_failure: Option<Panic>,
 }
 
-impl fmt::Debug for Repl {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_struct("Repl").finish_non_exhaustive()
-    }
-}
-
-#[derive(Debug)]
-struct RetainedClosureDecl {
-    site: (crate::check::types::ModuleId, crate::ast::ClosureId),
-    /// Whether this is the site's body planned for `Copy` type arguments.
-    copy: bool,
-    params: Vec<crate::vm::code::ParamDecl>,
-    captures: Vec<crate::vm::code::CaptureDecl>,
-}
-
-fn prepare_closure_declarations(
-    request: &CompilerRequest,
-    previous: &[RetainedClosureDecl],
-    program: &crate::vm::Program,
-) -> Result<Vec<RetainedClosureDecl>, CompileError> {
-    use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
-    let meter = request.control();
-    for declaration in previous {
-        meter.lookup(12)?;
-        meter.work((declaration.params.len() + declaration.captures.len()) as u64)?;
-        let bodies = if declaration.copy {
-            &program.copy_closure_bodies
-        } else {
-            &program.closure_bodies
-        };
-        let compatible = bodies
-            .get(&(declaration.site.0.0, declaration.site.1))
-            .is_some_and(|id| {
-                let body = program.body(*id);
-                body.params == declaration.params && body.captures == declaration.captures
-            });
-        if !compatible {
-            let text =
-                prepare_vm_compile_rejection(request, &"a retained closure's declaration changed")?;
-            return Err(Rejection::bare(text).into());
-        }
-    }
-    meter.nodes(1)?;
-    let mut declarations = RetirementPermit::new(meter, 1)?.create(Vec::new);
-    reserve_vec(
-        meter,
-        declarations.as_mut(),
-        &mut 0,
-        program.closure_bodies.len() + program.copy_closure_bodies.len(),
-    )?;
-    for (index, body) in program.bodies().iter().enumerate() {
-        meter.work(1)?;
-        let Some(site) = body.site else { continue };
-        let copy = program
-            .copy_of
-            .contains_key(&crate::vm::code::BodyId(index as u32));
-        meter.nodes(3)?;
-        let owner = RetirementPermit::new(
-            meter,
-            3 + body.params.len() as u64 + body.captures.len() as u64,
-        )?;
-        let mut params = RetirementPermit::new(meter, 1)?.create(Vec::new);
-        reserve_vec(meter, params.as_mut(), &mut 0, body.params.len())?;
-        for &param in &body.params {
-            meter.work(1)?;
-            params.as_mut().push(param);
-        }
-        let mut captures = RetirementPermit::new(meter, 1)?.create(Vec::new);
-        reserve_vec(meter, captures.as_mut(), &mut 0, body.captures.len())?;
-        for &capture in &body.captures {
-            meter.work(1)?;
-            captures.as_mut().push(capture);
-        }
-        let declaration = owner.create(|| RetainedClosureDecl {
-            site,
-            copy,
-            params: params.into_inner(),
-            captures: captures.into_inner(),
-        });
-        meter.poll()?;
-        declarations.as_mut().push(declaration.into_inner());
-    }
-    meter.work(2)?;
-    for declaration in previous.iter().chain(declarations.as_ref().iter()) {
-        meter.work(3 + declaration.params.len() as u64 + declaration.captures.len() as u64)?;
-    }
-    meter.poll()?;
-    Ok(declarations.into_inner())
-}
-
-/// Why an entry was refused: the code the session decides on, and the prose a
-/// person reads.
-///
-/// Two fields rather than one string. Deciding what an entry *was* is a test on
-/// the diagnostic, and the code used to reach `feed` glued to the front of the
-/// rendered text with a NUL between them, to be split apart again: structured
-/// data flattened into a string and re-parsed, in a compiler whose diagnostics
-/// are structured data first. It also could not survive a message containing a
-/// NUL, which a Wizzy string literal may hold.
-#[derive(Debug)]
-pub struct Rejection {
-    /// The leading diagnostic's code, when a diagnostic produced this.
-    pub code: Option<&'static str>,
-    pub text: String,
-    /// The name the entry could not have, when the session already holds it.
-    /// Read from the diagnostic's span rather than out of the prose that
-    /// renders it: which name is taken is a fact, and facts travel as facts.
-    taken: Option<String>,
-}
-
-impl Rejection {
-    fn new(code: &'static str, text: String, taken: Option<String>) -> Self {
-        Self {
-            code: Some(code),
-            text,
-            taken,
-        }
-    }
-
-    /// A refusal that is the session's own rule rather than a diagnostic.
-    fn bare(text: String) -> Self {
-        Self {
-            code: None,
-            text,
-            taken: None,
-        }
-    }
-
-    fn retire_taken_with_request(
-        &mut self,
-        request: &CompilerRequest,
-    ) -> Result<(), CompilerError> {
-        match self.taken.take() {
-            Some(taken) => retire_owned_text(request.control(), taken),
-            None => request.poll(),
-        }
-    }
-}
-
-impl fmt::Display for Rejection {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.text)
-    }
-}
-
-#[derive(Debug)]
-pub enum ReplError {
-    Allowance(AllowanceError),
-    Compiler(CompilerError),
-    Rejected(Rejection),
-}
-
-impl fmt::Display for ReplError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Allowance(AllowanceError::Scoped(grant)) => {
-                write!(formatter, "scoped grant `{grant}` is not supported")
-            }
-            Self::Allowance(AllowanceError::Unknown(effect)) => {
-                write!(formatter, "unknown effect `{effect}`")
-            }
-            Self::Compiler(error) => error.fmt(formatter),
-            Self::Rejected(error) => error.fmt(formatter),
-        }
-    }
-}
-
-impl std::error::Error for ReplError {}
-
-enum CompileError {
-    Compiler(CompilerError),
-    Rejected(Rejection),
-}
-
-impl From<CompilerError> for CompileError {
-    fn from(error: CompilerError) -> Self {
-        Self::Compiler(error)
-    }
-}
-
-impl From<Rejection> for CompileError {
-    fn from(error: Rejection) -> Self {
-        Self::Rejected(error)
-    }
-}
-
-impl From<CompileError> for ReplError {
-    fn from(error: CompileError) -> Self {
-        match error {
-            CompileError::Compiler(error) => Self::Compiler(error),
-            CompileError::Rejected(error) => Self::Rejected(error),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub enum Answer {
-    /// Nothing to say: an item, or a statement with no value.
-    Quiet,
-    /// The program does not check. These are exactly `wzi check`'s words.
-    Rejected(Rejection),
-    /// It ran and printed this.
-    Printed(String),
-    /// It ran and panicked.
-    Panicked(String),
-}
-
-enum EntryAnswer {
-    Prepared(Answer),
-    Published(Answer),
-}
-
 impl Repl {
     pub fn new() -> Self {
         Self::with_profile(ExecutionProfile::default())
@@ -320,6 +108,24 @@ impl Repl {
         self.feed_with_request(entry, &request, &db)
     }
 
+    /// The session as one file, which is what makes every answer here the same
+    /// answer a file would have got.
+    ///
+    /// Canonically formatted, because it is a file you can save: what the
+    /// session accumulates is line-oriented, and only the formatter knows how
+    /// a multi-line entry should sit inside `main`.
+    pub fn source(&self) -> Result<String, CompilerError> {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let db = RootDatabase::default();
+        let source = self.source_with_request(&request, &db)?;
+        request.try_publish()?;
+        Ok(source)
+    }
+
+    fn compile(&self, request: &CompilerRequest, db: &RootDatabase) -> Result<Built, CompileError> {
+        self.compile_with(&self.items, &self.statements, request, db)
+    }
+
     fn feed_with_request(
         &mut self,
         entry: &str,
@@ -342,6 +148,29 @@ impl Repl {
             self.last_failure = previous_failure;
         }
         result
+    }
+
+    fn source_with_request(
+        &self,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<String, CompilerError> {
+        let text =
+            self.render_with_request(&self.items, &self.statements, &self.clause, request)?;
+        let formatted = crate::fmt::format_with_request(request, db, &text);
+        prepare_repl_source_answer(request, text, formatted)
+    }
+
+    /// Compiles as one use of `db`, so the check reads the analyses
+    /// `repl_modules` made instead of computing them again.
+    fn compile_with(
+        &self,
+        items: &[String],
+        statements: &[String],
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<Built, CompileError> {
+        db.with_database(|_| self.compile_in_use(items, statements, request, db))
     }
 
     fn feed_candidate(
@@ -395,347 +224,6 @@ impl Repl {
         }
     }
 
-    fn add_item(
-        &mut self,
-        entry: &str,
-        request: &CompilerRequest,
-        db: &RootDatabase,
-    ) -> Result<EntryAnswer, CompilerError> {
-        let kept = self.items.len();
-        self.items.push(entry.to_string());
-        let built = match self.prepare_entry(request, db, kept, self.statements.len()) {
-            Ok(built) => built,
-            Err(error) => {
-                self.items.truncate(kept);
-                return match error {
-                    CompileError::Rejected(report) => {
-                        Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
-                    }
-                    CompileError::Compiler(error) => Err(error),
-                };
-            }
-        };
-        let declarations =
-            match prepare_closure_declarations(request, &self.closure_declarations, &built.program)
-            {
-                Ok(declarations) => declarations,
-                Err(error) => {
-                    self.items.truncate(kept);
-                    return match error {
-                        CompileError::Rejected(report) => {
-                            Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
-                        }
-                        CompileError::Compiler(error) => Err(error),
-                    };
-                }
-            };
-        if let Err(error) = request.try_publish() {
-            self.items.truncate(kept);
-            return Err(error);
-        }
-        self.closure_declarations = declarations;
-        self.commit_rename(built.renamed);
-        self.clause = built.clause;
-        Ok(EntryAnswer::Published(Answer::Quiet))
-    }
-
-    fn prepare_entry(
-        &self,
-        request: &CompilerRequest,
-        db: &RootDatabase,
-        items: usize,
-        statements: usize,
-    ) -> Result<Built, CompileError> {
-        match self.compile(request, db) {
-            Err(CompileError::Rejected(mut report)) => {
-                let replacement = self.take_over(&report, items, statements, request, db);
-                report.retire_taken_with_request(request)?;
-                replacement?.ok_or(CompileError::Rejected(report))
-            }
-            result => result,
-        }
-    }
-
-    /// Lets a new entry take a name the session already holds, by renaming
-    /// what held it everywhere it was written before this entry.
-    ///
-    /// A name already in use is a mistake in a file and an experiment at a
-    /// prompt, where a session is a thing being rewritten. The old value is
-    /// still there under its new name: the statements that used it ran
-    /// against it, and rewriting their history to say otherwise would make
-    /// `:source` a file that does something else.
-    ///
-    /// `None` when the entry was refused for any other reason, or when the
-    /// rename does not make the session compile: then the original refusal
-    /// stands, which is the honest answer rather than a second one about a
-    /// name nobody wrote.
-    fn take_over(
-        &self,
-        report: &Rejection,
-        items: usize,
-        statements: usize,
-        request: &CompilerRequest,
-        db: &RootDatabase,
-    ) -> Result<Option<Built>, CompilerError> {
-        let Some(taken) = report.taken.as_deref() else {
-            return Ok(None);
-        };
-        let fresh = self.fresh_name(taken, request, db)?;
-        let result = (|| {
-            let mut renamed_items = self.items.clone();
-            let mut renamed_statements = self.statements.clone();
-            for text in renamed_items[..items]
-                .iter_mut()
-                .chain(renamed_statements[..statements].iter_mut())
-            {
-                *text = rename(text, taken, &fresh, request, db)?;
-            }
-            let mut built =
-                match self.compile_with(&renamed_items, &renamed_statements, request, db) {
-                    Ok(built) => built,
-                    Err(CompileError::Rejected(mut report)) => {
-                        report.retire_taken_with_request(request)?;
-                        return Ok(None);
-                    }
-                    Err(CompileError::Compiler(error)) => return Err(error),
-                };
-            built.renamed = Some(Renamed {
-                items: renamed_items,
-                statements: renamed_statements,
-            });
-            Ok(Some(built))
-        })();
-        finish_owned(request.control(), fresh, result, |meter, fresh| {
-            retire_text(meter, fresh)
-        })
-    }
-
-    fn commit_rename(&mut self, renamed: Option<Renamed>) {
-        if let Some(renamed) = renamed {
-            self.items = renamed.items;
-            self.statements = renamed.statements;
-        }
-    }
-
-    /// A name like `x1` that the session does not already use anywhere.
-    fn fresh_name(
-        &self,
-        name: &str,
-        request: &CompilerRequest,
-        db: &RootDatabase,
-    ) -> Result<String, CompilerError> {
-        let source = self.render_with_request(&self.items, &self.statements, "", request)?;
-        let result = (|| {
-            let lexed = lex(request, db, &source)?;
-            let mut n = 1u64;
-            loop {
-                let candidate = request.format_temporary_text(format_args!("{name}{n}"))?;
-                let mut used = false;
-                for token in &lexed.tokens {
-                    request.work(1)?;
-                    if token.kind == crate::syntax::token::TokenKind::Ident
-                        && text_eq(request.control(), token.span.text(&source), &candidate)?
-                    {
-                        used = true;
-                        break;
-                    }
-                }
-                if !used {
-                    return Ok(candidate);
-                }
-                retire_owned_text(request.control(), candidate)?;
-                n = n
-                    .checked_add(1)
-                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
-            }
-        })();
-        finish_owned(request.control(), source, result, |meter, source| {
-            retire_text(meter, source)
-        })
-    }
-
-    fn add(
-        &mut self,
-        entries: &[String],
-        request: &CompilerRequest,
-        db: &RootDatabase,
-    ) -> Result<EntryAnswer, CompilerError> {
-        let before = self.statements.len();
-        self.statements.extend(entries.iter().cloned());
-        let built = match self.prepare_entry(request, db, self.items.len(), before) {
-            Ok(built) => built,
-            Err(error) => {
-                self.statements.truncate(before);
-                return match error {
-                    CompileError::Rejected(report) => {
-                        Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
-                    }
-                    CompileError::Compiler(error) => Err(error),
-                };
-            }
-        };
-        let Built {
-            modules,
-            checked,
-            program,
-            main,
-            spans,
-            clause,
-            renamed,
-        } = built;
-        let declarations =
-            match prepare_closure_declarations(request, &self.closure_declarations, &program) {
-                Ok(declarations) => declarations,
-                Err(error) => {
-                    self.statements.truncate(before);
-                    return match error {
-                        CompileError::Rejected(report) => {
-                            Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
-                        }
-                        CompileError::Compiler(error) => Err(error),
-                    };
-                }
-            };
-        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
-
-        // Where this entry begins: the first instruction compiled from source
-        // at or after it. Every opcode carries the span it came from, so the
-        // boundary is a fact about the program rather than a guess, and
-        // register numbers, which shift as a session gains bindings, do not
-        // come into it.
-        let (items, statements) = renamed
-            .as_ref()
-            .map_or((&self.items, &self.statements), |renamed| {
-                (&renamed.items, &renamed.statements)
-            });
-        let at = match Self::offset_of_with_request(items, statements, before, &clause, request) {
-            Ok(at) => at,
-            Err(error) => {
-                self.statements.truncate(before);
-                return Err(error);
-            }
-        };
-        let from = spans.iter().position(|span| span.start >= at);
-        if let Err(error) = request.try_publish() {
-            self.statements.truncate(before);
-            return Err(error);
-        }
-        self.commit_rename(renamed);
-        // An entry that compiles to nothing (a comment) has nothing to run.
-        let Some(from) = from else {
-            self.closure_declarations = declarations;
-            self.clause = clause;
-            return Ok(EntryAnswer::Published(Answer::Quiet));
-        };
-
-        let mut out = Vec::new();
-        let outcome = {
-            let mut stderr = Vec::new();
-            let mut driver = crate::runtime::ProductionDriver::new(
-                vec!["repl".to_string()],
-                self.seed,
-                &mut out,
-                &mut stderr,
-            );
-            // Hydration gives the entry its own runtime cells: a failed one leaves
-            // the session exactly as it was, bindings included.
-            let outcome =
-                match vm::Vm::new_with_profile(&program, &checked, &mut driver, self.profile) {
-                    Ok(mut machine) => Ok(machine.resume_main(main, from, &self.state)),
-                    Err(error) => Err(error),
-                };
-            crate::runtime::RuntimeDriver::finish(&mut driver);
-            outcome
-        };
-        let outcome = match outcome {
-            Ok(outcome) => outcome,
-            Err(error) => {
-                self.statements.truncate(before);
-                return Ok(EntryAnswer::Published(Answer::Rejected(Rejection::bare(
-                    format!("error: {error}"),
-                ))));
-            }
-        };
-        let printed = String::from_utf8_lossy(&out).into_owned();
-        Ok(EntryAnswer::Published(match outcome {
-            Ok(state) => {
-                self.closure_declarations = declarations;
-                self.state = state;
-                self.clause = clause;
-                if printed.is_empty() {
-                    Answer::Quiet
-                } else {
-                    Answer::Printed(printed)
-                }
-            }
-            Err(panic) => {
-                // A failed entry leaves the session exactly as it was.
-                self.statements.truncate(before);
-                let report = format!("{printed}{}", render_panic(&panic, &units));
-                self.last_failure = Some(*panic);
-                Answer::Panicked(report)
-            }
-        }))
-    }
-
-    /// The session as one file, which is what makes every answer here the same
-    /// answer a file would have got.
-    ///
-    /// Canonically formatted, because it is a file you can save: what the
-    /// session accumulates is line-oriented, and only the formatter knows how
-    /// a multi-line entry should sit inside `main`.
-    pub fn source(&self) -> Result<String, CompilerError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let db = RootDatabase::default();
-        let source = self.source_with_request(&request, &db)?;
-        request.try_publish()?;
-        Ok(source)
-    }
-
-    fn source_with_request(
-        &self,
-        request: &CompilerRequest,
-        db: &RootDatabase,
-    ) -> Result<String, CompilerError> {
-        let text =
-            self.render_with_request(&self.items, &self.statements, &self.clause, request)?;
-        let formatted = crate::fmt::format_with_request(request, db, &text);
-        prepare_repl_source_answer(request, text, formatted)
-    }
-
-    /// The byte offset where statement `index` begins in the rendered source.
-    fn offset_of_with_request(
-        items: &[String],
-        statements: &[String],
-        index: usize,
-        clause: &str,
-        request: &CompilerRequest,
-    ) -> Result<u32, CompilerError> {
-        let mut text = OwnedText::default();
-        for item in items {
-            text.append(request.control(), item)?;
-            text.append(request.control(), "\n\n")?;
-        }
-        text.append(request.control(), "fn main()")?;
-        if !clause.is_empty() {
-            text.append(request.control(), " ")?;
-            text.append(request.control(), clause)?;
-        }
-        text.append(request.control(), " {\n")?;
-        for statement in &statements[..index] {
-            text.append(request.control(), "    ")?;
-            text.append(request.control(), statement)?;
-            text.append(request.control(), "\n")?;
-        }
-        text.append(request.control(), "    ")?;
-        let text = text.into_inner();
-        let offset =
-            u32::try_from(text.len()).map_err(|_| request.fail(CompilerError::Invalidated));
-        finish_owned(request.control(), text, offset, |meter, text| {
-            retire_text(meter, text)
-        })
-    }
-
     fn render_with_request(
         &self,
         items: &[String],
@@ -762,22 +250,6 @@ impl Repl {
         text.append(request.control(), "}\n")?;
         request.poll()?;
         Ok(text.into_inner())
-    }
-
-    fn compile(&self, request: &CompilerRequest, db: &RootDatabase) -> Result<Built, CompileError> {
-        self.compile_with(&self.items, &self.statements, request, db)
-    }
-
-    /// Compiles as one use of `db`, so the check reads the analyses
-    /// `repl_modules` made instead of computing them again.
-    fn compile_with(
-        &self,
-        items: &[String],
-        statements: &[String],
-        request: &CompilerRequest,
-        db: &RootDatabase,
-    ) -> Result<Built, CompileError> {
-        db.with_database(|_| self.compile_in_use(items, statements, request, db))
     }
 
     fn compile_in_use(
@@ -925,6 +397,465 @@ impl Repl {
             renamed: None,
         })
     }
+
+    fn add_item(
+        &mut self,
+        entry: &str,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<EntryAnswer, CompilerError> {
+        let kept = self.items.len();
+        self.items.push(entry.to_string());
+        let built = match self.prepare_entry(request, db, kept, self.statements.len()) {
+            Ok(built) => built,
+            Err(error) => {
+                self.items.truncate(kept);
+                return match error {
+                    CompileError::Rejected(report) => {
+                        Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
+                    }
+                    CompileError::Compiler(error) => Err(error),
+                };
+            }
+        };
+        let declarations =
+            match prepare_closure_declarations(request, &self.closure_declarations, &built.program)
+            {
+                Ok(declarations) => declarations,
+                Err(error) => {
+                    self.items.truncate(kept);
+                    return match error {
+                        CompileError::Rejected(report) => {
+                            Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
+                        }
+                        CompileError::Compiler(error) => Err(error),
+                    };
+                }
+            };
+        if let Err(error) = request.try_publish() {
+            self.items.truncate(kept);
+            return Err(error);
+        }
+        self.closure_declarations = declarations;
+        self.commit_rename(built.renamed);
+        self.clause = built.clause;
+        Ok(EntryAnswer::Published(Answer::Quiet))
+    }
+
+    fn add(
+        &mut self,
+        entries: &[String],
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<EntryAnswer, CompilerError> {
+        let before = self.statements.len();
+        self.statements.extend(entries.iter().cloned());
+        let built = match self.prepare_entry(request, db, self.items.len(), before) {
+            Ok(built) => built,
+            Err(error) => {
+                self.statements.truncate(before);
+                return match error {
+                    CompileError::Rejected(report) => {
+                        Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
+                    }
+                    CompileError::Compiler(error) => Err(error),
+                };
+            }
+        };
+        let Built {
+            modules,
+            checked,
+            program,
+            main,
+            spans,
+            clause,
+            renamed,
+        } = built;
+        let declarations =
+            match prepare_closure_declarations(request, &self.closure_declarations, &program) {
+                Ok(declarations) => declarations,
+                Err(error) => {
+                    self.statements.truncate(before);
+                    return match error {
+                        CompileError::Rejected(report) => {
+                            Ok(EntryAnswer::Prepared(Answer::Rejected(report)))
+                        }
+                        CompileError::Compiler(error) => Err(error),
+                    };
+                }
+            };
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
+
+        // Where this entry begins: the first instruction compiled from source
+        // at or after it. Every opcode carries the span it came from, so the
+        // boundary is a fact about the program rather than a guess, and
+        // register numbers, which shift as a session gains bindings, do not
+        // come into it.
+        let (items, statements) = renamed
+            .as_ref()
+            .map_or((&self.items, &self.statements), |renamed| {
+                (&renamed.items, &renamed.statements)
+            });
+        let at = match Self::offset_of_with_request(items, statements, before, &clause, request) {
+            Ok(at) => at,
+            Err(error) => {
+                self.statements.truncate(before);
+                return Err(error);
+            }
+        };
+        let from = spans.iter().position(|span| span.start >= at);
+        if let Err(error) = request.try_publish() {
+            self.statements.truncate(before);
+            return Err(error);
+        }
+        self.commit_rename(renamed);
+        // An entry that compiles to nothing (a comment) has nothing to run.
+        let Some(from) = from else {
+            self.closure_declarations = declarations;
+            self.clause = clause;
+            return Ok(EntryAnswer::Published(Answer::Quiet));
+        };
+
+        let mut out = Vec::new();
+        let outcome = {
+            let mut stderr = Vec::new();
+            let mut driver = crate::runtime::ProductionDriver::new(
+                vec!["repl".to_string()],
+                self.seed,
+                &mut out,
+                &mut stderr,
+            );
+            // Hydration gives the entry its own runtime cells: a failed one leaves
+            // the session exactly as it was, bindings included.
+            let outcome =
+                match vm::Vm::new_with_profile(&program, &checked, &mut driver, self.profile) {
+                    Ok(mut machine) => Ok(machine.resume_main(main, from, &self.state)),
+                    Err(error) => Err(error),
+                };
+            crate::runtime::RuntimeDriver::finish(&mut driver);
+            outcome
+        };
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                self.statements.truncate(before);
+                return Ok(EntryAnswer::Published(Answer::Rejected(Rejection::bare(
+                    format!("error: {error}"),
+                ))));
+            }
+        };
+        let printed = String::from_utf8_lossy(&out).into_owned();
+        Ok(EntryAnswer::Published(match outcome {
+            Ok(state) => {
+                self.closure_declarations = declarations;
+                self.state = state;
+                self.clause = clause;
+                if printed.is_empty() {
+                    Answer::Quiet
+                } else {
+                    Answer::Printed(printed)
+                }
+            }
+            Err(panic) => {
+                // A failed entry leaves the session exactly as it was.
+                self.statements.truncate(before);
+                let report = format!("{printed}{}", render_panic(&panic, &units));
+                self.last_failure = Some(*panic);
+                Answer::Panicked(report)
+            }
+        }))
+    }
+
+    fn prepare_entry(
+        &self,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+        items: usize,
+        statements: usize,
+    ) -> Result<Built, CompileError> {
+        match self.compile(request, db) {
+            Err(CompileError::Rejected(mut report)) => {
+                let replacement = self.take_over(&report, items, statements, request, db);
+                report.retire_taken_with_request(request)?;
+                replacement?.ok_or(CompileError::Rejected(report))
+            }
+            result => result,
+        }
+    }
+
+    fn commit_rename(&mut self, renamed: Option<Renamed>) {
+        if let Some(renamed) = renamed {
+            self.items = renamed.items;
+            self.statements = renamed.statements;
+        }
+    }
+
+    /// The byte offset where statement `index` begins in the rendered source.
+    fn offset_of_with_request(
+        items: &[String],
+        statements: &[String],
+        index: usize,
+        clause: &str,
+        request: &CompilerRequest,
+    ) -> Result<u32, CompilerError> {
+        let mut text = OwnedText::default();
+        for item in items {
+            text.append(request.control(), item)?;
+            text.append(request.control(), "\n\n")?;
+        }
+        text.append(request.control(), "fn main()")?;
+        if !clause.is_empty() {
+            text.append(request.control(), " ")?;
+            text.append(request.control(), clause)?;
+        }
+        text.append(request.control(), " {\n")?;
+        for statement in &statements[..index] {
+            text.append(request.control(), "    ")?;
+            text.append(request.control(), statement)?;
+            text.append(request.control(), "\n")?;
+        }
+        text.append(request.control(), "    ")?;
+        let text = text.into_inner();
+        let offset =
+            u32::try_from(text.len()).map_err(|_| request.fail(CompilerError::Invalidated));
+        finish_owned(request.control(), text, offset, |meter, text| {
+            retire_text(meter, text)
+        })
+    }
+
+    /// Lets a new entry take a name the session already holds, by renaming
+    /// what held it everywhere it was written before this entry.
+    ///
+    /// A name already in use is a mistake in a file and an experiment at a
+    /// prompt, where a session is a thing being rewritten. The old value is
+    /// still there under its new name: the statements that used it ran
+    /// against it, and rewriting their history to say otherwise would make
+    /// `:source` a file that does something else.
+    ///
+    /// `None` when the entry was refused for any other reason, or when the
+    /// rename does not make the session compile: then the original refusal
+    /// stands, which is the honest answer rather than a second one about a
+    /// name nobody wrote.
+    fn take_over(
+        &self,
+        report: &Rejection,
+        items: usize,
+        statements: usize,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<Option<Built>, CompilerError> {
+        let Some(taken) = report.taken.as_deref() else {
+            return Ok(None);
+        };
+        let fresh = self.fresh_name(taken, request, db)?;
+        let result = (|| {
+            let mut renamed_items = self.items.clone();
+            let mut renamed_statements = self.statements.clone();
+            for text in renamed_items[..items]
+                .iter_mut()
+                .chain(renamed_statements[..statements].iter_mut())
+            {
+                *text = rename(text, taken, &fresh, request, db)?;
+            }
+            let mut built =
+                match self.compile_with(&renamed_items, &renamed_statements, request, db) {
+                    Ok(built) => built,
+                    Err(CompileError::Rejected(mut report)) => {
+                        report.retire_taken_with_request(request)?;
+                        return Ok(None);
+                    }
+                    Err(CompileError::Compiler(error)) => return Err(error),
+                };
+            built.renamed = Some(Renamed {
+                items: renamed_items,
+                statements: renamed_statements,
+            });
+            Ok(Some(built))
+        })();
+        finish_owned(request.control(), fresh, result, |meter, fresh| {
+            retire_text(meter, fresh)
+        })
+    }
+
+    /// A name like `x1` that the session does not already use anywhere.
+    fn fresh_name(
+        &self,
+        name: &str,
+        request: &CompilerRequest,
+        db: &RootDatabase,
+    ) -> Result<String, CompilerError> {
+        let source = self.render_with_request(&self.items, &self.statements, "", request)?;
+        let result = (|| {
+            let lexed = lex(request, db, &source)?;
+            let mut n = 1u64;
+            loop {
+                let candidate = request.format_temporary_text(format_args!("{name}{n}"))?;
+                let mut used = false;
+                for token in &lexed.tokens {
+                    request.work(1)?;
+                    if token.kind == crate::syntax::token::TokenKind::Ident
+                        && text_eq(request.control(), token.span.text(&source), &candidate)?
+                    {
+                        used = true;
+                        break;
+                    }
+                }
+                if !used {
+                    return Ok(candidate);
+                }
+                retire_owned_text(request.control(), candidate)?;
+                n = n
+                    .checked_add(1)
+                    .ok_or_else(|| request.fail(CompilerError::Invalidated))?;
+            }
+        })();
+        finish_owned(request.control(), source, result, |meter, source| {
+            retire_text(meter, source)
+        })
+    }
+}
+
+impl fmt::Debug for Repl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Repl").finish_non_exhaustive()
+    }
+}
+
+impl Default for Repl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[derive(Debug)]
+struct RetainedClosureDecl {
+    site: (crate::check::types::ModuleId, crate::ast::ClosureId),
+    /// Whether this is the site's body planned for `Copy` type arguments.
+    copy: bool,
+    params: Vec<crate::vm::code::ParamDecl>,
+    captures: Vec<crate::vm::code::CaptureDecl>,
+}
+
+/// Why an entry was refused: the code the session decides on, and the prose a
+/// person reads.
+///
+/// Two fields rather than one string. Deciding what an entry *was* is a test on
+/// the diagnostic, and the code used to reach `feed` glued to the front of the
+/// rendered text with a NUL between them, to be split apart again: structured
+/// data flattened into a string and re-parsed, in a compiler whose diagnostics
+/// are structured data first. It also could not survive a message containing a
+/// NUL, which a Wizzy string literal may hold.
+#[derive(Debug)]
+pub struct Rejection {
+    /// The leading diagnostic's code, when a diagnostic produced this.
+    pub code: Option<&'static str>,
+    pub text: String,
+    /// The name the entry could not have, when the session already holds it.
+    /// Read from the diagnostic's span rather than out of the prose that
+    /// renders it: which name is taken is a fact, and facts travel as facts.
+    taken: Option<String>,
+}
+
+impl Rejection {
+    fn new(code: &'static str, text: String, taken: Option<String>) -> Self {
+        Self {
+            code: Some(code),
+            text,
+            taken,
+        }
+    }
+
+    /// A refusal that is the session's own rule rather than a diagnostic.
+    fn bare(text: String) -> Self {
+        Self {
+            code: None,
+            text,
+            taken: None,
+        }
+    }
+
+    fn retire_taken_with_request(
+        &mut self,
+        request: &CompilerRequest,
+    ) -> Result<(), CompilerError> {
+        match self.taken.take() {
+            Some(taken) => retire_owned_text(request.control(), taken),
+            None => request.poll(),
+        }
+    }
+}
+
+impl fmt::Display for Rejection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.text)
+    }
+}
+
+#[derive(Debug)]
+pub enum ReplError {
+    Allowance(AllowanceError),
+    Compiler(CompilerError),
+    Rejected(Rejection),
+}
+
+impl From<CompileError> for ReplError {
+    fn from(error: CompileError) -> Self {
+        match error {
+            CompileError::Compiler(error) => Self::Compiler(error),
+            CompileError::Rejected(error) => Self::Rejected(error),
+        }
+    }
+}
+
+impl fmt::Display for ReplError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Allowance(AllowanceError::Scoped(grant)) => {
+                write!(formatter, "scoped grant `{grant}` is not supported")
+            }
+            Self::Allowance(AllowanceError::Unknown(effect)) => {
+                write!(formatter, "unknown effect `{effect}`")
+            }
+            Self::Compiler(error) => error.fmt(formatter),
+            Self::Rejected(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for ReplError {}
+
+enum CompileError {
+    Compiler(CompilerError),
+    Rejected(Rejection),
+}
+
+impl From<CompilerError> for CompileError {
+    fn from(error: CompilerError) -> Self {
+        Self::Compiler(error)
+    }
+}
+
+impl From<Rejection> for CompileError {
+    fn from(error: Rejection) -> Self {
+        Self::Rejected(error)
+    }
+}
+
+#[derive(Debug)]
+pub enum Answer {
+    /// Nothing to say: an item, or a statement with no value.
+    Quiet,
+    /// The program does not check. These are exactly `wzi check`'s words.
+    Rejected(Rejection),
+    /// It ran and printed this.
+    Printed(String),
+    /// It ran and panicked.
+    Panicked(String),
+}
+
+enum EntryAnswer {
+    Prepared(Answer),
+    Published(Answer),
 }
 
 #[must_use = "keep the prepared module collection alive until its last use"]
@@ -973,213 +904,6 @@ struct Renamed {
     statements: Vec<String>,
 }
 
-fn repl_modules(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    source: String,
-) -> Result<Vec<ModuleData>, CompileError> {
-    project::admit_module_data_owner(request)?;
-    let module = project::analyze_source_with_request(request, db, "repl", "repl.wzi", source)?;
-    project::admit_module_data_collection_owner(request)?;
-    let mut initial = Vec::new();
-    let mut initial_capacity = 0;
-    request.push_vec(&mut initial, &mut initial_capacity, module)?;
-    Ok(project::with_prelude_with_request(request, db, initial)?)
-}
-
-fn finish_repl_modules<R>(
-    request: &CompilerRequest,
-    modules: Vec<ModuleData>,
-    result: Result<R, CompileError>,
-) -> Result<R, CompileError> {
-    finish_owned(request.control(), modules, result, |_, modules| {
-        project::charge_module_data_collection_retirement_walk(request, modules)
-    })
-}
-
-fn prepare_allowance_rejection(
-    request: &CompilerRequest,
-    withheld: &[String],
-) -> Result<String, CompilerError> {
-    let mut answer = request.answer()?;
-    answer.push_str("error: this entry uses ")?;
-    for (index, effect) in withheld.iter().enumerate() {
-        if index != 0 {
-            answer.push_str(", ")?;
-        }
-        answer.push_str(effect)?;
-    }
-    answer.push_str(", which the session was not allowed\n  = help: start the session with ")?;
-    for (index, effect) in withheld.iter().enumerate() {
-        if index != 0 {
-            answer.push_str(" ")?;
-        }
-        answer.push_str("--allow ")?;
-        answer.push_str(effect)?;
-    }
-    answer.push_str(" to grant it")?;
-    answer.finish()
-}
-
-fn prepare_vm_compile_rejection(
-    request: &CompilerRequest,
-    error: &impl std::fmt::Display,
-) -> Result<String, CompilerError> {
-    let mut answer = request.answer()?;
-    answer.push_str("error: ")?;
-    answer.push_format(format_args!("{error}"))?;
-    answer.finish()
-}
-
-fn render_repl_syntax_diagnostics(
-    request: &CompilerRequest,
-    module: &ModuleData,
-) -> Result<Option<(&'static str, String)>, CompilerError> {
-    let diagnostics = module.syntax_diagnostics_with_budget(request.control())?;
-    let rendered = match diagnostics.first() {
-        Some(first) => render_repl_diagnostics(request, module, diagnostics.iter())
-            .map(|text| Some((first.code, text))),
-        None => Ok(None),
-    };
-    finish_repl_diagnostics(request, diagnostics, rendered)
-}
-
-fn render_repl_diagnostics<'diagnostics>(
-    request: &CompilerRequest,
-    module: &ModuleData,
-    diagnostics: impl IntoIterator<Item = &'diagnostics Diagnostic>,
-) -> Result<String, CompilerError> {
-    let source = crate::diagnostics::Source::new_with_request(request, "repl", &module.source)?;
-    let rendered = request.run_external_callback(|| {
-        let mut answer = request.answer()?;
-        let mut first = true;
-        for diagnostic in diagnostics {
-            request.work(1)?;
-            if !first {
-                answer.push_str("\n\n")?;
-            }
-            source.render_into_with_request(diagnostic, &mut answer)?;
-            first = false;
-        }
-        answer.finish()
-    });
-    source.retire_with_request().and(rendered)
-}
-
-fn prepare_repl_source_answer(
-    request: &CompilerRequest,
-    fallback: String,
-    formatted: Result<String, crate::fmt::FormatError>,
-) -> Result<String, CompilerError> {
-    let answer = match formatted {
-        Ok(formatted) => {
-            let answer = request.prepare_text(&formatted);
-            finish_owned(request.control(), formatted, answer, |meter, text| {
-                retire_text(meter, text)
-            })
-        }
-        Err(crate::fmt::FormatError::Diagnostics(diagnostics)) => {
-            let answer = request.prepare_text(&fallback);
-            finish_repl_diagnostics(request, diagnostics, answer)
-        }
-        Err(crate::fmt::FormatError::Compiler(error)) => Err(error),
-    };
-    finish_owned(request.control(), fallback, answer, |meter, fallback| {
-        retire_text(meter, fallback)
-    })
-}
-
-fn finish_repl_diagnostics<R, E>(
-    request: &CompilerRequest,
-    diagnostics: Vec<Diagnostic>,
-    result: Result<R, E>,
-) -> Result<R, E>
-where
-    E: From<CompilerError>,
-{
-    finish_owned(request.control(), diagnostics, result, |_, diagnostics| {
-        crate::diagnostics::charge_retirement_walk_with_request(request, diagnostics)
-    })
-}
-
-impl Default for Repl {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-fn lex(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    source: &str,
-) -> Result<std::sync::Arc<crate::syntax::lexer::Lexed>, CompilerError> {
-    request.admit_source("repl.wzi", source)?;
-    db.with_database(|db| {
-        let file = SourceFile::new(
-            request,
-            db,
-            request.control().copy_text("repl.wzi")?,
-            request.control().copy_text(source)?,
-        )?;
-        request.lex(db, file)
-    })
-}
-
-/// Rewrites every occurrence of `from` in one entry.
-///
-/// Over tokens, not over text: a comment or a string that happens to hold the
-/// word is prose, and an interpolation hole is code, so `"{x}"` is renamed and
-/// `"x"` is not. Renaming every identifier of a given spelling at once renames
-/// a coarser set than resolution would (a parameter elsewhere with the same
-/// name goes with it) which is still the same program, because it renames
-/// that name's every occurrence too. `fresh_name` is what makes it safe.
-fn rename(
-    entry: &str,
-    from: &str,
-    to: &str,
-    request: &CompilerRequest,
-    db: &RootDatabase,
-) -> Result<String, CompilerError> {
-    use crate::syntax::token::TokenKind as T;
-    let mut out = OwnedText::default();
-    let mut at = 0usize;
-    for token in &lex(request, db, entry)?.tokens {
-        request.work(1)?;
-        if token.kind != T::Ident || !text_eq(request.control(), token.span.text(entry), from)? {
-            continue;
-        }
-        out.append(request.control(), &entry[at..token.span.start as usize])?;
-        out.append(request.control(), to)?;
-        at = token.span.end as usize;
-    }
-    out.append(request.control(), &entry[at..])?;
-    request.poll()?;
-    Ok(out.into_inner())
-}
-
-/// The first significant token of an entry, and whether it touches what
-/// follows it, which is what tells a leading `-` from a negation.
-fn first_kind(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    entry: &str,
-) -> Result<Option<(crate::syntax::token::TokenKind, bool)>, CompilerError> {
-    use crate::syntax::token::TokenKind as T;
-    let significant = |k: &T| {
-        !matches!(
-            k,
-            T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
-        )
-    };
-    let lexed = lex(request, db, entry)?;
-    let tokens = &lexed.tokens;
-    let Some(at) = tokens.iter().position(|t| significant(&t.kind)) else {
-        return Ok(None);
-    };
-    let flush_right = tokens.get(at + 1).is_some_and(|t| significant(&t.kind));
-    Ok(Some((tokens[at].kind, flush_right)))
-}
-
 /// Whether an entry is still open (a brace, paren or bracket it has not
 /// closed) so the session should keep reading before it decides anything.
 pub fn incomplete(text: &str) -> Result<bool, CompilerError> {
@@ -1188,106 +912,6 @@ pub fn incomplete(text: &str) -> Result<bool, CompilerError> {
     let incomplete = incomplete_with_request(&request, &db, text)?;
     request.try_publish()?;
     Ok(incomplete)
-}
-
-fn incomplete_with_request(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    text: &str,
-) -> Result<bool, CompilerError> {
-    use crate::syntax::token::TokenKind as T;
-    let lexed = lex(request, db, text)?;
-    let multiline_opens = lexed
-        .tokens
-        .iter()
-        .filter(|token| token.kind == T::StringOpen && token.span.text(text).ends_with("\"\"\""))
-        .count();
-    let multiline_closes = lexed
-        .tokens
-        .iter()
-        .filter(|token| token.kind == T::StringClose && token.span.text(text) == "\"\"\"")
-        .count();
-    if multiline_opens > multiline_closes {
-        return Ok(true);
-    }
-    let kinds: Vec<T> = lexed
-        .tokens
-        .iter()
-        .map(|t| t.kind)
-        .filter(|k| {
-            !matches!(
-                k,
-                T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
-            )
-        })
-        .collect();
-    let mut depth = 0i32;
-    for kind in &kinds {
-        match kind {
-            T::LBrace | T::LParen | T::LBracket => depth += 1,
-            T::RBrace | T::RParen | T::RBracket => depth -= 1,
-            _ => {}
-        }
-    }
-    // Rule 1: inside an open delimiter.
-    if depth > 0 {
-        return Ok(true);
-    }
-    // Rule 2: ending on something that continues the line. Bracket depth was
-    // the whole test here, which is one of the four rules
-    // [spec/01](../../../docs/spec/01-lexical.md) states, so `let x = 1 +`
-    // was a finished entry the session then complained about.
-    if kinds
-        .last()
-        .is_some_and(|k| crate::syntax::parser::continues_after(*k))
-    {
-        return Ok(true);
-    }
-    // Rule 4, and the block every item body needs: a declaration is finished
-    // when its body is, not when its parentheses balance. `fn f()` on its own
-    // is a header waiting for `-> Int` or `{`.
-    let head = kinds.iter().find(|k| **k != T::Pub).copied();
-    if matches!(
-        head,
-        Some(
-            T::Fn
-                | T::Test
-                | T::Struct
-                | T::Enum
-                | T::Resource
-                | T::Opaque
-                | T::Interface
-                | T::Conform
-        )
-    ) {
-        return Ok(!kinds.contains(&T::RBrace));
-    }
-    Ok(false)
-}
-
-/// Whether an entry declares something rather than doing something.
-fn is_item(entry: &str) -> bool {
-    let head = entry.trim_start();
-    for keyword in [
-        "fn ",
-        "pub ",
-        "struct ",
-        "enum ",
-        "resource ",
-        "opaque ",
-        "import ",
-        "effect ",
-        "test ",
-        "interface ",
-        "conform ",
-    ] {
-        if head.starts_with(keyword) {
-            return true;
-        }
-    }
-    // A top-level `let` is a constant; inside `main` it is a binding. The
-    // difference is a value the session can compute, so it stays a binding.
-    false
 }
 
 /// Runs a session over a reader and a writer.
@@ -1370,6 +994,104 @@ pub fn run(
     }
 }
 
+fn prepare_repl_source_answer(
+    request: &CompilerRequest,
+    fallback: String,
+    formatted: Result<String, crate::fmt::FormatError>,
+) -> Result<String, CompilerError> {
+    let answer = match formatted {
+        Ok(formatted) => {
+            let answer = request.prepare_text(&formatted);
+            finish_owned(request.control(), formatted, answer, |meter, text| {
+                retire_text(meter, text)
+            })
+        }
+        Err(crate::fmt::FormatError::Diagnostics(diagnostics)) => {
+            let answer = request.prepare_text(&fallback);
+            finish_repl_diagnostics(request, diagnostics, answer)
+        }
+        Err(crate::fmt::FormatError::Compiler(error)) => Err(error),
+    };
+    finish_owned(request.control(), fallback, answer, |meter, fallback| {
+        retire_text(meter, fallback)
+    })
+}
+
+/// The first significant token of an entry, and whether it touches what
+/// follows it, which is what tells a leading `-` from a negation.
+fn first_kind(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    entry: &str,
+) -> Result<Option<(crate::syntax::token::TokenKind, bool)>, CompilerError> {
+    use crate::syntax::token::TokenKind as T;
+    let significant = |k: &T| {
+        !matches!(
+            k,
+            T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
+        )
+    };
+    let lexed = lex(request, db, entry)?;
+    let tokens = &lexed.tokens;
+    let Some(at) = tokens.iter().position(|t| significant(&t.kind)) else {
+        return Ok(None);
+    };
+    let flush_right = tokens.get(at + 1).is_some_and(|t| significant(&t.kind));
+    Ok(Some((tokens[at].kind, flush_right)))
+}
+
+/// Whether an entry declares something rather than doing something.
+fn is_item(entry: &str) -> bool {
+    let head = entry.trim_start();
+    for keyword in [
+        "fn ",
+        "pub ",
+        "struct ",
+        "enum ",
+        "resource ",
+        "opaque ",
+        "import ",
+        "effect ",
+        "test ",
+        "interface ",
+        "conform ",
+    ] {
+        if head.starts_with(keyword) {
+            return true;
+        }
+    }
+    // A top-level `let` is a constant; inside `main` it is a binding. The
+    // difference is a value the session can compute, so it stays a binding.
+    false
+}
+
+fn repl_modules(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    source: String,
+) -> Result<Vec<ModuleData>, CompileError> {
+    project::admit_module_data_owner(request)?;
+    let module = project::analyze_source_with_request(request, db, "repl", "repl.wzi", source)?;
+    project::admit_module_data_collection_owner(request)?;
+    let mut initial = Vec::new();
+    let mut initial_capacity = 0;
+    request.push_vec(&mut initial, &mut initial_capacity, module)?;
+    Ok(project::with_prelude_with_request(request, db, initial)?)
+}
+
+fn render_repl_syntax_diagnostics(
+    request: &CompilerRequest,
+    module: &ModuleData,
+) -> Result<Option<(&'static str, String)>, CompilerError> {
+    let diagnostics = module.syntax_diagnostics_with_budget(request.control())?;
+    let rendered = match diagnostics.first() {
+        Some(first) => render_repl_diagnostics(request, module, diagnostics.iter())
+            .map(|text| Some((first.code, text))),
+        None => Ok(None),
+    };
+    finish_repl_diagnostics(request, diagnostics, rendered)
+}
+
 /// Closure and task returns belong to separate bodies.
 fn returns_from_main(module: &crate::ast::Module) -> bool {
     use crate::ast::ExprKind;
@@ -1391,6 +1113,284 @@ fn returns_from_main(module: &crate::ast::Module) -> bool {
         }
     }
     false
+}
+
+fn render_repl_diagnostics<'diagnostics>(
+    request: &CompilerRequest,
+    module: &ModuleData,
+    diagnostics: impl IntoIterator<Item = &'diagnostics Diagnostic>,
+) -> Result<String, CompilerError> {
+    let source = crate::diagnostics::Source::new_with_request(request, "repl", &module.source)?;
+    let rendered = request.run_external_callback(|| {
+        let mut answer = request.answer()?;
+        let mut first = true;
+        for diagnostic in diagnostics {
+            request.work(1)?;
+            if !first {
+                answer.push_str("\n\n")?;
+            }
+            source.render_into_with_request(diagnostic, &mut answer)?;
+            first = false;
+        }
+        answer.finish()
+    });
+    source.retire_with_request().and(rendered)
+}
+
+fn prepare_allowance_rejection(
+    request: &CompilerRequest,
+    withheld: &[String],
+) -> Result<String, CompilerError> {
+    let mut answer = request.answer()?;
+    answer.push_str("error: this entry uses ")?;
+    for (index, effect) in withheld.iter().enumerate() {
+        if index != 0 {
+            answer.push_str(", ")?;
+        }
+        answer.push_str(effect)?;
+    }
+    answer.push_str(", which the session was not allowed\n  = help: start the session with ")?;
+    for (index, effect) in withheld.iter().enumerate() {
+        if index != 0 {
+            answer.push_str(" ")?;
+        }
+        answer.push_str("--allow ")?;
+        answer.push_str(effect)?;
+    }
+    answer.push_str(" to grant it")?;
+    answer.finish()
+}
+
+fn finish_repl_modules<R>(
+    request: &CompilerRequest,
+    modules: Vec<ModuleData>,
+    result: Result<R, CompileError>,
+) -> Result<R, CompileError> {
+    finish_owned(request.control(), modules, result, |_, modules| {
+        project::charge_module_data_collection_retirement_walk(request, modules)
+    })
+}
+
+fn prepare_vm_compile_rejection(
+    request: &CompilerRequest,
+    error: &impl std::fmt::Display,
+) -> Result<String, CompilerError> {
+    let mut answer = request.answer()?;
+    answer.push_str("error: ")?;
+    answer.push_format(format_args!("{error}"))?;
+    answer.finish()
+}
+
+fn prepare_closure_declarations(
+    request: &CompilerRequest,
+    previous: &[RetainedClosureDecl],
+    program: &crate::vm::Program,
+) -> Result<Vec<RetainedClosureDecl>, CompileError> {
+    use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
+    let meter = request.control();
+    for declaration in previous {
+        meter.lookup(12)?;
+        meter.work((declaration.params.len() + declaration.captures.len()) as u64)?;
+        let bodies = if declaration.copy {
+            &program.copy_closure_bodies
+        } else {
+            &program.closure_bodies
+        };
+        let compatible = bodies
+            .get(&(declaration.site.0.0, declaration.site.1))
+            .is_some_and(|id| {
+                let body = program.body(*id);
+                body.params == declaration.params && body.captures == declaration.captures
+            });
+        if !compatible {
+            let text =
+                prepare_vm_compile_rejection(request, &"a retained closure's declaration changed")?;
+            return Err(Rejection::bare(text).into());
+        }
+    }
+    meter.nodes(1)?;
+    let mut declarations = RetirementPermit::new(meter, 1)?.create(Vec::new);
+    reserve_vec(
+        meter,
+        declarations.as_mut(),
+        &mut 0,
+        program.closure_bodies.len() + program.copy_closure_bodies.len(),
+    )?;
+    for (index, body) in program.bodies().iter().enumerate() {
+        meter.work(1)?;
+        let Some(site) = body.site else { continue };
+        let copy = program
+            .copy_of
+            .contains_key(&crate::vm::code::BodyId(index as u32));
+        meter.nodes(3)?;
+        let owner = RetirementPermit::new(
+            meter,
+            3 + body.params.len() as u64 + body.captures.len() as u64,
+        )?;
+        let mut params = RetirementPermit::new(meter, 1)?.create(Vec::new);
+        reserve_vec(meter, params.as_mut(), &mut 0, body.params.len())?;
+        for &param in &body.params {
+            meter.work(1)?;
+            params.as_mut().push(param);
+        }
+        let mut captures = RetirementPermit::new(meter, 1)?.create(Vec::new);
+        reserve_vec(meter, captures.as_mut(), &mut 0, body.captures.len())?;
+        for &capture in &body.captures {
+            meter.work(1)?;
+            captures.as_mut().push(capture);
+        }
+        let declaration = owner.create(|| RetainedClosureDecl {
+            site,
+            copy,
+            params: params.into_inner(),
+            captures: captures.into_inner(),
+        });
+        meter.poll()?;
+        declarations.as_mut().push(declaration.into_inner());
+    }
+    meter.work(2)?;
+    for declaration in previous.iter().chain(declarations.as_ref().iter()) {
+        meter.work(3 + declaration.params.len() as u64 + declaration.captures.len() as u64)?;
+    }
+    meter.poll()?;
+    Ok(declarations.into_inner())
+}
+
+/// Rewrites every occurrence of `from` in one entry.
+///
+/// Over tokens, not over text: a comment or a string that happens to hold the
+/// word is prose, and an interpolation hole is code, so `"{x}"` is renamed and
+/// `"x"` is not. Renaming every identifier of a given spelling at once renames
+/// a coarser set than resolution would (a parameter elsewhere with the same
+/// name goes with it) which is still the same program, because it renames
+/// that name's every occurrence too. `fresh_name` is what makes it safe.
+fn rename(
+    entry: &str,
+    from: &str,
+    to: &str,
+    request: &CompilerRequest,
+    db: &RootDatabase,
+) -> Result<String, CompilerError> {
+    use crate::syntax::token::TokenKind as T;
+    let mut out = OwnedText::default();
+    let mut at = 0usize;
+    for token in &lex(request, db, entry)?.tokens {
+        request.work(1)?;
+        if token.kind != T::Ident || !text_eq(request.control(), token.span.text(entry), from)? {
+            continue;
+        }
+        out.append(request.control(), &entry[at..token.span.start as usize])?;
+        out.append(request.control(), to)?;
+        at = token.span.end as usize;
+    }
+    out.append(request.control(), &entry[at..])?;
+    request.poll()?;
+    Ok(out.into_inner())
+}
+
+fn lex(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    source: &str,
+) -> Result<std::sync::Arc<crate::syntax::lexer::Lexed>, CompilerError> {
+    request.admit_source("repl.wzi", source)?;
+    db.with_database(|db| {
+        let file = SourceFile::new(
+            request,
+            db,
+            request.control().copy_text("repl.wzi")?,
+            request.control().copy_text(source)?,
+        )?;
+        request.lex(db, file)
+    })
+}
+
+fn incomplete_with_request(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    text: &str,
+) -> Result<bool, CompilerError> {
+    use crate::syntax::token::TokenKind as T;
+    let lexed = lex(request, db, text)?;
+    let multiline_opens = lexed
+        .tokens
+        .iter()
+        .filter(|token| token.kind == T::StringOpen && token.span.text(text).ends_with("\"\"\""))
+        .count();
+    let multiline_closes = lexed
+        .tokens
+        .iter()
+        .filter(|token| token.kind == T::StringClose && token.span.text(text) == "\"\"\"")
+        .count();
+    if multiline_opens > multiline_closes {
+        return Ok(true);
+    }
+    let kinds: Vec<T> = lexed
+        .tokens
+        .iter()
+        .map(|t| t.kind)
+        .filter(|k| {
+            !matches!(
+                k,
+                T::Whitespace | T::Newline | T::Comment | T::DocComment | T::Eof
+            )
+        })
+        .collect();
+    let mut depth = 0i32;
+    for kind in &kinds {
+        match kind {
+            T::LBrace | T::LParen | T::LBracket => depth += 1,
+            T::RBrace | T::RParen | T::RBracket => depth -= 1,
+            _ => {}
+        }
+    }
+    // Rule 1: inside an open delimiter.
+    if depth > 0 {
+        return Ok(true);
+    }
+    // Rule 2: ending on something that continues the line. Bracket depth was
+    // the whole test here, which is one of the four rules
+    // [spec/01](../../../docs/spec/01-lexical.md) states, so `let x = 1 +`
+    // was a finished entry the session then complained about.
+    if kinds
+        .last()
+        .is_some_and(|k| crate::syntax::parser::continues_after(*k))
+    {
+        return Ok(true);
+    }
+    // Rule 4, and the block every item body needs: a declaration is finished
+    // when its body is, not when its parentheses balance. `fn f()` on its own
+    // is a header waiting for `-> Int` or `{`.
+    let head = kinds.iter().find(|k| **k != T::Pub).copied();
+    if matches!(
+        head,
+        Some(
+            T::Fn
+                | T::Test
+                | T::Struct
+                | T::Enum
+                | T::Resource
+                | T::Opaque
+                | T::Interface
+                | T::Conform
+        )
+    ) {
+        return Ok(!kinds.contains(&T::RBrace));
+    }
+    Ok(false)
+}
+
+fn finish_repl_diagnostics<R, E>(
+    request: &CompilerRequest,
+    diagnostics: Vec<Diagnostic>,
+    result: Result<R, E>,
+) -> Result<R, E>
+where
+    E: From<CompilerError>,
+{
+    finish_owned(request.control(), diagnostics, result, |_, diagnostics| {
+        crate::diagnostics::charge_retirement_walk_with_request(request, diagnostics)
+    })
 }
 
 #[cfg(test)]

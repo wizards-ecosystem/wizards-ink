@@ -1,17 +1,117 @@
-use super::type_lowering::TypeLoweringDiagnostics;
-use super::{STD_MODULES, bootstrap, dotted_text, joined_text};
-use crate::ast;
-use crate::check::effects::{self, EffectSet};
-use crate::check::types::ModuleId;
-use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+use crate::ast;
+use crate::check::effects::{self, EffectSet};
+use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::check::types::{FnId, Ty};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
 
+use super::type_lowering::TypeLoweringDiagnostics;
 use super::{DeterminismRequirement, World, builtin_determinism, builtin_effects};
+use super::{STD_MODULES, bootstrap, dotted_text, joined_text};
+
+struct PrepaidSequence<T> {
+    values: Vec<T>,
+    capacity: u64,
+}
+
+impl<T> PrepaidSequence<T> {
+    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        Ok(Self {
+            values: Vec::new(),
+            capacity: 0,
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    fn pop_for<M: Producer>(&mut self, meter: &M) -> Result<PrepaidOption<T>, M::Error> {
+        meter.prepay_retirement(1)?;
+        meter.work(1)?;
+        meter.poll()?;
+        Ok(PrepaidOption(self.values.pop()))
+    }
+
+    fn finish<M: Materializer, R>(
+        self,
+        meter: &M,
+        result: Result<R, M::Error>,
+    ) -> Result<R, M::Error> {
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                let stopped = meter.poll();
+                drop(self);
+                stopped?;
+                return Err(error);
+            }
+        };
+        let retirement = retire_sequence(meter, self.values.len());
+        drop(self);
+        retirement?;
+        Ok(result)
+    }
+
+    fn into_inner(self) -> Vec<T> {
+        self.values
+    }
+}
+
+#[must_use]
+struct PrepaidOption<T>(Option<T>);
+
+impl<T> PrepaidOption<T> {
+    fn into_inner(self) -> Option<T> {
+        self.0
+    }
+}
+
+struct PrepaidSet {
+    values: HashSet<u32>,
+    capacity: u64,
+}
+
+impl PrepaidSet {
+    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        Ok(Self {
+            values: HashSet::new(),
+            capacity: 0,
+        })
+    }
+
+    fn finish<M: Materializer, R>(
+        self,
+        meter: &M,
+        result: Result<R, M::Error>,
+    ) -> Result<R, M::Error> {
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                let stopped = meter.poll();
+                drop(self);
+                stopped?;
+                return Err(error);
+            }
+        };
+        let retirement = retire_sequence(meter, self.values.len());
+        drop(self);
+        retirement?;
+        Ok(result)
+    }
+}
+
+struct PendingTy(Ty);
 
 impl World {
     /// Every nominal resource leaf a value of this type may contain.
@@ -25,6 +125,30 @@ impl World {
         ty: &Ty,
     ) -> Result<Vec<FnId>, CompilerError> {
         self.cleanup_fns_for(&Controlled(budget), ty)
+    }
+
+    pub fn carriable_effects(&self) -> Vec<&'static str> {
+        ordinary(self.carriable_effects_for(&Ordinary))
+    }
+
+    pub(crate) fn carriable_effects_in(
+        &self,
+        budget: &dyn Budget,
+    ) -> Result<Vec<&'static str>, CompilerError> {
+        self.carriable_effects_for(&Controlled(budget))
+    }
+
+    /// Whether an effect belongs to a builtin deterministic scopes forbid.
+    pub fn deterministically_forbidden(&self, path: &str) -> bool {
+        ordinary(self.deterministically_forbidden_for(&Ordinary, path))
+    }
+
+    pub(crate) fn deterministically_forbidden_in(
+        &self,
+        budget: &dyn Budget,
+        path: &str,
+    ) -> Result<bool, CompilerError> {
+        self.deterministically_forbidden_for(&Controlled(budget), path)
     }
 
     fn cleanup_fns_for<M: Producer>(&self, meter: &M, ty: &Ty) -> Result<Vec<FnId>, M::Error> {
@@ -114,17 +238,6 @@ impl World {
             .map(PrepaidSequence::into_inner)
     }
 
-    pub fn carriable_effects(&self) -> Vec<&'static str> {
-        ordinary(self.carriable_effects_for(&Ordinary))
-    }
-
-    pub(crate) fn carriable_effects_in(
-        &self,
-        budget: &dyn Budget,
-    ) -> Result<Vec<&'static str>, CompilerError> {
-        self.carriable_effects_for(&Controlled(budget))
-    }
-
     fn carriable_effects_for<M: Producer>(&self, meter: &M) -> Result<Vec<&'static str>, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
@@ -165,19 +278,6 @@ impl World {
         Ok(output.into_inner())
     }
 
-    /// Whether an effect belongs to a builtin deterministic scopes forbid.
-    pub fn deterministically_forbidden(&self, path: &str) -> bool {
-        ordinary(self.deterministically_forbidden_for(&Ordinary, path))
-    }
-
-    pub(crate) fn deterministically_forbidden_in(
-        &self,
-        budget: &dyn Budget,
-        path: &str,
-    ) -> Result<bool, CompilerError> {
-        self.deterministically_forbidden_for(&Controlled(budget), path)
-    }
-
     fn deterministically_forbidden_for<M: Materializer>(
         &self,
         meter: &M,
@@ -203,245 +303,6 @@ impl World {
         Ok(false)
     }
 }
-
-fn descendant<M: Materializer>(meter: &M, path: &str, owned: &str) -> Result<bool, M::Error> {
-    meter.work(1)?;
-    let Some(prefix) = path.get(..owned.len()) else {
-        return Ok(false);
-    };
-    if !meter.text_eq(prefix, owned)? {
-        return Ok(false);
-    }
-    meter.work(2)?;
-    Ok(path.as_bytes().get(owned.len()) == Some(&b'.'))
-}
-
-struct PrepaidSequence<T> {
-    values: Vec<T>,
-    capacity: u64,
-}
-
-#[must_use]
-struct PrepaidOption<T>(Option<T>);
-
-impl<T> PrepaidOption<T> {
-    fn into_inner(self) -> Option<T> {
-        self.0
-    }
-}
-
-impl<T> PrepaidSequence<T> {
-    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        meter.prepay_retirement(1)?;
-        Ok(Self {
-            values: Vec::new(),
-            capacity: 0,
-        })
-    }
-
-    fn is_empty(&self) -> bool {
-        self.values.is_empty()
-    }
-
-    fn len(&self) -> usize {
-        self.values.len()
-    }
-
-    fn pop_for<M: Producer>(&mut self, meter: &M) -> Result<PrepaidOption<T>, M::Error> {
-        meter.prepay_retirement(1)?;
-        meter.work(1)?;
-        meter.poll()?;
-        Ok(PrepaidOption(self.values.pop()))
-    }
-
-    fn finish<M: Materializer, R>(
-        self,
-        meter: &M,
-        result: Result<R, M::Error>,
-    ) -> Result<R, M::Error> {
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => {
-                let stopped = meter.poll();
-                drop(self);
-                stopped?;
-                return Err(error);
-            }
-        };
-        let retirement = retire_sequence(meter, self.values.len());
-        drop(self);
-        retirement?;
-        Ok(result)
-    }
-
-    fn into_inner(self) -> Vec<T> {
-        self.values
-    }
-}
-
-struct PrepaidSet {
-    values: HashSet<u32>,
-    capacity: u64,
-}
-
-impl PrepaidSet {
-    fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        meter.prepay_retirement(1)?;
-        Ok(Self {
-            values: HashSet::new(),
-            capacity: 0,
-        })
-    }
-
-    fn finish<M: Materializer, R>(
-        self,
-        meter: &M,
-        result: Result<R, M::Error>,
-    ) -> Result<R, M::Error> {
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => {
-                let stopped = meter.poll();
-                drop(self);
-                stopped?;
-                return Err(error);
-            }
-        };
-        let retirement = retire_sequence(meter, self.values.len());
-        drop(self);
-        retirement?;
-        Ok(result)
-    }
-}
-
-struct PendingTy(Ty);
-
-fn push_type<M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidSequence<PendingTy>,
-    make: impl FnOnce() -> Result<Ty, M::Error>,
-) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.grow(&mut pending.values, &mut pending.capacity, 1)?;
-    meter.prepay_retirement(1)?;
-    let ty = make()?;
-    meter.poll()?;
-    pending.values.push(PendingTy(ty));
-    Ok(())
-}
-
-fn append_types<M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidSequence<PendingTy>,
-    values: &mut Vec<Ty>,
-) -> Result<(), M::Error> {
-    meter.grow(&mut pending.values, &mut pending.capacity, values.len())?;
-    for _ in 0..values.len() {
-        meter.prepay_retirement(1)?;
-    }
-    meter.work(2)?;
-    meter.work(values.len())?;
-    meter.poll()?;
-    for value in values.drain(..) {
-        pending.values.push(PendingTy(value));
-    }
-    Ok(())
-}
-
-fn push_boxed_type<M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidSequence<PendingTy>,
-    value: &mut Box<Ty>,
-) -> Result<(), M::Error> {
-    meter.grow(&mut pending.values, &mut pending.capacity, 1)?;
-    meter.prepay_retirement(1)?;
-    meter.prepay_retirement(1)?;
-    meter.work(4)?;
-    meter.poll()?;
-    pending.values.push(PendingTy(value.take()));
-    Ok(())
-}
-
-fn push_boxed_types<M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidSequence<PendingTy>,
-    key: &mut Box<Ty>,
-    value: &mut Box<Ty>,
-) -> Result<(), M::Error> {
-    meter.grow(&mut pending.values, &mut pending.capacity, 2)?;
-    meter.prepay_retirement(1)?;
-    meter.prepay_retirement(1)?;
-    meter.prepay_retirement(1)?;
-    meter.prepay_retirement(1)?;
-    meter.work(7)?;
-    meter.poll()?;
-    pending.values.push(PendingTy(key.take()));
-    pending.values.push(PendingTy(value.take()));
-    Ok(())
-}
-
-fn remember<M: Producer>(meter: &M, seen: &mut PrepaidSet, id: u32) -> Result<bool, M::Error> {
-    meter.work(5)?;
-    if seen.values.contains(&id) {
-        meter.poll()?;
-        return Ok(false);
-    }
-    let required = meter.add(seen.values.len(), 1)?;
-    if required as u128 > u128::from(seen.capacity) {
-        let twice = meter.add(seen.values.len(), seen.values.len())?;
-        meter.work(meter.add(twice, twice)?)?;
-    }
-    meter.nodes(1)?;
-    meter.grow_set(&mut seen.values, &mut seen.capacity, 1)?;
-    meter.prepay_retirement(1)?;
-    meter.work(6)?;
-    meter.poll()?;
-    seen.values.insert(id);
-    Ok(true)
-}
-
-fn insert_found<M: Producer>(
-    meter: &M,
-    found: &mut PrepaidSequence<FnId>,
-    id: FnId,
-) -> Result<(), M::Error> {
-    let (mut low, mut high) = (0, found.len());
-    while low < high {
-        meter.work(2)?;
-        let middle = low + (high - low) / 2;
-        match found.values[middle].cmp(&id) {
-            Ordering::Less => low = middle + 1,
-            Ordering::Equal => {
-                meter.poll()?;
-                return Ok(());
-            }
-            Ordering::Greater => high = middle,
-        }
-    }
-    meter.work(1)?;
-    meter.nodes(1)?;
-    meter.grow(&mut found.values, &mut found.capacity, 1)?;
-    meter.prepay_retirement(1)?;
-    meter.work(found.len() - low)?;
-    meter.poll()?;
-    found.values.insert(low, id);
-    Ok(())
-}
-
-fn retire_type<M: Producer>(meter: &M, ty: &Ty) -> Result<(), M::Error> {
-    meter.work(ty.retirement_work_for(meter)?)?;
-    meter.poll()
-}
-
-fn retire_sequence<M: Materializer>(meter: &M, count: usize) -> Result<(), M::Error> {
-    meter.work(2)?;
-    meter.work(count)?;
-    meter.work(count)?;
-    meter.poll()
-}
-
-#[cfg(test)]
-mod tests;
 
 impl World {
     /// Resolves a written `uses` clause against the declared effect forest.
@@ -536,3 +397,142 @@ impl World {
         self.effects.lookup_for(meter, None, &text)
     }
 }
+
+fn retire_sequence<M: Materializer>(meter: &M, count: usize) -> Result<(), M::Error> {
+    meter.work(2)?;
+    meter.work(count)?;
+    meter.work(count)?;
+    meter.poll()
+}
+
+fn push_type<M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidSequence<PendingTy>,
+    make: impl FnOnce() -> Result<Ty, M::Error>,
+) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.grow(&mut pending.values, &mut pending.capacity, 1)?;
+    meter.prepay_retirement(1)?;
+    let ty = make()?;
+    meter.poll()?;
+    pending.values.push(PendingTy(ty));
+    Ok(())
+}
+
+fn append_types<M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidSequence<PendingTy>,
+    values: &mut Vec<Ty>,
+) -> Result<(), M::Error> {
+    meter.grow(&mut pending.values, &mut pending.capacity, values.len())?;
+    for _ in 0..values.len() {
+        meter.prepay_retirement(1)?;
+    }
+    meter.work(2)?;
+    meter.work(values.len())?;
+    meter.poll()?;
+    for value in values.drain(..) {
+        pending.values.push(PendingTy(value));
+    }
+    Ok(())
+}
+
+fn push_boxed_type<M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidSequence<PendingTy>,
+    value: &mut Box<Ty>,
+) -> Result<(), M::Error> {
+    meter.grow(&mut pending.values, &mut pending.capacity, 1)?;
+    meter.prepay_retirement(1)?;
+    meter.prepay_retirement(1)?;
+    meter.work(4)?;
+    meter.poll()?;
+    pending.values.push(PendingTy(value.take()));
+    Ok(())
+}
+
+fn push_boxed_types<M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidSequence<PendingTy>,
+    key: &mut Box<Ty>,
+    value: &mut Box<Ty>,
+) -> Result<(), M::Error> {
+    meter.grow(&mut pending.values, &mut pending.capacity, 2)?;
+    meter.prepay_retirement(1)?;
+    meter.prepay_retirement(1)?;
+    meter.prepay_retirement(1)?;
+    meter.prepay_retirement(1)?;
+    meter.work(7)?;
+    meter.poll()?;
+    pending.values.push(PendingTy(key.take()));
+    pending.values.push(PendingTy(value.take()));
+    Ok(())
+}
+
+fn insert_found<M: Producer>(
+    meter: &M,
+    found: &mut PrepaidSequence<FnId>,
+    id: FnId,
+) -> Result<(), M::Error> {
+    let (mut low, mut high) = (0, found.len());
+    while low < high {
+        meter.work(2)?;
+        let middle = low + (high - low) / 2;
+        match found.values[middle].cmp(&id) {
+            Ordering::Less => low = middle + 1,
+            Ordering::Equal => {
+                meter.poll()?;
+                return Ok(());
+            }
+            Ordering::Greater => high = middle,
+        }
+    }
+    meter.work(1)?;
+    meter.nodes(1)?;
+    meter.grow(&mut found.values, &mut found.capacity, 1)?;
+    meter.prepay_retirement(1)?;
+    meter.work(found.len() - low)?;
+    meter.poll()?;
+    found.values.insert(low, id);
+    Ok(())
+}
+
+fn remember<M: Producer>(meter: &M, seen: &mut PrepaidSet, id: u32) -> Result<bool, M::Error> {
+    meter.work(5)?;
+    if seen.values.contains(&id) {
+        meter.poll()?;
+        return Ok(false);
+    }
+    let required = meter.add(seen.values.len(), 1)?;
+    if required as u128 > u128::from(seen.capacity) {
+        let twice = meter.add(seen.values.len(), seen.values.len())?;
+        meter.work(meter.add(twice, twice)?)?;
+    }
+    meter.nodes(1)?;
+    meter.grow_set(&mut seen.values, &mut seen.capacity, 1)?;
+    meter.prepay_retirement(1)?;
+    meter.work(6)?;
+    meter.poll()?;
+    seen.values.insert(id);
+    Ok(true)
+}
+
+fn retire_type<M: Producer>(meter: &M, ty: &Ty) -> Result<(), M::Error> {
+    meter.work(ty.retirement_work_for(meter)?)?;
+    meter.poll()
+}
+
+fn descendant<M: Materializer>(meter: &M, path: &str, owned: &str) -> Result<bool, M::Error> {
+    meter.work(1)?;
+    let Some(prefix) = path.get(..owned.len()) else {
+        return Ok(false);
+    };
+    if !meter.text_eq(prefix, owned)? {
+        return Ok(false);
+    }
+    meter.work(2)?;
+    Ok(path.as_bytes().get(owned.len()) == Some(&b'.'))
+}
+
+#[cfg(test)]
+mod tests;

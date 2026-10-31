@@ -422,6 +422,10 @@ fn validate(entry: &Entry, inventory: &[InventoryEntry]) {
     }
 }
 
+fn units(modules: &[project::ModuleData]) -> Vec<ModuleUnit<'_>> {
+    modules.iter().map(|module| module.unit()).collect()
+}
+
 #[test]
 fn catalogue_records_are_complete() {
     let entries = entries();
@@ -466,10 +470,6 @@ fn catalogue_records_are_complete() {
         solutions, all_solutions,
         "every catalogue solution must have exactly one record"
     );
-}
-
-fn units(modules: &[project::ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules.iter().map(|module| module.unit()).collect()
 }
 
 #[test]

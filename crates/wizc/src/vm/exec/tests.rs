@@ -1,13 +1,14 @@
-use super::*;
-use crate::interp::ModuleUnit;
-use crate::project;
-
 mod calls;
 #[cfg(not(target_family = "wasm"))]
 mod native;
 mod places;
 mod tasks;
 mod unwind;
+
+use super::*;
+
+use crate::interp::ModuleUnit;
+use crate::project;
 
 #[test]
 fn coverage_sessions_require_quiescence_and_allow_completed_session_reuse() {

@@ -1,7 +1,5 @@
-mod core_reference {
-    pub(crate) mod cleanup;
-    pub(crate) mod suspension;
-}
+#[path = "core_oracle/observations.rs"]
+mod observations;
 
 #[test]
 fn explicit_fifo_and_seeded_profiles_match_legal_depth_and_cleanup_schedules() {
@@ -49,8 +47,6 @@ fn explicit_fifo_and_seeded_profiles_match_legal_depth_and_cleanup_schedules() {
         "the explicit seeded profiles exercised a non-FIFO choice"
     );
 }
-#[path = "core_oracle/observations.rs"]
-mod observations;
 
 #[test]
 fn mutating_iteration_at_typed_depth_refusal_keeps_binder_and_remaining_owners() {
@@ -73,4 +69,9 @@ fn mutating_iteration_at_typed_depth_refusal_keeps_binder_and_remaining_owners()
             }
         }
     }
+}
+
+mod core_reference {
+    pub(crate) mod cleanup;
+    pub(crate) mod suspension;
 }

@@ -1,5 +1,25 @@
 use super::*;
 
+fn free_probe_unifier() -> Unifier {
+    Unifier {
+        bindings: vec![None]
+            .into_iter()
+            .map(super::super::Slot::Variable)
+            .collect(),
+        trail: Vec::new(),
+        row_trail: Vec::new(),
+        transactions: 0,
+        term_heads: std::collections::HashMap::new(),
+    }
+}
+
+fn live_sibling_mismatch_types() -> (Ty, Ty) {
+    (
+        Ty::Tuple(vec![Ty::Int, Ty::List(Box::new(Ty::Str))]),
+        Ty::Tuple(vec![Ty::Bool, Ty::List(Box::new(Ty::Bool))]),
+    )
+}
+
 #[test]
 fn semantic_mismatch_and_probe_results_stay_inside_the_control_result() {
     const PUBLIC_MATCH_ADMISSIONS: &[u64] = &[1, 1];
@@ -128,19 +148,6 @@ fn scalar_mismatch_probe_cleans_up_at_every_admission_and_poll() {
     }
 }
 
-fn free_probe_unifier() -> Unifier {
-    Unifier {
-        bindings: vec![None]
-            .into_iter()
-            .map(super::super::Slot::Variable)
-            .collect(),
-        trail: Vec::new(),
-        row_trail: Vec::new(),
-        transactions: 0,
-        term_heads: std::collections::HashMap::new(),
-    }
-}
-
 #[test]
 fn probes_copy_bound_and_free_bindings_with_exact_bills() {
     const BOUND_ADMISSIONS: &[u64] = &[4, 1, 1, 1, 1];
@@ -193,13 +200,6 @@ fn probes_copy_bound_and_free_bindings_with_exact_bills() {
             assert_eq!(unifier, before);
         }
     }
-}
-
-fn live_sibling_mismatch_types() -> (Ty, Ty) {
-    (
-        Ty::Tuple(vec![Ty::Int, Ty::List(Box::new(Ty::Str))]),
-        Ty::Tuple(vec![Ty::Bool, Ty::List(Box::new(Ty::Bool))]),
-    )
 }
 
 #[test]

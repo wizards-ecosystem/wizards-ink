@@ -22,9 +22,14 @@ mod wire;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clap::{Parser, Subcommand};
+use wizc::api::{RetireWithRequest, Session};
+use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
+use wizc::project;
+
 use authority::{authority_transition, capabilities, effects};
 use check::{Analyzed, analyze_at, check, rendered_diagnostics, report, units};
-use clap::{Parser, Subcommand};
 use compiler::{CompilerArgs, admit_scalar_collection_owner, admit_scalar_owner};
 use edit::{CommitChange, commit_changes};
 use explain::{explain, explain_memory};
@@ -33,10 +38,6 @@ use fmt::fmt;
 use merge::merge;
 use run::{RunSettings, allowance_error, build, open_parent_directory, run};
 use testing::{TestRun, test};
-use wizc::api::{RetireWithRequest, Session};
-use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-use wizc::execution::{ConfigurationError, ExecutionOptions, ExecutionProfile};
-use wizc::project;
 
 #[derive(Parser)]
 #[command(name = "wzi", version, about = "The Wizzy language toolchain")]
@@ -70,60 +71,6 @@ impl Format {
 enum Failure {
     Message { code: &'static str, message: String },
     Compiler(CompilerError),
-}
-
-struct FailureData<'failure>(&'failure Failure);
-
-impl serde::Serialize for FailureData<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct as _;
-
-        match self.0 {
-            Failure::Message { code, message } => {
-                let mut failure = serializer.serialize_struct("Failure", 2)?;
-                failure.serialize_field("code", code)?;
-                failure.serialize_field("message", message)?;
-                failure.end()
-            }
-            Failure::Compiler(CompilerError::Load(error)) => {
-                let mut failure = serializer.serialize_struct("Failure", 2)?;
-                failure.serialize_field("code", error.code)?;
-                failure.serialize_field("message", &error.message)?;
-                failure.end()
-            }
-            Failure::Compiler(error) => error.serialize(serializer),
-        }
-    }
-}
-
-struct FailureMessage<'failure>(&'failure Failure);
-
-impl std::fmt::Display for FailureMessage<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self.0 {
-            Failure::Message { message, .. } => formatter.write_str(message),
-            Failure::Compiler(error) => error.fmt(formatter),
-        }
-    }
-}
-
-#[derive(serde::Serialize)]
-struct FailureReport<'error> {
-    error: FailureData<'error>,
-}
-
-enum PreparedFailure {
-    Output(compiler::PreparedOutput),
-    Sarif(String),
-}
-
-impl PreparedFailure {
-    fn print(self) {
-        match self {
-            Self::Output(output) => output.print(),
-            Self::Sarif(output) => println!("{output}"),
-        }
-    }
 }
 
 impl Failure {
@@ -186,6 +133,60 @@ impl From<ConfigurationError> for Failure {
     }
 }
 
+struct FailureData<'failure>(&'failure Failure);
+
+impl serde::Serialize for FailureData<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct as _;
+
+        match self.0 {
+            Failure::Message { code, message } => {
+                let mut failure = serializer.serialize_struct("Failure", 2)?;
+                failure.serialize_field("code", code)?;
+                failure.serialize_field("message", message)?;
+                failure.end()
+            }
+            Failure::Compiler(CompilerError::Load(error)) => {
+                let mut failure = serializer.serialize_struct("Failure", 2)?;
+                failure.serialize_field("code", error.code)?;
+                failure.serialize_field("message", &error.message)?;
+                failure.end()
+            }
+            Failure::Compiler(error) => error.serialize(serializer),
+        }
+    }
+}
+
+struct FailureMessage<'failure>(&'failure Failure);
+
+impl std::fmt::Display for FailureMessage<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Failure::Message { message, .. } => formatter.write_str(message),
+            Failure::Compiler(error) => error.fmt(formatter),
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+struct FailureReport<'error> {
+    error: FailureData<'error>,
+}
+
+enum PreparedFailure {
+    Output(compiler::PreparedOutput),
+    Sarif(String),
+}
+
+impl PreparedFailure {
+    fn print(self) {
+        match self {
+            Self::Output(output) => output.print(),
+            Self::Sarif(output) => println!("{output}"),
+        }
+    }
+}
+
 #[derive(clap::Args)]
 struct ExecutionArgs {
     /// Maximum simultaneous guest calls per task
@@ -199,96 +200,6 @@ impl ExecutionArgs {
             max_call_depth: self.max_call_depth,
         }
         .validate()
-    }
-}
-
-fn parse_call_depth(text: &str) -> Result<u32, String> {
-    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return Err("max-call-depth must be a nonnegative decimal u32".to_string());
-    }
-    text.parse()
-        .map_err(|_| "max-call-depth must be a nonnegative decimal u32".to_string())
-}
-
-fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
-    let failure = failure.into();
-    match format {
-        Format::Human => {
-            eprintln!("error: {}", FailureMessage(&failure));
-            return ExitCode::FAILURE;
-        }
-        Format::Json => {
-            let rendered = FailureReport {
-                error: FailureData(&failure),
-            };
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&rendered).expect("failure serializes")
-            );
-        }
-        Format::Sarif => match wizc::api::sarif_failure(failure.code(), &failure.message()) {
-            Ok(rendered) => println!("{rendered}"),
-            Err(error) => eprintln!("error: {error}"),
-        },
-    }
-    ExitCode::FAILURE
-}
-
-fn prepare_request_failure(
-    request: &CompilerRequest,
-    format: Format,
-    failure: &Failure,
-) -> Result<PreparedFailure, CompilerError> {
-    match format {
-        Format::Human => {
-            let mut output = compiler::Output::new(request)?;
-            output
-                .stderr()
-                .push_format(format_args!("error: {}\n", FailureMessage(failure)))?;
-            output.finish().map(PreparedFailure::Output)
-        }
-        Format::Json => {
-            let mut output = compiler::Output::new(request)?;
-            output.stdout().push_json_pretty(&FailureReport {
-                error: FailureData(failure),
-            })?;
-            output.stdout().push_str("\n")?;
-            output.finish().map(PreparedFailure::Output)
-        }
-        Format::Sarif => {
-            let message =
-                request.format_temporary_text(format_args!("{}", FailureMessage(failure)))?;
-            let prepared = wizc::api::sarif_failure_with_request(request, failure.code(), &message);
-            message.retire_with_request(request)?;
-            prepared.map(PreparedFailure::Sarif)
-        }
-    }
-}
-
-fn publish_request_failure(
-    request: &CompilerRequest,
-    format: Format,
-    failure: impl Into<Failure>,
-) -> Result<PreparedFailure, CompilerError> {
-    let failure = failure.into();
-    let prepared = prepare_request_failure(request, format, &failure);
-    failure.retire_with_request(request)?;
-    let prepared = prepared?;
-    request.try_publish()?;
-    Ok(prepared)
-}
-
-fn fail_request(
-    format: Format,
-    request: &CompilerRequest,
-    failure: impl Into<Failure>,
-) -> ExitCode {
-    match publish_request_failure(request, format, failure) {
-        Ok(prepared) => {
-            prepared.print();
-            ExitCode::FAILURE
-        }
-        Err(error) => fail(format, error),
     }
 }
 
@@ -618,78 +529,50 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs one of the stdio frontends until its client hangs up. The input is
-/// handed over whole, so a frontend may read it from a thread of its own.
-fn stdio(
-    run: impl FnOnce(std::io::BufReader<std::io::Stdin>, &mut dyn std::io::Write) -> std::io::Result<()>,
-) -> ExitCode {
-    let input = std::io::BufReader::new(std::io::stdin());
-    let stdout = std::io::stdout();
-    let mut out = stdout.lock();
-    match run(input, &mut out) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("error: {error}");
-            ExitCode::FAILURE
+fn parse_call_depth(text: &str) -> Result<u32, String> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("max-call-depth must be a nonnegative decimal u32".to_string());
+    }
+    text.parse()
+        .map_err(|_| "max-call-depth must be a nonnegative decimal u32".to_string())
+}
+
+fn fail(format: Format, failure: impl Into<Failure>) -> ExitCode {
+    let failure = failure.into();
+    match format {
+        Format::Human => {
+            eprintln!("error: {}", FailureMessage(&failure));
+            return ExitCode::FAILURE;
         }
-    }
-}
-
-/// An entry file, a project directory, or the project in the working
-/// directory when there is neither.
-fn open_session(file: Option<&Path>, format: Format) -> Result<Session, ExitCode> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let session = open_session_with_request(&request, file)
-        .map_err(|error| fail_request(format, &request, error))?;
-    request.try_publish().map_err(|error| fail(format, error))?;
-    Ok(session)
-}
-
-fn open_session_with_request(
-    request: &CompilerRequest,
-    file: Option<&Path>,
-) -> Result<Session, CompilerError> {
-    open_session_classified_with_request(request, file).map(|(session, _)| session)
-}
-
-fn open_session_classified_with_request(
-    request: &CompilerRequest,
-    file: Option<&Path>,
-) -> Result<(Session, bool), CompilerError> {
-    match file {
-        Some(path) if project::path_is_directory_with_request(request, path)? => {
-            Session::open_project_with_request(request, path).map(|session| (session, true))
+        Format::Json => {
+            let rendered = FailureReport {
+                error: FailureData(&failure),
+            };
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&rendered).expect("failure serializes")
+            );
         }
-        Some(path) => Session::open_with_request(request, path).map(|session| (session, false)),
-        None => Session::open_project_with_request(request, Path::new("."))
-            .map(|session| (session, true)),
+        Format::Sarif => match wizc::api::sarif_failure(failure.code(), &failure.message()) {
+            Ok(rendered) => println!("{rendered}"),
+            Err(error) => eprintln!("error: {error}"),
+        },
     }
+    ExitCode::FAILURE
 }
 
-/// Reports why a command could not do its job, in the shape it was asked for.
-///
-/// A caller that passed `--json` and gets prose has to parse prose to find out
-/// anything at all, which is the one thing the JSON twin exists to prevent
-/// ([docs/design/tooling.md] rule 1). `effects --json` used to print the
-/// rendered diagnostics to stdout and then the JSON after it, so the whole
-/// stream parsed as neither; `test`, `doc` and `explain-memory` printed prose
-/// and no JSON at all.
-fn report_diagnostics(
-    session: &Session,
-    found: &[wizc::api::FileDiagnostic],
-    format: Format,
-) -> Result<(), CompilerError> {
-    if format != Format::Human {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&found).expect("diagnostics serialize")
-        );
-        return Ok(());
+fn new_project(name: &str) -> ExitCode {
+    if let Err(failure) = project_name(name) {
+        return fail(Format::Human, failure);
     }
-    // To stderr: these commands produce something else, and a page or a tree
-    // should be redirectable without diagnostics landing in it.
-    eprint!("{}", rendered_diagnostics(&session.modules, found)?);
-    Ok(())
+    let root = PathBuf::from(name);
+    match scaffold::project(&root, name) {
+        Ok(()) => {
+            println!("created {name}/");
+            ExitCode::SUCCESS
+        }
+        Err(failure) => fail(Format::Human, failure),
+    }
 }
 
 fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> ExitCode {
@@ -729,6 +612,167 @@ fn doc(file: Option<&Path>, out: Option<&Path>, private: bool, json: bool) -> Ex
         None => {
             print!("{page}");
             ExitCode::SUCCESS
+        }
+    }
+}
+
+/// Runs one of the stdio frontends until its client hangs up. The input is
+/// handed over whole, so a frontend may read it from a thread of its own.
+fn stdio(
+    run: impl FnOnce(std::io::BufReader<std::io::Stdin>, &mut dyn std::io::Write) -> std::io::Result<()>,
+) -> ExitCode {
+    let input = std::io::BufReader::new(std::io::stdin());
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    match run(input, &mut out) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// A project name is a Wizzy identifier, and nothing else is one.
+///
+/// The name is two things at once: a directory and what the project is called.
+/// Anything that is not an identifier breaks at least one of them: `wzi new ""`
+/// scaffolded into the working directory and overwrote the `src/main.wzi` that
+/// was already there, and `wzi new ../x` wrote outside it. Checking the shape
+/// once, before anything is written, answers both.
+fn project_name(name: &str) -> Result<(), Failure> {
+    let refuse = |why: &str| {
+        Err(Failure::Message {
+            code: "bad-project-name",
+            message: format!(
+                "`{name}` is not a project name: {why}. A project name is a Wizzy \
+                 identifier: a letter, then letters, digits or `_`."
+            ),
+        })
+    };
+    let mut chars = name.chars();
+    match chars.next() {
+        None => refuse("it is empty"),
+        Some(first) if !first.is_ascii_alphabetic() => refuse("it must start with a letter"),
+        Some(_) if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') => {
+            refuse("it may only contain letters, digits and `_`")
+        }
+        Some(_) if wizc::syntax::token::keyword(name).is_some() => refuse("it is a Wizzy keyword"),
+        Some(_) => Ok(()),
+    }
+}
+
+/// An entry file, a project directory, or the project in the working
+/// directory when there is neither.
+fn open_session(file: Option<&Path>, format: Format) -> Result<Session, ExitCode> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let session = open_session_with_request(&request, file)
+        .map_err(|error| fail_request(format, &request, error))?;
+    request.try_publish().map_err(|error| fail(format, error))?;
+    Ok(session)
+}
+
+/// Reports why a command could not do its job, in the shape it was asked for.
+///
+/// A caller that passed `--json` and gets prose has to parse prose to find out
+/// anything at all, which is the one thing the JSON twin exists to prevent
+/// ([docs/design/tooling.md] rule 1). `effects --json` used to print the
+/// rendered diagnostics to stdout and then the JSON after it, so the whole
+/// stream parsed as neither; `test`, `doc` and `explain-memory` printed prose
+/// and no JSON at all.
+fn report_diagnostics(
+    session: &Session,
+    found: &[wizc::api::FileDiagnostic],
+    format: Format,
+) -> Result<(), CompilerError> {
+    if format != Format::Human {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&found).expect("diagnostics serialize")
+        );
+        return Ok(());
+    }
+    // To stderr: these commands produce something else, and a page or a tree
+    // should be redirectable without diagnostics landing in it.
+    eprint!("{}", rendered_diagnostics(&session.modules, found)?);
+    Ok(())
+}
+
+fn open_session_with_request(
+    request: &CompilerRequest,
+    file: Option<&Path>,
+) -> Result<Session, CompilerError> {
+    open_session_classified_with_request(request, file).map(|(session, _)| session)
+}
+
+fn fail_request(
+    format: Format,
+    request: &CompilerRequest,
+    failure: impl Into<Failure>,
+) -> ExitCode {
+    match publish_request_failure(request, format, failure) {
+        Ok(prepared) => {
+            prepared.print();
+            ExitCode::FAILURE
+        }
+        Err(error) => fail(format, error),
+    }
+}
+
+fn open_session_classified_with_request(
+    request: &CompilerRequest,
+    file: Option<&Path>,
+) -> Result<(Session, bool), CompilerError> {
+    match file {
+        Some(path) if project::path_is_directory_with_request(request, path)? => {
+            Session::open_project_with_request(request, path).map(|session| (session, true))
+        }
+        Some(path) => Session::open_with_request(request, path).map(|session| (session, false)),
+        None => Session::open_project_with_request(request, Path::new("."))
+            .map(|session| (session, true)),
+    }
+}
+
+fn publish_request_failure(
+    request: &CompilerRequest,
+    format: Format,
+    failure: impl Into<Failure>,
+) -> Result<PreparedFailure, CompilerError> {
+    let failure = failure.into();
+    let prepared = prepare_request_failure(request, format, &failure);
+    failure.retire_with_request(request)?;
+    let prepared = prepared?;
+    request.try_publish()?;
+    Ok(prepared)
+}
+
+fn prepare_request_failure(
+    request: &CompilerRequest,
+    format: Format,
+    failure: &Failure,
+) -> Result<PreparedFailure, CompilerError> {
+    match format {
+        Format::Human => {
+            let mut output = compiler::Output::new(request)?;
+            output
+                .stderr()
+                .push_format(format_args!("error: {}\n", FailureMessage(failure)))?;
+            output.finish().map(PreparedFailure::Output)
+        }
+        Format::Json => {
+            let mut output = compiler::Output::new(request)?;
+            output.stdout().push_json_pretty(&FailureReport {
+                error: FailureData(failure),
+            })?;
+            output.stdout().push_str("\n")?;
+            output.finish().map(PreparedFailure::Output)
+        }
+        Format::Sarif => {
+            let message =
+                request.format_temporary_text(format_args!("{}", FailureMessage(failure)))?;
+            let prepared = wizc::api::sarif_failure_with_request(request, failure.code(), &message);
+            message.retire_with_request(request)?;
+            prepared.map(PreparedFailure::Sarif)
         }
     }
 }
@@ -788,49 +832,6 @@ fn same_path(left: &Path, right: &Path) -> bool {
         left.eq_ignore_ascii_case(&right)
     } else {
         left == right
-    }
-}
-
-/// A project name is a Wizzy identifier, and nothing else is one.
-///
-/// The name is two things at once: a directory and what the project is called.
-/// Anything that is not an identifier breaks at least one of them: `wzi new ""`
-/// scaffolded into the working directory and overwrote the `src/main.wzi` that
-/// was already there, and `wzi new ../x` wrote outside it. Checking the shape
-/// once, before anything is written, answers both.
-fn project_name(name: &str) -> Result<(), Failure> {
-    let refuse = |why: &str| {
-        Err(Failure::Message {
-            code: "bad-project-name",
-            message: format!(
-                "`{name}` is not a project name: {why}. A project name is a Wizzy \
-                 identifier: a letter, then letters, digits or `_`."
-            ),
-        })
-    };
-    let mut chars = name.chars();
-    match chars.next() {
-        None => refuse("it is empty"),
-        Some(first) if !first.is_ascii_alphabetic() => refuse("it must start with a letter"),
-        Some(_) if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') => {
-            refuse("it may only contain letters, digits and `_`")
-        }
-        Some(_) if wizc::syntax::token::keyword(name).is_some() => refuse("it is a Wizzy keyword"),
-        Some(_) => Ok(()),
-    }
-}
-
-fn new_project(name: &str) -> ExitCode {
-    if let Err(failure) = project_name(name) {
-        return fail(Format::Human, failure);
-    }
-    let root = PathBuf::from(name);
-    match scaffold::project(&root, name) {
-        Ok(()) => {
-            println!("created {name}/");
-            ExitCode::SUCCESS
-        }
-        Err(failure) => fail(Format::Human, failure),
     }
 }
 

@@ -1,11 +1,12 @@
 use std::collections::VecDeque;
 
-use super::{Abandon, Action, AfterCleanup, Cont, LoopState, Machine, OwnedDrop};
 use crate::check::types::ModuleId;
 use crate::interp::CallAdmission;
 use crate::interp::eval::{Signal, argument_plan};
 use crate::interp::value::{Value, cleanup_plan, cleanup_values};
 use crate::span::Span;
+
+use super::{Abandon, Action, AfterCleanup, Cont, LoopState, Machine, OwnedDrop};
 
 impl Machine<'_, '_> {
     pub(super) fn start_abandon(&mut self, span: Span, signal: Signal) -> Action {
@@ -27,30 +28,6 @@ impl Machine<'_, '_> {
             );
         }
         self.start_cleanup(span, AfterCleanup::Signal(signal))
-    }
-
-    fn commit_return_inouts(&mut self) -> Result<(), (Box<Signal>, Value)> {
-        let floor = self
-            .conts
-            .iter()
-            .rposition(|cont| matches!(cont, Cont::Call(_)))
-            .map_or(0, |index| index + 1);
-        let commits: Vec<usize> = (floor..self.conts.len())
-            .rev()
-            .filter(|index| {
-                matches!(
-                    self.conts[*index],
-                    Cont::LoopBody(LoopState::InoutItems { .. })
-                )
-            })
-            .collect();
-        for index in commits {
-            let Cont::LoopBody(state) = self.conts.remove(index) else {
-                unreachable!()
-            };
-            self.commit_inout(&state)?;
-        }
-        Ok(())
     }
 
     pub(super) fn start_cleanup(&mut self, span: Span, after: AfterCleanup) -> Action {
@@ -226,5 +203,29 @@ impl Machine<'_, '_> {
                 cleanup_plan(value, self.interp.world(), &drop.moved)
             };
         }
+    }
+
+    fn commit_return_inouts(&mut self) -> Result<(), (Box<Signal>, Value)> {
+        let floor = self
+            .conts
+            .iter()
+            .rposition(|cont| matches!(cont, Cont::Call(_)))
+            .map_or(0, |index| index + 1);
+        let commits: Vec<usize> = (floor..self.conts.len())
+            .rev()
+            .filter(|index| {
+                matches!(
+                    self.conts[*index],
+                    Cont::LoopBody(LoopState::InoutItems { .. })
+                )
+            })
+            .collect();
+        for index in commits {
+            let Cont::LoopBody(state) = self.conts.remove(index) else {
+                unreachable!()
+            };
+            self.commit_inout(&state)?;
+        }
+        Ok(())
     }
 }

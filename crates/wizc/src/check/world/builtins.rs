@@ -1,6 +1,88 @@
 use crate::check::traits::Trait;
 use crate::numeric::{Family, IntOp, Target};
 
+/// Every effect the standard library declares, so that a program that imports
+/// nothing still sees a complete effect forest.
+pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "random", "time"];
+
+/// `std`, then one entry per std module. User modules are numbered after these.
+pub const STD_MODULES: usize = 6;
+
+/// The compiler-owned enums, which lead `World::enums`. Program enums are
+/// numbered after these.
+pub const PRELUDE_ENUMS: usize = 5;
+
+pub const RESERVED_TYPE_NAMES: &[&str] = &[
+    "Int",
+    "Float",
+    "Int8",
+    "Int16",
+    "Int32",
+    "Int64",
+    "Int128",
+    "Uint8",
+    "Uint16",
+    "Uint32",
+    "Uint64",
+    "Uint128",
+    "Byte",
+    "Float32",
+    "Float64",
+    "Bool",
+    "String",
+    "Bytes",
+    "List",
+    "Map",
+    "Set",
+    "Deque",
+    "Heap",
+    "Option",
+    "Result",
+    "ParseError",
+    "Utf8Error",
+    "Desc",
+    "Task",
+    "Channel",
+    "Range",
+    "Caps",
+    "Never",
+];
+
+pub const PRELUDE_TYPE_NAMES: &[&str] = &[
+    "Int",
+    "Float",
+    "Int8",
+    "Int16",
+    "Int32",
+    "Int64",
+    "Int128",
+    "Uint8",
+    "Uint16",
+    "Uint32",
+    "Uint64",
+    "Uint128",
+    "Byte",
+    "Float32",
+    "Float64",
+    "Bool",
+    "String",
+    "Bytes",
+    "Range",
+    "List",
+    "Map",
+    "Set",
+    "Deque",
+    "Heap",
+    "Option",
+    "Result",
+    "ParseError",
+    "Utf8Error",
+    "Desc",
+    "Task",
+    "Channel",
+    "Caps",
+];
+
 /// Interpreter dispatch tag: one per builtin implementation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Builtin {
@@ -144,6 +226,35 @@ pub enum Builtin {
     ChanSend,
     ChanReceive,
     ChanClose,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct BuiltinBehavior {
+    pub state: bool,
+    pub suspend: bool,
+    pub nondeterministic: bool,
+    pub terminate: bool,
+    pub nonportable: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeterminismRequirement {
+    Allowed,
+    OneDriverOwner,
+    OneChannelSender,
+    OneChannelReceiver,
+    Forbidden,
+}
+
+#[derive(Clone, Copy)]
+struct BuiltinMetadata {
+    behavior: BuiltinBehavior,
+    determinism: DeterminismRequirement,
+    crosses_driver: bool,
+    effects: &'static [&'static str],
+    bounds: &'static [(u32, Trait)],
+    cleanup_params: &'static [u32],
+    normal_cleanup_params: &'static [u32],
 }
 
 /// The queries whose receiver may hold a resource read it in place.
@@ -300,33 +411,62 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub struct BuiltinBehavior {
-    pub state: bool,
-    pub suspend: bool,
-    pub nondeterministic: bool,
-    pub terminate: bool,
-    pub nonportable: bool,
+pub fn builtin_behavior(kind: Builtin) -> BuiltinBehavior {
+    builtin_metadata(kind).behavior
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DeterminismRequirement {
-    Allowed,
-    OneDriverOwner,
-    OneChannelSender,
-    OneChannelReceiver,
-    Forbidden,
+pub fn builtin_determinism(kind: Builtin) -> DeterminismRequirement {
+    builtin_metadata(kind).determinism
 }
 
-#[derive(Clone, Copy)]
-struct BuiltinMetadata {
-    behavior: BuiltinBehavior,
-    determinism: DeterminismRequirement,
-    crosses_driver: bool,
-    effects: &'static [&'static str],
-    bounds: &'static [(u32, Trait)],
-    cleanup_params: &'static [u32],
-    normal_cleanup_params: &'static [u32],
+pub fn builtin_crosses_driver(kind: Builtin) -> bool {
+    builtin_metadata(kind).crosses_driver
+}
+
+/// The primitive effects a builtin performs. Standard modules own these names.
+pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
+    builtin_metadata(kind).effects
+}
+
+/// A call through a function value passes a `read` argument by value, so that
+/// call cleans what the argument may hold.
+pub fn builtin_value_cleanup_params(kind: Builtin) -> &'static [u32] {
+    use Builtin as B;
+    match kind {
+        B::ListLen | B::DequeLen | B::OptIsSome | B::OptIsNone => &[0],
+        B::MapLen | B::MapContainsKey | B::MapKeys => &[1],
+        B::ResIsOk | B::ResIsErr => &[0, 1],
+        _ => builtin_cleanup_params(kind),
+    }
+}
+
+pub fn builtin_cleanup_params(kind: Builtin) -> &'static [u32] {
+    builtin_metadata(kind).cleanup_params
+}
+
+pub fn builtin_normal_cleanup_params(kind: Builtin) -> &'static [u32] {
+    builtin_metadata(kind).normal_cleanup_params
+}
+
+/// Bounds a builtin's type parameters carry: `sort` needs an order, `contains`
+/// needs equality. Everything else is what every type supports.
+pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {
+    builtin_metadata(kind).bounds
+}
+
+pub(super) fn is_std_builtin(kind: Builtin) -> bool {
+    matches!(
+        kind,
+        Builtin::FsReadText
+            | Builtin::FsWriteText
+            | Builtin::FsReadBytes
+            | Builtin::FsWriteBytes
+            | Builtin::FsExists
+            | Builtin::FsListDir
+            | Builtin::EnvArgs
+            | Builtin::IoReadLine
+            | Builtin::IoEprint
+    )
 }
 
 fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
@@ -557,144 +697,4 @@ fn builtin_metadata(kind: Builtin) -> BuiltinMetadata {
         B::ResUnwrap => pure_panic_cleanup(&[], &[1]),
         B::ResUnwrapOr => pure_cleanup(&[], &[0, 1]),
     }
-}
-
-pub fn builtin_behavior(kind: Builtin) -> BuiltinBehavior {
-    builtin_metadata(kind).behavior
-}
-
-pub fn builtin_determinism(kind: Builtin) -> DeterminismRequirement {
-    builtin_metadata(kind).determinism
-}
-
-pub fn builtin_crosses_driver(kind: Builtin) -> bool {
-    builtin_metadata(kind).crosses_driver
-}
-
-/// The primitive effects a builtin performs. Standard modules own these names.
-pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
-    builtin_metadata(kind).effects
-}
-
-pub fn builtin_cleanup_params(kind: Builtin) -> &'static [u32] {
-    builtin_metadata(kind).cleanup_params
-}
-
-/// A call through a function value passes a `read` argument by value, so that
-/// call cleans what the argument may hold.
-pub fn builtin_value_cleanup_params(kind: Builtin) -> &'static [u32] {
-    use Builtin as B;
-    match kind {
-        B::ListLen | B::DequeLen | B::OptIsSome | B::OptIsNone => &[0],
-        B::MapLen | B::MapContainsKey | B::MapKeys => &[1],
-        B::ResIsOk | B::ResIsErr => &[0, 1],
-        _ => builtin_cleanup_params(kind),
-    }
-}
-
-pub fn builtin_normal_cleanup_params(kind: Builtin) -> &'static [u32] {
-    builtin_metadata(kind).normal_cleanup_params
-}
-
-/// Bounds a builtin's type parameters carry: `sort` needs an order, `contains`
-/// needs equality. Everything else is what every type supports.
-pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {
-    builtin_metadata(kind).bounds
-}
-
-/// Every effect the standard library declares, so that a program that imports
-/// nothing still sees a complete effect forest.
-pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "random", "time"];
-
-/// `std`, then one entry per std module. User modules are numbered after these.
-pub const STD_MODULES: usize = 6;
-
-/// The compiler-owned enums, which lead `World::enums`. Program enums are
-/// numbered after these.
-pub const PRELUDE_ENUMS: usize = 5;
-
-pub const RESERVED_TYPE_NAMES: &[&str] = &[
-    "Int",
-    "Float",
-    "Int8",
-    "Int16",
-    "Int32",
-    "Int64",
-    "Int128",
-    "Uint8",
-    "Uint16",
-    "Uint32",
-    "Uint64",
-    "Uint128",
-    "Byte",
-    "Float32",
-    "Float64",
-    "Bool",
-    "String",
-    "Bytes",
-    "List",
-    "Map",
-    "Set",
-    "Deque",
-    "Heap",
-    "Option",
-    "Result",
-    "ParseError",
-    "Utf8Error",
-    "Desc",
-    "Task",
-    "Channel",
-    "Range",
-    "Caps",
-    "Never",
-];
-
-pub const PRELUDE_TYPE_NAMES: &[&str] = &[
-    "Int",
-    "Float",
-    "Int8",
-    "Int16",
-    "Int32",
-    "Int64",
-    "Int128",
-    "Uint8",
-    "Uint16",
-    "Uint32",
-    "Uint64",
-    "Uint128",
-    "Byte",
-    "Float32",
-    "Float64",
-    "Bool",
-    "String",
-    "Bytes",
-    "Range",
-    "List",
-    "Map",
-    "Set",
-    "Deque",
-    "Heap",
-    "Option",
-    "Result",
-    "ParseError",
-    "Utf8Error",
-    "Desc",
-    "Task",
-    "Channel",
-    "Caps",
-];
-
-pub(super) fn is_std_builtin(kind: Builtin) -> bool {
-    matches!(
-        kind,
-        Builtin::FsReadText
-            | Builtin::FsWriteText
-            | Builtin::FsReadBytes
-            | Builtin::FsWriteBytes
-            | Builtin::FsExists
-            | Builtin::FsListDir
-            | Builtin::EnvArgs
-            | Builtin::IoReadLine
-            | Builtin::IoEprint
-    )
 }

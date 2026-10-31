@@ -10,6 +10,7 @@ pub mod authority;
 pub mod bytes;
 pub mod check;
 pub mod compiler_control;
+mod db;
 pub mod diagnostics;
 pub mod docgen;
 pub mod execution;
@@ -33,7 +34,5 @@ pub mod stack_profile;
 mod standard;
 pub mod syntax;
 pub mod vm;
-
-mod db;
 
 pub use db::{QueryCounts, RootDatabase, SemanticQueryCounts};

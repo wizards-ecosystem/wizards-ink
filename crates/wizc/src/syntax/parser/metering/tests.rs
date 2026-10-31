@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage};
 use crate::db::phase::with_test_meter;
 
@@ -45,6 +46,78 @@ fn cursor_fixture<'source, 'meter, 'db>(
         depth_refusals: 0,
         reported_too_deep: false,
     }
+}
+
+fn old_span(lexed: &Lexed, nodes: &[Node], children: &[Child]) -> Span {
+    let mut start = u32::MAX;
+    let mut end = 0;
+    for child in children {
+        let span = match child {
+            Child::Token(index) => {
+                let token = lexed.tokens[*index as usize];
+                if is_trivia(token.kind) || token.kind == T::Eof {
+                    continue;
+                }
+                token.span
+            }
+            Child::Node(id) => {
+                let span = nodes[id.0 as usize].span;
+                if span.is_empty() {
+                    continue;
+                }
+                span
+            }
+        };
+        start = start.min(span.start);
+        end = end.max(span.end);
+    }
+    if start != u32::MAX {
+        return Span::new(start, end);
+    }
+    let at = children.first().map_or(0, |child| match child {
+        Child::Token(index) => lexed.tokens[*index as usize].span.start,
+        Child::Node(id) => nodes[id.0 as usize].span.start,
+    });
+    Span::new(at, at)
+}
+
+fn assert_refusal_budgets(source: &str, expected: &[&str]) {
+    let lexed = crate::syntax::lex(source).unwrap();
+    let run = |limits| {
+        with_test_meter(limits, source, |meter, _| {
+            parse_with_meter(source, &lexed, meter)
+        })
+    };
+    let (result, usage) = run(CompilerLimits::V1);
+    let parsed = result.unwrap();
+    assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
+    assert_eq!(
+        parsed
+            .diagnostics
+            .iter()
+            .map(|d| d.code)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    for (work, storage, success) in [
+        (usage.work, usage.storage, true),
+        (usage.work - 1, usage.storage, false),
+        (usage.work, usage.storage - 1, false),
+    ] {
+        let limits = limits(work, storage);
+        let (result, actual) = run(limits);
+        if success {
+            assert_eq!(result.unwrap().tree.reconstruct(&lexed, source), source);
+            assert_eq!(actual, usage);
+        } else {
+            assert_eq!(result.unwrap_err(), budget(limits));
+        }
+    }
+    let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, control| {
+        control.cancel_handle().cancel();
+        parse_with_meter(source, &lexed, meter)
+    });
+    assert_eq!(result.unwrap_err(), CompilerError::Cancelled);
 }
 
 #[test]
@@ -291,39 +364,6 @@ fn metered_fixits_preserve_the_answer_and_diagnostic_refusal_is_typed() {
     assert_eq!(result.unwrap_err(), budget(limited));
 }
 
-fn old_span(lexed: &Lexed, nodes: &[Node], children: &[Child]) -> Span {
-    let mut start = u32::MAX;
-    let mut end = 0;
-    for child in children {
-        let span = match child {
-            Child::Token(index) => {
-                let token = lexed.tokens[*index as usize];
-                if is_trivia(token.kind) || token.kind == T::Eof {
-                    continue;
-                }
-                token.span
-            }
-            Child::Node(id) => {
-                let span = nodes[id.0 as usize].span;
-                if span.is_empty() {
-                    continue;
-                }
-                span
-            }
-        };
-        start = start.min(span.start);
-        end = end.max(span.end);
-    }
-    if start != u32::MAX {
-        return Span::new(start, end);
-    }
-    let at = children.first().map_or(0, |child| match child {
-        Child::Token(index) => lexed.tokens[*index as usize].span.start,
-        Child::Node(id) => nodes[id.0 as usize].span.start,
-    });
-    Span::new(at, at)
-}
-
 #[test]
 fn accumulated_spans_match_the_old_scan_for_real_recovered_and_wrapped_trees() {
     for source in [
@@ -511,45 +551,6 @@ fn refused_bit_assignment_keeps_two_tokens_and_exact_parser_budgets() {
             "no-bit-assignment",
         ],
     );
-}
-
-fn assert_refusal_budgets(source: &str, expected: &[&str]) {
-    let lexed = crate::syntax::lex(source).unwrap();
-    let run = |limits| {
-        with_test_meter(limits, source, |meter, _| {
-            parse_with_meter(source, &lexed, meter)
-        })
-    };
-    let (result, usage) = run(CompilerLimits::V1);
-    let parsed = result.unwrap();
-    assert_eq!(parsed.tree.reconstruct(&lexed, source), source);
-    assert_eq!(
-        parsed
-            .diagnostics
-            .iter()
-            .map(|d| d.code)
-            .collect::<Vec<_>>(),
-        expected
-    );
-    for (work, storage, success) in [
-        (usage.work, usage.storage, true),
-        (usage.work - 1, usage.storage, false),
-        (usage.work, usage.storage - 1, false),
-    ] {
-        let limits = limits(work, storage);
-        let (result, actual) = run(limits);
-        if success {
-            assert_eq!(result.unwrap().tree.reconstruct(&lexed, source), source);
-            assert_eq!(actual, usage);
-        } else {
-            assert_eq!(result.unwrap_err(), budget(limits));
-        }
-    }
-    let (result, _) = with_test_meter(CompilerLimits::V1, source, |meter, control| {
-        control.cancel_handle().cancel();
-        parse_with_meter(source, &lexed, meter)
-    });
-    assert_eq!(result.unwrap_err(), CompilerError::Cancelled);
 }
 
 #[test]

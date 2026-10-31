@@ -1,5 +1,6 @@
-use super::*;
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
+use super::*;
 
 struct CallState {
     expr: ExprId,
@@ -53,276 +54,6 @@ struct OpenDictionary {
 }
 
 impl<'checked> Compiler<'checked> {
-    /// The registers a call's window holds after its arguments: one per
-    /// dictionary it passes.
-    fn dictionary_registers(&self, target: CallTarget) -> u32 {
-        let world = &self.checked.world;
-        match target {
-            CallTarget::Fn(id) => world.fn_info(id).witnesses.len() as u32,
-            CallTarget::Requirement { interface, .. } => world
-                .conformances
-                .iter()
-                .filter(|conformance| conformance.interface == Some(interface))
-                .map(|conformance| conformance.witnesses.len() as u32)
-                .max()
-                .unwrap_or(0),
-            _ => 0,
-        }
-    }
-
-    fn dictionary_root(&mut self, bound: u32) -> Root {
-        match self.frame().dictionaries {
-            Some(first) => Root::Local(first + bound),
-            None => Root::Capture(bound),
-        }
-    }
-
-    /// Builds the dictionaries a call passes into the registers from `first`
-    /// on, and says how many there are. Each is a tuple of its conformance's
-    /// index and the dictionaries for that conformance's own bounds.
-    fn pass_dictionaries(
-        &mut self,
-        first: Reg,
-        steps: &[Evidence],
-        span: Span,
-        pending: &[CleanupDrop],
-    ) -> u32 {
-        let mut open: Vec<OpenDictionary> = Vec::new();
-        let mut passed = 0;
-        for step in steps {
-            let dst = match open.last() {
-                Some(parent) => parent.start + 1 + parent.filled,
-                None => first + passed,
-            };
-            self.note_ownership(dst, OwnershipClass::Counted);
-            match *step {
-                Evidence::Bound(bound) => {
-                    let root = self.dictionary_root(bound);
-                    self.emit_pending(
-                        Op::Load(
-                            dst,
-                            Operand {
-                                place: Place { root, path: 0 },
-                                mode: OperandMode::Copy,
-                            },
-                        ),
-                        span,
-                        pending,
-                    );
-                }
-                Evidence::Conformance(id) => {
-                    let size = self.checked.world.conformance_info(id).witnesses.len() as u32;
-                    let start = self.temps(1 + size);
-                    self.emit_pending(Op::Int(start, i64::from(id.0)), span, pending);
-                    if size > 0 {
-                        open.push(OpenDictionary {
-                            dst,
-                            start,
-                            size,
-                            filled: 0,
-                        });
-                        continue;
-                    }
-                    self.emit_pending(Op::Tuple(dst, start, 1), span, pending);
-                }
-            }
-            loop {
-                let Some(parent) = open.last_mut() else {
-                    passed += 1;
-                    break;
-                };
-                parent.filled += 1;
-                if parent.filled < parent.size {
-                    break;
-                }
-                let done = open.pop().expect("an open dictionary");
-                self.emit_pending(
-                    Op::Tuple(done.dst, done.start, 1 + done.size),
-                    span,
-                    pending,
-                );
-            }
-        }
-        passed
-    }
-
-    /// Calls the implementation the dictionary for `bound` names: it compares
-    /// the dictionary's conformance with each conformance to the interface,
-    /// and passes the dictionaries for that conformance's own bounds after the
-    /// arguments.
-    fn call_through_bound(
-        &mut self,
-        call: BoundCall,
-        interface: crate::check::types::InterfaceId,
-        requirement: u32,
-        bound: u32,
-        pending: &[CleanupDrop],
-    ) {
-        let BoundCall {
-            dst,
-            window,
-            count,
-            table,
-            span,
-        } = call;
-        let checked = self.checked;
-        let world = &checked.world;
-        let lexical = self
-            .frame()
-            .lexical_fn
-            .expect("a requirement has a named lexical witness owner");
-        let witness = &world.fn_info(lexical).witnesses[bound as usize];
-        let mut substitution = witness.args.clone();
-        substitution.push(Ty::Param(witness.param));
-        let bounds = &self.frames.last().expect("a body").param_bounds;
-        let erased: Vec<ParamDecl> = world.interface_info(interface).requirements
-            [requirement as usize]
-            .params
-            .iter()
-            .map(|param| ParamDecl {
-                mode: if param.inout {
-                    ParamMode::Inout
-                } else if param.read {
-                    ParamMode::Read
-                } else {
-                    ParamMode::ByValue
-                },
-                ownership: self.ownership_class(
-                    self.module(),
-                    &param.ty.instantiate(&substitution),
-                    bounds,
-                ),
-            })
-            .collect();
-        let erased_return = world.interface_info(interface).requirements[requirement as usize]
-            .ret
-            .instantiate(&substitution);
-        let returns = scalar_type(&erased_return);
-        let return_ownership = self.ownership_class(self.module(), &erased_return, bounds);
-        let arms: Vec<(ConformanceId, FnId, u32)> = world
-            .conformances
-            .iter()
-            .enumerate()
-            .filter(|(_, conformance)| conformance.interface == Some(interface))
-            .map(|(index, conformance)| {
-                let implementation = conformance.implementations[requirement as usize]
-                    .expect("a conformance in a checked program implements every requirement");
-                (
-                    ConformanceId(index as u32),
-                    implementation,
-                    conformance.witnesses.len() as u32,
-                )
-            })
-            .collect();
-        if arms.is_empty() {
-            let text = format!(
-                "no type conforms to `{}`, so nothing reaches this call",
-                world.interface_info(interface).name
-            );
-            let pool = self.program.intern_string(&text);
-            let reg = self.temp();
-            self.emit_pending(Op::Str(reg, pool), span, pending);
-            self.emit_pending(Op::Panic(reg), span, pending);
-            return;
-        }
-        let dictionary = self.temp();
-        self.note_ownership(dictionary, OwnershipClass::Counted);
-        let root = self.dictionary_root(bound);
-        self.emit_pending(
-            Op::Load(
-                dictionary,
-                Operand {
-                    place: Place { root, path: 0 },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            span,
-            pending,
-        );
-        let index = self.temp();
-        self.note_ownership(index, OwnershipClass::Counted);
-        {
-            let operand = self.field_operand(dictionary, OperandMode::Copy, 0);
-            self.emit_pending(Op::Load(index, operand), span, pending)
-        };
-        let hint = self
-            .frame()
-            .scalar_hints
-            .get(dst as usize)
-            .copied()
-            .flatten();
-        let mut ends = Vec::new();
-        for (position, (id, implementation, size)) in arms.iter().copied().enumerate() {
-            let next = if position + 1 < arms.len() {
-                let wanted = self.temp();
-                self.emit_pending(Op::Int(wanted, i64::from(id.0)), span, pending);
-                let same = self.temp();
-                self.emit_pending(Op::Eq(same, index, wanted), span, pending);
-                Some(self.emit_pending(Op::JumpIfFalse(same, 0), span, pending))
-            } else {
-                None
-            };
-            for nested in 0..size {
-                self.note_ownership(window + count + nested, OwnershipClass::Counted);
-                {
-                    let operand = self.field_operand(dictionary, OperandMode::Copy, 1 + nested);
-                    self.emit_pending(Op::Load(window + count + nested, operand), span, pending)
-                };
-            }
-            let target = if hint.flatten() == returns {
-                if let Some(hint) = hint {
-                    self.set_scalar_hint(dst, hint);
-                }
-                dst
-            } else {
-                let result = self.temp();
-                self.set_scalar_hint(result, returns);
-                result
-            };
-            self.note_ownership(target, return_ownership);
-            let declaration = self.program.dictionary_calls.len() as u32;
-            self.program
-                .dictionary_calls
-                .push(crate::vm::code::DictionaryCallDecl {
-                    function: implementation,
-                    params: erased
-                        .iter()
-                        .copied()
-                        .chain((0..size).map(|_| ParamDecl {
-                            mode: ParamMode::ByValue,
-                            ownership: OwnershipClass::Counted,
-                        }))
-                        .collect(),
-                });
-            self.emit_pending(
-                Op::Call(
-                    target,
-                    Callee::Dictionary(declaration),
-                    window,
-                    count + size,
-                    table,
-                ),
-                span,
-                pending,
-            );
-            if target != dst {
-                self.emit(
-                    Op::Assign(dst, Operand::local(target, OperandMode::Move)),
-                    span,
-                );
-            }
-            if let Some(next) = next {
-                ends.push(self.emit(Op::Jump(0), span));
-                let here = self.here();
-                self.patch(next, here);
-            }
-        }
-        let end = self.here();
-        for jump in ends {
-            self.patch(jump, end);
-        }
-    }
-
     /// The `Err` a converting `try` returns: the operand's error moves into
     /// the conversion the checker chose, and its result is wrapped in `Err`.
     pub(super) fn convert_error(
@@ -698,6 +429,269 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
+    /// The registers a call's window holds after its arguments: one per
+    /// dictionary it passes.
+    fn dictionary_registers(&self, target: CallTarget) -> u32 {
+        let world = &self.checked.world;
+        match target {
+            CallTarget::Fn(id) => world.fn_info(id).witnesses.len() as u32,
+            CallTarget::Requirement { interface, .. } => world
+                .conformances
+                .iter()
+                .filter(|conformance| conformance.interface == Some(interface))
+                .map(|conformance| conformance.witnesses.len() as u32)
+                .max()
+                .unwrap_or(0),
+            _ => 0,
+        }
+    }
+
+    /// Builds the dictionaries a call passes into the registers from `first`
+    /// on, and says how many there are. Each is a tuple of its conformance's
+    /// index and the dictionaries for that conformance's own bounds.
+    fn pass_dictionaries(
+        &mut self,
+        first: Reg,
+        steps: &[Evidence],
+        span: Span,
+        pending: &[CleanupDrop],
+    ) -> u32 {
+        let mut open: Vec<OpenDictionary> = Vec::new();
+        let mut passed = 0;
+        for step in steps {
+            let dst = match open.last() {
+                Some(parent) => parent.start + 1 + parent.filled,
+                None => first + passed,
+            };
+            self.note_ownership(dst, OwnershipClass::Counted);
+            match *step {
+                Evidence::Bound(bound) => {
+                    let root = self.dictionary_root(bound);
+                    self.emit_pending(
+                        Op::Load(
+                            dst,
+                            Operand {
+                                place: Place { root, path: 0 },
+                                mode: OperandMode::Copy,
+                            },
+                        ),
+                        span,
+                        pending,
+                    );
+                }
+                Evidence::Conformance(id) => {
+                    let size = self.checked.world.conformance_info(id).witnesses.len() as u32;
+                    let start = self.temps(1 + size);
+                    self.emit_pending(Op::Int(start, i64::from(id.0)), span, pending);
+                    if size > 0 {
+                        open.push(OpenDictionary {
+                            dst,
+                            start,
+                            size,
+                            filled: 0,
+                        });
+                        continue;
+                    }
+                    self.emit_pending(Op::Tuple(dst, start, 1), span, pending);
+                }
+            }
+            loop {
+                let Some(parent) = open.last_mut() else {
+                    passed += 1;
+                    break;
+                };
+                parent.filled += 1;
+                if parent.filled < parent.size {
+                    break;
+                }
+                let done = open.pop().expect("an open dictionary");
+                self.emit_pending(
+                    Op::Tuple(done.dst, done.start, 1 + done.size),
+                    span,
+                    pending,
+                );
+            }
+        }
+        passed
+    }
+
+    /// Calls the implementation the dictionary for `bound` names: it compares
+    /// the dictionary's conformance with each conformance to the interface,
+    /// and passes the dictionaries for that conformance's own bounds after the
+    /// arguments.
+    fn call_through_bound(
+        &mut self,
+        call: BoundCall,
+        interface: crate::check::types::InterfaceId,
+        requirement: u32,
+        bound: u32,
+        pending: &[CleanupDrop],
+    ) {
+        let BoundCall {
+            dst,
+            window,
+            count,
+            table,
+            span,
+        } = call;
+        let checked = self.checked;
+        let world = &checked.world;
+        let lexical = self
+            .frame()
+            .lexical_fn
+            .expect("a requirement has a named lexical witness owner");
+        let witness = &world.fn_info(lexical).witnesses[bound as usize];
+        let mut substitution = witness.args.clone();
+        substitution.push(Ty::Param(witness.param));
+        let bounds = &self.frames.last().expect("a body").param_bounds;
+        let erased: Vec<ParamDecl> = world.interface_info(interface).requirements
+            [requirement as usize]
+            .params
+            .iter()
+            .map(|param| ParamDecl {
+                mode: if param.inout {
+                    ParamMode::Inout
+                } else if param.read {
+                    ParamMode::Read
+                } else {
+                    ParamMode::ByValue
+                },
+                ownership: self.ownership_class(
+                    self.module(),
+                    &param.ty.instantiate(&substitution),
+                    bounds,
+                ),
+            })
+            .collect();
+        let erased_return = world.interface_info(interface).requirements[requirement as usize]
+            .ret
+            .instantiate(&substitution);
+        let returns = scalar_type(&erased_return);
+        let return_ownership = self.ownership_class(self.module(), &erased_return, bounds);
+        let arms: Vec<(ConformanceId, FnId, u32)> = world
+            .conformances
+            .iter()
+            .enumerate()
+            .filter(|(_, conformance)| conformance.interface == Some(interface))
+            .map(|(index, conformance)| {
+                let implementation = conformance.implementations[requirement as usize]
+                    .expect("a conformance in a checked program implements every requirement");
+                (
+                    ConformanceId(index as u32),
+                    implementation,
+                    conformance.witnesses.len() as u32,
+                )
+            })
+            .collect();
+        if arms.is_empty() {
+            let text = format!(
+                "no type conforms to `{}`, so nothing reaches this call",
+                world.interface_info(interface).name
+            );
+            let pool = self.program.intern_string(&text);
+            let reg = self.temp();
+            self.emit_pending(Op::Str(reg, pool), span, pending);
+            self.emit_pending(Op::Panic(reg), span, pending);
+            return;
+        }
+        let dictionary = self.temp();
+        self.note_ownership(dictionary, OwnershipClass::Counted);
+        let root = self.dictionary_root(bound);
+        self.emit_pending(
+            Op::Load(
+                dictionary,
+                Operand {
+                    place: Place { root, path: 0 },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            span,
+            pending,
+        );
+        let index = self.temp();
+        self.note_ownership(index, OwnershipClass::Counted);
+        {
+            let operand = self.field_operand(dictionary, OperandMode::Copy, 0);
+            self.emit_pending(Op::Load(index, operand), span, pending)
+        };
+        let hint = self
+            .frame()
+            .scalar_hints
+            .get(dst as usize)
+            .copied()
+            .flatten();
+        let mut ends = Vec::new();
+        for (position, (id, implementation, size)) in arms.iter().copied().enumerate() {
+            let next = if position + 1 < arms.len() {
+                let wanted = self.temp();
+                self.emit_pending(Op::Int(wanted, i64::from(id.0)), span, pending);
+                let same = self.temp();
+                self.emit_pending(Op::Eq(same, index, wanted), span, pending);
+                Some(self.emit_pending(Op::JumpIfFalse(same, 0), span, pending))
+            } else {
+                None
+            };
+            for nested in 0..size {
+                self.note_ownership(window + count + nested, OwnershipClass::Counted);
+                {
+                    let operand = self.field_operand(dictionary, OperandMode::Copy, 1 + nested);
+                    self.emit_pending(Op::Load(window + count + nested, operand), span, pending)
+                };
+            }
+            let target = if hint.flatten() == returns {
+                if let Some(hint) = hint {
+                    self.set_scalar_hint(dst, hint);
+                }
+                dst
+            } else {
+                let result = self.temp();
+                self.set_scalar_hint(result, returns);
+                result
+            };
+            self.note_ownership(target, return_ownership);
+            let declaration = self.program.dictionary_calls.len() as u32;
+            self.program
+                .dictionary_calls
+                .push(crate::vm::code::DictionaryCallDecl {
+                    function: implementation,
+                    params: erased
+                        .iter()
+                        .copied()
+                        .chain((0..size).map(|_| ParamDecl {
+                            mode: ParamMode::ByValue,
+                            ownership: OwnershipClass::Counted,
+                        }))
+                        .collect(),
+                });
+            self.emit_pending(
+                Op::Call(
+                    target,
+                    Callee::Dictionary(declaration),
+                    window,
+                    count + size,
+                    table,
+                ),
+                span,
+                pending,
+            );
+            if target != dst {
+                self.emit(
+                    Op::Assign(dst, Operand::local(target, OperandMode::Move)),
+                    span,
+                );
+            }
+            if let Some(next) = next {
+                ends.push(self.emit(Op::Jump(0), span));
+                let here = self.here();
+                self.patch(next, here);
+            }
+        }
+        let end = self.here();
+        for jump in ends {
+            self.patch(jump, end);
+        }
+    }
+
     fn call_arguments(&mut self, mut state: CallState) {
         if let Some((index, arg)) = state.args.next() {
             let module = state.module;
@@ -808,55 +802,10 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    /// The base value becomes the result, and each replacement is written into
-    /// it: storage nothing else holds is reused in place.
-    fn struct_update(
-        &mut self,
-        expr: ExprId,
-        sources: &[ArgSource],
-        given: &[Reg],
-        dst: Reg,
-        pending: &mut [CleanupDrop],
-        span: Span,
-    ) {
-        let module = self.module();
-        let args = match &self.ast(module).expr(expr).kind {
-            ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => args.clone(),
-            _ => unreachable!("an update is a call"),
-        };
-        self.seat_call_arg(pending, dst, given[0], false, span);
-        for (field, source) in sources.iter().enumerate() {
-            let ArgSource::Given(index) = *source else {
-                unreachable!("an update field is given or kept")
-            };
-            if index == 0 {
-                continue;
-            }
-            let src = given[index as usize];
-            let mode = if pending.iter().any(|drop| drop.slot == src) {
-                OperandMode::Move
-            } else {
-                OperandMode::Copy
-            };
-            let arg = &args[index as usize];
-            let end = self.ast(module).expr(arg.value).span;
-            let at = Span::new(
-                arg.label
-                    .as_ref()
-                    .map_or(end.start, |label| label.span.start),
-                end.end,
-            );
-            let path = self.intern_path(vec![Proj::Field(field as u32)]);
-            self.emit(
-                Op::WritePath(
-                    Place {
-                        root: Root::Local(dst),
-                        path,
-                    },
-                    Operand::local(src, mode),
-                ),
-                at,
-            );
+    fn dictionary_root(&mut self, bound: u32) -> Root {
+        match self.frame().dictionaries {
+            Some(first) => Root::Local(first + bound),
+            None => Root::Capture(bound),
         }
     }
 
@@ -1078,5 +1027,57 @@ impl<'checked> Compiler<'checked> {
             self.patch(jump_end, end);
         }
         self.release(mark);
+    }
+
+    /// The base value becomes the result, and each replacement is written into
+    /// it: storage nothing else holds is reused in place.
+    fn struct_update(
+        &mut self,
+        expr: ExprId,
+        sources: &[ArgSource],
+        given: &[Reg],
+        dst: Reg,
+        pending: &mut [CleanupDrop],
+        span: Span,
+    ) {
+        let module = self.module();
+        let args = match &self.ast(module).expr(expr).kind {
+            ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => args.clone(),
+            _ => unreachable!("an update is a call"),
+        };
+        self.seat_call_arg(pending, dst, given[0], false, span);
+        for (field, source) in sources.iter().enumerate() {
+            let ArgSource::Given(index) = *source else {
+                unreachable!("an update field is given or kept")
+            };
+            if index == 0 {
+                continue;
+            }
+            let src = given[index as usize];
+            let mode = if pending.iter().any(|drop| drop.slot == src) {
+                OperandMode::Move
+            } else {
+                OperandMode::Copy
+            };
+            let arg = &args[index as usize];
+            let end = self.ast(module).expr(arg.value).span;
+            let at = Span::new(
+                arg.label
+                    .as_ref()
+                    .map_or(end.start, |label| label.span.start),
+                end.end,
+            );
+            let path = self.intern_path(vec![Proj::Field(field as u32)]);
+            self.emit(
+                Op::WritePath(
+                    Place {
+                        root: Root::Local(dst),
+                        path,
+                    },
+                    Operand::local(src, mode),
+                ),
+                at,
+            );
+        }
     }
 }

@@ -22,43 +22,6 @@ use super::operation::{self, Active, Bound, Request};
 const PUBLICATION_WORK: u64 = 1 + 1 + 1 + 1;
 const PUBLICATION_NODES: u64 = 1;
 
-/// `key`'s result in this operation: the request's own, the one the database
-/// published, or one computed and published here.
-pub(super) fn phase(
-    db: &dyn Db,
-    key: PhaseKey,
-    compute: impl FnOnce(&PhaseMeter<'_>) -> Result<(PhaseValue, PhaseDependencies), CompilerError>,
-) -> Result<Arc<CompletedPhase>, CompilerError> {
-    let active = operation::context(db);
-    if let Some(node) = active.bound.ledger()?.lookup(active.role, key)? {
-        return Ok(node);
-    }
-    if let Some(node) = active
-        .bound
-        .store()
-        .published(active.request.control(), key)?
-    {
-        return active.bound.ledger()?.admit(active.role, node);
-    }
-    if !active.speculative {
-        count(db, key);
-    }
-    let meter = PhaseMeter::begin(db, key)?;
-    let (value, dependencies) = compute(&meter)?;
-    meter.finish(value, dependencies)
-}
-
-fn count(db: &dyn Db, key: PhaseKey) {
-    let counters = db.query_counters();
-    let counter = match key {
-        PhaseKey::Lex(_) => &counters.lex,
-        PhaseKey::Parse(_) => &counters.parse,
-        PhaseKey::Lower(_) => &counters.lower,
-        PhaseKey::Analyze { .. } => &counters.analyze,
-    };
-    counter.fetch_add(1, Ordering::Relaxed);
-}
-
 pub(crate) struct PhaseMeter<'db> {
     request: Request,
     bound: Bound,
@@ -80,33 +43,10 @@ impl<'db> PhaseMeter<'db> {
         Ok(meter)
     }
 
-    fn begin_with_control(
-        active: Active,
-        key: PhaseKey,
-        phase_control: CompilerControl,
-    ) -> Result<Self, CompilerError> {
-        let account = active.bound.ledger()?.begin(active.role, key)?;
-        Ok(Self {
-            request: active.request,
-            bound: active.bound,
-            role: active.role,
-            key,
-            account,
-            phase_control,
-            database: PhantomData,
-        })
-    }
-
     pub(crate) fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         self.bound
             .ledger()?
             .precharge_with(&self.phase_control, &self.account, usage)
-    }
-
-    fn exclusive(&self) -> Result<CompilerUsage, CompilerError> {
-        self.bound
-            .ledger()?
-            .charged_with(&self.phase_control, &self.account)
     }
 
     pub(crate) fn work(&self, work: u64) -> Result<(), CompilerError> {
@@ -175,6 +115,29 @@ impl<'db> PhaseMeter<'db> {
         self.phase_control.stop(error.clone());
         self.phase_control.stop_reason().unwrap_or(error)
     }
+
+    fn begin_with_control(
+        active: Active,
+        key: PhaseKey,
+        phase_control: CompilerControl,
+    ) -> Result<Self, CompilerError> {
+        let account = active.bound.ledger()?.begin(active.role, key)?;
+        Ok(Self {
+            request: active.request,
+            bound: active.bound,
+            role: active.role,
+            key,
+            account,
+            phase_control,
+            database: PhantomData,
+        })
+    }
+
+    fn exclusive(&self) -> Result<CompilerUsage, CompilerError> {
+        self.bound
+            .ledger()?
+            .charged_with(&self.phase_control, &self.account)
+    }
 }
 
 impl crate::compiler_control::materialize::Budget for PhaseMeter<'_> {
@@ -203,8 +166,31 @@ impl crate::compiler_control::materialize::Budget for PhaseMeter<'_> {
     }
 }
 
-#[cfg(test)]
-mod tests;
+/// `key`'s result in this operation: the request's own, the one the database
+/// published, or one computed and published here.
+pub(super) fn phase(
+    db: &dyn Db,
+    key: PhaseKey,
+    compute: impl FnOnce(&PhaseMeter<'_>) -> Result<(PhaseValue, PhaseDependencies), CompilerError>,
+) -> Result<Arc<CompletedPhase>, CompilerError> {
+    let active = operation::context(db);
+    if let Some(node) = active.bound.ledger()?.lookup(active.role, key)? {
+        return Ok(node);
+    }
+    if let Some(node) = active
+        .bound
+        .store()
+        .published(active.request.control(), key)?
+    {
+        return active.bound.ledger()?.admit(active.role, node);
+    }
+    if !active.speculative {
+        count(db, key);
+    }
+    let meter = PhaseMeter::begin(db, key)?;
+    let (value, dependencies) = compute(&meter)?;
+    meter.finish(value, dependencies)
+}
 
 #[cfg(test)]
 pub(crate) fn with_test_meter<T>(
@@ -245,3 +231,17 @@ pub(crate) fn with_test_meter<T>(
     });
     (result, phase_control.usage())
 }
+
+fn count(db: &dyn Db, key: PhaseKey) {
+    let counters = db.query_counters();
+    let counter = match key {
+        PhaseKey::Lex(_) => &counters.lex,
+        PhaseKey::Parse(_) => &counters.parse,
+        PhaseKey::Lower(_) => &counters.lower,
+        PhaseKey::Analyze { .. } => &counters.analyze,
+    };
+    counter.fetch_add(1, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,8 +1,9 @@
-use super::super::*;
 use crate::check::types::StructId;
 use crate::check::world::StructInfo;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
+
+use super::super::*;
 
 fn profile(work: u64, storage: u64) -> CompilerProfile {
     CompilerLimits {

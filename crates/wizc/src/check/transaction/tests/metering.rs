@@ -3,10 +3,194 @@ use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
-use super::super::retire::{Publication, Transferred, prepare_transfer};
-use super::super::*;
 use crate::check::types::Ty;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
+use super::super::retire::{Publication, Transferred, prepare_transfer};
+use super::super::*;
+
+#[derive(Clone, Copy)]
+enum SplitStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct SplitProbe {
+    control: CompilerControl,
+    polls: Cell<usize>,
+    stop_at: usize,
+    stop: SplitStop,
+}
+
+impl Budget for SplitProbe {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == self.stop_at {
+            match self.stop {
+                SplitStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::AllocationFailed));
+                }
+                SplitStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                }
+                SplitStop::Panic => panic!("injected transferred-list split panic"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct PublicationOwner {
+    dropped: Rc<Cell<bool>>,
+}
+
+impl Retirement for PublicationOwner {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
+impl Publication for PublicationOwner {
+    const ADMISSION_WORK: u64 = 1;
+}
+
+impl Drop for PublicationOwner {
+    fn drop(&mut self) {
+        assert!(!self.dropped.replace(true));
+    }
+}
+
+struct FailingPublicationOwner {
+    dropped: Rc<Cell<bool>>,
+}
+
+impl Retirement for FailingPublicationOwner {
+    fn retirement_work_in(&self, _budget: &dyn Budget) -> Result<u64, CompilerError> {
+        Err(CompilerError::AllocationFailed)
+    }
+}
+
+impl Publication for FailingPublicationOwner {
+    const ADMISSION_WORK: u64 = 1;
+}
+
+impl Drop for FailingPublicationOwner {
+    fn drop(&mut self) {
+        assert!(!self.dropped.replace(true));
+    }
+}
+
+struct PublicationProbe {
+    control: CompilerControl,
+    armed: Cell<bool>,
+    armed_polls: Cell<usize>,
+    stop: SplitStop,
+}
+
+impl Budget for PublicationProbe {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        if self.armed.get() {
+            let poll = self.armed_polls.get() + 1;
+            self.armed_polls.set(poll);
+            if poll == 1 {
+                match self.stop {
+                    SplitStop::Error => {
+                        return Err(self.control.stop_error(CompilerError::AllocationFailed));
+                    }
+                    SplitStop::Cancel => {
+                        assert!(self.control.cancel_handle().cancel());
+                    }
+                    SplitStop::Panic => panic!("injected journal publication panic"),
+                }
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct JournalExtendProbe {
+    control: CompilerControl,
+    polls: Cell<usize>,
+    stop: SplitStop,
+}
+
+impl Budget for JournalExtendProbe {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == 14 {
+            match self.stop {
+                SplitStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::AllocationFailed));
+                }
+                SplitStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                }
+                SplitStop::Panic => panic!("injected journal extend panic"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct CancelOnReservation(CompilerControl);
+
+impl Budget for CancelOnReservation {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.0.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        if self.0.usage().storage == 264 {
+            self.0.cancel_handle().cancel();
+        }
+        self.0.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.0.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        Budget::overflow_error(&self.0)
+    }
+}
 
 fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -41,6 +225,15 @@ fn transferred_values(
         output.push(budget, value).unwrap();
     }
     output.finish()
+}
+
+fn publication_probe(stop: SplitStop) -> PublicationProbe {
+    PublicationProbe {
+        control: CompilerControl::new(CompilerProfile::default()),
+        armed: Cell::new(false),
+        armed_polls: Cell::new(0),
+        stop,
+    }
 }
 
 #[test]
@@ -86,51 +279,6 @@ fn transferred_list_batch_has_exact_and_one_under_bills() {
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(retirement_one_under.usage(), usage(12, 320));
-}
-
-#[derive(Clone, Copy)]
-enum SplitStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct SplitProbe {
-    control: CompilerControl,
-    polls: Cell<usize>,
-    stop_at: usize,
-    stop: SplitStop,
-}
-
-impl Budget for SplitProbe {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if poll == self.stop_at {
-            match self.stop {
-                SplitStop::Error => {
-                    return Err(self.control.stop_error(CompilerError::AllocationFailed));
-                }
-                SplitStop::Cancel => {
-                    assert!(self.control.cancel_handle().cancel());
-                }
-                SplitStop::Panic => panic!("injected transferred-list split panic"),
-            }
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
 }
 
 #[test]
@@ -200,96 +348,6 @@ fn append_publication_has_exact_admission_and_one_under_refusals() {
             assert!(values.is_empty());
             assert_eq!(capacity, 0);
         }
-    }
-}
-
-struct PublicationOwner {
-    dropped: Rc<Cell<bool>>,
-}
-
-struct FailingPublicationOwner {
-    dropped: Rc<Cell<bool>>,
-}
-
-impl Retirement for FailingPublicationOwner {
-    fn retirement_work_in(&self, _budget: &dyn Budget) -> Result<u64, CompilerError> {
-        Err(CompilerError::AllocationFailed)
-    }
-}
-
-impl Publication for FailingPublicationOwner {
-    const ADMISSION_WORK: u64 = 1;
-}
-
-impl Drop for FailingPublicationOwner {
-    fn drop(&mut self) {
-        assert!(!self.dropped.replace(true));
-    }
-}
-
-impl Retirement for PublicationOwner {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
-
-impl Publication for PublicationOwner {
-    const ADMISSION_WORK: u64 = 1;
-}
-
-impl Drop for PublicationOwner {
-    fn drop(&mut self) {
-        assert!(!self.dropped.replace(true));
-    }
-}
-
-struct PublicationProbe {
-    control: CompilerControl,
-    armed: Cell<bool>,
-    armed_polls: Cell<usize>,
-    stop: SplitStop,
-}
-
-impl Budget for PublicationProbe {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        if self.armed.get() {
-            let poll = self.armed_polls.get() + 1;
-            self.armed_polls.set(poll);
-            if poll == 1 {
-                match self.stop {
-                    SplitStop::Error => {
-                        return Err(self.control.stop_error(CompilerError::AllocationFailed));
-                    }
-                    SplitStop::Cancel => {
-                        assert!(self.control.cancel_handle().cancel());
-                    }
-                    SplitStop::Panic => panic!("injected journal publication panic"),
-                }
-            }
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-fn publication_probe(stop: SplitStop) -> PublicationProbe {
-    PublicationProbe {
-        control: CompilerControl::new(CompilerProfile::default()),
-        armed: Cell::new(false),
-        armed_polls: Cell::new(0),
-        stop,
     }
 }
 
@@ -548,43 +606,6 @@ fn journal_extend_has_exact_pre_mutation_bills() {
     }
 }
 
-struct JournalExtendProbe {
-    control: CompilerControl,
-    polls: Cell<usize>,
-    stop: SplitStop,
-}
-
-impl Budget for JournalExtendProbe {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if poll == 14 {
-            match self.stop {
-                SplitStop::Error => {
-                    return Err(self.control.stop_error(CompilerError::AllocationFailed));
-                }
-                SplitStop::Cancel => {
-                    assert!(self.control.cancel_handle().cancel());
-                }
-                SplitStop::Panic => panic!("injected journal extend panic"),
-            }
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
 #[test]
 fn journal_extend_source_retirement_is_atomic_on_error_cancellation_and_panic() {
     for stop in [SplitStop::Error, SplitStop::Cancel, SplitStop::Panic] {
@@ -698,26 +719,6 @@ fn a_stopped_update_keeps_the_registered_beforeimage_until_restoration() {
     assert!(!*journal);
     assert!(journal.settled());
     assert_eq!(budget.usage(), usage(5, 296));
-}
-
-struct CancelOnReservation(CompilerControl);
-
-impl Budget for CancelOnReservation {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.0.charge(usage)
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        if self.0.usage().storage == 264 {
-            self.0.cancel_handle().cancel();
-        }
-        self.0.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.0.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        Budget::overflow_error(&self.0)
-    }
 }
 
 #[test]

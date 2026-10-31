@@ -32,11 +32,125 @@ fn main() uses io {
 }
 ";
 
+const TYPED_HOLE_SITE: &str =
+    include_str!("../../../../../../examples/site/diagnostics/typed_hole.wzi");
+
+/// What `contextFor` must report at a position, written from the program text:
+/// each linear binding in scope with its ownership, and each cleanup obligation.
+/// `None` expects ownership left unknown by a mark the program has.
+type Expected<'text> = Option<(
+    &'text [(&'text str, BindingOwnership)],
+    &'text [(&'text str, CleanupKind)],
+)>;
+
 fn session(source: &str) -> Session {
     let request = CompilerRequest::new(CompilerProfile::default());
     let session = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
     request.try_publish().unwrap();
     session
+}
+
+fn enclosing_function(session: &Session, index: usize, offset: u32) -> FnId {
+    let ast = session.modules[index].ast();
+    let (id, _) = session
+        .checked
+        .world
+        .fns
+        .iter()
+        .enumerate()
+        .filter(|(_, info)| info.module == crate::api::module_id(index))
+        .map(|(id, info)| (id, ast.expr(info.body).span))
+        .filter(|(_, body)| body.start < offset && offset <= body.end)
+        .min_by_key(|(_, body)| body.end - body.start)
+        .expect("a position inside a function body");
+    FnId(id as u32)
+}
+
+/// `contextFor` at `offset` against the program it describes, which has a
+/// `???` there (written, or inserted the way the query probes): authority from
+/// the enclosing function's row of the summary spine, and ownership and cleanup
+/// as `expected` states them.
+fn assert_context_agrees(
+    session: &Session,
+    file: &str,
+    offset: u32,
+    reopen: impl Fn(String) -> Session,
+    expected: Expected<'_>,
+) {
+    let at = format!("{file}@{offset}");
+    let context = session
+        .context_for(file, offset)
+        .unwrap()
+        .unwrap_or_else(|| panic!("{at}: not a value position"));
+    let source = session.source(file).unwrap().unwrap();
+    let (described, hole) = if source[offset as usize..].starts_with("???") {
+        (reopen(source.to_string()), offset)
+    } else {
+        let at = offset as usize;
+        (
+            reopen(format!("{}???{}", &source[..at], &source[at..])),
+            offset + 1,
+        )
+    };
+    let index = described
+        .modules
+        .iter()
+        .position(|module| module.path == file)
+        .expect("an open file");
+    let function = enclosing_function(&described, index, hole);
+    let name = &described.checked.world.fns[function.0 as usize].name;
+    let row = described
+        .effects()
+        .unwrap()
+        .into_iter()
+        .find(|row| row.module == described.modules[index].name && &row.function == name)
+        .expect("a summary row");
+    assert_eq!(
+        serde_json::to_value(&context.authority.origins).unwrap(),
+        serde_json::to_value(&row.origins).unwrap(),
+        "{at}"
+    );
+    assert!(
+        row.unknown,
+        "{at}: a hole leaves its function's summary a lower bound"
+    );
+    assert_eq!(context.authority.state, FactState::Unknown, "{at}");
+    let Some((bindings, obligations)) = expected else {
+        assert_eq!(context.ownership.state, FactState::Unknown, "{at}");
+        assert_eq!(
+            context.ownership.reason,
+            Some(super::PROGRAM_ERRORS),
+            "{at}"
+        );
+        assert!(context.ownership.bindings.is_empty(), "{at}");
+        assert_eq!(context.cleanup.state, FactState::Unknown, "{at}");
+        let marked = described
+            .diagnostics()
+            .unwrap()
+            .into_iter()
+            .any(|entry| entry.diagnostic.severity == crate::diagnostics::Severity::Error);
+        assert!(
+            marked,
+            "{at}: unknown ownership names a mark the program has"
+        );
+        return;
+    };
+    assert_eq!(context.ownership.state, FactState::Known, "{at}");
+    let projected: Vec<_> = context
+        .ownership
+        .bindings
+        .iter()
+        .map(|binding| (binding.name.as_str(), binding.ownership))
+        .collect();
+    assert_eq!(projected, bindings, "{at}");
+    assert_eq!(context.cleanup.state, FactState::Known, "{at}");
+    let obliged: Vec<_> = context
+        .cleanup
+        .obligations
+        .iter()
+        .map(|obligation| (obligation.name.as_str(), obligation.cleanup))
+        .collect();
+    assert_eq!(obliged, obligations, "{at}");
 }
 
 #[test]
@@ -184,120 +298,6 @@ fn position_facts_stop_at_budget_and_cancellation() {
             None => Ok(()),
         });
     assert!(matches!(refused, Err(CompilerError::BudgetExceeded { .. })));
-}
-
-const TYPED_HOLE_SITE: &str =
-    include_str!("../../../../../../examples/site/diagnostics/typed_hole.wzi");
-
-fn enclosing_function(session: &Session, index: usize, offset: u32) -> FnId {
-    let ast = session.modules[index].ast();
-    let (id, _) = session
-        .checked
-        .world
-        .fns
-        .iter()
-        .enumerate()
-        .filter(|(_, info)| info.module == crate::api::module_id(index))
-        .map(|(id, info)| (id, ast.expr(info.body).span))
-        .filter(|(_, body)| body.start < offset && offset <= body.end)
-        .min_by_key(|(_, body)| body.end - body.start)
-        .expect("a position inside a function body");
-    FnId(id as u32)
-}
-
-/// What `contextFor` must report at a position, written from the program text:
-/// each linear binding in scope with its ownership, and each cleanup obligation.
-/// `None` expects ownership left unknown by a mark the program has.
-type Expected<'text> = Option<(
-    &'text [(&'text str, BindingOwnership)],
-    &'text [(&'text str, CleanupKind)],
-)>;
-
-/// `contextFor` at `offset` against the program it describes, which has a
-/// `???` there (written, or inserted the way the query probes): authority from
-/// the enclosing function's row of the summary spine, and ownership and cleanup
-/// as `expected` states them.
-fn assert_context_agrees(
-    session: &Session,
-    file: &str,
-    offset: u32,
-    reopen: impl Fn(String) -> Session,
-    expected: Expected<'_>,
-) {
-    let at = format!("{file}@{offset}");
-    let context = session
-        .context_for(file, offset)
-        .unwrap()
-        .unwrap_or_else(|| panic!("{at}: not a value position"));
-    let source = session.source(file).unwrap().unwrap();
-    let (described, hole) = if source[offset as usize..].starts_with("???") {
-        (reopen(source.to_string()), offset)
-    } else {
-        let at = offset as usize;
-        (
-            reopen(format!("{}???{}", &source[..at], &source[at..])),
-            offset + 1,
-        )
-    };
-    let index = described
-        .modules
-        .iter()
-        .position(|module| module.path == file)
-        .expect("an open file");
-    let function = enclosing_function(&described, index, hole);
-    let name = &described.checked.world.fns[function.0 as usize].name;
-    let row = described
-        .effects()
-        .unwrap()
-        .into_iter()
-        .find(|row| row.module == described.modules[index].name && &row.function == name)
-        .expect("a summary row");
-    assert_eq!(
-        serde_json::to_value(&context.authority.origins).unwrap(),
-        serde_json::to_value(&row.origins).unwrap(),
-        "{at}"
-    );
-    assert!(
-        row.unknown,
-        "{at}: a hole leaves its function's summary a lower bound"
-    );
-    assert_eq!(context.authority.state, FactState::Unknown, "{at}");
-    let Some((bindings, obligations)) = expected else {
-        assert_eq!(context.ownership.state, FactState::Unknown, "{at}");
-        assert_eq!(
-            context.ownership.reason,
-            Some(super::PROGRAM_ERRORS),
-            "{at}"
-        );
-        assert!(context.ownership.bindings.is_empty(), "{at}");
-        assert_eq!(context.cleanup.state, FactState::Unknown, "{at}");
-        let marked = described
-            .diagnostics()
-            .unwrap()
-            .into_iter()
-            .any(|entry| entry.diagnostic.severity == crate::diagnostics::Severity::Error);
-        assert!(
-            marked,
-            "{at}: unknown ownership names a mark the program has"
-        );
-        return;
-    };
-    assert_eq!(context.ownership.state, FactState::Known, "{at}");
-    let projected: Vec<_> = context
-        .ownership
-        .bindings
-        .iter()
-        .map(|binding| (binding.name.as_str(), binding.ownership))
-        .collect();
-    assert_eq!(projected, bindings, "{at}");
-    assert_eq!(context.cleanup.state, FactState::Known, "{at}");
-    let obliged: Vec<_> = context
-        .cleanup
-        .obligations
-        .iter()
-        .map(|obligation| (obligation.name.as_str(), obligation.cleanup))
-        .collect();
-    assert_eq!(obliged, obligations, "{at}");
 }
 
 #[test]

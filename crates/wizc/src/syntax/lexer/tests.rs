@@ -1,11 +1,12 @@
+mod metering;
+
 use super::*;
 
-mod metering;
+use crate::syntax::token::TokenKind::*;
 
 fn lex(source: &str) -> Lexed {
     crate::syntax::lex(source).unwrap().as_ref().clone()
 }
-use crate::syntax::token::TokenKind::*;
 
 fn kinds(source: &str) -> Vec<TokenKind> {
     let lexed = lex(source);

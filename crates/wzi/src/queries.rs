@@ -9,6 +9,23 @@
 //! candidates" both answer `[]`; LSP keeps that distinction through the typed
 //! compiler query. Widening the wire answer is an [ADR-0110] schema change.
 
+#[path = "queries/answers.rs"]
+mod answers;
+#[path = "queries/catalogue.rs"]
+mod catalogue;
+#[path = "queries/edit.rs"]
+mod edit;
+#[path = "queries/limits.rs"]
+mod limits;
+
+#[cfg(test)]
+pub(crate) use answers::publish_prepared_query;
+pub(crate) use answers::{
+    QueryAnswer, QueryError, SUSPENSION_NOTE, prepare_query_answer, prepare_query_error,
+    rename_query_error, request_error,
+};
+pub(crate) use catalogue::{ParamRule, ParamType, QUERIES, Query};
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -18,21 +35,6 @@ use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
 
-#[path = "queries/answers.rs"]
-mod answers;
-#[path = "queries/catalogue.rs"]
-mod catalogue;
-#[path = "queries/edit.rs"]
-mod edit;
-#[path = "queries/limits.rs"]
-mod limits;
-#[cfg(test)]
-pub(crate) use answers::publish_prepared_query;
-pub(crate) use answers::{
-    QueryAnswer, QueryError, SUSPENSION_NOTE, prepare_query_answer, prepare_query_error,
-    rename_query_error, request_error,
-};
-pub(crate) use catalogue::{ParamRule, ParamType, QUERIES, Query};
 use catalogue::{QueryKind, number, validate_query, value_text};
 use edit::BufferChange;
 use limits::{
@@ -57,145 +59,6 @@ pub(crate) struct Service {
     limits: ServiceLimits,
 }
 
-struct OpenProgram {
-    target: ProgramTarget,
-    session: Session,
-}
-
-#[derive(Clone, Copy)]
-enum WorkspacePrograms<'open_program> {
-    Published(&'open_program [OpenProgram]),
-    Prepared(&'open_program [ProgramView<'open_program>]),
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct WorkspaceView<'programs> {
-    programs: WorkspacePrograms<'programs>,
-    current: Option<usize>,
-}
-
-impl<'programs> WorkspaceView<'programs> {
-    fn len(self) -> usize {
-        match self.programs {
-            WorkspacePrograms::Published(programs) => programs.len(),
-            WorkspacePrograms::Prepared(programs) => programs.len(),
-        }
-    }
-
-    fn get(self, index: usize) -> Option<ProgramView<'programs>> {
-        match self.programs {
-            WorkspacePrograms::Published(programs) => {
-                programs.get(index).map(|program| program.session.view())
-            }
-            WorkspacePrograms::Prepared(programs) => programs.get(index).copied(),
-        }
-    }
-
-    pub(crate) fn sessions(self) -> impl ExactSizeIterator<Item = ProgramView<'programs>> {
-        (0..self.len()).map(move |index| self.get(index).expect("workspace membership"))
-    }
-
-    #[cfg(test)]
-    fn find(self, file: &str) -> Option<usize> {
-        self.current
-            .filter(|index| {
-                self.get(*index)
-                    .is_some_and(|program| program.index_of(file).unwrap().is_some())
-            })
-            .or_else(|| {
-                (0..self.len()).rposition(|index| {
-                    self.get(index)
-                        .is_some_and(|program| program.index_of(file).unwrap().is_some())
-                })
-            })
-    }
-
-    fn find_with_request(
-        self,
-        request: &CompilerRequest,
-        file: &str,
-    ) -> Result<Option<usize>, CompilerError> {
-        if let Some(index) = self.current
-            && let Some(program) = self.get(index)
-            && program.index_of_with_request(request, file)?.is_some()
-        {
-            return Ok(Some(index));
-        }
-        for index in (0..self.len()).rev() {
-            request.work(1)?;
-            if let Some(program) = self.get(index)
-                && program.index_of_with_request(request, file)?.is_some()
-            {
-                return Ok(Some(index));
-            }
-        }
-        request.poll()?;
-        Ok(None)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
-        self.get(self.find(file)?)
-    }
-
-    pub(crate) fn session_of_with_request(
-        self,
-        request: &CompilerRequest,
-        file: &str,
-    ) -> Result<Option<ProgramView<'programs>>, CompilerError> {
-        match self.find_with_request(request, file)? {
-            Some(index) => Ok(self.get(index)),
-            None => Ok(None),
-        }
-    }
-
-    pub(crate) fn positions_with_request<'request>(
-        self,
-        request: &'request CompilerRequest,
-        file: &str,
-    ) -> Result<Option<SourcePositions<'request>>, QueryError> {
-        request.work(1)?;
-        if let Some(program) = self.current.and_then(|index| self.get(index))
-            && let Some(positions) = program.positions_with_request(request, file)?
-        {
-            return Ok(Some(positions));
-        }
-        for index in (0..self.len()).rev() {
-            request.work(1)?;
-            if let Some(program) = self.get(index)
-                && let Some(positions) = program.positions_with_request(request, file)?
-            {
-                return Ok(Some(positions));
-            }
-        }
-        request.poll()?;
-        Ok(None)
-    }
-
-    pub(crate) fn diagnostics(
-        self,
-        request: &CompilerRequest,
-    ) -> Result<Vec<FileDiagnostic>, QueryError> {
-        Ok(wizc::api::workspace_diagnostics_with_request(
-            request,
-            self.sessions(),
-        )?)
-    }
-}
-
-#[derive(Clone)]
-enum ProgramTarget {
-    File(PathBuf),
-    Project(PathBuf),
-    Virtual(String),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ProjectLoadFailure {
-    Stop,
-    Recover,
-}
-
 impl Service {
     pub(crate) fn new() -> Self {
         Self {
@@ -204,15 +67,6 @@ impl Service {
             current: None,
             root: None,
             limits: ServiceLimits::V1,
-        }
-    }
-
-    #[cfg(test)]
-    #[must_use]
-    fn with_limits(limits: ServiceLimits) -> Self {
-        Self {
-            limits,
-            ..Self::new()
         }
     }
 
@@ -259,15 +113,6 @@ impl Service {
         option_scalar_retirement_work(request, self.root.is_some())?;
         request.poll()?;
         Ok(work)
-    }
-
-    fn load_target(
-        &self,
-        request: &CompilerRequest,
-        target: &ProgramTarget,
-        failure: ProjectLoadFailure,
-    ) -> Result<Session, CompilerError> {
-        target.load_confined_with_failure(request, &self.buffers, self.root.as_deref(), failure)
     }
 
     /// The session that knows a file, if any.
@@ -379,19 +224,6 @@ impl Service {
         )
     }
 
-    #[cfg(test)]
-    fn find(&self, file: &str) -> Option<usize> {
-        self.view().find(file)
-    }
-
-    fn find_with_request(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-    ) -> Result<Option<usize>, CompilerError> {
-        self.view().find_with_request(request, file)
-    }
-
     /// Runs one query. `Err` is a message for the client, never a panic: a
     /// service that dies on a malformed request is a service an editor cannot
     /// keep open.
@@ -451,129 +283,6 @@ impl Service {
             ProjectLoadFailure::Recover,
             prepare,
         )
-    }
-
-    fn open_target_prepared_with_request<'request, R>(
-        &mut self,
-        request: &'request CompilerRequest,
-        target: ProgramTarget,
-        failure: ProjectLoadFailure,
-        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
-    ) -> Result<R, QueryError> {
-        if let Some(root) = &self.root {
-            match &target {
-                ProgramTarget::File(path) | ProgramTarget::Project(path) => {
-                    root.admit_with_request(request, path)?;
-                }
-                ProgramTarget::Virtual(_) => {}
-            }
-        }
-        let mut existing = None;
-        for (index, program) in self.programs.iter().enumerate() {
-            request.work(1)?;
-            if program.target.same_as_with_request(request, &target)? {
-                existing = Some(index);
-                break;
-            }
-        }
-        if let Some(index) = existing {
-            let files = self.programs[index]
-                .session
-                .view()
-                .files_with_request(request)?;
-            let response = prepare_query_answer(
-                request,
-                QueryAnswer::Files {
-                    files,
-                    workspace: None,
-                },
-                prepare,
-            )?;
-            request.work(1)?;
-            request.try_publish()?;
-            self.current = Some(index);
-            return Ok(response);
-        }
-        let session = self.load_target(request, &target, failure)?;
-        let abandoned_retirement = open_program_after_target_retirement_work(request, &session)?;
-        request.work(abandoned_retirement)?;
-        let files = session.view().files_with_request(request)?;
-        let retained =
-            collect_program_membership_with_request(request, self.programs.len(), |index| {
-                let program = &self.programs[index];
-                let keep = match (&target, &program.target) {
-                    (ProgramTarget::Project(_), ProgramTarget::File(entry)) => session
-                        .index_of_with_request(request, path_text_with_request(request, entry)?)?
-                        .is_none(),
-                    _ => true,
-                };
-                Ok(keep)
-            })?;
-        let required = self
-            .programs
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
-        charge_program_membership_retirement_walk(request, &retained)?;
-        let mut committed_retirement = 0;
-        for (program, keep) in self.programs.iter().zip(&retained) {
-            request.work(1)?;
-            if !keep {
-                committed_retirement = add_retirement_work(
-                    request,
-                    committed_retirement,
-                    open_program_retirement_work(request, program)?,
-                )?;
-            }
-        }
-        let commit_work = u64::try_from(self.programs.len())
-            .map_err(|_| request.fail(CompilerError::AllocationFailed))?
-            .checked_add(4)
-            .and_then(|work| work.checked_add(committed_retirement))
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
-        request.work(commit_work)?;
-        let mut next_programs = Vec::new();
-        let mut next_capacity = 0;
-        request.reserve_vec(&mut next_programs, &mut next_capacity, required)?;
-        let target_text_bytes = resident_target_text_bytes(
-            request,
-            self.programs
-                .iter()
-                .zip(&retained)
-                .filter_map(|(program, keep)| keep.then_some(&program.target))
-                .chain(std::iter::once(&target)),
-        )?;
-        self.limits.admit(
-            request,
-            self.programs
-                .iter()
-                .zip(&retained)
-                .filter(|(_, keep)| **keep)
-                .map(|(program, _)| program.session.retained_input_usage_with_request(request))
-                .chain(std::iter::once(
-                    session.retained_input_usage_with_request(request),
-                )),
-            target_text_bytes,
-            &self.buffers,
-        )?;
-        let response = prepare_query_answer(
-            request,
-            QueryAnswer::Files {
-                files,
-                workspace: None,
-            },
-            prepare,
-        )?;
-        request.try_publish()?;
-        for (program, keep) in std::mem::take(&mut self.programs).into_iter().zip(retained) {
-            if keep {
-                next_programs.push(program);
-            }
-        }
-        next_programs.push(OpenProgram { target, session });
-        self.programs = next_programs;
-        self.current = Some(self.programs.len() - 1);
-        Ok(response)
     }
 
     pub(crate) fn call_prepared_with_request<'request, R>(
@@ -727,6 +436,154 @@ impl Service {
         let kind = validate_query(request, method, params, transport_params)?;
         let answer = self.read_query(request, kind, params)?;
         prepare_query_answer(request, answer, |answer| Ok(answer.to_value()))
+    }
+
+    pub(crate) fn for_file_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<&Session, QueryError> {
+        self.any_open_with_request(request)?;
+        match self.find_with_request(request, file)? {
+            Some(index) => Ok(&self.programs[index].session),
+            None => Err(request_error(request, format_args!("`{file}` is not open"))),
+        }
+    }
+
+    #[cfg(test)]
+    fn find(&self, file: &str) -> Option<usize> {
+        self.view().find(file)
+    }
+
+    fn open_target_prepared_with_request<'request, R>(
+        &mut self,
+        request: &'request CompilerRequest,
+        target: ProgramTarget,
+        failure: ProjectLoadFailure,
+        prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
+    ) -> Result<R, QueryError> {
+        if let Some(root) = &self.root {
+            match &target {
+                ProgramTarget::File(path) | ProgramTarget::Project(path) => {
+                    root.admit_with_request(request, path)?;
+                }
+                ProgramTarget::Virtual(_) => {}
+            }
+        }
+        let mut existing = None;
+        for (index, program) in self.programs.iter().enumerate() {
+            request.work(1)?;
+            if program.target.same_as_with_request(request, &target)? {
+                existing = Some(index);
+                break;
+            }
+        }
+        if let Some(index) = existing {
+            let files = self.programs[index]
+                .session
+                .view()
+                .files_with_request(request)?;
+            let response = prepare_query_answer(
+                request,
+                QueryAnswer::Files {
+                    files,
+                    workspace: None,
+                },
+                prepare,
+            )?;
+            request.work(1)?;
+            request.try_publish()?;
+            self.current = Some(index);
+            return Ok(response);
+        }
+        let session = self.load_target(request, &target, failure)?;
+        let abandoned_retirement = open_program_after_target_retirement_work(request, &session)?;
+        request.work(abandoned_retirement)?;
+        let files = session.view().files_with_request(request)?;
+        let retained =
+            collect_program_membership_with_request(request, self.programs.len(), |index| {
+                let program = &self.programs[index];
+                let keep = match (&target, &program.target) {
+                    (ProgramTarget::Project(_), ProgramTarget::File(entry)) => session
+                        .index_of_with_request(request, path_text_with_request(request, entry)?)?
+                        .is_none(),
+                    _ => true,
+                };
+                Ok(keep)
+            })?;
+        let required = self
+            .programs
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        charge_program_membership_retirement_walk(request, &retained)?;
+        let mut committed_retirement = 0;
+        for (program, keep) in self.programs.iter().zip(&retained) {
+            request.work(1)?;
+            if !keep {
+                committed_retirement = add_retirement_work(
+                    request,
+                    committed_retirement,
+                    open_program_retirement_work(request, program)?,
+                )?;
+            }
+        }
+        let commit_work = u64::try_from(self.programs.len())
+            .map_err(|_| request.fail(CompilerError::AllocationFailed))?
+            .checked_add(4)
+            .and_then(|work| work.checked_add(committed_retirement))
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        request.work(commit_work)?;
+        let mut next_programs = Vec::new();
+        let mut next_capacity = 0;
+        request.reserve_vec(&mut next_programs, &mut next_capacity, required)?;
+        let target_text_bytes = resident_target_text_bytes(
+            request,
+            self.programs
+                .iter()
+                .zip(&retained)
+                .filter_map(|(program, keep)| keep.then_some(&program.target))
+                .chain(std::iter::once(&target)),
+        )?;
+        self.limits.admit(
+            request,
+            self.programs
+                .iter()
+                .zip(&retained)
+                .filter(|(_, keep)| **keep)
+                .map(|(program, _)| program.session.retained_input_usage_with_request(request))
+                .chain(std::iter::once(
+                    session.retained_input_usage_with_request(request),
+                )),
+            target_text_bytes,
+            &self.buffers,
+        )?;
+        let response = prepare_query_answer(
+            request,
+            QueryAnswer::Files {
+                files,
+                workspace: None,
+            },
+            prepare,
+        )?;
+        request.try_publish()?;
+        for (program, keep) in std::mem::take(&mut self.programs).into_iter().zip(retained) {
+            if keep {
+                next_programs.push(program);
+            }
+        }
+        next_programs.push(OpenProgram { target, session });
+        self.programs = next_programs;
+        self.current = Some(self.programs.len() - 1);
+        Ok(response)
+    }
+
+    fn find_with_request(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<usize>, CompilerError> {
+        self.view().find_with_request(request, file)
     }
 
     fn read_query<'request>(
@@ -962,16 +819,13 @@ impl Service {
         Ok(())
     }
 
-    pub(crate) fn for_file_with_request(
+    fn load_target(
         &self,
         request: &CompilerRequest,
-        file: &str,
-    ) -> Result<&Session, QueryError> {
-        self.any_open_with_request(request)?;
-        match self.find_with_request(request, file)? {
-            Some(index) => Ok(&self.programs[index].session),
-            None => Err(request_error(request, format_args!("`{file}` is not open"))),
-        }
+        target: &ProgramTarget,
+        failure: ProjectLoadFailure,
+    ) -> Result<Session, CompilerError> {
+        target.load_confined_with_failure(request, &self.buffers, self.root.as_deref(), failure)
     }
 
     /// A file and an offset from an editor's line and column.
@@ -1016,6 +870,154 @@ impl Service {
         })?;
         Ok((file, offset))
     }
+
+    #[cfg(test)]
+    #[must_use]
+    fn with_limits(limits: ServiceLimits) -> Self {
+        Self {
+            limits,
+            ..Self::new()
+        }
+    }
+}
+
+impl Default for Service {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+struct OpenProgram {
+    target: ProgramTarget,
+    session: Session,
+}
+
+#[derive(Clone, Copy)]
+enum WorkspacePrograms<'open_program> {
+    Published(&'open_program [OpenProgram]),
+    Prepared(&'open_program [ProgramView<'open_program>]),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct WorkspaceView<'programs> {
+    programs: WorkspacePrograms<'programs>,
+    current: Option<usize>,
+}
+
+impl<'programs> WorkspaceView<'programs> {
+    pub(crate) fn sessions(self) -> impl ExactSizeIterator<Item = ProgramView<'programs>> {
+        (0..self.len()).map(move |index| self.get(index).expect("workspace membership"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
+        self.get(self.find(file)?)
+    }
+
+    pub(crate) fn session_of_with_request(
+        self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<ProgramView<'programs>>, CompilerError> {
+        match self.find_with_request(request, file)? {
+            Some(index) => Ok(self.get(index)),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn positions_with_request<'request>(
+        self,
+        request: &'request CompilerRequest,
+        file: &str,
+    ) -> Result<Option<SourcePositions<'request>>, QueryError> {
+        request.work(1)?;
+        if let Some(program) = self.current.and_then(|index| self.get(index))
+            && let Some(positions) = program.positions_with_request(request, file)?
+        {
+            return Ok(Some(positions));
+        }
+        for index in (0..self.len()).rev() {
+            request.work(1)?;
+            if let Some(program) = self.get(index)
+                && let Some(positions) = program.positions_with_request(request, file)?
+            {
+                return Ok(Some(positions));
+            }
+        }
+        request.poll()?;
+        Ok(None)
+    }
+
+    pub(crate) fn diagnostics(
+        self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<FileDiagnostic>, QueryError> {
+        Ok(wizc::api::workspace_diagnostics_with_request(
+            request,
+            self.sessions(),
+        )?)
+    }
+
+    fn len(self) -> usize {
+        match self.programs {
+            WorkspacePrograms::Published(programs) => programs.len(),
+            WorkspacePrograms::Prepared(programs) => programs.len(),
+        }
+    }
+
+    fn get(self, index: usize) -> Option<ProgramView<'programs>> {
+        match self.programs {
+            WorkspacePrograms::Published(programs) => {
+                programs.get(index).map(|program| program.session.view())
+            }
+            WorkspacePrograms::Prepared(programs) => programs.get(index).copied(),
+        }
+    }
+
+    #[cfg(test)]
+    fn find(self, file: &str) -> Option<usize> {
+        self.current
+            .filter(|index| {
+                self.get(*index)
+                    .is_some_and(|program| program.index_of(file).unwrap().is_some())
+            })
+            .or_else(|| {
+                (0..self.len()).rposition(|index| {
+                    self.get(index)
+                        .is_some_and(|program| program.index_of(file).unwrap().is_some())
+                })
+            })
+    }
+
+    fn find_with_request(
+        self,
+        request: &CompilerRequest,
+        file: &str,
+    ) -> Result<Option<usize>, CompilerError> {
+        if let Some(index) = self.current
+            && let Some(program) = self.get(index)
+            && program.index_of_with_request(request, file)?.is_some()
+        {
+            return Ok(Some(index));
+        }
+        for index in (0..self.len()).rev() {
+            request.work(1)?;
+            if let Some(program) = self.get(index)
+                && program.index_of_with_request(request, file)?.is_some()
+            {
+                return Ok(Some(index));
+            }
+        }
+        request.poll()?;
+        Ok(None)
+    }
+}
+
+#[derive(Clone)]
+enum ProgramTarget {
+    File(PathBuf),
+    Project(PathBuf),
+    Virtual(String),
 }
 
 impl ProgramTarget {
@@ -1113,10 +1115,10 @@ impl ProgramTarget {
     }
 }
 
-impl Default for Service {
-    fn default() -> Self {
-        Self::new()
-    }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProjectLoadFailure {
+    Stop,
+    Recover,
 }
 
 fn path_text_with_request<'path>(

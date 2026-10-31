@@ -1,8 +1,11 @@
-use super::super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use tests::MAIN;
+
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
+use super::super::*;
 
 #[derive(Clone, Copy)]
 enum Stop {
@@ -72,6 +75,10 @@ fn control(work: u64, storage: u64) -> CompilerControl {
         .validate()
         .unwrap(),
     )
+}
+
+fn empty_copy_plan(budget: &dyn Budget) -> Transferred<super::super::super::copy_variants::Plan> {
+    super::super::super::copy_variants::build(budget, &World::new(), &[], None, &[]).unwrap()
 }
 
 #[test]
@@ -231,8 +238,4 @@ fn paired_publication_preserves_both_old_payloads_on_failure_cancel_and_panic() 
         );
         assert_eq!(target_plan.as_ref().unwrap().transfers, plan_value);
     }
-}
-
-fn empty_copy_plan(budget: &dyn Budget) -> Transferred<super::super::super::copy_variants::Plan> {
-    super::super::super::copy_variants::build(budget, &World::new(), &[], None, &[]).unwrap()
 }

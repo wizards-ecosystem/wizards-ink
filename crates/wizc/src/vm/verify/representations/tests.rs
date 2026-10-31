@@ -1,7 +1,8 @@
-use super::super::*;
 use crate::check::types::ModuleId;
 use crate::span::Span;
 use crate::vm::code::{OwnershipClass, ScalarType};
+
+use super::super::*;
 
 fn program(code: Vec<Op>, registers: usize) -> Program {
     Program {

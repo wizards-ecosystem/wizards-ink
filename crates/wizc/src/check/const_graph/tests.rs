@@ -1,12 +1,101 @@
+use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::ast::{Arg, BinOp, ConstDef, Expr, ExprId, ExprKind, Item, Name, StrPart, UnOp};
 use crate::check::types::ModuleId;
 use crate::check::world::ValueDef;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
+
+struct CancelAfter {
+    control: CompilerControl,
+    work: u64,
+}
+
+impl Budget for CancelAfter {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().work == self.work {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Cancel,
+    Error,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.work(work)?;
+        self.admitted.borrow_mut().push(work);
+        let next = self.seen.get() + 1;
+        self.seen.set(next);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if next != target {
+            return Ok(());
+        }
+        match stop {
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            AdmissionStop::Panic => panic!("retirement admission {target}"),
+        }
+    }
+}
 
 fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -416,93 +505,6 @@ fn self_cycle_diagnostic_has_exact_admission_and_append_boundaries() {
         }
         if storage < 877 || diagnostics == 0 {
             assert!(table.diagnostics.is_empty());
-        }
-    }
-}
-
-struct CancelAfter {
-    control: CompilerControl,
-    work: u64,
-}
-impl Budget for CancelAfter {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Cancel,
-    Error,
-    Panic,
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
-    seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-}
-
-impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            seen: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.work(work)?;
-        self.admitted.borrow_mut().push(work);
-        let next = self.seen.get() + 1;
-        self.seen.set(next);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if next != target {
-            return Ok(());
-        }
-        match stop {
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Panic => panic!("retirement admission {target}"),
         }
     }
 }

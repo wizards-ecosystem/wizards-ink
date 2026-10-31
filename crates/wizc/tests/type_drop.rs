@@ -4,6 +4,14 @@ use std::cell::Cell;
 use wizc::check::types::{EnumId, StructId, Ty};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static COUNTS: Cell<Option<Counts>> = const { Cell::new(None) };
+}
+
+#[global_allocator]
+static ALLOCATOR: Allocator = Allocator;
+
 #[derive(Clone, Copy, Default, Debug)]
 struct Counts {
     allocations: usize,
@@ -11,21 +19,7 @@ struct Counts {
     deallocations: usize,
 }
 
-thread_local! {
-    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    static COUNTS: Cell<Option<Counts>> = const { Cell::new(None) };
-}
-
 struct Allocator;
-
-fn count(update: impl FnOnce(&mut Counts)) {
-    let _ = COUNTS.try_with(|counts| {
-        if let Some(mut value) = counts.get() {
-            update(&mut value);
-            counts.set(Some(value));
-        }
-    });
-}
 
 // SAFETY: accounting cannot unwind; every call preserves `System`'s contract.
 unsafe impl GlobalAlloc for Allocator {
@@ -54,15 +48,21 @@ unsafe impl GlobalAlloc for Allocator {
     }
 }
 
-#[global_allocator]
-static ALLOCATOR: Allocator = Allocator;
-
 struct Recording;
 
 impl Drop for Recording {
     fn drop(&mut self) {
         COUNTS.with(|counts| counts.set(None));
     }
+}
+
+fn count(update: impl FnOnce(&mut Counts)) {
+    let _ = COUNTS.try_with(|counts| {
+        if let Some(mut value) = counts.get() {
+            update(&mut value);
+            counts.set(Some(value));
+        }
+    });
 }
 
 fn measure<T>(run: impl FnOnce() -> T) -> (T, Counts) {

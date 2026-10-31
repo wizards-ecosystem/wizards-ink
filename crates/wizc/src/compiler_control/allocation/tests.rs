@@ -1,6 +1,7 @@
+use super::*;
+
 use std::cell::Cell;
 
-use super::*;
 use crate::compiler_control::{CompilerControl, CompilerProfile, CompilerUsage};
 
 #[repr(align(64))]
@@ -9,39 +10,12 @@ struct Aligned(u64);
 #[repr(align(64))]
 struct Empty;
 
-#[test]
-fn reservations_preserve_alignment_for_owned_and_zero_sized_values() {
-    let meter = CompilerControl::new(CompilerProfile::default());
-    let value = prepare_box::<Aligned>(&meter).unwrap().write(Aligned(37));
-    assert_eq!(value.0, 37);
-    assert_eq!(std::ptr::from_ref(value.as_ref()) as usize % 64, 0);
-    assert_eq!(std::mem::size_of::<Empty>(), 0);
-    let empty = prepare_box::<Empty>(&meter).unwrap().write(Empty);
-    assert_eq!(std::ptr::from_ref(empty.as_ref()) as usize % 64, 0);
-    assert_eq!(meter.usage(), CompilerUsage::default());
-}
-
 struct Tracked<'cell>(&'cell Cell<usize>);
 
 impl Drop for Tracked<'_> {
     fn drop(&mut self) {
         self.0.set(self.0.get() + 1);
     }
-}
-
-#[test]
-fn uninitialized_storage_has_no_payload_drop_and_initialization_transfers_ownership() {
-    let meter = CompilerControl::new(CompilerProfile::default());
-    let drops = Cell::new(0);
-    drop(prepare_box::<Tracked<'_>>(&meter).unwrap());
-    assert_eq!(drops.get(), 0);
-    let reservation = prepare_box::<Tracked<'_>>(&meter).unwrap();
-    assert!(meter.cancel_handle().cancel());
-    let value = reservation.write(Tracked(&drops));
-    assert_eq!(drops.get(), 0);
-    drop(value);
-    assert_eq!(drops.get(), 1);
-    assert_eq!(meter.try_publish(), Err(CompilerError::Cancelled));
 }
 
 struct CancelAfterAllocation {
@@ -70,6 +44,33 @@ impl Budget for CancelAfterAllocation {
     fn overflow_error(&self) -> CompilerError {
         self.control.stop_error(self.control.budget_error())
     }
+}
+
+#[test]
+fn reservations_preserve_alignment_for_owned_and_zero_sized_values() {
+    let meter = CompilerControl::new(CompilerProfile::default());
+    let value = prepare_box::<Aligned>(&meter).unwrap().write(Aligned(37));
+    assert_eq!(value.0, 37);
+    assert_eq!(std::ptr::from_ref(value.as_ref()) as usize % 64, 0);
+    assert_eq!(std::mem::size_of::<Empty>(), 0);
+    let empty = prepare_box::<Empty>(&meter).unwrap().write(Empty);
+    assert_eq!(std::ptr::from_ref(empty.as_ref()) as usize % 64, 0);
+    assert_eq!(meter.usage(), CompilerUsage::default());
+}
+
+#[test]
+fn uninitialized_storage_has_no_payload_drop_and_initialization_transfers_ownership() {
+    let meter = CompilerControl::new(CompilerProfile::default());
+    let drops = Cell::new(0);
+    drop(prepare_box::<Tracked<'_>>(&meter).unwrap());
+    assert_eq!(drops.get(), 0);
+    let reservation = prepare_box::<Tracked<'_>>(&meter).unwrap();
+    assert!(meter.cancel_handle().cancel());
+    let value = reservation.write(Tracked(&drops));
+    assert_eq!(drops.get(), 0);
+    drop(value);
+    assert_eq!(drops.get(), 1);
+    assert_eq!(meter.try_publish(), Err(CompilerError::Cancelled));
 }
 
 #[test]

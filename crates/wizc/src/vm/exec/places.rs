@@ -29,19 +29,6 @@ impl Vm<'_> {
         resolved.map(|_| ())
     }
 
-    #[cfg(not(target_family = "wasm"))]
-    fn materialize_projection_owner(&mut self, mut slot: usize) {
-        while let Slot::Borrowed(owner) | Slot::BorrowedPlace { owner, .. } = &self.regs[slot] {
-            slot = *owner;
-        }
-        if matches!(self.regs[slot], Slot::Native(_)) {
-            let Slot::Native(value) = std::mem::replace(&mut self.regs[slot], Slot::Uninit) else {
-                unreachable!()
-            };
-            self.regs[slot] = Slot::Direct(value.into_value());
-        }
-    }
-
     pub(super) fn resolve_projection_slot(
         &mut self,
         slot: usize,
@@ -66,58 +53,6 @@ impl Vm<'_> {
             Slot::Cell(cell) => self.resolve_projection(&cell.borrow(), prefix, projs, base, site),
             _ => unreachable!("checked projection base"),
         }
-    }
-
-    fn resolve_projection(
-        &self,
-        value: &Value,
-        prefix: &[ValueProjection],
-        projs: &[Proj],
-        base: usize,
-        site: Site,
-    ) -> Trap<Vec<ValueProjection>> {
-        let mut resolved = prefix.to_vec();
-        for proj in projs {
-            let selected = match proj {
-                Proj::Field(field) => ValueProjection::Field(*field as usize),
-                Proj::Index(reg) => {
-                    let len = value
-                        .selected_list_len(&resolved)
-                        .expect("checked list base");
-                    let at = self.read_int(base, *reg);
-                    let index = usize::try_from(at)
-                        .ok()
-                        .filter(|index| *index < len)
-                        .ok_or_else(|| {
-                            self.raise_boxed(
-                                site.module,
-                                site.span,
-                                format!("index {at} is out of bounds (length {len})"),
-                            )
-                        })?;
-                    ValueProjection::Index(index)
-                }
-                Proj::Key(reg) => ValueProjection::Key(
-                    MapKey::of(&self.read_reg(base, *reg)).expect("checked key"),
-                ),
-                Proj::Slice(reg) => {
-                    let len = value
-                        .selected_list_len(&resolved)
-                        .expect("checked slice base");
-                    let (start, end) = self.slice_bounds(base, *reg, len, site)?;
-                    ValueProjection::Slice(start, end)
-                }
-            };
-            resolved.push(selected);
-            if !value.has_selected(&resolved) {
-                return Err(self.raise_boxed(
-                    site.module,
-                    site.span,
-                    "no value for this key".to_string(),
-                ));
-            }
-        }
-        Ok(resolved)
     }
 
     pub(super) fn project_slot(
@@ -310,73 +245,6 @@ impl Vm<'_> {
         Ok(value)
     }
 
-    fn read_byte(&self, bytes: &WzBytes, index: Reg, base: usize, site: Site) -> Trap<Value> {
-        let at = self.read_int(base, index);
-        match usize::try_from(at).ok().filter(|i| *i < bytes.len()) {
-            Some(index) => Ok(Value::byte(bytes.as_slice()[index])),
-            None => Err(self.raise_boxed(
-                site.module,
-                site.span,
-                format!("index {at} is out of bounds (length {})", bytes.len()),
-            )),
-        }
-    }
-
-    /// Writes `new` through the rest of a path into `bytes`, whose visible
-    /// window is `window`. A byte is the last step of any path.
-    fn write_bytes(
-        &self,
-        bytes: &mut WzBytes,
-        window: (usize, usize),
-        projs: &[Proj],
-        new: &mut Option<Value>,
-        base: usize,
-        site: Site,
-    ) -> Trap<()> {
-        let (start, end) = window;
-        match projs {
-            [] => {
-                let Some(Value::Bytes(segment)) = new.take() else {
-                    unreachable!("slice assignment type survived checking")
-                };
-                bytes.replace_range(start..end, segment.as_slice());
-                Ok(())
-            }
-            [Proj::Index(reg)] => {
-                let at = self.read_int(base, *reg);
-                let len = end - start;
-                let Some(index) = usize::try_from(at).ok().filter(|i| *i < len) else {
-                    return Err(self.raise_boxed(
-                        site.module,
-                        site.span,
-                        format!("index {at} is out of bounds (length {len})"),
-                    ));
-                };
-                let byte = new.take().expect("a write has a value").as_byte();
-                bytes.as_mut_slice()[start + index] = byte;
-                Ok(())
-            }
-            [Proj::Slice(range), rest @ ..] => {
-                let (a, b) = self.slice_bounds(base, *range, end - start, site)?;
-                self.write_bytes(bytes, (start + a, start + b), rest, new, base, site)
-            }
-            _ => unreachable!("a byte has no place below it"),
-        }
-    }
-
-    fn slice_bounds(
-        &self,
-        base: usize,
-        range: Reg,
-        len: usize,
-        site: Site,
-    ) -> Trap<(usize, usize)> {
-        let Site { module, span } = site;
-        let range = self.read_reg(base, range);
-        range_slice_bounds(&range, self.checked.world.range, len)
-            .map_err(|message| self.raise_boxed(module, span, message))
-    }
-
     /// Rewrites the value at a place.
     ///
     /// The value comes out of its root first, so what the walk uniquifies is
@@ -420,19 +288,6 @@ impl Vm<'_> {
         let previous = Self::swap_tuple_path(&mut source_value, &path, value);
         self.set_reg(base, source, source_value);
         previous
-    }
-
-    fn swap_tuple_path(target: &mut Value, path: &[Proj], value: Value) -> Value {
-        let Some((first, rest)) = path.split_first() else {
-            return std::mem::replace(target, value);
-        };
-        let Proj::Field(field) = first else {
-            unreachable!("a tuple assignment source path contains only fields")
-        };
-        let Value::Tuple(parts) = target else {
-            unreachable!("a tuple assignment source holds its checked tuple")
-        };
-        Self::swap_tuple_path(&mut parts.make_mut()[*field as usize], rest, value)
     }
 
     /// Moves the value at a path out of `target`, leaving a hole behind.
@@ -601,6 +456,83 @@ impl Vm<'_> {
         result
     }
 
+    fn resolve_projection(
+        &self,
+        value: &Value,
+        prefix: &[ValueProjection],
+        projs: &[Proj],
+        base: usize,
+        site: Site,
+    ) -> Trap<Vec<ValueProjection>> {
+        let mut resolved = prefix.to_vec();
+        for proj in projs {
+            let selected = match proj {
+                Proj::Field(field) => ValueProjection::Field(*field as usize),
+                Proj::Index(reg) => {
+                    let len = value
+                        .selected_list_len(&resolved)
+                        .expect("checked list base");
+                    let at = self.read_int(base, *reg);
+                    let index = usize::try_from(at)
+                        .ok()
+                        .filter(|index| *index < len)
+                        .ok_or_else(|| {
+                            self.raise_boxed(
+                                site.module,
+                                site.span,
+                                format!("index {at} is out of bounds (length {len})"),
+                            )
+                        })?;
+                    ValueProjection::Index(index)
+                }
+                Proj::Key(reg) => ValueProjection::Key(
+                    MapKey::of(&self.read_reg(base, *reg)).expect("checked key"),
+                ),
+                Proj::Slice(reg) => {
+                    let len = value
+                        .selected_list_len(&resolved)
+                        .expect("checked slice base");
+                    let (start, end) = self.slice_bounds(base, *reg, len, site)?;
+                    ValueProjection::Slice(start, end)
+                }
+            };
+            resolved.push(selected);
+            if !value.has_selected(&resolved) {
+                return Err(self.raise_boxed(
+                    site.module,
+                    site.span,
+                    "no value for this key".to_string(),
+                ));
+            }
+        }
+        Ok(resolved)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn materialize_projection_owner(&mut self, mut slot: usize) {
+        while let Slot::Borrowed(owner) | Slot::BorrowedPlace { owner, .. } = &self.regs[slot] {
+            slot = *owner;
+        }
+        if matches!(self.regs[slot], Slot::Native(_)) {
+            let Slot::Native(value) = std::mem::replace(&mut self.regs[slot], Slot::Uninit) else {
+                unreachable!()
+            };
+            self.regs[slot] = Slot::Direct(value.into_value());
+        }
+    }
+
+    fn read_byte(&self, bytes: &WzBytes, index: Reg, base: usize, site: Site) -> Trap<Value> {
+        let at = self.read_int(base, index);
+        match usize::try_from(at).ok().filter(|i| *i < bytes.len()) {
+            Some(index) => Ok(Value::byte(bytes.as_slice()[index])),
+            None => Err(self.raise_boxed(
+                site.module,
+                site.span,
+                format!("index {at} is out of bounds (length {})", bytes.len()),
+            )),
+        }
+    }
+
     fn write_projected(
         &mut self,
         target: &mut Value,
@@ -684,6 +616,74 @@ impl Vm<'_> {
                 Ok(())
             }
             (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
+        }
+    }
+
+    fn swap_tuple_path(target: &mut Value, path: &[Proj], value: Value) -> Value {
+        let Some((first, rest)) = path.split_first() else {
+            return std::mem::replace(target, value);
+        };
+        let Proj::Field(field) = first else {
+            unreachable!("a tuple assignment source path contains only fields")
+        };
+        let Value::Tuple(parts) = target else {
+            unreachable!("a tuple assignment source holds its checked tuple")
+        };
+        Self::swap_tuple_path(&mut parts.make_mut()[*field as usize], rest, value)
+    }
+
+    fn slice_bounds(
+        &self,
+        base: usize,
+        range: Reg,
+        len: usize,
+        site: Site,
+    ) -> Trap<(usize, usize)> {
+        let Site { module, span } = site;
+        let range = self.read_reg(base, range);
+        range_slice_bounds(&range, self.checked.world.range, len)
+            .map_err(|message| self.raise_boxed(module, span, message))
+    }
+
+    /// Writes `new` through the rest of a path into `bytes`, whose visible
+    /// window is `window`. A byte is the last step of any path.
+    fn write_bytes(
+        &self,
+        bytes: &mut WzBytes,
+        window: (usize, usize),
+        projs: &[Proj],
+        new: &mut Option<Value>,
+        base: usize,
+        site: Site,
+    ) -> Trap<()> {
+        let (start, end) = window;
+        match projs {
+            [] => {
+                let Some(Value::Bytes(segment)) = new.take() else {
+                    unreachable!("slice assignment type survived checking")
+                };
+                bytes.replace_range(start..end, segment.as_slice());
+                Ok(())
+            }
+            [Proj::Index(reg)] => {
+                let at = self.read_int(base, *reg);
+                let len = end - start;
+                let Some(index) = usize::try_from(at).ok().filter(|i| *i < len) else {
+                    return Err(self.raise_boxed(
+                        site.module,
+                        site.span,
+                        format!("index {at} is out of bounds (length {len})"),
+                    ));
+                };
+                let byte = new.take().expect("a write has a value").as_byte();
+                bytes.as_mut_slice()[start + index] = byte;
+                Ok(())
+            }
+            [Proj::Slice(range), rest @ ..] => {
+                let (a, b) = self.slice_bounds(base, *range, end - start, site)?;
+                self.write_bytes(bytes, (start + a, start + b), rest, new, base, site)
+            }
+            _ => unreachable!("a byte has no place below it"),
         }
     }
 }

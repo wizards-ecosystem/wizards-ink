@@ -1,8 +1,8 @@
-use wizc::authority::Launch;
-use wizc::{execution, interp, project, runtime};
-
 #[path = "../src/interp/eval/tests/driver.rs"]
 mod driver;
+
+use wizc::authority::Launch;
+use wizc::{execution, interp, project, runtime};
 
 const FAILURE: &str =
     include_str!("fixtures/embedded/programs/guest_depth_calls/default-panic-01.wzi");

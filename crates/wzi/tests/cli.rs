@@ -7,6 +7,25 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+const EVERY_COMMAND: &[&[&str]] = &[
+    &["check"],
+    &["check", "--json"],
+    &["check", "--format", "sarif"],
+    &["run"],
+    &["test"],
+    &["test", "--json"],
+    &["effects"],
+    &["effects", "--json"],
+    &["capabilities"],
+    &["capabilities", "--json"],
+    &["doc"],
+    &["doc", "--json"],
+    &["explain-memory"],
+    &["explain-memory", "--json"],
+    &["fix", "--check"],
+    &["fmt", "--check"],
+];
+
 fn wzi(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_wzi"))
         .current_dir(dir)
@@ -171,25 +190,6 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
         );
     }
 }
-
-const EVERY_COMMAND: &[&[&str]] = &[
-    &["check"],
-    &["check", "--json"],
-    &["check", "--format", "sarif"],
-    &["run"],
-    &["test"],
-    &["test", "--json"],
-    &["effects"],
-    &["effects", "--json"],
-    &["capabilities"],
-    &["capabilities", "--json"],
-    &["doc"],
-    &["doc", "--json"],
-    &["explain-memory"],
-    &["explain-memory", "--json"],
-    &["fix", "--check"],
-    &["fmt", "--check"],
-];
 
 #[test]
 fn capabilities_reports_callable_declarations_without_widening_entry_authority() {

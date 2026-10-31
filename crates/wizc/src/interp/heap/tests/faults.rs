@@ -13,6 +13,10 @@ const CHILD: &str = "WIZC_HEAP_FAULT_CHILD";
 /// Rooted only by the immortal scenario, so the process root cannot hold it early.
 const LITERAL: &str = "fault-tests-rooted-literal";
 
+thread_local! {
+    static PLAN: Cell<Plan> = const { Cell::new(Plan::UNARMED) };
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Plan {
     pub(super) allocations: u64,
@@ -32,8 +36,78 @@ impl Plan {
     };
 }
 
-thread_local! {
-    static PLAN: Cell<Plan> = const { Cell::new(Plan::UNARMED) };
+#[derive(Clone, Copy, Debug)]
+enum Site {
+    Built,
+    Value,
+    Immortal,
+    BuiltAfterReuse,
+    ValueAfterReuse,
+}
+
+impl Site {
+    /// Node allocations the scenario makes; the last is the target's.
+    fn allocations(self) -> u64 {
+        match self {
+            Self::Built | Self::Value | Self::Immortal => 1,
+            Self::BuiltAfterReuse | Self::ValueAfterReuse => 2,
+        }
+    }
+
+    fn reuses(self) -> bool {
+        matches!(self, Self::BuiltAfterReuse | Self::ValueAfterReuse)
+    }
+
+    fn builds(self) -> bool {
+        matches!(self, Self::Built | Self::BuiltAfterReuse)
+    }
+
+    fn node_bytes(self) -> usize {
+        match self {
+            Self::Immortal => size_of::<Node<String>>(),
+            _ => size_of::<Node<Probe>>(),
+        }
+    }
+}
+
+struct Probe {
+    name: &'static str,
+    drops: Rc<Cell<u32>>,
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        self.drops.set(self.drops.get() + 1);
+        mark(&format!("dropped {}", self.name));
+    }
+}
+
+enum Target {
+    Probe(Heap<Probe>),
+    Literal(Heap<String>),
+}
+
+struct Run {
+    frame: Option<FrameContext>,
+    reused: Option<Heap<Probe>>,
+    target: Target,
+    builds: Rc<Cell<u32>>,
+    drops: Rc<Cell<u32>>,
+}
+
+#[derive(PartialEq, Eq, Debug)]
+enum Exit {
+    /// Aborted with nothing after the target began but the injected null and
+    /// the standard allocation-failure report.
+    AllocationFailure {
+        allocation: u64,
+        bytes: usize,
+    },
+    Aborted,
+    Signal(i32),
+    Panicked,
+    Completed,
+    Code(Option<i32>),
 }
 
 /// The platform allocator under this thread's plan: it counts every node
@@ -92,69 +166,10 @@ fn mark(event: &str) {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum Site {
-    Built,
-    Value,
-    Immortal,
-    BuiltAfterReuse,
-    ValueAfterReuse,
-}
-
-impl Site {
-    /// Node allocations the scenario makes; the last is the target's.
-    fn allocations(self) -> u64 {
-        match self {
-            Self::Built | Self::Value | Self::Immortal => 1,
-            Self::BuiltAfterReuse | Self::ValueAfterReuse => 2,
-        }
-    }
-
-    fn reuses(self) -> bool {
-        matches!(self, Self::BuiltAfterReuse | Self::ValueAfterReuse)
-    }
-
-    fn builds(self) -> bool {
-        matches!(self, Self::Built | Self::BuiltAfterReuse)
-    }
-
-    fn node_bytes(self) -> usize {
-        match self {
-            Self::Immortal => size_of::<Node<String>>(),
-            _ => size_of::<Node<Probe>>(),
-        }
-    }
-}
-
-struct Probe {
-    name: &'static str,
-    drops: Rc<Cell<u32>>,
-}
-
-impl Drop for Probe {
-    fn drop(&mut self) {
-        self.drops.set(self.drops.get() + 1);
-        mark(&format!("dropped {}", self.name));
-    }
-}
-
 fn no_children(_value: &mut Probe, _work: &mut Vec<Value>) {}
 
 fn replace(slot: &mut Probe, value: Probe) {
     *slot = value;
-}
-
-enum Target {
-    Probe(Heap<Probe>),
-    Literal(Heap<String>),
-}
-
-struct Run {
-    frame: Option<FrameContext>,
-    reused: Option<Heap<Probe>>,
-    target: Target,
-    builds: Rc<Cell<u32>>,
-    drops: Rc<Cell<u32>>,
 }
 
 fn construct(
@@ -311,21 +326,6 @@ fn spawn_child(test: &str) -> Output {
         .env("RUST_BACKTRACE", "0")
         .output()
         .expect("fault child process")
-}
-
-#[derive(PartialEq, Eq, Debug)]
-enum Exit {
-    /// Aborted with nothing after the target began but the injected null and
-    /// the standard allocation-failure report.
-    AllocationFailure {
-        allocation: u64,
-        bytes: usize,
-    },
-    Aborted,
-    Signal(i32),
-    Panicked,
-    Completed,
-    Code(Option<i32>),
 }
 
 fn classify(output: &Output) -> Exit {

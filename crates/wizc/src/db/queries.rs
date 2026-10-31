@@ -13,48 +13,12 @@ use super::operation::{self, ProgramInputs, Request};
 use super::spine::{self, ProgramVersion};
 use super::{AnalysisPurpose, AnalysisRole, Db, ModuleFile, Program, SourceFile, frontend};
 
+type SourcePhase = fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, CompilerError>;
+
 pub(crate) struct CheckedProgram {
     pub(crate) modules: Vec<ModuleData>,
     pub(crate) checked: Arc<Checked>,
     pub(crate) inference: Option<crate::check::InferenceArchive>,
-}
-
-fn role(root: Arc<str>) -> AnalysisRole {
-    AnalysisRole {
-        root,
-        purpose: AnalysisPurpose::Check,
-    }
-}
-
-type SourcePhase = fn(&dyn Db, SourceFile) -> Result<Arc<CompletedPhase>, CompilerError>;
-
-/// Runs a source phase in an operation over an input its request admitted.
-fn source_phase(
-    db: &dyn Db,
-    file: SourceFile,
-    phase: SourcePhase,
-) -> Result<Arc<CompletedPhase>, CompilerError> {
-    operation::seed_source(db, file)?;
-    phase(db, file)
-}
-
-fn module_phase(
-    db: &dyn Db,
-    module: ModuleFile,
-    source: SourceFile,
-) -> Result<Arc<CompletedPhase>, CompilerError> {
-    operation::seed_module(db, module, source)?;
-    frontend::analyze(db, module)
-}
-
-fn with_result_handle<S, T>(
-    request: &Request,
-    operation: impl FnOnce() -> Result<S, CompilerError>,
-    select: impl FnOnce(&S) -> &Arc<T>,
-) -> Result<Arc<T>, CompilerError> {
-    let output = super::check_output::ResultHandleProducer::prepare(request.control())?;
-    let source = operation()?;
-    Ok(output.create(select(&source)))
 }
 
 impl Request {
@@ -205,13 +169,6 @@ impl Request {
     }
 }
 
-fn single<T>(work: impl FnOnce(&Request) -> Result<T, CompilerError>) -> Result<T, CompilerError> {
-    let request = Request::new(CompilerProfile::default());
-    let value = work(&request)?;
-    request.try_publish()?;
-    Ok(value)
-}
-
 pub(crate) fn single_source<T>(
     source: &str,
     work: impl FnOnce(&Request, &super::Database, SourceFile) -> Result<T, CompilerError>,
@@ -239,11 +196,6 @@ pub(crate) fn single_source_with_request<T>(
     })
 }
 
-fn analyze_attached(db: &dyn Db, module: ModuleFile) -> Result<Arc<ModuleData>, CompilerError> {
-    let phase = frontend::analyze(db, module)?;
-    Ok(Arc::clone(frontend::analyzed(&phase)))
-}
-
 /// The whole-program check of the admitted `inputs` over their modules'
 /// analyses, ready for the program cell to publish.
 #[cfg(test)]
@@ -256,6 +208,47 @@ pub(super) fn check_work(
         inference.prepare_retirement(operation::context(db).request.control())?;
     }
     Ok((modules, ready))
+}
+
+fn with_result_handle<S, T>(
+    request: &Request,
+    operation: impl FnOnce() -> Result<S, CompilerError>,
+    select: impl FnOnce(&S) -> &Arc<T>,
+) -> Result<Arc<T>, CompilerError> {
+    let output = super::check_output::ResultHandleProducer::prepare(request.control())?;
+    let source = operation()?;
+    Ok(output.create(select(&source)))
+}
+
+fn role(root: Arc<str>) -> AnalysisRole {
+    AnalysisRole {
+        root,
+        purpose: AnalysisPurpose::Check,
+    }
+}
+
+/// Runs a source phase in an operation over an input its request admitted.
+fn source_phase(
+    db: &dyn Db,
+    file: SourceFile,
+    phase: SourcePhase,
+) -> Result<Arc<CompletedPhase>, CompilerError> {
+    operation::seed_source(db, file)?;
+    phase(db, file)
+}
+
+fn module_phase(
+    db: &dyn Db,
+    module: ModuleFile,
+    source: SourceFile,
+) -> Result<Arc<CompletedPhase>, CompilerError> {
+    operation::seed_module(db, module, source)?;
+    frontend::analyze(db, module)
+}
+
+fn analyze_attached(db: &dyn Db, module: ModuleFile) -> Result<Arc<ModuleData>, CompilerError> {
+    let phase = frontend::analyze(db, module)?;
+    Ok(Arc::clone(frontend::analyzed(&phase)))
 }
 
 fn check_work_recording(
@@ -295,6 +288,13 @@ fn check_work_recording(
     let checked = sources.finish_checked(control, checked)?;
     let ready = checked.prepare_publish(control, control.poll())?;
     Ok((modules, ready, inference))
+}
+
+fn single<T>(work: impl FnOnce(&Request) -> Result<T, CompilerError>) -> Result<T, CompilerError> {
+    let request = Request::new(CompilerProfile::default());
+    let value = work(&request)?;
+    request.try_publish()?;
+    Ok(value)
 }
 
 #[cfg(test)]

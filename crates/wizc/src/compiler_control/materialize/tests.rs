@@ -1,8 +1,10 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits};
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+
+use crate::compiler_control::{CompilerControl, CompilerLimits};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum OwnerEvent {
@@ -71,9 +73,81 @@ impl Drop for DropOwner {
     }
 }
 
+#[derive(Clone, Copy)]
+enum RetirementStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct RetirementPollBudget {
+    control: CompilerControl,
+    stop: RetirementStop,
+    target: usize,
+    polls: Cell<usize>,
+}
+
+impl Budget for RetirementPollBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == self.target {
+            match self.stop {
+                RetirementStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::Invalidated));
+                }
+                RetirementStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                }
+                RetirementStop::Panic => panic!("collection retirement poll"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+#[derive(Debug)]
+struct IndexedDropOwner {
+    index: usize,
+    drops: Rc<RefCell<Vec<usize>>>,
+}
+
+impl Drop for IndexedDropOwner {
+    fn drop(&mut self) {
+        self.drops.borrow_mut().push(self.index);
+    }
+}
+
 fn panic_with_owner(owner: DropOwner) -> DropOwner {
     let _owner = owner;
     panic!("owner construction panicked");
+}
+
+fn indexed_owners(drops: &Rc<RefCell<Vec<usize>>>) -> Vec<IndexedDropOwner> {
+    (0..3)
+        .map(|index| IndexedDropOwner {
+            index,
+            drops: Rc::clone(drops),
+        })
+        .collect()
+}
+
+fn assert_each_owner_dropped_once(drops: &Rc<RefCell<Vec<usize>>>) {
+    let mut drops = drops.borrow().clone();
+    drops.sort_unstable();
+    assert_eq!(drops, [0, 1, 2]);
 }
 
 #[test]
@@ -477,51 +551,6 @@ fn shared_prepaid_push_publishes_only_after_exact_shell_and_slot_admission() {
     }
 }
 
-#[derive(Clone, Copy)]
-enum RetirementStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct RetirementPollBudget {
-    control: CompilerControl,
-    stop: RetirementStop,
-    target: usize,
-    polls: Cell<usize>,
-}
-
-impl Budget for RetirementPollBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if poll == self.target {
-            match self.stop {
-                RetirementStop::Error => {
-                    return Err(self.control.stop_error(CompilerError::Invalidated));
-                }
-                RetirementStop::Cancel => {
-                    assert!(self.control.cancel_handle().cancel());
-                }
-                RetirementStop::Panic => panic!("collection retirement poll"),
-            }
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
 #[test]
 fn post_materialization_poll_stops_do_not_publish_owned_text() {
     for stop in [
@@ -788,33 +817,6 @@ fn admitted_collection_core_propagates_abnormal_final_polls() {
         assert_eq!(budget.polls.get(), 1);
         assert_eq!(budget.control.usage().work, 3);
     }
-}
-
-#[derive(Debug)]
-struct IndexedDropOwner {
-    index: usize,
-    drops: Rc<RefCell<Vec<usize>>>,
-}
-
-impl Drop for IndexedDropOwner {
-    fn drop(&mut self) {
-        self.drops.borrow_mut().push(self.index);
-    }
-}
-
-fn indexed_owners(drops: &Rc<RefCell<Vec<usize>>>) -> Vec<IndexedDropOwner> {
-    (0..3)
-        .map(|index| IndexedDropOwner {
-            index,
-            drops: Rc::clone(drops),
-        })
-        .collect()
-}
-
-fn assert_each_owner_dropped_once(drops: &Rc<RefCell<Vec<usize>>>) {
-    let mut drops = drops.borrow().clone();
-    drops.sort_unstable();
-    assert_eq!(drops, [0, 1, 2]);
 }
 
 #[test]

@@ -1,8 +1,9 @@
-use super::super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::span::Span;
 use crate::syntax::token::Token;
 use crate::syntax::tree::Node;
+
+use super::super::*;
 
 #[test]
 fn collecting_a_leaf_child_has_an_independent_slot_bill() {

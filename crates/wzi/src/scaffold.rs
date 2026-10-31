@@ -2,88 +2,11 @@ use std::path::{Path, PathBuf};
 
 use super::{Failure, open_parent_directory};
 
-pub(super) fn project(root: &Path, name: &str) -> Result<(), Failure> {
-    project_with(root, name, |_| {})
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Point {
     RootClaimed,
     DirectoriesClaimed,
     SourceWritten,
-}
-
-fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<(), Failure> {
-    let mut scaffold = match Scaffold::claim(root) {
-        Ok(scaffold) => scaffold,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(Failure::Message {
-                code: "already-exists",
-                message: format!("`{name}` already exists"),
-            });
-        }
-        Err(error) => return Err(failure(name, error, Vec::new())),
-    };
-    at(Point::RootClaimed);
-
-    let main = "fn main() uses io {\n    print(\"Hello, Wizzy!\")\n}\n";
-    let test = "test \"it works\" {\n    assert 2 + 2 == 4\n}\n";
-    let agents = "# Wizzy project\n\n\
-<!-- wzi-project-instructions: 1 -->\n\n\
-Run `wzi --version` before changing code and use the machine-documentation index for that\n\
-toolchain at `https://wizzylang.org/versions/<toolchain-semver>/llms.txt`; use\n\
-`https://wizzylang.org/llms.txt` only when no released toolchain matches. Verify the\n\
-language level in the snapshot metadata.\n\n\
-- Treat compiler diagnostics and queries as the authority on Wizzy.\n\
-- Run `wzi fmt --check`, `wzi check --deny-warnings`, and `wzi test`.\n\
-- Inspect `wzi capabilities` before execution. Never broaden authority without explicit\n\
-  user approval.\n\
-- Keep changes inside this project unless the user explicitly expands the scope.\n";
-    let claude = "@AGENTS.md\n";
-    let result = scaffold
-        .verify_root()
-        .and_then(|()| scaffold.directory(root.join("src")))
-        .and_then(|()| scaffold.directory(root.join("tests")));
-    if result.is_ok() {
-        at(Point::DirectoriesClaimed);
-    }
-    let result = result
-        .and_then(|()| scaffold.verify_all())
-        .and_then(|()| scaffold.file(root.join("src/main.wzi"), main.as_bytes()));
-    if result.is_ok() {
-        at(Point::SourceWritten);
-    }
-    let result = result
-        .and_then(|()| scaffold.file(root.join("tests/main_test.wzi"), test.as_bytes()))
-        .and_then(|()| scaffold.file(root.join("AGENTS.md"), agents.as_bytes()))
-        .and_then(|()| scaffold.file(root.join("CLAUDE.md"), claude.as_bytes()))
-        .and_then(|()| scaffold.sync());
-
-    match result {
-        Ok(()) => {
-            scaffold.commit();
-            Ok(())
-        }
-        Err(error) => {
-            let cleanup = scaffold.abandon();
-            Err(failure(name, error, cleanup))
-        }
-    }
-}
-
-fn failure(name: &str, error: std::io::Error, cleanup: Vec<String>) -> Failure {
-    let cleanup = if cleanup.is_empty() {
-        "the incomplete scaffold was removed".to_string()
-    } else {
-        format!(
-            "cleanup retained unverified or nonempty paths: {}",
-            cleanup.join("; ")
-        )
-    };
-    Failure::Message {
-        code: "cannot-write",
-        message: format!("could not scaffold {name}: {error}; {cleanup}"),
-    }
 }
 
 struct ClaimedPath {
@@ -214,34 +137,21 @@ impl Drop for Scaffold {
     }
 }
 
-fn remove_claimed(claimed: ClaimedPath, directory: bool, failures: &mut Vec<String>) {
-    let metadata = match std::fs::symlink_metadata(&claimed.path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-        Err(error) => {
-            failures.push(format!("{}: {error}", claimed.path.display()));
-            return;
-        }
-    };
-    if metadata.file_type().is_symlink() || metadata.is_dir() != directory {
-        failures.push(format!("{} changed kind", claimed.path.display()));
-        return;
+pub(super) fn project(root: &Path, name: &str) -> Result<(), Failure> {
+    project_with(root, name, |_| {})
+}
+
+fn sync_directory(path: &Path) -> std::io::Result<()> {
+    if let Some(directory) = open_parent_directory(path)? {
+        directory.sync_all()?;
     }
-    match same_file::Handle::from_path(&claimed.path) {
-        Ok(current) if current == claimed.identity => {
-            let removed = if directory {
-                std::fs::remove_dir(&claimed.path)
-            } else {
-                std::fs::remove_file(&claimed.path)
-            };
-            if let Err(error) = removed {
-                failures.push(format!("{}: {error}", claimed.path.display()));
-            }
-        }
-        Ok(_) => failures.push(format!("{} changed identity", claimed.path.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => failures.push(format!("{}: {error}", claimed.path.display())),
-    }
+    Ok(())
+}
+
+fn containing_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
 }
 
 fn verify_claimed(claimed: &ClaimedPath, kind: &str, directory: bool) -> std::io::Result<()> {
@@ -292,17 +202,107 @@ fn verify_contents(file: &ClaimedFile) -> std::io::Result<()> {
     }
 }
 
-fn sync_directory(path: &Path) -> std::io::Result<()> {
-    if let Some(directory) = open_parent_directory(path)? {
-        directory.sync_all()?;
+fn remove_claimed(claimed: ClaimedPath, directory: bool, failures: &mut Vec<String>) {
+    let metadata = match std::fs::symlink_metadata(&claimed.path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            failures.push(format!("{}: {error}", claimed.path.display()));
+            return;
+        }
+    };
+    if metadata.file_type().is_symlink() || metadata.is_dir() != directory {
+        failures.push(format!("{} changed kind", claimed.path.display()));
+        return;
     }
-    Ok(())
+    match same_file::Handle::from_path(&claimed.path) {
+        Ok(current) if current == claimed.identity => {
+            let removed = if directory {
+                std::fs::remove_dir(&claimed.path)
+            } else {
+                std::fs::remove_file(&claimed.path)
+            };
+            if let Err(error) = removed {
+                failures.push(format!("{}: {error}", claimed.path.display()));
+            }
+        }
+        Ok(_) => failures.push(format!("{} changed identity", claimed.path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => failures.push(format!("{}: {error}", claimed.path.display())),
+    }
 }
 
-fn containing_directory(path: &Path) -> &Path {
-    path.parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
+fn project_with(root: &Path, name: &str, mut at: impl FnMut(Point)) -> Result<(), Failure> {
+    let mut scaffold = match Scaffold::claim(root) {
+        Ok(scaffold) => scaffold,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(Failure::Message {
+                code: "already-exists",
+                message: format!("`{name}` already exists"),
+            });
+        }
+        Err(error) => return Err(failure(name, error, Vec::new())),
+    };
+    at(Point::RootClaimed);
+
+    let main = "fn main() uses io {\n    print(\"Hello, Wizzy!\")\n}\n";
+    let test = "test \"it works\" {\n    assert 2 + 2 == 4\n}\n";
+    let agents = "# Wizzy project\n\n\
+<!-- wzi-project-instructions: 1 -->\n\n\
+Run `wzi --version` before changing code and use the machine-documentation index for that\n\
+toolchain at `https://wizzylang.org/versions/<toolchain-semver>/llms.txt`; use\n\
+`https://wizzylang.org/llms.txt` only when no released toolchain matches. Verify the\n\
+language level in the snapshot metadata.\n\n\
+- Treat compiler diagnostics and queries as the authority on Wizzy.\n\
+- Run `wzi fmt --check`, `wzi check --deny-warnings`, and `wzi test`.\n\
+- Inspect `wzi capabilities` before execution. Never broaden authority without explicit\n\
+  user approval.\n\
+- Keep changes inside this project unless the user explicitly expands the scope.\n";
+    let claude = "@AGENTS.md\n";
+    let result = scaffold
+        .verify_root()
+        .and_then(|()| scaffold.directory(root.join("src")))
+        .and_then(|()| scaffold.directory(root.join("tests")));
+    if result.is_ok() {
+        at(Point::DirectoriesClaimed);
+    }
+    let result = result
+        .and_then(|()| scaffold.verify_all())
+        .and_then(|()| scaffold.file(root.join("src/main.wzi"), main.as_bytes()));
+    if result.is_ok() {
+        at(Point::SourceWritten);
+    }
+    let result = result
+        .and_then(|()| scaffold.file(root.join("tests/main_test.wzi"), test.as_bytes()))
+        .and_then(|()| scaffold.file(root.join("AGENTS.md"), agents.as_bytes()))
+        .and_then(|()| scaffold.file(root.join("CLAUDE.md"), claude.as_bytes()))
+        .and_then(|()| scaffold.sync());
+
+    match result {
+        Ok(()) => {
+            scaffold.commit();
+            Ok(())
+        }
+        Err(error) => {
+            let cleanup = scaffold.abandon();
+            Err(failure(name, error, cleanup))
+        }
+    }
+}
+
+fn failure(name: &str, error: std::io::Error, cleanup: Vec<String>) -> Failure {
+    let cleanup = if cleanup.is_empty() {
+        "the incomplete scaffold was removed".to_string()
+    } else {
+        format!(
+            "cleanup retained unverified or nonempty paths: {}",
+            cleanup.join("; ")
+        )
+    };
+    Failure::Message {
+        code: "cannot-write",
+        message: format!("could not scaffold {name}: {error}; {cleanup}"),
+    }
 }
 
 #[cfg(test)]

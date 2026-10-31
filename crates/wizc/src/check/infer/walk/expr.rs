@@ -1,6 +1,7 @@
-use super::*;
 use crate::check::infer::obligations::Operator;
 use crate::check::transaction::retire;
+
+use super::*;
 
 impl<'budget> Walk<'budget> {
     pub(super) fn expression(
@@ -469,68 +470,6 @@ Ok(())
         Ok(())
     }
 
-    /// Every operand is expected to have the first one's type, and that type
-    /// needs the total order once, after the last operand is known. A literal
-    /// first operand takes the second operand's type, as in [`Self::binary`].
-    fn chain(
-        &mut self,
-        checker: &mut Checker<'budget>,
-        operands: Vec<ExprId>,
-        ops: Vec<BinOp>,
-        span: Span,
-    ) -> CheckResult<()> {
-        let first = operands[0];
-        let second = operands[1];
-        if numeric_literal(&checker.ast.expr(first).kind)
-            && !numeric_literal(&checker.ast.expr(second).kind)
-            && !matches!(checker.ast.expr(second).kind, ExprKind::Hole)
-        {
-            self.next(move |checker, walk| {
-                let right = walk.take()?;
-                let hint = checker.literal_hint(Some(&right))?;
-                walk.next(move |checker, walk| {
-                    let left = walk.take()?;
-                    checker.unify_at(
-                        &right,
-                        &left,
-                        checker.ast.expr(second).span,
-                        "this expression",
-                    )?;
-                    walk.chain_operand(checker, operands, ops[0], 2, left, span)
-                })?;
-                walk.infer(first, hint)
-            })?;
-            return self.infer(second, None);
-        }
-        self.next(move |checker, walk| {
-            let left = walk.take()?;
-            walk.chain_operand(checker, operands, ops[0], 1, left, span)
-        })?;
-        self.infer(first, None)
-    }
-
-    fn chain_operand(
-        &mut self,
-        checker: &mut Checker<'budget>,
-        operands: Vec<ExprId>,
-        op: BinOp,
-        index: usize,
-        first: Ty,
-        span: Span,
-    ) -> CheckResult<()> {
-        let Some(&operand) = operands.get(index) else {
-            let ty = checker.binary_result(op, &first, span)?;
-            self.result(ty)?;
-            return Ok(());
-        };
-        let expected = checker.copy_ty(&first)?;
-        self.next(move |checker, walk| {
-            walk.take()?;
-            walk.chain_operand(checker, operands, op, index + 1, first, span)
-        })?;
-        self.infer(operand, Some(expected))
-    }
-
     fn binary(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -632,6 +571,46 @@ Ok(())
         Ok(())
     }
 
+    /// Every operand is expected to have the first one's type, and that type
+    /// needs the total order once, after the last operand is known. A literal
+    /// first operand takes the second operand's type, as in [`Self::binary`].
+    fn chain(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        operands: Vec<ExprId>,
+        ops: Vec<BinOp>,
+        span: Span,
+    ) -> CheckResult<()> {
+        let first = operands[0];
+        let second = operands[1];
+        if numeric_literal(&checker.ast.expr(first).kind)
+            && !numeric_literal(&checker.ast.expr(second).kind)
+            && !matches!(checker.ast.expr(second).kind, ExprKind::Hole)
+        {
+            self.next(move |checker, walk| {
+                let right = walk.take()?;
+                let hint = checker.literal_hint(Some(&right))?;
+                walk.next(move |checker, walk| {
+                    let left = walk.take()?;
+                    checker.unify_at(
+                        &right,
+                        &left,
+                        checker.ast.expr(second).span,
+                        "this expression",
+                    )?;
+                    walk.chain_operand(checker, operands, ops[0], 2, left, span)
+                })?;
+                walk.infer(first, hint)
+            })?;
+            return self.infer(second, None);
+        }
+        self.next(move |checker, walk| {
+            let left = walk.take()?;
+            walk.chain_operand(checker, operands, ops[0], 1, left, span)
+        })?;
+        self.infer(first, None)
+    }
+
     /// `0xFF & b`: a literal on the left takes the right operand's domain, so
     /// the right is checked first. A mismatch is still reported on the right,
     /// where checking left to right reports it.
@@ -656,6 +635,28 @@ Ok(())
         })?;
         self.infer(rhs, None)?;
         Ok(())
+    }
+
+    fn chain_operand(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        operands: Vec<ExprId>,
+        op: BinOp,
+        index: usize,
+        first: Ty,
+        span: Span,
+    ) -> CheckResult<()> {
+        let Some(&operand) = operands.get(index) else {
+            let ty = checker.binary_result(op, &first, span)?;
+            self.result(ty)?;
+            return Ok(());
+        };
+        let expected = checker.copy_ty(&first)?;
+        self.next(move |checker, walk| {
+            walk.take()?;
+            walk.chain_operand(checker, operands, op, index + 1, first, span)
+        })?;
+        self.infer(operand, Some(expected))
     }
 }
 

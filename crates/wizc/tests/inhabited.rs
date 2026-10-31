@@ -9,6 +9,8 @@
 use wizc::api::Session;
 use wizc::project;
 
+const MAIN: &str = include_str!("fixtures/embedded/templates/inhabited/codes-01.wzi");
+
 fn codes(source: &str) -> Vec<&'static str> {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0)
@@ -19,8 +21,6 @@ fn codes(source: &str) -> Vec<&'static str> {
         .map(|entry| entry.diagnostic.code)
         .collect()
 }
-
-const MAIN: &str = include_str!("fixtures/embedded/templates/inhabited/codes-01.wzi");
 
 fn check(types: &str) -> Vec<&'static str> {
     codes(&format!("{types}{MAIN}"))

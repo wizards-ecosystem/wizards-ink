@@ -1,17 +1,18 @@
-use super::policy::{Policy, with_diagnostic_batch};
-use super::{STD_MODULES, World, bootstrap};
+mod formula;
+
+use std::collections::BTreeSet;
+
 use crate::check::infer::TableStorage;
+use crate::check::traits::{self, Trait, TraitSet};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::check::types::{ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
+
+use super::policy::{Policy, with_diagnostic_batch};
+use super::{STD_MODULES, World, bootstrap};
 use formula::Formula;
-use std::collections::BTreeSet;
-
-mod formula;
-
-use crate::check::traits::{self, Trait, TraitSet};
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 
 pub(super) struct PreparedTraitTableUnsettle(Option<traits::TableCache>);
 
@@ -21,19 +22,6 @@ pub(super) struct ResourceShapes {
     enums: Vec<Formula>,
 }
 
-enum Step<'ty> {
-    Visit(&'ty Ty),
-    Merge { count: usize, direct: bool },
-}
-
-#[derive(Default)]
-struct Walk<'steps> {
-    steps: Vec<Step<'steps>>,
-    step_capacity: u64,
-    values: Vec<Formula>,
-    value_capacity: u64,
-}
-
 impl ResourceShapes {
     pub(super) fn empty<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.nodes(1)?;
@@ -41,6 +29,14 @@ impl ResourceShapes {
         let shapes = Self::default();
         meter.poll()?;
         Ok(shapes)
+    }
+
+    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(3)?;
+        for formula in self.structs.iter().chain(&self.enums) {
+            formula.prepare_drop(meter)?;
+        }
+        meter.poll()
     }
 
     fn solve<M: Producer>(world: &World, meter: &M) -> Result<Self, M::Error> {
@@ -193,14 +189,19 @@ impl ResourceShapes {
         walk.prepare_drop(meter)?;
         Ok(formula)
     }
+}
 
-    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(3)?;
-        for formula in self.structs.iter().chain(&self.enums) {
-            formula.prepare_drop(meter)?;
-        }
-        meter.poll()
-    }
+enum Step<'ty> {
+    Visit(&'ty Ty),
+    Merge { count: usize, direct: bool },
+}
+
+#[derive(Default)]
+struct Walk<'steps> {
+    steps: Vec<Step<'steps>>,
+    step_capacity: u64,
+    values: Vec<Formula>,
+    value_capacity: u64,
 }
 
 impl<'steps> Walk<'steps> {
@@ -350,6 +351,20 @@ impl World {
         self.holds_resource_with(ty, bounds, &Controlled(budget))
     }
 
+    pub fn cleanup_params(&self, ty: &Ty) -> BTreeSet<u32> {
+        ordinary(self.cleanup_params_with(ty, &Ordinary))
+            .into_iter()
+            .collect()
+    }
+
+    pub(crate) fn cleanup_params_in(
+        &self,
+        budget: &dyn Budget,
+        ty: &Ty,
+    ) -> Result<Vec<u32>, CompilerError> {
+        self.cleanup_params_with(ty, &Controlled(budget))
+    }
+
     fn holds_resource_with<M: Producer>(
         &self,
         ty: &Ty,
@@ -377,20 +392,6 @@ impl World {
         Ok(holds)
     }
 
-    pub fn cleanup_params(&self, ty: &Ty) -> BTreeSet<u32> {
-        ordinary(self.cleanup_params_with(ty, &Ordinary))
-            .into_iter()
-            .collect()
-    }
-
-    pub(crate) fn cleanup_params_in(
-        &self,
-        budget: &dyn Budget,
-        ty: &Ty,
-    ) -> Result<Vec<u32>, CompilerError> {
-        self.cleanup_params_with(ty, &Controlled(budget))
-    }
-
     fn cleanup_params_with<M: Producer>(&self, ty: &Ty, meter: &M) -> Result<Vec<u32>, M::Error> {
         let formula = self.resource_shapes.of(self, ty, meter)?;
         meter.work(1)?;
@@ -398,9 +399,6 @@ impl World {
         formula.into_params(meter)
     }
 }
-
-#[cfg(test)]
-mod tests;
 
 impl World {
     /// Lowers signatures (pass 3): field types, variant payloads, fn params and returns.
@@ -531,3 +529,6 @@ impl World {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

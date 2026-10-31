@@ -1,5 +1,52 @@
 use super::*;
 
+fn representative_compatible_structures() -> [(Ty, Ty); 2] {
+    [
+        (
+            Ty::Map(Box::new(Ty::Int), Box::new(Ty::Bool)),
+            Ty::Map(Box::new(Ty::Int), Box::new(Ty::Bool)),
+        ),
+        (
+            Ty::Fn(
+                vec![Ty::Int, Ty::List(Box::new(Ty::Str))],
+                Box::new(Ty::Map(Box::new(Ty::Str), Box::new(Ty::Bool))),
+                crate::check::types::Row::free(),
+            ),
+            Ty::Fn(
+                vec![Ty::Int, Ty::List(Box::new(Ty::Str))],
+                Box::new(Ty::Map(Box::new(Ty::Str), Box::new(Ty::Bool))),
+                crate::check::types::Row::free(),
+            ),
+        ),
+    ]
+}
+
+fn nested_bound_mismatch_unifier() -> Unifier {
+    Unifier {
+        bindings: vec![Some(Ty::Int)]
+            .into_iter()
+            .map(super::super::Slot::Variable)
+            .collect(),
+        trail: Vec::new(),
+        row_trail: Vec::new(),
+        transactions: 0,
+        term_heads: std::collections::HashMap::new(),
+    }
+}
+
+fn occurs_mismatch_unifier() -> Unifier {
+    Unifier {
+        bindings: vec![None]
+            .into_iter()
+            .map(super::super::Slot::Variable)
+            .collect(),
+        trail: Vec::new(),
+        row_trail: Vec::new(),
+        transactions: 0,
+        term_heads: std::collections::HashMap::new(),
+    }
+}
+
 #[test]
 fn compatible_structural_unification_extracts_every_owned_container_form() {
     let cases = [
@@ -111,27 +158,6 @@ fn map_compatibility_and_early_tuple_mismatch_have_pinned_structural_bills() {
     );
 }
 
-fn representative_compatible_structures() -> [(Ty, Ty); 2] {
-    [
-        (
-            Ty::Map(Box::new(Ty::Int), Box::new(Ty::Bool)),
-            Ty::Map(Box::new(Ty::Int), Box::new(Ty::Bool)),
-        ),
-        (
-            Ty::Fn(
-                vec![Ty::Int, Ty::List(Box::new(Ty::Str))],
-                Box::new(Ty::Map(Box::new(Ty::Str), Box::new(Ty::Bool))),
-                crate::check::types::Row::free(),
-            ),
-            Ty::Fn(
-                vec![Ty::Int, Ty::List(Box::new(Ty::Str))],
-                Box::new(Ty::Map(Box::new(Ty::Str), Box::new(Ty::Bool))),
-                crate::check::types::Row::free(),
-            ),
-        ),
-    ]
-}
-
 #[test]
 fn compatible_map_and_function_extraction_clean_up_at_every_boundary() {
     for (left, right) in representative_compatible_structures() {
@@ -164,19 +190,6 @@ fn compatible_map_and_function_extraction_clean_up_at_every_boundary() {
     }
 }
 
-fn nested_bound_mismatch_unifier() -> Unifier {
-    Unifier {
-        bindings: vec![Some(Ty::Int)]
-            .into_iter()
-            .map(super::super::Slot::Variable)
-            .collect(),
-        trail: Vec::new(),
-        row_trail: Vec::new(),
-        transactions: 0,
-        term_heads: std::collections::HashMap::new(),
-    }
-}
-
 #[test]
 fn structural_unification_resolves_owned_variables_without_overwriting_the_source_binding() {
     let left = Ty::Tuple(vec![Ty::Var(0)]);
@@ -205,19 +218,6 @@ fn structural_unification_resolves_owned_variables_without_overwriting_the_sourc
             assert_admitted_prefix(&budget, &admissions);
             assert_eq!(unifier, before);
         }
-    }
-}
-
-fn occurs_mismatch_unifier() -> Unifier {
-    Unifier {
-        bindings: vec![None]
-            .into_iter()
-            .map(super::super::Slot::Variable)
-            .collect(),
-        trail: Vec::new(),
-        row_trail: Vec::new(),
-        transactions: 0,
-        term_heads: std::collections::HashMap::new(),
     }
 }
 

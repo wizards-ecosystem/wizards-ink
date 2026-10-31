@@ -1,5 +1,13 @@
 use super::*;
+
 use crate::check::definitions::components;
+
+struct DirectAssemblyFixture {
+    published: ModuleTables,
+    source: ModuleTables,
+    expected: ModuleTables,
+    bindings: rebind::Bindings,
+}
 
 fn phase_limits(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -151,6 +159,263 @@ where
         phase_abnormal(|budget| retire::finish(budget, carrier(), Ok(())));
     }
     payload
+}
+
+fn assert_repeated_edits_retain(source: impl Fn(u32) -> String, changed: &str, kept: &str) {
+    use crate::api::Session;
+    use crate::compiler_control::CompilerRequest;
+    use std::sync::Arc;
+    let open = |text: String| {
+        Session::from_modules(
+            vec![project::analyze_source("main", "main.wzi", text).unwrap()],
+            0,
+        )
+        .unwrap()
+    };
+    let mut session = open(source(0));
+    let results = |session: &Session| {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let results = session.inference_results_with_request(&request).unwrap();
+        request.try_publish().unwrap();
+        results
+    };
+    let find = |results: &[InferenceResult], name: &str| {
+        results
+            .iter()
+            .position(|result| result.module == "main" && result.name == name)
+            .unwrap()
+    };
+    let first_client = results(&session);
+    let second_client = results(&session);
+    assert!(
+        first_client
+            .iter()
+            .zip(&second_client)
+            .all(|(left, right)| left.identity == right.identity)
+    );
+    let kept_first = &first_client[find(&first_client, kept)];
+    let original = Arc::downgrade(&first_client[find(&first_client, changed)].identity.result);
+    let mut displaced = Vec::new();
+    let mut displaced_linearity = Vec::new();
+    let mut displaced_effects = Vec::new();
+    let mut displaced_reach = Vec::new();
+    let mut displaced_determinism = Vec::new();
+    for edit in 1..=16 {
+        let before = session.semantic_query_counts();
+        session.edit("main.wzi", source(edit)).unwrap();
+        assert_eq!(
+            session.semantic_query_counts().inference_executions - before.inference_executions,
+            1
+        );
+        let fresh = open(source(edit));
+        assert_eq!(
+            session.checked.module_tables(),
+            fresh.checked.module_tables()
+        );
+        assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
+        assert_eq!(session.checked.effects().fns, fresh.checked.effects().fns);
+        let current = results(&session);
+        let kept_current = &current[find(&current, kept)];
+        assert_eq!(kept_current.identity, kept_first.identity);
+        assert!(kept_first.linearity_identity.is_some());
+        assert_eq!(
+            kept_current.linearity_identity,
+            kept_first.linearity_identity
+        );
+        assert!(kept_first.effect_identity.is_some());
+        assert_eq!(kept_current.effect_identity, kept_first.effect_identity);
+        assert!(kept_first.reach_identity.is_some());
+        assert_eq!(kept_current.reach_identity, kept_first.reach_identity);
+        assert!(kept_first.determinism_identity.is_some());
+        assert_eq!(
+            kept_current.determinism_identity,
+            kept_first.determinism_identity
+        );
+        let replaced = &current[find(&current, changed)];
+        displaced.push(Arc::downgrade(&replaced.identity.result));
+        displaced_linearity.push(Arc::downgrade(
+            &replaced.linearity_identity.as_ref().unwrap().result,
+        ));
+        displaced_effects.push(Arc::downgrade(
+            &replaced.effect_identity.as_ref().unwrap().result,
+        ));
+        displaced_reach.push(Arc::downgrade(
+            &replaced.reach_identity.as_ref().unwrap().result,
+        ));
+        displaced_determinism.push(Arc::downgrade(
+            &replaced.determinism_identity.as_ref().unwrap().result,
+        ));
+        drop(current);
+        for old in displaced.iter().take(displaced.len().saturating_sub(2)) {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_linearity
+            .iter()
+            .take(displaced_linearity.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_effects
+            .iter()
+            .take(displaced_effects.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_reach
+            .iter()
+            .take(displaced_reach.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        for old in displaced_determinism
+            .iter()
+            .take(displaced_determinism.len().saturating_sub(2))
+        {
+            assert!(old.upgrade().is_none());
+        }
+        assert!(original.upgrade().is_some());
+    }
+    drop(first_client);
+    assert!(original.upgrade().is_some());
+    drop(second_client);
+    assert!(original.upgrade().is_none());
+}
+
+fn assemble_main(
+    budget: &dyn Budget,
+    checked: &crate::check::Checked,
+    module: &project::ModuleData,
+) -> Result<ModuleTables, CompilerError> {
+    let id = checked.main_fn().unwrap();
+    let mut target = ModuleTables::default();
+    let target_storage = infer::TableStorage::default();
+    let (_, body) = BodyResult::check(budget, |tables, storage| {
+        infer::check_fn_body_in(
+            budget,
+            checked.world(),
+            checked.world().fn_info(id).module,
+            module.ast(),
+            id,
+            &checked.const_tys,
+            tables,
+            storage,
+        )
+        .map(|tables| ((), tables))
+    })?;
+    body.assemble(budget, &mut target, &target_storage)?;
+    Ok(target)
+}
+
+fn direct_assembly_fixture() -> DirectAssemblyFixture {
+    use crate::ast::ExprId;
+    use crate::check::types::Ty;
+    use crate::span::Span;
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut bindings = rebind::Bindings::new(&budget).unwrap();
+    let mut module = rebind::ModuleBinding::new(&budget, STD_MODULES).unwrap();
+    module.exprs.extend([(0, ExprId(0)), (99, ExprId(99))]);
+    module.spans.push(rebind::SpanBinding {
+        source: Span::new(0, 100),
+        target: Span::new(0, 100),
+    });
+    bindings.modules.insert(STD_MODULES, module);
+    let mut published = ModuleTables::default();
+    published.expr_tys.insert(ExprId(99), Ty::Int);
+    published.float_exprs.insert(ExprId(99));
+    published
+        .diagnostics
+        .push(crate::diagnostics::Diagnostic::error(
+            "old",
+            Span::new(1, 2),
+            "published",
+        ));
+    let mut source = ModuleTables::default();
+    source.expr_tys.insert(ExprId(0), Ty::Float);
+    source.float_exprs.extend([ExprId(0), ExprId(99)]);
+    source
+        .diagnostics
+        .push(crate::diagnostics::Diagnostic::error(
+            "new",
+            Span::new(3, 4),
+            "candidate",
+        ));
+    source.bindings.push(crate::check::Binding {
+        name: "value".to_owned(),
+        ty: Ty::Float,
+        decl: Span::new(3, 4),
+        visible_from: 4,
+        over: Span::new(0, 100),
+        assignable: false,
+        is_param: false,
+    });
+    source.holes.push(crate::check::Hole {
+        expr: ExprId(0),
+        span: Span::new(3, 4),
+        ty: Ty::Float,
+        expected: Some("Float".to_string()),
+    });
+    let mut expected = ModuleTables::default();
+    expected.expr_tys.extend(published.expr_tys.clone());
+    expected
+        .float_exprs
+        .extend(published.float_exprs.iter().copied());
+    expected.diagnostics.extend(published.diagnostics.clone());
+    expected.expr_tys.extend(source.expr_tys.clone());
+    expected
+        .float_exprs
+        .extend(source.float_exprs.iter().copied());
+    expected.diagnostics.extend(source.diagnostics.clone());
+    expected.bindings.extend(source.bindings.clone());
+    expected.holes.extend(source.holes.clone());
+    DirectAssemblyFixture {
+        published,
+        source,
+        expected,
+        bindings,
+    }
+}
+
+fn direct_assembly_into_nonempty(
+    budget: &dyn Budget,
+    fixture: &DirectAssemblyFixture,
+    collision: bool,
+) -> Result<(), CompilerError> {
+    let mut target = crate::check::output::module_table(budget)?;
+    let storage = crate::check::output::table_storage(budget)?;
+    let rebinding = rebind::Rebinding {
+        budget,
+        bindings: &fixture.bindings,
+        module: STD_MODULES,
+        observer: None,
+    };
+    let outcome = (|| {
+        rebinding.tables(&fixture.published, target.as_mut(), storage.as_ref())?;
+        let source = if collision {
+            &fixture.published
+        } else {
+            &fixture.source
+        };
+        rebinding.tables(source, target.as_mut(), storage.as_ref())?;
+        assert_eq!(target.as_ref(), &fixture.expected);
+        Ok(())
+    })();
+    match outcome {
+        Ok(()) => {
+            storage.retire_in(budget)?;
+            target.retire_in(budget)
+        }
+        Err(error) => {
+            let error = storage.reject_in(budget, error);
+            Err(target.reject_in(budget, error))
+        }
+    }
+}
+
+fn prelude_only(prelude: usize) -> crate::check::StandardModules {
+    crate::check::StandardModules {
+        prelude,
+        json: None,
+    }
 }
 
 #[test]
@@ -814,126 +1079,6 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     retire::finish(&budget, right_identity, Ok(())).unwrap();
 }
 
-fn assert_repeated_edits_retain(source: impl Fn(u32) -> String, changed: &str, kept: &str) {
-    use crate::api::Session;
-    use crate::compiler_control::CompilerRequest;
-    use std::sync::Arc;
-    let open = |text: String| {
-        Session::from_modules(
-            vec![project::analyze_source("main", "main.wzi", text).unwrap()],
-            0,
-        )
-        .unwrap()
-    };
-    let mut session = open(source(0));
-    let results = |session: &Session| {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let results = session.inference_results_with_request(&request).unwrap();
-        request.try_publish().unwrap();
-        results
-    };
-    let find = |results: &[InferenceResult], name: &str| {
-        results
-            .iter()
-            .position(|result| result.module == "main" && result.name == name)
-            .unwrap()
-    };
-    let first_client = results(&session);
-    let second_client = results(&session);
-    assert!(
-        first_client
-            .iter()
-            .zip(&second_client)
-            .all(|(left, right)| left.identity == right.identity)
-    );
-    let kept_first = &first_client[find(&first_client, kept)];
-    let original = Arc::downgrade(&first_client[find(&first_client, changed)].identity.result);
-    let mut displaced = Vec::new();
-    let mut displaced_linearity = Vec::new();
-    let mut displaced_effects = Vec::new();
-    let mut displaced_reach = Vec::new();
-    let mut displaced_determinism = Vec::new();
-    for edit in 1..=16 {
-        let before = session.semantic_query_counts();
-        session.edit("main.wzi", source(edit)).unwrap();
-        assert_eq!(
-            session.semantic_query_counts().inference_executions - before.inference_executions,
-            1
-        );
-        let fresh = open(source(edit));
-        assert_eq!(
-            session.checked.module_tables(),
-            fresh.checked.module_tables()
-        );
-        assert_eq!(session.diagnostics().unwrap(), fresh.diagnostics().unwrap());
-        assert_eq!(session.checked.effects().fns, fresh.checked.effects().fns);
-        let current = results(&session);
-        let kept_current = &current[find(&current, kept)];
-        assert_eq!(kept_current.identity, kept_first.identity);
-        assert!(kept_first.linearity_identity.is_some());
-        assert_eq!(
-            kept_current.linearity_identity,
-            kept_first.linearity_identity
-        );
-        assert!(kept_first.effect_identity.is_some());
-        assert_eq!(kept_current.effect_identity, kept_first.effect_identity);
-        assert!(kept_first.reach_identity.is_some());
-        assert_eq!(kept_current.reach_identity, kept_first.reach_identity);
-        assert!(kept_first.determinism_identity.is_some());
-        assert_eq!(
-            kept_current.determinism_identity,
-            kept_first.determinism_identity
-        );
-        let replaced = &current[find(&current, changed)];
-        displaced.push(Arc::downgrade(&replaced.identity.result));
-        displaced_linearity.push(Arc::downgrade(
-            &replaced.linearity_identity.as_ref().unwrap().result,
-        ));
-        displaced_effects.push(Arc::downgrade(
-            &replaced.effect_identity.as_ref().unwrap().result,
-        ));
-        displaced_reach.push(Arc::downgrade(
-            &replaced.reach_identity.as_ref().unwrap().result,
-        ));
-        displaced_determinism.push(Arc::downgrade(
-            &replaced.determinism_identity.as_ref().unwrap().result,
-        ));
-        drop(current);
-        for old in displaced.iter().take(displaced.len().saturating_sub(2)) {
-            assert!(old.upgrade().is_none());
-        }
-        for old in displaced_linearity
-            .iter()
-            .take(displaced_linearity.len().saturating_sub(2))
-        {
-            assert!(old.upgrade().is_none());
-        }
-        for old in displaced_effects
-            .iter()
-            .take(displaced_effects.len().saturating_sub(2))
-        {
-            assert!(old.upgrade().is_none());
-        }
-        for old in displaced_reach
-            .iter()
-            .take(displaced_reach.len().saturating_sub(2))
-        {
-            assert!(old.upgrade().is_none());
-        }
-        for old in displaced_determinism
-            .iter()
-            .take(displaced_determinism.len().saturating_sub(2))
-        {
-            assert!(old.upgrade().is_none());
-        }
-        assert!(original.upgrade().is_some());
-    }
-    drop(first_client);
-    assert!(original.upgrade().is_some());
-    drop(second_client);
-    assert!(original.upgrade().is_none());
-}
-
 #[test]
 fn repeated_edits_retain_only_active_spare_and_explicit_client_results() {
     assert_repeated_edits_retain(
@@ -1267,31 +1412,6 @@ fn independent_inference_results_equal_cumulative_tables() {
     }
 }
 
-fn assemble_main(
-    budget: &dyn Budget,
-    checked: &crate::check::Checked,
-    module: &project::ModuleData,
-) -> Result<ModuleTables, CompilerError> {
-    let id = checked.main_fn().unwrap();
-    let mut target = ModuleTables::default();
-    let target_storage = infer::TableStorage::default();
-    let (_, body) = BodyResult::check(budget, |tables, storage| {
-        infer::check_fn_body_in(
-            budget,
-            checked.world(),
-            checked.world().fn_info(id).module,
-            module.ast(),
-            id,
-            &checked.const_tys,
-            tables,
-            storage,
-        )
-        .map(|tables| ((), tables))
-    })?;
-    body.assemble(budget, &mut target, &target_storage)?;
-    Ok(target)
-}
-
 #[test]
 fn body_result_assembly_has_exact_limits_and_stops_at_every_failure_boundary() {
     let modules = project::with_prelude(vec![
@@ -1423,118 +1543,6 @@ fn determinism_diagnostic_modules_rebind_after_module_reordering() {
             .any(|diagnostic| diagnostic.code == "deterministic-channel-aliased")
     );
     assert!(reused.module_tables()[1].diagnostics.is_empty());
-}
-
-struct DirectAssemblyFixture {
-    published: ModuleTables,
-    source: ModuleTables,
-    expected: ModuleTables,
-    bindings: rebind::Bindings,
-}
-
-fn direct_assembly_fixture() -> DirectAssemblyFixture {
-    use crate::ast::ExprId;
-    use crate::check::types::Ty;
-    use crate::span::Span;
-    let budget = CompilerControl::new(CompilerProfile::default());
-    let mut bindings = rebind::Bindings::new(&budget).unwrap();
-    let mut module = rebind::ModuleBinding::new(&budget, STD_MODULES).unwrap();
-    module.exprs.extend([(0, ExprId(0)), (99, ExprId(99))]);
-    module.spans.push(rebind::SpanBinding {
-        source: Span::new(0, 100),
-        target: Span::new(0, 100),
-    });
-    bindings.modules.insert(STD_MODULES, module);
-    let mut published = ModuleTables::default();
-    published.expr_tys.insert(ExprId(99), Ty::Int);
-    published.float_exprs.insert(ExprId(99));
-    published
-        .diagnostics
-        .push(crate::diagnostics::Diagnostic::error(
-            "old",
-            Span::new(1, 2),
-            "published",
-        ));
-    let mut source = ModuleTables::default();
-    source.expr_tys.insert(ExprId(0), Ty::Float);
-    source.float_exprs.extend([ExprId(0), ExprId(99)]);
-    source
-        .diagnostics
-        .push(crate::diagnostics::Diagnostic::error(
-            "new",
-            Span::new(3, 4),
-            "candidate",
-        ));
-    source.bindings.push(crate::check::Binding {
-        name: "value".to_owned(),
-        ty: Ty::Float,
-        decl: Span::new(3, 4),
-        visible_from: 4,
-        over: Span::new(0, 100),
-        assignable: false,
-        is_param: false,
-    });
-    source.holes.push(crate::check::Hole {
-        expr: ExprId(0),
-        span: Span::new(3, 4),
-        ty: Ty::Float,
-        expected: Some("Float".to_string()),
-    });
-    let mut expected = ModuleTables::default();
-    expected.expr_tys.extend(published.expr_tys.clone());
-    expected
-        .float_exprs
-        .extend(published.float_exprs.iter().copied());
-    expected.diagnostics.extend(published.diagnostics.clone());
-    expected.expr_tys.extend(source.expr_tys.clone());
-    expected
-        .float_exprs
-        .extend(source.float_exprs.iter().copied());
-    expected.diagnostics.extend(source.diagnostics.clone());
-    expected.bindings.extend(source.bindings.clone());
-    expected.holes.extend(source.holes.clone());
-    DirectAssemblyFixture {
-        published,
-        source,
-        expected,
-        bindings,
-    }
-}
-
-fn direct_assembly_into_nonempty(
-    budget: &dyn Budget,
-    fixture: &DirectAssemblyFixture,
-    collision: bool,
-) -> Result<(), CompilerError> {
-    let mut target = crate::check::output::module_table(budget)?;
-    let storage = crate::check::output::table_storage(budget)?;
-    let rebinding = rebind::Rebinding {
-        budget,
-        bindings: &fixture.bindings,
-        module: STD_MODULES,
-        observer: None,
-    };
-    let outcome = (|| {
-        rebinding.tables(&fixture.published, target.as_mut(), storage.as_ref())?;
-        let source = if collision {
-            &fixture.published
-        } else {
-            &fixture.source
-        };
-        rebinding.tables(source, target.as_mut(), storage.as_ref())?;
-        assert_eq!(target.as_ref(), &fixture.expected);
-        Ok(())
-    })();
-    match outcome {
-        Ok(()) => {
-            storage.retire_in(budget)?;
-            target.retire_in(budget)
-        }
-        Err(error) => {
-            let error = storage.reject_in(budget, error);
-            Err(target.reject_in(budget, error))
-        }
-    }
 }
 
 #[test]
@@ -1765,11 +1773,4 @@ fn changed_parameter_escape_property_refuses_world_reuse_at_identical_coordinate
     let new = fresh.world().fns.iter().find(|v| v.name == "keep").unwrap();
     assert!(old.params[0].nonescaping);
     assert!(!new.params[0].nonescaping);
-}
-
-fn prelude_only(prelude: usize) -> crate::check::StandardModules {
-    crate::check::StandardModules {
-        prelude,
-        json: None,
-    }
 }

@@ -1,9 +1,10 @@
-use super::*;
-use crate::execution::{ExecutionOptions, ResourceLimit};
-use crate::project::{self, ModuleData};
-
 mod cancellation;
 mod plans;
+
+use super::*;
+
+use crate::execution::{ExecutionOptions, ResourceLimit};
+use crate::project::{self, ModuleData};
 
 const ENTRY: &str =
     include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");

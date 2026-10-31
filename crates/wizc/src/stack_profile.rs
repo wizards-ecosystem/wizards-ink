@@ -1,13 +1,18 @@
 //! Sampled helper-local frame addresses in an instrumented build, not a stack high-water bound.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-
 pub mod document;
 pub mod inputs;
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
 pub const METRIC: &str = "max_observed_frame_address_displacement_bytes";
 pub const LIMITATIONS: &str = "Displacements of a non-inlined helper's local marker from a same-thread baseline. Includes instrumentation and compiler layout effects; excludes unsampled transient peaks and uninstrumented dependencies. Not a stack pointer, allocated capacity, high-water mark, or upper bound. black_box and inline(never) are best-effort compiler hints.";
+
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static ACTIVE: RefCell<Vec<Active>> = const { RefCell::new(Vec::new()) };
+}
 
 #[derive(Debug, serde::Serialize)]
 pub struct Site {
@@ -32,15 +37,16 @@ struct Active {
     report: Report,
 }
 
-thread_local! {
-    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    static ACTIVE: RefCell<Vec<Active>> = const { RefCell::new(Vec::new()) };
-}
+struct Guard(bool);
 
-#[inline(never)]
-fn marker_address() -> usize {
-    let mut marker = 0_u8;
-    std::ptr::from_mut(std::hint::black_box(&mut marker)).addr()
+impl Drop for Guard {
+    fn drop(&mut self) {
+        if self.0 {
+            ACTIVE.with_borrow_mut(|active| {
+                active.pop();
+            });
+        }
+    }
 }
 
 /// Records a named checkpoint only in the innermost measurement on this thread.
@@ -71,35 +77,6 @@ pub fn sample(site: &'static str) {
     });
 }
 
-struct Guard(bool);
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        if self.0 {
-            ACTIVE.with_borrow_mut(|active| {
-                active.pop();
-            });
-        }
-    }
-}
-
-#[inline(never)]
-fn calibration_inner() {
-    let mut live = [0_u8; 256];
-    std::hint::black_box(&mut live);
-    sample("calibration.nested");
-    std::hint::black_box(&mut live);
-}
-
-#[inline(never)]
-fn calibrate() {
-    let mut live = [0_u8; 256];
-    std::hint::black_box(&mut live);
-    sample("calibration.baseline");
-    calibration_inner();
-    std::hint::black_box(&mut live);
-}
-
 /// Measures synchronous ordinary calls without changing their thread or stack.
 /// Nested measurements are isolated; unwinding restores the preceding measurement.
 pub fn measure<T>(label: impl Into<String>, run: impl FnOnce() -> T) -> (T, Report) {
@@ -123,6 +100,29 @@ pub fn measure<T>(label: impl Into<String>, run: impl FnOnce() -> T) -> (T, Repo
     let report = ACTIVE.with_borrow_mut(|active| active.pop().expect("active measurement").report);
     guard.0 = false;
     (result, report)
+}
+
+#[inline(never)]
+fn marker_address() -> usize {
+    let mut marker = 0_u8;
+    std::ptr::from_mut(std::hint::black_box(&mut marker)).addr()
+}
+
+#[inline(never)]
+fn calibrate() {
+    let mut live = [0_u8; 256];
+    std::hint::black_box(&mut live);
+    sample("calibration.baseline");
+    calibration_inner();
+    std::hint::black_box(&mut live);
+}
+
+#[inline(never)]
+fn calibration_inner() {
+    let mut live = [0_u8; 256];
+    std::hint::black_box(&mut live);
+    sample("calibration.nested");
+    std::hint::black_box(&mut live);
 }
 
 #[cfg(test)]

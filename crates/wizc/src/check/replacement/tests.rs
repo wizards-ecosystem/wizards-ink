@@ -1,8 +1,9 @@
+mod metering;
+
 use super::*;
+
 use crate::compiler_control::{CompilerControl, CompilerProfile};
 use crate::project::{self, ModuleData};
-
-mod metering;
 
 pub(super) const MAIN: ModuleId = ModuleId(super::super::world::STD_MODULES as u32);
 

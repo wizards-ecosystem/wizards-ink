@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+const ROW_STATUS: [&str; 2] = ["held", "open"];
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
@@ -36,6 +38,108 @@ fn markdown_bullets(text: &str) -> Vec<String> {
         }
     }
     bullets
+}
+
+/// The dated records the research index labels a declaration, as the roadmap
+/// spells their paths.
+fn declaration_records(index: &str) -> BTreeSet<String> {
+    let mut records = BTreeSet::new();
+    for line in index.lines() {
+        let fields: Vec<_> = line.split(" | ").map(str::trim).collect();
+        if fields.len() < 2 || fields[1] != "declaration" {
+            continue;
+        }
+        if let Some((_, tail)) = fields[0].split_once("](")
+            && let Some((path, _)) = tail.split_once(')')
+        {
+            records.insert(format!("docs/research/{path}"));
+        }
+    }
+    records
+}
+
+/// A milestone row is data: six fields, a closed status, no placeholder, and,
+/// once held, the declaration that bound the revision and the limitations.
+fn row_defect(line: &str, declarations: &BTreeSet<String>) -> Option<String> {
+    let fields: Vec<_> = line
+        .split(" | ")
+        .map(|field| field.trim_matches('|').trim())
+        .collect();
+    if fields.len() != 6 {
+        return Some(format!("{} fields, not six: {line}", fields.len()));
+    }
+    if fields.iter().any(|field| field.is_empty()) {
+        return Some(format!("empty field: {line}"));
+    }
+    if fields.iter().any(|field| field.contains("TBD")) {
+        return Some(format!("TBD: {line}"));
+    }
+    let (id, status, acceptance) = (fields[0], fields[1], fields[5]);
+    if !ROW_STATUS.contains(&status) {
+        return Some(format!(
+            "{id} carries status {status:?}, not one of {ROW_STATUS:?}"
+        ));
+    }
+    if status == "held"
+        && !declarations
+            .iter()
+            .any(|record| acceptance.contains(record))
+    {
+        return Some(format!("{id} is held without linking a declaration record"));
+    }
+    None
+}
+
+/// The rows a `Depends on` cell names. A start edge is a bare id and a hold edge
+/// carries `(hold)` (ADR-0149); both must be held before the row is, so the
+/// marker is refused in any other spelling and then set aside.
+fn dependencies(cell: &str) -> Result<BTreeSet<String>, String> {
+    if cell == "none" {
+        return Ok(BTreeSet::new());
+    }
+    cell.split(',')
+        .map(|edge| {
+            let edge = edge.trim();
+            let id = edge.strip_suffix(" (hold)").unwrap_or(edge);
+            let digits = id.strip_prefix("G-").unwrap_or_default();
+            if digits.len() == 3 && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                Ok(id.to_owned())
+            } else {
+                Err(format!(
+                    "{edge:?} is neither a row id nor one marked (hold)"
+                ))
+            }
+        })
+        .collect()
+}
+
+/// Held out of order is the one arrangement the sequencing rule forbids, and
+/// forbidding it is what makes readiness a one-step question: a row is ready
+/// exactly when it is open and every start edge names a held row.
+fn held_order_defect(rows: &BTreeMap<String, (String, BTreeSet<String>)>) -> Option<String> {
+    for (id, (status, dependencies)) in rows {
+        if status != "held" {
+            continue;
+        }
+        for dependency in dependencies {
+            if rows.get(dependency).map(|(status, _)| status.as_str()) != Some("held") {
+                return Some(format!("{id} is held while {dependency} is not"));
+            }
+        }
+    }
+    None
+}
+
+/// Every value the Status column may carry is defined where a reader meets the
+/// tables, so a new one cannot enter as an undefined word.
+fn status_legend_defect(roadmap: &str) -> Option<String> {
+    let map = section(roadmap, "## Program map", "## v0.3");
+    for status in ROW_STATUS {
+        if !map.contains(&format!("`{status}`")) {
+            return Some(format!("the program map does not define `{status}`"));
+        }
+    }
+    None
 }
 
 #[test]
@@ -202,110 +306,6 @@ fn every_owner_decision_has_one_current_record() {
         assert_eq!(unique, expected, "{name} does not cover D01 to D18");
         assert_eq!(ids.len(), expected.len(), "duplicate decision in {name}");
     }
-}
-
-const ROW_STATUS: [&str; 2] = ["held", "open"];
-
-/// The dated records the research index labels a declaration, as the roadmap
-/// spells their paths.
-fn declaration_records(index: &str) -> BTreeSet<String> {
-    let mut records = BTreeSet::new();
-    for line in index.lines() {
-        let fields: Vec<_> = line.split(" | ").map(str::trim).collect();
-        if fields.len() < 2 || fields[1] != "declaration" {
-            continue;
-        }
-        if let Some((_, tail)) = fields[0].split_once("](")
-            && let Some((path, _)) = tail.split_once(')')
-        {
-            records.insert(format!("docs/research/{path}"));
-        }
-    }
-    records
-}
-
-/// A milestone row is data: six fields, a closed status, no placeholder, and,
-/// once held, the declaration that bound the revision and the limitations.
-fn row_defect(line: &str, declarations: &BTreeSet<String>) -> Option<String> {
-    let fields: Vec<_> = line
-        .split(" | ")
-        .map(|field| field.trim_matches('|').trim())
-        .collect();
-    if fields.len() != 6 {
-        return Some(format!("{} fields, not six: {line}", fields.len()));
-    }
-    if fields.iter().any(|field| field.is_empty()) {
-        return Some(format!("empty field: {line}"));
-    }
-    if fields.iter().any(|field| field.contains("TBD")) {
-        return Some(format!("TBD: {line}"));
-    }
-    let (id, status, acceptance) = (fields[0], fields[1], fields[5]);
-    if !ROW_STATUS.contains(&status) {
-        return Some(format!(
-            "{id} carries status {status:?}, not one of {ROW_STATUS:?}"
-        ));
-    }
-    if status == "held"
-        && !declarations
-            .iter()
-            .any(|record| acceptance.contains(record))
-    {
-        return Some(format!("{id} is held without linking a declaration record"));
-    }
-    None
-}
-
-/// The rows a `Depends on` cell names. A start edge is a bare id and a hold edge
-/// carries `(hold)` (ADR-0149); both must be held before the row is, so the
-/// marker is refused in any other spelling and then set aside.
-fn dependencies(cell: &str) -> Result<BTreeSet<String>, String> {
-    if cell == "none" {
-        return Ok(BTreeSet::new());
-    }
-    cell.split(',')
-        .map(|edge| {
-            let edge = edge.trim();
-            let id = edge.strip_suffix(" (hold)").unwrap_or(edge);
-            let digits = id.strip_prefix("G-").unwrap_or_default();
-            if digits.len() == 3 && digits.bytes().all(|byte| byte.is_ascii_digit()) {
-                Ok(id.to_owned())
-            } else {
-                Err(format!(
-                    "{edge:?} is neither a row id nor one marked (hold)"
-                ))
-            }
-        })
-        .collect()
-}
-
-/// Held out of order is the one arrangement the sequencing rule forbids, and
-/// forbidding it is what makes readiness a one-step question: a row is ready
-/// exactly when it is open and every start edge names a held row.
-fn held_order_defect(rows: &BTreeMap<String, (String, BTreeSet<String>)>) -> Option<String> {
-    for (id, (status, dependencies)) in rows {
-        if status != "held" {
-            continue;
-        }
-        for dependency in dependencies {
-            if rows.get(dependency).map(|(status, _)| status.as_str()) != Some("held") {
-                return Some(format!("{id} is held while {dependency} is not"));
-            }
-        }
-    }
-    None
-}
-
-/// Every value the Status column may carry is defined where a reader meets the
-/// tables, so a new one cannot enter as an undefined word.
-fn status_legend_defect(roadmap: &str) -> Option<String> {
-    let map = section(roadmap, "## Program map", "## v0.3");
-    for status in ROW_STATUS {
-        if !map.contains(&format!("`{status}`")) {
-            return Some(format!("the program map does not define `{status}`"));
-        }
-    }
-    None
 }
 
 #[test]

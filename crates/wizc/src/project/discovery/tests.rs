@@ -1,10 +1,10 @@
+use super::*;
+
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::api::RetireWithRequest;
 use crate::compiler_control::{CompilerLimits, CompilerProfile};
-
-use super::*;
 
 static FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -44,6 +44,26 @@ fn request(work: u64, storage: u64) -> CompilerRequest {
         .validate()
         .unwrap(),
     )
+}
+
+#[cfg(unix)]
+fn create_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn create_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_file(target, link)
+}
+
+#[cfg(unix)]
+fn create_directory_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+#[cfg(windows)]
+fn create_directory_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+    std::os::windows::fs::symlink_dir(target, link)
 }
 
 #[test]
@@ -286,24 +306,4 @@ fn recursive_directory_links_are_not_followed() {
     assert!(sources[0].display.contains("real"));
     sources.retire_with_request(&request).unwrap();
     request.try_publish().unwrap();
-}
-
-#[cfg(unix)]
-fn create_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-#[cfg(windows)]
-fn create_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_file(target, link)
-}
-
-#[cfg(unix)]
-fn create_directory_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-#[cfg(windows)]
-fn create_directory_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
-    std::os::windows::fs::symlink_dir(target, link)
 }

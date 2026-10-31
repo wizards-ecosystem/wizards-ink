@@ -1,4 +1,3 @@
-use crate::span::Span;
 use std::fmt;
 use std::ops::Range;
 
@@ -8,6 +7,9 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::phase::scan;
+use crate::span::Span;
+
+const EXCERPT_WIDTH: usize = 100;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -73,134 +75,6 @@ impl<'values> EditSelection<'values> {
         drop(self);
         retirement
     }
-}
-
-/// Applies a set of edits to a source file, or `Ok(None)` if they cannot be.
-///
-/// `None` for two overlapping edits (which of them wins would be a coin toss)
-/// and for any span that is not a character boundary of this text, since a fix
-/// for one file cannot be applied to another. Rightmost first, so earlier spans
-/// still index the text they were measured against.
-///
-/// It lives here rather than in a frontend because which text a fix-it produces
-/// is the compiler's answer, and every frontend is a thin client of those
-/// ([docs/design/compiler-architecture.md]). `wzi fix` was the only caller, and
-/// the next one would have written it again.
-pub fn apply(source: &str, edits: &[TextEdit]) -> Result<Option<String>, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
-    let output = apply_with_request(&request, source, edits)?;
-    request.try_publish()?;
-    Ok(output)
-}
-
-pub fn apply_with_request(
-    request: &CompilerRequest,
-    source: &str,
-    edits: &[TextEdit],
-) -> Result<Option<String>, CompilerError> {
-    let mut selected = EditSelection::default();
-    for edit in edits {
-        request.work(1)?;
-        selected.push(request, edit)?;
-    }
-    apply_selected_with_request(request, source, selected)
-}
-
-pub(crate) fn apply_selected_with_request(
-    request: &CompilerRequest,
-    source: &str,
-    mut edits: EditSelection<'_>,
-) -> Result<Option<String>, CompilerError> {
-    let count = u64::try_from(edits.values.len())
-        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
-    let key_bytes = count
-        .checked_mul(8)
-        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
-    request.sort(count, key_bytes)?;
-    edits
-        .values
-        .sort_by_key(|edit| (edit.span.start, edit.span.end));
-    for pair in edits.values.windows(2) {
-        request.work(1)?;
-        if pair[1].span.start < pair[0].span.end {
-            edits.retire(request)?;
-            return Ok(None);
-        }
-    }
-    for edit in &edits.values {
-        request.work(1)?;
-        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
-        if end > source.len()
-            || start > end
-            || !source.is_char_boundary(start)
-            || !source.is_char_boundary(end)
-        {
-            edits.retire(request)?;
-            return Ok(None);
-        }
-    }
-
-    let mut out = request.answer()?;
-    let mut copied = 0;
-    for edit in &edits.values {
-        request.work(1)?;
-        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
-        out.push_str(&source[copied..start])?;
-        out.push_str(&edit.replacement)?;
-        copied = end;
-    }
-    out.push_str(&source[copied..])?;
-    let out = out.finish()?;
-    edits.retire(request)?;
-    Ok(Some(out))
-}
-
-#[doc(hidden)]
-pub fn charge_retirement_walk_with_request(
-    request: &CompilerRequest,
-    diagnostics: &[Diagnostic],
-) -> Result<(), CompilerError> {
-    retire_collection(
-        request.control(),
-        diagnostics.iter(),
-        !diagnostics.is_empty(),
-        retire_diagnostic,
-    )
-}
-
-pub(crate) fn retire_diagnostic(
-    budget: &dyn Budget,
-    diagnostic: &Diagnostic,
-) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    retire_diagnostic_fields(budget, diagnostic)
-}
-
-fn retire_diagnostic_fields(
-    budget: &dyn Budget,
-    diagnostic: &Diagnostic,
-) -> Result<(), CompilerError> {
-    retire_text(budget, &diagnostic.message)?;
-    retire_collection(
-        budget,
-        diagnostic.labels.iter(),
-        !diagnostic.labels.is_empty(),
-        |budget, label| retire_text(budget, &label.message),
-    )?;
-    retire_collection(
-        budget,
-        diagnostic.fixits.iter(),
-        !diagnostic.fixits.is_empty(),
-        |budget, fixit| {
-            retire_text(budget, &fixit.message)?;
-            retire_collection(
-                budget,
-                fixit.edits.iter(),
-                !fixit.edits.is_empty(),
-                |budget, edit| retire_text(budget, &edit.replacement),
-            )
-        },
-    )
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
@@ -438,6 +312,23 @@ impl SourceIndex {
         Ok(Some(offset))
     }
 
+    pub(crate) fn charge_retirement_walk(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        retire_aggregate_owner(budget)?;
+        retire_collection(
+            budget,
+            self.newlines.iter(),
+            !self.newlines.is_empty(),
+            |_, _| Ok(()),
+        )?;
+        retire_collection(budget, self.wide.iter(), !self.wide.is_empty(), |_, _| {
+            Ok(())
+        })
+    }
+
+    fn is_ascii(&self) -> bool {
+        self.wide.is_empty()
+    }
+
     fn line_range(
         &self,
         budget: &dyn Budget,
@@ -453,52 +344,6 @@ impl SourceIndex {
         budget.poll()?;
         Ok(Some(start..end))
     }
-
-    fn is_ascii(&self) -> bool {
-        self.wide.is_empty()
-    }
-
-    pub(crate) fn charge_retirement_walk(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        retire_aggregate_owner(budget)?;
-        retire_collection(
-            budget,
-            self.newlines.iter(),
-            !self.newlines.is_empty(),
-            |_, _| Ok(()),
-        )?;
-        retire_collection(budget, self.wide.iter(), !self.wide.is_empty(), |_, _| {
-            Ok(())
-        })
-    }
-}
-
-fn push_index_entry<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    push_prepaid(budget, values, capacity, value)
-}
-
-fn partition_index<T>(
-    budget: &dyn Budget,
-    values: &[T],
-    mut before: impl FnMut(&T) -> bool,
-) -> Result<usize, CompilerError> {
-    let mut left = 0;
-    let mut right = values.len();
-    while left < right {
-        budget.work(1)?;
-        let middle = left + (right - left) / 2;
-        if before(&values[middle]) {
-            left = middle + 1;
-        } else {
-            right = middle;
-        }
-    }
-    budget.poll()?;
-    Ok(left)
 }
 
 /// One file, prepared to render diagnostics against.
@@ -507,54 +352,6 @@ pub struct Source<'path> {
     path: &'path str,
     text: &'path str,
     index: SourceIndex,
-}
-
-/// One prepared source whose work remains bound to its compiler request.
-///
-/// Call [`SourceWithRequest::retire_with_request`] after rendering and before
-/// publishing the request that created this handle.
-#[must_use = "retire the prepared source before publishing its compiler request"]
-#[derive(Debug)]
-pub struct SourceWithRequest<'request, 'source> {
-    request: &'request CompilerRequest,
-    source: Source<'source>,
-}
-
-#[derive(Debug)]
-/// Failure while rendering into a caller-owned text sink.
-pub enum RenderError {
-    Compiler(CompilerError),
-    Write(fmt::Error),
-}
-
-impl fmt::Display for RenderError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Compiler(error) => error.fmt(formatter),
-            Self::Write(error) => error.fmt(formatter),
-        }
-    }
-}
-
-impl std::error::Error for RenderError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Compiler(error) => Some(error),
-            Self::Write(error) => Some(error),
-        }
-    }
-}
-
-impl From<CompilerError> for RenderError {
-    fn from(error: CompilerError) -> Self {
-        Self::Compiler(error)
-    }
-}
-
-impl From<fmt::Error> for RenderError {
-    fn from(error: fmt::Error) -> Self {
-        Self::Write(error)
-    }
 }
 
 impl<'path> Source<'path> {
@@ -576,18 +373,6 @@ impl<'path> Source<'path> {
         Ok(SourceWithRequest { request, source })
     }
 
-    fn new_controlled(
-        budget: &dyn Budget,
-        path: &'path str,
-        text: &'path str,
-    ) -> Result<Self, CompilerError> {
-        Ok(Self {
-            path,
-            text,
-            index: SourceIndex::new(budget, text)?,
-        })
-    }
-
     pub fn render(&self, diagnostic: &Diagnostic) -> Result<String, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
         let output = self.render_to_answer(&request, diagnostic)?;
@@ -606,6 +391,18 @@ impl<'path> Source<'path> {
         retire_owned_text(request.control(), rendered)?;
         request.try_publish()?;
         result.map_err(RenderError::Write)
+    }
+
+    fn new_controlled(
+        budget: &dyn Budget,
+        path: &'path str,
+        text: &'path str,
+    ) -> Result<Self, CompilerError> {
+        Ok(Self {
+            path,
+            text,
+            index: SourceIndex::new(budget, text)?,
+        })
     }
 
     fn render_to_answer(
@@ -677,6 +474,17 @@ impl<'path> Source<'path> {
     }
 }
 
+/// One prepared source whose work remains bound to its compiler request.
+///
+/// Call [`SourceWithRequest::retire_with_request`] after rendering and before
+/// publishing the request that created this handle.
+#[must_use = "retire the prepared source before publishing its compiler request"]
+#[derive(Debug)]
+pub struct SourceWithRequest<'request, 'source> {
+    request: &'request CompilerRequest,
+    source: Source<'source>,
+}
+
 impl SourceWithRequest<'_, '_> {
     pub fn render_with_request(&self, diagnostic: &Diagnostic) -> Result<String, CompilerError> {
         self.source.render_to_answer(self.request, diagnostic)
@@ -701,12 +509,42 @@ impl SourceWithRequest<'_, '_> {
     }
 }
 
-/// One diagnostic against one file. A run of them wants a [Source].
-pub fn render(diagnostic: &Diagnostic, path: &str, source: &str) -> Result<String, CompilerError> {
-    Source::new(path, source)?.render(diagnostic)
+#[derive(Debug)]
+/// Failure while rendering into a caller-owned text sink.
+pub enum RenderError {
+    Compiler(CompilerError),
+    Write(fmt::Error),
 }
 
-const EXCERPT_WIDTH: usize = 100;
+impl From<CompilerError> for RenderError {
+    fn from(error: CompilerError) -> Self {
+        Self::Compiler(error)
+    }
+}
+
+impl From<fmt::Error> for RenderError {
+    fn from(error: fmt::Error) -> Self {
+        Self::Write(error)
+    }
+}
+
+impl fmt::Display for RenderError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Compiler(error) => error.fmt(formatter),
+            Self::Write(error) => error.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for RenderError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Compiler(error) => Some(error),
+            Self::Write(error) => Some(error),
+        }
+    }
+}
 
 struct Excerpt {
     shown: String,
@@ -825,6 +663,203 @@ impl Excerpt {
     }
 }
 
+/// Applies a set of edits to a source file, or `Ok(None)` if they cannot be.
+///
+/// `None` for two overlapping edits (which of them wins would be a coin toss)
+/// and for any span that is not a character boundary of this text, since a fix
+/// for one file cannot be applied to another. Rightmost first, so earlier spans
+/// still index the text they were measured against.
+///
+/// It lives here rather than in a frontend because which text a fix-it produces
+/// is the compiler's answer, and every frontend is a thin client of those
+/// ([docs/design/compiler-architecture.md]). `wzi fix` was the only caller, and
+/// the next one would have written it again.
+pub fn apply(source: &str, edits: &[TextEdit]) -> Result<Option<String>, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
+    let output = apply_with_request(&request, source, edits)?;
+    request.try_publish()?;
+    Ok(output)
+}
+
+pub fn apply_with_request(
+    request: &CompilerRequest,
+    source: &str,
+    edits: &[TextEdit],
+) -> Result<Option<String>, CompilerError> {
+    let mut selected = EditSelection::default();
+    for edit in edits {
+        request.work(1)?;
+        selected.push(request, edit)?;
+    }
+    apply_selected_with_request(request, source, selected)
+}
+
+pub(crate) fn apply_selected_with_request(
+    request: &CompilerRequest,
+    source: &str,
+    mut edits: EditSelection<'_>,
+) -> Result<Option<String>, CompilerError> {
+    let count = u64::try_from(edits.values.len())
+        .map_err(|_| request.fail(CompilerError::AllocationFailed))?;
+    let key_bytes = count
+        .checked_mul(8)
+        .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+    request.sort(count, key_bytes)?;
+    edits
+        .values
+        .sort_by_key(|edit| (edit.span.start, edit.span.end));
+    for pair in edits.values.windows(2) {
+        request.work(1)?;
+        if pair[1].span.start < pair[0].span.end {
+            edits.retire(request)?;
+            return Ok(None);
+        }
+    }
+    for edit in &edits.values {
+        request.work(1)?;
+        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
+        if end > source.len()
+            || start > end
+            || !source.is_char_boundary(start)
+            || !source.is_char_boundary(end)
+        {
+            edits.retire(request)?;
+            return Ok(None);
+        }
+    }
+
+    let mut out = request.answer()?;
+    let mut copied = 0;
+    for edit in &edits.values {
+        request.work(1)?;
+        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
+        out.push_str(&source[copied..start])?;
+        out.push_str(&edit.replacement)?;
+        copied = end;
+    }
+    out.push_str(&source[copied..])?;
+    let out = out.finish()?;
+    edits.retire(request)?;
+    Ok(Some(out))
+}
+
+#[doc(hidden)]
+pub fn charge_retirement_walk_with_request(
+    request: &CompilerRequest,
+    diagnostics: &[Diagnostic],
+) -> Result<(), CompilerError> {
+    retire_collection(
+        request.control(),
+        diagnostics.iter(),
+        !diagnostics.is_empty(),
+        retire_diagnostic,
+    )
+}
+
+pub(crate) fn retire_diagnostic(
+    budget: &dyn Budget,
+    diagnostic: &Diagnostic,
+) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    retire_diagnostic_fields(budget, diagnostic)
+}
+
+/// One diagnostic against one file. A run of them wants a [Source].
+pub fn render(diagnostic: &Diagnostic, path: &str, source: &str) -> Result<String, CompilerError> {
+    Source::new(path, source)?.render(diagnostic)
+}
+
+fn push_index_entry<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    push_prepaid(budget, values, capacity, value)
+}
+
+fn partition_index<T>(
+    budget: &dyn Budget,
+    values: &[T],
+    mut before: impl FnMut(&T) -> bool,
+) -> Result<usize, CompilerError> {
+    let mut left = 0;
+    let mut right = values.len();
+    while left < right {
+        budget.work(1)?;
+        let middle = left + (right - left) / 2;
+        if before(&values[middle]) {
+            left = middle + 1;
+        } else {
+            right = middle;
+        }
+    }
+    budget.poll()?;
+    Ok(left)
+}
+
+fn push_visible(
+    budget: &dyn Budget,
+    output: &mut CompilerAnswer<'_>,
+    text: &str,
+) -> Result<(), CompilerError> {
+    let mut start = 0;
+    let mut offset = 0;
+    while let Some(character) = scan::character(budget, text, offset)? {
+        let end = offset
+            .checked_add(character.len_utf8())
+            .ok_or_else(|| budget.overflow_error())?;
+        if character.is_control() && character != '\t' {
+            output.push_str(&text[start..offset])?;
+            budget.work(1)?;
+            output.push_format(format_args!("<U+{:04X}>", character as u32))?;
+            start = end;
+        }
+        offset = end;
+    }
+    output.push_str(&text[start..])?;
+    budget.poll()
+}
+
+fn push_repeated(
+    budget: &dyn Budget,
+    output: &mut CompilerAnswer<'_>,
+    text: &'static str,
+    count: usize,
+) -> Result<(), CompilerError> {
+    for _ in 0..count {
+        budget.work(1)?;
+        output.push_str(text)?;
+    }
+    budget.poll()
+}
+
+fn push_decimal(
+    budget: &dyn Budget,
+    output: &mut CompilerAnswer<'_>,
+    value: u64,
+) -> Result<(), CompilerError> {
+    budget.work(u64::try_from(decimal_digits(value)).map_err(|_| budget.overflow_error())?)?;
+    output.push_format(format_args!("{value}"))
+}
+
+fn clamped_with_budget(
+    budget: &dyn Budget,
+    source: &str,
+    offset: u32,
+) -> Result<u32, CompilerError> {
+    budget.work(1)?;
+    let mut offset = usize::try_from(offset)
+        .map_err(|_| budget.overflow_error())?
+        .min(source.len());
+    while !source.is_char_boundary(offset) {
+        budget.work(1)?;
+        offset -= 1;
+    }
+    budget.poll()?;
+    u32::try_from(offset).map_err(|_| budget.overflow_error())
+}
+
 fn line_text_with_budget<'source>(
     budget: &dyn Budget,
     source: &'source str,
@@ -897,27 +932,13 @@ fn byte_of_with_budget(
     Ok(offset)
 }
 
-fn push_visible(
-    budget: &dyn Budget,
-    output: &mut CompilerAnswer<'_>,
-    text: &str,
-) -> Result<(), CompilerError> {
-    let mut start = 0;
-    let mut offset = 0;
-    while let Some(character) = scan::character(budget, text, offset)? {
-        let end = offset
-            .checked_add(character.len_utf8())
-            .ok_or_else(|| budget.overflow_error())?;
-        if character.is_control() && character != '\t' {
-            output.push_str(&text[start..offset])?;
-            budget.work(1)?;
-            output.push_format(format_args!("<U+{:04X}>", character as u32))?;
-            start = end;
-        }
-        offset = end;
+fn decimal_digits(mut value: u64) -> usize {
+    let mut digits = 1;
+    while value >= 10 {
+        value /= 10;
+        digits += 1;
     }
-    output.push_str(&text[start..])?;
-    budget.poll()
+    digits
 }
 
 fn visible_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
@@ -941,52 +962,31 @@ fn visible_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError
     Ok(width)
 }
 
-fn push_decimal(
+fn retire_diagnostic_fields(
     budget: &dyn Budget,
-    output: &mut CompilerAnswer<'_>,
-    value: u64,
+    diagnostic: &Diagnostic,
 ) -> Result<(), CompilerError> {
-    budget.work(u64::try_from(decimal_digits(value)).map_err(|_| budget.overflow_error())?)?;
-    output.push_format(format_args!("{value}"))
-}
-
-fn decimal_digits(mut value: u64) -> usize {
-    let mut digits = 1;
-    while value >= 10 {
-        value /= 10;
-        digits += 1;
-    }
-    digits
-}
-
-fn push_repeated(
-    budget: &dyn Budget,
-    output: &mut CompilerAnswer<'_>,
-    text: &'static str,
-    count: usize,
-) -> Result<(), CompilerError> {
-    for _ in 0..count {
-        budget.work(1)?;
-        output.push_str(text)?;
-    }
-    budget.poll()
-}
-
-fn clamped_with_budget(
-    budget: &dyn Budget,
-    source: &str,
-    offset: u32,
-) -> Result<u32, CompilerError> {
-    budget.work(1)?;
-    let mut offset = usize::try_from(offset)
-        .map_err(|_| budget.overflow_error())?
-        .min(source.len());
-    while !source.is_char_boundary(offset) {
-        budget.work(1)?;
-        offset -= 1;
-    }
-    budget.poll()?;
-    u32::try_from(offset).map_err(|_| budget.overflow_error())
+    retire_text(budget, &diagnostic.message)?;
+    retire_collection(
+        budget,
+        diagnostic.labels.iter(),
+        !diagnostic.labels.is_empty(),
+        |budget, label| retire_text(budget, &label.message),
+    )?;
+    retire_collection(
+        budget,
+        diagnostic.fixits.iter(),
+        !diagnostic.fixits.is_empty(),
+        |budget, fixit| {
+            retire_text(budget, &fixit.message)?;
+            retire_collection(
+                budget,
+                fixit.edits.iter(),
+                !fixit.edits.is_empty(),
+                |budget, edit| retire_text(budget, &edit.replacement),
+            )
+        },
+    )
 }
 
 #[cfg(test)]

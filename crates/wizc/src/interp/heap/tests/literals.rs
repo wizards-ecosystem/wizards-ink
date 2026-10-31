@@ -2,13 +2,14 @@
 
 use std::sync::{Arc, Barrier};
 
-use super::super::*;
-use super::faults::{arm, disarm};
 use crate::check::Checked;
 use crate::check::types::FnId;
 use crate::project::{self, ModuleData};
 use crate::runtime::{ProductionDriver, RuntimeDriver};
 use crate::vm::{Program, Vm};
+
+use super::super::*;
+use super::faults::{arm, disarm};
 
 /// Every text here is unique to one test, so no other test roots it first.
 const PROGRAM: &str = r#"fn hold_texts() -> Int {
@@ -111,6 +112,25 @@ static COMPILED: LazyLock<(Vec<ModuleData>, Checked, Program)> = LazyLock::new(|
     (modules, checked, program)
 });
 
+thread_local! {
+    static KEPT: RefCell<Option<Keeper>> = const { RefCell::new(None) };
+}
+
+struct Keeper {
+    text: Value,
+    read: Arc<Mutex<Option<String>>>,
+}
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        let read = match &self.text {
+            Value::Str(text) => text.as_str().to_owned(),
+            other => panic!("{other:?} is not a literal string"),
+        };
+        *self.read.lock().expect("the reader outlives the thread") = Some(read);
+    }
+}
+
 fn function(checked: &Checked, name: &str) -> FnId {
     FnId(
         checked
@@ -146,25 +166,6 @@ fn node_address(value: &Value) -> usize {
         Value::Str(text) => text.as_str().as_ptr() as usize,
         other => panic!("{other:?} is not a literal string"),
     }
-}
-
-struct Keeper {
-    text: Value,
-    read: Arc<Mutex<Option<String>>>,
-}
-
-impl Drop for Keeper {
-    fn drop(&mut self) {
-        let read = match &self.text {
-            Value::Str(text) => text.as_str().to_owned(),
-            other => panic!("{other:?} is not a literal string"),
-        };
-        *self.read.lock().expect("the reader outlives the thread") = Some(read);
-    }
-}
-
-thread_local! {
-    static KEPT: RefCell<Option<Keeper>> = const { RefCell::new(None) };
 }
 
 /// The keeper's destructor runs at thread exit, in whatever order the platform

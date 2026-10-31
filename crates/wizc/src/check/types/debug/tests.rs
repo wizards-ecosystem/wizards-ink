@@ -68,6 +68,15 @@ impl From<&Ty> for Derived {
     }
 }
 
+struct Count(usize);
+
+impl Write for Count {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.0 += text.len();
+        Ok(())
+    }
+}
+
 #[test]
 fn every_variant_preserves_derived_debug_in_all_formatting_modes() {
     let ty = Ty::Tuple(vec![
@@ -131,15 +140,6 @@ fn every_variant_preserves_derived_debug_in_all_formatting_modes() {
         format!("{:#?}", [Some(&ty)]),
         format!("{:#?}", [Some(&derived)])
     );
-}
-
-struct Count(usize);
-
-impl Write for Count {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.0 += text.len();
-        Ok(())
-    }
 }
 
 #[test]

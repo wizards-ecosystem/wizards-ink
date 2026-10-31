@@ -348,6 +348,13 @@ impl MapKey {
         values.pop().expect("one value from one key")
     }
 
+    pub(crate) fn root_ref(&self) -> KeyRef<'_> {
+        KeyRef {
+            arena: &self.arena,
+            root: self.root,
+        }
+    }
+
     #[must_use]
     fn detached_at(&self, root: usize) -> Self {
         let mut reachable = HashSet::new();
@@ -373,71 +380,6 @@ impl MapKey {
             arena: Rc::new(KeyArena { nodes }),
             root,
         }
-    }
-
-    pub(crate) fn root_ref(&self) -> KeyRef<'_> {
-        KeyRef {
-            arena: &self.arena,
-            root: self.root,
-        }
-    }
-}
-
-fn push_children(node: &KeyNode, work: &mut Vec<usize>) {
-    match node {
-        KeyNode::Tuple(items)
-        | KeyNode::List(items)
-        | KeyNode::Deque(items)
-        | KeyNode::Struct(_, items)
-        | KeyNode::Enum(_, _, items) => work.extend(items),
-        KeyNode::Map { inserted, .. } => {
-            for &(key, value) in inserted {
-                work.push(key);
-                work.push(value);
-            }
-        }
-        KeyNode::Set { inserted, .. } => work.extend(inserted),
-        KeyNode::Int(_)
-        | KeyNode::Fixed(_)
-        | KeyNode::Str(_)
-        | KeyNode::Bytes(_)
-        | KeyNode::Bool(_) => {}
-    }
-}
-
-fn remap_node(node: &KeyNode, remap: &HashMap<usize, usize>) -> KeyNode {
-    let at = |old: &usize| {
-        *remap
-            .get(old)
-            .expect("key children are stored before their parent")
-    };
-    match node {
-        KeyNode::Int(value) => KeyNode::Int(*value),
-        KeyNode::Fixed(value) => KeyNode::Fixed(*value),
-        KeyNode::Str(value) => KeyNode::Str(value.clone()),
-        KeyNode::Bytes(value) => KeyNode::Bytes(value.clone()),
-        KeyNode::Bool(value) => KeyNode::Bool(*value),
-        KeyNode::Tuple(items) => KeyNode::Tuple(items.iter().map(at).collect()),
-        KeyNode::List(items) => KeyNode::List(items.iter().map(at).collect()),
-        KeyNode::Deque(items) => KeyNode::Deque(items.iter().map(at).collect()),
-        KeyNode::Struct(id, fields) => KeyNode::Struct(*id, fields.iter().map(at).collect()),
-        KeyNode::Enum(id, variant, payload) => {
-            KeyNode::Enum(*id, *variant, payload.iter().map(at).collect())
-        }
-        KeyNode::Map { sorted, inserted } => KeyNode::Map {
-            sorted: sorted
-                .iter()
-                .map(|(key, value)| (at(key), at(value)))
-                .collect(),
-            inserted: inserted
-                .iter()
-                .map(|(key, value)| (at(key), at(value)))
-                .collect(),
-        },
-        KeyNode::Set { sorted, inserted } => KeyNode::Set {
-            sorted: sorted.iter().map(at).collect(),
-            inserted: inserted.iter().map(at).collect(),
-        },
     }
 }
 
@@ -517,12 +459,6 @@ impl Hash for MapKey {
     }
 }
 
-fn hash_sequence<H: Hasher>(tag: u8, items: &[usize], work: &mut Vec<usize>, state: &mut H) {
-    tag.hash(state);
-    items.len().hash(state);
-    work.extend(items.iter().rev());
-}
-
 impl fmt::Debug for MapKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -531,6 +467,54 @@ impl fmt::Debug for MapKey {
             .field("nodes", &self.arena.nodes)
             .finish()
     }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct KeyRef<'arena> {
+    arena: &'arena KeyArena,
+    root: usize,
+}
+
+impl<'arena> KeyRef<'arena> {
+    pub(crate) fn view(self) -> KeyView<'arena> {
+        match &self.arena.nodes[self.root] {
+            KeyNode::Int(value) => KeyView::Int(*value),
+            KeyNode::Fixed(value) => KeyView::Fixed(*value),
+            KeyNode::Str(value) => KeyView::Str(value),
+            KeyNode::Bytes(value) => KeyView::Bytes(value),
+            KeyNode::Bool(value) => KeyView::Bool(*value),
+            KeyNode::Tuple(items) => KeyView::Tuple(items),
+            KeyNode::List(items) => KeyView::List(items),
+            KeyNode::Deque(items) => KeyView::Deque(items),
+            KeyNode::Struct(id, fields) => KeyView::Struct(*id, fields),
+            KeyNode::Enum(id, variant, payload) => KeyView::Enum(*id, *variant, payload),
+            KeyNode::Map { inserted, .. } => KeyView::Map(inserted),
+            KeyNode::Set { inserted, .. } => KeyView::Set(inserted),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn child(self, root: usize) -> Self {
+        Self {
+            arena: self.arena,
+            root,
+        }
+    }
+}
+
+pub(crate) enum KeyView<'text> {
+    Int(i64),
+    Fixed(FixedInt),
+    Str(&'text str),
+    Bytes(&'text WzBytes),
+    Bool(bool),
+    Tuple(&'text [usize]),
+    List(&'text [usize]),
+    Deque(&'text [usize]),
+    Struct(u32, &'text [usize]),
+    Enum(u32, u32, &'text [usize]),
+    Map(&'text [(usize, usize)]),
+    Set(&'text [usize]),
 }
 
 fn compare_nodes(
@@ -640,6 +624,70 @@ fn compare_nodes(
     Ordering::Equal
 }
 
+fn push_children(node: &KeyNode, work: &mut Vec<usize>) {
+    match node {
+        KeyNode::Tuple(items)
+        | KeyNode::List(items)
+        | KeyNode::Deque(items)
+        | KeyNode::Struct(_, items)
+        | KeyNode::Enum(_, _, items) => work.extend(items),
+        KeyNode::Map { inserted, .. } => {
+            for &(key, value) in inserted {
+                work.push(key);
+                work.push(value);
+            }
+        }
+        KeyNode::Set { inserted, .. } => work.extend(inserted),
+        KeyNode::Int(_)
+        | KeyNode::Fixed(_)
+        | KeyNode::Str(_)
+        | KeyNode::Bytes(_)
+        | KeyNode::Bool(_) => {}
+    }
+}
+
+fn remap_node(node: &KeyNode, remap: &HashMap<usize, usize>) -> KeyNode {
+    let at = |old: &usize| {
+        *remap
+            .get(old)
+            .expect("key children are stored before their parent")
+    };
+    match node {
+        KeyNode::Int(value) => KeyNode::Int(*value),
+        KeyNode::Fixed(value) => KeyNode::Fixed(*value),
+        KeyNode::Str(value) => KeyNode::Str(value.clone()),
+        KeyNode::Bytes(value) => KeyNode::Bytes(value.clone()),
+        KeyNode::Bool(value) => KeyNode::Bool(*value),
+        KeyNode::Tuple(items) => KeyNode::Tuple(items.iter().map(at).collect()),
+        KeyNode::List(items) => KeyNode::List(items.iter().map(at).collect()),
+        KeyNode::Deque(items) => KeyNode::Deque(items.iter().map(at).collect()),
+        KeyNode::Struct(id, fields) => KeyNode::Struct(*id, fields.iter().map(at).collect()),
+        KeyNode::Enum(id, variant, payload) => {
+            KeyNode::Enum(*id, *variant, payload.iter().map(at).collect())
+        }
+        KeyNode::Map { sorted, inserted } => KeyNode::Map {
+            sorted: sorted
+                .iter()
+                .map(|(key, value)| (at(key), at(value)))
+                .collect(),
+            inserted: inserted
+                .iter()
+                .map(|(key, value)| (at(key), at(value)))
+                .collect(),
+        },
+        KeyNode::Set { sorted, inserted } => KeyNode::Set {
+            sorted: sorted.iter().map(at).collect(),
+            inserted: inserted.iter().map(at).collect(),
+        },
+    }
+}
+
+fn hash_sequence<H: Hasher>(tag: u8, items: &[usize], work: &mut Vec<usize>, state: &mut H) {
+    tag.hash(state);
+    items.len().hash(state);
+    work.extend(items.iter().rev());
+}
+
 fn kind(node: &KeyNode) -> u8 {
     match node {
         KeyNode::Int(_) => 0,
@@ -654,54 +702,6 @@ fn kind(node: &KeyNode) -> u8 {
         KeyNode::Set { .. } => 9,
         KeyNode::Fixed(_) => 10,
         KeyNode::Bytes(_) => 11,
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct KeyRef<'arena> {
-    arena: &'arena KeyArena,
-    root: usize,
-}
-
-pub(crate) enum KeyView<'text> {
-    Int(i64),
-    Fixed(FixedInt),
-    Str(&'text str),
-    Bytes(&'text WzBytes),
-    Bool(bool),
-    Tuple(&'text [usize]),
-    List(&'text [usize]),
-    Deque(&'text [usize]),
-    Struct(u32, &'text [usize]),
-    Enum(u32, u32, &'text [usize]),
-    Map(&'text [(usize, usize)]),
-    Set(&'text [usize]),
-}
-
-impl<'arena> KeyRef<'arena> {
-    pub(crate) fn view(self) -> KeyView<'arena> {
-        match &self.arena.nodes[self.root] {
-            KeyNode::Int(value) => KeyView::Int(*value),
-            KeyNode::Fixed(value) => KeyView::Fixed(*value),
-            KeyNode::Str(value) => KeyView::Str(value),
-            KeyNode::Bytes(value) => KeyView::Bytes(value),
-            KeyNode::Bool(value) => KeyView::Bool(*value),
-            KeyNode::Tuple(items) => KeyView::Tuple(items),
-            KeyNode::List(items) => KeyView::List(items),
-            KeyNode::Deque(items) => KeyView::Deque(items),
-            KeyNode::Struct(id, fields) => KeyView::Struct(*id, fields),
-            KeyNode::Enum(id, variant, payload) => KeyView::Enum(*id, *variant, payload),
-            KeyNode::Map { inserted, .. } => KeyView::Map(inserted),
-            KeyNode::Set { inserted, .. } => KeyView::Set(inserted),
-        }
-    }
-
-    #[must_use]
-    pub(crate) fn child(self, root: usize) -> Self {
-        Self {
-            arena: self.arena,
-            root,
-        }
     }
 }
 

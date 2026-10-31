@@ -59,91 +59,53 @@ impl Lowerer<'_, '_, '_> {
         Ok(next_item)
     }
 
-    fn interface_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
-        let is_pub = self.item_has_prefix(node, T::Pub)?;
-        let name = self.item_name(node)?;
-        let generics = self.generics(node)?;
-        let mut requirements = Vec::new();
+    pub(super) fn generics(&mut self, node: NodeId) -> Result<Vec<GenericParam>, CompilerError> {
+        let Some(list) = self.node_of(node, N::GenericParamList)? else {
+            return Ok(Vec::new());
+        };
+        let mut result = Vec::new();
         let mut capacity = 0;
-        for requirement in self.nodes(node, |kind| kind == N::RequirementItem)? {
+        for param in self.nodes(list, |kind| kind == N::GenericParam)? {
             self.meter.work(1)?;
-            let requirement = self.requirement(requirement)?;
-            push(self.meter, &mut requirements, &mut capacity, requirement)?;
+            let Some(name) = self.first_ident(param)? else {
+                continue;
+            };
+            let mut bounds = Vec::new();
+            let mut bounds_capacity = 0;
+            for bound in self.nodes(param, is_type_kind)? {
+                self.meter.work(1)?;
+                let bound = self.lower_type(bound)?;
+                push(self.meter, &mut bounds, &mut bounds_capacity, bound)?;
+            }
+            self.meter.nodes(1)?;
+            push(
+                self.meter,
+                &mut result,
+                &mut capacity,
+                GenericParam { name, bounds },
+            )?;
         }
-        let span = self.span(node)?;
-        let docs = self.docs(node)?;
-        self.meter.nodes(1)?;
-        self.item(Item::Interface(InterfaceDef {
-            docs,
-            name,
-            generics,
-            requirements,
-            is_pub,
-            span,
-        }))
+        Ok(result)
     }
 
-    fn requirement(&mut self, node: NodeId) -> Result<Requirement, CompilerError> {
-        let name = self.item_name(node)?;
-        let generics = self.generics(node)?;
-        let params = match self.node_of(node, N::ParamList)? {
-            Some(list) => self.fn_params(list)?,
-            None => Vec::new(),
-        };
-        // A body the parser refused is an error tree, not a return type.
-        let ret = if self.has(node, T::Arrow)? {
-            self.type_child(node)?
-                .map(|node| self.lower_type(node))
-                .transpose()?
-        } else {
-            None
-        };
-        let uses = self
-            .node_of(node, N::UsesClause)?
-            .map(|clause| self.uses_clause(clause))
-            .transpose()?;
-        let span = self.span(node)?;
-        let docs = self.docs(node)?;
-        self.meter.nodes(1)?;
-        Ok(Requirement {
-            docs,
-            name,
-            generics,
-            params,
-            ret,
-            uses,
-            span,
-        })
-    }
-
-    /// The conformance is one item and each of its functions another, so a
-    /// function is reached by name and by dot like any other.
-    fn conform_item(&mut self, node: NodeId, next_item: &mut u32) -> Result<(), CompilerError> {
-        let (target, generics) = match self.node_of(node, N::ConformTarget)? {
-            Some(target) => (self.idents(target)?, self.generics(target)?),
-            None => (Vec::new(), Vec::new()),
-        };
-        let interface = self.lower_type_opt(self.type_child(node)?, self.span(node)?)?;
-        let span = self.span(node)?;
-        let conformance =
-            u32::try_from(self.module.items.len()).map_err(|_| self.meter.overflow_error())?;
-        self.meter.nodes(1)?;
-        self.item(Item::Conform(ConformDef {
-            target,
-            generics,
-            interface,
-            span,
-        }))?;
-        for function in self.nodes(node, |kind| kind == N::FnItem)? {
+    pub(super) fn uses_clause(&mut self, node: NodeId) -> Result<UsesClause, CompilerError> {
+        let mut effects = Vec::new();
+        let mut capacity = 0;
+        for path in self.nodes(node, |kind| kind == N::EffectPath)? {
             self.meter.work(1)?;
-            self.closure_owner = ItemId::Item(*next_item);
-            *next_item = next_item
-                .checked_add(1)
-                .ok_or_else(|| self.meter.overflow_error())?;
-            self.next_closure = 0;
-            self.fn_item(function, Some(conformance))?;
+            let segments = self.idents(path)?;
+            let span = self.span(path)?;
+            self.meter.nodes(1)?;
+            push(
+                self.meter,
+                &mut effects,
+                &mut capacity,
+                EffectPath { segments, span },
+            )?;
         }
-        Ok(())
+        let span = self.span(node)?;
+        self.meter.nodes(1)?;
+        Ok(UsesClause { effects, span })
     }
 
     fn import_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
@@ -191,35 +153,6 @@ impl Lowerer<'_, '_, '_> {
             binding,
             span,
         }))
-    }
-
-    pub(super) fn generics(&mut self, node: NodeId) -> Result<Vec<GenericParam>, CompilerError> {
-        let Some(list) = self.node_of(node, N::GenericParamList)? else {
-            return Ok(Vec::new());
-        };
-        let mut result = Vec::new();
-        let mut capacity = 0;
-        for param in self.nodes(list, |kind| kind == N::GenericParam)? {
-            self.meter.work(1)?;
-            let Some(name) = self.first_ident(param)? else {
-                continue;
-            };
-            let mut bounds = Vec::new();
-            let mut bounds_capacity = 0;
-            for bound in self.nodes(param, is_type_kind)? {
-                self.meter.work(1)?;
-                let bound = self.lower_type(bound)?;
-                push(self.meter, &mut bounds, &mut bounds_capacity, bound)?;
-            }
-            self.meter.nodes(1)?;
-            push(
-                self.meter,
-                &mut result,
-                &mut capacity,
-                GenericParam { name, bounds },
-            )?;
-        }
-        Ok(result)
     }
 
     fn struct_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
@@ -384,50 +317,6 @@ impl Lowerer<'_, '_, '_> {
         }))
     }
 
-    pub(super) fn uses_clause(&mut self, node: NodeId) -> Result<UsesClause, CompilerError> {
-        let mut effects = Vec::new();
-        let mut capacity = 0;
-        for path in self.nodes(node, |kind| kind == N::EffectPath)? {
-            self.meter.work(1)?;
-            let segments = self.idents(path)?;
-            let span = self.span(path)?;
-            self.meter.nodes(1)?;
-            push(
-                self.meter,
-                &mut effects,
-                &mut capacity,
-                EffectPath { segments, span },
-            )?;
-        }
-        let span = self.span(node)?;
-        self.meter.nodes(1)?;
-        Ok(UsesClause { effects, span })
-    }
-
-    fn effect_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
-        let is_pub = self.item_has_prefix(node, T::Pub)?;
-        let Some(path) = self.node_of(node, N::EffectPath)? else {
-            return Ok(());
-        };
-        let span = self.span(node)?;
-        let path = self.idents(path)?;
-        self.meter.nodes(1)?;
-        self.item(Item::Effect(EffectDef { path, is_pub, span }))
-    }
-
-    fn fn_params(&mut self, list: NodeId) -> Result<Vec<Param>, CompilerError> {
-        let input = walk::Input::new(
-            self.meter,
-            walk::Role::FunctionParams,
-            Some(list),
-            self.span(list)?,
-        )?;
-        let walk::Built::FunctionParams(params) = self.walk(input)? else {
-            unreachable!("function parameters")
-        };
-        Ok(params)
-    }
-
     fn const_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
         let is_pub = self.item_has_prefix(node, T::Pub)?;
         let name = self.item_name(node)?;
@@ -447,6 +336,95 @@ impl Lowerer<'_, '_, '_> {
             is_pub,
             span,
         }))
+    }
+
+    fn test_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
+        let span = self.span(node)?;
+        let mut name = String::new();
+        let mut capacity = 0;
+        if let Some(string) = self.node_of(node, N::StringExpr)? {
+            for part in self.string_parts(string)? {
+                self.meter.work(1)?;
+                match part {
+                    StrPart::Text(text) => {
+                        self.meter.append_text(&mut name, &mut capacity, &text)?
+                    }
+                    StrPart::Hole { .. } => self.error(
+                        "test-name-hole",
+                        self.span(string)?,
+                        format_args!("test names are plain strings: no `{{}}` holes"),
+                    )?,
+                }
+            }
+        }
+        let body = self.lower_expr_opt(self.node_of(node, N::Block)?, span)?;
+        self.meter.nodes(1)?;
+        self.item(Item::Test(TestDef { name, body, span }))
+    }
+
+    fn effect_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
+        let is_pub = self.item_has_prefix(node, T::Pub)?;
+        let Some(path) = self.node_of(node, N::EffectPath)? else {
+            return Ok(());
+        };
+        let span = self.span(node)?;
+        let path = self.idents(path)?;
+        self.meter.nodes(1)?;
+        self.item(Item::Effect(EffectDef { path, is_pub, span }))
+    }
+
+    fn interface_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
+        let is_pub = self.item_has_prefix(node, T::Pub)?;
+        let name = self.item_name(node)?;
+        let generics = self.generics(node)?;
+        let mut requirements = Vec::new();
+        let mut capacity = 0;
+        for requirement in self.nodes(node, |kind| kind == N::RequirementItem)? {
+            self.meter.work(1)?;
+            let requirement = self.requirement(requirement)?;
+            push(self.meter, &mut requirements, &mut capacity, requirement)?;
+        }
+        let span = self.span(node)?;
+        let docs = self.docs(node)?;
+        self.meter.nodes(1)?;
+        self.item(Item::Interface(InterfaceDef {
+            docs,
+            name,
+            generics,
+            requirements,
+            is_pub,
+            span,
+        }))
+    }
+
+    /// The conformance is one item and each of its functions another, so a
+    /// function is reached by name and by dot like any other.
+    fn conform_item(&mut self, node: NodeId, next_item: &mut u32) -> Result<(), CompilerError> {
+        let (target, generics) = match self.node_of(node, N::ConformTarget)? {
+            Some(target) => (self.idents(target)?, self.generics(target)?),
+            None => (Vec::new(), Vec::new()),
+        };
+        let interface = self.lower_type_opt(self.type_child(node)?, self.span(node)?)?;
+        let span = self.span(node)?;
+        let conformance =
+            u32::try_from(self.module.items.len()).map_err(|_| self.meter.overflow_error())?;
+        self.meter.nodes(1)?;
+        self.item(Item::Conform(ConformDef {
+            target,
+            generics,
+            interface,
+            span,
+        }))?;
+        for function in self.nodes(node, |kind| kind == N::FnItem)? {
+            self.meter.work(1)?;
+            self.closure_owner = ItemId::Item(*next_item);
+            *next_item = next_item
+                .checked_add(1)
+                .ok_or_else(|| self.meter.overflow_error())?;
+            self.next_closure = 0;
+            self.fn_item(function, Some(conformance))?;
+        }
+        Ok(())
     }
 
     /// A field's `as "key"`: a plain string, with no holes.
@@ -517,27 +495,49 @@ impl Lowerer<'_, '_, '_> {
         Ok(())
     }
 
-    fn test_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
+    fn fn_params(&mut self, list: NodeId) -> Result<Vec<Param>, CompilerError> {
+        let input = walk::Input::new(
+            self.meter,
+            walk::Role::FunctionParams,
+            Some(list),
+            self.span(list)?,
+        )?;
+        let walk::Built::FunctionParams(params) = self.walk(input)? else {
+            unreachable!("function parameters")
+        };
+        Ok(params)
+    }
+
+    fn requirement(&mut self, node: NodeId) -> Result<Requirement, CompilerError> {
+        let name = self.item_name(node)?;
+        let generics = self.generics(node)?;
+        let params = match self.node_of(node, N::ParamList)? {
+            Some(list) => self.fn_params(list)?,
+            None => Vec::new(),
+        };
+        // A body the parser refused is an error tree, not a return type.
+        let ret = if self.has(node, T::Arrow)? {
+            self.type_child(node)?
+                .map(|node| self.lower_type(node))
+                .transpose()?
+        } else {
+            None
+        };
+        let uses = self
+            .node_of(node, N::UsesClause)?
+            .map(|clause| self.uses_clause(clause))
+            .transpose()?;
         let span = self.span(node)?;
-        let mut name = String::new();
-        let mut capacity = 0;
-        if let Some(string) = self.node_of(node, N::StringExpr)? {
-            for part in self.string_parts(string)? {
-                self.meter.work(1)?;
-                match part {
-                    StrPart::Text(text) => {
-                        self.meter.append_text(&mut name, &mut capacity, &text)?
-                    }
-                    StrPart::Hole { .. } => self.error(
-                        "test-name-hole",
-                        self.span(string)?,
-                        format_args!("test names are plain strings: no `{{}}` holes"),
-                    )?,
-                }
-            }
-        }
-        let body = self.lower_expr_opt(self.node_of(node, N::Block)?, span)?;
+        let docs = self.docs(node)?;
         self.meter.nodes(1)?;
-        self.item(Item::Test(TestDef { name, body, span }))
+        Ok(Requirement {
+            docs,
+            name,
+            generics,
+            params,
+            ret,
+            uses,
+            span,
+        })
     }
 }

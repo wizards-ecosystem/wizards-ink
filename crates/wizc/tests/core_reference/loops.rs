@@ -70,6 +70,22 @@ pub(crate) enum Begin {
     Pass(Pass),
 }
 
+/// What one loop transition does next.
+pub(crate) enum Step {
+    /// Evaluate the test, then decide.
+    Test(Expr, Pass),
+    /// Bind the index to this value, if there is one, run the body, then
+    /// `again`.
+    Run {
+        bind: Option<(String, i64)>,
+        body: Vec<Stmt>,
+        locals: usize,
+        again: Pass,
+    },
+    /// The loop has ended; `empty` when no pass ran.
+    Done { empty: bool },
+}
+
 pub(crate) fn begin(form: &Loop, locals: usize) -> Begin {
     match form {
         Loop::For {
@@ -102,22 +118,6 @@ pub(crate) fn range(index: String, start: i64, end: i64, body: Vec<Stmt>, locals
         locals,
         first: true,
     }
-}
-
-/// What one loop transition does next.
-pub(crate) enum Step {
-    /// Evaluate the test, then decide.
-    Test(Expr, Pass),
-    /// Bind the index to this value, if there is one, run the body, then
-    /// `again`.
-    Run {
-        bind: Option<(String, i64)>,
-        body: Vec<Stmt>,
-        locals: usize,
-        again: Pass,
-    },
-    /// The loop has ended; `empty` when no pass ran.
-    Done { empty: bool },
 }
 
 /// One transition of a loop between passes. `decided` is the value of a

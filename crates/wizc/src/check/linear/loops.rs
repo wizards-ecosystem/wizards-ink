@@ -1,7 +1,8 @@
-use super::driver::{Frame, Use, Work};
-use super::*;
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::compiler_control::materialize::reserve_vec;
+
+use super::driver::{Frame, Use, Work};
+use super::*;
 
 pub(super) struct StateList<'states> {
     states: Vec<State<'states>>,
@@ -9,15 +10,6 @@ pub(super) struct StateList<'states> {
 }
 
 impl<'states> StateList<'states> {
-    fn new(budget: &dyn Budget) -> Result<Self> {
-        budget.nodes(1)?;
-        let states = owned_vec(budget)?;
-        admit(budget, 1, || Self {
-            states,
-            capacity: 0,
-        })
-    }
-
     pub(super) fn push(&mut self, budget: &dyn Budget, state: State<'states>) -> Result<()> {
         budget.work(1)?;
         let required = self
@@ -29,6 +21,15 @@ impl<'states> StateList<'states> {
         budget.poll()?;
         self.states.push(state);
         Ok(())
+    }
+
+    fn new(budget: &dyn Budget) -> Result<Self> {
+        budget.nodes(1)?;
+        let states = owned_vec(budget)?;
+        admit(budget, 1, || Self {
+            states,
+            capacity: 0,
+        })
     }
 
     fn pop(&mut self, budget: &dyn Budget) -> Result<Option<State<'states>>> {
@@ -88,24 +89,6 @@ pub(super) struct LoopState<'before> {
 }
 
 impl<'budget> Walk<'budget> {
-    fn push_loop_exits(&mut self, group: LoopExits<'budget>) -> Result<()> {
-        self.budget.work(1)?;
-        let required = self
-            .loop_exits
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_vec(
-            self.budget,
-            &mut self.loop_exits,
-            &mut self.loop_exit_capacity,
-            required,
-        )?;
-        self.budget.poll()?;
-        self.loop_exits.push(group);
-        Ok(())
-    }
-
     pub(super) fn start_loop(
         &mut self,
         kind: &'budget ast::LoopKind,
@@ -379,6 +362,24 @@ impl<'budget> Walk<'budget> {
             self.leave_block(Flow::Normal, span, None)?;
         }
         Ok(if exits { Flow::Normal } else { Flow::Diverged })
+    }
+
+    fn push_loop_exits(&mut self, group: LoopExits<'budget>) -> Result<()> {
+        self.budget.work(1)?;
+        let required = self
+            .loop_exits
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_vec(
+            self.budget,
+            &mut self.loop_exits,
+            &mut self.loop_exit_capacity,
+            required,
+        )?;
+        self.budget.poll()?;
+        self.loop_exits.push(group);
+        Ok(())
     }
 
     fn take_restore(&mut self, floor: usize, slot: u32) -> Result<Option<Span>> {

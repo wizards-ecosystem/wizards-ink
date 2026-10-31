@@ -12,6 +12,14 @@ use crate::vm::code::{Reg, ScalarType};
 
 use super::{EmitContext, fallback_if, load_float, load_reg, load_tag, store_reg, trap_if};
 
+#[derive(Clone, Copy)]
+pub(super) enum FloatOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+}
+
 pub(super) fn emit_equality(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -187,14 +195,6 @@ pub(super) fn emit_div(
     emit_checked_div(builder, context, pc, dst, (lhs, rhs), remainder);
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum FloatOp {
-    Add,
-    Sub,
-    Mul,
-    Div,
-}
-
 pub(super) fn emit_float(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -301,23 +301,6 @@ pub(crate) fn native_numeric(numeric: crate::vm::code::Numeric) -> bool {
     match numeric.kind {
         NumKind::Raw(_) => numeric.op != NumOp::Rem,
         kind => ScalarType::of(kind).is_some(),
-    }
-}
-
-/// An integer word brought back to its domain's canonical form: the low
-/// `bits` sign- or zero-extended.
-fn canonical_word(builder: &mut FunctionBuilder<'_>, kind: IntKind, value: Value) -> Value {
-    let narrow = match kind.bits() {
-        8 => types::I8,
-        16 => types::I16,
-        32 => types::I32,
-        _ => return value,
-    };
-    let low = builder.ins().ireduce(narrow, value);
-    if kind.signed() {
-        builder.ins().sextend(types::I64, low)
-    } else {
-        builder.ins().uextend(types::I64, low)
     }
 }
 
@@ -428,6 +411,55 @@ pub(super) fn emit_numeric(
     store_reg(builder, regs, dst, value, stored);
 }
 
+fn emit_checked_div(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    operands: (Value, Value),
+    remainder: bool,
+) {
+    let (lhs, rhs) = operands;
+    let zero = builder.ins().icmp_imm_s(IntCC::Equal, rhs, 0);
+    trap_if(
+        builder,
+        context,
+        zero,
+        pc,
+        if remainder {
+            NativeTrapKind::RemByZero
+        } else {
+            NativeTrapKind::DivByZero
+        },
+    );
+    let minimum = builder.ins().iconst(types::I64, i64::MIN);
+    let negative_one = builder.ins().iconst(types::I64, -1);
+    let minimum = builder.ins().icmp(IntCC::Equal, lhs, minimum);
+    let negative_one = builder.ins().icmp(IntCC::Equal, rhs, negative_one);
+    let overflow = builder.ins().band(minimum, negative_one);
+    let value = if remainder {
+        let wrapped = builder.create_block();
+        let ordinary = builder.create_block();
+        let joined = builder.create_block();
+        builder.append_block_param(joined, types::I64);
+        builder.ins().brif(overflow, wrapped, &[], ordinary, &[]);
+        builder.switch_to_block(wrapped);
+        let zero = builder.ins().iconst(types::I64, 0);
+        let zero = [zero.into()];
+        builder.ins().jump(joined, &zero);
+        builder.switch_to_block(ordinary);
+        let value = builder.ins().srem(lhs, rhs);
+        let value = [value.into()];
+        builder.ins().jump(joined, &value);
+        builder.switch_to_block(joined);
+        builder.block_params(joined)[0]
+    } else {
+        trap_if(builder, context, overflow, pc, NativeTrapKind::DivOverflow);
+        builder.ins().sdiv(lhs, rhs)
+    };
+    store_reg(builder, context.regs, dst, value, ScalarKind::Int);
+}
+
 /// IEEE 754 arithmetic in the value's width; a NaN result becomes the
 /// canonical quiet NaN ([ADR-0157]).
 fn emit_raw(
@@ -479,51 +511,19 @@ fn emit_raw(
     store_reg(builder, regs, dst, bits, ScalarKind::Raw(kind));
 }
 
-fn emit_checked_div(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    operands: (Value, Value),
-    remainder: bool,
-) {
-    let (lhs, rhs) = operands;
-    let zero = builder.ins().icmp_imm_s(IntCC::Equal, rhs, 0);
-    trap_if(
-        builder,
-        context,
-        zero,
-        pc,
-        if remainder {
-            NativeTrapKind::RemByZero
-        } else {
-            NativeTrapKind::DivByZero
-        },
-    );
-    let minimum = builder.ins().iconst(types::I64, i64::MIN);
-    let negative_one = builder.ins().iconst(types::I64, -1);
-    let minimum = builder.ins().icmp(IntCC::Equal, lhs, minimum);
-    let negative_one = builder.ins().icmp(IntCC::Equal, rhs, negative_one);
-    let overflow = builder.ins().band(minimum, negative_one);
-    let value = if remainder {
-        let wrapped = builder.create_block();
-        let ordinary = builder.create_block();
-        let joined = builder.create_block();
-        builder.append_block_param(joined, types::I64);
-        builder.ins().brif(overflow, wrapped, &[], ordinary, &[]);
-        builder.switch_to_block(wrapped);
-        let zero = builder.ins().iconst(types::I64, 0);
-        let zero = [zero.into()];
-        builder.ins().jump(joined, &zero);
-        builder.switch_to_block(ordinary);
-        let value = builder.ins().srem(lhs, rhs);
-        let value = [value.into()];
-        builder.ins().jump(joined, &value);
-        builder.switch_to_block(joined);
-        builder.block_params(joined)[0]
-    } else {
-        trap_if(builder, context, overflow, pc, NativeTrapKind::DivOverflow);
-        builder.ins().sdiv(lhs, rhs)
+/// An integer word brought back to its domain's canonical form: the low
+/// `bits` sign- or zero-extended.
+fn canonical_word(builder: &mut FunctionBuilder<'_>, kind: IntKind, value: Value) -> Value {
+    let narrow = match kind.bits() {
+        8 => types::I8,
+        16 => types::I16,
+        32 => types::I32,
+        _ => return value,
     };
-    store_reg(builder, context.regs, dst, value, ScalarKind::Int);
+    let low = builder.ins().ireduce(narrow, value);
+    if kind.signed() {
+        builder.ins().sextend(types::I64, low)
+    } else {
+        builder.ins().uextend(types::I64, low)
+    }
 }

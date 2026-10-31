@@ -16,17 +16,26 @@ pub(crate) mod memory;
 mod testing;
 mod verify;
 
-use std::io::Write;
-
-use crate::check::Checked;
-use crate::interp::ModuleUnit;
-
 pub use code::Program;
 pub use compile::compile;
 pub use exec::Vm;
 pub use testing::{
     ObservedTestOutcome, TestMatrix, run_tests, run_tests_observed, run_tests_with_profile,
 };
+
+use std::io::Write;
+
+use crate::check::Checked;
+use crate::interp::ModuleUnit;
+
+/// A program compiled from the checked program being launched, with its
+/// native lowering: the tier [`run_main_on`] runs it on.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, Debug)]
+pub struct NativeTier<'program> {
+    pub program: &'program Program,
+    pub native: &'program crate::native::NativeProgram,
+}
 
 /// Runs `fn main()` on the VM, writing guest stdout to `out`.
 ///
@@ -78,15 +87,6 @@ pub fn run_main_with_profile(
     profile: crate::execution::ExecutionProfile,
 ) -> crate::interp::RunOutcome {
     run_main_on(checked, units, launch, driver, profile, None)
-}
-
-/// A program compiled from the checked program being launched, with its
-/// native lowering: the tier [`run_main_on`] runs it on.
-#[cfg(not(target_family = "wasm"))]
-#[derive(Clone, Copy, Debug)]
-pub struct NativeTier<'program> {
-    pub program: &'program Program,
-    pub native: &'program crate::native::NativeProgram,
 }
 
 /// The one launcher of `fn main()`: validation, the entry's arguments, the

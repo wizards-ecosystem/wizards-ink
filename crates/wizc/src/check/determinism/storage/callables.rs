@@ -1,13 +1,15 @@
-use super::{
-    BindingBatch, CallableRecord, CallableTarget, CallableValueId, CanonicalCandidates,
-    PreparedCallable, Segment, Workspace,
-};
+use std::cmp::Ordering;
+
 use crate::check::determinism::ExprId;
 use crate::check::transaction::retire::Retirement;
 use crate::check::types::ModuleId;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::compiler_control::{CompilerError, materialize};
-use std::cmp::Ordering;
+
+use super::{
+    BindingBatch, CallableRecord, CallableTarget, CallableValueId, CanonicalCandidates,
+    PreparedCallable, Segment, Workspace,
+};
 
 impl Workspace<'_> {
     pub(crate) fn callable_unknown(
@@ -28,6 +30,149 @@ impl Workspace<'_> {
             .map(Some)?;
         self.unknown_callable = callable;
         Ok(callable)
+    }
+
+    pub(crate) fn callable_single(
+        &mut self,
+        budget: &dyn Budget,
+        target: CallableTarget,
+    ) -> Result<CallableValueId, CompilerError> {
+        let prepared = self.prepare_single_callable(budget)?;
+        Ok(self.publish_single_callable(prepared, target))
+    }
+
+    pub(crate) fn callable_closure(
+        &mut self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        expr: ExprId,
+        captures: BindingBatch,
+    ) -> Result<CallableValueId, CompilerError> {
+        let prepared = match self.prepare_single_callable(budget) {
+            Ok(prepared) => prepared,
+            Err(error) => return captures.finish(budget, Err(error)),
+        };
+        let captures = self.finish_capture_build(budget, captures)?;
+        Ok(self.publish_single_callable(
+            prepared,
+            CallableTarget::Closure {
+                module,
+                expr,
+                captures,
+            },
+        ))
+    }
+
+    pub(crate) fn callable_merge(
+        &mut self,
+        budget: &dyn Budget,
+        left: CallableValueId,
+        right: CallableValueId,
+    ) -> Result<CallableValueId, CompilerError> {
+        if left == right {
+            budget.work(1)?;
+            budget.poll()?;
+            return Ok(left);
+        }
+        if left.is_none() || right.is_none() {
+            budget.work(1)?;
+            budget.poll()?;
+            return Ok(left.or(right));
+        }
+        let left_record = self.callables.values[left.expect("left callable record")];
+        let right_record = self.callables.values[right.expect("right callable record")];
+        let unknown = left_record.unknown || right_record.unknown;
+        let mut candidates = CanonicalCandidates::new(budget)?;
+        let built = (|| {
+            for value in [left, right] {
+                let record = self.callables.values[value.expect("callable record")];
+                for index in 0..record.targets.len {
+                    budget.work(1)?;
+                    let target = self.callable_targets.values[record.targets.start + index];
+                    candidates.push(budget, target)?;
+                }
+            }
+            candidates.sort_by(budget, |left, right| {
+                self.callable_target_cmp(budget, left, right)
+            })?;
+            candidates.dedup_by(budget, |left, right| {
+                Ok(self.callable_target_cmp(budget, left, right)? == Ordering::Equal)
+            })
+        })();
+        if let Err(error) = built {
+            return candidates.finish(budget, Err(error));
+        }
+
+        let matches_left =
+            self.callable_candidates_match(budget, &candidates, unknown, left_record);
+        match matches_left {
+            Ok(true) => return candidates.finish(budget, Ok(left)),
+            Ok(false) => {}
+            Err(error) => return candidates.finish(budget, Err(error)),
+        }
+        let matches_right =
+            self.callable_candidates_match(budget, &candidates, unknown, right_record);
+        match matches_right {
+            Ok(true) => return candidates.finish(budget, Ok(right)),
+            Ok(false) => {}
+            Err(error) => return candidates.finish(budget, Err(error)),
+        }
+
+        let result = self.publish_callable_candidates(budget, &candidates, unknown);
+        match result {
+            Ok(value) => {
+                drop(candidates);
+                Ok(value)
+            }
+            Err(error) => candidates.finish(budget, Err(error)),
+        }
+    }
+
+    pub(crate) fn callable_info(&self, value: CallableValueId) -> (Segment, bool) {
+        value.map_or((Segment::EMPTY, false), |id| {
+            let record = self.callables.values[id];
+            (record.targets, record.unknown)
+        })
+    }
+
+    pub(crate) fn callable_target(&self, segment: Segment, index: usize) -> CallableTarget {
+        self.callable_targets.values[segment.start + index]
+    }
+
+    pub(super) fn callable_covers(
+        &self,
+        budget: &dyn Budget,
+        wide: CallableValueId,
+        narrow: CallableValueId,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        let Some(narrow) = narrow.map(|id| self.callables.values[id]) else {
+            return Ok(true);
+        };
+        let Some(wide) = wide.map(|id| self.callables.values[id]) else {
+            return Ok(false);
+        };
+        if wide.unknown {
+            return Ok(true);
+        }
+        if narrow.unknown {
+            return Ok(false);
+        }
+        for index in 0..narrow.targets.len {
+            let target = self.callable_targets.values[narrow.targets.start + index];
+            let mut found = false;
+            for held in 0..wide.targets.len {
+                let held = self.callable_targets.values[wide.targets.start + held];
+                if self.callable_target_cmp(budget, held, target)? == Ordering::Equal {
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn prepare_single_callable(
@@ -89,37 +234,6 @@ impl Workspace<'_> {
         self.callable_targets.values.push(target);
         self.callables.values.push(record);
         Some(prepared.callable_index)
-    }
-
-    pub(crate) fn callable_single(
-        &mut self,
-        budget: &dyn Budget,
-        target: CallableTarget,
-    ) -> Result<CallableValueId, CompilerError> {
-        let prepared = self.prepare_single_callable(budget)?;
-        Ok(self.publish_single_callable(prepared, target))
-    }
-
-    pub(crate) fn callable_closure(
-        &mut self,
-        budget: &dyn Budget,
-        module: ModuleId,
-        expr: ExprId,
-        captures: BindingBatch,
-    ) -> Result<CallableValueId, CompilerError> {
-        let prepared = match self.prepare_single_callable(budget) {
-            Ok(prepared) => prepared,
-            Err(error) => return captures.finish(budget, Err(error)),
-        };
-        let captures = self.finish_capture_build(budget, captures)?;
-        Ok(self.publish_single_callable(
-            prepared,
-            CallableTarget::Closure {
-                module,
-                expr,
-                captures,
-            },
-        ))
     }
 
     fn callable_target_cmp(
@@ -262,118 +376,6 @@ impl Workspace<'_> {
             })
             .into_inner();
         Ok(Some(callable_index))
-    }
-
-    pub(crate) fn callable_merge(
-        &mut self,
-        budget: &dyn Budget,
-        left: CallableValueId,
-        right: CallableValueId,
-    ) -> Result<CallableValueId, CompilerError> {
-        if left == right {
-            budget.work(1)?;
-            budget.poll()?;
-            return Ok(left);
-        }
-        if left.is_none() || right.is_none() {
-            budget.work(1)?;
-            budget.poll()?;
-            return Ok(left.or(right));
-        }
-        let left_record = self.callables.values[left.expect("left callable record")];
-        let right_record = self.callables.values[right.expect("right callable record")];
-        let unknown = left_record.unknown || right_record.unknown;
-        let mut candidates = CanonicalCandidates::new(budget)?;
-        let built = (|| {
-            for value in [left, right] {
-                let record = self.callables.values[value.expect("callable record")];
-                for index in 0..record.targets.len {
-                    budget.work(1)?;
-                    let target = self.callable_targets.values[record.targets.start + index];
-                    candidates.push(budget, target)?;
-                }
-            }
-            candidates.sort_by(budget, |left, right| {
-                self.callable_target_cmp(budget, left, right)
-            })?;
-            candidates.dedup_by(budget, |left, right| {
-                Ok(self.callable_target_cmp(budget, left, right)? == Ordering::Equal)
-            })
-        })();
-        if let Err(error) = built {
-            return candidates.finish(budget, Err(error));
-        }
-
-        let matches_left =
-            self.callable_candidates_match(budget, &candidates, unknown, left_record);
-        match matches_left {
-            Ok(true) => return candidates.finish(budget, Ok(left)),
-            Ok(false) => {}
-            Err(error) => return candidates.finish(budget, Err(error)),
-        }
-        let matches_right =
-            self.callable_candidates_match(budget, &candidates, unknown, right_record);
-        match matches_right {
-            Ok(true) => return candidates.finish(budget, Ok(right)),
-            Ok(false) => {}
-            Err(error) => return candidates.finish(budget, Err(error)),
-        }
-
-        let result = self.publish_callable_candidates(budget, &candidates, unknown);
-        match result {
-            Ok(value) => {
-                drop(candidates);
-                Ok(value)
-            }
-            Err(error) => candidates.finish(budget, Err(error)),
-        }
-    }
-
-    pub(crate) fn callable_info(&self, value: CallableValueId) -> (Segment, bool) {
-        value.map_or((Segment::EMPTY, false), |id| {
-            let record = self.callables.values[id];
-            (record.targets, record.unknown)
-        })
-    }
-
-    pub(crate) fn callable_target(&self, segment: Segment, index: usize) -> CallableTarget {
-        self.callable_targets.values[segment.start + index]
-    }
-
-    pub(super) fn callable_covers(
-        &self,
-        budget: &dyn Budget,
-        wide: CallableValueId,
-        narrow: CallableValueId,
-    ) -> Result<bool, CompilerError> {
-        budget.work(1)?;
-        let Some(narrow) = narrow.map(|id| self.callables.values[id]) else {
-            return Ok(true);
-        };
-        let Some(wide) = wide.map(|id| self.callables.values[id]) else {
-            return Ok(false);
-        };
-        if wide.unknown {
-            return Ok(true);
-        }
-        if narrow.unknown {
-            return Ok(false);
-        }
-        for index in 0..narrow.targets.len {
-            let target = self.callable_targets.values[narrow.targets.start + index];
-            let mut found = false;
-            for held in 0..wide.targets.len {
-                let held = self.callable_targets.values[wide.targets.start + held];
-                if self.callable_target_cmp(budget, held, target)? == Ordering::Equal {
-                    found = true;
-                    break;
-                }
-            }
-            if !found {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 }
 

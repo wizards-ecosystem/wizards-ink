@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
 
-use super::retirement::retire_file_diagnostic;
-use super::{At, FileDiagnostic, ProgramView};
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, admit_collection_growth, reserve_map, reserve_vec, retire_collection,
     retire_owned_text, text_eq,
@@ -12,30 +10,8 @@ use crate::diagnostics::Diagnostic;
 use crate::project;
 use crate::span::Span;
 
-pub fn workspace_diagnostics_with_request<'programs>(
-    request: &CompilerRequest,
-    programs: impl IntoIterator<Item = ProgramView<'programs>>,
-) -> Result<Vec<FileDiagnostic>, CompilerError> {
-    let meter = request.control();
-    meter.work(1)?;
-    let mut found = Diagnostics::default();
-    for program in programs {
-        meter.work(1)?;
-        let diagnostics = program.diagnostics_with_request(request)?;
-        let has_shell = !diagnostics.is_empty();
-        retire_collection(
-            meter,
-            diagnostics.into_iter(),
-            has_shell,
-            |meter, diagnostic| {
-                let file = project::file_key_with_budget(meter, &diagnostic.file)?;
-                let hash = fingerprint(meter, &file, &diagnostic)?;
-                found.insert(meter, hash, file, diagnostic)
-            },
-        )?;
-    }
-    found.finish(meter)
-}
+use super::retirement::retire_file_diagnostic;
+use super::{At, FileDiagnostic, ProgramView};
 
 #[derive(Default)]
 struct Diagnostics {
@@ -45,12 +21,6 @@ struct Diagnostics {
     file_capacity: u64,
     buckets: HashMap<u64, Bucket>,
     bucket_capacity: u64,
-}
-
-#[derive(Default)]
-struct Bucket {
-    indices: Vec<usize>,
-    capacity: u64,
 }
 
 impl Diagnostics {
@@ -162,6 +132,12 @@ impl Diagnostics {
     }
 }
 
+#[derive(Default)]
+struct Bucket {
+    indices: Vec<usize>,
+    capacity: u64,
+}
+
 struct Fingerprint<'meter> {
     meter: &'meter dyn Budget,
     state: DefaultHasher,
@@ -196,6 +172,44 @@ impl Fingerprint<'_> {
     fn count(&mut self, count: usize) -> Result<(), CompilerError> {
         self.number(u64::try_from(count).map_err(|_| self.meter.overflow_error())?)
     }
+}
+
+pub fn workspace_diagnostics_with_request<'programs>(
+    request: &CompilerRequest,
+    programs: impl IntoIterator<Item = ProgramView<'programs>>,
+) -> Result<Vec<FileDiagnostic>, CompilerError> {
+    let meter = request.control();
+    meter.work(1)?;
+    let mut found = Diagnostics::default();
+    for program in programs {
+        meter.work(1)?;
+        let diagnostics = program.diagnostics_with_request(request)?;
+        let has_shell = !diagnostics.is_empty();
+        retire_collection(
+            meter,
+            diagnostics.into_iter(),
+            has_shell,
+            |meter, diagnostic| {
+                let file = project::file_key_with_budget(meter, &diagnostic.file)?;
+                let hash = fingerprint(meter, &file, &diagnostic)?;
+                found.insert(meter, hash, file, diagnostic)
+            },
+        )?;
+    }
+    found.finish(meter)
+}
+
+fn same_identity(
+    budget: &dyn Budget,
+    left_file: &str,
+    left: &FileDiagnostic,
+    right_file: &str,
+    right: &FileDiagnostic,
+) -> Result<bool, CompilerError> {
+    Ok(text_eq(budget, left_file, right_file)?
+        && same_at(budget, left.start, right.start)?
+        && same_at(budget, left.end, right.end)?
+        && same_diagnostic(budget, &left.diagnostic, &right.diagnostic)?)
 }
 
 fn fingerprint(
@@ -240,31 +254,9 @@ fn fingerprint(
     Ok(value)
 }
 
-fn same_scalar<T: Eq>(budget: &dyn Budget, left: T, right: T) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    Ok(left == right)
-}
-
-fn same_span(budget: &dyn Budget, left: Span, right: Span) -> Result<bool, CompilerError> {
-    Ok(same_scalar(budget, left.start, right.start)? && same_scalar(budget, left.end, right.end)?)
-}
-
 fn same_at(budget: &dyn Budget, left: At, right: At) -> Result<bool, CompilerError> {
     Ok(same_scalar(budget, left.line, right.line)?
         && same_scalar(budget, left.column, right.column)?)
-}
-
-fn same_identity(
-    budget: &dyn Budget,
-    left_file: &str,
-    left: &FileDiagnostic,
-    right_file: &str,
-    right: &FileDiagnostic,
-) -> Result<bool, CompilerError> {
-    Ok(text_eq(budget, left_file, right_file)?
-        && same_at(budget, left.start, right.start)?
-        && same_at(budget, left.end, right.end)?
-        && same_diagnostic(budget, &left.diagnostic, &right.diagnostic)?)
 }
 
 fn same_diagnostic(
@@ -310,6 +302,15 @@ fn same_diagnostic(
     }
     budget.poll()?;
     Ok(true)
+}
+
+fn same_scalar<T: Eq>(budget: &dyn Budget, left: T, right: T) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    Ok(left == right)
+}
+
+fn same_span(budget: &dyn Budget, left: Span, right: Span) -> Result<bool, CompilerError> {
+    Ok(same_scalar(budget, left.start, right.start)? && same_scalar(budget, left.end, right.end)?)
 }
 
 #[cfg(test)]

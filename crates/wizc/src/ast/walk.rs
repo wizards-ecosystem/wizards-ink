@@ -1,8 +1,9 @@
-use super::*;
 use std::convert::Infallible;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
+
+use super::*;
 
 trait Sink {
     type Error;
@@ -43,13 +44,6 @@ impl Sink for Controlled<'_> {
         reserve_vec(self.budget, &mut self.values, &mut self.capacity, required)?;
         self.values.push(expr);
         Ok(())
-    }
-}
-
-fn ordinary(result: Result<(), Infallible>) {
-    match result {
-        Ok(()) => (),
-        Err(error) => match error {},
     }
 }
 
@@ -262,5 +256,12 @@ impl Module {
             | ExprKind::Name(_) => (),
         }
         Ok(())
+    }
+}
+
+fn ordinary(result: Result<(), Infallible>) {
+    match result {
+        Ok(()) => (),
+        Err(error) => match error {},
     }
 }

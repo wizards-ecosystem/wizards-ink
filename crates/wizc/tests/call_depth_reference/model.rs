@@ -135,14 +135,6 @@ struct Model {
     observations: Vec<Observation>,
 }
 
-fn append(primary: &mut Option<Failure>, failure: Failure) {
-    if let Some(primary) = primary {
-        primary.suppressed.push(failure);
-    } else {
-        *primary = Some(failure);
-    }
-}
-
 impl Model {
     fn body_enabled(&self, task: usize) -> bool {
         let state = &self.tasks[&task];
@@ -460,6 +452,14 @@ impl Model {
             | Event::Effect { .. }
             | Event::Signal { .. } => {}
         }
+    }
+}
+
+fn append(primary: &mut Option<Failure>, failure: Failure) {
+    if let Some(primary) = primary {
+        primary.suppressed.push(failure);
+    } else {
+        *primary = Some(failure);
     }
 }
 

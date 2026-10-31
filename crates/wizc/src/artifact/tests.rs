@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::check::types::{FnId, ModuleId};
 use crate::span::Span;
 use crate::vm::code::Body as CompilerBody;

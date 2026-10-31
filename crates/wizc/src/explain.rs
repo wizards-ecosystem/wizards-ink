@@ -8,64 +8,6 @@
 //! Codes with no long form yet answer honestly rather than guessing:
 //! `wzi explain --list` says which have one.
 
-/// The explanation for a diagnostic code, if one is written.
-pub fn explain(code: &str) -> Option<&'static str> {
-    EXPLANATIONS
-        .iter()
-        .find(|(name, _)| *name == code)
-        .map(|(_, text)| *text)
-}
-
-/// The explanation for a diagnostic code under the selected compiler request.
-pub fn explain_with_request(
-    request: &crate::compiler_control::CompilerRequest,
-    code: &str,
-) -> Result<Option<&'static str>, crate::compiler_control::CompilerError> {
-    use crate::compiler_control::materialize::text_eq;
-
-    let meter = request.control();
-    for (name, text) in EXPLANATIONS {
-        if text_eq(meter, name, code)? {
-            request.poll()?;
-            return Ok(Some(*text));
-        }
-    }
-    request.poll()?;
-    Ok(None)
-}
-
-/// Every code that has a long-form explanation, sorted.
-pub fn explained() -> Result<Vec<&'static str>, crate::compiler_control::CompilerError> {
-    crate::api::publish_unbounded(explained_with_request)
-}
-
-/// Every explained diagnostic code under the selected compiler request.
-pub fn explained_with_request(
-    request: &crate::compiler_control::CompilerRequest,
-) -> Result<Vec<&'static str>, crate::compiler_control::CompilerError> {
-    use crate::compiler_control::materialize::{Budget, push_prepaid};
-
-    let meter = request.control();
-    meter.work(1)?;
-    let mut codes = Vec::new();
-    let mut capacity = 0;
-    for (name, _) in EXPLANATIONS {
-        meter.work(1)?;
-        push_prepaid(meter, &mut codes, &mut capacity, *name)?;
-    }
-    let items = u64::try_from(codes.len()).map_err(|_| meter.overflow_error())?;
-    let key_bytes = EXPLANATIONS.iter().try_fold(0u64, |total, (name, _)| {
-        meter.work(1)?;
-        total
-            .checked_add(u64::try_from(name.len()).map_err(|_| meter.overflow_error())?)
-            .ok_or_else(|| meter.overflow_error())
-    })?;
-    meter.sort(items, key_bytes)?;
-    codes.sort_unstable();
-    meter.poll()?;
-    Ok(codes)
-}
-
 const EXPLANATIONS: &[(&str, &str)] = &[
     (
         "unparsed-hole",
@@ -2527,6 +2469,64 @@ sequence and a Persian word are written with them.
 See docs/spec/01-lexical.md and docs/decisions/0124-source-is-what-it-renders.md.",
     ),
 ];
+
+/// The explanation for a diagnostic code, if one is written.
+pub fn explain(code: &str) -> Option<&'static str> {
+    EXPLANATIONS
+        .iter()
+        .find(|(name, _)| *name == code)
+        .map(|(_, text)| *text)
+}
+
+/// The explanation for a diagnostic code under the selected compiler request.
+pub fn explain_with_request(
+    request: &crate::compiler_control::CompilerRequest,
+    code: &str,
+) -> Result<Option<&'static str>, crate::compiler_control::CompilerError> {
+    use crate::compiler_control::materialize::text_eq;
+
+    let meter = request.control();
+    for (name, text) in EXPLANATIONS {
+        if text_eq(meter, name, code)? {
+            request.poll()?;
+            return Ok(Some(*text));
+        }
+    }
+    request.poll()?;
+    Ok(None)
+}
+
+/// Every code that has a long-form explanation, sorted.
+pub fn explained() -> Result<Vec<&'static str>, crate::compiler_control::CompilerError> {
+    crate::api::publish_unbounded(explained_with_request)
+}
+
+/// Every explained diagnostic code under the selected compiler request.
+pub fn explained_with_request(
+    request: &crate::compiler_control::CompilerRequest,
+) -> Result<Vec<&'static str>, crate::compiler_control::CompilerError> {
+    use crate::compiler_control::materialize::{Budget, push_prepaid};
+
+    let meter = request.control();
+    meter.work(1)?;
+    let mut codes = Vec::new();
+    let mut capacity = 0;
+    for (name, _) in EXPLANATIONS {
+        meter.work(1)?;
+        push_prepaid(meter, &mut codes, &mut capacity, *name)?;
+    }
+    let items = u64::try_from(codes.len()).map_err(|_| meter.overflow_error())?;
+    let key_bytes = EXPLANATIONS.iter().try_fold(0u64, |total, (name, _)| {
+        meter.work(1)?;
+        total
+            .checked_add(u64::try_from(name.len()).map_err(|_| meter.overflow_error())?)
+            .ok_or_else(|| meter.overflow_error())
+    })?;
+    meter.sort(items, key_bytes)?;
+    codes.sort_unstable();
+    meter.poll()?;
+    Ok(codes)
+}
 
 #[cfg(test)]
 mod request_tests {

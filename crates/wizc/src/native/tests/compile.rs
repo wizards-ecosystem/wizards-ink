@@ -1,5 +1,154 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shuffle {
+    Absent,
+    Unrelated,
+    Construct,
+}
+
+impl Shuffle {
+    fn destination(self) -> Reg {
+        if self == Self::Construct { 1 } else { 5 }
+    }
+}
+
+/// The explicit residue retirement ends immediately before a jump target.
+fn fused_projection_before_a_jump_target(shuffle: Shuffle, cell_source: bool) -> (Program, usize) {
+    let mut code = vec![
+        Op::JumpIfIntGe(9, 10, 0),
+        Op::Bool(8, false),
+        Op::JumpIfTrue(8, 0),
+        Op::Int(0, 41),
+        Op::Int(6, 1),
+    ];
+    if shuffle == Shuffle::Absent {
+        code.push(Op::Int(5, 1));
+    }
+    let construct = code.len();
+    code.extend([
+        Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
+        Op::Store(
+            Place {
+                root: Root::Local(2),
+                path: 0,
+            },
+            Operand {
+                place: Place {
+                    root: Root::Local(1),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+    ]);
+    if shuffle != Shuffle::Absent {
+        code.push(Op::Assign(
+            shuffle.destination(),
+            Operand {
+                place: Place {
+                    root: Root::Local(6),
+                    path: 0,
+                },
+                mode: OperandMode::Move,
+            },
+        ));
+    }
+    code.extend([
+        Op::Load(
+            4,
+            Operand {
+                place: Place {
+                    root: Root::Local(2),
+                    path: 1,
+                },
+                mode: OperandMode::Move,
+            },
+        ),
+        Op::Release(2),
+    ]);
+    let after = code.len();
+    code.extend([
+        Op::AddInt(7, 4, shuffle.destination()),
+        Op::IncrementInt(9, 0),
+        Op::Return(7),
+        Op::List(11, 0, 0),
+        Op::Return(7),
+    ]);
+    code[0] = Op::JumpIfIntGe(9, 10, after as u32 + 2);
+    code[2] = Op::JumpIfTrue(8, after as u32);
+    let mut program = program(code, 12);
+    program.paths.push(vec![Proj::Field(0)]);
+    let body = &mut program.bodies[0];
+    body.scalar = (0..12).map(|reg| ![1, 2, 3, 11].contains(&reg)).collect();
+    body.scalar_types = (0..12)
+        .map(|reg| match reg {
+            1..=3 | 11 => None,
+            8 => Some(ScalarType::Bool),
+            _ => Some(ScalarType::Int),
+        })
+        .collect();
+    body.scalar_results = body
+        .code
+        .iter()
+        .map(|op| match op {
+            Op::Bool(..) => Some(ScalarType::Bool),
+            Op::Call(..)
+            | Op::Store(
+                _,
+                Operand {
+                    mode: OperandMode::Move,
+                    ..
+                },
+            )
+            | Op::Load(
+                _,
+                Operand {
+                    mode: OperandMode::Move,
+                    ..
+                },
+            )
+            | Op::List(..) => None,
+            _ => Some(ScalarType::Int),
+        })
+        .collect();
+    body.result_scalar = Some(ScalarType::Int);
+    if cell_source {
+        body.cells.push(6);
+    }
+    (program, construct)
+}
+
+fn fused_projections(program: &Program) -> (NativeProgram, Vec<Option<FusedStruct>>, Vec<bool>) {
+    let body = &program.bodies[0];
+    let direct = direct_body_candidates(program, &vec![false; program.bodies.len()]);
+    assert!(!direct[0], "the body is one the VM runs");
+    let native = NativeProgram::compile(program).expect("compile the fused projection");
+    let kinds = regional_kinds(body, program);
+    let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
+    let supported: Vec<_> = body
+        .code
+        .iter()
+        .enumerate()
+        .map(|(pc, _)| {
+            op_is_native(
+                pc,
+                body,
+                &kinds,
+                program,
+                &direct,
+                false,
+                &ownership.state_before(program, body, pc),
+            )
+        })
+        .collect();
+    let entries = &native.bodies[0].as_ref().expect("compiled body").entries;
+    let mut covered = vec![false; body.code.len()];
+    let (fused, skipped) =
+        fused_struct_projects(body, program, &kinds, &supported, entries, &mut covered);
+    (native, fused, skipped)
+}
+
 #[test]
 fn the_native_target_verifies_what_it_compiles_and_refuses_malformed_code() {
     let isa = native_isa().expect("the host is a native target");
@@ -630,155 +779,6 @@ fn tree_proofs_stop_at_native_region_entries() {
         2,
         1
     ));
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Shuffle {
-    Absent,
-    Unrelated,
-    Construct,
-}
-
-impl Shuffle {
-    fn destination(self) -> Reg {
-        if self == Self::Construct { 1 } else { 5 }
-    }
-}
-
-/// The explicit residue retirement ends immediately before a jump target.
-fn fused_projection_before_a_jump_target(shuffle: Shuffle, cell_source: bool) -> (Program, usize) {
-    let mut code = vec![
-        Op::JumpIfIntGe(9, 10, 0),
-        Op::Bool(8, false),
-        Op::JumpIfTrue(8, 0),
-        Op::Int(0, 41),
-        Op::Int(6, 1),
-    ];
-    if shuffle == Shuffle::Absent {
-        code.push(Op::Int(5, 1));
-    }
-    let construct = code.len();
-    code.extend([
-        Op::Call(1, Callee::Struct(StructId(77)), 0, 1, 0),
-        Op::Store(
-            Place {
-                root: Root::Local(2),
-                path: 0,
-            },
-            Operand {
-                place: Place {
-                    root: Root::Local(1),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
-    ]);
-    if shuffle != Shuffle::Absent {
-        code.push(Op::Assign(
-            shuffle.destination(),
-            Operand {
-                place: Place {
-                    root: Root::Local(6),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        ));
-    }
-    code.extend([
-        Op::Load(
-            4,
-            Operand {
-                place: Place {
-                    root: Root::Local(2),
-                    path: 1,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
-        Op::Release(2),
-    ]);
-    let after = code.len();
-    code.extend([
-        Op::AddInt(7, 4, shuffle.destination()),
-        Op::IncrementInt(9, 0),
-        Op::Return(7),
-        Op::List(11, 0, 0),
-        Op::Return(7),
-    ]);
-    code[0] = Op::JumpIfIntGe(9, 10, after as u32 + 2);
-    code[2] = Op::JumpIfTrue(8, after as u32);
-    let mut program = program(code, 12);
-    program.paths.push(vec![Proj::Field(0)]);
-    let body = &mut program.bodies[0];
-    body.scalar = (0..12).map(|reg| ![1, 2, 3, 11].contains(&reg)).collect();
-    body.scalar_types = (0..12)
-        .map(|reg| match reg {
-            1..=3 | 11 => None,
-            8 => Some(ScalarType::Bool),
-            _ => Some(ScalarType::Int),
-        })
-        .collect();
-    body.scalar_results = body
-        .code
-        .iter()
-        .map(|op| match op {
-            Op::Bool(..) => Some(ScalarType::Bool),
-            Op::Call(..)
-            | Op::Store(
-                _,
-                Operand {
-                    mode: OperandMode::Move,
-                    ..
-                },
-            )
-            | Op::Load(
-                _,
-                Operand {
-                    mode: OperandMode::Move,
-                    ..
-                },
-            )
-            | Op::List(..) => None,
-            _ => Some(ScalarType::Int),
-        })
-        .collect();
-    body.result_scalar = Some(ScalarType::Int);
-    if cell_source {
-        body.cells.push(6);
-    }
-    (program, construct)
-}
-
-fn fused_projections(program: &Program) -> (NativeProgram, Vec<Option<FusedStruct>>, Vec<bool>) {
-    let body = &program.bodies[0];
-    let direct = direct_body_candidates(program, &vec![false; program.bodies.len()]);
-    assert!(!direct[0], "the body is one the VM runs");
-    let native = NativeProgram::compile(program).expect("compile the fused projection");
-    let kinds = regional_kinds(body, program);
-    let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
-    let supported: Vec<_> = body
-        .code
-        .iter()
-        .enumerate()
-        .map(|(pc, _)| {
-            op_is_native(
-                pc,
-                body,
-                &kinds,
-                program,
-                &direct,
-                false,
-                &ownership.state_before(program, body, pc),
-            )
-        })
-        .collect();
-    let entries = &native.bodies[0].as_ref().expect("compiled body").entries;
-    let mut covered = vec![false; body.code.len()];
-    let (fused, skipped) =
-        fused_struct_projects(body, program, &kinds, &supported, entries, &mut covered);
-    (native, fused, skipped)
 }
 
 #[test]

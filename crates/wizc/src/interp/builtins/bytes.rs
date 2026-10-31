@@ -1,4 +1,3 @@
-use super::{BuiltinArgs, Host, RawOutcome};
 use crate::bytes::{Encoded, Operation, decode, encode, width};
 use crate::check::types::ModuleId;
 use crate::check::world::Builtin;
@@ -6,22 +5,7 @@ use crate::interp::value::{Heap, Value, WzBytes};
 use crate::numeric::FixedInt;
 use crate::span::Span;
 
-/// The two's-complement or IEEE pattern of an encoded number.
-fn bits(value: &Value) -> u128 {
-    match value {
-        Value::Int(value) => FixedInt::from_i64(*value).bits(),
-        Value::Fixed(value) => value.bits(),
-        Value::Raw(value) => u128::from(value.bits()),
-        _ => unreachable!("an encoded number survived checking"),
-    }
-}
-
-/// The window `[at, at + count)`, when `at` is a position and it fits.
-fn window(at: i64, count: usize, len: usize) -> Option<std::ops::Range<usize>> {
-    let start = usize::try_from(at).ok()?;
-    let end = start.checked_add(count)?;
-    (end <= len).then_some(start..end)
-}
+use super::{BuiltinArgs, Host, RawOutcome};
 
 impl dyn Host + '_ {
     pub(super) fn bytes_builtin(
@@ -167,5 +151,22 @@ impl dyn Host + '_ {
             }
             _ => unreachable!("only a Bytes builtin reaches bytes_builtin"),
         }
+    }
+}
+
+/// The window `[at, at + count)`, when `at` is a position and it fits.
+fn window(at: i64, count: usize, len: usize) -> Option<std::ops::Range<usize>> {
+    let start = usize::try_from(at).ok()?;
+    let end = start.checked_add(count)?;
+    (end <= len).then_some(start..end)
+}
+
+/// The two's-complement or IEEE pattern of an encoded number.
+fn bits(value: &Value) -> u128 {
+    match value {
+        Value::Int(value) => FixedInt::from_i64(*value).bits(),
+        Value::Fixed(value) => value.bits(),
+        Value::Raw(value) => u128::from(value.bits()),
+        _ => unreachable!("an encoded number survived checking"),
     }
 }

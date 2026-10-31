@@ -1,26 +1,6 @@
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-pub(crate) fn character(
-    meter: &(impl Budget + ?Sized),
-    text: &str,
-    offset: usize,
-) -> Result<Option<char>, CompilerError> {
-    if offset == text.len() {
-        meter.poll()?;
-        return Ok(None);
-    }
-    meter.work(1)?;
-    let first = text.as_bytes()[offset];
-    let width = if first < 0x80 {
-        1
-    } else {
-        first.leading_ones() as usize
-    };
-    meter.work((width - 1) as u64)?;
-    Ok(text[offset..offset + width].chars().next())
-}
-
 pub(crate) fn nth(
     meter: &(impl Budget + ?Sized),
     text: &str,
@@ -113,6 +93,26 @@ pub(crate) fn trim<'text>(
         start += c.len_utf8();
     }
     trim_end(meter, &text[start..])
+}
+
+pub(crate) fn character(
+    meter: &(impl Budget + ?Sized),
+    text: &str,
+    offset: usize,
+) -> Result<Option<char>, CompilerError> {
+    if offset == text.len() {
+        meter.poll()?;
+        return Ok(None);
+    }
+    meter.work(1)?;
+    let first = text.as_bytes()[offset];
+    let width = if first < 0x80 {
+        1
+    } else {
+        first.leading_ones() as usize
+    };
+    meter.work((width - 1) as u64)?;
+    Ok(text[offset..offset + width].chars().next())
 }
 
 pub(crate) fn trim_end<'text>(

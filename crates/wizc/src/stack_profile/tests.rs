@@ -1,5 +1,6 @@
-use super::{ACTIVE, measure, sample};
 use std::sync::Arc;
+
+use super::{ACTIVE, measure, sample};
 
 #[test]
 fn nested_measurements_and_unwind_restore_the_parent() {

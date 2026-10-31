@@ -7,6 +7,8 @@
 use wizc::api::Session;
 use wizc::project;
 
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/docs/session-01.wzi");
+
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     let session = Session::from_modules(modules, 0).unwrap();
@@ -14,8 +16,6 @@ fn session(source: &str) -> Session {
     assert!(found.is_empty(), "{:?}", found[0].diagnostic);
     session
 }
-
-const PROGRAM: &str = include_str!("fixtures/embedded/programs/docs/session-01.wzi");
 
 #[test]
 fn a_doc_comment_belongs_to_the_item_below_it() {

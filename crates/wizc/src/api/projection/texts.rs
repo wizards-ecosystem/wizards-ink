@@ -1,11 +1,12 @@
 use std::collections::HashSet;
 
-use super::push_node;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_owned_text,
     copy_owned_text, push_prepaid, reserve_set, retire_collection, retire_text, text_eq, u64_len,
 };
+
+use super::push_node;
 
 pub(super) fn add_len(
     budget: &dyn Budget,

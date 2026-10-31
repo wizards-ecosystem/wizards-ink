@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
-use super::{Bucket, IDENTITY_KEY_BYTES, Identity, Occurrence, RenameError, Role, failure};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, append_owned_text,
@@ -10,6 +9,8 @@ use crate::compiler_control::materialize::{
 };
 use crate::diagnostics::TextEdit;
 use crate::span::Span;
+
+use super::{Bucket, IDENTITY_KEY_BYTES, Identity, Occurrence, RenameError, Role, failure};
 
 pub(super) fn apply_edits(
     budget: &dyn Budget,

@@ -1,3 +1,11 @@
+mod calls;
+mod compile;
+mod corpus;
+mod eligibility;
+mod state;
+
+use super::*;
+
 use std::collections::HashSet;
 
 use cranelift::codegen::ir::UserFuncName;
@@ -33,13 +41,15 @@ use super::regions::{guaranteed_tree_value, loop_regions};
 use super::registers::{abnormal_cleanup_publication, initialized_registers, preserved_registers};
 use super::sign::SignFacts;
 use super::tasks::{NativeScalarClosure, NativeTaskArena};
-use super::*;
 
-mod calls;
-mod compile;
-mod corpus;
-mod eligibility;
-mod state;
+/// Programs whose loops existing tests run with unchecked list accesses,
+/// relative to this crate.
+pub(super) const ELIDING_PROGRAMS: [&str; 4] = [
+    "../../benchmarks/memory/cow_unique.wzi",
+    "tests/fixtures/embedded/programs/vm/native_regions_mutate_unique_integer_lists_with_exact_counters-01.wzi",
+    "tests/fixtures/embedded/programs/vm/native_regions_preserve_scheduler_turns_across_vm_exits-01.wzi",
+    "tests/fixtures/embedded/programs/vm/native_scalar_regions_cross_generic_vm_boundaries-01.wzi",
+];
 
 pub(super) fn returning(value: Type, isa: &dyn isa::TargetIsa) -> cranelift::codegen::ir::Function {
     let mut signature = Signature::new(isa.default_call_conv());
@@ -136,15 +146,6 @@ pub(super) fn wrapped_call_result() -> Program {
         ..Program::default()
     }
 }
-
-/// Programs whose loops existing tests run with unchecked list accesses,
-/// relative to this crate.
-pub(super) const ELIDING_PROGRAMS: [&str; 4] = [
-    "../../benchmarks/memory/cow_unique.wzi",
-    "tests/fixtures/embedded/programs/vm/native_regions_mutate_unique_integer_lists_with_exact_counters-01.wzi",
-    "tests/fixtures/embedded/programs/vm/native_regions_preserve_scheduler_turns_across_vm_exits-01.wzi",
-    "tests/fixtures/embedded/programs/vm/native_scalar_regions_cross_generic_vm_boundaries-01.wzi",
-];
 
 pub(super) fn compile_file(path: &std::path::Path) -> Program {
     compile_source(path, std::fs::read_to_string(path).expect("program source"))

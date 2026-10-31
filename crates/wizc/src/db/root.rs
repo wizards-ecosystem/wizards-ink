@@ -1,5 +1,7 @@
 //! Roots own records; releasing a root releases what only it kept alive.
 
+pub(super) mod scoped;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -10,7 +12,7 @@ use super::accounting::{ArenaStore, ModuleHandle, ProgramHandle, RoleHandle, Sou
 use super::arena::{Arena, Handle};
 use super::intern::FINGERPRINT_BYTES;
 
-pub(super) mod scoped;
+pub(super) type RootHandle = Handle<RootRecord>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Owned {
@@ -30,8 +32,6 @@ impl RootRecord {
         self.members
     }
 }
-
-pub(super) type RootHandle = Handle<RootRecord>;
 
 #[derive(Default)]
 pub(super) struct RootSet {

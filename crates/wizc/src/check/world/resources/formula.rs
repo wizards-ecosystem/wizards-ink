@@ -26,31 +26,6 @@ impl Formula {
         Ok(formula)
     }
 
-    fn insert<M: Producer>(&mut self, index: u32, meter: &M) -> Result<(), M::Error> {
-        let mut low = 0;
-        let mut high = self.params.len();
-        while low < high {
-            meter.work(2)?;
-            let middle = low + (high - low) / 2;
-            match self.params[middle].cmp(&index) {
-                std::cmp::Ordering::Less => low = middle + 1,
-                std::cmp::Ordering::Equal => {
-                    meter.poll()?;
-                    return Ok(());
-                }
-                std::cmp::Ordering::Greater => high = middle,
-            }
-        }
-        meter.work(1)?;
-        meter.nodes(1)?;
-        meter.grow(&mut self.params, &mut self.capacity, 1)?;
-        meter.prepay_retirement(1)?;
-        meter.work(self.params.len() - low)?;
-        meter.poll()?;
-        self.params.insert(low, index);
-        Ok(())
-    }
-
     pub(super) fn union<M: Producer>(&mut self, other: Self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         let mut left = 0;
@@ -147,5 +122,30 @@ impl Formula {
         meter.work(1)?;
         meter.poll()?;
         Ok(self.params)
+    }
+
+    fn insert<M: Producer>(&mut self, index: u32, meter: &M) -> Result<(), M::Error> {
+        let mut low = 0;
+        let mut high = self.params.len();
+        while low < high {
+            meter.work(2)?;
+            let middle = low + (high - low) / 2;
+            match self.params[middle].cmp(&index) {
+                std::cmp::Ordering::Less => low = middle + 1,
+                std::cmp::Ordering::Equal => {
+                    meter.poll()?;
+                    return Ok(());
+                }
+                std::cmp::Ordering::Greater => high = middle,
+            }
+        }
+        meter.work(1)?;
+        meter.nodes(1)?;
+        meter.grow(&mut self.params, &mut self.capacity, 1)?;
+        meter.prepay_retirement(1)?;
+        meter.work(self.params.len() - low)?;
+        meter.poll()?;
+        self.params.insert(low, index);
+        Ok(())
     }
 }

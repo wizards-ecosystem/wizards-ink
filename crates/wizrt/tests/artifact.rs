@@ -57,6 +57,124 @@ fn hello() -> Image {
     .unwrap()
 }
 
+fn random_instruction(state: &mut u32, registers: u32, length: usize) -> I {
+    let register = |state: &mut u32| random_register(state, registers);
+    let target = |state: &mut u32| next_u32(state) % (length as u32 + 2);
+    match next_u32(state) % 32 {
+        0 => I::Nop,
+        1 => I::Int {
+            dst: register(state),
+            value: i64::from(next_u32(state)),
+        },
+        2 => I::Bool {
+            dst: register(state),
+            value: next_u32(state).is_multiple_of(2),
+        },
+        3 => I::String {
+            dst: register(state),
+            string: next_u32(state) % 2,
+        },
+        4 => I::Unit {
+            dst: register(state),
+        },
+        5 => I::Copy {
+            dst: register(state),
+            src: register(state),
+        },
+        6 => I::Move {
+            dst: register(state),
+            src: register(state),
+        },
+        7 => I::Release {
+            register: register(state),
+        },
+        opcode @ 8..=12 => random_binary(state, registers, opcode),
+        opcode @ 13..=17 => random_immediate(state, registers, opcode),
+        18 => I::NegateInt {
+            dst: register(state),
+            src: register(state),
+        },
+        19 => I::Not {
+            dst: register(state),
+            src: register(state),
+        },
+        opcode @ 20..=25 => random_binary(state, registers, opcode),
+        26 => I::Jump {
+            target: target(state),
+        },
+        27 => I::JumpIfFalse {
+            condition: register(state),
+            target: target(state),
+        },
+        28 => I::JumpIfTrue {
+            condition: register(state),
+            target: target(state),
+        },
+        29 => I::Call {
+            dst: register(state),
+            callee: Callee::Body(next_u32(state) % 2),
+            arguments: register(state),
+            count: next_u32(state) % 2,
+        },
+        30 => I::Call {
+            dst: register(state),
+            callee: Callee::Builtin(match next_u32(state) % 3 {
+                0 => Builtin::Print,
+                1 => Builtin::Eprint,
+                _ => Builtin::Panic,
+            }),
+            arguments: register(state),
+            count: next_u32(state) % 2,
+        },
+        _ => I::Return {
+            src: register(state),
+        },
+    }
+}
+
+fn random_binary(state: &mut u32, registers: u32, opcode: u32) -> I {
+    let dst = random_register(state, registers);
+    let lhs = random_register(state, registers);
+    let rhs = random_register(state, registers);
+    match opcode {
+        8 => I::AddInt { dst, lhs, rhs },
+        9 => I::SubInt { dst, lhs, rhs },
+        10 => I::MulInt { dst, lhs, rhs },
+        11 => I::DivInt { dst, lhs, rhs },
+        12 => I::RemInt { dst, lhs, rhs },
+        20 => I::Equal { dst, lhs, rhs },
+        21 => I::NotEqual { dst, lhs, rhs },
+        22 => I::Less { dst, lhs, rhs },
+        23 => I::LessEqual { dst, lhs, rhs },
+        24 => I::Greater { dst, lhs, rhs },
+        _ => I::GreaterEqual { dst, lhs, rhs },
+    }
+}
+
+fn random_immediate(state: &mut u32, registers: u32, opcode: u32) -> I {
+    let dst = random_register(state, registers);
+    let src = random_register(state, registers);
+    let value = i64::from(next_u32(state));
+    match opcode {
+        13 => I::AddIntImmediate { dst, src, value },
+        14 => I::SubIntImmediate { dst, src, value },
+        15 => I::MulIntImmediate { dst, src, value },
+        16 => I::DivIntImmediate { dst, src, value },
+        _ => I::RemIntImmediate { dst, src, value },
+    }
+}
+
+fn random_register(state: &mut u32, registers: u32) -> u32 {
+    next_u32(state) % (registers + 2)
+}
+
+fn next_u32(state: &mut u32) -> u32 {
+    *state ^= *state << 13;
+    *state ^= *state >> 17;
+    *state ^= *state << 5;
+    *state
+}
+
 #[test]
 fn canonical_bytes_round_trip_and_run_without_compiler_state() {
     let image = hello();
@@ -1108,122 +1226,4 @@ fn every_accepted_small_image_respects_the_verifier_at_runtime() {
         accepted >= 1_000,
         "only generated {accepted} accepted images"
     );
-}
-
-fn random_instruction(state: &mut u32, registers: u32, length: usize) -> I {
-    let register = |state: &mut u32| random_register(state, registers);
-    let target = |state: &mut u32| next_u32(state) % (length as u32 + 2);
-    match next_u32(state) % 32 {
-        0 => I::Nop,
-        1 => I::Int {
-            dst: register(state),
-            value: i64::from(next_u32(state)),
-        },
-        2 => I::Bool {
-            dst: register(state),
-            value: next_u32(state).is_multiple_of(2),
-        },
-        3 => I::String {
-            dst: register(state),
-            string: next_u32(state) % 2,
-        },
-        4 => I::Unit {
-            dst: register(state),
-        },
-        5 => I::Copy {
-            dst: register(state),
-            src: register(state),
-        },
-        6 => I::Move {
-            dst: register(state),
-            src: register(state),
-        },
-        7 => I::Release {
-            register: register(state),
-        },
-        opcode @ 8..=12 => random_binary(state, registers, opcode),
-        opcode @ 13..=17 => random_immediate(state, registers, opcode),
-        18 => I::NegateInt {
-            dst: register(state),
-            src: register(state),
-        },
-        19 => I::Not {
-            dst: register(state),
-            src: register(state),
-        },
-        opcode @ 20..=25 => random_binary(state, registers, opcode),
-        26 => I::Jump {
-            target: target(state),
-        },
-        27 => I::JumpIfFalse {
-            condition: register(state),
-            target: target(state),
-        },
-        28 => I::JumpIfTrue {
-            condition: register(state),
-            target: target(state),
-        },
-        29 => I::Call {
-            dst: register(state),
-            callee: Callee::Body(next_u32(state) % 2),
-            arguments: register(state),
-            count: next_u32(state) % 2,
-        },
-        30 => I::Call {
-            dst: register(state),
-            callee: Callee::Builtin(match next_u32(state) % 3 {
-                0 => Builtin::Print,
-                1 => Builtin::Eprint,
-                _ => Builtin::Panic,
-            }),
-            arguments: register(state),
-            count: next_u32(state) % 2,
-        },
-        _ => I::Return {
-            src: register(state),
-        },
-    }
-}
-
-fn random_binary(state: &mut u32, registers: u32, opcode: u32) -> I {
-    let dst = random_register(state, registers);
-    let lhs = random_register(state, registers);
-    let rhs = random_register(state, registers);
-    match opcode {
-        8 => I::AddInt { dst, lhs, rhs },
-        9 => I::SubInt { dst, lhs, rhs },
-        10 => I::MulInt { dst, lhs, rhs },
-        11 => I::DivInt { dst, lhs, rhs },
-        12 => I::RemInt { dst, lhs, rhs },
-        20 => I::Equal { dst, lhs, rhs },
-        21 => I::NotEqual { dst, lhs, rhs },
-        22 => I::Less { dst, lhs, rhs },
-        23 => I::LessEqual { dst, lhs, rhs },
-        24 => I::Greater { dst, lhs, rhs },
-        _ => I::GreaterEqual { dst, lhs, rhs },
-    }
-}
-
-fn random_immediate(state: &mut u32, registers: u32, opcode: u32) -> I {
-    let dst = random_register(state, registers);
-    let src = random_register(state, registers);
-    let value = i64::from(next_u32(state));
-    match opcode {
-        13 => I::AddIntImmediate { dst, src, value },
-        14 => I::SubIntImmediate { dst, src, value },
-        15 => I::MulIntImmediate { dst, src, value },
-        16 => I::DivIntImmediate { dst, src, value },
-        _ => I::RemIntImmediate { dst, src, value },
-    }
-}
-
-fn random_register(state: &mut u32, registers: u32) -> u32 {
-    next_u32(state) % (registers + 2)
-}
-
-fn next_u32(state: &mut u32) -> u32 {
-    *state ^= *state << 13;
-    *state ^= *state >> 17;
-    *state ^= *state << 5;
-    *state
 }

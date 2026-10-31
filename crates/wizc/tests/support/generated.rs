@@ -18,6 +18,59 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use wizc::interp::{self, ModuleUnit};
 use wizc::{project, vm};
 
+/// The declarations every program starts with.
+pub(crate) const PRELUDE: &str =
+    include_str!("../fixtures/embedded/programs/differential/below-01.wzi");
+
+const SHAPES: &str = include_str!("../fixtures/embedded/templates/differential/program-05.wzi");
+
+const SHAPE: &[Ty] = &[
+    Ty::Duo,
+    Ty::Pair,
+    Ty::PairOpt,
+    Ty::Node,
+    Ty::NodeOpt,
+    Ty::IntOpt,
+    Ty::Holder,
+    Ty::BoxInt,
+    Ty::BoxPair,
+];
+
+/// The shapes a direct body can hold without calling a helper that is never
+/// direct.
+const DIRECT_SHAPE: &[Ty] = &[Ty::Pair, Ty::PairOpt, Ty::Node, Ty::IntOpt, Ty::Duo];
+
+pub(crate) const ANY: &[Ty] = &[
+    Ty::Int,
+    Ty::Float,
+    Ty::Bool,
+    Ty::Str,
+    Ty::Ints,
+    Ty::Rec,
+    Ty::Tag,
+    Ty::Pair,
+    Ty::PairOpt,
+    Ty::Node,
+    Ty::NodeOpt,
+    Ty::IntOpt,
+    Ty::Holder,
+    Ty::BoxInt,
+    Ty::BoxPair,
+    Ty::Duo,
+];
+
+/// Seeds, not a count: each names a run that can be re-run on its own.
+pub(crate) const SEEDS: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
+
+/// What one program did on each backend: `(output, panic)`.
+pub(crate) type Ran = ((String, String), (String, String));
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type NativeObserved = (String, String, String);
+
+#[cfg(not(target_family = "wasm"))]
+pub(crate) type NativeRan = (NativeObserved, NativeObserved);
+
 pub(crate) trait Choices {
     fn below(&mut self, n: usize) -> usize;
 
@@ -149,12 +202,6 @@ impl Code {
         }
     }
 
-    #[must_use]
-    fn trapping(mut self) -> Self {
-        self.traps = true;
-        self
-    }
-
     pub(crate) fn push(&mut self, other: Self) {
         self.traps |= other.traps;
         for part in other.parts {
@@ -182,6 +229,93 @@ impl Code {
             Part::Local(name, _) | Part::Function(name) => Some(name.as_str()),
         })
     }
+
+    #[must_use]
+    fn trapping(mut self) -> Self {
+        self.traps = true;
+        self
+    }
+}
+
+/// Names in scope, and what each holds. A generator that writes a name it did
+/// not bind writes a program that does not check, and this one is not allowed
+/// to do that.
+///
+/// `direct` keeps a function body to the instructions the native tier can
+/// call without the VM: no strings, lists, closures or prelude calls, and no
+/// call to a helper that is itself never direct (`weigh`, `size`, `hold`,
+/// `unbox`, `rebox`).
+#[derive(Clone)]
+struct Scope {
+    names: Vec<(String, Ty)>,
+    direct: bool,
+}
+
+/// One piece per generator step: a statement of `main`, or a function
+/// declared beside it. A `for` or an `if` arrives as one multi-line piece, and
+/// that piece is the unit the shrinker may keep or drop.
+///
+/// Every name the generator binds is a recorded name in `code`, at its binding
+/// and at every read. A binding of `main` is declared once in a program, and no
+/// other generated binding shares its name.
+#[derive(Clone, Debug)]
+pub(crate) struct Piece {
+    /// A function declared beside `main`, rather than a statement of it.
+    pub item: bool,
+    pub code: Code,
+    /// The bindings of `main` a statement declares for the statements after it.
+    pub binds: Vec<(String, Ty)>,
+    /// Whether it prints or calls something that does, which is what a
+    /// function holding it must declare with `uses io`.
+    pub prints: bool,
+    /// The value of a `let` declaring one name.
+    pub value: Option<Code>,
+}
+
+impl Piece {
+    /// A statement written by hand: it records no names, so it is never
+    /// transformed.
+    pub(crate) fn statement(text: impl Into<String>) -> Self {
+        Self::written(false, text.into())
+    }
+
+    /// A function written by hand, likewise.
+    pub(crate) fn item(text: impl Into<String>) -> Self {
+        Self::written(true, text.into())
+    }
+
+    fn written(item: bool, text: String) -> Self {
+        Self {
+            item,
+            code: Code::text(text).trapping(),
+            binds: Vec::new(),
+            prints: true,
+            value: None,
+        }
+    }
+
+    fn statement_of(code: Code, binds: Vec<(String, Ty)>, prints: bool) -> Self {
+        Self {
+            item: false,
+            code,
+            binds,
+            prints,
+            value: None,
+        }
+    }
+}
+
+/// How much of a native-enabled run ran as compiled code.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Admission {
+    /// `main` entered compiled code at its first instruction and no chunk of
+    /// it handed an instruction back to the VM.
+    Complete,
+    /// Compiled code ran some regions and the VM ran the rest.
+    Regional,
+    /// The VM ran the whole program.
+    Vm,
 }
 
 /// `template` with each `{}` filled from `holes` in turn, as `format!` does.
@@ -223,12 +357,6 @@ pub(crate) fn fill_named(template: &str, holes: Vec<Code>, named: &[(&str, &Code
     assert!(holes.next().is_none(), "every hole is filled");
     out
 }
-
-/// The declarations every program starts with.
-pub(crate) const PRELUDE: &str =
-    include_str!("../fixtures/embedded/programs/differential/below-01.wzi");
-
-const SHAPES: &str = include_str!("../fixtures/embedded/templates/differential/program-05.wzi");
 
 /// One of `forms` numbered forms, never one of `vm_only` in a body meant to
 /// be direct, and always 0 at a leaf.
@@ -873,74 +1001,6 @@ pub(crate) fn print_any(rng: &mut impl Choices, names: &[(String, Ty)]) -> Code 
     fill("    print(\"{{{}}}\")\n", vec![expr(rng, ty, 3, &scope)])
 }
 
-/// Names in scope, and what each holds. A generator that writes a name it did
-/// not bind writes a program that does not check, and this one is not allowed
-/// to do that.
-///
-/// `direct` keeps a function body to the instructions the native tier can
-/// call without the VM: no strings, lists, closures or prelude calls, and no
-/// call to a helper that is itself never direct (`weigh`, `size`, `hold`,
-/// `unbox`, `rebox`).
-#[derive(Clone)]
-struct Scope {
-    names: Vec<(String, Ty)>,
-    direct: bool,
-}
-
-/// One piece per generator step: a statement of `main`, or a function
-/// declared beside it. A `for` or an `if` arrives as one multi-line piece, and
-/// that piece is the unit the shrinker may keep or drop.
-///
-/// Every name the generator binds is a recorded name in `code`, at its binding
-/// and at every read. A binding of `main` is declared once in a program, and no
-/// other generated binding shares its name.
-#[derive(Clone, Debug)]
-pub(crate) struct Piece {
-    /// A function declared beside `main`, rather than a statement of it.
-    pub item: bool,
-    pub code: Code,
-    /// The bindings of `main` a statement declares for the statements after it.
-    pub binds: Vec<(String, Ty)>,
-    /// Whether it prints or calls something that does, which is what a
-    /// function holding it must declare with `uses io`.
-    pub prints: bool,
-    /// The value of a `let` declaring one name.
-    pub value: Option<Code>,
-}
-
-impl Piece {
-    /// A statement written by hand: it records no names, so it is never
-    /// transformed.
-    pub(crate) fn statement(text: impl Into<String>) -> Self {
-        Self::written(false, text.into())
-    }
-
-    /// A function written by hand, likewise.
-    pub(crate) fn item(text: impl Into<String>) -> Self {
-        Self::written(true, text.into())
-    }
-
-    fn written(item: bool, text: String) -> Self {
-        Self {
-            item,
-            code: Code::text(text).trapping(),
-            binds: Vec::new(),
-            prints: true,
-            value: None,
-        }
-    }
-
-    fn statement_of(code: Code, binds: Vec<(String, Ty)>, prints: bool) -> Self {
-        Self {
-            item: false,
-            code,
-            binds,
-            prints,
-            value: None,
-        }
-    }
-}
-
 /// A program from pieces: the declarations every one of them shares, the
 /// generated functions, and a `main` holding the statements.
 pub(crate) fn assemble(pieces: &[Piece]) -> String {
@@ -1182,63 +1242,6 @@ pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
     out
 }
 
-const SHAPE: &[Ty] = &[
-    Ty::Duo,
-    Ty::Pair,
-    Ty::PairOpt,
-    Ty::Node,
-    Ty::NodeOpt,
-    Ty::IntOpt,
-    Ty::Holder,
-    Ty::BoxInt,
-    Ty::BoxPair,
-];
-
-/// The shapes a direct body can hold without calling a helper that is never
-/// direct.
-const DIRECT_SHAPE: &[Ty] = &[Ty::Pair, Ty::PairOpt, Ty::Node, Ty::IntOpt, Ty::Duo];
-
-pub(crate) const ANY: &[Ty] = &[
-    Ty::Int,
-    Ty::Float,
-    Ty::Bool,
-    Ty::Str,
-    Ty::Ints,
-    Ty::Rec,
-    Ty::Tag,
-    Ty::Pair,
-    Ty::PairOpt,
-    Ty::Node,
-    Ty::NodeOpt,
-    Ty::IntOpt,
-    Ty::Holder,
-    Ty::BoxInt,
-    Ty::BoxPair,
-    Ty::Duo,
-];
-
-/// What one program did on each backend: `(output, panic)`.
-pub(crate) type Ran = ((String, String), (String, String));
-
-#[cfg(not(target_family = "wasm"))]
-pub(crate) type NativeObserved = (String, String, String);
-
-#[cfg(not(target_family = "wasm"))]
-pub(crate) type NativeRan = (NativeObserved, NativeObserved);
-
-/// How much of a native-enabled run ran as compiled code.
-#[cfg(not(target_family = "wasm"))]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Admission {
-    /// `main` entered compiled code at its first instruction and no chunk of
-    /// it handed an instruction back to the VM.
-    Complete,
-    /// Compiled code ran some regions and the VM ran the rest.
-    Regional,
-    /// The VM ran the whole program.
-    Vm,
-}
-
 /// A program that parses and checks, or why it does not.
 ///
 /// Fallible because the shrinker asks about programs the generator did not
@@ -1425,9 +1428,6 @@ pub(crate) fn both(source: &str) -> Ran {
 pub(crate) fn first_line(panic: &str) -> &str {
     panic.lines().next().unwrap_or("")
 }
-
-/// Seeds, not a count: each names a run that can be re-run on its own.
-pub(crate) const SEEDS: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
 
 /// A panic payload's message, when it is text.
 pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {

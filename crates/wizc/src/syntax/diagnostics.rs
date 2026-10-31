@@ -8,21 +8,6 @@ use crate::diagnostics::Diagnostic;
 
 use super::{lexer::Lexed, parser::Parsed};
 
-/// Source-ordered syntax diagnostics, excluding lexical complaints inside retracted holes.
-pub fn diagnostics(lexed: &Lexed, parsed: &Parsed) -> Vec<Diagnostic> {
-    let result: Result<_, Infallible> = collect(
-        lexed,
-        parsed,
-        |_| Ok(()),
-        |out, diagnostic| {
-            out.push(diagnostic.clone());
-            Ok(())
-        },
-        |_| Ok(()),
-    );
-    result.unwrap_or_else(|never| match never {})
-}
-
 pub(crate) fn diagnostics_with_budget(
     budget: &dyn Budget,
     lexed: &Lexed,
@@ -102,6 +87,21 @@ pub(crate) fn visit_with_budget<'lexed>(
     }
     budget.poll()?;
     Ok(count)
+}
+
+/// Source-ordered syntax diagnostics, excluding lexical complaints inside retracted holes.
+pub fn diagnostics(lexed: &Lexed, parsed: &Parsed) -> Vec<Diagnostic> {
+    let result: Result<_, Infallible> = collect(
+        lexed,
+        parsed,
+        |_| Ok(()),
+        |out, diagnostic| {
+            out.push(diagnostic.clone());
+            Ok(())
+        },
+        |_| Ok(()),
+    );
+    result.unwrap_or_else(|never| match never {})
 }
 
 fn collect<E>(

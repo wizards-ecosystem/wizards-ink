@@ -2,12 +2,6 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::path::Path;
 
-use super::edits::apply_edits;
-use super::retirement::{charge_collection_retirement_walk, push_slot};
-use super::{
-    Bucket, FileRename, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, RenameError, failure,
-    failure_owned, same_path,
-};
 use crate::api::Session;
 use crate::ast::{ExprId, PatId};
 use crate::check::PatRes;
@@ -21,6 +15,41 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::db::AnalysisRole;
 use crate::diagnostics::{Severity, TextEdit};
 use crate::project;
+
+use super::edits::apply_edits;
+use super::retirement::{charge_collection_retirement_walk, push_slot};
+use super::{
+    Bucket, FileRename, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, RenameError, failure,
+    failure_owned, same_path,
+};
+
+#[derive(Default)]
+struct ErrorCounts {
+    values: HashMap<&'static str, usize>,
+    capacity: u64,
+}
+
+trait SemanticKey {
+    fn semantic_key(&self) -> u32;
+}
+
+impl SemanticKey for ExprId {
+    fn semantic_key(&self) -> u32 {
+        self.0
+    }
+}
+
+impl SemanticKey for PatId {
+    fn semantic_key(&self) -> u32 {
+        self.0
+    }
+}
+
+impl SemanticKey for u32 {
+    fn semantic_key(&self) -> u32 {
+        *self
+    }
+}
 
 impl Session {
     #[cfg(test)]
@@ -259,49 +288,6 @@ impl Session {
     }
 }
 
-#[derive(Default)]
-struct ErrorCounts {
-    values: HashMap<&'static str, usize>,
-    capacity: u64,
-}
-
-fn error_counts(
-    budget: &dyn Budget,
-    checked: &crate::check::Checked,
-) -> Result<ErrorCounts, CompilerError> {
-    let mut counts = ErrorCounts::default();
-    for tables in &checked.module_tables {
-        budget.work(1)?;
-        for diagnostic in &tables.diagnostics {
-            budget.work(1)?;
-            if diagnostic.severity != Severity::Error {
-                continue;
-            }
-            let key_bytes = u64_len(budget, diagnostic.code.len())?;
-            budget.lookup(key_bytes)?;
-            if !counts.values.contains_key(diagnostic.code) {
-                let required = next_len(budget, counts.values.len())?;
-                admit_collection_growth(budget, counts.capacity, required)?;
-                budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-                reserve_map(budget, &mut counts.values, &mut counts.capacity, required)?;
-                budget.nodes(1)?;
-                budget.work(1)?;
-                counts.values.insert(diagnostic.code, 0);
-            }
-            budget.lookup(key_bytes)?;
-            let count = counts
-                .values
-                .get_mut(diagnostic.code)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            *count = count
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-        }
-    }
-    budget.poll()?;
-    Ok(counts)
-}
-
 fn virtual_project_entry(
     budget: &dyn Budget,
     modules: &[project::ModuleData],
@@ -363,16 +349,41 @@ fn virtual_project_entry(
     })
 }
 
-fn project_dir_rank(path: &Path) -> u8 {
-    match path
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-    {
-        Some("src") => 0,
-        Some("tests") => 1,
-        _ => 2,
+fn error_counts(
+    budget: &dyn Budget,
+    checked: &crate::check::Checked,
+) -> Result<ErrorCounts, CompilerError> {
+    let mut counts = ErrorCounts::default();
+    for tables in &checked.module_tables {
+        budget.work(1)?;
+        for diagnostic in &tables.diagnostics {
+            budget.work(1)?;
+            if diagnostic.severity != Severity::Error {
+                continue;
+            }
+            let key_bytes = u64_len(budget, diagnostic.code.len())?;
+            budget.lookup(key_bytes)?;
+            if !counts.values.contains_key(diagnostic.code) {
+                let required = next_len(budget, counts.values.len())?;
+                admit_collection_growth(budget, counts.capacity, required)?;
+                budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+                reserve_map(budget, &mut counts.values, &mut counts.capacity, required)?;
+                budget.nodes(1)?;
+                budget.work(1)?;
+                counts.values.insert(diagnostic.code, 0);
+            }
+            budget.lookup(key_bytes)?;
+            let count = counts
+                .values
+                .get_mut(diagnostic.code)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            *count = count
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+        }
     }
+    budget.poll()?;
+    Ok(counts)
 }
 
 fn same_semantics(
@@ -566,6 +577,18 @@ fn same_semantics(
     Ok(true)
 }
 
+fn project_dir_rank(path: &Path) -> u8 {
+    match path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+    {
+        Some("src") => 0,
+        Some("tests") => 1,
+        _ => 2,
+    }
+}
+
 fn has_errors(budget: &dyn Budget, checked: &crate::check::Checked) -> Result<bool, CompilerError> {
     for tables in &checked.module_tables {
         budget.work(1)?;
@@ -580,43 +603,90 @@ fn has_errors(budget: &dyn Budget, checked: &crate::check::Checked) -> Result<bo
     Ok(false)
 }
 
-fn same_bodies(
+fn same_scalar<T: PartialEq>(
     budget: &dyn Budget,
-    before: &HashMap<ExprId, crate::check::BodyInfo>,
-    after: &HashMap<ExprId, crate::check::BodyInfo>,
-    errored: bool,
+    before: T,
+    after: T,
 ) -> Result<bool, CompilerError> {
-    same_map(budget, 4, before, after, |budget, before, after| {
-        let same_slots = if errored {
-            if !same_scalar(budget, before.slots <= after.slots, true)?
-                || before.slot_tys.len() > after.slot_tys.len()
-            {
-                false
-            } else {
-                same_ty_slice(
-                    budget,
-                    &before.slot_tys,
-                    &after.slot_tys[..before.slot_tys.len()],
-                )?
-            }
-        } else {
-            same_scalar(budget, before.slots, after.slots)?
-                && same_ty_slice(budget, &before.slot_tys, &after.slot_tys)?
-        };
-        Ok(same_slots && same_set(budget, 4, &before.cells, &after.cells)?)
-    })
+    budget.work(1)?;
+    Ok(before == after)
 }
 
-fn same_closures(
+fn same_ty_slice(budget: &dyn Budget, before: &[Ty], after: &[Ty]) -> Result<bool, CompilerError> {
+    if !same_scalar(budget, before.len(), after.len())? {
+        return Ok(false);
+    }
+    for (before, after) in before.iter().zip(after) {
+        budget.work(1)?;
+        if !same_ty(budget, before, after)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn same_effect_summaries(
     budget: &dyn Budget,
-    before: &HashMap<ExprId, crate::check::ClosureInfo>,
-    after: &HashMap<ExprId, crate::check::ClosureInfo>,
+    before: &[crate::check::effect_check::FnEffects],
+    after: &[crate::check::effect_check::FnEffects],
 ) -> Result<bool, CompilerError> {
-    same_map(budget, 4, before, after, |budget, before, after| {
-        Ok(same_scalar(budget, before.escaping, after.escaping)?
-            && same_iter(budget, before.captures.iter(), after.captures.iter())?
-            && same_set(budget, 4, &before.capture_cells, &after.capture_cells)?)
-    })
+    if !same_scalar(budget, before.len(), after.len())? {
+        return Ok(false);
+    }
+    for (before, after) in before.iter().zip(after) {
+        budget.work(1)?;
+        if !same_effect_set(budget, &before.ground, &after.ground)?
+            || !same_iter(budget, before.origins.iter(), after.origins.iter())?
+            || !same_iter(budget, before.params.iter(), after.params.iter())?
+            || !same_iter(
+                budget,
+                before.cleanup_params.iter(),
+                after.cleanup_params.iter(),
+            )?
+            || !same_iter(budget, before.facets.iter(), after.facets.iter())?
+            || !same_scalar(budget, before.unknown, after.unknown)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn same_map<K: Eq + Hash + SemanticKey, V>(
+    budget: &dyn Budget,
+    key_bytes: u64,
+    before: &HashMap<K, V>,
+    after: &HashMap<K, V>,
+    mut same_value: impl FnMut(&dyn Budget, &V, &V) -> Result<bool, CompilerError>,
+) -> Result<bool, CompilerError> {
+    if !same_scalar(budget, before.len(), after.len())? {
+        return Ok(false);
+    }
+    let mut ordered = Vec::new();
+    let mut capacity = 0;
+    for entry in before {
+        push_slot(budget, &mut ordered, &mut capacity, entry)?;
+    }
+    budget.sort(
+        u64_len(budget, ordered.len())?,
+        u64_len(budget, ordered.len())?
+            .checked_mul(key_bytes)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    ordered.sort_by_key(|(key, _)| key.semantic_key());
+    charge_collection_retirement_walk(budget, capacity, ordered.len())?;
+    for (key, before) in ordered {
+        budget.work(1)?;
+        budget.lookup(key_bytes)?;
+        let Some(after) = after.get(key) else {
+            return Ok(false);
+        };
+        if !same_value(budget, before, after)? {
+            return Ok(false);
+        }
+    }
+    budget.poll()?;
+    Ok(true)
 }
 
 fn same_calls(
@@ -633,6 +703,21 @@ fn same_calls(
                 after.inout_sources.iter(),
             )?)
     })
+}
+
+fn same_iter<T: PartialEq>(
+    budget: &dyn Budget,
+    mut before: impl Iterator<Item = T>,
+    mut after: impl Iterator<Item = T>,
+) -> Result<bool, CompilerError> {
+    loop {
+        budget.work(1)?;
+        match (before.next(), after.next()) {
+            (Some(before), Some(after)) if before == after => {}
+            (None, None) => return Ok(true),
+            _ => return Ok(false),
+        }
+    }
 }
 
 fn same_patterns(
@@ -674,137 +759,36 @@ fn same_patterns(
     })
 }
 
-fn same_fields(
+fn same_set<T: Eq + Hash + SemanticKey>(
     budget: &dyn Budget,
-    before: &[(String, Ty)],
-    after: &[(String, Ty)],
+    key_bytes: u64,
+    before: &HashSet<T>,
+    after: &HashSet<T>,
 ) -> Result<bool, CompilerError> {
     if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
-    for ((_, before), (_, after)) in before.iter().zip(after) {
+    let mut ordered = Vec::new();
+    let mut capacity = 0;
+    for value in before {
+        push_slot(budget, &mut ordered, &mut capacity, value)?;
+    }
+    budget.sort(
+        u64_len(budget, ordered.len())?,
+        u64_len(budget, ordered.len())?
+            .checked_mul(key_bytes)
+            .ok_or_else(|| budget.overflow_error())?,
+    )?;
+    ordered.sort_by_key(|value| value.semantic_key());
+    charge_collection_retirement_walk(budget, capacity, ordered.len())?;
+    for value in ordered {
         budget.work(1)?;
-        if !same_ty(budget, before, after)? {
+        budget.lookup(key_bytes)?;
+        if !after.contains(value) {
             return Ok(false);
         }
     }
-    Ok(true)
-}
-
-fn same_variants(
-    budget: &dyn Budget,
-    before: &[(String, Vec<Ty>)],
-    after: &[(String, Vec<Ty>)],
-) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for ((_, before), (_, after)) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_ty_slice(budget, before, after)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn same_params(
-    budget: &dyn Budget,
-    before: &[crate::check::world::ParamSig],
-    after: &[crate::check::world::ParamSig],
-) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for (before, after) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_scalar(budget, before.inout, after.inout)?
-            || !same_scalar(budget, before.read, after.read)?
-            || !same_ty(budget, &before.ty, &after.ty)?
-            || !same_scalar(budget, before.default, after.default)?
-            || !same_scalar(budget, before.nonescaping, after.nonescaping)?
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn same_trait_bounds(
-    budget: &dyn Budget,
-    before: &[crate::check::traits::TraitSet],
-    after: &[crate::check::traits::TraitSet],
-) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for (before, after) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_iter(budget, before.iter(), after.iter())? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn same_effect_summaries(
-    budget: &dyn Budget,
-    before: &[crate::check::effect_check::FnEffects],
-    after: &[crate::check::effect_check::FnEffects],
-) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for (before, after) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_effect_set(budget, &before.ground, &after.ground)?
-            || !same_iter(budget, before.origins.iter(), after.origins.iter())?
-            || !same_iter(budget, before.params.iter(), after.params.iter())?
-            || !same_iter(
-                budget,
-                before.cleanup_params.iter(),
-                after.cleanup_params.iter(),
-            )?
-            || !same_iter(budget, before.facets.iter(), after.facets.iter())?
-            || !same_scalar(budget, before.unknown, after.unknown)?
-        {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn same_effect_set(
-    budget: &dyn Budget,
-    before: &crate::check::effects::EffectSet,
-    after: &crate::check::effects::EffectSet,
-) -> Result<bool, CompilerError> {
-    same_iter(budget, before.iter(), after.iter())
-}
-
-fn same_optional_ty(
-    budget: &dyn Budget,
-    before: Option<&Ty>,
-    after: Option<&Ty>,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    match (before, after) {
-        (Some(before), Some(after)) => same_ty(budget, before, after),
-        (None, None) => Ok(true),
-        _ => Ok(false),
-    }
-}
-
-fn same_ty_slice(budget: &dyn Budget, before: &[Ty], after: &[Ty]) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    for (before, after) in before.iter().zip(after) {
-        budget.work(1)?;
-        if !same_ty(budget, before, after)? {
-            return Ok(false);
-        }
-    }
+    budget.poll()?;
     Ok(true)
 }
 
@@ -908,6 +892,139 @@ fn same_ty(budget: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compile
     })
 }
 
+fn same_bodies(
+    budget: &dyn Budget,
+    before: &HashMap<ExprId, crate::check::BodyInfo>,
+    after: &HashMap<ExprId, crate::check::BodyInfo>,
+    errored: bool,
+) -> Result<bool, CompilerError> {
+    same_map(budget, 4, before, after, |budget, before, after| {
+        let same_slots = if errored {
+            if !same_scalar(budget, before.slots <= after.slots, true)?
+                || before.slot_tys.len() > after.slot_tys.len()
+            {
+                false
+            } else {
+                same_ty_slice(
+                    budget,
+                    &before.slot_tys,
+                    &after.slot_tys[..before.slot_tys.len()],
+                )?
+            }
+        } else {
+            same_scalar(budget, before.slots, after.slots)?
+                && same_ty_slice(budget, &before.slot_tys, &after.slot_tys)?
+        };
+        Ok(same_slots && same_set(budget, 4, &before.cells, &after.cells)?)
+    })
+}
+
+fn same_closures(
+    budget: &dyn Budget,
+    before: &HashMap<ExprId, crate::check::ClosureInfo>,
+    after: &HashMap<ExprId, crate::check::ClosureInfo>,
+) -> Result<bool, CompilerError> {
+    same_map(budget, 4, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.escaping, after.escaping)?
+            && same_iter(budget, before.captures.iter(), after.captures.iter())?
+            && same_set(budget, 4, &before.capture_cells, &after.capture_cells)?)
+    })
+}
+
+fn same_trait_bounds(
+    budget: &dyn Budget,
+    before: &[crate::check::traits::TraitSet],
+    after: &[crate::check::traits::TraitSet],
+) -> Result<bool, CompilerError> {
+    if !same_scalar(budget, before.len(), after.len())? {
+        return Ok(false);
+    }
+    for (before, after) in before.iter().zip(after) {
+        budget.work(1)?;
+        if !same_iter(budget, before.iter(), after.iter())? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn same_fields(
+    budget: &dyn Budget,
+    before: &[(String, Ty)],
+    after: &[(String, Ty)],
+) -> Result<bool, CompilerError> {
+    if !same_scalar(budget, before.len(), after.len())? {
+        return Ok(false);
+    }
+    for ((_, before), (_, after)) in before.iter().zip(after) {
+        budget.work(1)?;
+        if !same_ty(budget, before, after)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn same_variants(
+    budget: &dyn Budget,
+    before: &[(String, Vec<Ty>)],
+    after: &[(String, Vec<Ty>)],
+) -> Result<bool, CompilerError> {
+    if !same_scalar(budget, before.len(), after.len())? {
+        return Ok(false);
+    }
+    for ((_, before), (_, after)) in before.iter().zip(after) {
+        budget.work(1)?;
+        if !same_ty_slice(budget, before, after)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn same_params(
+    budget: &dyn Budget,
+    before: &[crate::check::world::ParamSig],
+    after: &[crate::check::world::ParamSig],
+) -> Result<bool, CompilerError> {
+    if !same_scalar(budget, before.len(), after.len())? {
+        return Ok(false);
+    }
+    for (before, after) in before.iter().zip(after) {
+        budget.work(1)?;
+        if !same_scalar(budget, before.inout, after.inout)?
+            || !same_scalar(budget, before.read, after.read)?
+            || !same_ty(budget, &before.ty, &after.ty)?
+            || !same_scalar(budget, before.default, after.default)?
+            || !same_scalar(budget, before.nonescaping, after.nonescaping)?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn same_effect_set(
+    budget: &dyn Budget,
+    before: &crate::check::effects::EffectSet,
+    after: &crate::check::effects::EffectSet,
+) -> Result<bool, CompilerError> {
+    same_iter(budget, before.iter(), after.iter())
+}
+
+fn same_optional_ty(
+    budget: &dyn Budget,
+    before: Option<&Ty>,
+    after: Option<&Ty>,
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    match (before, after) {
+        (Some(before), Some(after)) => same_ty(budget, before, after),
+        (None, None) => Ok(true),
+        _ => Ok(false),
+    }
+}
+
 fn schedule_ty_pairs<'pending>(
     budget: &dyn Budget,
     pending: &mut Vec<(&'pending Ty, &'pending Ty)>,
@@ -922,120 +1039,4 @@ fn schedule_ty_pairs<'pending>(
         push_slot(budget, pending, capacity, (before, after))?;
     }
     Ok(true)
-}
-
-trait SemanticKey {
-    fn semantic_key(&self) -> u32;
-}
-
-impl SemanticKey for ExprId {
-    fn semantic_key(&self) -> u32 {
-        self.0
-    }
-}
-
-impl SemanticKey for PatId {
-    fn semantic_key(&self) -> u32 {
-        self.0
-    }
-}
-
-impl SemanticKey for u32 {
-    fn semantic_key(&self) -> u32 {
-        *self
-    }
-}
-
-fn same_map<K: Eq + Hash + SemanticKey, V>(
-    budget: &dyn Budget,
-    key_bytes: u64,
-    before: &HashMap<K, V>,
-    after: &HashMap<K, V>,
-    mut same_value: impl FnMut(&dyn Budget, &V, &V) -> Result<bool, CompilerError>,
-) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    let mut ordered = Vec::new();
-    let mut capacity = 0;
-    for entry in before {
-        push_slot(budget, &mut ordered, &mut capacity, entry)?;
-    }
-    budget.sort(
-        u64_len(budget, ordered.len())?,
-        u64_len(budget, ordered.len())?
-            .checked_mul(key_bytes)
-            .ok_or_else(|| budget.overflow_error())?,
-    )?;
-    ordered.sort_by_key(|(key, _)| key.semantic_key());
-    charge_collection_retirement_walk(budget, capacity, ordered.len())?;
-    for (key, before) in ordered {
-        budget.work(1)?;
-        budget.lookup(key_bytes)?;
-        let Some(after) = after.get(key) else {
-            return Ok(false);
-        };
-        if !same_value(budget, before, after)? {
-            return Ok(false);
-        }
-    }
-    budget.poll()?;
-    Ok(true)
-}
-
-fn same_set<T: Eq + Hash + SemanticKey>(
-    budget: &dyn Budget,
-    key_bytes: u64,
-    before: &HashSet<T>,
-    after: &HashSet<T>,
-) -> Result<bool, CompilerError> {
-    if !same_scalar(budget, before.len(), after.len())? {
-        return Ok(false);
-    }
-    let mut ordered = Vec::new();
-    let mut capacity = 0;
-    for value in before {
-        push_slot(budget, &mut ordered, &mut capacity, value)?;
-    }
-    budget.sort(
-        u64_len(budget, ordered.len())?,
-        u64_len(budget, ordered.len())?
-            .checked_mul(key_bytes)
-            .ok_or_else(|| budget.overflow_error())?,
-    )?;
-    ordered.sort_by_key(|value| value.semantic_key());
-    charge_collection_retirement_walk(budget, capacity, ordered.len())?;
-    for value in ordered {
-        budget.work(1)?;
-        budget.lookup(key_bytes)?;
-        if !after.contains(value) {
-            return Ok(false);
-        }
-    }
-    budget.poll()?;
-    Ok(true)
-}
-
-fn same_iter<T: PartialEq>(
-    budget: &dyn Budget,
-    mut before: impl Iterator<Item = T>,
-    mut after: impl Iterator<Item = T>,
-) -> Result<bool, CompilerError> {
-    loop {
-        budget.work(1)?;
-        match (before.next(), after.next()) {
-            (Some(before), Some(after)) if before == after => {}
-            (None, None) => return Ok(true),
-            _ => return Ok(false),
-        }
-    }
-}
-
-fn same_scalar<T: PartialEq>(
-    budget: &dyn Budget,
-    before: T,
-    after: T,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    Ok(before == after)
 }

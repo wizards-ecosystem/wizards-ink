@@ -1,5 +1,7 @@
 use super::*;
+
 use std::sync::atomic::{AtomicU32, Ordering};
+
 use wizc::runtime::observations::{Backend, Limits, Timing};
 
 struct Fixture(PathBuf);

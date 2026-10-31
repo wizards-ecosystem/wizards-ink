@@ -1,6 +1,7 @@
+use wizc::runtime::ScheduleStrategy;
+
 use super::core_reference::suspension::{self, Scenario};
 use super::observations;
-use wizc::runtime::ScheduleStrategy;
 
 const TEMPLATE: &str = include_str!("../fixtures/g023/suspending-cleanup.wzi");
 

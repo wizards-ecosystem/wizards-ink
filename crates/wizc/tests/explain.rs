@@ -4,6 +4,52 @@
 
 use std::path::Path;
 
+/// One mistake each, chosen to reach every code a person actually hits.
+const PROGRAMS: &[&str] = &[
+    include_str!("fixtures/embedded/programs/explain/codes-01.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-02.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-03.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-04.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-05.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-06.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-07.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/explain/codes-08.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/explain/codes-09.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/explain/codes-10.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/explain/codes-11.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/explain/codes-12.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-13.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-14.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-15.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-16.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-17.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-18.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-19.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-20.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-21.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-22.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-23.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-24.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-25.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-26.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-27.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/explain/codes-28.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-29.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-30.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-31.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-32.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-33.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-34.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-35.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-36.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-37.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-38.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-39.wzi"),
+    include_str!("fixtures/embedded/programs/explain/codes-40.wzi"),
+    include_str!("fixtures/embedded/programs/explain/conditional_patterns-01.wzi"),
+    include_str!("fixtures/embedded/programs/explain/imports-01.wzi"),
+];
+
 fn compiler_sources() -> Vec<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut sources = Vec::new();
@@ -19,6 +65,28 @@ fn compiler_sources() -> Vec<String> {
         }
     }
     sources
+}
+
+/// Every diagnostic one program draws, lexical and syntactic ones included.
+fn codes(source: &str) -> Vec<&'static str> {
+    use wizc::syntax;
+    let lexed = syntax::lex(source).unwrap();
+    let parsed = syntax::parse(source).unwrap();
+    let lowered = wizc::lower::lower(source).unwrap();
+    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
+    lexed
+        .diagnostics
+        .iter()
+        .chain(&parsed.diagnostics)
+        .chain(&lowered.diagnostics)
+        .map(|d| d.code)
+        .chain(
+            checked
+                .module_tables()
+                .iter()
+                .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
+        )
+        .collect()
 }
 
 #[test]
@@ -146,71 +214,3 @@ fn nothing_these_programs_report_is_left_unexplained() {
         "`wzi explain` has nothing to say about: {unexplained:?}"
     );
 }
-
-/// Every diagnostic one program draws, lexical and syntactic ones included.
-fn codes(source: &str) -> Vec<&'static str> {
-    use wizc::syntax;
-    let lexed = syntax::lex(source).unwrap();
-    let parsed = syntax::parse(source).unwrap();
-    let lowered = wizc::lower::lower(source).unwrap();
-    let checked = wizc::check::check_program(&[("main".to_string(), &lowered.module)], 0).unwrap();
-    lexed
-        .diagnostics
-        .iter()
-        .chain(&parsed.diagnostics)
-        .chain(&lowered.diagnostics)
-        .map(|d| d.code)
-        .chain(
-            checked
-                .module_tables()
-                .iter()
-                .flat_map(|t| t.diagnostics.iter().map(|d| d.code)),
-        )
-        .collect()
-}
-
-/// One mistake each, chosen to reach every code a person actually hits.
-const PROGRAMS: &[&str] = &[
-    include_str!("fixtures/embedded/programs/explain/codes-01.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-02.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-03.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-04.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-05.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-06.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-07.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/explain/codes-08.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/explain/codes-09.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/explain/codes-10.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/explain/codes-11.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/explain/codes-12.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-13.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-14.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-15.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-16.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-17.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-18.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-19.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-20.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-21.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-22.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-23.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-24.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-25.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-26.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-27.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/explain/codes-28.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-29.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-30.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-31.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-32.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-33.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-34.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-35.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-36.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-37.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-38.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-39.wzi"),
-    include_str!("fixtures/embedded/programs/explain/codes-40.wzi"),
-    include_str!("fixtures/embedded/programs/explain/conditional_patterns-01.wzi"),
-    include_str!("fixtures/embedded/programs/explain/imports-01.wzi"),
-];

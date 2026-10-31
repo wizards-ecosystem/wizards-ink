@@ -16,16 +16,6 @@ pub(super) struct Frame {
     shared: Shared,
 }
 
-fn contains(budget: &dyn Budget, bindings: &[NamedBinding], name: &str) -> CheckResult<bool> {
-    for binding in bindings {
-        budget.work(1)?;
-        if text_eq(budget, &binding.name, name)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 impl Patterns<'_, '_> {
     pub(super) fn start_alternatives(
         &mut self,
@@ -159,4 +149,14 @@ impl Patterns<'_, '_> {
             )?,
         )
     }
+}
+
+fn contains(budget: &dyn Budget, bindings: &[NamedBinding], name: &str) -> CheckResult<bool> {
+    for binding in bindings {
+        budget.work(1)?;
+        if text_eq(budget, &binding.name, name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

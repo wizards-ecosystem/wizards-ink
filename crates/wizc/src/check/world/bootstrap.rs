@@ -1,8 +1,3 @@
-use super::super::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
-use super::builtins::is_std_builtin;
-use super::storage::{ModuleStorage, WorldStorage};
-use super::*;
-
 macro_rules! sequence {
     ($meter:expr; $($value:expr),* $(,)?) => {
         sequence![$meter, &mut 0; $($value),*]
@@ -38,9 +33,11 @@ mod nominals;
 mod numeric;
 mod runtime;
 mod strings;
-#[cfg(test)]
-mod tests;
 
+use super::super::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
+use super::builtins::is_std_builtin;
+use super::storage::{ModuleStorage, WorldStorage};
+use super::*;
 use materialize::*;
 
 impl World {
@@ -51,6 +48,115 @@ impl World {
     pub(crate) fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         build(&Controlled(budget))
     }
+}
+
+impl World {
+    pub fn publish_prelude(&mut self, module_id: ModuleId) {
+        ordinary(self.publish_prelude_with(&Ordinary, module_id));
+    }
+
+    pub(crate) fn publish_prelude_in(
+        &mut self,
+        budget: &dyn Budget,
+        module_id: ModuleId,
+    ) -> Result<(), CompilerError> {
+        self.publish_prelude_with(&Controlled(budget), module_id)
+    }
+
+    pub(super) fn publish_prelude_entries_with<M: Producer>(
+        &mut self,
+        meter: &M,
+        mut published: Vec<(String, FunctionSet)>,
+    ) -> Result<(), M::Error> {
+        let mut key_bytes = 0;
+        for (name, _) in &published {
+            meter.work(1)?;
+            key_bytes = meter.add(key_bytes, name.len())?;
+        }
+        meter.sort(published.len(), key_bytes)?;
+        meter.poll()?;
+        published.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        meter.poll()?;
+        meter.work(1)?;
+        for (name, set) in published {
+            meter.work(2)?;
+            self.storage
+                .prelude_fns
+                .insert(meter, &mut self.prelude_fns, &name, || Ok(set))?;
+        }
+        meter.poll()
+    }
+
+    fn publish_prelude_with<M: Producer>(
+        &mut self,
+        meter: &M,
+        module_id: ModuleId,
+    ) -> Result<(), M::Error> {
+        let mut published = bootstrap::materialize::vector(meter)?;
+        let mut capacity = 0;
+        for (name, def) in &self.module(module_id).values {
+            meter.work(1)?;
+            let ValueDef::Fns(set) = def else { continue };
+            if !set.iter().any(|id| self.fn_info(*id).is_pub) {
+                continue;
+            }
+            meter.grow(&mut published, &mut capacity, 1)?;
+            published.push(bootstrap::materialize::record(meter, || {
+                Ok((
+                    bootstrap::materialize::text(meter, name)?,
+                    set.copy_for(meter)?,
+                ))
+            })?);
+        }
+        self.publish_prelude_entries_with(meter, published)?;
+        meter.poll()?;
+        self.prelude_module = Some(module_id);
+        Ok(())
+    }
+}
+
+pub(super) fn module<M: Producer>(
+    meter: &M,
+    builtins: &[BuiltinSig],
+    name: &str,
+    fns: &[Builtin],
+    types: &[(&str, TypeDef)],
+) -> Result<ModuleInfo, M::Error> {
+    let mut info = record(meter, || {
+        Ok(ModuleInfo {
+            name: text(meter, name)?,
+            types: dictionary(meter)?,
+            values: dictionary(meter)?,
+            variants: dictionary(meter)?,
+            imports: dictionary(meter)?,
+            marked_imports: set(meter)?,
+            interfaces: dictionary(meter)?,
+            storage: record(meter, || Ok(ModuleStorage::default()))?,
+        })
+    })?;
+    for (name, ty) in types {
+        meter.work(1)?;
+        info.storage
+            .types
+            .insert(meter, &mut info.types, name, || record(meter, || Ok(*ty)))?;
+    }
+    for kind in fns {
+        meter.work(1)?;
+        let id = id_of(meter, builtins, *kind)?;
+        meter.work(1)?;
+        let name = builtins[id.0 as usize].name;
+        info.storage
+            .values
+            .insert(meter, &mut info.values, name, || {
+                record(meter, || {
+                    Ok(ValueDef::Builtins(sequence![meter;
+                        record(meter, || Ok(id))?
+                    ]))
+                })
+            })?;
+    }
+    meter.poll()?;
+    Ok(info)
 }
 
 fn build<M: BootstrapProducer>(meter: &M) -> Result<World, M::Error> {
@@ -104,79 +210,6 @@ fn build<M: BootstrapProducer>(meter: &M) -> Result<World, M::Error> {
     Ok(world)
 }
 
-fn modules<M: Producer>(
-    meter: &M,
-    builtins: &[BuiltinSig],
-    capacity: &mut u64,
-) -> Result<Vec<ModuleInfo>, M::Error> {
-    use Builtin as B;
-    Ok(sequence![meter, capacity;
-        module(meter, builtins, "std", &[], &[])?,
-        module(
-            meter,
-            builtins,
-            "fs",
-            &[
-                B::FsReadText,
-                B::FsWriteText,
-                B::FsReadBytes,
-                B::FsWriteBytes,
-                B::FsExists,
-                B::FsListDir,
-            ],
-            &[("Error", TypeDef::Enum(EnumId(3)))],
-        )?,
-        module(meter, builtins, "env", &[B::EnvArgs, B::EnvVar], &[])?,
-        module(meter, builtins, "io", &[B::IoReadLine, B::IoEprint], &[])?,
-        module(meter, builtins, "time", &[B::TimeNowMs, B::TimeSleepMs], &[])?,
-        module(meter, builtins, "random", &[B::RandomInt, B::RandomFloat], &[])?
-    ])
-}
-
-pub(super) fn module<M: Producer>(
-    meter: &M,
-    builtins: &[BuiltinSig],
-    name: &str,
-    fns: &[Builtin],
-    types: &[(&str, TypeDef)],
-) -> Result<ModuleInfo, M::Error> {
-    let mut info = record(meter, || {
-        Ok(ModuleInfo {
-            name: text(meter, name)?,
-            types: dictionary(meter)?,
-            values: dictionary(meter)?,
-            variants: dictionary(meter)?,
-            imports: dictionary(meter)?,
-            marked_imports: set(meter)?,
-            interfaces: dictionary(meter)?,
-            storage: record(meter, || Ok(ModuleStorage::default()))?,
-        })
-    })?;
-    for (name, ty) in types {
-        meter.work(1)?;
-        info.storage
-            .types
-            .insert(meter, &mut info.types, name, || record(meter, || Ok(*ty)))?;
-    }
-    for kind in fns {
-        meter.work(1)?;
-        let id = id_of(meter, builtins, *kind)?;
-        meter.work(1)?;
-        let name = builtins[id.0 as usize].name;
-        info.storage
-            .values
-            .insert(meter, &mut info.values, name, || {
-                record(meter, || {
-                    Ok(ValueDef::Builtins(sequence![meter;
-                        record(meter, || Ok(id))?
-                    ]))
-                })
-            })?;
-    }
-    meter.poll()?;
-    Ok(info)
-}
-
 fn id_of<M: Materializer>(
     meter: &M,
     builtins: &[BuiltinSig],
@@ -189,30 +222,6 @@ fn id_of<M: Materializer>(
         }
     }
     unreachable!("a registered builtin")
-}
-
-fn ids_of<M: Producer>(
-    meter: &M,
-    builtins: &[BuiltinSig],
-    name: &str,
-) -> Result<Vec<BuiltinId>, M::Error> {
-    let mut ids = vector(meter)?;
-    let mut capacity = 0;
-    for (index, builtin) in builtins.iter().enumerate() {
-        meter.work(1)?;
-        if meter.text_eq(builtin.name, name)? {
-            meter.work(1)?;
-            if !is_std_builtin(builtin.kind) {
-                meter.work(1)?;
-                meter.nodes(1)?;
-                meter.grow(&mut ids, &mut capacity, 1)?;
-                meter.prepay_retirement(1)?;
-                ids.push(BuiltinId(meter.index(index)?));
-            }
-        }
-    }
-    meter.poll()?;
-    Ok(ids)
 }
 
 fn prelude_values<M: Producer>(
@@ -393,67 +402,58 @@ fn prelude_values<M: Producer>(
     Ok(values)
 }
 
-impl World {
-    pub fn publish_prelude(&mut self, module_id: ModuleId) {
-        ordinary(self.publish_prelude_with(&Ordinary, module_id));
-    }
-
-    pub(crate) fn publish_prelude_in(
-        &mut self,
-        budget: &dyn Budget,
-        module_id: ModuleId,
-    ) -> Result<(), CompilerError> {
-        self.publish_prelude_with(&Controlled(budget), module_id)
-    }
-
-    fn publish_prelude_with<M: Producer>(
-        &mut self,
-        meter: &M,
-        module_id: ModuleId,
-    ) -> Result<(), M::Error> {
-        let mut published = bootstrap::materialize::vector(meter)?;
-        let mut capacity = 0;
-        for (name, def) in &self.module(module_id).values {
-            meter.work(1)?;
-            let ValueDef::Fns(set) = def else { continue };
-            if !set.iter().any(|id| self.fn_info(*id).is_pub) {
-                continue;
-            }
-            meter.grow(&mut published, &mut capacity, 1)?;
-            published.push(bootstrap::materialize::record(meter, || {
-                Ok((
-                    bootstrap::materialize::text(meter, name)?,
-                    set.copy_for(meter)?,
-                ))
-            })?);
-        }
-        self.publish_prelude_entries_with(meter, published)?;
-        meter.poll()?;
-        self.prelude_module = Some(module_id);
-        Ok(())
-    }
-
-    pub(super) fn publish_prelude_entries_with<M: Producer>(
-        &mut self,
-        meter: &M,
-        mut published: Vec<(String, FunctionSet)>,
-    ) -> Result<(), M::Error> {
-        let mut key_bytes = 0;
-        for (name, _) in &published {
-            meter.work(1)?;
-            key_bytes = meter.add(key_bytes, name.len())?;
-        }
-        meter.sort(published.len(), key_bytes)?;
-        meter.poll()?;
-        published.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-        meter.poll()?;
-        meter.work(1)?;
-        for (name, set) in published {
-            meter.work(2)?;
-            self.storage
-                .prelude_fns
-                .insert(meter, &mut self.prelude_fns, &name, || Ok(set))?;
-        }
-        meter.poll()
-    }
+fn modules<M: Producer>(
+    meter: &M,
+    builtins: &[BuiltinSig],
+    capacity: &mut u64,
+) -> Result<Vec<ModuleInfo>, M::Error> {
+    use Builtin as B;
+    Ok(sequence![meter, capacity;
+        module(meter, builtins, "std", &[], &[])?,
+        module(
+            meter,
+            builtins,
+            "fs",
+            &[
+                B::FsReadText,
+                B::FsWriteText,
+                B::FsReadBytes,
+                B::FsWriteBytes,
+                B::FsExists,
+                B::FsListDir,
+            ],
+            &[("Error", TypeDef::Enum(EnumId(3)))],
+        )?,
+        module(meter, builtins, "env", &[B::EnvArgs, B::EnvVar], &[])?,
+        module(meter, builtins, "io", &[B::IoReadLine, B::IoEprint], &[])?,
+        module(meter, builtins, "time", &[B::TimeNowMs, B::TimeSleepMs], &[])?,
+        module(meter, builtins, "random", &[B::RandomInt, B::RandomFloat], &[])?
+    ])
 }
+
+fn ids_of<M: Producer>(
+    meter: &M,
+    builtins: &[BuiltinSig],
+    name: &str,
+) -> Result<Vec<BuiltinId>, M::Error> {
+    let mut ids = vector(meter)?;
+    let mut capacity = 0;
+    for (index, builtin) in builtins.iter().enumerate() {
+        meter.work(1)?;
+        if meter.text_eq(builtin.name, name)? {
+            meter.work(1)?;
+            if !is_std_builtin(builtin.kind) {
+                meter.work(1)?;
+                meter.nodes(1)?;
+                meter.grow(&mut ids, &mut capacity, 1)?;
+                meter.prepay_retirement(1)?;
+                ids.push(BuiltinId(meter.index(index)?));
+            }
+        }
+    }
+    meter.poll()?;
+    Ok(ids)
+}
+
+#[cfg(test)]
+mod tests;

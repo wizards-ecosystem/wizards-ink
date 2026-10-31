@@ -1,7 +1,63 @@
-use super::super::tests::{append_expr, mutate, with_pair};
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerProfile};
+
 use std::rc::Rc;
+
+use crate::compiler_control::{CompilerControl, CompilerProfile};
+
+use super::super::tests::{append_expr, mutate, with_pair};
+
+fn nested_probe(walk: &mut Walk<'_>, depth: usize) {
+    if depth == 0 {
+        walk.next(|checker, _| {
+            checker.mark_used(0, 0).unwrap();
+            checker
+                .probes
+                .test_candidate_mut()
+                .as_mut()
+                .unwrap()
+                .missing = true;
+
+            Ok(())
+        })
+        .unwrap();
+    } else {
+        walk.probe(
+            move |walk| {
+                nested_probe(walk, depth - 1);
+                Ok(())
+            },
+            move |checker, _, outcome| {
+                assert_eq!(outcome.missing, depth == 1);
+                assert_eq!(outcome.is_possible(), depth != 1);
+                assert!(!checker.body().locals[0].used);
+                Ok(())
+            },
+        )
+        .unwrap();
+    }
+}
+
+fn append_pattern(ast: &mut ast::Module, kind: ast::PatKind) -> PatId {
+    let pat = PatId(ast.pats.len() as u32);
+    ast.pats.push(ast::Pat {
+        kind,
+        span: Span::new(pat.0, pat.0 + 1),
+    });
+    pat
+}
+
+fn binding_pattern(ast: &mut ast::Module, name: &str) -> PatId {
+    append_pattern(
+        ast,
+        ast::PatKind::Path {
+            segments: vec![ast::Name {
+                text: name.to_owned(),
+                span: Span::new(0, 1),
+            }],
+            args: None,
+        },
+    )
+}
 
 #[test]
 fn suspended_transactions_restore_all_state_after_early_completion_and_unwind() {
@@ -45,37 +101,6 @@ fn suspended_transactions_restore_all_state_after_early_completion_and_unwind() 
                 checker.assert_same(untouched);
             });
         }
-    }
-}
-
-fn nested_probe(walk: &mut Walk<'_>, depth: usize) {
-    if depth == 0 {
-        walk.next(|checker, _| {
-            checker.mark_used(0, 0).unwrap();
-            checker
-                .probes
-                .test_candidate_mut()
-                .as_mut()
-                .unwrap()
-                .missing = true;
-
-            Ok(())
-        })
-        .unwrap();
-    } else {
-        walk.probe(
-            move |walk| {
-                nested_probe(walk, depth - 1);
-                Ok(())
-            },
-            move |checker, _, outcome| {
-                assert_eq!(outcome.missing, depth == 1);
-                assert_eq!(outcome.is_possible(), depth != 1);
-                assert!(!checker.body().locals[0].used);
-                Ok(())
-            },
-        )
-        .unwrap();
     }
 }
 
@@ -124,28 +149,6 @@ fn deep_suspended_candidate_scopes_restore_history_on_a_default_thread() {
     })
     .join()
     .unwrap();
-}
-
-fn append_pattern(ast: &mut ast::Module, kind: ast::PatKind) -> PatId {
-    let pat = PatId(ast.pats.len() as u32);
-    ast.pats.push(ast::Pat {
-        kind,
-        span: Span::new(pat.0, pat.0 + 1),
-    });
-    pat
-}
-
-fn binding_pattern(ast: &mut ast::Module, name: &str) -> PatId {
-    append_pattern(
-        ast,
-        ast::PatKind::Path {
-            segments: vec![ast::Name {
-                text: name.to_owned(),
-                span: Span::new(0, 1),
-            }],
-            args: None,
-        },
-    )
 }
 
 #[test]

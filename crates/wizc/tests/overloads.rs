@@ -9,6 +9,12 @@ use wizc::api::Session;
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 use wizc::project;
 
+const SHAPES: &str = include_str!("fixtures/embedded/programs/overloads/codes-01.wzi");
+
+const LABELLED: &str = include_str!(
+    "fixtures/embedded/programs/overloads/a_labelled_first_argument_still_picks_an_overload-01.wzi"
+);
+
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
     Session::from_modules(modules, 0).unwrap()
@@ -54,7 +60,39 @@ fn codes(source: &str) -> Vec<&'static str> {
         .collect()
 }
 
-const SHAPES: &str = include_str!("fixtures/embedded/programs/overloads/codes-01.wzi");
+/// A program of several modules, entry first.
+fn program(sources: &[(&str, &str)]) -> Session {
+    let modules = sources
+        .iter()
+        .map(|(name, source)| {
+            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap()
+        })
+        .collect();
+    Session::from_modules(modules, 0).unwrap()
+}
+
+/// The compiler's work for one program, which is deterministic where a duration
+/// is not.
+fn work(source: &str) -> u64 {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let opened = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
+    assert!(
+        opened.diagnostics().unwrap().is_empty(),
+        "{:?}",
+        opened.diagnostics().unwrap()
+    );
+    request.usage().work
+}
+
+/// Linear work adds the same amount over each 35 levels; super-linear work adds
+/// more over the second stretch than over the first.
+fn grows_linearly(work_at: impl Fn(usize) -> u64) {
+    let (small, middle, large) = (work_at(10), work_at(45), work_at(80));
+    assert!(
+        large - middle < (middle - small) * 2,
+        "work at 10, 45 and 80 deep: {small}, {middle}, {large}"
+    );
+}
 
 #[test]
 fn a_name_carries_several_functions() {
@@ -199,17 +237,6 @@ fn a_reserved_word_says_what_it_is_reserved_for() {
             first.message
         );
     }
-}
-
-/// A program of several modules, entry first.
-fn program(sources: &[(&str, &str)]) -> Session {
-    let modules = sources
-        .iter()
-        .map(|(name, source)| {
-            project::analyze_source(name, &format!("{name}.wzi"), source.to_string()).unwrap()
-        })
-        .collect();
-    Session::from_modules(modules, 0).unwrap()
 }
 
 /// A function written beside its type is callable on that type from anywhere
@@ -501,10 +528,6 @@ fn heap_receiver_arguments_share_one_variable() {
         vec!["duplicate-name"]
     );
 }
-
-const LABELLED: &str = include_str!(
-    "fixtures/embedded/programs/overloads/a_labelled_first_argument_still_picks_an_overload-01.wzi"
-);
 
 /// A label is the parameter's real name, and may be written anywhere.
 ///
@@ -1443,29 +1466,6 @@ fn nested_collision_depth_does_not_branch_candidate_probes() {
         nested = nested,
     );
     assert_eq!(codes(&source), vec!["ambiguous-call"]);
-}
-
-/// The compiler's work for one program, which is deterministic where a duration
-/// is not.
-fn work(source: &str) -> u64 {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let opened = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
-    assert!(
-        opened.diagnostics().unwrap().is_empty(),
-        "{:?}",
-        opened.diagnostics().unwrap()
-    );
-    request.usage().work
-}
-
-/// Linear work adds the same amount over each 35 levels; super-linear work adds
-/// more over the second stretch than over the first.
-fn grows_linearly(work_at: impl Fn(usize) -> u64) {
-    let (small, middle, large) = (work_at(10), work_at(45), work_at(80));
-    assert!(
-        large - middle < (middle - small) * 2,
-        "work at 10, 45 and 80 deep: {small}, {middle}, {large}"
-    );
 }
 
 #[test]

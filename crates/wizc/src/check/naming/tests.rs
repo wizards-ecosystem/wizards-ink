@@ -1,8 +1,180 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-use crate::span::Span;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use crate::span::Span;
+
+struct CancelOnDiagnostic(CompilerControl);
+
+impl Budget for CancelOnDiagnostic {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.0.charge(usage)?;
+        if usage.diagnostics != 0 {
+            assert!(self.0.cancel_handle().cancel());
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.0.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.0.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.0.overflow_error()
+    }
+}
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_no_cleanup_charge(&self, target: usize) {
+        assert_eq!(self.seen.get(), target);
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop.get().expect("admission stop usage")
+        );
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("name-check admission {target}"),
+        }
+    }
+}
+
+struct DiagnosticAppendStop {
+    control: CompilerControl,
+    stop: AdmissionStop,
+    diagnostic_admitted: Cell<bool>,
+    stopped: Cell<bool>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl DiagnosticAppendStop {
+    fn new(stop: AdmissionStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            stop,
+            diagnostic_admitted: Cell::new(false),
+            stopped: Cell::new(false),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+
+    fn assert_no_cleanup_charge(&self) {
+        assert!(self.diagnostic_admitted.get());
+        assert!(self.stopped.get());
+        assert_eq!(
+            self.control.usage(),
+            self.usage_at_stop
+                .get()
+                .expect("diagnostic append stop usage")
+        );
+    }
+}
+
+impl Budget for DiagnosticAppendStop {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if !self.diagnostic_admitted.get()
+            || self.stopped.get()
+            || usage.work != 0
+            || usage.storage != 4 * crate::compiler_control::LOGICAL_SLOT_BYTES
+        {
+            return Ok(());
+        }
+        self.stopped.set(true);
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match self.stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("diagnostic append reservation"),
+        }
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        if work == 4 {
+            self.diagnostic_admitted.set(true);
+        }
+        Ok(())
+    }
+}
 
 fn finish_batch(
     batch: TransferredVec<Diagnostic>,
@@ -416,27 +588,6 @@ fn interface_and_conformance_names_are_checked_where_they_are_declared() {
     diagnostics.finish_in(&budget, Ok(())).unwrap();
 }
 
-struct CancelOnDiagnostic(CompilerControl);
-
-impl Budget for CancelOnDiagnostic {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.0.charge(usage)?;
-        if usage.diagnostics != 0 {
-            assert!(self.0.cancel_handle().cancel());
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.0.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.0.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.0.overflow_error()
-    }
-}
-
 #[test]
 fn cancellation_is_typed_at_entry_and_during_diagnostic_preparation() {
     let budget = CompilerControl::new(CompilerProfile::default());
@@ -461,81 +612,6 @@ fn cancellation_is_typed_at_entry_and_during_diagnostic_preparation() {
     assert_eq!(capacity, 0);
     assert_eq!(budget.0.usage().diagnostics, 1);
     let _ = diagnostics.finish_in(&budget, Ok(()));
-}
-
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
-    seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-    usage_at_stop: Cell<Option<CompilerUsage>>,
-}
-
-impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            seen: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-            usage_at_stop: Cell::new(None),
-        }
-    }
-
-    fn assert_no_cleanup_charge(&self, target: usize) {
-        assert_eq!(self.seen.get(), target);
-        assert_eq!(
-            self.control.usage(),
-            self.usage_at_stop.get().expect("admission stop usage")
-        );
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        self.admitted.borrow_mut().push(work);
-        let seen = self.seen.get() + 1;
-        self.seen.set(seen);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if seen != target {
-            return Ok(());
-        }
-        self.usage_at_stop.set(Some(self.control.usage()));
-        match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Panic => panic!("name-check admission {target}"),
-        }
-    }
 }
 
 #[test]
@@ -568,80 +644,6 @@ fn module_name_outputs_admit_each_owner_before_every_abnormal_exit() {
         assert!(result.is_err());
         budget.assert_no_cleanup_charge(target);
         assert_eq!(module.items.len(), 1);
-    }
-}
-
-struct DiagnosticAppendStop {
-    control: CompilerControl,
-    stop: AdmissionStop,
-    diagnostic_admitted: Cell<bool>,
-    stopped: Cell<bool>,
-    usage_at_stop: Cell<Option<CompilerUsage>>,
-}
-
-impl DiagnosticAppendStop {
-    fn new(stop: AdmissionStop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            stop,
-            diagnostic_admitted: Cell::new(false),
-            stopped: Cell::new(false),
-            usage_at_stop: Cell::new(None),
-        }
-    }
-
-    fn assert_no_cleanup_charge(&self) {
-        assert!(self.diagnostic_admitted.get());
-        assert!(self.stopped.get());
-        assert_eq!(
-            self.control.usage(),
-            self.usage_at_stop
-                .get()
-                .expect("diagnostic append stop usage")
-        );
-    }
-}
-
-impl Budget for DiagnosticAppendStop {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if !self.diagnostic_admitted.get()
-            || self.stopped.get()
-            || usage.work != 0
-            || usage.storage != 4 * crate::compiler_control::LOGICAL_SLOT_BYTES
-        {
-            return Ok(());
-        }
-        self.stopped.set(true);
-        self.usage_at_stop.set(Some(self.control.usage()));
-        match self.stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Panic => panic!("diagnostic append reservation"),
-        }
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        if work == 4 {
-            self.diagnostic_admitted.set(true);
-        }
-        Ok(())
     }
 }
 

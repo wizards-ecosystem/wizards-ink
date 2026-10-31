@@ -99,6 +99,176 @@ fn loop_carried(function: &cranelift::codegen::ir::Function) -> Vec<Carried> {
     carried
 }
 
+fn retained_linear_caller(dictionary: bool) -> (Program, BodyId, usize) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi");
+    let mut program = compile_source(
+        &path,
+        include_str!(
+            "../../../tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi"
+        )
+        .to_owned(),
+    );
+    let root = BodyId(
+        program
+            .bodies
+            .iter()
+            .position(|body| body.name == "main")
+            .unwrap() as u32,
+    );
+    let (pc, function) = program
+        .body(root)
+        .code
+        .iter()
+        .enumerate()
+        .find_map(|(pc, op)| {
+            if let Op::Call(_, Callee::Fn(function), _, _, 0) = *op {
+                Some((pc, function))
+            } else {
+                None
+            }
+        })
+        .unwrap();
+    if dictionary {
+        let params = program.call_params(Callee::Fn(function)).unwrap().to_vec();
+        let id = program.dictionary_calls.len() as u32;
+        program
+            .dictionary_calls
+            .push(crate::vm::code::DictionaryCallDecl { function, params });
+        let Op::Call(_, callee, _, _, _) = &mut program.bodies[root.0 as usize].code[pc] else {
+            unreachable!()
+        };
+        *callee = Callee::Dictionary(id);
+    }
+    (program, root, pc)
+}
+
+fn borrowed_component(mode: OperandMode, dictionary: bool) -> Program {
+    use crate::vm::code::{DictionaryCallDecl, OwnershipClass, ParamDecl, ParamMode};
+    let param = ParamDecl {
+        mode: ParamMode::ByValue,
+        ownership: OwnershipClass::Counted,
+    };
+    let mut target = program(vec![Op::Return(0)], 1).bodies.remove(0);
+    target.params.push(param);
+    let mut caller = program(
+        vec![
+            Op::Load(
+                1,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode,
+                },
+            ),
+            Op::Call(
+                2,
+                if dictionary {
+                    Callee::Dictionary(0)
+                } else {
+                    Callee::Fn(FnId(0))
+                },
+                1,
+                1,
+                0,
+            ),
+            Op::Str(3, 0),
+            Op::Return(3),
+        ],
+        4,
+    )
+    .bodies
+    .remove(0);
+    caller.params.push(param);
+    for body in [&mut caller, &mut target] {
+        body.scalar.fill(false);
+        body.scalar_types.fill(None);
+        body.scalar_results.fill(None);
+        body.result_scalar = None;
+    }
+    Program {
+        bodies: vec![caller, target],
+        fns: vec![BodyId(1)],
+        strings: vec!["boundary".into()],
+        writebacks: vec![Vec::new()],
+        dictionary_calls: if dictionary {
+            vec![DictionaryCallDecl {
+                function: FnId(0),
+                params: vec![param],
+            }]
+        } else {
+            Vec::new()
+        },
+        ..Program::default()
+    }
+}
+
+fn parameter_boundary(params: Vec<crate::vm::code::ParamDecl>, dictionary: bool) -> Program {
+    use crate::vm::code::{DictionaryCallDecl, OwnershipClass};
+    let count = params.len() as u32;
+    let returned = params
+        .iter()
+        .position(|param| param.ownership == OwnershipClass::Counted)
+        .unwrap() as u32;
+    let mut code: Vec<_> = (0..count)
+        .filter(|&reg| reg != returned)
+        .map(Op::Release)
+        .collect();
+    code.push(Op::Return(returned));
+    let mut target = program(code, count).bodies.remove(0);
+    target.params = params.clone();
+    let mut caller = program(
+        vec![
+            Op::Call(
+                count,
+                if dictionary {
+                    Callee::Dictionary(0)
+                } else {
+                    Callee::Fn(FnId(0))
+                },
+                0,
+                count,
+                0,
+            ),
+            Op::Str(count + 1, 0),
+            Op::Return(count + 1),
+        ],
+        count + 2,
+    )
+    .bodies
+    .remove(0);
+    caller.params = params.clone();
+    for body in [&mut caller, &mut target] {
+        body.scalar.fill(false);
+        body.scalar_types.fill(None);
+        body.scalar_results.fill(None);
+        body.result_scalar = None;
+        for (reg, param) in body.params.iter().enumerate() {
+            if param.ownership == OwnershipClass::None {
+                body.scalar[reg] = true;
+                body.scalar_types[reg] = Some(ScalarType::Int);
+            }
+        }
+    }
+    Program {
+        bodies: vec![caller, target],
+        fns: vec![BodyId(1)],
+        strings: vec!["boundary".into()],
+        writebacks: vec![Vec::new()],
+        dictionary_calls: if dictionary {
+            vec![DictionaryCallDecl {
+                function: FnId(0),
+                params,
+            }]
+        } else {
+            Vec::new()
+        },
+        ..Program::default()
+    }
+}
+
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_hot_native_loop_carries_only_what_it_uses() {
@@ -585,50 +755,6 @@ fn a_direct_scalar_relay_retains_call_fuel_and_trap_continuations() {
     }
 }
 
-fn retained_linear_caller(dictionary: bool) -> (Program, BodyId, usize) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi");
-    let mut program = compile_source(
-        &path,
-        include_str!(
-            "../../../tests/fixtures/embedded/programs/guest_depth_vm/native-limit-handback-01.wzi"
-        )
-        .to_owned(),
-    );
-    let root = BodyId(
-        program
-            .bodies
-            .iter()
-            .position(|body| body.name == "main")
-            .unwrap() as u32,
-    );
-    let (pc, function) = program
-        .body(root)
-        .code
-        .iter()
-        .enumerate()
-        .find_map(|(pc, op)| {
-            if let Op::Call(_, Callee::Fn(function), _, _, 0) = *op {
-                Some((pc, function))
-            } else {
-                None
-            }
-        })
-        .unwrap();
-    if dictionary {
-        let params = program.call_params(Callee::Fn(function)).unwrap().to_vec();
-        let id = program.dictionary_calls.len() as u32;
-        program
-            .dictionary_calls
-            .push(crate::vm::code::DictionaryCallDecl { function, params });
-        let Op::Call(_, callee, _, _, _) = &mut program.bodies[root.0 as usize].code[pc] else {
-            unreachable!()
-        };
-        *callee = Callee::Dictionary(id);
-    }
-    (program, root, pc)
-}
-
 #[test]
 fn retained_linear_call_entries_require_an_after_dispatch_owner() {
     use crate::vm::code::{CleanupDrop, OwnershipClass, PlanKind};
@@ -957,68 +1083,6 @@ fn an_acyclic_native_argument_region_retains_its_result_and_admission() {
     }
 }
 
-fn borrowed_component(mode: OperandMode, dictionary: bool) -> Program {
-    use crate::vm::code::{DictionaryCallDecl, OwnershipClass, ParamDecl, ParamMode};
-    let param = ParamDecl {
-        mode: ParamMode::ByValue,
-        ownership: OwnershipClass::Counted,
-    };
-    let mut target = program(vec![Op::Return(0)], 1).bodies.remove(0);
-    target.params.push(param);
-    let mut caller = program(
-        vec![
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode,
-                },
-            ),
-            Op::Call(
-                2,
-                if dictionary {
-                    Callee::Dictionary(0)
-                } else {
-                    Callee::Fn(FnId(0))
-                },
-                1,
-                1,
-                0,
-            ),
-            Op::Str(3, 0),
-            Op::Return(3),
-        ],
-        4,
-    )
-    .bodies
-    .remove(0);
-    caller.params.push(param);
-    for body in [&mut caller, &mut target] {
-        body.scalar.fill(false);
-        body.scalar_types.fill(None);
-        body.scalar_results.fill(None);
-        body.result_scalar = None;
-    }
-    Program {
-        bodies: vec![caller, target],
-        fns: vec![BodyId(1)],
-        strings: vec!["boundary".into()],
-        writebacks: vec![Vec::new()],
-        dictionary_calls: if dictionary {
-            vec![DictionaryCallDecl {
-                function: FnId(0),
-                params: vec![param],
-            }]
-        } else {
-            Vec::new()
-        },
-        ..Program::default()
-    }
-}
-
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn borrowed_components_deliver_owners_without_fresh_call_admission() {
@@ -1230,70 +1294,6 @@ fn component_entries_require_a_known_capture_preload_layout() {
         (0..program.bodies[main].code.len())
             .any(|pc| native.supports_region(BodyId(main as u32), pc))
     );
-}
-
-fn parameter_boundary(params: Vec<crate::vm::code::ParamDecl>, dictionary: bool) -> Program {
-    use crate::vm::code::{DictionaryCallDecl, OwnershipClass};
-    let count = params.len() as u32;
-    let returned = params
-        .iter()
-        .position(|param| param.ownership == OwnershipClass::Counted)
-        .unwrap() as u32;
-    let mut code: Vec<_> = (0..count)
-        .filter(|&reg| reg != returned)
-        .map(Op::Release)
-        .collect();
-    code.push(Op::Return(returned));
-    let mut target = program(code, count).bodies.remove(0);
-    target.params = params.clone();
-    let mut caller = program(
-        vec![
-            Op::Call(
-                count,
-                if dictionary {
-                    Callee::Dictionary(0)
-                } else {
-                    Callee::Fn(FnId(0))
-                },
-                0,
-                count,
-                0,
-            ),
-            Op::Str(count + 1, 0),
-            Op::Return(count + 1),
-        ],
-        count + 2,
-    )
-    .bodies
-    .remove(0);
-    caller.params = params.clone();
-    for body in [&mut caller, &mut target] {
-        body.scalar.fill(false);
-        body.scalar_types.fill(None);
-        body.scalar_results.fill(None);
-        body.result_scalar = None;
-        for (reg, param) in body.params.iter().enumerate() {
-            if param.ownership == OwnershipClass::None {
-                body.scalar[reg] = true;
-                body.scalar_types[reg] = Some(ScalarType::Int);
-            }
-        }
-    }
-    Program {
-        bodies: vec![caller, target],
-        fns: vec![BodyId(1)],
-        strings: vec!["boundary".into()],
-        writebacks: vec![Vec::new()],
-        dictionary_calls: if dictionary {
-            vec![DictionaryCallDecl {
-                function: FnId(0),
-                params,
-            }]
-        } else {
-            Vec::new()
-        },
-        ..Program::default()
-    }
 }
 
 #[test]

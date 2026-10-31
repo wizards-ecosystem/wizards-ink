@@ -1,6 +1,8 @@
-use super::super::obligations::Requirement;
 use super::*;
+
 use crate::check::traits::Trait;
+
+use super::super::obligations::Requirement;
 
 struct Fixture {
     control: crate::compiler_control::CompilerControl,
@@ -14,107 +16,6 @@ struct Fixture {
     roots: Vec<Ty>,
     obligations: Obligations,
     expressions: Vec<(ExprId, Ty)>,
-}
-
-impl Default for Fixture {
-    fn default() -> Self {
-        let unifier = Unifier::default();
-        let storage = UnifierStorage::new(&unifier);
-        Self {
-            control: control(),
-            storage,
-            unifier,
-            obligation_capacity: 0,
-            world: World::default(),
-            diagnostics: Vec::new(),
-            audit: Vec::new(),
-            holes: Vec::new(),
-            roots: Vec::new(),
-            obligations: Obligations::default(),
-            expressions: Vec::new(),
-        }
-    }
-}
-
-fn control() -> crate::compiler_control::CompilerControl {
-    crate::compiler_control::CompilerControl::new(
-        crate::compiler_control::CompilerProfile::default(),
-    )
-}
-
-struct Harness {
-    inner: Probes,
-    storage: ProbeStorage,
-    control: crate::compiler_control::CompilerControl,
-}
-
-impl Default for Harness {
-    fn default() -> Self {
-        let inner = Probes::default();
-        let storage = ProbeStorage::new(&inner);
-        Self {
-            inner,
-            storage,
-            control: control(),
-        }
-    }
-}
-
-impl std::ops::Deref for Harness {
-    type Target = Probes;
-    fn deref(&self) -> &Probes {
-        &self.inner
-    }
-}
-impl std::ops::DerefMut for Harness {
-    fn deref_mut(&mut self) -> &mut Probes {
-        &mut self.inner
-    }
-}
-impl Harness {
-    fn for_fixture(fixture: &Fixture) -> Self {
-        Self {
-            control: fixture.control.clone(),
-            ..Self::default()
-        }
-    }
-    fn enter_candidate(&mut self) -> SuspendedCandidate {
-        let prepared = self
-            .inner
-            .prepare_candidate(&self.control, &mut self.storage)
-            .unwrap();
-        self.inner.enter_candidate(prepared)
-    }
-    fn missing(&mut self) {
-        self.inner.missing(&self.control).unwrap()
-    }
-    fn potential(&mut self) -> bool {
-        self.inner.potential(&self.control).unwrap()
-    }
-    fn record(&mut self, audit: usize, expr_ty: usize, previous: u32) {
-        self.inner
-            .record(audit, expr_ty, previous, &self.control, &mut self.storage)
-            .unwrap()
-    }
-    fn observe_use(&mut self, body: usize, local: usize) {
-        self.inner
-            .observe_use(body, local, &self.control, &mut self.storage)
-            .unwrap()
-    }
-    fn recover(&mut self, report: Recovered) {
-        self.inner
-            .recover(report, &self.control, &mut self.storage)
-            .unwrap()
-    }
-    fn recovered_use(&self, span: Span) -> bool {
-        self.inner.recovered_use(span, &self.control).unwrap()
-    }
-    fn recovered_input(&self, expr: ExprId) -> Option<bool> {
-        self.inner.recovered_input(expr, &self.control).unwrap()
-    }
-    fn begin(&self, inputs: Inputs<'_>, locals: Vec<usize>) -> ProbeContext {
-        self.inner.begin(inputs, locals, &self.control).unwrap()
-    }
 }
 
 impl Fixture {
@@ -220,6 +121,109 @@ impl Fixture {
             )
             .unwrap()
     }
+}
+
+impl Default for Fixture {
+    fn default() -> Self {
+        let unifier = Unifier::default();
+        let storage = UnifierStorage::new(&unifier);
+        Self {
+            control: control(),
+            storage,
+            unifier,
+            obligation_capacity: 0,
+            world: World::default(),
+            diagnostics: Vec::new(),
+            audit: Vec::new(),
+            holes: Vec::new(),
+            roots: Vec::new(),
+            obligations: Obligations::default(),
+            expressions: Vec::new(),
+        }
+    }
+}
+
+struct Harness {
+    inner: Probes,
+    storage: ProbeStorage,
+    control: crate::compiler_control::CompilerControl,
+}
+
+impl Harness {
+    fn for_fixture(fixture: &Fixture) -> Self {
+        Self {
+            control: fixture.control.clone(),
+            ..Self::default()
+        }
+    }
+    fn enter_candidate(&mut self) -> SuspendedCandidate {
+        let prepared = self
+            .inner
+            .prepare_candidate(&self.control, &mut self.storage)
+            .unwrap();
+        self.inner.enter_candidate(prepared)
+    }
+    fn missing(&mut self) {
+        self.inner.missing(&self.control).unwrap()
+    }
+    fn potential(&mut self) -> bool {
+        self.inner.potential(&self.control).unwrap()
+    }
+    fn record(&mut self, audit: usize, expr_ty: usize, previous: u32) {
+        self.inner
+            .record(audit, expr_ty, previous, &self.control, &mut self.storage)
+            .unwrap()
+    }
+    fn observe_use(&mut self, body: usize, local: usize) {
+        self.inner
+            .observe_use(body, local, &self.control, &mut self.storage)
+            .unwrap()
+    }
+    fn recover(&mut self, report: Recovered) {
+        self.inner
+            .recover(report, &self.control, &mut self.storage)
+            .unwrap()
+    }
+    fn recovered_use(&self, span: Span) -> bool {
+        self.inner.recovered_use(span, &self.control).unwrap()
+    }
+    fn recovered_input(&self, expr: ExprId) -> Option<bool> {
+        self.inner.recovered_input(expr, &self.control).unwrap()
+    }
+    fn begin(&self, inputs: Inputs<'_>, locals: Vec<usize>) -> ProbeContext {
+        self.inner.begin(inputs, locals, &self.control).unwrap()
+    }
+}
+
+impl Default for Harness {
+    fn default() -> Self {
+        let inner = Probes::default();
+        let storage = ProbeStorage::new(&inner);
+        Self {
+            inner,
+            storage,
+            control: control(),
+        }
+    }
+}
+
+impl std::ops::Deref for Harness {
+    type Target = Probes;
+    fn deref(&self) -> &Probes {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for Harness {
+    fn deref_mut(&mut self) -> &mut Probes {
+        &mut self.inner
+    }
+}
+
+fn control() -> crate::compiler_control::CompilerControl {
+    crate::compiler_control::CompilerControl::new(
+        crate::compiler_control::CompilerProfile::default(),
+    )
 }
 
 fn recovered(expr: u32, missing: bool, declaration: Span) -> Recovered {

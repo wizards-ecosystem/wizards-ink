@@ -1,9 +1,28 @@
+use super::*;
+
 use std::hash::BuildHasherDefault;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::db::arena::tests::{Fault, ProbeBudget};
+
+/// Work a fresh bucket costs over pushing into an existing one: the shell's
+/// retirement admission; the map already had room for it.
+const PLAIN_FRESH_BUCKET_WORK: u64 = 1;
+
+type Colliding = Interner<BuildHasherDefault<Collision>>;
+type Plain = Interner<RandomState>;
+
+#[derive(Default)]
+pub(in crate::db) struct Collision;
+
+impl Hasher for Collision {
+    fn finish(&self) -> u64 {
+        0
+    }
+
+    fn write(&mut self, _: &[u8]) {}
+}
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -20,20 +39,6 @@ fn control(work: u64, storage: u64) -> CompilerControl {
 fn generous() -> CompilerControl {
     control(1_000_000, 1_000_000)
 }
-
-#[derive(Default)]
-pub(in crate::db) struct Collision;
-
-impl Hasher for Collision {
-    fn finish(&self) -> u64 {
-        0
-    }
-
-    fn write(&mut self, _: &[u8]) {}
-}
-
-type Colliding = Interner<BuildHasherDefault<Collision>>;
-type Plain = Interner<RandomState>;
 
 fn claim<S: BuildHasher>(
     interner: &mut Interner<S>,
@@ -52,6 +57,26 @@ fn snapshot<S: BuildHasher>(interner: &Interner<S>) -> (usize, usize, usize) {
         interner.free_slots(),
         interner.buckets.len(),
     )
+}
+
+fn insertion_usage() -> CompilerUsage {
+    let budget = generous();
+    let mut interner = Plain::default();
+    claim(&mut interner, &budget, "ab").unwrap();
+    budget.usage()
+}
+
+fn insertion_boundaries(colliding: bool) -> (usize, usize) {
+    let probe = ProbeBudget::new(generous(), Fault::None);
+    if colliding {
+        let mut interner = Colliding::default();
+        claim(&mut interner, &probe, "aaaa").unwrap();
+        claim(&mut interner, &probe, "aaab").unwrap();
+    } else {
+        let mut interner = Plain::default();
+        claim(&mut interner, &probe, "aaaa").unwrap();
+    }
+    (probe.charges.get(), probe.polls.get())
 }
 
 #[test]
@@ -125,10 +150,6 @@ fn forced_collisions_resolve_by_metered_byte_equality() {
     );
 }
 
-/// Work a fresh bucket costs over pushing into an existing one: the shell's
-/// retirement admission; the map already had room for it.
-const PLAIN_FRESH_BUCKET_WORK: u64 = 1;
-
 #[test]
 fn warm_lookup_cost_is_independent_of_the_other_texts_lengths() {
     let alone = generous();
@@ -160,13 +181,6 @@ fn warm_lookup_cost_is_independent_of_the_other_texts_lengths() {
     );
 }
 
-fn insertion_usage() -> CompilerUsage {
-    let budget = generous();
-    let mut interner = Plain::default();
-    claim(&mut interner, &budget, "ab").unwrap();
-    budget.usage()
-}
-
 #[test]
 fn insertion_refuses_exact_one_under_without_a_record_or_bucket() {
     let usage = insertion_usage();
@@ -188,19 +202,6 @@ fn insertion_refuses_exact_one_under_without_a_record_or_bucket() {
             assert_eq!(budget.stop_reason(), Some(error));
         }
     }
-}
-
-fn insertion_boundaries(colliding: bool) -> (usize, usize) {
-    let probe = ProbeBudget::new(generous(), Fault::None);
-    if colliding {
-        let mut interner = Colliding::default();
-        claim(&mut interner, &probe, "aaaa").unwrap();
-        claim(&mut interner, &probe, "aaab").unwrap();
-    } else {
-        let mut interner = Plain::default();
-        claim(&mut interner, &probe, "aaaa").unwrap();
-    }
-    (probe.charges.get(), probe.polls.get())
 }
 
 #[test]

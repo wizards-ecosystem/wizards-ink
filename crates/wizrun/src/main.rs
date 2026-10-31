@@ -70,6 +70,16 @@ fn read_artifact(path: &std::path::Path) -> std::io::Result<Vec<u8>> {
     )
 }
 
+fn artifact_too_large() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!(
+            "artifact exceeds the {}-byte limit",
+            wizrt::MAX_ARTIFACT_BYTES
+        ),
+    )
+}
+
 fn read_bounded(
     reader: &mut impl Read,
     declared_length: usize,
@@ -98,6 +108,13 @@ fn read_bounded(
         reserve_growth(&mut bytes, read, max_bytes)?;
         bytes.extend_from_slice(&chunk[..read]);
     }
+}
+
+fn allocation_failed() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::OutOfMemory,
+        "cannot allocate the artifact buffer",
+    )
 }
 
 fn read_retry(reader: &mut impl Read, buffer: &mut [u8]) -> std::io::Result<usize> {
@@ -139,23 +156,6 @@ fn planned_capacity(
             .max(required)
             .min(max_bytes),
     ))
-}
-
-fn artifact_too_large() -> std::io::Error {
-    std::io::Error::new(
-        std::io::ErrorKind::InvalidData,
-        format!(
-            "artifact exceeds the {}-byte limit",
-            wizrt::MAX_ARTIFACT_BYTES
-        ),
-    )
-}
-
-fn allocation_failed() -> std::io::Error {
-    std::io::Error::new(
-        std::io::ErrorKind::OutOfMemory,
-        "cannot allocate the artifact buffer",
-    )
 }
 
 #[cfg(test)]

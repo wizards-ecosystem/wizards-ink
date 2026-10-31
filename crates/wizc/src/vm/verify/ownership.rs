@@ -1,7 +1,8 @@
 use std::collections::VecDeque;
 
-use super::{Body, Callee, CaptureSrc, ExecutionError, Op, Program, Reg, Root, Site};
 use crate::vm::code::{Mode, Operand, OwnershipClass as Class, ParamMode, Place, Proj};
+
+use super::{Body, Callee, CaptureSrc, ExecutionError, Op, Program, Reg, Root, Site};
 
 const READ: &str = "ownership reads an available place";
 const COPY: &str = "a linear payload is never copied";
@@ -15,16 +16,6 @@ const CLASS: &str = "ownership declarations agree with transferred payloads";
 thread_local! {
     #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
     static BLOCK_SLOT_CELLS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-#[cfg(test)]
-pub(super) fn block_state_slot_cells(program: &Program) -> Result<usize, ExecutionError> {
-    BLOCK_SLOT_CELLS.set(Some(0));
-    let result = verify(program);
-    let peak = BLOCK_SLOT_CELLS
-        .replace(None)
-        .expect("active block-state observation");
-    result.map(|()| peak)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,17 +66,6 @@ struct State {
     possible_cells: Vec<bool>,
     occupied: Vec<bool>,
     entry: bool,
-}
-
-pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
-    for (left, right) in left.iter().zip(right) {
-        match (left, right) {
-            (Proj::Field(a), Proj::Field(b)) if a != b => return false,
-            (Proj::Field(_), Proj::Field(_)) => {}
-            _ => return true,
-        }
-    }
-    true
 }
 
 impl State {
@@ -573,15 +553,25 @@ impl State {
     }
 }
 
-fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
-    match op {
-        Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
-        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
-            [Some(next), Some(target as usize)]
+#[cfg(test)]
+pub(super) fn block_state_slot_cells(program: &Program) -> Result<usize, ExecutionError> {
+    BLOCK_SLOT_CELLS.set(Some(0));
+    let result = verify(program);
+    let peak = BLOCK_SLOT_CELLS
+        .replace(None)
+        .expect("active block-state observation");
+    result.map(|()| peak)
+}
+
+pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
+    for (left, right) in left.iter().zip(right) {
+        match (left, right) {
+            (Proj::Field(a), Proj::Field(b)) if a != b => return false,
+            (Proj::Field(_), Proj::Field(_)) => {}
+            _ => return true,
         }
-        Op::Return(_) | Op::Panic(_) | Op::Unreachable => [None, None],
-        _ => [Some(next), None],
     }
+    true
 }
 
 pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
@@ -625,136 +615,6 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
         }
     }
     Ok(())
-}
-
-/// A body may declare linear captures only as a spawned body does: its first
-/// instructions move each of them, in order, into a register.
-fn moves_linear_captures_first(body: &Body) -> bool {
-    let linear = body
-        .captures
-        .iter()
-        .enumerate()
-        .filter(|(_, capture)| capture.ownership == Class::Linear)
-        .map(|(index, _)| index as u32);
-    let mut code = body.code.iter();
-    linear.into_iter().all(|index| {
-        matches!(
-            code.next(),
-            Some(Op::Load(
-                _,
-                Operand {
-                    place: Place {
-                        root: Root::Capture(capture),
-                        path: 0,
-                    },
-                    mode: Mode::Move,
-                },
-            )) if *capture == index
-        )
-    })
-}
-
-/// The class of each value the body returns.
-fn verify_body(program: &Program, body: &Body, site: Site) -> Result<Vec<Class>, ExecutionError> {
-    if body.code.is_empty() {
-        site.require(
-            !body
-                .params
-                .iter()
-                .any(crate::vm::code::ParamDecl::owns_linear),
-            DISPOSE,
-        )?;
-        return Ok(Vec::new());
-    }
-    let mut returned = Vec::new();
-    let mut starts = vec![0, body.code.len()];
-    for (pc, &op) in body.code.iter().enumerate() {
-        if matches!(
-            op,
-            Op::Jump(_)
-                | Op::IncrementInt(..)
-                | Op::JumpIfFalse(..)
-                | Op::JumpIfTrue(..)
-                | Op::JumpIfIntGe(..)
-                | Op::Return(_)
-                | Op::Panic(_)
-                | Op::Unreachable
-        ) {
-            starts.push(pc + 1);
-            starts.extend(successors(op, pc + 1).into_iter().flatten());
-        }
-    }
-    starts.sort_unstable();
-    starts.dedup();
-    let mut incoming = vec![None; starts.len() - 1];
-    incoming[0] = Some(State::entry(body));
-    let mut queued = vec![false; incoming.len()];
-    queued[0] = true;
-    let mut pending = VecDeque::from([0]);
-    while let Some(block) = pending.pop_front() {
-        queued[block] = false;
-        let mut state = incoming[block].clone().expect("reachable ownership block");
-        #[cfg(test)]
-        BLOCK_SLOT_CELLS.with(|peak| {
-            if let Some(previous) = peak.get() {
-                let cells = incoming
-                    .iter()
-                    .flatten()
-                    .map(|state| state.locals.len() + state.captures.len())
-                    .sum::<usize>()
-                    + state.locals.len()
-                    + state.captures.len();
-                peak.set(Some(previous.max(cells)));
-            }
-        });
-        let end = starts[block + 1];
-        for pc in starts[block]..end {
-            let site = Site {
-                pc: Some(pc as u32),
-                ..site
-            };
-            if !state.entry || !entry_instruction(body.code[pc]) {
-                state.claims(program, body.unwind[pc], true, site)?;
-            }
-            if let Op::Return(reg) = body.code[pc] {
-                returned.push(state.local(reg, site)?.class);
-            }
-            step(program, body, pc, &mut state, site)?;
-            state.entry = false;
-        }
-        for next in successors(body.code[end - 1], end).into_iter().flatten() {
-            if next == body.code.len() {
-                site.require(
-                    !state
-                        .locals
-                        .iter()
-                        .chain(&state.captures)
-                        .flatten()
-                        .any(Payload::linear),
-                    DISPOSE,
-                )?;
-                continue;
-            }
-            let target = starts.binary_search(&next).expect("ownership block target");
-            let changed = if let Some(previous) = &mut incoming[target] {
-                previous.meet(
-                    &state,
-                    Site {
-                        pc: Some(next as u32),
-                        ..site
-                    },
-                )?
-            } else {
-                incoming[target] = Some(state.clone());
-                true
-            };
-            if changed && !queued[target] {
-                queued[target] = true;
-                pending.push_back(target);
-            }
-        }
-    }
-    Ok(returned)
 }
 
 fn step(
@@ -1088,6 +948,142 @@ fn step(
     Ok(())
 }
 
+fn compatible(actual: Class, declared: Class) -> bool {
+    actual == declared
+        || declared == Class::Linear
+        || actual == Class::None && declared == Class::Counted
+}
+
+/// A body may declare linear captures only as a spawned body does: its first
+/// instructions move each of them, in order, into a register.
+fn moves_linear_captures_first(body: &Body) -> bool {
+    let linear = body
+        .captures
+        .iter()
+        .enumerate()
+        .filter(|(_, capture)| capture.ownership == Class::Linear)
+        .map(|(index, _)| index as u32);
+    let mut code = body.code.iter();
+    linear.into_iter().all(|index| {
+        matches!(
+            code.next(),
+            Some(Op::Load(
+                _,
+                Operand {
+                    place: Place {
+                        root: Root::Capture(capture),
+                        path: 0,
+                    },
+                    mode: Mode::Move,
+                },
+            )) if *capture == index
+        )
+    })
+}
+
+/// The class of each value the body returns.
+fn verify_body(program: &Program, body: &Body, site: Site) -> Result<Vec<Class>, ExecutionError> {
+    if body.code.is_empty() {
+        site.require(
+            !body
+                .params
+                .iter()
+                .any(crate::vm::code::ParamDecl::owns_linear),
+            DISPOSE,
+        )?;
+        return Ok(Vec::new());
+    }
+    let mut returned = Vec::new();
+    let mut starts = vec![0, body.code.len()];
+    for (pc, &op) in body.code.iter().enumerate() {
+        if matches!(
+            op,
+            Op::Jump(_)
+                | Op::IncrementInt(..)
+                | Op::JumpIfFalse(..)
+                | Op::JumpIfTrue(..)
+                | Op::JumpIfIntGe(..)
+                | Op::Return(_)
+                | Op::Panic(_)
+                | Op::Unreachable
+        ) {
+            starts.push(pc + 1);
+            starts.extend(successors(op, pc + 1).into_iter().flatten());
+        }
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    let mut incoming = vec![None; starts.len() - 1];
+    incoming[0] = Some(State::entry(body));
+    let mut queued = vec![false; incoming.len()];
+    queued[0] = true;
+    let mut pending = VecDeque::from([0]);
+    while let Some(block) = pending.pop_front() {
+        queued[block] = false;
+        let mut state = incoming[block].clone().expect("reachable ownership block");
+        #[cfg(test)]
+        BLOCK_SLOT_CELLS.with(|peak| {
+            if let Some(previous) = peak.get() {
+                let cells = incoming
+                    .iter()
+                    .flatten()
+                    .map(|state| state.locals.len() + state.captures.len())
+                    .sum::<usize>()
+                    + state.locals.len()
+                    + state.captures.len();
+                peak.set(Some(previous.max(cells)));
+            }
+        });
+        let end = starts[block + 1];
+        for pc in starts[block]..end {
+            let site = Site {
+                pc: Some(pc as u32),
+                ..site
+            };
+            if !state.entry || !entry_instruction(body.code[pc]) {
+                state.claims(program, body.unwind[pc], true, site)?;
+            }
+            if let Op::Return(reg) = body.code[pc] {
+                returned.push(state.local(reg, site)?.class);
+            }
+            step(program, body, pc, &mut state, site)?;
+            state.entry = false;
+        }
+        for next in successors(body.code[end - 1], end).into_iter().flatten() {
+            if next == body.code.len() {
+                site.require(
+                    !state
+                        .locals
+                        .iter()
+                        .chain(&state.captures)
+                        .flatten()
+                        .any(Payload::linear),
+                    DISPOSE,
+                )?;
+                continue;
+            }
+            let target = starts.binary_search(&next).expect("ownership block target");
+            let changed = if let Some(previous) = &mut incoming[target] {
+                previous.meet(
+                    &state,
+                    Site {
+                        pc: Some(next as u32),
+                        ..site
+                    },
+                )?
+            } else {
+                incoming[target] = Some(state.clone());
+                true
+            };
+            if changed && !queued[target] {
+                queued[target] = true;
+                pending.push_back(target);
+            }
+        }
+    }
+    Ok(returned)
+}
+
 fn call(
     program: &Program,
     body: &Body,
@@ -1183,10 +1179,15 @@ fn call(
     Ok(())
 }
 
-fn compatible(actual: Class, declared: Class) -> bool {
-    actual == declared
-        || declared == Class::Linear
-        || actual == Class::None && declared == Class::Counted
+fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
+    match op {
+        Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
+        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
+            [Some(next), Some(target as usize)]
+        }
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => [None, None],
+        _ => [Some(next), None],
+    }
 }
 
 fn entry_instruction(op: Op) -> bool {

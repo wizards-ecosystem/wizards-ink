@@ -1,4 +1,8 @@
+#[path = "../../crates/wizc/tests/support/generated.rs"]
+mod generated;
+
 use std::io::Read;
+
 use wizc::api::ProgramView;
 use wizc::compiler_control::{CompilerLimits, CompilerProfile};
 use wizc::diagnostics::Diagnostic;
@@ -6,24 +10,10 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project;
 use wizc::vm;
 
-#[path = "../../crates/wizc/tests/support/generated.rs"]
-mod generated;
-
-#[cfg(test)]
-mod seed_tests;
-
 pub const MAX_SOURCE_BYTES: usize = 64 * 1024;
 pub const MAX_INPUT_BYTES: u64 = 1024 * 1024;
-pub type Diagnostics = Vec<(String, u32, u32, String)>;
 
-pub fn input() -> Vec<u8> {
-    let mut bytes = Vec::new();
-    std::io::stdin()
-        .take(MAX_INPUT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .expect("read fuzz input");
-    bytes
-}
+pub type Diagnostics = Vec<(String, u32, u32, String)>;
 
 pub struct ByteChoices<'bytes> {
     bytes: &'bytes [u8],
@@ -44,29 +34,18 @@ impl generated::Choices for ByteChoices<'_> {
     }
 }
 
+pub fn input() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    std::io::stdin()
+        .take(MAX_INPUT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .expect("read fuzz input");
+    bytes
+}
+
 pub fn generated_source(data: &[u8]) -> Option<String> {
     let mut choices = ByteChoices::new(data)?;
     Some(generated::assemble(&generated::program(&mut choices)))
-}
-
-pub fn source(data: &[u8], skip: usize, maximum: usize) -> String {
-    let start = skip.min(data.len());
-    String::from_utf8_lossy(&data[start..data.len().min(start + maximum)]).into_owned()
-}
-
-pub fn diagnostics(view: ProgramView<'_>) -> Diagnostics {
-    view.diagnostics()
-        .expect("bounded diagnostics query completes")
-        .into_iter()
-        .map(|entry| {
-            (
-                entry.file,
-                entry.diagnostic.span.start,
-                entry.diagnostic.span.end,
-                format!("{}:{}", entry.diagnostic.code, entry.diagnostic.message),
-            )
-        })
-        .collect()
 }
 
 pub fn diagnostic_count(found: &[Diagnostic]) -> u64 {
@@ -158,3 +137,26 @@ pub fn compare_backends(source: &str) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub fn source(data: &[u8], skip: usize, maximum: usize) -> String {
+    let start = skip.min(data.len());
+    String::from_utf8_lossy(&data[start..data.len().min(start + maximum)]).into_owned()
+}
+
+pub fn diagnostics(view: ProgramView<'_>) -> Diagnostics {
+    view.diagnostics()
+        .expect("bounded diagnostics query completes")
+        .into_iter()
+        .map(|entry| {
+            (
+                entry.file,
+                entry.diagnostic.span.start,
+                entry.diagnostic.span.end,
+                format!("{}:{}", entry.diagnostic.code, entry.diagnostic.message),
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod seed_tests;

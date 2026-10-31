@@ -27,69 +27,8 @@ pub(super) struct MessageError {
     pub(super) message: &'static str,
 }
 
-/// Reads frames on their own thread so a `$/cancelRequest` reaches the request
-/// being answered instead of waiting behind it. The thread ends with the
-/// input; a server that leaves on `exit` leaves it blocked on stdin.
-pub(super) fn read_frames(
-    mut input: impl BufRead + Send + 'static,
-    cancellations: Arc<Cancellations>,
-) -> std::io::Result<Frames> {
-    let (frames, writer) = frame_queue(MAX_QUEUED_FRAMES, MAX_QUEUED_MESSAGE_BYTES);
-    std::thread::Builder::new()
-        .name("wzi-lsp-reader".into())
-        .spawn(move || {
-            loop {
-                let frame = read_message(&mut input);
-                if !writer.deliver(frame, &cancellations) {
-                    return;
-                }
-            }
-        })?;
-    Ok(frames)
-}
-
 pub(super) struct Frames {
     queue: Arc<FrameQueue>,
-}
-
-struct FrameWriter {
-    queue: Arc<FrameQueue>,
-}
-
-struct FrameQueue {
-    state: Mutex<FrameQueueState>,
-    ready: Condvar,
-    frame_limit: usize,
-    byte_limit: usize,
-}
-
-#[derive(Default)]
-struct FrameQueueState {
-    frames: VecDeque<Frame>,
-    message_bytes: usize,
-    terminal: Option<Frame>,
-    overloaded: bool,
-    overload_delivered: bool,
-    closed: bool,
-    receiver_open: bool,
-}
-
-fn frame_queue(frame_limit: usize, byte_limit: usize) -> (Frames, FrameWriter) {
-    let queue = Arc::new(FrameQueue {
-        state: Mutex::new(FrameQueueState {
-            receiver_open: true,
-            ..FrameQueueState::default()
-        }),
-        ready: Condvar::new(),
-        frame_limit,
-        byte_limit,
-    });
-    (
-        Frames {
-            queue: Arc::clone(&queue),
-        },
-        FrameWriter { queue },
-    )
 }
 
 impl Frames {
@@ -122,6 +61,10 @@ impl Drop for Frames {
         state.receiver_open = false;
         self.queue.ready.notify_all();
     }
+}
+
+struct FrameWriter {
+    queue: Arc<FrameQueue>,
 }
 
 impl FrameWriter {
@@ -182,20 +125,30 @@ impl Drop for FrameWriter {
     }
 }
 
+struct FrameQueue {
+    state: Mutex<FrameQueueState>,
+    ready: Condvar,
+    frame_limit: usize,
+    byte_limit: usize,
+}
+
+#[derive(Default)]
+struct FrameQueueState {
+    frames: VecDeque<Frame>,
+    message_bytes: usize,
+    terminal: Option<Frame>,
+    overloaded: bool,
+    overload_delivered: bool,
+    closed: bool,
+    receiver_open: bool,
+}
+
 /// Cancellations, applied by the reader thread to the request the main loop is
 /// answering or remembered for one it has not reached yet. A cancellation for
 /// a request that already finished, or that never arrived, is ignored.
 #[derive(Default)]
 pub(super) struct Cancellations {
     state: Mutex<CancellationState>,
-}
-
-#[derive(Default)]
-struct CancellationState {
-    /// Requests handed to the main loop and not begun, with whether a
-    /// cancellation has already arrived for each.
-    queued: HashMap<String, bool>,
-    in_flight: Option<(String, CancellationHandle)>,
 }
 
 impl Cancellations {
@@ -208,23 +161,25 @@ impl Cancellations {
         }
     }
 
-    fn request_key(message: &Value) -> Option<String> {
-        let object = message.as_object()?;
-        if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
-            || !object.get("method").is_some_and(Value::is_string)
-        {
-            return None;
+    pub(super) fn queued(&self, id: &Value) -> QueuedRequest<'_> {
+        QueuedRequest {
+            cancellations: self,
+            key: id.to_string(),
+            active: true,
         }
-        let id = object.get("id")?;
-        valid_request_id(id).then(|| id.to_string())
     }
 
-    fn admit(&self, key: String) {
-        self.state
-            .lock()
-            .expect("cancellation state")
-            .queued
-            .insert(key, false);
+    #[cfg(test)]
+    pub(super) fn dequeue(&self, id: &Value) -> bool {
+        let mut state = self.state.lock().expect("cancellation state");
+        state.queued.remove(&id.to_string()) == Some(true)
+    }
+
+    #[cfg(test)]
+    pub(super) fn begin(&self, id: &Value, handle: CancellationHandle) -> InFlight<'_> {
+        self.queued(id)
+            .begin(handle)
+            .expect("an unadmitted test request cannot already be cancelled")
     }
 
     fn cancel_key(message: &Value) -> Option<String> {
@@ -260,34 +215,32 @@ impl Cancellations {
         }
     }
 
-    pub(super) fn queued(&self, id: &Value) -> QueuedRequest<'_> {
-        QueuedRequest {
-            cancellations: self,
-            key: id.to_string(),
-            active: true,
+    fn request_key(message: &Value) -> Option<String> {
+        let object = message.as_object()?;
+        if object.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+            || !object.get("method").is_some_and(Value::is_string)
+        {
+            return None;
         }
+        let id = object.get("id")?;
+        valid_request_id(id).then(|| id.to_string())
     }
 
-    #[cfg(test)]
-    pub(super) fn dequeue(&self, id: &Value) -> bool {
-        let mut state = self.state.lock().expect("cancellation state");
-        state.queued.remove(&id.to_string()) == Some(true)
-    }
-
-    #[cfg(test)]
-    pub(super) fn begin(&self, id: &Value, handle: CancellationHandle) -> InFlight<'_> {
-        self.queued(id)
-            .begin(handle)
-            .expect("an unadmitted test request cannot already be cancelled")
+    fn admit(&self, key: String) {
+        self.state
+            .lock()
+            .expect("cancellation state")
+            .queued
+            .insert(key, false);
     }
 }
 
-fn valid_request_id(id: &Value) -> bool {
-    id.is_string()
-        || id
-            .as_i64()
-            .and_then(|number| i32::try_from(number).ok())
-            .is_some()
+#[derive(Default)]
+struct CancellationState {
+    /// Requests handed to the main loop and not begun, with whether a
+    /// cancellation has already arrived for each.
+    queued: HashMap<String, bool>,
+    in_flight: Option<(String, CancellationHandle)>,
 }
 
 pub(super) struct QueuedRequest<'cancellations> {
@@ -341,6 +294,172 @@ impl Drop for InFlight<'_> {
             .expect("cancellation state")
             .in_flight = None;
     }
+}
+
+pub(super) enum Frame {
+    Message(Value, usize),
+    Eof,
+    Malformed(String),
+    Unrecoverable(String),
+    Overloaded,
+    Io(std::io::Error),
+}
+
+impl Frame {
+    fn message_bytes(&self) -> usize {
+        match self {
+            Self::Message(_, bytes) => *bytes,
+            _ => 0,
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct Reply<'id, T: ?Sized> {
+    pub(super) id: &'id Value,
+    pub(super) jsonrpc: &'static str,
+    pub(super) result: &'id T,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct Notification<'method, T: ?Sized> {
+    pub(super) jsonrpc: &'static str,
+    pub(super) method: &'method str,
+    pub(super) params: &'method T,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct ShowMessage<'message> {
+    pub(super) message: &'message str,
+    #[serde(rename = "type")]
+    pub(super) kind: u8,
+}
+
+#[derive(serde::Serialize)]
+#[serde(bound(serialize = "E: std::fmt::Display"))]
+struct DisplayShowMessage<'message, E: std::fmt::Display + ?Sized> {
+    message: DisplayText<'message, E>,
+    #[serde(rename = "type")]
+    kind: u8,
+}
+
+struct ContextualQueryFailure<'context> {
+    context: &'context str,
+    failure: &'context QueryError,
+}
+
+impl fmt::Display for ContextualQueryFailure<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Wizzy: {}: {}", self.context, self.failure)
+    }
+}
+
+#[derive(serde::Serialize)]
+struct PlainErrorReply<'error> {
+    error: PlainError<'error>,
+    id: &'error Value,
+    jsonrpc: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct PlainError<'message> {
+    code: i32,
+    message: &'message str,
+}
+
+#[derive(serde::Serialize)]
+struct ErrorReply<'error, E: std::fmt::Display + ?Sized> {
+    error: PublishedError<'error, E>,
+    id: &'error Value,
+    jsonrpc: &'static str,
+}
+
+#[derive(serde::Serialize)]
+struct PublishedError<'data, E: std::fmt::Display + ?Sized> {
+    code: i32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data: Option<&'data E>,
+    message: DisplayText<'data, E>,
+}
+
+struct DisplayText<'value, E: ?Sized>(&'value E);
+
+impl<E: std::fmt::Display + ?Sized> serde::Serialize for DisplayText<'_, E> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self.0)
+    }
+}
+
+pub(super) trait LspFailure: serde::Serialize + std::fmt::Display {
+    fn has_data(&self) -> bool {
+        false
+    }
+
+    fn response_code(&self, fallback: i32) -> i32 {
+        fallback
+    }
+}
+
+impl LspFailure for str {}
+
+impl LspFailure for String {}
+
+impl LspFailure for CompilerError {
+    fn has_data(&self) -> bool {
+        true
+    }
+
+    fn response_code(&self, fallback: i32) -> i32 {
+        if matches!(self, Self::Cancelled) {
+            -32800
+        } else {
+            fallback
+        }
+    }
+}
+
+impl LspFailure for QueryError {
+    fn has_data(&self) -> bool {
+        matches!(
+            self,
+            Self::Compiler(
+                CompilerError::BudgetExceeded { .. }
+                    | CompilerError::Cancelled
+                    | CompilerError::AllocationFailed
+                    | CompilerError::Invalidated
+                    | CompilerError::UnsupportedLimits { .. }
+            )
+        )
+    }
+
+    fn response_code(&self, fallback: i32) -> i32 {
+        if matches!(self, Self::Compiler(CompilerError::Cancelled)) {
+            -32800
+        } else {
+            fallback
+        }
+    }
+}
+
+/// Reads frames on their own thread so a `$/cancelRequest` reaches the request
+/// being answered instead of waiting behind it. The thread ends with the
+/// input; a server that leaves on `exit` leaves it blocked on stdin.
+pub(super) fn read_frames(
+    mut input: impl BufRead + Send + 'static,
+    cancellations: Arc<Cancellations>,
+) -> std::io::Result<Frames> {
+    let (frames, writer) = frame_queue(MAX_QUEUED_FRAMES, MAX_QUEUED_MESSAGE_BYTES);
+    std::thread::Builder::new()
+        .name("wzi-lsp-reader".into())
+        .spawn(move || {
+            loop {
+                let frame = read_message(&mut input);
+                if !writer.deliver(frame, &cancellations) {
+                    return;
+                }
+            }
+        })?;
+    Ok(frames)
 }
 
 pub(super) fn notification_method(method: &str) -> bool {
@@ -409,33 +528,6 @@ pub(super) fn message_parts(message: Value) -> Result<MessageParts, MessageError
         Some(params) => params,
     };
     Ok(MessageParts { id, method, params })
-}
-
-pub(super) enum Frame {
-    Message(Value, usize),
-    Eof,
-    Malformed(String),
-    Unrecoverable(String),
-    Overloaded,
-    Io(std::io::Error),
-}
-
-impl Frame {
-    fn message_bytes(&self) -> usize {
-        match self {
-            Self::Message(_, bytes) => *bytes,
-            _ => 0,
-        }
-    }
-}
-
-fn read_message(input: &mut dyn BufRead) -> Frame {
-    read_message_with_limits(
-        input,
-        MAX_MESSAGE_BYTES,
-        MAX_HEADER_LINE_BYTES,
-        MAX_HEADER_BYTES,
-    )
 }
 
 pub(super) fn read_message_with_limits(
@@ -587,6 +679,251 @@ pub(super) fn read_message_with_limits(
     }
 }
 
+pub(super) fn publish_reply<T: serde::Serialize>(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    result: T,
+) -> std::io::Result<()> {
+    let prepared = prepare_reply(request, id.as_ref(), &result).and_then(|body| {
+        request.try_publish()?;
+        Ok(body)
+    });
+    match prepared {
+        Ok(Some(body)) => write_prepared_message(out, &body),
+        Ok(None) => Ok(()),
+        Err(error) => request_failed(out, id, &error),
+    }
+}
+
+pub(super) fn prepare_reply<T: serde::Serialize + ?Sized>(
+    request: &CompilerRequest,
+    id: Option<&Value>,
+    result: &T,
+) -> Result<Option<String>, QueryError> {
+    id.map(|id| {
+        prepare_json(
+            request,
+            &Reply {
+                id,
+                jsonrpc: "2.0",
+                result,
+            },
+        )
+        .map_err(QueryError::from)
+    })
+    .transpose()
+}
+
+pub(super) fn publish_temporary_reply<T: RetireWithRequest>(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    value: T,
+    prepare: impl FnOnce(&T, Option<&Value>) -> Result<Option<String>, QueryError>,
+) -> std::io::Result<()> {
+    let response = prepare(&value, id.as_ref());
+    let prepared = value
+        .retire_with_request(request)
+        .map_err(QueryError::from)
+        .and(response)
+        .and_then(|body| {
+            request.try_publish()?;
+            Ok(body)
+        });
+    match prepared {
+        Ok(Some(body)) => write_prepared_message(out, &body),
+        Ok(None) => Ok(()),
+        Err(error) => publish_query_request_failed(out, request, id, error),
+    }
+}
+
+pub(super) fn reply<T: serde::Serialize>(
+    out: &mut dyn Write,
+    id: Option<Value>,
+    result: T,
+) -> std::io::Result<()> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    write_message(
+        out,
+        &Reply {
+            id: &id,
+            jsonrpc: "2.0",
+            result: &result,
+        },
+    )
+}
+
+pub(super) fn request_failed<E: LspFailure + ?Sized>(
+    out: &mut dyn Write,
+    id: Option<Value>,
+    failure: &E,
+) -> std::io::Result<()> {
+    let Some(id) = id else { return Ok(()) };
+    write_message(
+        out,
+        &ErrorReply {
+            error: PublishedError {
+                code: failure.response_code(-32803),
+                data: failure.has_data().then_some(failure),
+                message: DisplayText(failure),
+            },
+            id: &id,
+            jsonrpc: "2.0",
+        },
+    )
+}
+
+pub(super) fn error(
+    out: &mut dyn Write,
+    id: Value,
+    code: i32,
+    message: &str,
+) -> std::io::Result<()> {
+    write_message(
+        out,
+        &PlainErrorReply {
+            error: PlainError { code, message },
+            id: &id,
+            jsonrpc: "2.0",
+        },
+    )
+}
+
+pub(super) fn publish_request_failed<E: LspFailure + ?Sized>(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    failure: &E,
+) -> std::io::Result<()> {
+    publish_failure(out, request, id, -32803, failure)
+}
+
+pub(super) fn publish_query_failed(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    failure: QueryError,
+) -> std::io::Result<()> {
+    publish_owned_query_failure(out, request, id, -32602, failure)
+}
+
+pub(super) fn publish_query_request_failed(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    id: Option<Value>,
+    failure: QueryError,
+) -> std::io::Result<()> {
+    publish_owned_query_failure(out, request, id, -32803, failure)
+}
+
+pub(super) fn publish_notification_failure(
+    out: &mut dyn Write,
+    request: &CompilerRequest,
+    context: &str,
+    failure: QueryError,
+) -> std::io::Result<()> {
+    let prepared = prepare_query_error(request, failure, |failure| {
+        let message = ContextualQueryFailure { context, failure };
+        Ok(prepare_json(
+            request,
+            &Notification {
+                jsonrpc: "2.0",
+                method: "window/showMessage",
+                params: &DisplayShowMessage {
+                    message: DisplayText(&message),
+                    kind: 1,
+                },
+            },
+        )?)
+    });
+    let prepared = request
+        .try_publish()
+        .map_err(QueryError::from)
+        .and(prepared);
+    match prepared {
+        Ok(body) => write_prepared_message(out, &body),
+        Err(failure) => {
+            let message = ContextualQueryFailure {
+                context,
+                failure: &failure,
+            };
+            notify(
+                out,
+                "window/showMessage",
+                &DisplayShowMessage {
+                    message: DisplayText(&message),
+                    kind: 1,
+                },
+            )
+        }
+    }
+}
+
+pub(super) fn prepare_json<T: serde::Serialize + ?Sized>(
+    request: &CompilerRequest,
+    value: &T,
+) -> Result<String, CompilerError> {
+    let mut answer = request.answer()?;
+    answer.push_json(value)?;
+    answer.finish()
+}
+
+pub(super) fn write_prepared_message(out: &mut dyn Write, body: &str) -> std::io::Result<()> {
+    write!(out, "Content-Length: {}\r\n\r\n", body.len())?;
+    out.write_all(body.as_bytes())?;
+    out.flush()
+}
+
+pub(super) fn show_error(out: &mut dyn Write, message: &str) -> std::io::Result<()> {
+    let message = format!("Wizzy: {message}");
+    notify(
+        out,
+        "window/showMessage",
+        &ShowMessage {
+            message: &message,
+            kind: 1,
+        },
+    )
+}
+
+fn valid_request_id(id: &Value) -> bool {
+    id.is_string()
+        || id
+            .as_i64()
+            .and_then(|number| i32::try_from(number).ok())
+            .is_some()
+}
+
+fn frame_queue(frame_limit: usize, byte_limit: usize) -> (Frames, FrameWriter) {
+    let queue = Arc::new(FrameQueue {
+        state: Mutex::new(FrameQueueState {
+            receiver_open: true,
+            ..FrameQueueState::default()
+        }),
+        ready: Condvar::new(),
+        frame_limit,
+        byte_limit,
+    });
+    (
+        Frames {
+            queue: Arc::clone(&queue),
+        },
+        FrameWriter { queue },
+    )
+}
+
+fn read_message(input: &mut dyn BufRead) -> Frame {
+    read_message_with_limits(
+        input,
+        MAX_MESSAGE_BYTES,
+        MAX_HEADER_LINE_BYTES,
+        MAX_HEADER_BYTES,
+    )
+}
+
 fn validate_content_type(value: &str) -> Result<(), String> {
     let mut parts = value.split(';');
     let media_type = parts.next().unwrap_or_default().trim();
@@ -637,193 +974,12 @@ fn discard_exact(input: &mut dyn BufRead, mut remaining: u64) -> std::io::Result
     Ok(true)
 }
 
-pub(super) fn prepare_reply<T: serde::Serialize + ?Sized>(
-    request: &CompilerRequest,
-    id: Option<&Value>,
-    result: &T,
-) -> Result<Option<String>, QueryError> {
-    id.map(|id| {
-        prepare_json(
-            request,
-            &Reply {
-                id,
-                jsonrpc: "2.0",
-                result,
-            },
-        )
-        .map_err(QueryError::from)
-    })
-    .transpose()
-}
-
-#[derive(serde::Serialize)]
-pub(super) struct Reply<'id, T: ?Sized> {
-    pub(super) id: &'id Value,
-    pub(super) jsonrpc: &'static str,
-    pub(super) result: &'id T,
-}
-
-#[derive(serde::Serialize)]
-pub(super) struct Notification<'method, T: ?Sized> {
-    pub(super) jsonrpc: &'static str,
-    pub(super) method: &'method str,
-    pub(super) params: &'method T,
-}
-
-#[derive(serde::Serialize)]
-pub(super) struct ShowMessage<'message> {
-    pub(super) message: &'message str,
-    #[serde(rename = "type")]
-    pub(super) kind: u8,
-}
-
-#[derive(serde::Serialize)]
-#[serde(bound(serialize = "E: std::fmt::Display"))]
-struct DisplayShowMessage<'message, E: std::fmt::Display + ?Sized> {
-    message: DisplayText<'message, E>,
-    #[serde(rename = "type")]
-    kind: u8,
-}
-
-struct ContextualQueryFailure<'context> {
-    context: &'context str,
-    failure: &'context QueryError,
-}
-
-impl fmt::Display for ContextualQueryFailure<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "Wizzy: {}: {}", self.context, self.failure)
-    }
-}
-
-pub(super) fn prepare_json<T: serde::Serialize + ?Sized>(
-    request: &CompilerRequest,
-    value: &T,
-) -> Result<String, CompilerError> {
-    let mut answer = request.answer()?;
-    answer.push_json(value)?;
-    answer.finish()
-}
-
-pub(super) fn publish_reply<T: serde::Serialize>(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    id: Option<Value>,
-    result: T,
-) -> std::io::Result<()> {
-    let prepared = prepare_reply(request, id.as_ref(), &result).and_then(|body| {
-        request.try_publish()?;
-        Ok(body)
-    });
-    match prepared {
-        Ok(Some(body)) => write_prepared_message(out, &body),
-        Ok(None) => Ok(()),
-        Err(error) => request_failed(out, id, &error),
-    }
-}
-
-pub(super) fn publish_temporary_reply<T: RetireWithRequest>(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    id: Option<Value>,
-    value: T,
-    prepare: impl FnOnce(&T, Option<&Value>) -> Result<Option<String>, QueryError>,
-) -> std::io::Result<()> {
-    let response = prepare(&value, id.as_ref());
-    let prepared = value
-        .retire_with_request(request)
-        .map_err(QueryError::from)
-        .and(response)
-        .and_then(|body| {
-            request.try_publish()?;
-            Ok(body)
-        });
-    match prepared {
-        Ok(Some(body)) => write_prepared_message(out, &body),
-        Ok(None) => Ok(()),
-        Err(error) => publish_query_request_failed(out, request, id, error),
-    }
-}
-
-pub(super) fn write_prepared_message(out: &mut dyn Write, body: &str) -> std::io::Result<()> {
-    write!(out, "Content-Length: {}\r\n\r\n", body.len())?;
-    out.write_all(body.as_bytes())?;
-    out.flush()
-}
-
 fn write_message<T: serde::Serialize + ?Sized>(
     out: &mut dyn Write,
     payload: &T,
 ) -> std::io::Result<()> {
     let body = serde_json::to_string(payload).map_err(std::io::Error::other)?;
     write_prepared_message(out, &body)
-}
-
-pub(super) fn reply<T: serde::Serialize>(
-    out: &mut dyn Write,
-    id: Option<Value>,
-    result: T,
-) -> std::io::Result<()> {
-    let Some(id) = id else {
-        return Ok(());
-    };
-    write_message(
-        out,
-        &Reply {
-            id: &id,
-            jsonrpc: "2.0",
-            result: &result,
-        },
-    )
-}
-
-pub(super) fn error(
-    out: &mut dyn Write,
-    id: Value,
-    code: i32,
-    message: &str,
-) -> std::io::Result<()> {
-    write_message(
-        out,
-        &PlainErrorReply {
-            error: PlainError { code, message },
-            id: &id,
-            jsonrpc: "2.0",
-        },
-    )
-}
-
-#[derive(serde::Serialize)]
-struct PlainErrorReply<'error> {
-    error: PlainError<'error>,
-    id: &'error Value,
-    jsonrpc: &'static str,
-}
-
-#[derive(serde::Serialize)]
-struct PlainError<'message> {
-    code: i32,
-    message: &'message str,
-}
-
-pub(super) fn request_failed<E: LspFailure + ?Sized>(
-    out: &mut dyn Write,
-    id: Option<Value>,
-    failure: &E,
-) -> std::io::Result<()> {
-    let Some(id) = id else { return Ok(()) };
-    write_message(
-        out,
-        &ErrorReply {
-            error: PublishedError {
-                code: failure.response_code(-32803),
-                data: failure.has_data().then_some(failure),
-                message: DisplayText(failure),
-            },
-            id: &id,
-            jsonrpc: "2.0",
-        },
-    )
 }
 
 fn publish_failure<E: LspFailure + ?Sized>(
@@ -855,107 +1011,6 @@ fn publish_failure<E: LspFailure + ?Sized>(
         Ok(body) => write_prepared_message(out, &body),
         Err(error) => request_failed(out, Some(id), &error),
     }
-}
-
-#[derive(serde::Serialize)]
-struct ErrorReply<'error, E: std::fmt::Display + ?Sized> {
-    error: PublishedError<'error, E>,
-    id: &'error Value,
-    jsonrpc: &'static str,
-}
-
-#[derive(serde::Serialize)]
-struct PublishedError<'data, E: std::fmt::Display + ?Sized> {
-    code: i32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    data: Option<&'data E>,
-    message: DisplayText<'data, E>,
-}
-
-struct DisplayText<'value, E: ?Sized>(&'value E);
-
-impl<E: std::fmt::Display + ?Sized> serde::Serialize for DisplayText<'_, E> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(self.0)
-    }
-}
-
-pub(super) trait LspFailure: serde::Serialize + std::fmt::Display {
-    fn has_data(&self) -> bool {
-        false
-    }
-
-    fn response_code(&self, fallback: i32) -> i32 {
-        fallback
-    }
-}
-
-impl LspFailure for str {}
-
-impl LspFailure for String {}
-
-impl LspFailure for CompilerError {
-    fn has_data(&self) -> bool {
-        true
-    }
-
-    fn response_code(&self, fallback: i32) -> i32 {
-        if matches!(self, Self::Cancelled) {
-            -32800
-        } else {
-            fallback
-        }
-    }
-}
-
-impl LspFailure for QueryError {
-    fn has_data(&self) -> bool {
-        matches!(
-            self,
-            Self::Compiler(
-                CompilerError::BudgetExceeded { .. }
-                    | CompilerError::Cancelled
-                    | CompilerError::AllocationFailed
-                    | CompilerError::Invalidated
-                    | CompilerError::UnsupportedLimits { .. }
-            )
-        )
-    }
-
-    fn response_code(&self, fallback: i32) -> i32 {
-        if matches!(self, Self::Compiler(CompilerError::Cancelled)) {
-            -32800
-        } else {
-            fallback
-        }
-    }
-}
-
-pub(super) fn publish_request_failed<E: LspFailure + ?Sized>(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    id: Option<Value>,
-    failure: &E,
-) -> std::io::Result<()> {
-    publish_failure(out, request, id, -32803, failure)
-}
-
-pub(super) fn publish_query_failed(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    id: Option<Value>,
-    failure: QueryError,
-) -> std::io::Result<()> {
-    publish_owned_query_failure(out, request, id, -32602, failure)
-}
-
-pub(super) fn publish_query_request_failed(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    id: Option<Value>,
-    failure: QueryError,
-) -> std::io::Result<()> {
-    publish_owned_query_failure(out, request, id, -32803, failure)
 }
 
 fn publish_owned_query_failure(
@@ -997,61 +1052,6 @@ fn publish_owned_query_failure(
         Ok(body) => write_prepared_message(out, &body),
         Err(error) => request_failed(out, Some(id), &error),
     }
-}
-
-pub(super) fn publish_notification_failure(
-    out: &mut dyn Write,
-    request: &CompilerRequest,
-    context: &str,
-    failure: QueryError,
-) -> std::io::Result<()> {
-    let prepared = prepare_query_error(request, failure, |failure| {
-        let message = ContextualQueryFailure { context, failure };
-        Ok(prepare_json(
-            request,
-            &Notification {
-                jsonrpc: "2.0",
-                method: "window/showMessage",
-                params: &DisplayShowMessage {
-                    message: DisplayText(&message),
-                    kind: 1,
-                },
-            },
-        )?)
-    });
-    let prepared = request
-        .try_publish()
-        .map_err(QueryError::from)
-        .and(prepared);
-    match prepared {
-        Ok(body) => write_prepared_message(out, &body),
-        Err(failure) => {
-            let message = ContextualQueryFailure {
-                context,
-                failure: &failure,
-            };
-            notify(
-                out,
-                "window/showMessage",
-                &DisplayShowMessage {
-                    message: DisplayText(&message),
-                    kind: 1,
-                },
-            )
-        }
-    }
-}
-
-pub(super) fn show_error(out: &mut dyn Write, message: &str) -> std::io::Result<()> {
-    let message = format!("Wizzy: {message}");
-    notify(
-        out,
-        "window/showMessage",
-        &ShowMessage {
-            message: &message,
-            kind: 1,
-        },
-    )
 }
 
 fn notify<T: serde::Serialize + ?Sized>(

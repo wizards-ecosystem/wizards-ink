@@ -5,8 +5,9 @@ use serde_json::Value;
 use wizc::api::{At, CallableFacts, Hover};
 use wizc::compiler_control::CompilerRequest;
 
-use super::metering::{json_field_with_request, json_path_with_request, request_size};
 use crate::queries::{QueryError, request_error};
+
+use super::metering::{json_field_with_request, json_path_with_request, request_size};
 
 #[derive(Clone, Copy, serde::Serialize)]
 struct Position {
@@ -90,19 +91,6 @@ impl serde::Serialize for HoverText<'_> {
 pub(super) struct CallableText<'facts> {
     pub(super) facts: &'facts CallableFacts,
     pub(super) required: Option<&'facts [String]>,
-}
-
-fn text_row(formatter: &mut fmt::Formatter<'_>, label: &str, values: &[String]) -> fmt::Result {
-    write!(formatter, "{label}: ")?;
-    if let Some((first, rest)) = values.split_first() {
-        formatter.write_str(first)?;
-        for value in rest {
-            write!(formatter, ", {value}")?;
-        }
-        Ok(())
-    } else {
-        formatter.write_str("none")
-    }
 }
 
 impl fmt::Display for CallableText<'_> {
@@ -295,11 +283,6 @@ pub(super) struct WorkspaceChanges<'entries> {
     pub(super) entries: Vec<WorkspaceChangeEntry<'entries>>,
 }
 
-pub(super) struct WorkspaceChangeEntry<'edits> {
-    pub(super) edits: Vec<TextEdit<'edits>>,
-    pub(super) uri: String,
-}
-
 impl serde::Serialize for WorkspaceChanges<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
@@ -310,6 +293,11 @@ impl serde::Serialize for WorkspaceChanges<'_> {
         }
         map.end()
     }
+}
+
+pub(super) struct WorkspaceChangeEntry<'edits> {
+    pub(super) edits: Vec<TextEdit<'edits>>,
+    pub(super) uri: String,
 }
 
 #[derive(serde::Serialize)]
@@ -389,38 +377,6 @@ struct ServerInfo {
     version: &'static str,
 }
 
-pub(super) fn initialize_result(capabilities: ClientCapabilities) -> InitializeResult {
-    let code_action_provider = if capabilities.code_action_literals {
-        CodeActionProvider::Options(CodeActionOptions {
-            code_action_kinds: ["quickfix"],
-        })
-    } else {
-        CodeActionProvider::Disabled(false)
-    };
-    InitializeResult {
-        capabilities: ServerCapabilities {
-            code_action_provider,
-            completion_provider: CompletionOptions {
-                trigger_characters: ["."],
-            },
-            definition_provider: true,
-            document_formatting_provider: true,
-            hover_provider: true,
-            position_encoding: "utf-16",
-            rename_provider: true,
-            text_document_sync: TextDocumentSync {
-                change: 1,
-                open_close: true,
-                save: true,
-            },
-        },
-        server_info: ServerInfo {
-            name: "wzi",
-            version: env!("CARGO_PKG_VERSION"),
-        },
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct ClientCapabilities {
     pub(super) document_changes: bool,
@@ -429,19 +385,6 @@ pub(super) struct ClientCapabilities {
     pub(super) completion_preselect: bool,
     pub(super) completion_kind_mask: u32,
     pub(super) prefix_typability: bool,
-}
-
-impl Default for ClientCapabilities {
-    fn default() -> Self {
-        Self {
-            document_changes: false,
-            rename_files: false,
-            code_action_literals: false,
-            completion_preselect: false,
-            completion_kind_mask: (1_u32 << 19) - 2,
-            prefix_typability: false,
-        }
-    }
 }
 
 impl ClientCapabilities {
@@ -696,8 +639,66 @@ impl ClientCapabilities {
     }
 }
 
+impl Default for ClientCapabilities {
+    fn default() -> Self {
+        Self {
+            document_changes: false,
+            rename_files: false,
+            code_action_literals: false,
+            completion_preselect: false,
+            completion_kind_mask: (1_u32 << 19) - 2,
+            prefix_typability: false,
+        }
+    }
+}
+
 #[derive(serde::Serialize)]
 pub(super) struct EmptyDiagnostics<'diagnostics> {
     pub(super) diagnostics: &'diagnostics [()],
     pub(super) uri: &'diagnostics str,
+}
+
+pub(super) fn initialize_result(capabilities: ClientCapabilities) -> InitializeResult {
+    let code_action_provider = if capabilities.code_action_literals {
+        CodeActionProvider::Options(CodeActionOptions {
+            code_action_kinds: ["quickfix"],
+        })
+    } else {
+        CodeActionProvider::Disabled(false)
+    };
+    InitializeResult {
+        capabilities: ServerCapabilities {
+            code_action_provider,
+            completion_provider: CompletionOptions {
+                trigger_characters: ["."],
+            },
+            definition_provider: true,
+            document_formatting_provider: true,
+            hover_provider: true,
+            position_encoding: "utf-16",
+            rename_provider: true,
+            text_document_sync: TextDocumentSync {
+                change: 1,
+                open_close: true,
+                save: true,
+            },
+        },
+        server_info: ServerInfo {
+            name: "wzi",
+            version: env!("CARGO_PKG_VERSION"),
+        },
+    }
+}
+
+fn text_row(formatter: &mut fmt::Formatter<'_>, label: &str, values: &[String]) -> fmt::Result {
+    write!(formatter, "{label}: ")?;
+    if let Some((first, rest)) = values.split_first() {
+        formatter.write_str(first)?;
+        for value in rest {
+            write!(formatter, ", {value}")?;
+        }
+        Ok(())
+    } else {
+        formatter.write_str("none")
+    }
 }

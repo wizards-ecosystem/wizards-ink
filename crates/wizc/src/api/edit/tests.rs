@@ -1,12 +1,82 @@
 use super::*;
+
 use crate::compiler_control::CompilerUsage;
-fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
-    crate::project::analyze_source(name, path, source).unwrap()
-}
 
 const MAIN: &str = "import values\nfn main() { let _: Int = values.answer() }\n";
 const VALUES: &str = "pub fn answer() -> Int { 41 }\n";
 const CHANGED: &str = "pub fn answer() -> Str { \"changed\" }\n";
+
+#[derive(Clone, Copy)]
+enum OwnerObservationStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct OwnerObservationBudget {
+    control: crate::compiler_control::CompilerControl,
+    polls: std::cell::Cell<usize>,
+    admissions: std::cell::Cell<usize>,
+    target: Option<(bool, usize, OwnerObservationStop)>,
+    stopped: std::cell::Cell<Option<CompilerUsage>>,
+}
+
+impl OwnerObservationBudget {
+    fn new(target: Option<(bool, usize, OwnerObservationStop)>) -> Self {
+        Self {
+            control: crate::compiler_control::CompilerControl::new(CompilerProfile::default()),
+            polls: std::cell::Cell::new(0),
+            admissions: std::cell::Cell::new(0),
+            target,
+            stopped: std::cell::Cell::new(None),
+        }
+    }
+    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
+        let Some((wanted_admission, wanted_index, kind)) = self.target else {
+            return Ok(());
+        };
+        if admission != wanted_admission || index != wanted_index {
+            return Ok(());
+        }
+        self.stopped.set(Some(self.control.usage()));
+        match kind {
+            OwnerObservationStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            OwnerObservationStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            OwnerObservationStop::Panic => panic!("owner observation stop"),
+        }
+    }
+}
+
+impl Budget for OwnerObservationBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        let index = self.polls.get() + 1;
+        self.polls.set(index);
+        self.stop(false, index)?;
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let index = self.admissions.get() + 1;
+        self.admissions.set(index);
+        self.stop(true, index)
+    }
+}
+
+fn analyze_source(name: &str, path: &str, source: String) -> ModuleData {
+    crate::project::analyze_source(name, path, source).unwrap()
+}
 
 fn session() -> Session {
     Session::from_modules(
@@ -69,6 +139,17 @@ fn assert_fresh(session: &Session) {
         ));
     }
     assert_view_binding(session.view());
+}
+
+fn edited(answer: u32) -> String {
+    format!("pub fn answer() -> Int {{ {answer} }}\n")
+}
+
+/// The roots and program versions the session's database holds.
+fn versions(session: &Session) -> (usize, usize) {
+    let counts = session.retained().arenas;
+    assert_eq!(counts.roles, 0);
+    (counts.roots, counts.programs)
 }
 
 #[test]
@@ -963,17 +1044,6 @@ fn panic_after_preparation_drops_the_candidate_without_publishing_it() {
     assert_fresh(&session);
 }
 
-fn edited(answer: u32) -> String {
-    format!("pub fn answer() -> Int {{ {answer} }}\n")
-}
-
-/// The roots and program versions the session's database holds.
-fn versions(session: &Session) -> (usize, usize) {
-    let counts = session.retained().arenas;
-    assert_eq!(counts.roles, 0);
-    (counts.roots, counts.programs)
-}
-
 /// Through the public counts, a session owns one active version and at most
 /// one spare, whatever its edits come to.
 #[test]
@@ -1206,74 +1276,6 @@ fn semantic_owners_count_active_and_spare_occurrences_and_exclude_caller_snapsho
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(session.retained(), prepared);
-}
-
-#[derive(Clone, Copy)]
-enum OwnerObservationStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct OwnerObservationBudget {
-    control: crate::compiler_control::CompilerControl,
-    polls: std::cell::Cell<usize>,
-    admissions: std::cell::Cell<usize>,
-    target: Option<(bool, usize, OwnerObservationStop)>,
-    stopped: std::cell::Cell<Option<CompilerUsage>>,
-}
-
-impl OwnerObservationBudget {
-    fn new(target: Option<(bool, usize, OwnerObservationStop)>) -> Self {
-        Self {
-            control: crate::compiler_control::CompilerControl::new(CompilerProfile::default()),
-            polls: std::cell::Cell::new(0),
-            admissions: std::cell::Cell::new(0),
-            target,
-            stopped: std::cell::Cell::new(None),
-        }
-    }
-    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
-        let Some((wanted_admission, wanted_index, kind)) = self.target else {
-            return Ok(());
-        };
-        if admission != wanted_admission || index != wanted_index {
-            return Ok(());
-        }
-        self.stopped.set(Some(self.control.usage()));
-        match kind {
-            OwnerObservationStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            OwnerObservationStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            OwnerObservationStop::Panic => panic!("owner observation stop"),
-        }
-    }
-}
-
-impl Budget for OwnerObservationBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        let index = self.polls.get() + 1;
-        self.polls.set(index);
-        self.stop(false, index)?;
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        let index = self.admissions.get() + 1;
-        self.admissions.set(index);
-        self.stop(true, index)
-    }
 }
 
 #[test]

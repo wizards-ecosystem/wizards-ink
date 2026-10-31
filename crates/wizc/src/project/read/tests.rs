@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::compiler_control::CompilerLimits;
 
 const SOURCE: &[u8] = b"// \xc3\xa9\n";
@@ -9,11 +10,6 @@ struct Observed<'bytes> {
     consumed: usize,
 }
 
-struct Interrupted<'bytes> {
-    bytes: &'bytes [u8],
-    interrupted: bool,
-}
-
 impl Read for Observed<'_> {
     fn read(&mut self, output: &mut [u8]) -> io::Result<usize> {
         let count = output.len().min(self.fragment).min(self.bytes.len());
@@ -22,6 +18,11 @@ impl Read for Observed<'_> {
         self.consumed += count;
         Ok(count)
     }
+}
+
+struct Interrupted<'bytes> {
+    bytes: &'bytes [u8],
+    interrupted: bool,
 }
 
 impl Read for Interrupted<'_> {

@@ -443,32 +443,6 @@ fn settle_machine_fixes(
     Ok(())
 }
 
-fn retire_pending_fixes(
-    request: &CompilerRequest,
-    pending: &[(String, String)],
-    capacity: u64,
-) -> Result<(), CompilerError> {
-    charge_scalar_collection_retirement_walk(request, capacity, pending.len())?;
-    for (path, source) in pending {
-        charge_owned_text_retirement_walk(request, path)?;
-        charge_owned_text_retirement_walk(request, source)?;
-    }
-    request.poll()
-}
-
-fn edit_candidate(
-    request: &CompilerRequest,
-    session: &mut Session,
-    path: &str,
-    source: &str,
-) -> Result<(), Failure> {
-    let prepared = session
-        .prepare_edit_with_request(request, path, source)?
-        .ok_or(CompilerError::Invalidated)?;
-    prepared.commit();
-    Ok(())
-}
-
 fn apply_workspace_change(
     request: &CompilerRequest,
     db: &wizc::RootDatabase,
@@ -522,6 +496,32 @@ fn apply_workspace_change(
         modules[index] = next;
     }
     Ok(())
+}
+
+fn edit_candidate(
+    request: &CompilerRequest,
+    session: &mut Session,
+    path: &str,
+    source: &str,
+) -> Result<(), Failure> {
+    let prepared = session
+        .prepare_edit_with_request(request, path, source)?
+        .ok_or(CompilerError::Invalidated)?;
+    prepared.commit();
+    Ok(())
+}
+
+fn retire_pending_fixes(
+    request: &CompilerRequest,
+    pending: &[(String, String)],
+    capacity: u64,
+) -> Result<(), CompilerError> {
+    charge_scalar_collection_retirement_walk(request, capacity, pending.len())?;
+    for (path, source) in pending {
+        charge_owned_text_retirement_walk(request, path)?;
+        charge_owned_text_retirement_walk(request, source)?;
+    }
+    request.poll()
 }
 
 fn module_index_with_request(

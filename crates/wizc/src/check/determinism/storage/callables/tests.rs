@@ -1,3 +1,7 @@
+use std::cell::{Cell, RefCell};
+use std::cmp::Ordering;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::determinism::ExprId;
 use crate::check::determinism::storage::{
     BindingBatch, CallableTarget, CallableValueId, CaptureSnapshot, Workspace,
@@ -6,12 +10,137 @@ use crate::check::transaction::retire;
 use crate::check::types::{BuiltinId, FnId, ModuleId};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
-use std::cmp::Ordering;
-
-use std::cell::{Cell, RefCell};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct CallableStorageState {
+    targets: usize,
+    target_capacity: u64,
+    records: usize,
+    record_capacity: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct ClosureStorageState {
+    callables: CallableStorageState,
+    bindings: (usize, u64, usize, u64),
+}
+
+#[derive(Clone, Copy)]
+enum InjectedStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct PollBudget {
+    control: CompilerControl,
+    target: Option<(usize, InjectedStop)>,
+    polls: Cell<usize>,
+    triggered: Cell<bool>,
+}
+
+impl PollBudget {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
+        Self {
+            control: unlimited(),
+            target,
+            polls: Cell::new(0),
+            triggered: Cell::new(false),
+        }
+    }
+}
+
+impl Budget for PollBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        let Some((target, stop)) = self.target else {
+            return self.control.poll();
+        };
+        if poll != target {
+            return self.control.poll();
+        }
+        self.triggered.set(true);
+        match stop {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            InjectedStop::Panic => panic!("injected callable poll {target}"),
+        }
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, InjectedStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
+        Self {
+            control: unlimited(),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.work(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        match stop {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            InjectedStop::Panic => panic!("injected callable admission {target}"),
+        }
+    }
+}
 
 fn unlimited() -> CompilerControl {
     CompilerControl::new(CompilerProfile::default())
@@ -27,20 +156,6 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
         .validate()
         .unwrap(),
     )
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct CallableStorageState {
-    targets: usize,
-    target_capacity: u64,
-    records: usize,
-    record_capacity: u64,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct ClosureStorageState {
-    callables: CallableStorageState,
-    bindings: (usize, u64, usize, u64),
 }
 
 fn callable_storage_state(workspace: &Workspace<'_>) -> CallableStorageState {
@@ -130,6 +245,49 @@ fn merge_fixture() -> (Workspace<'static>, CallableValueId, CallableValueId) {
     (workspace, left, right)
 }
 
+fn capture_snapshot(workspace: &mut Workspace<'static>, budget: &dyn Budget) -> CaptureSnapshot {
+    let mut captures = workspace.begin_captures(budget).unwrap();
+    workspace
+        .push_capture(budget, &mut captures, None, None)
+        .unwrap();
+    workspace.finish_capture_build(budget, captures).unwrap()
+}
+
+fn closure(
+    workspace: &mut Workspace<'static>,
+    budget: &dyn Budget,
+    captures: CaptureSnapshot,
+) -> CallableValueId {
+    closure_at(workspace, budget, ModuleId(7), ExprId(11), captures)
+}
+
+fn closure_at(
+    workspace: &mut Workspace<'static>,
+    budget: &dyn Budget,
+    module: ModuleId,
+    expr: ExprId,
+    captures: CaptureSnapshot,
+) -> CallableValueId {
+    workspace
+        .callable_single(
+            budget,
+            CallableTarget::Closure {
+                module,
+                expr,
+                captures,
+            },
+        )
+        .unwrap()
+}
+
+fn assert_stopped<R>(stop: InjectedStop, run: impl FnOnce() -> Result<R, CompilerError>) {
+    match stop {
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+}
+
 #[test]
 fn singleton_duplicates_collapse_to_the_existing_record() {
     let budget = unlimited();
@@ -167,41 +325,6 @@ fn alternating_unions_do_not_double_the_same_target_set() {
         assert_eq!(callable_storage_state(&workspace), stable);
     }
     retire::finish(&budget, workspace, Ok(())).unwrap();
-}
-
-fn capture_snapshot(workspace: &mut Workspace<'static>, budget: &dyn Budget) -> CaptureSnapshot {
-    let mut captures = workspace.begin_captures(budget).unwrap();
-    workspace
-        .push_capture(budget, &mut captures, None, None)
-        .unwrap();
-    workspace.finish_capture_build(budget, captures).unwrap()
-}
-
-fn closure(
-    workspace: &mut Workspace<'static>,
-    budget: &dyn Budget,
-    captures: CaptureSnapshot,
-) -> CallableValueId {
-    closure_at(workspace, budget, ModuleId(7), ExprId(11), captures)
-}
-
-fn closure_at(
-    workspace: &mut Workspace<'static>,
-    budget: &dyn Budget,
-    module: ModuleId,
-    expr: ExprId,
-    captures: CaptureSnapshot,
-) -> CallableValueId {
-    workspace
-        .callable_single(
-            budget,
-            CallableTarget::Closure {
-                module,
-                expr,
-                captures,
-            },
-        )
-        .unwrap()
 }
 
 #[test]
@@ -356,73 +479,6 @@ fn canonical_union_has_exact_and_one_under_resource_boundaries() {
     }
 }
 
-#[derive(Clone, Copy)]
-enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct PollBudget {
-    control: CompilerControl,
-    target: Option<(usize, InjectedStop)>,
-    polls: Cell<usize>,
-    triggered: Cell<bool>,
-}
-
-impl PollBudget {
-    fn new(target: Option<(usize, InjectedStop)>) -> Self {
-        Self {
-            control: unlimited(),
-            target,
-            polls: Cell::new(0),
-            triggered: Cell::new(false),
-        }
-    }
-}
-
-impl Budget for PollBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        let Some((target, stop)) = self.target else {
-            return self.control.poll();
-        };
-        if poll != target {
-            return self.control.poll();
-        }
-        self.triggered.set(true);
-        match stop {
-            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            InjectedStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            InjectedStop::Panic => panic!("injected callable poll {target}"),
-        }
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-fn assert_stopped<R>(stop: InjectedStop, run: impl FnOnce() -> Result<R, CompilerError>) {
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
-}
-
 #[test]
 fn every_union_poll_preserves_callable_storage_on_abnormal_exit() {
     let (mut success_workspace, success_left, success_right) = merge_fixture();
@@ -488,63 +544,6 @@ fn every_closure_poll_preserves_callable_and_capture_storage_on_abnormal_exit() 
                 .unwrap();
             assert_single_closure(&workspace, &seed, callable);
             retire::finish(&seed, workspace, Ok(())).unwrap();
-        }
-    }
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: Option<(usize, InjectedStop)>,
-    seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-}
-
-impl AdmissionBudget {
-    fn new(target: Option<(usize, InjectedStop)>) -> Self {
-        Self {
-            control: unlimited(),
-            target,
-            seen: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.work(work)?;
-        self.admitted.borrow_mut().push(work);
-        let seen = self.seen.get() + 1;
-        self.seen.set(seen);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if seen != target {
-            return Ok(());
-        }
-        match stop {
-            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            InjectedStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            InjectedStop::Panic => panic!("injected callable admission {target}"),
         }
     }
 }

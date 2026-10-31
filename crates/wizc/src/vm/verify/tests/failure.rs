@@ -1,5 +1,6 @@
-use super::super::*;
 use crate::vm::code::{FailureOrigin, FailureProbePhase, FailureSiteId, FailureSiteKind};
+
+use super::super::*;
 
 fn compiled() -> Program {
     let source = include_str!("../../../../../../examples/v0.2/resources.wzi");

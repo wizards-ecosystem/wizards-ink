@@ -1,9 +1,160 @@
+mod driver;
+
 use super::*;
+
 use crate::execution::{ExecutionOptions, ResourceLimit};
 use crate::project::{self, ModuleData};
 use crate::runtime::RuntimeDriver;
 
-mod driver;
+const ENTRY: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");
+const CHAIN: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/chain-01.wzi");
+const VALUES: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/values-01.wzi");
+const SEQUENTIAL: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/sequential-01.wzi");
+const CLEANUP: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/cleanup-01.wzi");
+const TRANSFERRED: &str =
+    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/transferred-01.wzi");
+const TERMINATION_CLEANUP: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/guest_depth_tree/termination-cleanup-01.wzi"
+);
+const NESTED_TERMINATION_CLEANUP: &str = include_str!(
+    "../../../tests/fixtures/embedded/programs/guest_depth_tree/nested-termination-cleanup-01.wzi"
+);
+
+pub(super) fn profile(max_call_depth: u32) -> ExecutionProfile {
+    ExecutionOptions { max_call_depth }
+        .validate()
+        .expect("supported limit")
+}
+
+pub(super) fn load(source: &str) -> (Vec<ModuleData>, Checked) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    for module in &modules {
+        assert!(
+            module.syntax_diagnostics().is_empty(),
+            "{:?}",
+            module.syntax_diagnostics()
+        );
+    }
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        !checked.has_errors(),
+        "{:?}",
+        checked.module_tables()[0].diagnostics
+    );
+    (modules, checked)
+}
+
+pub(super) fn named(checked: &Checked, name: &str) -> FnId {
+    let index = checked
+        .world
+        .fns
+        .iter()
+        .position(|function| function.module == checked.entry && function.name == name)
+        .expect("fixture entry exists");
+    FnId(index as u32)
+}
+
+fn run(source: &str, limit: u32, name: &str) -> (String, Flow<Value>) {
+    let (modules, checked) = load(source);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let result = {
+        let mut driver =
+            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
+        let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(limit))
+            .expect("matching driver profile");
+        let result = interp.call_named_fn(named(&checked, name));
+        assert_eq!(
+            interp.depth.active(),
+            0,
+            "entry cleanup retires all guest permits"
+        );
+        assert!(interp.stack.is_empty());
+        result
+    };
+    assert!(err.is_empty());
+    (String::from_utf8(out).expect("text output"), result)
+}
+
+pub(super) fn failure(result: Flow<Value>) -> Panic {
+    match result {
+        Err(signal) => match *signal {
+            Signal::Panic(panic) => panic,
+            _ => panic!("only abnormal failure escapes the entry"),
+        },
+        Ok(_) => panic!("expected a refused call"),
+    }
+}
+
+fn resource_limit<'panic>(
+    panic: &'panic Panic,
+    limit: u32,
+    attempted: u64,
+    callee: &str,
+) -> &'panic ResourceLimit {
+    let FailureCause::ResourceLimit(detail) = &panic.cause else {
+        panic!("expected a resource limit: {panic:?}");
+    };
+    assert_eq!(detail.limit, limit);
+    assert_eq!(detail.attempted, attempted);
+    assert_eq!(detail.task, TaskKey::ROOT);
+    assert_eq!(detail.callee.name, callee);
+    assert_eq!(
+        panic.message,
+        format!("resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})")
+    );
+    detail
+}
+
+fn replacement_read(checked: &Checked, body: ExprId, module: ModuleId) -> (ExprId, u32) {
+    let reads = checked
+        .tables(module)
+        .name_res
+        .iter()
+        .filter_map(|(expr, res)| match res {
+            NameRes::Local(slot) if checked.replacement_read(module, body, *expr, *slot) => {
+                Some((*expr, *slot))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(reads.len(), 1);
+    reads[0]
+}
+
+fn concat_builder_counters(
+    n: u32,
+    element: &str,
+    alias: bool,
+) -> crate::interp::heap::RuntimeCounters {
+    let snapshot = if alias {
+        "let seen = out\n        "
+    } else {
+        ""
+    };
+    let source = format!(
+        "fn main() uses io {{\n    var out = List<{element}>()\n    for i in 0..{n} {{\n        {snapshot}out = out.concat([{}])\n    }}\n    print(\"{{out.len()}}\")\n}}\n",
+        if element == "Int" { "i" } else { "[i]" }
+    );
+    crate::interp::heap::reset_counters();
+    let (output, result) = run(&source, 8, "main");
+    let counters = crate::interp::heap::counters();
+    crate::interp::heap::stop_counters();
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(output, format!("{n}\n"));
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
+    counters
+}
 
 #[test]
 fn consuming_cursor_is_disposed_before_its_frame_retires() {
@@ -484,115 +635,6 @@ fn main() uses io {{ let selected = make()[1..end()] }}
         assert_eq!(out, trace);
         assert_eq!(result.is_err(), failed);
     }
-}
-
-const ENTRY: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/entry-01.wzi");
-const CHAIN: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/chain-01.wzi");
-const VALUES: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/values-01.wzi");
-const SEQUENTIAL: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/sequential-01.wzi");
-const CLEANUP: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/cleanup-01.wzi");
-const TRANSFERRED: &str =
-    include_str!("../../../tests/fixtures/embedded/programs/guest_depth_tree/transferred-01.wzi");
-const TERMINATION_CLEANUP: &str = include_str!(
-    "../../../tests/fixtures/embedded/programs/guest_depth_tree/termination-cleanup-01.wzi"
-);
-const NESTED_TERMINATION_CLEANUP: &str = include_str!(
-    "../../../tests/fixtures/embedded/programs/guest_depth_tree/nested-termination-cleanup-01.wzi"
-);
-
-pub(super) fn profile(max_call_depth: u32) -> ExecutionProfile {
-    ExecutionOptions { max_call_depth }
-        .validate()
-        .expect("supported limit")
-}
-
-pub(super) fn load(source: &str) -> (Vec<ModuleData>, Checked) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
-    for module in &modules {
-        assert!(
-            module.syntax_diagnostics().is_empty(),
-            "{:?}",
-            module.syntax_diagnostics()
-        );
-    }
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(
-        !checked.has_errors(),
-        "{:?}",
-        checked.module_tables()[0].diagnostics
-    );
-    (modules, checked)
-}
-
-pub(super) fn named(checked: &Checked, name: &str) -> FnId {
-    let index = checked
-        .world
-        .fns
-        .iter()
-        .position(|function| function.module == checked.entry && function.name == name)
-        .expect("fixture entry exists");
-    FnId(index as u32)
-}
-
-fn run(source: &str, limit: u32, name: &str) -> (String, Flow<Value>) {
-    let (modules, checked) = load(source);
-    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let result = {
-        let mut driver =
-            crate::runtime::ProductionDriver::new(Vec::new(), TEST_SEED, &mut out, &mut err);
-        let mut interp = Interp::with_profile(&checked, &units, &mut driver, profile(limit))
-            .expect("matching driver profile");
-        let result = interp.call_named_fn(named(&checked, name));
-        assert_eq!(
-            interp.depth.active(),
-            0,
-            "entry cleanup retires all guest permits"
-        );
-        assert!(interp.stack.is_empty());
-        result
-    };
-    assert!(err.is_empty());
-    (String::from_utf8(out).expect("text output"), result)
-}
-
-pub(super) fn failure(result: Flow<Value>) -> Panic {
-    match result {
-        Err(signal) => match *signal {
-            Signal::Panic(panic) => panic,
-            _ => panic!("only abnormal failure escapes the entry"),
-        },
-        Ok(_) => panic!("expected a refused call"),
-    }
-}
-
-fn resource_limit<'panic>(
-    panic: &'panic Panic,
-    limit: u32,
-    attempted: u64,
-    callee: &str,
-) -> &'panic ResourceLimit {
-    let FailureCause::ResourceLimit(detail) = &panic.cause else {
-        panic!("expected a resource limit: {panic:?}");
-    };
-    assert_eq!(detail.limit, limit);
-    assert_eq!(detail.attempted, attempted);
-    assert_eq!(detail.task, TaskKey::ROOT);
-    assert_eq!(detail.callee.name, callee);
-    assert_eq!(
-        panic.message,
-        format!("resource limit reached: guest-call-depth (limit {limit}, attempted {attempted})")
-    );
-    detail
 }
 
 #[test]
@@ -1259,22 +1301,6 @@ fn copy_inout_cell_stays_observable_during_callback_reentry() {
     assert_eq!(output, "[1]\n[1, 2]\n[3]\n[3, 4]\n7\n[7, 8]\n");
 }
 
-fn replacement_read(checked: &Checked, body: ExprId, module: ModuleId) -> (ExprId, u32) {
-    let reads = checked
-        .tables(module)
-        .name_res
-        .iter()
-        .filter_map(|(expr, res)| match res {
-            NameRes::Local(slot) if checked.replacement_read(module, body, *expr, *slot) => {
-                Some((*expr, *slot))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(reads.len(), 1);
-    reads[0]
-}
-
 #[test]
 fn proved_replacement_moves_the_direct_owner_and_preserves_real_aliases() {
     let (modules, checked) = load("fn main() {\n var values = [1]\n values = values\n}");
@@ -1411,31 +1437,6 @@ fn main() uses io {
     assert_eq!(panic.message, "division by zero");
     assert_eq!(panic.suppressed.len(), 1);
     assert_eq!(panic.suppressed[0].message, "close");
-}
-
-fn concat_builder_counters(
-    n: u32,
-    element: &str,
-    alias: bool,
-) -> crate::interp::heap::RuntimeCounters {
-    let snapshot = if alias {
-        "let seen = out\n        "
-    } else {
-        ""
-    };
-    let source = format!(
-        "fn main() uses io {{\n    var out = List<{element}>()\n    for i in 0..{n} {{\n        {snapshot}out = out.concat([{}])\n    }}\n    print(\"{{out.len()}}\")\n}}\n",
-        if element == "Int" { "i" } else { "[i]" }
-    );
-    crate::interp::heap::reset_counters();
-    let (output, result) = run(&source, 8, "main");
-    let counters = crate::interp::heap::counters();
-    crate::interp::heap::stop_counters();
-    assert!(result.is_ok(), "{result:?}");
-    assert_eq!(output, format!("{n}\n"));
-    assert_eq!(counters.live, 0, "{counters:?}");
-    assert_eq!(counters.allocations, counters.logical_frees, "{counters:?}");
-    counters
 }
 
 #[test]

@@ -11,6 +11,7 @@
 //! sequenced, never what it means.
 
 mod failures;
+
 pub use failures::{
     FailureMetadata, FailureOrigin, FailureProbe, FailureProbePhase, FailureSite, FailureSiteId,
     FailureSiteKind,
@@ -25,11 +26,11 @@ use crate::check::world::Builtin;
 use crate::numeric::{FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
 use crate::span::Span;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct BodyId(pub u32);
-
 /// A register: an index into the current frame's window.
 pub type Reg = u32;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct BodyId(pub u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ScalarType {
@@ -51,15 +52,6 @@ impl ScalarType {
             NumKind::Int(kind) if kind.bits() <= 64 => Some(Self::Fixed(kind)),
             NumKind::Int(_) => None,
             NumKind::Raw(kind) => Some(Self::Raw(kind)),
-        }
-    }
-}
-
-impl Number {
-    pub fn kind(self) -> NumKind {
-        match self {
-            Self::Fixed(value) => NumKind::Int(value.kind()),
-            Self::Raw(value) => NumKind::Raw(value.kind()),
         }
     }
 }
@@ -176,14 +168,6 @@ impl CleanupPlan {
     };
 }
 
-/// A scope plan is its own resume plan.
-pub(crate) fn resume_plan(cleanups: &[CleanupPlan], plan: u32) -> u32 {
-    match cleanups[plan as usize].kind {
-        PlanKind::Scope => plan,
-        PlanKind::PendingCall { resume } => resume,
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Callee {
     Fn(FnId),
@@ -201,6 +185,15 @@ pub enum Callee {
 pub enum Number {
     Fixed(FixedInt),
     Raw(RawFloat),
+}
+
+impl Number {
+    pub fn kind(self) -> NumKind {
+        match self {
+            Self::Fixed(value) => NumKind::Int(value.kind()),
+            Self::Raw(value) => NumKind::Raw(value.kind()),
+        }
+    }
 }
 
 /// An operator on one fixed-width integer or raw float domain, or a bit
@@ -551,6 +544,27 @@ pub struct Body {
     pub retires_argument: bool,
 }
 
+impl Body {
+    pub(crate) fn param_count(&self) -> u32 {
+        self.params.len() as u32
+    }
+
+    pub(crate) fn enters_copy(&self, pc: usize) -> bool {
+        self.copy_calls.binary_search(&(pc as u32)).is_ok()
+    }
+
+    pub(crate) fn has_linear(&self) -> bool {
+        self.params
+            .iter()
+            .any(|param| param.ownership == OwnershipClass::Linear)
+            || self
+                .captures
+                .iter()
+                .any(|capture| capture.ownership == OwnershipClass::Linear)
+            || self.result_ownership.contains(&OwnershipClass::Linear)
+    }
+}
+
 #[derive(Debug)]
 pub struct Program {
     pub(crate) bodies: Vec<Body>,
@@ -581,45 +595,6 @@ pub struct Program {
     pub(crate) checked_identity: Option<Arc<()>>,
     #[cfg(not(target_family = "wasm"))]
     pub(crate) identity: Arc<()>,
-}
-
-/// Path, writeback and plan entry zero are the shared empty entries.
-impl Default for Program {
-    fn default() -> Self {
-        Self {
-            bodies: Vec::new(),
-            builtins: Vec::new(),
-            decompositions: Vec::new(),
-            dictionary_calls: Vec::new(),
-            enum_variant_arities: Vec::new(),
-            fns: Vec::new(),
-            copy_fns: Vec::new(),
-            copy_closure_bodies: std::collections::HashMap::new(),
-            copy_of: std::collections::HashMap::new(),
-            default_fns: std::collections::HashMap::new(),
-            tests: Vec::new(),
-            consts: Vec::new(),
-            strings: Vec::new(),
-            numbers: Vec::new(),
-            specs: Vec::new(),
-            paths: vec![Vec::new()],
-            captures: Vec::new(),
-            writebacks: vec![Vec::new()],
-            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
-            closure_bodies: std::collections::HashMap::new(),
-            checked_identity: None,
-            #[cfg(not(target_family = "wasm"))]
-            identity: Arc::new(()),
-        }
-    }
-}
-
-/// Where one capture of a closure comes from, and how it is held.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum CaptureSrc {
-    Shared(Root),
-    Boxed(Root),
-    Snapshot(Operand),
 }
 
 impl Program {
@@ -820,23 +795,49 @@ impl Program {
     }
 }
 
-impl Body {
-    pub(crate) fn param_count(&self) -> u32 {
-        self.params.len() as u32
+/// Path, writeback and plan entry zero are the shared empty entries.
+impl Default for Program {
+    fn default() -> Self {
+        Self {
+            bodies: Vec::new(),
+            builtins: Vec::new(),
+            decompositions: Vec::new(),
+            dictionary_calls: Vec::new(),
+            enum_variant_arities: Vec::new(),
+            fns: Vec::new(),
+            copy_fns: Vec::new(),
+            copy_closure_bodies: std::collections::HashMap::new(),
+            copy_of: std::collections::HashMap::new(),
+            default_fns: std::collections::HashMap::new(),
+            tests: Vec::new(),
+            consts: Vec::new(),
+            strings: Vec::new(),
+            numbers: Vec::new(),
+            specs: Vec::new(),
+            paths: vec![Vec::new()],
+            captures: Vec::new(),
+            writebacks: vec![Vec::new()],
+            cleanups: vec![CleanupPlan::EMPTY_SCOPE],
+            closure_bodies: std::collections::HashMap::new(),
+            checked_identity: None,
+            #[cfg(not(target_family = "wasm"))]
+            identity: Arc::new(()),
+        }
     }
+}
 
-    pub(crate) fn enters_copy(&self, pc: usize) -> bool {
-        self.copy_calls.binary_search(&(pc as u32)).is_ok()
-    }
+/// Where one capture of a closure comes from, and how it is held.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CaptureSrc {
+    Shared(Root),
+    Boxed(Root),
+    Snapshot(Operand),
+}
 
-    pub(crate) fn has_linear(&self) -> bool {
-        self.params
-            .iter()
-            .any(|param| param.ownership == OwnershipClass::Linear)
-            || self
-                .captures
-                .iter()
-                .any(|capture| capture.ownership == OwnershipClass::Linear)
-            || self.result_ownership.contains(&OwnershipClass::Linear)
+/// A scope plan is its own resume plan.
+pub(crate) fn resume_plan(cleanups: &[CleanupPlan], plan: u32) -> u32 {
+    match cleanups[plan as usize].kind {
+        PlanKind::Scope => plan,
+        PlanKind::PendingCall { resume } => resume,
     }
 }

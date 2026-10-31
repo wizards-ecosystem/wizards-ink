@@ -99,110 +99,6 @@ impl BodyResult {
     }
 }
 
-fn merge_map<K: Copy + Eq + Hash, V>(
-    budget: &dyn Budget,
-    source: &mut HashMap<K, V>,
-    target: &mut HashMap<K, V>,
-    storage: &MapStorage,
-) -> Result<(), CompilerError> {
-    for key in source.keys() {
-        budget.lookup(std::mem::size_of::<K>() as u64)?;
-        if target.contains_key(key) {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-    }
-    let capacity = storage.prepare_reserve_insertions(budget, target, source.len())?;
-    budget.work(source.len() as u64)?;
-    budget.poll()?;
-    capacity.commit();
-    target.extend(source.drain());
-    Ok(())
-}
-
-pub(super) fn merge_vec<T>(
-    budget: &dyn Budget,
-    source: &mut Vec<T>,
-    target: &mut Vec<T>,
-    capacity: &Cell<u64>,
-) -> Result<(), CompilerError> {
-    let required = target
-        .len()
-        .checked_add(source.len())
-        .ok_or_else(|| budget.overflow_error())?;
-    let mut next = capacity.get();
-    reserve_vec(budget, target, &mut next, required)?;
-    budget.work(source.len() as u64)?;
-    budget.poll()?;
-    capacity.set(next);
-    target.append(source);
-    Ok(())
-}
-
-fn merge_set<K: Copy + Eq + Hash>(
-    budget: &dyn Budget,
-    source: &mut HashSet<K>,
-    target: &mut HashSet<K>,
-    capacity: &Cell<u64>,
-) -> Result<(), CompilerError> {
-    let required = target
-        .len()
-        .checked_add(source.len())
-        .ok_or_else(|| budget.overflow_error())?;
-    let mut next = capacity.get();
-    reserve_set(budget, target, &mut next, required)?;
-    budget.work(source.len() as u64)?;
-    budget.poll()?;
-    capacity.set(next);
-    target.extend(source.drain());
-    Ok(())
-}
-
-fn assemble(
-    budget: &dyn Budget,
-    source: &mut ModuleTables,
-    target: &mut ModuleTables,
-    storage: &TableStorage,
-) -> Result<(), CompilerError> {
-    macro_rules! fields {
-        (maps($($map:ident),*), sets($($set:ident),*), vectors($($vector:ident),*)) => {
-            let ModuleTables { $($map,)* $($set,)* $($vector,)* } = source;
-            $(merge_map(budget, $map, &mut target.$map, &storage.$map)?;)*
-            $(merge_set(budget, $set, &mut target.$set, &storage.$set)?;)*
-            $(merge_vec(budget, $vector, &mut target.$vector, &storage.$vector)?;)*
-        };
-    }
-    fields!(
-        maps(
-            name_res,
-            marked_names,
-            storage_roots,
-            call_res,
-            call_type_args,
-            dictionaries,
-            field_res,
-            index_kind,
-            pat_res,
-            iter_slots,
-            bodies,
-            closures,
-            opt_flatten,
-            linear_exprs,
-            linear_temps,
-            linear_pats,
-            drops,
-            unwind_drops,
-            pre_call_drops,
-            writeback_drops,
-            fn_flows,
-            expr_tys,
-            pat_tys
-        ),
-        sets(float_exprs, hole_owed),
-        vectors(diagnostics, bindings, holes)
-    );
-    budget.poll()
-}
-
 pub(super) struct StoredBody {
     key: Arc<super::identity::Identity>,
     source: String,
@@ -394,22 +290,128 @@ impl StoredBody {
     }
 }
 
+impl retire::Retirement for StoredBody {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::frozen_work(budget, &self.retirement_work)
+    }
+}
+
 impl retire::Retirement for Arc<FrozenBodyResult> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(1)?;
         retire::add(budget, 2, retire::record(budget, [&self.tables])?)
     }
 }
-impl retire::Retirement for StoredBody {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::frozen_work(budget, &self.retirement_work)
-    }
-}
+
 impl retire::Retirement for Arc<StoredBody> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(1)?;
         retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
     }
+}
+
+pub(super) fn merge_vec<T>(
+    budget: &dyn Budget,
+    source: &mut Vec<T>,
+    target: &mut Vec<T>,
+    capacity: &Cell<u64>,
+) -> Result<(), CompilerError> {
+    let required = target
+        .len()
+        .checked_add(source.len())
+        .ok_or_else(|| budget.overflow_error())?;
+    let mut next = capacity.get();
+    reserve_vec(budget, target, &mut next, required)?;
+    budget.work(source.len() as u64)?;
+    budget.poll()?;
+    capacity.set(next);
+    target.append(source);
+    Ok(())
+}
+
+fn assemble(
+    budget: &dyn Budget,
+    source: &mut ModuleTables,
+    target: &mut ModuleTables,
+    storage: &TableStorage,
+) -> Result<(), CompilerError> {
+    macro_rules! fields {
+        (maps($($map:ident),*), sets($($set:ident),*), vectors($($vector:ident),*)) => {
+            let ModuleTables { $($map,)* $($set,)* $($vector,)* } = source;
+            $(merge_map(budget, $map, &mut target.$map, &storage.$map)?;)*
+            $(merge_set(budget, $set, &mut target.$set, &storage.$set)?;)*
+            $(merge_vec(budget, $vector, &mut target.$vector, &storage.$vector)?;)*
+        };
+    }
+    fields!(
+        maps(
+            name_res,
+            marked_names,
+            storage_roots,
+            call_res,
+            call_type_args,
+            dictionaries,
+            field_res,
+            index_kind,
+            pat_res,
+            iter_slots,
+            bodies,
+            closures,
+            opt_flatten,
+            linear_exprs,
+            linear_temps,
+            linear_pats,
+            drops,
+            unwind_drops,
+            pre_call_drops,
+            writeback_drops,
+            fn_flows,
+            expr_tys,
+            pat_tys
+        ),
+        sets(float_exprs, hole_owed),
+        vectors(diagnostics, bindings, holes)
+    );
+    budget.poll()
+}
+
+fn merge_map<K: Copy + Eq + Hash, V>(
+    budget: &dyn Budget,
+    source: &mut HashMap<K, V>,
+    target: &mut HashMap<K, V>,
+    storage: &MapStorage,
+) -> Result<(), CompilerError> {
+    for key in source.keys() {
+        budget.lookup(std::mem::size_of::<K>() as u64)?;
+        if target.contains_key(key) {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+    }
+    let capacity = storage.prepare_reserve_insertions(budget, target, source.len())?;
+    budget.work(source.len() as u64)?;
+    budget.poll()?;
+    capacity.commit();
+    target.extend(source.drain());
+    Ok(())
+}
+
+fn merge_set<K: Copy + Eq + Hash>(
+    budget: &dyn Budget,
+    source: &mut HashSet<K>,
+    target: &mut HashSet<K>,
+    capacity: &Cell<u64>,
+) -> Result<(), CompilerError> {
+    let required = target
+        .len()
+        .checked_add(source.len())
+        .ok_or_else(|| budget.overflow_error())?;
+    let mut next = capacity.get();
+    reserve_set(budget, target, &mut next, required)?;
+    budget.work(source.len() as u64)?;
+    budget.poll()?;
+    capacity.set(next);
+    target.extend(source.drain());
+    Ok(())
 }
 
 #[cfg(test)]

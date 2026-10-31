@@ -6,8 +6,6 @@ mod oracle;
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 
-use model::{Artifact, Cache, Lease, Model, Terminal, Upload};
-use oracle::Scenario;
 use wizc::check::Checked;
 use wizc::execution::{ExecutionOptions, ExecutionProfile, FailureCause};
 use wizc::interp::{ModuleUnit, Panic};
@@ -19,11 +17,21 @@ use wizc::vm::fault_matrix::{
 };
 use wizc::vm::{self, Program, Vm};
 
+use model::{Artifact, Cache, Lease, Model, Terminal, Upload};
+use oracle::Scenario;
+
 const APPLICATION: &str = include_str!("../../../evals/backend-artifact-store/main.wzi");
 const WRONG: &str = include_str!(
     "fixtures/embedded/programs/backend_artifact_store/publication_after_failed_dependency.wzi"
 );
 const SEED: u64 = 41;
+
+struct DirectRun {
+    driver: SimulationDriver,
+    failure: Option<Panic>,
+    coverage: Report,
+    refusal: Option<fault_matrix::MatrixLimit>,
+}
 
 fn with_program<T>(
     source: &str,
@@ -241,6 +249,86 @@ fn assert_baseline(scenario: Scenario, facts: &CaseFacts) {
     }
 }
 
+fn direct(
+    program: &Program,
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+    scenario: Scenario,
+    profile: ExecutionProfile,
+    options: Option<MatrixOptions>,
+    faults: Vec<ScriptedFault>,
+) -> DirectRun {
+    let mut driver = scenario.world().driver(SEED, profile);
+    for fault in faults {
+        driver.script_fault(fault);
+    }
+    let (failure, coverage, refusal) = {
+        let mut machine = Vm::new_with_profile(program, checked, &mut driver, profile).unwrap();
+        machine.enable_coverage().unwrap();
+        if let Some(options) = options {
+            machine.bound_matrix(options).unwrap();
+        }
+        let failure = machine
+            .call_test(test_index(checked, scenario))
+            .err()
+            .map(|failure| *failure);
+        let refusal = machine.matrix_refusal().cloned();
+        let coverage = machine.take_coverage(units).unwrap().unwrap();
+        (failure, coverage, refusal)
+    };
+    driver.finish();
+    DirectRun {
+        driver,
+        failure,
+        coverage,
+        refusal,
+    }
+}
+
+fn review_direct(scenario: Scenario, run: &DirectRun) -> Model {
+    oracle::review_trace(
+        scenario,
+        run.driver.host_occurrences(),
+        &texts(&run.driver.files),
+        &run.driver.stdout,
+        &run.driver.stderr,
+        run.failure.is_some() || run.refusal.is_some(),
+    )
+}
+
+fn retain_direct(name: &str, run: &DirectRun) {
+    let recording = run.driver.recording();
+    retain(
+        name,
+        &serde_json::json!({
+            "failure": run.failure.as_ref().map(Panic::to_json),
+            "stdout": run.driver.stdout,
+            "stderr": run.driver.stderr,
+            "files": texts(&run.driver.files),
+            "hostOccurrences": run.driver.host_occurrences(),
+            "faultFiles": run.driver.fault_files().map(texts),
+            "appliedFaults": run.driver.applied_faults(),
+            "coverage": run.coverage,
+            "refusal": run.refusal,
+            "recording": {
+                "seed": recording.seed,
+                "maxCallDepth": recording.profile().max_call_depth(),
+                "decisions": recording.decisions,
+                "effects": recording.effects,
+            },
+        }),
+    );
+}
+
+fn exact_fault(target: &HostOccurrence) -> ScriptedFault {
+    ScriptedFault::at_host_occurrence(
+        target,
+        ErrorKind::PermissionDenied,
+        "named backend boundary",
+    )
+    .unwrap()
+}
+
 #[test]
 fn finite_workloads_qualify_every_baseline_occurrence_and_fresh_persistence() {
     with_program(APPLICATION, |program, checked, units| {
@@ -368,84 +456,6 @@ fn real_wrong_program_is_assessed_even_when_publication_has_no_net_delta() {
         assert!(case.facts.post_fault_file_changes.is_empty());
         assert!(case.facts.host_occurrences.iter().any(|occurrence| matches!(&occurrence.request, HostRequest::WriteText { path, .. } if path == "releases/alpha") && occurrence.error.is_none()));
     });
-}
-
-struct DirectRun {
-    driver: SimulationDriver,
-    failure: Option<Panic>,
-    coverage: Report,
-    refusal: Option<fault_matrix::MatrixLimit>,
-}
-
-fn direct(
-    program: &Program,
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-    scenario: Scenario,
-    profile: ExecutionProfile,
-    options: Option<MatrixOptions>,
-    faults: Vec<ScriptedFault>,
-) -> DirectRun {
-    let mut driver = scenario.world().driver(SEED, profile);
-    for fault in faults {
-        driver.script_fault(fault);
-    }
-    let (failure, coverage, refusal) = {
-        let mut machine = Vm::new_with_profile(program, checked, &mut driver, profile).unwrap();
-        machine.enable_coverage().unwrap();
-        if let Some(options) = options {
-            machine.bound_matrix(options).unwrap();
-        }
-        let failure = machine
-            .call_test(test_index(checked, scenario))
-            .err()
-            .map(|failure| *failure);
-        let refusal = machine.matrix_refusal().cloned();
-        let coverage = machine.take_coverage(units).unwrap().unwrap();
-        (failure, coverage, refusal)
-    };
-    driver.finish();
-    DirectRun {
-        driver,
-        failure,
-        coverage,
-        refusal,
-    }
-}
-
-fn review_direct(scenario: Scenario, run: &DirectRun) -> Model {
-    oracle::review_trace(
-        scenario,
-        run.driver.host_occurrences(),
-        &texts(&run.driver.files),
-        &run.driver.stdout,
-        &run.driver.stderr,
-        run.failure.is_some() || run.refusal.is_some(),
-    )
-}
-
-fn retain_direct(name: &str, run: &DirectRun) {
-    let recording = run.driver.recording();
-    retain(
-        name,
-        &serde_json::json!({
-            "failure": run.failure.as_ref().map(Panic::to_json),
-            "stdout": run.driver.stdout,
-            "stderr": run.driver.stderr,
-            "files": texts(&run.driver.files),
-            "hostOccurrences": run.driver.host_occurrences(),
-            "faultFiles": run.driver.fault_files().map(texts),
-            "appliedFaults": run.driver.applied_faults(),
-            "coverage": run.coverage,
-            "refusal": run.refusal,
-            "recording": {
-                "seed": recording.seed,
-                "maxCallDepth": recording.profile().max_call_depth(),
-                "decisions": recording.decisions,
-                "effects": recording.effects,
-            },
-        }),
-    );
 }
 
 #[test]
@@ -751,15 +761,6 @@ fn bounded_reports_and_execution_never_certify_omitted_publication() {
             Scenario::BoundedCleanup.world().files
         );
     });
-}
-
-fn exact_fault(target: &HostOccurrence) -> ScriptedFault {
-    ScriptedFault::at_host_occurrence(
-        target,
-        ErrorKind::PermissionDenied,
-        "named backend boundary",
-    )
-    .unwrap()
 }
 
 #[test]

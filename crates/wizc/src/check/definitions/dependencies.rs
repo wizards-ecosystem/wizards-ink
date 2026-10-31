@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hasher};
+use std::sync::Arc;
 
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{ConstId, InterfaceId, ModuleId};
@@ -11,7 +12,6 @@ use crate::compiler_control::materialize::{
 };
 
 use super::identity::{DefinitionKeys, Identity, owned_text};
-use std::sync::Arc;
 
 pub(in crate::check) enum Lookup {
     Value {
@@ -43,6 +43,117 @@ pub(in crate::check) enum Lookup {
     },
 }
 
+impl Lookup {
+    pub(super) fn stabilize(
+        self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+    ) -> Result<StableLookup, CompilerError> {
+        let module_name = |module: ModuleId| {
+            budget.lookup(1)?;
+            let info = world
+                .modules
+                .get(module.0 as usize)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            owned_text(budget, &info.name)
+        };
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(match self {
+            Self::Value { module, name } => {
+                let module = module_name(module)?;
+                owner
+                    .create(|| StableLookup::Value { module, name })
+                    .into_inner()
+            }
+            Self::Qualifier {
+                module,
+                name,
+                member,
+            } => {
+                let module = module_name(module)?;
+                owner
+                    .create(|| StableLookup::Qualifier {
+                        module,
+                        name,
+                        member,
+                    })
+                    .into_inner()
+            }
+            Self::Receiver {
+                module,
+                name,
+                receiver_use,
+            } => {
+                let module = module_name(module)?;
+                owner
+                    .create(|| StableLookup::Receiver {
+                        module,
+                        name,
+                        receiver_use,
+                    })
+                    .into_inner()
+            }
+            Self::Type { module, path } => {
+                let module = module_name(module)?;
+                owner
+                    .create(|| StableLookup::Type { module, path })
+                    .into_inner()
+            }
+            Self::Effect { module, path } => {
+                let module = module_name(module)?;
+                owner
+                    .create(|| StableLookup::Effect { module, path })
+                    .into_inner()
+            }
+            Self::Interface(id) => {
+                budget.lookup(1)?;
+                let key = keys
+                    .interfaces
+                    .get(id.0 as usize)
+                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+                let key = Identity::share(budget, key)?;
+                owner.create(|| StableLookup::Interface(key)).into_inner()
+            }
+            Self::ConstantSignature(id) => {
+                budget.lookup(1)?;
+                let key = keys
+                    .constants
+                    .get(id.0 as usize)
+                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+                let key = Identity::share(budget, key)?;
+                owner
+                    .create(|| StableLookup::ConstantSignature(key))
+                    .into_inner()
+            }
+            Self::Suggestions { module } => {
+                let module = module_name(module)?;
+                owner
+                    .create(|| StableLookup::Suggestions { module })
+                    .into_inner()
+            }
+        })
+    }
+}
+
+impl Retirement for Lookup {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        match self {
+            Self::Value { name, .. } | Self::Receiver { name, .. } => {
+                retire::record(budget, [name])
+            }
+            Self::Qualifier { name, member, .. } => retire::record(budget, [name, member]),
+            Self::Type { path, .. } | Self::Effect { path, .. } => retire::record(budget, [path]),
+            Self::Interface(_) | Self::ConstantSignature(_) | Self::Suggestions { .. } => {
+                retire::record(budget, [])
+            }
+        }
+    }
+}
+
 pub(in crate::check) struct LookupRecorder {
     values: RefCell<Vec<Lookup>>,
     capacity: Cell<u64>,
@@ -61,6 +172,7 @@ impl LookupRecorder {
             owner.create(|| Lookup::ConstantSignature(id)).into_inner(),
         )
     }
+
     pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(2)?;
         let owner = RetirementPermit::new(budget, 1)?;
@@ -71,21 +183,6 @@ impl LookupRecorder {
                 capacity: Cell::new(0),
             })
             .into_inner())
-    }
-
-    fn push(&self, budget: &dyn Budget, value: Lookup) -> Result<(), CompilerError> {
-        budget.work(1)?;
-        budget.poll()?;
-        let mut values = self.values.borrow_mut();
-        let mut capacity = self.capacity.get();
-        let needed = values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut values, &mut capacity, needed)?;
-        self.capacity.set(capacity);
-        values.push(value);
-        Ok(())
     }
 
     pub(in crate::check) fn value(
@@ -291,20 +388,20 @@ impl LookupRecorder {
         budget.poll()?;
         Ok(self.values.into_inner())
     }
-}
 
-impl Retirement for Lookup {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        match self {
-            Self::Value { name, .. } | Self::Receiver { name, .. } => {
-                retire::record(budget, [name])
-            }
-            Self::Qualifier { name, member, .. } => retire::record(budget, [name, member]),
-            Self::Type { path, .. } | Self::Effect { path, .. } => retire::record(budget, [path]),
-            Self::Interface(_) | Self::ConstantSignature(_) | Self::Suggestions { .. } => {
-                retire::record(budget, [])
-            }
-        }
+    fn push(&self, budget: &dyn Budget, value: Lookup) -> Result<(), CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        let mut values = self.values.borrow_mut();
+        let mut capacity = self.capacity.get();
+        let needed = values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut values, &mut capacity, needed)?;
+        self.capacity.set(capacity);
+        values.push(value);
+        Ok(())
     }
 }
 
@@ -338,482 +435,7 @@ pub(super) enum StableLookup {
     },
 }
 
-impl Lookup {
-    pub(super) fn stabilize(
-        self,
-        budget: &dyn Budget,
-        world: &crate::check::world::World,
-        keys: &DefinitionKeys,
-    ) -> Result<StableLookup, CompilerError> {
-        let module_name = |module: ModuleId| {
-            budget.lookup(1)?;
-            let info = world
-                .modules
-                .get(module.0 as usize)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            owned_text(budget, &info.name)
-        };
-        budget.nodes(1)?;
-        let owner = RetirementPermit::new(budget, 1)?;
-        budget.work(1)?;
-        budget.poll()?;
-        Ok(match self {
-            Self::Value { module, name } => {
-                let module = module_name(module)?;
-                owner
-                    .create(|| StableLookup::Value { module, name })
-                    .into_inner()
-            }
-            Self::Qualifier {
-                module,
-                name,
-                member,
-            } => {
-                let module = module_name(module)?;
-                owner
-                    .create(|| StableLookup::Qualifier {
-                        module,
-                        name,
-                        member,
-                    })
-                    .into_inner()
-            }
-            Self::Receiver {
-                module,
-                name,
-                receiver_use,
-            } => {
-                let module = module_name(module)?;
-                owner
-                    .create(|| StableLookup::Receiver {
-                        module,
-                        name,
-                        receiver_use,
-                    })
-                    .into_inner()
-            }
-            Self::Type { module, path } => {
-                let module = module_name(module)?;
-                owner
-                    .create(|| StableLookup::Type { module, path })
-                    .into_inner()
-            }
-            Self::Effect { module, path } => {
-                let module = module_name(module)?;
-                owner
-                    .create(|| StableLookup::Effect { module, path })
-                    .into_inner()
-            }
-            Self::Interface(id) => {
-                budget.lookup(1)?;
-                let key = keys
-                    .interfaces
-                    .get(id.0 as usize)
-                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                let key = Identity::share(budget, key)?;
-                owner.create(|| StableLookup::Interface(key)).into_inner()
-            }
-            Self::ConstantSignature(id) => {
-                budget.lookup(1)?;
-                let key = keys
-                    .constants
-                    .get(id.0 as usize)
-                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                let key = Identity::share(budget, key)?;
-                owner
-                    .create(|| StableLookup::ConstantSignature(key))
-                    .into_inner()
-            }
-            Self::Suggestions { module } => {
-                let module = module_name(module)?;
-                owner
-                    .create(|| StableLookup::Suggestions { module })
-                    .into_inner()
-            }
-        })
-    }
-}
-
-impl Retirement for StableLookup {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        match self {
-            Self::Value { module, name } | Self::Receiver { module, name, .. } => {
-                retire::record(budget, [module, name])
-            }
-            Self::Qualifier {
-                module,
-                name,
-                member,
-            } => retire::record(budget, [module, name, member]),
-            Self::Type { module, path } | Self::Effect { module, path } => {
-                retire::record(budget, [module, path])
-            }
-            Self::Interface(key) | Self::ConstantSignature(key) => retire::record(budget, [key]),
-            Self::Suggestions { module } => retire::record(budget, [module]),
-        }
-    }
-}
-
-fn sorted_entries<'values, V>(
-    budget: &dyn Budget,
-    values: &'values std::collections::HashMap<String, V>,
-) -> Result<Vec<(&'values str, &'values V)>, CompilerError> {
-    budget.nodes(1)?;
-    let mut entries = retire::admit(budget, 1, Vec::new)?;
-    reserve_vec(budget, &mut entries, &mut 0, values.len())?;
-    let mut bytes = 0_u64;
-    for (name, value) in values {
-        budget.work(1)?;
-        bytes = bytes
-            .checked_add(u64::try_from(name.len()).map_err(|_| budget.overflow_error())?)
-            .ok_or_else(|| budget.overflow_error())?;
-        budget.nodes(1)?;
-        entries.push(retire::admit(budget, 3, || (name.as_str(), value))?);
-    }
-    budget.sort(
-        u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?,
-        bytes,
-    )?;
-    entries.sort_by(|left, right| left.0.cmp(right.0));
-    budget.poll()?;
-    Ok(entries)
-}
-
 impl StableLookup {
-    fn fingerprint(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        let mut state = DefaultHasher::new();
-        budget.work(2)?;
-        match self {
-            Self::Value { module, name } => {
-                state.write_u8(0);
-                hash_text(budget, &mut state, module)?;
-                hash_text(budget, &mut state, name)?;
-            }
-            Self::Qualifier {
-                module,
-                name,
-                member,
-            } => {
-                state.write_u8(1);
-                hash_text(budget, &mut state, module)?;
-                hash_text(budget, &mut state, name)?;
-                hash_text(budget, &mut state, member)?;
-            }
-            Self::Receiver {
-                module,
-                name,
-                receiver_use,
-            } => {
-                state.write_u8(2);
-                hash_text(budget, &mut state, module)?;
-                hash_text(budget, &mut state, name)?;
-                state.write_u8(match receiver_use {
-                    ReceiverUse::Any => 0,
-                    ReceiverUse::Read => 1,
-                    ReceiverUse::Inout => 2,
-                });
-            }
-            Self::Type { module, path } | Self::Effect { module, path } => {
-                state.write_u8(if matches!(self, Self::Type { .. }) {
-                    3
-                } else {
-                    4
-                });
-                hash_text(budget, &mut state, module)?;
-                for part in path {
-                    hash_text(budget, &mut state, part)?;
-                }
-            }
-            Self::Interface(key) => {
-                state.write_u8(5);
-                state.write_u64(key.fingerprint);
-            }
-            Self::ConstantSignature(key) => {
-                state.write_u8(6);
-                state.write_u64(key.fingerprint);
-            }
-            Self::Suggestions { module } => {
-                state.write_u8(7);
-                hash_text(budget, &mut state, module)?;
-            }
-        }
-        budget.poll()?;
-        Ok(state.finish())
-    }
-
-    fn same(&self, budget: &dyn Budget, other: &Self) -> Result<bool, CompilerError> {
-        budget.work(1)?;
-        budget.poll()?;
-        let path_same = |left: &[String], right: &[String]| -> Result<bool, CompilerError> {
-            if left.len() != right.len() {
-                return Ok(false);
-            }
-            for (left, right) in left.iter().zip(right) {
-                if !text_eq(budget, left, right)? {
-                    return Ok(false);
-                }
-            }
-            Ok(true)
-        };
-        Ok(match (self, other) {
-            (Self::Value { module: a, name: b }, Self::Value { module: c, name: d }) => {
-                text_eq(budget, a, c)? && text_eq(budget, b, d)?
-            }
-            (
-                Self::Qualifier {
-                    module: a,
-                    name: b,
-                    member: c,
-                },
-                Self::Qualifier {
-                    module: d,
-                    name: e,
-                    member: f,
-                },
-            ) => text_eq(budget, a, d)? && text_eq(budget, b, e)? && text_eq(budget, c, f)?,
-            (
-                Self::Receiver {
-                    module: a,
-                    name: b,
-                    receiver_use: c,
-                },
-                Self::Receiver {
-                    module: d,
-                    name: e,
-                    receiver_use: f,
-                },
-            ) => c == f && text_eq(budget, a, d)? && text_eq(budget, b, e)?,
-            (Self::Type { module: a, path: b }, Self::Type { module: c, path: d })
-            | (Self::Effect { module: a, path: b }, Self::Effect { module: c, path: d }) => {
-                text_eq(budget, a, c)? && path_same(b, d)?
-            }
-            (Self::Interface(a), Self::Interface(b))
-            | (Self::ConstantSignature(a), Self::ConstantSignature(b)) => a.same(budget, b)?,
-            (Self::Suggestions { module: a }, Self::Suggestions { module: b }) => {
-                text_eq(budget, a, b)?
-            }
-            _ => false,
-        })
-    }
-
-    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.nodes(1)?;
-        let owner = RetirementPermit::new(budget, 1)?;
-        let path_copy = |path: &[String]| {
-            budget.nodes(1)?;
-            let mut copied = retire::admit(budget, 1, Vec::new)?;
-            reserve_vec(budget, &mut copied, &mut 0, path.len())?;
-            for part in path {
-                copied.push(owned_text(budget, part)?);
-            }
-            Ok::<_, CompilerError>(copied)
-        };
-        let copied = match self {
-            Self::Value { module, name } => Self::Value {
-                module: owned_text(budget, module)?,
-                name: owned_text(budget, name)?,
-            },
-            Self::Qualifier {
-                module,
-                name,
-                member,
-            } => Self::Qualifier {
-                module: owned_text(budget, module)?,
-                name: owned_text(budget, name)?,
-                member: owned_text(budget, member)?,
-            },
-            Self::Receiver {
-                module,
-                name,
-                receiver_use,
-            } => Self::Receiver {
-                module: owned_text(budget, module)?,
-                name: owned_text(budget, name)?,
-                receiver_use: *receiver_use,
-            },
-            Self::Type { module, path } => Self::Type {
-                module: owned_text(budget, module)?,
-                path: path_copy(path)?,
-            },
-            Self::Effect { module, path } => Self::Effect {
-                module: owned_text(budget, module)?,
-                path: path_copy(path)?,
-            },
-            Self::Interface(key) => Self::Interface(Identity::share(budget, key)?),
-            Self::ConstantSignature(key) => Self::ConstantSignature(Identity::share(budget, key)?),
-            Self::Suggestions { module } => Self::Suggestions {
-                module: owned_text(budget, module)?,
-            },
-        };
-        budget.poll()?;
-        Ok(owner.create(|| copied).into_inner())
-    }
-    fn module(
-        budget: &dyn Budget,
-        world: &crate::check::world::World,
-        name: &str,
-    ) -> Result<Option<ModuleId>, CompilerError> {
-        for (index, info) in world.modules.iter().enumerate() {
-            budget.work(1)?;
-            if text_eq(budget, &info.name, name)? {
-                return Ok(Some(ModuleId(
-                    u32::try_from(index).map_err(|_| budget.overflow_error())?,
-                )));
-            }
-        }
-        Ok(None)
-    }
-
-    fn type_fact(
-        output: &mut super::outline::Outline,
-        budget: &dyn Budget,
-        keys: &DefinitionKeys,
-        definition: Option<&crate::check::world::TypeDef>,
-    ) -> Result<(), CompilerError> {
-        use crate::check::world::TypeDef;
-        match definition {
-            Some(TypeDef::Struct(id)) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.structs[id.0 as usize])
-            }
-            Some(TypeDef::Enum(id)) => {
-                output.scalar(budget, 2)?;
-                output.definition(budget, &keys.enums[id.0 as usize])
-            }
-            None => output.scalar(budget, 0),
-        }
-    }
-
-    fn value_fact(
-        output: &mut super::outline::Outline,
-        budget: &dyn Budget,
-        keys: &DefinitionKeys,
-        definition: Option<&crate::check::world::ValueDef>,
-    ) -> Result<(), CompilerError> {
-        use crate::check::world::ValueDef;
-        match definition {
-            None => output.scalar(budget, 0),
-            Some(ValueDef::Fns(functions)) => {
-                output.scalar(budget, 1)?;
-                output.scalar(
-                    budget,
-                    u64::try_from(functions.len()).map_err(|_| budget.overflow_error())?,
-                )?;
-                for function in functions {
-                    output.definition(budget, &keys.functions[function.0 as usize])?;
-                }
-                Ok(())
-            }
-            Some(ValueDef::Const(id)) => {
-                output.scalar(budget, 2)?;
-                output.definition(budget, &keys.constants[id.0 as usize])
-            }
-            Some(ValueDef::Builtins(builtins)) => {
-                output.scalar(budget, 3)?;
-                output.scalar(
-                    budget,
-                    u64::try_from(builtins.len()).map_err(|_| budget.overflow_error())?,
-                )?;
-                for builtin in builtins {
-                    output.scalar(budget, u64::from(builtin.0))?;
-                }
-                Ok(())
-            }
-            Some(ValueDef::Variant(id, variant)) => {
-                output.scalar(budget, 4)?;
-                output.definition(budget, &keys.enums[id.0 as usize])?;
-                output.scalar(budget, u64::from(*variant))
-            }
-        }
-    }
-
-    fn value_namespace(
-        output: &mut super::outline::Outline,
-        budget: &dyn Budget,
-        world: &crate::check::world::World,
-        keys: &DefinitionKeys,
-        module: ModuleId,
-        name: &str,
-    ) -> Result<(), CompilerError> {
-        let info = world.module(module);
-        budget.lookup(name.len() as u64)?;
-        let own = info.values.get(name);
-        Self::value_fact(output, budget, keys, own)?;
-        budget.lookup(name.len() as u64)?;
-        match world.prelude_fns.get(name) {
-            Some(functions) => {
-                output.scalar(budget, 1)?;
-                output.scalar(
-                    budget,
-                    u64::try_from(functions.len()).map_err(|_| budget.overflow_error())?,
-                )?;
-                for id in functions {
-                    output.definition(budget, &keys.functions[id.0 as usize])?;
-                }
-            }
-            None => output.scalar(budget, 0)?,
-        }
-        budget.lookup(name.len() as u64)?;
-        Self::value_fact(output, budget, keys, world.prelude_values.get(name))?;
-        if own.is_some() {
-            return Ok(());
-        }
-        budget.lookup(name.len() as u64)?;
-        match info.imports.get(name) {
-            Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.modules[id.0 as usize])?;
-                return Ok(());
-            }
-            None => output.scalar(budget, 0)?,
-        }
-        budget.lookup(name.len() as u64)?;
-        if info.marked_imports.contains(name) {
-            output.scalar(budget, 1)?;
-            return Ok(());
-        }
-        output.scalar(budget, 0)?;
-        budget.lookup(name.len() as u64)?;
-        match info.variants.get(name) {
-            Some(variants) => {
-                output.scalar(
-                    budget,
-                    u64::try_from(variants.len()).map_err(|_| budget.overflow_error())?,
-                )?;
-                for (id, index) in variants {
-                    output.definition(budget, &keys.enums[id.0 as usize])?;
-                    output.scalar(budget, u64::from(*index))?;
-                }
-            }
-            None => output.scalar(budget, 0)?,
-        }
-        let types = sorted_entries(budget, &info.types)?;
-        let outcome = (|| {
-            for (_, definition) in &types {
-                budget.work(1)?;
-                if let crate::check::world::TypeDef::Enum(id) = definition {
-                    let enm = world.enum_info(*id);
-                    if enm.module != module && !enm.is_opaque {
-                        output.definition(budget, &keys.enums[id.0 as usize])?;
-                    }
-                }
-            }
-            Ok(())
-        })();
-        retire::finish(budget, types, outcome)?;
-        budget.lookup(name.len() as u64)?;
-        Self::type_fact(output, budget, keys, info.types.get(name))?;
-        budget.work(1)?;
-        match world.prelude_enum(name) {
-            Some(id) => {
-                output.scalar(budget, 1)?;
-                output.definition(budget, &keys.enums[id.0 as usize])?;
-            }
-            None => output.scalar(budget, 0)?,
-        }
-        Ok(())
-    }
-
     pub(super) fn snapshot(
         &self,
         budget: &dyn Budget,
@@ -1056,11 +678,372 @@ impl StableLookup {
         budget.poll()?;
         Ok(output)
     }
+
+    fn module(
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        name: &str,
+    ) -> Result<Option<ModuleId>, CompilerError> {
+        for (index, info) in world.modules.iter().enumerate() {
+            budget.work(1)?;
+            if text_eq(budget, &info.name, name)? {
+                return Ok(Some(ModuleId(
+                    u32::try_from(index).map_err(|_| budget.overflow_error())?,
+                )));
+            }
+        }
+        Ok(None)
+    }
+
+    fn value_namespace(
+        output: &mut super::outline::Outline,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        module: ModuleId,
+        name: &str,
+    ) -> Result<(), CompilerError> {
+        let info = world.module(module);
+        budget.lookup(name.len() as u64)?;
+        let own = info.values.get(name);
+        Self::value_fact(output, budget, keys, own)?;
+        budget.lookup(name.len() as u64)?;
+        match world.prelude_fns.get(name) {
+            Some(functions) => {
+                output.scalar(budget, 1)?;
+                output.scalar(
+                    budget,
+                    u64::try_from(functions.len()).map_err(|_| budget.overflow_error())?,
+                )?;
+                for id in functions {
+                    output.definition(budget, &keys.functions[id.0 as usize])?;
+                }
+            }
+            None => output.scalar(budget, 0)?,
+        }
+        budget.lookup(name.len() as u64)?;
+        Self::value_fact(output, budget, keys, world.prelude_values.get(name))?;
+        if own.is_some() {
+            return Ok(());
+        }
+        budget.lookup(name.len() as u64)?;
+        match info.imports.get(name) {
+            Some(id) => {
+                output.scalar(budget, 1)?;
+                output.definition(budget, &keys.modules[id.0 as usize])?;
+                return Ok(());
+            }
+            None => output.scalar(budget, 0)?,
+        }
+        budget.lookup(name.len() as u64)?;
+        if info.marked_imports.contains(name) {
+            output.scalar(budget, 1)?;
+            return Ok(());
+        }
+        output.scalar(budget, 0)?;
+        budget.lookup(name.len() as u64)?;
+        match info.variants.get(name) {
+            Some(variants) => {
+                output.scalar(
+                    budget,
+                    u64::try_from(variants.len()).map_err(|_| budget.overflow_error())?,
+                )?;
+                for (id, index) in variants {
+                    output.definition(budget, &keys.enums[id.0 as usize])?;
+                    output.scalar(budget, u64::from(*index))?;
+                }
+            }
+            None => output.scalar(budget, 0)?,
+        }
+        let types = sorted_entries(budget, &info.types)?;
+        let outcome = (|| {
+            for (_, definition) in &types {
+                budget.work(1)?;
+                if let crate::check::world::TypeDef::Enum(id) = definition {
+                    let enm = world.enum_info(*id);
+                    if enm.module != module && !enm.is_opaque {
+                        output.definition(budget, &keys.enums[id.0 as usize])?;
+                    }
+                }
+            }
+            Ok(())
+        })();
+        retire::finish(budget, types, outcome)?;
+        budget.lookup(name.len() as u64)?;
+        Self::type_fact(output, budget, keys, info.types.get(name))?;
+        budget.work(1)?;
+        match world.prelude_enum(name) {
+            Some(id) => {
+                output.scalar(budget, 1)?;
+                output.definition(budget, &keys.enums[id.0 as usize])?;
+            }
+            None => output.scalar(budget, 0)?,
+        }
+        Ok(())
+    }
+
+    fn type_fact(
+        output: &mut super::outline::Outline,
+        budget: &dyn Budget,
+        keys: &DefinitionKeys,
+        definition: Option<&crate::check::world::TypeDef>,
+    ) -> Result<(), CompilerError> {
+        use crate::check::world::TypeDef;
+        match definition {
+            Some(TypeDef::Struct(id)) => {
+                output.scalar(budget, 1)?;
+                output.definition(budget, &keys.structs[id.0 as usize])
+            }
+            Some(TypeDef::Enum(id)) => {
+                output.scalar(budget, 2)?;
+                output.definition(budget, &keys.enums[id.0 as usize])
+            }
+            None => output.scalar(budget, 0),
+        }
+    }
+
+    fn value_fact(
+        output: &mut super::outline::Outline,
+        budget: &dyn Budget,
+        keys: &DefinitionKeys,
+        definition: Option<&crate::check::world::ValueDef>,
+    ) -> Result<(), CompilerError> {
+        use crate::check::world::ValueDef;
+        match definition {
+            None => output.scalar(budget, 0),
+            Some(ValueDef::Fns(functions)) => {
+                output.scalar(budget, 1)?;
+                output.scalar(
+                    budget,
+                    u64::try_from(functions.len()).map_err(|_| budget.overflow_error())?,
+                )?;
+                for function in functions {
+                    output.definition(budget, &keys.functions[function.0 as usize])?;
+                }
+                Ok(())
+            }
+            Some(ValueDef::Const(id)) => {
+                output.scalar(budget, 2)?;
+                output.definition(budget, &keys.constants[id.0 as usize])
+            }
+            Some(ValueDef::Builtins(builtins)) => {
+                output.scalar(budget, 3)?;
+                output.scalar(
+                    budget,
+                    u64::try_from(builtins.len()).map_err(|_| budget.overflow_error())?,
+                )?;
+                for builtin in builtins {
+                    output.scalar(budget, u64::from(builtin.0))?;
+                }
+                Ok(())
+            }
+            Some(ValueDef::Variant(id, variant)) => {
+                output.scalar(budget, 4)?;
+                output.definition(budget, &keys.enums[id.0 as usize])?;
+                output.scalar(budget, u64::from(*variant))
+            }
+        }
+    }
+
+    fn fingerprint(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        let mut state = DefaultHasher::new();
+        budget.work(2)?;
+        match self {
+            Self::Value { module, name } => {
+                state.write_u8(0);
+                hash_text(budget, &mut state, module)?;
+                hash_text(budget, &mut state, name)?;
+            }
+            Self::Qualifier {
+                module,
+                name,
+                member,
+            } => {
+                state.write_u8(1);
+                hash_text(budget, &mut state, module)?;
+                hash_text(budget, &mut state, name)?;
+                hash_text(budget, &mut state, member)?;
+            }
+            Self::Receiver {
+                module,
+                name,
+                receiver_use,
+            } => {
+                state.write_u8(2);
+                hash_text(budget, &mut state, module)?;
+                hash_text(budget, &mut state, name)?;
+                state.write_u8(match receiver_use {
+                    ReceiverUse::Any => 0,
+                    ReceiverUse::Read => 1,
+                    ReceiverUse::Inout => 2,
+                });
+            }
+            Self::Type { module, path } | Self::Effect { module, path } => {
+                state.write_u8(if matches!(self, Self::Type { .. }) {
+                    3
+                } else {
+                    4
+                });
+                hash_text(budget, &mut state, module)?;
+                for part in path {
+                    hash_text(budget, &mut state, part)?;
+                }
+            }
+            Self::Interface(key) => {
+                state.write_u8(5);
+                state.write_u64(key.fingerprint);
+            }
+            Self::ConstantSignature(key) => {
+                state.write_u8(6);
+                state.write_u64(key.fingerprint);
+            }
+            Self::Suggestions { module } => {
+                state.write_u8(7);
+                hash_text(budget, &mut state, module)?;
+            }
+        }
+        budget.poll()?;
+        Ok(state.finish())
+    }
+
+    fn same(&self, budget: &dyn Budget, other: &Self) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        let path_same = |left: &[String], right: &[String]| -> Result<bool, CompilerError> {
+            if left.len() != right.len() {
+                return Ok(false);
+            }
+            for (left, right) in left.iter().zip(right) {
+                if !text_eq(budget, left, right)? {
+                    return Ok(false);
+                }
+            }
+            Ok(true)
+        };
+        Ok(match (self, other) {
+            (Self::Value { module: a, name: b }, Self::Value { module: c, name: d }) => {
+                text_eq(budget, a, c)? && text_eq(budget, b, d)?
+            }
+            (
+                Self::Qualifier {
+                    module: a,
+                    name: b,
+                    member: c,
+                },
+                Self::Qualifier {
+                    module: d,
+                    name: e,
+                    member: f,
+                },
+            ) => text_eq(budget, a, d)? && text_eq(budget, b, e)? && text_eq(budget, c, f)?,
+            (
+                Self::Receiver {
+                    module: a,
+                    name: b,
+                    receiver_use: c,
+                },
+                Self::Receiver {
+                    module: d,
+                    name: e,
+                    receiver_use: f,
+                },
+            ) => c == f && text_eq(budget, a, d)? && text_eq(budget, b, e)?,
+            (Self::Type { module: a, path: b }, Self::Type { module: c, path: d })
+            | (Self::Effect { module: a, path: b }, Self::Effect { module: c, path: d }) => {
+                text_eq(budget, a, c)? && path_same(b, d)?
+            }
+            (Self::Interface(a), Self::Interface(b))
+            | (Self::ConstantSignature(a), Self::ConstantSignature(b)) => a.same(budget, b)?,
+            (Self::Suggestions { module: a }, Self::Suggestions { module: b }) => {
+                text_eq(budget, a, b)?
+            }
+            _ => false,
+        })
+    }
+
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let path_copy = |path: &[String]| {
+            budget.nodes(1)?;
+            let mut copied = retire::admit(budget, 1, Vec::new)?;
+            reserve_vec(budget, &mut copied, &mut 0, path.len())?;
+            for part in path {
+                copied.push(owned_text(budget, part)?);
+            }
+            Ok::<_, CompilerError>(copied)
+        };
+        let copied = match self {
+            Self::Value { module, name } => Self::Value {
+                module: owned_text(budget, module)?,
+                name: owned_text(budget, name)?,
+            },
+            Self::Qualifier {
+                module,
+                name,
+                member,
+            } => Self::Qualifier {
+                module: owned_text(budget, module)?,
+                name: owned_text(budget, name)?,
+                member: owned_text(budget, member)?,
+            },
+            Self::Receiver {
+                module,
+                name,
+                receiver_use,
+            } => Self::Receiver {
+                module: owned_text(budget, module)?,
+                name: owned_text(budget, name)?,
+                receiver_use: *receiver_use,
+            },
+            Self::Type { module, path } => Self::Type {
+                module: owned_text(budget, module)?,
+                path: path_copy(path)?,
+            },
+            Self::Effect { module, path } => Self::Effect {
+                module: owned_text(budget, module)?,
+                path: path_copy(path)?,
+            },
+            Self::Interface(key) => Self::Interface(Identity::share(budget, key)?),
+            Self::ConstantSignature(key) => Self::ConstantSignature(Identity::share(budget, key)?),
+            Self::Suggestions { module } => Self::Suggestions {
+                module: owned_text(budget, module)?,
+            },
+        };
+        budget.poll()?;
+        Ok(owner.create(|| copied).into_inner())
+    }
+}
+
+impl Retirement for StableLookup {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        match self {
+            Self::Value { module, name } | Self::Receiver { module, name, .. } => {
+                retire::record(budget, [module, name])
+            }
+            Self::Qualifier {
+                module,
+                name,
+                member,
+            } => retire::record(budget, [module, name, member]),
+            Self::Type { module, path } | Self::Effect { module, path } => {
+                retire::record(budget, [module, path])
+            }
+            Self::Interface(key) | Self::ConstantSignature(key) => retire::record(budget, [key]),
+            Self::Suggestions { module } => retire::record(budget, [module]),
+        }
+    }
 }
 
 struct LookupEvaluation {
     key: StableLookup,
     outline: Arc<super::outline::Outline>,
+}
+
+impl Retirement for LookupEvaluation {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        retire::record(budget, [&self.key as &dyn Retirement, &self.outline])
+    }
 }
 
 pub(super) struct Evaluations {
@@ -1090,17 +1073,6 @@ impl Evaluations {
                 capacities: [0; 3],
             })
             .into_inner())
-    }
-
-    fn snapshot<'evaluations>(
-        &'evaluations mut self,
-        budget: &dyn Budget,
-        world: &crate::check::world::World,
-        catalog: &super::outline::Catalog,
-        key: &StableLookup,
-    ) -> Result<&'evaluations Arc<super::outline::Outline>, CompilerError> {
-        let hash = key.fingerprint(budget)?;
-        self.snapshot_hashed(budget, world, catalog, key, hash)
     }
 
     pub(super) fn snapshot_hashed<'evaluations>(
@@ -1200,13 +1172,19 @@ impl Evaluations {
         self.versions.insert(key, value);
         Ok(valid)
     }
-}
 
-impl Retirement for LookupEvaluation {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::record(budget, [&self.key as &dyn Retirement, &self.outline])
+    fn snapshot<'evaluations>(
+        &'evaluations mut self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        catalog: &super::outline::Catalog,
+        key: &StableLookup,
+    ) -> Result<&'evaluations Arc<super::outline::Outline>, CompilerError> {
+        let hash = key.fingerprint(budget)?;
+        self.snapshot_hashed(budget, world, catalog, key, hash)
     }
 }
+
 impl Retirement for Evaluations {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(
@@ -1350,4 +1328,29 @@ impl Retirement for Dependencies {
             ],
         )
     }
+}
+
+fn sorted_entries<'values, V>(
+    budget: &dyn Budget,
+    values: &'values std::collections::HashMap<String, V>,
+) -> Result<Vec<(&'values str, &'values V)>, CompilerError> {
+    budget.nodes(1)?;
+    let mut entries = retire::admit(budget, 1, Vec::new)?;
+    reserve_vec(budget, &mut entries, &mut 0, values.len())?;
+    let mut bytes = 0_u64;
+    for (name, value) in values {
+        budget.work(1)?;
+        bytes = bytes
+            .checked_add(u64::try_from(name.len()).map_err(|_| budget.overflow_error())?)
+            .ok_or_else(|| budget.overflow_error())?;
+        budget.nodes(1)?;
+        entries.push(retire::admit(budget, 3, || (name.as_str(), value))?);
+    }
+    budget.sort(
+        u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?,
+        bytes,
+    )?;
+    entries.sort_by(|left, right| left.0.cmp(right.0));
+    budget.poll()?;
+    Ok(entries)
 }

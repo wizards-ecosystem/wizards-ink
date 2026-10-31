@@ -28,300 +28,6 @@ pub(super) struct CheckedProducer<'budget> {
     permit: RetirementPermit,
 }
 
-pub(super) struct CheckedParts {
-    pub(super) world: Arc<super::world::World>,
-    pub(super) module_tables: Transferred<Vec<ModuleTables>>,
-    pub(super) table_storage: Transferred<Vec<TableStorage>>,
-    pub(super) const_tys: Transferred<Vec<Ty>>,
-    pub(super) effects: EffectAnalysis,
-    pub(super) entry: Transferred<super::types::ModuleId>,
-    pub(super) main: Transferred<Option<MainEntry>>,
-    pub(super) const_graph: ConstGraph,
-}
-
-struct PartialChecked {
-    world: Arc<super::world::World>,
-    module_tables: Vec<ModuleTables>,
-    table_storage: Vec<TableStorage>,
-    const_tys: Vec<Ty>,
-    effects: EffectAnalysis,
-    entry: super::types::ModuleId,
-    main: Option<MainEntry>,
-    const_graph: ConstGraph,
-    execution_modules: Option<Vec<ExecutionModule>>,
-    replacement_plan: Option<super::replacement::Plan>,
-    copy_plan: Option<super::copy_variants::Plan>,
-    execution_identity: Arc<()>,
-}
-
-#[must_use = "finish the checked-output publication or reject it explicitly"]
-pub(crate) struct PreparedChecked {
-    value: Prepaid<PartialChecked>,
-}
-
-#[must_use = "finish using the prepared temporary checked output"]
-pub(crate) struct PreparedTemporaryChecked {
-    value: Checked,
-}
-
-#[must_use = "publish the checked output"]
-pub(crate) struct ReadyChecked(ReadyPayload);
-
-#[must_use = "finish the module-reference scratch owner"]
-pub(crate) struct ModuleReferences<'values> {
-    values: TransferredVec<(String, &'values crate::ast::Module)>,
-}
-
-#[must_use = "publish or explicitly retire the filename diagnostics"]
-pub(crate) struct FilenameDiagnostics {
-    values: TransferredVec<FilenameDiagnostic>,
-}
-
-struct FilenameDiagnostic {
-    module: usize,
-    diagnostic: crate::diagnostics::Diagnostic,
-    target_len: usize,
-    capacity: PreparedDiagnosticCapacity,
-}
-
-struct ReadyPayload {
-    world: Arc<super::world::World>,
-    module_tables: Vec<ModuleTables>,
-    const_tys: Vec<Ty>,
-    effects: EffectAnalysis,
-    entry: super::types::ModuleId,
-    main: Option<MainEntry>,
-    const_graph: ConstGraph,
-    execution_modules: Option<Vec<ExecutionModule>>,
-    replacement_plan: Option<super::replacement::Plan>,
-    copy_plan: Option<super::copy_variants::Plan>,
-    execution_identity: Arc<()>,
-}
-
-pub(super) fn freeze_world(
-    budget: &dyn Budget,
-    world: super::world::World,
-) -> Result<Arc<super::world::World>, CompilerError> {
-    budget.work(1)?;
-    budget.nodes(2)?;
-    budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
-    super::transaction::retire::admit(budget, 2, || Arc::new(world))
-}
-
-pub(super) fn prepare_checked(budget: &dyn Budget) -> Result<CheckedProducer<'_>, CompilerError> {
-    budget.work(1)?;
-    budget.nodes(2)?;
-    Ok(CheckedProducer {
-        budget,
-        permit: RetirementPermit::new(budget, CHECKED_ADDED_RETIREMENT_WORK)?,
-    })
-}
-
-impl<'values> ModuleReferences<'values> {
-    pub(crate) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        Ok(Self {
-            values: TransferredVec::new(budget)?,
-        })
-    }
-
-    pub(crate) fn push(
-        &mut self,
-        budget: &dyn Budget,
-        name: &str,
-        module: &'values crate::ast::Module,
-    ) -> Result<(), CompilerError> {
-        self.values
-            .try_push_with(budget, || module_reference(budget, name, module))
-    }
-
-    pub(crate) fn as_slice(&self) -> &[(String, &'values crate::ast::Module)] {
-        self.values.as_slice()
-    }
-
-    pub(crate) fn finish<R>(
-        self,
-        budget: &dyn Budget,
-        result: Result<R, CompilerError>,
-    ) -> Result<R, CompilerError> {
-        let values = self.values.finish();
-        match result {
-            Ok(value) => values.retire_in(budget).map(|()| value),
-            Err(error) => Err(values.reject_in(budget, error)),
-        }
-    }
-
-    pub(crate) fn finish_checked(
-        self,
-        budget: &dyn Budget,
-        result: Result<PreparedChecked, CompilerError>,
-    ) -> Result<PreparedChecked, CompilerError> {
-        let values = self.values.finish();
-        let checked = match result {
-            Ok(checked) => checked,
-            Err(error) => {
-                return Err(values.reject_in(budget, error));
-            }
-        };
-        match values.retire_in(budget) {
-            Ok(()) => Ok(checked),
-            Err(error) => checked.reject(budget, error),
-        }
-    }
-}
-
-impl FilenameDiagnostics {
-    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        Ok(Self {
-            values: TransferredVec::new(budget)?,
-        })
-    }
-
-    pub(crate) fn push_noncanonical(
-        &mut self,
-        budget: &dyn Budget,
-        module: usize,
-        stem: &str,
-        canonical: Option<String>,
-    ) -> Result<(), CompilerError> {
-        match canonical {
-            Some(canonical) => {
-                let result =
-                    self.push_noncanonical_message(budget, module, stem, Some(canonical.as_str()));
-                super::transaction::retire::finish(budget, canonical, result)
-            }
-            None => self.push_noncanonical_message(budget, module, stem, None),
-        }
-    }
-
-    fn push_noncanonical_message(
-        &mut self,
-        budget: &dyn Budget,
-        module: usize,
-        stem: &str,
-        canonical: Option<&str>,
-    ) -> Result<(), CompilerError> {
-        self.values.try_push_with(budget, || {
-            let producer = prepare_diagnostic(
-                budget,
-                crate::diagnostics::Severity::Error,
-                "noncanonical-name",
-                crate::span::Span::new(0, 0),
-            )?;
-            let diagnostic = producer.try_create(|| match canonical {
-                Some(canonical) => crate::compiler_control::materialize::format_text(
-                    budget,
-                    format_args!(
-                        "`{stem}` is not a canonical module filename; use \
-                         `{canonical}.wzi` (snake_case)"
-                    ),
-                ),
-                None => crate::compiler_control::materialize::format_text(
-                    budget,
-                    format_args!("`{stem}` is not a canonical module filename (snake_case)"),
-                ),
-            })?;
-            remap(
-                budget,
-                diagnostic,
-                FILENAME_DIAGNOSTIC_ADDED_RETIREMENT_WORK,
-                |diagnostic| FilenameDiagnostic {
-                    module,
-                    diagnostic,
-                    target_len: 0,
-                    capacity: PreparedDiagnosticCapacity::EMPTY,
-                },
-            )
-        })
-    }
-
-    fn reject_error(self, budget: &dyn Budget, error: CompilerError) -> CompilerError {
-        self.values.finish().reject_in(budget, error)
-    }
-}
-
-impl Retirement for PreparedDiagnosticCapacity {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(3)?;
-        Ok(3)
-    }
-}
-
-impl Retirement for FilenameDiagnostic {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        record(
-            budget,
-            [
-                &self.module as &dyn Retirement,
-                &self.diagnostic,
-                &self.target_len,
-                &self.capacity,
-            ],
-        )
-    }
-}
-
-fn publish_filename_diagnostics(
-    budget: &dyn Budget,
-    tables: &mut [ModuleTables],
-    storage: &[TableStorage],
-    mut diagnostics: FilenameDiagnostics,
-) -> Result<(), CompilerError> {
-    let prepared = (|| {
-        if tables.len() != storage.len() {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        let entries = diagnostics.values.as_mut_slice();
-        for index in 0..entries.len() {
-            budget.work(1)?;
-            let (previous, current) = entries.split_at_mut(index);
-            let entry = &mut current[0];
-            for previous in previous {
-                budget.work(1)?;
-                if previous.module == entry.module {
-                    return Err(budget.stop_error(CompilerError::Invalidated));
-                }
-            }
-            let Some(table) = tables.get_mut(entry.module) else {
-                return Err(budget.stop_error(CompilerError::Invalidated));
-            };
-            let Some(storage) = storage.get(entry.module) else {
-                return Err(budget.stop_error(CompilerError::Invalidated));
-            };
-            entry.target_len = table.diagnostics.len();
-            entry.capacity =
-                storage.prepare_diagnostic_capacity(budget, &mut table.diagnostics, 1)?;
-        }
-        let count = u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?;
-        let wrapper_retirement = count
-            .checked_mul(FILENAME_DIAGNOSTIC_ADDED_RETIREMENT_WORK)
-            .and_then(|work| work.checked_add(1))
-            .ok_or_else(|| budget.overflow_error())?;
-        budget.work(
-            wrapper_retirement
-                .checked_add(count)
-                .ok_or_else(|| budget.overflow_error())?,
-        )?;
-        budget.poll()
-    })();
-    if let Err(error) = prepared {
-        return Err(diagnostics.reject_error(budget, error));
-    }
-
-    for entry in diagnostics.values.finish().into_inner() {
-        let table = &mut tables[entry.module];
-        let storage = &storage[entry.module];
-        assert_eq!(
-            table.diagnostics.len(),
-            entry.target_len,
-            "changed prepared filename diagnostic target"
-        );
-        storage.commit_diagnostic_capacity(entry.capacity);
-        debug_assert!(table.diagnostics.len() < table.diagnostics.capacity());
-        table.diagnostics.push(entry.diagnostic);
-    }
-    Ok(())
-}
-
 impl CheckedProducer<'_> {
     pub(super) fn create(self, parts: CheckedParts) -> Result<PreparedChecked, CompilerError> {
         let CheckedParts {
@@ -357,6 +63,32 @@ impl CheckedProducer<'_> {
     }
 }
 
+pub(super) struct CheckedParts {
+    pub(super) world: Arc<super::world::World>,
+    pub(super) module_tables: Transferred<Vec<ModuleTables>>,
+    pub(super) table_storage: Transferred<Vec<TableStorage>>,
+    pub(super) const_tys: Transferred<Vec<Ty>>,
+    pub(super) effects: EffectAnalysis,
+    pub(super) entry: Transferred<super::types::ModuleId>,
+    pub(super) main: Transferred<Option<MainEntry>>,
+    pub(super) const_graph: ConstGraph,
+}
+
+struct PartialChecked {
+    world: Arc<super::world::World>,
+    module_tables: Vec<ModuleTables>,
+    table_storage: Vec<TableStorage>,
+    const_tys: Vec<Ty>,
+    effects: EffectAnalysis,
+    entry: super::types::ModuleId,
+    main: Option<MainEntry>,
+    const_graph: ConstGraph,
+    execution_modules: Option<Vec<ExecutionModule>>,
+    replacement_plan: Option<super::replacement::Plan>,
+    copy_plan: Option<super::copy_variants::Plan>,
+    execution_identity: Arc<()>,
+}
+
 impl PartialChecked {
     fn prepare_drop(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
         prepare_checked_drop(
@@ -377,115 +109,9 @@ impl PartialChecked {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the shared walk keeps every PartialChecked and Checked owner field explicit"
-)]
-fn prepare_checked_drop(
-    budget: &dyn Budget,
-    world: &Arc<super::world::World>,
-    module_tables: &[ModuleTables],
-    table_storage: Option<&[TableStorage]>,
-    const_tys: &[Ty],
-    effects: &EffectAnalysis,
-    entry: &super::types::ModuleId,
-    main: Option<&MainEntry>,
-    const_graph: &ConstGraph,
-    execution_modules: Option<&[ExecutionModule]>,
-    replacement_plan: Option<&super::replacement::Plan>,
-    copy_plan: Option<&super::copy_variants::Plan>,
-    execution_identity: &Arc<()>,
-) -> Result<(), CompilerError> {
-    world.prepare_drop(&Controlled(budget))?;
-    budget.work(2)?;
-    budget.work(1)?;
-    let mut work = 1;
-    work = add(budget, work, module_tables.retirement_work_in(budget)?)?;
-    if let Some(table_storage) = table_storage {
-        work = add(budget, work, table_storage.retirement_work_in(budget)?)?;
-    }
-    work = add(budget, work, const_tys.retirement_work_in(budget)?)?;
-    work = add(budget, work, effects.retirement_work_in(budget)?)?;
-    work = add(budget, work, entry.retirement_work_in(budget)?)?;
-    work = add(budget, work, optional_retirement_work(main, budget)?)?;
-    work = add(budget, work, const_graph.retirement_work_in(budget)?)?;
-    work = add(
-        budget,
-        work,
-        optional_retirement_work(execution_modules, budget)?,
-    )?;
-    work = add(
-        budget,
-        work,
-        optional_retirement_work(replacement_plan, budget)?,
-    )?;
-    work = add(budget, work, optional_retirement_work(copy_plan, budget)?)?;
-    work = add(budget, work, execution_identity.retirement_work_in(budget)?)?;
-    budget.work(work)?;
-    budget.poll()
-}
-
-impl Checked {
-    /// Retires a request-scoped checked result before the request is published.
-    pub fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
-        drop(self.prepare_temporary(request.control())?);
-        Ok(())
-    }
-
-    pub(crate) fn prepare_temporary(
-        self,
-        budget: &dyn Budget,
-    ) -> Result<PreparedTemporaryChecked, CompilerError> {
-        PreparedTemporaryChecked::new(budget, self)
-    }
-
-    fn prepare_drop(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        prepare_checked_drop(
-            budget,
-            &self.world,
-            &self.module_tables,
-            None,
-            &self.const_tys,
-            &self.effects,
-            &self.entry,
-            self.main.as_ref(),
-            &self.const_graph,
-            self.execution_modules.as_deref(),
-            self.replacement_plan.as_ref(),
-            self.copy_plan.as_ref(),
-            &self.execution_identity,
-        )
-    }
-}
-
-impl PreparedTemporaryChecked {
-    fn new(budget: &dyn Budget, mut value: Checked) -> Result<Self, CompilerError> {
-        let retirement = budget.poll().and_then(|()| value.prepare_drop(budget));
-        match retirement {
-            Ok(()) => Ok(Self { value }),
-            Err(error) => {
-                drop(value);
-                Err(error)
-            }
-        }
-    }
-
-    pub(crate) fn checked(&self) -> &Checked {
-        &self.value
-    }
-
-    pub(crate) fn finish<R, E>(self, result: Result<R, E>) -> Result<R, E> {
-        drop(self.value);
-        result
-    }
-}
-
-impl std::ops::Deref for PreparedTemporaryChecked {
-    type Target = Checked;
-
-    fn deref(&self) -> &Self::Target {
-        self.checked()
-    }
+#[must_use = "finish the checked-output publication or reject it explicitly"]
+pub(crate) struct PreparedChecked {
+    value: Prepaid<PartialChecked>,
 }
 
 impl PreparedChecked {
@@ -656,6 +282,44 @@ impl PreparedChecked {
     }
 }
 
+#[must_use = "finish using the prepared temporary checked output"]
+pub(crate) struct PreparedTemporaryChecked {
+    value: Checked,
+}
+
+impl PreparedTemporaryChecked {
+    pub(crate) fn checked(&self) -> &Checked {
+        &self.value
+    }
+
+    pub(crate) fn finish<R, E>(self, result: Result<R, E>) -> Result<R, E> {
+        drop(self.value);
+        result
+    }
+
+    fn new(budget: &dyn Budget, mut value: Checked) -> Result<Self, CompilerError> {
+        let retirement = budget.poll().and_then(|()| value.prepare_drop(budget));
+        match retirement {
+            Ok(()) => Ok(Self { value }),
+            Err(error) => {
+                drop(value);
+                Err(error)
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for PreparedTemporaryChecked {
+    type Target = Checked;
+
+    fn deref(&self) -> &Self::Target {
+        self.checked()
+    }
+}
+
+#[must_use = "publish the checked output"]
+pub(crate) struct ReadyChecked(ReadyPayload);
+
 impl ReadyChecked {
     pub(crate) fn publish(self) -> Checked {
         let checked = self.0;
@@ -672,6 +336,219 @@ impl ReadyChecked {
             copy_plan: checked.copy_plan,
             execution_identity: checked.execution_identity,
         }
+    }
+}
+
+#[must_use = "finish the module-reference scratch owner"]
+pub(crate) struct ModuleReferences<'values> {
+    values: TransferredVec<(String, &'values crate::ast::Module)>,
+}
+
+impl<'values> ModuleReferences<'values> {
+    pub(crate) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        Ok(Self {
+            values: TransferredVec::new(budget)?,
+        })
+    }
+
+    pub(crate) fn push(
+        &mut self,
+        budget: &dyn Budget,
+        name: &str,
+        module: &'values crate::ast::Module,
+    ) -> Result<(), CompilerError> {
+        self.values
+            .try_push_with(budget, || module_reference(budget, name, module))
+    }
+
+    pub(crate) fn as_slice(&self) -> &[(String, &'values crate::ast::Module)] {
+        self.values.as_slice()
+    }
+
+    pub(crate) fn finish<R>(
+        self,
+        budget: &dyn Budget,
+        result: Result<R, CompilerError>,
+    ) -> Result<R, CompilerError> {
+        let values = self.values.finish();
+        match result {
+            Ok(value) => values.retire_in(budget).map(|()| value),
+            Err(error) => Err(values.reject_in(budget, error)),
+        }
+    }
+
+    pub(crate) fn finish_checked(
+        self,
+        budget: &dyn Budget,
+        result: Result<PreparedChecked, CompilerError>,
+    ) -> Result<PreparedChecked, CompilerError> {
+        let values = self.values.finish();
+        let checked = match result {
+            Ok(checked) => checked,
+            Err(error) => {
+                return Err(values.reject_in(budget, error));
+            }
+        };
+        match values.retire_in(budget) {
+            Ok(()) => Ok(checked),
+            Err(error) => checked.reject(budget, error),
+        }
+    }
+}
+
+#[must_use = "publish or explicitly retire the filename diagnostics"]
+pub(crate) struct FilenameDiagnostics {
+    values: TransferredVec<FilenameDiagnostic>,
+}
+
+impl FilenameDiagnostics {
+    pub(crate) fn push_noncanonical(
+        &mut self,
+        budget: &dyn Budget,
+        module: usize,
+        stem: &str,
+        canonical: Option<String>,
+    ) -> Result<(), CompilerError> {
+        match canonical {
+            Some(canonical) => {
+                let result =
+                    self.push_noncanonical_message(budget, module, stem, Some(canonical.as_str()));
+                super::transaction::retire::finish(budget, canonical, result)
+            }
+            None => self.push_noncanonical_message(budget, module, stem, None),
+        }
+    }
+
+    fn push_noncanonical_message(
+        &mut self,
+        budget: &dyn Budget,
+        module: usize,
+        stem: &str,
+        canonical: Option<&str>,
+    ) -> Result<(), CompilerError> {
+        self.values.try_push_with(budget, || {
+            let producer = prepare_diagnostic(
+                budget,
+                crate::diagnostics::Severity::Error,
+                "noncanonical-name",
+                crate::span::Span::new(0, 0),
+            )?;
+            let diagnostic = producer.try_create(|| match canonical {
+                Some(canonical) => crate::compiler_control::materialize::format_text(
+                    budget,
+                    format_args!(
+                        "`{stem}` is not a canonical module filename; use \
+                         `{canonical}.wzi` (snake_case)"
+                    ),
+                ),
+                None => crate::compiler_control::materialize::format_text(
+                    budget,
+                    format_args!("`{stem}` is not a canonical module filename (snake_case)"),
+                ),
+            })?;
+            remap(
+                budget,
+                diagnostic,
+                FILENAME_DIAGNOSTIC_ADDED_RETIREMENT_WORK,
+                |diagnostic| FilenameDiagnostic {
+                    module,
+                    diagnostic,
+                    target_len: 0,
+                    capacity: PreparedDiagnosticCapacity::EMPTY,
+                },
+            )
+        })
+    }
+
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        Ok(Self {
+            values: TransferredVec::new(budget)?,
+        })
+    }
+
+    fn reject_error(self, budget: &dyn Budget, error: CompilerError) -> CompilerError {
+        self.values.finish().reject_in(budget, error)
+    }
+}
+
+struct FilenameDiagnostic {
+    module: usize,
+    diagnostic: crate::diagnostics::Diagnostic,
+    target_len: usize,
+    capacity: PreparedDiagnosticCapacity,
+}
+
+impl Retirement for FilenameDiagnostic {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        record(
+            budget,
+            [
+                &self.module as &dyn Retirement,
+                &self.diagnostic,
+                &self.target_len,
+                &self.capacity,
+            ],
+        )
+    }
+}
+
+struct ReadyPayload {
+    world: Arc<super::world::World>,
+    module_tables: Vec<ModuleTables>,
+    const_tys: Vec<Ty>,
+    effects: EffectAnalysis,
+    entry: super::types::ModuleId,
+    main: Option<MainEntry>,
+    const_graph: ConstGraph,
+    execution_modules: Option<Vec<ExecutionModule>>,
+    replacement_plan: Option<super::replacement::Plan>,
+    copy_plan: Option<super::copy_variants::Plan>,
+    execution_identity: Arc<()>,
+}
+
+pub(super) struct ExecutionTargets<'modules> {
+    pub(super) modules: &'modules mut Option<Vec<ExecutionModule>>,
+    pub(super) replacement: &'modules mut Option<super::replacement::Plan>,
+    pub(super) copy: &'modules mut Option<super::copy_variants::Plan>,
+}
+
+impl Retirement for PreparedDiagnosticCapacity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(3)?;
+        Ok(3)
+    }
+}
+
+impl Checked {
+    /// Retires a request-scoped checked result before the request is published.
+    pub fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
+        drop(self.prepare_temporary(request.control())?);
+        Ok(())
+    }
+
+    pub(crate) fn prepare_temporary(
+        self,
+        budget: &dyn Budget,
+    ) -> Result<PreparedTemporaryChecked, CompilerError> {
+        PreparedTemporaryChecked::new(budget, self)
+    }
+
+    fn prepare_drop(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        prepare_checked_drop(
+            budget,
+            &self.world,
+            &self.module_tables,
+            None,
+            &self.const_tys,
+            &self.effects,
+            &self.entry,
+            self.main.as_ref(),
+            &self.const_graph,
+            self.execution_modules.as_deref(),
+            self.replacement_plan.as_ref(),
+            self.copy_plan.as_ref(),
+            &self.execution_identity,
+        )
     }
 }
 
@@ -692,11 +569,50 @@ impl Retirement for ExecutionModule {
     }
 }
 
-pub(super) fn module_table(
+impl Retirement for Arc<()> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
+impl Retirement for AstIdentity {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
+impl Retirement for crate::check::MainAbi {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
+impl Retirement for crate::check::MainEntry {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        record(budget, [&self.function, &self.abi])
+    }
+}
+
+pub(super) fn freeze_world(
     budget: &dyn Budget,
-) -> Result<Transferred<ModuleTables>, CompilerError> {
-    budget.nodes(1)?;
-    prepare_transfer_with(budget, MODULE_TABLE_RETIREMENT_WORK)?.create(ModuleTables::default)
+    world: super::world::World,
+) -> Result<Arc<super::world::World>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(2)?;
+    budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+    super::transaction::retire::admit(budget, 2, || Arc::new(world))
+}
+
+pub(super) fn prepare_checked(budget: &dyn Budget) -> Result<CheckedProducer<'_>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(2)?;
+    Ok(CheckedProducer {
+        budget,
+        permit: RetirementPermit::new(budget, CHECKED_ADDED_RETIREMENT_WORK)?,
+    })
 }
 
 pub(super) fn table_storage(
@@ -779,11 +695,11 @@ pub(super) fn with_module_table<R>(
     }
 }
 
-impl Retirement for Arc<()> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
+pub(super) fn module_table(
+    budget: &dyn Budget,
+) -> Result<Transferred<ModuleTables>, CompilerError> {
+    budget.nodes(1)?;
+    prepare_transfer_with(budget, MODULE_TABLE_RETIREMENT_WORK)?.create(ModuleTables::default)
 }
 
 pub(super) fn const_types(
@@ -843,42 +759,6 @@ pub(super) fn execution_modules(
     }
 }
 
-fn execution_module(
-    budget: &dyn Budget,
-    module: &crate::project::ModuleData,
-) -> Result<Transferred<ExecutionModule>, CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
-    let producer = prepare_transfer_with(budget, EXECUTION_MODULE_RETIREMENT_WORK)?;
-    producer.try_create(|| {
-        let name = copy_text(budget, &module.name)?;
-        let path = copy_text(budget, &module.path)?;
-        let source = copy_text(budget, &module.source)?;
-        let mut has_syntax_errors = false;
-        module.visit_frontend_diagnostics_with_budget(budget, |diagnostic| {
-            budget.work(1)?;
-            has_syntax_errors |= diagnostic.severity == crate::diagnostics::Severity::Error;
-            Ok(())
-        })?;
-        Ok(ExecutionModule {
-            name,
-            path,
-            source,
-            ast: AstIdentity(std::ptr::from_ref(&module.lowered.module) as usize),
-            assembly: Arc::downgrade(module.execution_identity()),
-            is_prelude: module.is_prelude(),
-            has_syntax_errors,
-        })
-    })
-}
-
-pub(super) struct ExecutionTargets<'modules> {
-    pub(super) modules: &'modules mut Option<Vec<ExecutionModule>>,
-    pub(super) replacement: &'modules mut Option<super::replacement::Plan>,
-    pub(super) copy: &'modules mut Option<super::copy_variants::Plan>,
-}
-
 pub(super) fn replace_execution_modules(
     budget: &dyn Budget,
     targets: ExecutionTargets<'_>,
@@ -910,24 +790,144 @@ pub(super) fn replace_execution_modules(
     Ok(())
 }
 
-impl Retirement for AstIdentity {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the shared walk keeps every PartialChecked and Checked owner field explicit"
+)]
+fn prepare_checked_drop(
+    budget: &dyn Budget,
+    world: &Arc<super::world::World>,
+    module_tables: &[ModuleTables],
+    table_storage: Option<&[TableStorage]>,
+    const_tys: &[Ty],
+    effects: &EffectAnalysis,
+    entry: &super::types::ModuleId,
+    main: Option<&MainEntry>,
+    const_graph: &ConstGraph,
+    execution_modules: Option<&[ExecutionModule]>,
+    replacement_plan: Option<&super::replacement::Plan>,
+    copy_plan: Option<&super::copy_variants::Plan>,
+    execution_identity: &Arc<()>,
+) -> Result<(), CompilerError> {
+    world.prepare_drop(&Controlled(budget))?;
+    budget.work(2)?;
+    budget.work(1)?;
+    let mut work = 1;
+    work = add(budget, work, module_tables.retirement_work_in(budget)?)?;
+    if let Some(table_storage) = table_storage {
+        work = add(budget, work, table_storage.retirement_work_in(budget)?)?;
     }
+    work = add(budget, work, const_tys.retirement_work_in(budget)?)?;
+    work = add(budget, work, effects.retirement_work_in(budget)?)?;
+    work = add(budget, work, entry.retirement_work_in(budget)?)?;
+    work = add(budget, work, optional_retirement_work(main, budget)?)?;
+    work = add(budget, work, const_graph.retirement_work_in(budget)?)?;
+    work = add(
+        budget,
+        work,
+        optional_retirement_work(execution_modules, budget)?,
+    )?;
+    work = add(
+        budget,
+        work,
+        optional_retirement_work(replacement_plan, budget)?,
+    )?;
+    work = add(budget, work, optional_retirement_work(copy_plan, budget)?)?;
+    work = add(budget, work, execution_identity.retirement_work_in(budget)?)?;
+    budget.work(work)?;
+    budget.poll()
 }
 
-impl Retirement for crate::check::MainAbi {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
+fn publish_filename_diagnostics(
+    budget: &dyn Budget,
+    tables: &mut [ModuleTables],
+    storage: &[TableStorage],
+    mut diagnostics: FilenameDiagnostics,
+) -> Result<(), CompilerError> {
+    let prepared = (|| {
+        if tables.len() != storage.len() {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        let entries = diagnostics.values.as_mut_slice();
+        for index in 0..entries.len() {
+            budget.work(1)?;
+            let (previous, current) = entries.split_at_mut(index);
+            let entry = &mut current[0];
+            for previous in previous {
+                budget.work(1)?;
+                if previous.module == entry.module {
+                    return Err(budget.stop_error(CompilerError::Invalidated));
+                }
+            }
+            let Some(table) = tables.get_mut(entry.module) else {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            };
+            let Some(storage) = storage.get(entry.module) else {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            };
+            entry.target_len = table.diagnostics.len();
+            entry.capacity =
+                storage.prepare_diagnostic_capacity(budget, &mut table.diagnostics, 1)?;
+        }
+        let count = u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?;
+        let wrapper_retirement = count
+            .checked_mul(FILENAME_DIAGNOSTIC_ADDED_RETIREMENT_WORK)
+            .and_then(|work| work.checked_add(1))
+            .ok_or_else(|| budget.overflow_error())?;
+        budget.work(
+            wrapper_retirement
+                .checked_add(count)
+                .ok_or_else(|| budget.overflow_error())?,
+        )?;
+        budget.poll()
+    })();
+    if let Err(error) = prepared {
+        return Err(diagnostics.reject_error(budget, error));
     }
+
+    for entry in diagnostics.values.finish().into_inner() {
+        let table = &mut tables[entry.module];
+        let storage = &storage[entry.module];
+        assert_eq!(
+            table.diagnostics.len(),
+            entry.target_len,
+            "changed prepared filename diagnostic target"
+        );
+        storage.commit_diagnostic_capacity(entry.capacity);
+        debug_assert!(table.diagnostics.len() < table.diagnostics.capacity());
+        table.diagnostics.push(entry.diagnostic);
+    }
+    Ok(())
 }
 
-impl Retirement for crate::check::MainEntry {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        record(budget, [&self.function, &self.abi])
-    }
+fn execution_module(
+    budget: &dyn Budget,
+    module: &crate::project::ModuleData,
+) -> Result<Transferred<ExecutionModule>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+    let producer = prepare_transfer_with(budget, EXECUTION_MODULE_RETIREMENT_WORK)?;
+    producer.try_create(|| {
+        let name = copy_text(budget, &module.name)?;
+        let path = copy_text(budget, &module.path)?;
+        let source = copy_text(budget, &module.source)?;
+        let mut has_syntax_errors = false;
+        module.visit_frontend_diagnostics_with_budget(budget, |diagnostic| {
+            budget.work(1)?;
+            has_syntax_errors |= diagnostic.severity == crate::diagnostics::Severity::Error;
+            Ok(())
+        })?;
+        Ok(ExecutionModule {
+            name,
+            path,
+            source,
+            ast: AstIdentity(std::ptr::from_ref(&module.lowered.module) as usize),
+            assembly: Arc::downgrade(module.execution_identity()),
+            is_prelude: module.is_prelude(),
+            has_syntax_errors,
+        })
+    })
 }
 
 #[cfg(test)]

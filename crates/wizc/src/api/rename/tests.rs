@@ -1,3 +1,12 @@
+use super::*;
+
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::api::RetireWithRequest;
+use crate::ast;
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+
 use super::edits::{ensure_bucket, insert_change, insert_replacement, take_replacement};
 use super::occurrences::{module_id, push};
 use super::retirement::{
@@ -5,13 +14,99 @@ use super::retirement::{
     retire_change_map, retire_edit_bucket_map, retire_file_renames, retire_occurrences,
     retire_selected_bucket,
 };
-use super::*;
-use crate::ast;
-use std::cell::Cell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::api::RetireWithRequest;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+const REQUIREMENT: &str = "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n\nstruct Label {\n    text: String\n}\n\nconform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"point\"\n    }\n}\n\nconform Label to Describe {\n    fn describe(label: Label) -> String {\n        label.text\n    }\n}\n\nfn twice<T: Describe>(value: T) -> String {\n    value.describe()\n}\n\nfn show() -> String {\n    let label = Label(text: \"a\")\n    \"{Point(x: 1).describe()} {describe(label)}\"\n}\n";
+
+#[derive(Clone, Copy, Debug)]
+enum InsertionStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct InsertionBudget {
+    control: CompilerControl,
+    stop: InsertionStop,
+    target: usize,
+    polls: Cell<usize>,
+}
+
+impl Budget for InsertionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == self.target {
+            match self.stop {
+                InsertionStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::Invalidated));
+                }
+                InsertionStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                }
+                InsertionStop::Panic => panic!("injected rename insertion panic"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct DeclarationBoundary {
+    control: CompilerControl,
+    calls: Cell<usize>,
+    stop: Option<(usize, InsertionStop)>,
+}
+
+impl DeclarationBoundary {
+    fn step(&self) -> Result<(), CompilerError> {
+        let call = self.calls.get() + 1;
+        self.calls.set(call);
+        if let Some((at, stop)) = self.stop
+            && call == at
+        {
+            match stop {
+                InsertionStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::Invalidated));
+                }
+                InsertionStop::Cancel => {
+                    self.control.cancel_handle().cancel();
+                }
+                InsertionStop::Panic => panic!("declaration index boundary"),
+            }
+        }
+        self.control.poll()
+    }
+}
+
+impl Budget for DeclarationBoundary {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.step()?;
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.step()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
 
 fn virtual_session() -> Session {
     let modules = vec![
@@ -42,76 +137,6 @@ fn exact_limits(
         diagnostics: usage.diagnostics,
         answer_bytes: usage.answer_bytes,
     }
-}
-
-#[test]
-fn api_rename_rejection_has_exact_construction_and_retirement_boundaries() {
-    let session = complete_virtual_session();
-    let reject = |request: &CompilerRequest| {
-        session
-            .rename_with_request(request, "a.wzi", 3, "fn")
-            .expect_err("a keyword is not a valid replacement name")
-    };
-    let rejected = |error| match error {
-        RenameError::Rejected(failure) => failure,
-        RenameError::Compiler(error) => panic!("unexpected compiler refusal: {error}"),
-    };
-
-    let measured = CompilerRequest::new(CompilerProfile::default());
-    let failure = rejected(reject(&measured));
-    assert_eq!(failure.code, "invalid-rename");
-    let construction = measured.usage();
-    failure.retire_with_request(&measured).unwrap();
-    let complete = measured.usage();
-    assert_eq!(complete.work, construction.work + 2);
-    assert_eq!(complete.storage, construction.storage);
-    measured.try_publish().unwrap();
-
-    let exact = CompilerRequest::new(exact_limits(complete).validate().unwrap());
-    let failure = rejected(reject(&exact));
-    assert_eq!(exact.usage(), construction);
-    failure.retire_with_request(&exact).unwrap();
-    assert_eq!(exact.usage(), complete);
-    exact.try_publish().unwrap();
-
-    let one_under = CompilerRequest::new(
-        exact_limits(CompilerUsage {
-            work: complete.work - 1,
-            ..complete
-        })
-        .validate()
-        .unwrap(),
-    );
-    let failure = rejected(reject(&one_under));
-    assert_eq!(one_under.usage(), construction);
-    let error = failure.retire_with_request(&one_under).unwrap_err();
-    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-    assert_eq!(one_under.try_publish(), Err(error));
-
-    let no_owner_storage = CompilerRequest::new(
-        exact_limits(CompilerUsage {
-            storage: construction.storage - 1,
-            ..complete
-        })
-        .validate()
-        .unwrap(),
-    );
-    let RenameError::Compiler(error) = reject(&no_owner_storage) else {
-        panic!("rename rejection was published without its complete ownership budget")
-    };
-    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-    assert_eq!(no_owner_storage.try_publish(), Err(error));
-
-    let cancelled = CompilerRequest::new(CompilerProfile::default());
-    let failure = rejected(reject(&cancelled));
-    let before = cancelled.usage();
-    assert!(cancelled.cancel_handle().cancel());
-    assert_eq!(
-        failure.retire_with_request(&cancelled),
-        Err(CompilerError::Cancelled)
-    );
-    assert_eq!(cancelled.usage(), before);
-    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 }
 
 fn cancel_second_virtual_analysis(
@@ -190,6 +215,121 @@ fn construct_and_discard_nested_rename_owners(
         Ok::<(), CompilerError>(()),
         |meter, renames| retire_file_renames(meter, renames, renames_capacity),
     )
+}
+
+fn session_of(modules: &[(&str, &str)]) -> Session {
+    let modules = modules
+        .iter()
+        .map(|(name, source)| {
+            project::analyze_source(name, &format!("{name}.wzi"), (*source).into()).unwrap()
+        })
+        .collect();
+    let mut session = Session::from_modules(modules, 0).unwrap();
+    session.complete_project = true;
+    session
+}
+
+/// Every file after the rename, in session order.
+fn renamed(session: &Session, file: &str, needle: &str, new_name: &str) -> Vec<String> {
+    let index = session
+        .modules
+        .iter()
+        .position(|module| module.path == file)
+        .unwrap();
+    let offset = session.modules[index].source.find(needle).unwrap() as u32;
+    let change = session.rename(file, offset, new_name).unwrap();
+    session
+        .modules
+        .iter()
+        .filter(|module| !module.is_standard())
+        .map(|module| {
+            let mut source = module.source.clone();
+            let mut edits: Vec<_> = change
+                .edits
+                .iter()
+                .filter(|edits| edits.file == module.path)
+                .flat_map(|edits| edits.edits.iter())
+                .collect();
+            edits.sort_by_key(|edit| std::cmp::Reverse(edit.span.start));
+            for edit in edits {
+                source.replace_range(
+                    edit.span.start as usize..edit.span.end as usize,
+                    &edit.replacement,
+                );
+            }
+            source
+        })
+        .collect()
+}
+
+#[test]
+fn api_rename_rejection_has_exact_construction_and_retirement_boundaries() {
+    let session = complete_virtual_session();
+    let reject = |request: &CompilerRequest| {
+        session
+            .rename_with_request(request, "a.wzi", 3, "fn")
+            .expect_err("a keyword is not a valid replacement name")
+    };
+    let rejected = |error| match error {
+        RenameError::Rejected(failure) => failure,
+        RenameError::Compiler(error) => panic!("unexpected compiler refusal: {error}"),
+    };
+
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let failure = rejected(reject(&measured));
+    assert_eq!(failure.code, "invalid-rename");
+    let construction = measured.usage();
+    failure.retire_with_request(&measured).unwrap();
+    let complete = measured.usage();
+    assert_eq!(complete.work, construction.work + 2);
+    assert_eq!(complete.storage, construction.storage);
+    measured.try_publish().unwrap();
+
+    let exact = CompilerRequest::new(exact_limits(complete).validate().unwrap());
+    let failure = rejected(reject(&exact));
+    assert_eq!(exact.usage(), construction);
+    failure.retire_with_request(&exact).unwrap();
+    assert_eq!(exact.usage(), complete);
+    exact.try_publish().unwrap();
+
+    let one_under = CompilerRequest::new(
+        exact_limits(CompilerUsage {
+            work: complete.work - 1,
+            ..complete
+        })
+        .validate()
+        .unwrap(),
+    );
+    let failure = rejected(reject(&one_under));
+    assert_eq!(one_under.usage(), construction);
+    let error = failure.retire_with_request(&one_under).unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(one_under.try_publish(), Err(error));
+
+    let no_owner_storage = CompilerRequest::new(
+        exact_limits(CompilerUsage {
+            storage: construction.storage - 1,
+            ..complete
+        })
+        .validate()
+        .unwrap(),
+    );
+    let RenameError::Compiler(error) = reject(&no_owner_storage) else {
+        panic!("rename rejection was published without its complete ownership budget")
+    };
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(no_owner_storage.try_publish(), Err(error));
+
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    let failure = rejected(reject(&cancelled));
+    let before = cancelled.usage();
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        failure.retire_with_request(&cancelled),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(cancelled.usage(), before);
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 }
 
 #[test]
@@ -586,51 +726,6 @@ fn early_replacement_rejection_retires_current_and_unvisited_buckets() {
     request.try_publish().unwrap();
 }
 
-#[derive(Clone, Copy, Debug)]
-enum InsertionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct InsertionBudget {
-    control: CompilerControl,
-    stop: InsertionStop,
-    target: usize,
-    polls: Cell<usize>,
-}
-
-impl Budget for InsertionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if poll == self.target {
-            match self.stop {
-                InsertionStop::Error => {
-                    return Err(self.control.stop_error(CompilerError::Invalidated));
-                }
-                InsertionStop::Cancel => {
-                    assert!(self.control.cancel_handle().cancel());
-                }
-                InsertionStop::Panic => panic!("injected rename insertion panic"),
-            }
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
 #[test]
 fn text_owners_cover_every_insertion_exit_after_construction() {
     for (target, before_insert, expected) in
@@ -980,18 +1075,6 @@ fn virtual_module_owners_precede_partial_reanalysis_cancellation() {
     assert_eq!(one_under.try_publish(), Err(error));
 }
 
-fn session_of(modules: &[(&str, &str)]) -> Session {
-    let modules = modules
-        .iter()
-        .map(|(name, source)| {
-            project::analyze_source(name, &format!("{name}.wzi"), (*source).into()).unwrap()
-        })
-        .collect();
-    let mut session = Session::from_modules(modules, 0).unwrap();
-    session.complete_project = true;
-    session
-}
-
 #[test]
 fn declaration_index_preserves_recovery_and_duplicate_identities() {
     let source = "struct Token { value: Int }\nstruct Token { other: Int }\nenum Choice { First }\nenum Choice { Second }\nlet token = 1\nlet token = 2\nstruct { value: Int }\nenum { Missing }\nlet = 3\n";
@@ -1100,52 +1183,6 @@ fn declaration_index_uses_full_keys_and_constant_lookup_work() {
     request.try_publish().unwrap();
 }
 
-struct DeclarationBoundary {
-    control: CompilerControl,
-    calls: Cell<usize>,
-    stop: Option<(usize, InsertionStop)>,
-}
-
-impl DeclarationBoundary {
-    fn step(&self) -> Result<(), CompilerError> {
-        let call = self.calls.get() + 1;
-        self.calls.set(call);
-        if let Some((at, stop)) = self.stop
-            && call == at
-        {
-            match stop {
-                InsertionStop::Error => {
-                    return Err(self.control.stop_error(CompilerError::Invalidated));
-                }
-                InsertionStop::Cancel => {
-                    self.control.cancel_handle().cancel();
-                }
-                InsertionStop::Panic => panic!("declaration index boundary"),
-            }
-        }
-        self.control.poll()
-    }
-}
-
-impl Budget for DeclarationBoundary {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.step()?;
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.step()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
 #[test]
 fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
     let session = session_of(&[(
@@ -1214,39 +1251,6 @@ fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
         session.modules[0].source,
         "struct Token { value: Int }\nenum Choice { First }\nlet token = 1\n"
     );
-}
-
-/// Every file after the rename, in session order.
-fn renamed(session: &Session, file: &str, needle: &str, new_name: &str) -> Vec<String> {
-    let index = session
-        .modules
-        .iter()
-        .position(|module| module.path == file)
-        .unwrap();
-    let offset = session.modules[index].source.find(needle).unwrap() as u32;
-    let change = session.rename(file, offset, new_name).unwrap();
-    session
-        .modules
-        .iter()
-        .filter(|module| !module.is_standard())
-        .map(|module| {
-            let mut source = module.source.clone();
-            let mut edits: Vec<_> = change
-                .edits
-                .iter()
-                .filter(|edits| edits.file == module.path)
-                .flat_map(|edits| edits.edits.iter())
-                .collect();
-            edits.sort_by_key(|edit| std::cmp::Reverse(edit.span.start));
-            for edit in edits {
-                source.replace_range(
-                    edit.span.start as usize..edit.span.end as usize,
-                    &edit.replacement,
-                );
-            }
-            source
-        })
-        .collect()
 }
 
 /// An interface is renamed where it is declared, bounded on and conformed
@@ -1332,8 +1336,6 @@ fn a_type_named_like_a_derived_trait_leaves_bounds_alone() {
         ]
     );
 }
-
-const REQUIREMENT: &str = "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n\nstruct Label {\n    text: String\n}\n\nconform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"point\"\n    }\n}\n\nconform Label to Describe {\n    fn describe(label: Label) -> String {\n        label.text\n    }\n}\n\nfn twice<T: Describe>(value: T) -> String {\n    value.describe()\n}\n\nfn show() -> String {\n    let label = Label(text: \"a\")\n    \"{Point(x: 1).describe()} {describe(label)}\"\n}\n";
 
 /// A requirement and the functions that implement it are one name, renamed
 /// together with every call that reaches them, from any of them.

@@ -5,6 +5,7 @@ mod outlines;
 mod rebinding;
 
 use super::*;
+
 use crate::check::{ModuleTables, infer, types::FnId, world::STD_MODULES};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{
@@ -33,24 +34,6 @@ pub(super) const SOURCES: &[&str] = &[
         "../../../tests/fixtures/embedded/programs/check/assigning_unknown_name_suggests-01.wzi"
     ),
 ];
-
-pub(super) fn phase_archive_bills(archive: &InferenceArchive) {
-    let budget = CompilerControl::new(CompilerProfile::default());
-    for entry in &archive.bodies {
-        macro_rules! check {
-            ($owner:expr) => {
-                if let Some(owner) = $owner {
-                    let payload = retire::record(&budget, owner.fields()).unwrap();
-                    assert_eq!(owner.captured_work(), payload + 1);
-                }
-            };
-        }
-        check!(&entry.linearity);
-        check!(&entry.effects);
-        check!(&entry.reach);
-        check!(&entry.determinism);
-    }
-}
 
 #[derive(Clone, Copy)]
 pub(super) enum Stop {
@@ -140,6 +123,24 @@ impl Budget for Stops {
         let index = self.admissions.get() + 1;
         self.admissions.set(index);
         self.stop(true, index)
+    }
+}
+
+pub(super) fn phase_archive_bills(archive: &InferenceArchive) {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    for entry in &archive.bodies {
+        macro_rules! check {
+            ($owner:expr) => {
+                if let Some(owner) = $owner {
+                    let payload = retire::record(&budget, owner.fields()).unwrap();
+                    assert_eq!(owner.captured_work(), payload + 1);
+                }
+            };
+        }
+        check!(&entry.linearity);
+        check!(&entry.effects);
+        check!(&entry.reach);
+        check!(&entry.determinism);
     }
 }
 

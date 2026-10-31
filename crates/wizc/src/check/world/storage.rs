@@ -19,6 +19,12 @@ pub(super) struct WorldStorage {
     pub(super) conformances: u64,
 }
 
+impl WorldStorage {
+    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(1)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ModuleStorage {
     pub(super) types: MapStorage,
@@ -29,16 +35,117 @@ pub(super) struct ModuleStorage {
     pub(super) interfaces: MapStorage,
 }
 
+impl ModuleStorage {
+    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(1)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct MapStorage {
     pub(super) capacity: u64,
     pub(super) key_bytes: usize,
 }
 
+impl MapStorage {
+    pub(super) fn insert<M: Producer, V: MapValue>(
+        &mut self,
+        meter: &M,
+        map: &mut HashMap<String, V>,
+        name: &str,
+        make: impl FnOnce() -> Result<V, M::Error>,
+    ) -> Result<(), M::Error> {
+        meter.work(1)?;
+        meter.work(meter.add(name.len(), 1)?)?;
+        let additional = usize::from(!map.contains_key(name));
+        if additional != 0 {
+            meter.nodes(1)?;
+        }
+        let required = meter.add(map.len(), additional)?;
+        let key_bytes = if additional == 0 {
+            self.key_bytes
+        } else {
+            meter.add(self.key_bytes, name.len())?
+        };
+        if required as u64 > self.capacity {
+            meter.work(self.key_bytes)?;
+        }
+        meter.grow_map(map, &mut self.capacity, additional)?;
+        let value = make()?;
+        if let Some(slot) = map.get_mut(name) {
+            slot.prepare_drop(meter)?;
+            meter.poll()?;
+            let old = std::mem::replace(slot, value);
+            drop(old);
+            return Ok(());
+        }
+        meter.prepay_retirement(1)?;
+        let mut key = String::new();
+        meter.append(&mut key, &mut 0, name)?;
+        meter.prepay_retirement(1)?;
+        meter.poll()?;
+        assert!(map.insert(key, value).is_none(), "a prepared map entry");
+        self.key_bytes = key_bytes;
+        Ok(())
+    }
+
+    pub(super) fn prepare_drop<M: Materializer, V: MapValue>(
+        &self,
+        meter: &M,
+        map: &HashMap<String, V>,
+    ) -> Result<(), M::Error> {
+        meter.work(1)?;
+        for value in map.values() {
+            meter.work(2)?;
+            value.prepare_drop(meter)?;
+        }
+        meter.poll()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SetStorage {
     pub(super) capacity: u64,
     pub(super) key_bytes: usize,
+}
+
+impl SetStorage {
+    pub(super) fn insert<M: Producer>(
+        &mut self,
+        meter: &M,
+        set: &mut HashSet<String>,
+        name: &str,
+    ) -> Result<(), M::Error> {
+        meter.work(1)?;
+        meter.work(meter.add(name.len(), 1)?)?;
+        if set.contains(name) {
+            return meter.poll();
+        }
+        meter.nodes(1)?;
+        let required = meter.add(set.len(), 1)?;
+        let key_bytes = meter.add(self.key_bytes, name.len())?;
+        if required as u64 > self.capacity {
+            meter.work(self.key_bytes)?;
+        }
+        meter.grow_set(set, &mut self.capacity, 1)?;
+        meter.prepay_retirement(1)?;
+        let mut key = String::new();
+        meter.append(&mut key, &mut 0, name)?;
+        meter.poll()?;
+        assert!(set.insert(key), "a prepared set entry");
+        self.key_bytes = key_bytes;
+        Ok(())
+    }
+
+    pub(super) fn prepare_drop<M: Materializer>(
+        &self,
+        meter: &M,
+        set: &HashSet<String>,
+    ) -> Result<(), M::Error> {
+        meter.work(1)?;
+        meter.work(set.len())?;
+        meter.poll()
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -114,101 +221,6 @@ impl SiteStorage {
     }
 }
 
-impl MapStorage {
-    pub(super) fn insert<M: Producer, V: MapValue>(
-        &mut self,
-        meter: &M,
-        map: &mut HashMap<String, V>,
-        name: &str,
-        make: impl FnOnce() -> Result<V, M::Error>,
-    ) -> Result<(), M::Error> {
-        meter.work(1)?;
-        meter.work(meter.add(name.len(), 1)?)?;
-        let additional = usize::from(!map.contains_key(name));
-        if additional != 0 {
-            meter.nodes(1)?;
-        }
-        let required = meter.add(map.len(), additional)?;
-        let key_bytes = if additional == 0 {
-            self.key_bytes
-        } else {
-            meter.add(self.key_bytes, name.len())?
-        };
-        if required as u64 > self.capacity {
-            meter.work(self.key_bytes)?;
-        }
-        meter.grow_map(map, &mut self.capacity, additional)?;
-        let value = make()?;
-        if let Some(slot) = map.get_mut(name) {
-            slot.prepare_drop(meter)?;
-            meter.poll()?;
-            let old = std::mem::replace(slot, value);
-            drop(old);
-            return Ok(());
-        }
-        meter.prepay_retirement(1)?;
-        let mut key = String::new();
-        meter.append(&mut key, &mut 0, name)?;
-        meter.prepay_retirement(1)?;
-        meter.poll()?;
-        assert!(map.insert(key, value).is_none(), "a prepared map entry");
-        self.key_bytes = key_bytes;
-        Ok(())
-    }
-
-    pub(super) fn prepare_drop<M: Materializer, V: MapValue>(
-        &self,
-        meter: &M,
-        map: &HashMap<String, V>,
-    ) -> Result<(), M::Error> {
-        meter.work(1)?;
-        for value in map.values() {
-            meter.work(2)?;
-            value.prepare_drop(meter)?;
-        }
-        meter.poll()
-    }
-}
-
-impl SetStorage {
-    pub(super) fn insert<M: Producer>(
-        &mut self,
-        meter: &M,
-        set: &mut HashSet<String>,
-        name: &str,
-    ) -> Result<(), M::Error> {
-        meter.work(1)?;
-        meter.work(meter.add(name.len(), 1)?)?;
-        if set.contains(name) {
-            return meter.poll();
-        }
-        meter.nodes(1)?;
-        let required = meter.add(set.len(), 1)?;
-        let key_bytes = meter.add(self.key_bytes, name.len())?;
-        if required as u64 > self.capacity {
-            meter.work(self.key_bytes)?;
-        }
-        meter.grow_set(set, &mut self.capacity, 1)?;
-        meter.prepay_retirement(1)?;
-        let mut key = String::new();
-        meter.append(&mut key, &mut 0, name)?;
-        meter.poll()?;
-        assert!(set.insert(key), "a prepared set entry");
-        self.key_bytes = key_bytes;
-        Ok(())
-    }
-
-    pub(super) fn prepare_drop<M: Materializer>(
-        &self,
-        meter: &M,
-        set: &HashSet<String>,
-    ) -> Result<(), M::Error> {
-        meter.work(1)?;
-        meter.work(set.len())?;
-        meter.poll()
-    }
-}
-
 pub(super) trait MapValue {
     fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error>;
 }
@@ -255,17 +267,5 @@ impl MapValue for Vec<(EnumId, u32)> {
     fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         meter.work(self.len())
-    }
-}
-
-impl WorldStorage {
-    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(1)
-    }
-}
-
-impl ModuleStorage {
-    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(1)
     }
 }

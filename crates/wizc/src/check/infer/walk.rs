@@ -1,20 +1,19 @@
-use super::*;
-
 mod calls;
 mod constructors;
 mod control;
 mod direct;
 mod expr;
-pub(super) use expr::numeric_literal;
 mod method_choice;
 mod method_probes;
 mod methods;
 mod overloads;
 mod places;
 mod probes;
-#[cfg(test)]
-mod tests;
+
+pub(super) use expr::numeric_literal;
+
 use super::transactions::Transaction;
+use super::*;
 
 type Action<'checker> =
     Box<dyn FnOnce(&mut Checker<'checker>, &mut Walk<'checker>) -> CheckResult<()> + 'checker>;
@@ -27,19 +26,6 @@ pub(super) struct Walk<'budget> {
     values_capacity: u64,
     transactions: Vec<Transaction<'budget>>,
     transactions_capacity: u64,
-}
-
-struct Running<'checker, 'input> {
-    checker: &'checker mut Checker<'input>,
-    walk: Walk<'input>,
-}
-
-impl Drop for Running<'_, '_> {
-    fn drop(&mut self) {
-        while let Some(mut transaction) = self.walk.transactions.pop() {
-            transaction.restore_after_stop(self.checker);
-        }
-    }
 }
 
 impl<'budget> Walk<'budget> {
@@ -61,6 +47,53 @@ impl<'budget> Walk<'budget> {
         Self::run_with(checker, enter, |walk| {
             assert!(walk.values.is_empty());
             Ok(())
+        })
+    }
+
+    pub(super) fn infer(&mut self, expr: ExprId, expected: Option<Ty>) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let potential_events = checker.probes.potential_events();
+            let span = checker.ast.expr(expr).span;
+            let finish_expected = checker.copy_optional_ty(expected.as_ref())?;
+            let outer = checker.span_hint;
+            let finish = walk.prepare_next(move |checker, walk| {
+                let ty = checker.share_type(walk.take()?)?;
+                checker.span_hint = outer;
+                if let Some(expected) = finish_expected {
+                    checker.flow_into(expr, &ty, &expected, span, "this expression")?;
+                }
+                Self::record(checker, expr, span, &ty, potential_events)?;
+                walk.result(ty)
+            })?;
+            checker.span_hint = span;
+            walk.publish_next(finish);
+            walk.expression(checker, expr, expected)
+        })
+    }
+
+    pub(super) fn argument(
+        &mut self,
+        expr: ExprId,
+        expected: Option<Ty>,
+        nonescaping: bool,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            if matches!(checker.ast.expr(expr).kind, ExprKind::Closure { .. }) {
+                let potential_events = checker.probes.potential_events();
+                let finish_expected = checker.copy_optional_ty(expected.as_ref())?;
+                walk.next(move |checker, walk| {
+                    let ty = checker.share_type(walk.take()?)?;
+                    let span = checker.ast.expr(expr).span;
+                    if let Some(expected) = finish_expected {
+                        checker.flow_into(expr, &ty, &expected, span, "this closure")?;
+                    }
+                    Self::record(checker, expr, span, &ty, potential_events)?;
+                    walk.result(ty)
+                })?;
+                walk.closure(expr, expected, !nonescaping)
+            } else {
+                walk.infer(expr, expected)
+            }
         })
     }
 
@@ -97,6 +130,20 @@ impl<'budget> Walk<'budget> {
         finish(&mut running.walk)
     }
 
+    fn take(&mut self) -> CheckResult<Ty> {
+        self.budget.work(1)?;
+        Ok(self.values.pop().expect("an inference result"))
+    }
+
+    fn next(
+        &mut self,
+        action: impl FnOnce(&mut Checker<'budget>, &mut Self) -> CheckResult<()> + 'budget,
+    ) -> CheckResult<()> {
+        let prepared = self.prepare_next(action)?;
+        self.publish_next(prepared);
+        Ok(())
+    }
+
     fn prepare_next(
         &mut self,
         action: impl FnOnce(&mut Checker<'budget>, &mut Self) -> CheckResult<()> + 'budget,
@@ -120,41 +167,22 @@ impl<'budget> Walk<'budget> {
         Ok(prepared.write(action))
     }
 
-    fn publish_next(&mut self, action: Action<'budget>) {
-        assert!(
-            self.pending.capacity() > self.pending.len(),
-            "prepared inference action slot"
-        );
-        self.pending.push(action);
-    }
-
-    fn next(
-        &mut self,
-        action: impl FnOnce(&mut Checker<'budget>, &mut Self) -> CheckResult<()> + 'budget,
+    fn record(
+        checker: &mut Checker<'budget>,
+        expr: ExprId,
+        span: Span,
+        ty: &Ty,
+        potential_events: u32,
     ) -> CheckResult<()> {
-        let prepared = self.prepare_next(action)?;
-        self.publish_next(prepared);
-        Ok(())
-    }
-
-    fn take(&mut self) -> CheckResult<Ty> {
-        self.budget.work(1)?;
-        Ok(self.values.pop().expect("an inference result"))
-    }
-
-    fn take_many(&mut self, start: usize) -> CheckResult<Vec<Ty>> {
-        self.budget.work(1)?;
-        let count = self
-            .values
-            .len()
-            .checked_sub(start)
-            .expect("an inference value suffix");
-        let mut output = Vec::new();
-        reserve_vec(self.budget, &mut output, &mut 0, count)?;
-        self.budget
-            .work(u64::try_from(count).map_err(|_| self.budget.overflow_error())?)?;
-        output.extend(self.values.drain(start..));
-        Ok(output)
+        let audit = checker.push_audit(span, checker.copy_ty(ty)?)?;
+        let expr_ty = checker.push_expr_ty(expr, checker.copy_ty(ty)?)?;
+        checker.probes.record(
+            audit,
+            expr_ty,
+            potential_events,
+            checker.budget,
+            &mut checker.resources.probes,
+        )
     }
 
     fn result(&mut self, ty: Ty) -> CheckResult<()> {
@@ -174,6 +202,29 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    fn publish_next(&mut self, action: Action<'budget>) {
+        assert!(
+            self.pending.capacity() > self.pending.len(),
+            "prepared inference action slot"
+        );
+        self.pending.push(action);
+    }
+
+    fn take_many(&mut self, start: usize) -> CheckResult<Vec<Ty>> {
+        self.budget.work(1)?;
+        let count = self
+            .values
+            .len()
+            .checked_sub(start)
+            .expect("an inference value suffix");
+        let mut output = Vec::new();
+        reserve_vec(self.budget, &mut output, &mut 0, count)?;
+        self.budget
+            .work(u64::try_from(count).map_err(|_| self.budget.overflow_error())?)?;
+        output.extend(self.values.drain(start..));
+        Ok(output)
+    }
+
     fn discard(&mut self) -> CheckResult<()> {
         self.next(|checker, walk| {
             let ty = walk.take()?;
@@ -183,69 +234,20 @@ impl<'budget> Walk<'budget> {
             Ok(())
         })
     }
+}
 
-    pub(super) fn infer(&mut self, expr: ExprId, expected: Option<Ty>) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            let potential_events = checker.probes.potential_events();
-            let span = checker.ast.expr(expr).span;
-            let finish_expected = checker.copy_optional_ty(expected.as_ref())?;
-            let outer = checker.span_hint;
-            let finish = walk.prepare_next(move |checker, walk| {
-                let ty = checker.share_type(walk.take()?)?;
-                checker.span_hint = outer;
-                if let Some(expected) = finish_expected {
-                    checker.flow_into(expr, &ty, &expected, span, "this expression")?;
-                }
-                Self::record(checker, expr, span, &ty, potential_events)?;
-                walk.result(ty)
-            })?;
-            checker.span_hint = span;
-            walk.publish_next(finish);
-            walk.expression(checker, expr, expected)
-        })
-    }
+struct Running<'checker, 'input> {
+    checker: &'checker mut Checker<'input>,
+    walk: Walk<'input>,
+}
 
-    fn record(
-        checker: &mut Checker<'budget>,
-        expr: ExprId,
-        span: Span,
-        ty: &Ty,
-        potential_events: u32,
-    ) -> CheckResult<()> {
-        let audit = checker.push_audit(span, checker.copy_ty(ty)?)?;
-        let expr_ty = checker.push_expr_ty(expr, checker.copy_ty(ty)?)?;
-        checker.probes.record(
-            audit,
-            expr_ty,
-            potential_events,
-            checker.budget,
-            &mut checker.resources.probes,
-        )
-    }
-
-    pub(super) fn argument(
-        &mut self,
-        expr: ExprId,
-        expected: Option<Ty>,
-        nonescaping: bool,
-    ) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            if matches!(checker.ast.expr(expr).kind, ExprKind::Closure { .. }) {
-                let potential_events = checker.probes.potential_events();
-                let finish_expected = checker.copy_optional_ty(expected.as_ref())?;
-                walk.next(move |checker, walk| {
-                    let ty = checker.share_type(walk.take()?)?;
-                    let span = checker.ast.expr(expr).span;
-                    if let Some(expected) = finish_expected {
-                        checker.flow_into(expr, &ty, &expected, span, "this closure")?;
-                    }
-                    Self::record(checker, expr, span, &ty, potential_events)?;
-                    walk.result(ty)
-                })?;
-                walk.closure(expr, expected, !nonescaping)
-            } else {
-                walk.infer(expr, expected)
-            }
-        })
+impl Drop for Running<'_, '_> {
+    fn drop(&mut self) {
+        while let Some(mut transaction) = self.walk.transactions.pop() {
+            transaction.restore_after_stop(self.checker);
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

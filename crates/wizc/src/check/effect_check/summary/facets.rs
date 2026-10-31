@@ -157,11 +157,13 @@ impl Clone for FacetSet {
         ordinary(self.copy_for(&Ordinary))
     }
 }
+
 impl fmt::Debug for FacetSet {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_set().entries(self.iter()).finish()
     }
 }
+
 impl FromIterator<BehaviorFacet> for FacetSet {
     fn from_iter<I: IntoIterator<Item = BehaviorFacet>>(values: I) -> Self {
         let mut set = Self::new();
@@ -169,6 +171,7 @@ impl FromIterator<BehaviorFacet> for FacetSet {
         set
     }
 }
+
 impl Extend<BehaviorFacet> for FacetSet {
     fn extend<I: IntoIterator<Item = BehaviorFacet>>(&mut self, values: I) {
         for value in values {
@@ -176,15 +179,28 @@ impl Extend<BehaviorFacet> for FacetSet {
         }
     }
 }
-impl<const N: usize> From<[BehaviorFacet; N]> for FacetSet {
-    fn from(values: [BehaviorFacet; N]) -> Self {
-        values.into_iter().collect()
+
+impl IntoIterator for &FacetSet {
+    type Item = &'static BehaviorFacet;
+    type IntoIter = Iter;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
+
+impl IntoIterator for FacetSet {
+    type Item = BehaviorFacet;
+    type IntoIter = std::iter::Copied<Iter>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter().copied()
+    }
+}
+
 #[derive(Debug)]
 pub struct Iter {
     bits: u8,
 }
+
 impl Iterator for Iter {
     type Item = &'static BehaviorFacet;
     fn next(&mut self) -> Option<Self::Item> {
@@ -200,6 +216,7 @@ impl Iterator for Iter {
         (len, Some(len))
     }
 }
+
 impl DoubleEndedIterator for Iter {
     fn next_back(&mut self) -> Option<Self::Item> {
         if self.bits == 0 {
@@ -210,26 +227,21 @@ impl DoubleEndedIterator for Iter {
         Some(&ALL[index])
     }
 }
+
 impl ExactSizeIterator for Iter {
     fn len(&self) -> usize {
         self.bits.count_ones() as usize
     }
 }
+
 impl FusedIterator for Iter {}
-impl IntoIterator for &FacetSet {
-    type Item = &'static BehaviorFacet;
-    type IntoIter = Iter;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
+
+impl<const N: usize> From<[BehaviorFacet; N]> for FacetSet {
+    fn from(values: [BehaviorFacet; N]) -> Self {
+        values.into_iter().collect()
     }
 }
-impl IntoIterator for FacetSet {
-    type Item = BehaviorFacet;
-    type IntoIter = std::iter::Copied<Iter>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter().copied()
-    }
-}
+
 fn bit(value: BehaviorFacet) -> u8 {
     1 << value as u8
 }

@@ -1,6 +1,6 @@
-use super::*;
-
 mod metering;
+
+use super::*;
 
 fn std_effects() -> Effects {
     let mut effects = Effects::default();

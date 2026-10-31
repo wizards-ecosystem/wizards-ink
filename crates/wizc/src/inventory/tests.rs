@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
 use crate::project::LoadError;
 
@@ -138,6 +139,7 @@ fn partial_markdown_panic_unwinds_prepaid_owners() {
     request.poll().unwrap();
     request.try_publish().unwrap();
 }
+
 #[test]
 fn inventory_uses_each_phase_once_and_releases_the_database_on_every_exit() {
     for exit in 0..4 {

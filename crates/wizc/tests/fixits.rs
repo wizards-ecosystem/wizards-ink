@@ -12,6 +12,17 @@
 use wizc::diagnostics::{Applicability, Diagnostic, TextEdit};
 use wizc::syntax;
 
+/// Programs that draw at least one certain fix, one mistake at a time.
+const BROKEN: &[&str] = &[
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-01.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-02.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-05.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-06.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-07.wzi"),
+    include_str!("fixtures/embedded/syntax-errors/fixits/readable-08.wzi"),
+    include_str!("fixtures/embedded/templates/imports/a_redundant_alias_is_removed-01.wzi"),
+];
+
 /// Everything one program reports, lexical and syntactic first.
 fn diagnostics(source: &str) -> Vec<Diagnostic> {
     let lexed = syntax::lex(source).unwrap();
@@ -93,17 +104,6 @@ fn an_unused_result_offers_its_explicit_discard() {
     );
     assert!(diagnostics(&patched).is_empty(), "{patched}");
 }
-
-/// Programs that draw at least one certain fix, one mistake at a time.
-const BROKEN: &[&str] = &[
-    include_str!("fixtures/embedded/syntax-errors/fixits/readable-01.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/fixits/readable-02.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/fixits/readable-05.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/fixits/readable-06.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/fixits/readable-07.wzi"),
-    include_str!("fixtures/embedded/syntax-errors/fixits/readable-08.wzi"),
-    include_str!("fixtures/embedded/templates/imports/a_redundant_alias_is_removed-01.wzi"),
-];
 
 #[test]
 fn every_certain_fix_leaves_the_file_readable() {

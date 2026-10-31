@@ -3,63 +3,6 @@ use std::path::{Path, PathBuf};
 
 use wizc::ast::{ExprKind, Item, LoopKind, PatKind, StmtKind, TypeRefKind};
 
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn section<'document>(
-    document: &'document str,
-    heading: &str,
-    next: Option<&str>,
-) -> &'document str {
-    let start = document
-        .find(heading)
-        .unwrap_or_else(|| panic!("missing section {heading}"));
-    let rest = &document[start + heading.len()..];
-    next.and_then(|next| rest.find(next).map(|end| &rest[..end]))
-        .unwrap_or(rest)
-}
-
-fn cells(line: &str) -> Vec<&str> {
-    line.trim_matches('|').split('|').map(str::trim).collect()
-}
-
-fn code_spans(cell: &str) -> Vec<&str> {
-    cell.split('`')
-        .enumerate()
-        .filter_map(|(index, part)| (index % 2 == 1).then_some(part))
-        .collect()
-}
-
-fn rows(section: &str) -> impl Iterator<Item = Vec<&str>> {
-    section
-        .lines()
-        .filter(|line| line.starts_with("| `"))
-        .map(cells)
-}
-
-fn rule_definitions(core: &str) -> BTreeSet<&str> {
-    core.lines()
-        .filter_map(|line| {
-            let line = line.trim_start();
-            let rest = line.strip_prefix("`[")?;
-            let end = rest.find("]`")?;
-            let rule = &rest[..end];
-            rule.contains('-').then_some(rule)
-        })
-        .collect()
-}
-
-fn fixture_paths(index: &str) -> BTreeSet<&str> {
-    index
-        .split('`')
-        .enumerate()
-        .filter_map(|(position, part)| {
-            (position % 2 == 1 && (part.ends_with(".rs") || part.ends_with(".wzi"))).then_some(part)
-        })
-        .collect()
-}
-
 macro_rules! surface_map {
     ($matcher:ident, $ty:ty, $keys:ident, { $($pattern:pat => $key:literal),+ $(,)? }) => {
         fn $matcher(value: &$ty) -> &'static str {
@@ -150,6 +93,63 @@ surface_map!(type_key, TypeRefKind, TYPE_KEYS, {
     TypeRefKind::Optional(..) => "type.optional",
     TypeRefKind::Fn { .. } => "type.function",
 });
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn section<'document>(
+    document: &'document str,
+    heading: &str,
+    next: Option<&str>,
+) -> &'document str {
+    let start = document
+        .find(heading)
+        .unwrap_or_else(|| panic!("missing section {heading}"));
+    let rest = &document[start + heading.len()..];
+    next.and_then(|next| rest.find(next).map(|end| &rest[..end]))
+        .unwrap_or(rest)
+}
+
+fn cells(line: &str) -> Vec<&str> {
+    line.trim_matches('|').split('|').map(str::trim).collect()
+}
+
+fn code_spans(cell: &str) -> Vec<&str> {
+    cell.split('`')
+        .enumerate()
+        .filter_map(|(index, part)| (index % 2 == 1).then_some(part))
+        .collect()
+}
+
+fn rows(section: &str) -> impl Iterator<Item = Vec<&str>> {
+    section
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(cells)
+}
+
+fn rule_definitions(core: &str) -> BTreeSet<&str> {
+    core.lines()
+        .filter_map(|line| {
+            let line = line.trim_start();
+            let rest = line.strip_prefix("`[")?;
+            let end = rest.find("]`")?;
+            let rule = &rest[..end];
+            rule.contains('-').then_some(rule)
+        })
+        .collect()
+}
+
+fn fixture_paths(index: &str) -> BTreeSet<&str> {
+    index
+        .split('`')
+        .enumerate()
+        .filter_map(|(position, part)| {
+            (position % 2 == 1 && (part.ends_with(".rs") || part.ends_with(".wzi"))).then_some(part)
+        })
+        .collect()
+}
 
 #[test]
 fn every_core_rule_is_indexed_exactly_once() {

@@ -1,4 +1,5 @@
 use super::*;
+
 fn lex(source: &str) -> Lexed {
     crate::syntax::lex(source)
         .expect("lexer test admitted")
@@ -27,6 +28,15 @@ fn reconstructs(source: &str) {
     let lexed = lex(source);
     let parsed = parse(source, &lexed);
     assert_eq!(parsed.tree.reconstruct(&lexed, source), source, "lossless");
+}
+
+fn parse_codes(source: &str) -> Vec<&'static str> {
+    let lexed = lex(source);
+    parse(source, &lexed)
+        .diagnostics
+        .into_iter()
+        .map(|d| d.code)
+        .collect()
 }
 
 #[test]
@@ -304,15 +314,6 @@ fn grammar_continuations_preserve_mixed_contexts_and_following_items() {
     })
     .join()
     .expect("mixed grammar contexts resume on the default stack");
-}
-
-fn parse_codes(source: &str) -> Vec<&'static str> {
-    let lexed = lex(source);
-    parse(source, &lexed)
-        .diagnostics
-        .into_iter()
-        .map(|d| d.code)
-        .collect()
 }
 
 #[test]

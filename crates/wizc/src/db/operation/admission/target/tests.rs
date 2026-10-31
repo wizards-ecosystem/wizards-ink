@@ -1,10 +1,52 @@
+use super::*;
+
 use std::cell::Cell;
 use std::hash::BuildHasherDefault;
 
-use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits};
 use crate::db::intern::tests::Collision;
 use crate::db::operation::source::tests::{FOUR_SLOTS, FRESH_BUCKET_WORK, bill};
+
+/// A target's receipt and retained copy: records of no slot and of one.
+const COPIES_WORK: u64 = 1 + 1;
+const COPIES_STORAGE: u64 = 64 + (64 + LOGICAL_SLOT_BYTES);
+/// The fingerprint of a target with no modules: its length and entry, then
+/// its fallback.
+const EMPTY_FINGERPRINT: u64 = 2 + 1;
+/// Finding an equal target with no modules: its visit and its entry, length
+/// and fallback comparisons.
+const EMPTY_MATCH: u64 = 1 + 3;
+
+type CollidingTargets = TargetRegistry<BuildHasherDefault<Collision>>;
+
+struct CancelAt<'control> {
+    control: &'control CompilerControl,
+    calls: Cell<u64>,
+    at: u64,
+}
+
+impl Budget for CancelAt<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        let calls = self.calls.get() + 1;
+        self.calls.set(calls);
+        if calls == self.at {
+            self.control.cancel_handle().cancel();
+        }
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -32,15 +74,6 @@ fn empty_prepare() -> CompilerUsage {
     bill(1 + 1 + 1 + 1, 64 + (64 + LOGICAL_SLOT_BYTES))
 }
 
-/// A target's receipt and retained copy: records of no slot and of one.
-const COPIES_WORK: u64 = 1 + 1;
-const COPIES_STORAGE: u64 = 64 + (64 + LOGICAL_SLOT_BYTES);
-/// The fingerprint of a target with no modules: its length and entry, then
-/// its fallback.
-const EMPTY_FINGERPRINT: u64 = 2 + 1;
-/// Finding an equal target with no modules: its visit and its entry, length
-/// and fallback comparisons.
-const EMPTY_MATCH: u64 = 1 + 3;
 /// A new target beside its fingerprint and lookup: its receipt and copy, a
 /// fresh bucket, and the commit.
 fn new_target(fingerprint: u64, storage: u64) -> CompilerUsage {
@@ -51,6 +84,7 @@ fn new_target(fingerprint: u64, storage: u64) -> CompilerUsage {
         ..CompilerUsage::default()
     }
 }
+
 /// A duplicate target with no modules: its fingerprint and lookup, the match,
 /// the copy it is handed, and the retirement of the key it replaces.
 fn duplicate_empty() -> CompilerUsage {
@@ -58,6 +92,45 @@ fn duplicate_empty() -> CompilerUsage {
         EMPTY_FINGERPRINT + 9 + EMPTY_MATCH + 1 + (1 + 3),
         64 + LOGICAL_SLOT_BYTES,
     )
+}
+
+fn one_module_target(text: &str) -> AdmittedProgram {
+    AdmittedProgram {
+        modules: Arc::from([AdmittedModule {
+            name: Arc::from("m"),
+            original_path: Arc::from("p"),
+            source: AdmittedSource {
+                file: Arc::from("f"),
+                text: Arc::from(text),
+            },
+            is_standard: false,
+        }]),
+        entry: 0,
+        implicit_prelude: None,
+    }
+}
+
+/// Admits empty targets for five entries, then entry 0 again; the bills
+/// before and after the repeat.
+fn five_targets<S: BuildHasher + Default>(buckets: usize) -> (CompilerUsage, CompilerUsage) {
+    let budget = generous();
+    let mut targets = TargetRegistry::<S>::default();
+    let mut first = None;
+    for entry in [0, 1, 2, 3, usize::MAX] {
+        let key = targets
+            .admit(&budget, empty(&budget, entry).unwrap())
+            .unwrap();
+        assert_eq!(key.entry, entry);
+        if first.is_none() {
+            first = Some(key);
+        }
+    }
+    assert_eq!((targets.len(), targets.buckets()), (5, buckets));
+    assert_eq!(targets.capacity(), 8);
+    let before = budget.usage();
+    let repeated = targets.admit(&budget, empty(&budget, 0).unwrap()).unwrap();
+    assert!(Arc::ptr_eq(&first.unwrap().modules, &repeated.modules));
+    (before, budget.usage())
 }
 
 #[test]
@@ -94,53 +167,6 @@ fn empty_target_exact_duplicate_and_refusal_precede_set_membership() {
         assert_eq!(stopped.try_publish(), Err(error));
     }
 }
-
-struct CancelAt<'control> {
-    control: &'control CompilerControl,
-    calls: Cell<u64>,
-    at: u64,
-}
-
-impl Budget for CancelAt<'_> {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        let calls = self.calls.get() + 1;
-        self.calls.set(calls);
-        if calls == self.at {
-            self.control.cancel_handle().cancel();
-        }
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
-    }
-}
-
-fn one_module_target(text: &str) -> AdmittedProgram {
-    AdmittedProgram {
-        modules: Arc::from([AdmittedModule {
-            name: Arc::from("m"),
-            original_path: Arc::from("p"),
-            source: AdmittedSource {
-                file: Arc::from("f"),
-                text: Arc::from(text),
-            },
-            is_standard: false,
-        }]),
-        entry: 0,
-        implicit_prelude: None,
-    }
-}
-
-type CollidingTargets = TargetRegistry<BuildHasherDefault<Collision>>;
 
 #[test]
 fn late_text_collision_is_metered_and_refusal_or_cancellation_preserves_membership() {
@@ -242,29 +268,6 @@ fn late_text_collision_is_metered_and_refusal_or_cancellation_preserves_membersh
         assert_eq!((targets.len(), targets.buckets()), (1, 1));
         assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
     }
-}
-
-/// Admits empty targets for five entries, then entry 0 again; the bills
-/// before and after the repeat.
-fn five_targets<S: BuildHasher + Default>(buckets: usize) -> (CompilerUsage, CompilerUsage) {
-    let budget = generous();
-    let mut targets = TargetRegistry::<S>::default();
-    let mut first = None;
-    for entry in [0, 1, 2, 3, usize::MAX] {
-        let key = targets
-            .admit(&budget, empty(&budget, entry).unwrap())
-            .unwrap();
-        assert_eq!(key.entry, entry);
-        if first.is_none() {
-            first = Some(key);
-        }
-    }
-    assert_eq!((targets.len(), targets.buckets()), (5, buckets));
-    assert_eq!(targets.capacity(), 8);
-    let before = budget.usage();
-    let repeated = targets.admit(&budget, empty(&budget, 0).unwrap()).unwrap();
-    assert!(Arc::ptr_eq(&first.unwrap().modules, &repeated.modules));
-    (before, budget.usage())
 }
 
 #[test]

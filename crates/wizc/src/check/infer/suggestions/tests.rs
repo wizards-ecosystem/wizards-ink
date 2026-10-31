@@ -1,8 +1,111 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Trace {
+    Charge(CompilerUsage),
+    Admission(u64),
+    Poll,
+}
+
+struct TraceBudget {
+    control: CompilerControl,
+    trace: RefCell<Vec<Trace>>,
+}
+
+impl TraceBudget {
+    fn new() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            trace: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Budget for TraceBudget {
+    fn charge(&self, usage: CompilerUsage) -> CheckResult<()> {
+        self.trace.borrow_mut().push(Trace::Charge(usage));
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> CheckResult<()> {
+        self.trace.borrow_mut().push(Trace::Poll);
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> CheckResult<()> {
+        self.trace.borrow_mut().push(Trace::Admission(work));
+        self.control.admit_retirement(work)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Stop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtPoll {
+    control: CompilerControl,
+    target: usize,
+    stop: Stop,
+    polls: Cell<usize>,
+}
+
+impl StopAtPoll {
+    fn new(target: usize, stop: Stop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            stop,
+            polls: Cell::new(0),
+        }
+    }
+}
+
+impl Budget for StopAtPoll {
+    fn charge(&self, usage: CompilerUsage) -> CheckResult<()> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> CheckResult<()> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == self.target {
+            return match self.stop {
+                Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+                Stop::Cancel => {
+                    self.control.cancel_handle().cancel();
+                    self.control.poll()
+                }
+                Stop::Panic => panic!("injected suggestion terminal panic"),
+            };
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
 
 fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -59,52 +162,6 @@ fn borrowed_candidates_have_fixed_exact_and_one_under_boundaries() {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Trace {
-    Charge(CompilerUsage),
-    Admission(u64),
-    Poll,
-}
-
-struct TraceBudget {
-    control: CompilerControl,
-    trace: RefCell<Vec<Trace>>,
-}
-
-impl TraceBudget {
-    fn new() -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            trace: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Budget for TraceBudget {
-    fn charge(&self, usage: CompilerUsage) -> CheckResult<()> {
-        self.trace.borrow_mut().push(Trace::Charge(usage));
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> CheckResult<()> {
-        self.trace.borrow_mut().push(Trace::Poll);
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> CheckResult<()> {
-        self.trace.borrow_mut().push(Trace::Admission(work));
-        self.control.admit_retirement(work)
-    }
-}
-
 #[test]
 fn canonical_sort_makes_hash_insertion_order_and_refusal_trace_irrelevant() {
     fn run(order: [&'static str; 3]) -> (Option<&'static str>, Vec<Trace>) {
@@ -125,61 +182,6 @@ fn canonical_sort_makes_hash_insertion_order_and_refusal_trace_irrelevant() {
     let right = run(["hidden", "alpha", "zeta"]);
     assert_eq!(left.0, Some("alpha"));
     assert_eq!(left, right);
-}
-
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct StopAtPoll {
-    control: CompilerControl,
-    target: usize,
-    stop: Stop,
-    polls: Cell<usize>,
-}
-
-impl StopAtPoll {
-    fn new(target: usize, stop: Stop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            stop,
-            polls: Cell::new(0),
-        }
-    }
-}
-
-impl Budget for StopAtPoll {
-    fn charge(&self, usage: CompilerUsage) -> CheckResult<()> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> CheckResult<()> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if poll == self.target {
-            return match self.stop {
-                Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-                Stop::Cancel => {
-                    self.control.cancel_handle().cancel();
-                    self.control.poll()
-                }
-                Stop::Panic => panic!("injected suggestion terminal panic"),
-            };
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
 }
 
 #[test]

@@ -13,12 +13,9 @@ mod register;
 mod resources;
 mod signatures;
 mod storage;
-#[cfg(test)]
-mod tests;
 mod type_lowering;
 mod visibility;
 
-use crate::numeric::{FloatKind, IntKind};
 pub use builtins::{
     Builtin, BuiltinBehavior, DeterminismRequirement, PRELUDE_ENUMS, PRELUDE_TYPE_NAMES,
     RESERVED_TYPE_NAMES, STD_EFFECTS, STD_MODULES, builtin_behavior, builtin_bounds,
@@ -32,19 +29,14 @@ pub use conformances::{
 };
 pub use declarations::key_of;
 pub use functions::FunctionSet;
-use overlap::overlaps_with;
-use policy::{Policy, with_diagnostic_batch};
 pub(crate) use receiver::{UfcsCandidates, UfcsSelection};
-use resources::ResourceShapes;
-use storage::{ModuleStorage, WorldStorage};
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::ast;
-use crate::check::infer::TableStorage;
-
 use crate::check::effects::{self, EffectSet, Effects};
+use crate::check::infer::TableStorage;
 use crate::check::traits::{self, Trait, TraitSet};
 use crate::check::transaction::retire::{self, Transferred, TransferredVec};
 use crate::check::types::materialize::{Controlled, Materializer, Producer};
@@ -52,7 +44,13 @@ use crate::check::types::*;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
+use crate::numeric::{FloatKind, IntKind};
 use crate::span::Span;
+
+use overlap::overlaps_with;
+use policy::{Policy, with_diagnostic_batch};
+use resources::ResourceShapes;
+use storage::{ModuleStorage, WorldStorage};
 
 pub(in crate::check) struct RejectedSignature {
     pub names: Vec<String>,
@@ -115,70 +113,6 @@ pub struct World {
     storage: WorldStorage,
 }
 
-pub struct ModuleInfo {
-    pub name: String,
-    pub types: HashMap<String, TypeDef>,
-    pub values: HashMap<String, ValueDef>,
-    pub variants: HashMap<String, Vec<(EnumId, u32)>>,
-    pub imports: HashMap<String, ModuleId>,
-    /// Names an import whose path did not resolve would have bound: one mark
-    /// per name, answering in the value and the type namespace alike and kept
-    /// apart so nothing reading `imports` or `types` mistakes it for a
-    /// binding ([ADR-0119]).
-    pub marked_imports: HashSet<String>,
-    /// Interfaces declared here or imported by name. An interface is not a
-    /// type, so it never sits in `types`.
-    pub interfaces: HashMap<String, InterfaceId>,
-    storage: ModuleStorage,
-}
-
-impl fmt::Debug for World {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("World")
-            .field("effects", &self.effects)
-            .field("modules", &self.modules)
-            .field("structs", &self.structs)
-            .field("enums", &self.enums)
-            .field("fns", &self.fns)
-            .field("fn_sites", &self.fn_sites)
-            .field("consts", &self.consts)
-            .field("tests", &self.tests)
-            .field("interfaces", &self.interfaces)
-            .field("conformances", &self.conformances)
-            .field("builtins", &self.builtins)
-            .field("prelude_values", &self.prelude_values)
-            .field("prelude_fns", &self.prelude_fns)
-            .field("prelude_module", &self.prelude_module)
-            .field("json_module", &self.json_module)
-            .field("range", &self.range)
-            .field("caps", &self.caps)
-            .field("utf8_error", &self.utf8_error)
-            .field("option", &self.option)
-            .field("result", &self.result)
-            .field("parse_error", &self.parse_error)
-            .field("fs_error", &self.fs_error)
-            .field("desc", &self.desc)
-            .field("resource_shapes", &self.resource_shapes)
-            .finish()
-    }
-}
-
-impl fmt::Debug for ModuleInfo {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ModuleInfo")
-            .field("name", &self.name)
-            .field("types", &self.types)
-            .field("values", &self.values)
-            .field("variants", &self.variants)
-            .field("imports", &self.imports)
-            .field("marked_imports", &self.marked_imports)
-            .field("interfaces", &self.interfaces)
-            .finish()
-    }
-}
-
 impl World {
     pub(in crate::check) fn prepare_drop<M: Producer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
@@ -230,409 +164,6 @@ impl World {
         self.trait_tables.prepare_drop(meter)?;
         self.storage.prepare_drop(meter)?;
         Ok(())
-    }
-}
-
-impl ModuleInfo {
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(2)?;
-        self.storage.types.prepare_drop(meter, &self.types)?;
-        self.storage.values.prepare_drop(meter, &self.values)?;
-        self.storage.variants.prepare_drop(meter, &self.variants)?;
-        self.storage.imports.prepare_drop(meter, &self.imports)?;
-        self.storage
-            .marked_imports
-            .prepare_drop(meter, &self.marked_imports)?;
-        self.storage
-            .interfaces
-            .prepare_drop(meter, &self.interfaces)?;
-        self.storage.prepare_drop(meter)
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum TypeDef {
-    Struct(StructId),
-    Enum(EnumId),
-}
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum ValueDef {
-    /// One name, one or more functions, resolved on the first argument's
-    /// type ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) §2).
-    Fns(FunctionSet),
-    Const(ConstId),
-    Builtins(Vec<BuiltinId>),
-    Variant(EnumId, u32),
-}
-
-impl ValueDef {
-    /// The function this name means, when it means exactly one.
-    ///
-    /// A name that carries several is resolved on its first argument, which
-    /// only a call site can do: every other caller wants the sole one.
-    pub fn sole_fn(&self) -> Option<FnId> {
-        match self {
-            Self::Fns(set) if set.len() == 1 => Some(set[0]),
-            _ => None,
-        }
-    }
-
-    pub fn fns(&self) -> &[FnId] {
-        match self {
-            Self::Fns(set) => set,
-            _ => &[],
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct StructInfo {
-    pub module: ModuleId,
-    pub name: String,
-    /// Where the name itself is written, which is where a jump should land.
-    pub name_span: Span,
-    /// The `///` lines written above it.
-    pub docs: String,
-    pub generics: u32,
-    pub generic_names: Vec<String>,
-    /// One entry per type parameter: the traits it is bounded by, closed under
-    /// implication.
-    pub bounds: Vec<TraitSet>,
-    pub fields: Vec<(String, Ty)>,
-    pub is_pub: bool,
-    pub is_opaque: bool,
-    /// Declared `resource`: linear, non-copyable, must be consumed
-    /// ([crate::check::linear]).
-    pub is_resource: bool,
-    /// The `close` a resource is abandoned to when a path leaves without
-    /// consuming it.
-    pub close: Option<FnId>,
-    pub span: Span,
-}
-
-#[derive(Debug)]
-pub struct EnumInfo {
-    pub module: ModuleId,
-    pub name: String,
-    /// Where the name itself is written, which is where a jump should land.
-    pub name_span: Span,
-    /// The `///` lines written above it.
-    pub docs: String,
-    pub generics: u32,
-    pub generic_names: Vec<String>,
-    pub bounds: Vec<TraitSet>,
-    pub variants: Vec<(String, Vec<Ty>)>,
-    /// Each variant's payload labels, in variant order; empty when no variant
-    /// of the enum is labeled.
-    pub labels: Vec<Vec<String>>,
-    pub is_pub: bool,
-    pub is_opaque: bool,
-    pub span: Span,
-}
-
-impl EnumInfo {
-    pub fn variant(&self, name: &str) -> Option<u32> {
-        self.variants
-            .iter()
-            .position(|(v, _)| v == name)
-            .map(|i| i as u32)
-    }
-
-    /// The labels of a labeled variant, or nothing for a positional one.
-    pub fn variant_labels(&self, variant: u32) -> &[String] {
-        self.labels.get(variant as usize).map_or(&[], Vec::as_slice)
-    }
-}
-
-#[derive(Debug)]
-pub struct FnInfo {
-    pub module: ModuleId,
-    pub site: ast::ItemId,
-    pub name: String,
-    /// Where the name itself is written, which is where a jump should land.
-    pub name_span: Span,
-    /// The `///` lines written above it.
-    pub docs: String,
-    pub generics: u32,
-    /// What the author called them, in order: the IR uses indices, and a
-    /// diagnostic that says `T0` is one the author cannot read.
-    pub generic_names: Vec<String>,
-    pub bounds: Vec<TraitSet>,
-    /// Its interface bounds in order, each a dictionary the function takes.
-    /// An implementation's begin with its conformance's.
-    pub witnesses: Vec<BoundWitness>,
-    /// The conformance whose `conform` block declares it.
-    pub conformance: Option<ConformanceId>,
-    pub params: Vec<ParamSig>,
-    pub ret: Ty,
-    /// What the `uses` clause claims, resolved. A bare signature claims nothing.
-    pub declared_effects: EffectSet,
-    pub uses_span: Option<Span>,
-    /// Where a machine-written `uses` clause is inserted or replaced from.
-    pub sig_end: u32,
-    /// Parameters of function type: bare `fn` in parameter position is
-    /// effect-polymorphic, so whatever is passed carries its effects to us.
-    pub effect_params: Vec<u32>,
-    pub body: ast::ExprId,
-    pub is_pub: bool,
-    pub span: Span,
-}
-
-#[derive(Debug)]
-pub struct ParamSig {
-    pub label: Option<String>,
-    pub pattern: ast::PatId,
-    pub inout: bool,
-    pub read: bool,
-    pub ty: Ty,
-    pub default: Option<ast::ExprId>,
-    pub span: Span,
-    /// Whether a closure written here can outlive the call
-    /// ([escape](super::escape)). Only a `fn`-typed parameter is ever asked.
-    pub nonescaping: bool,
-}
-
-#[derive(Debug)]
-pub struct ConstInfo {
-    pub module: ModuleId,
-    pub name: String,
-    /// Where the name itself is written, which is where a jump should land.
-    pub name_span: Span,
-    /// The `///` lines written above it.
-    pub docs: String,
-    pub annotation: Option<Ty>,
-    pub value: ast::ExprId,
-    pub is_pub: bool,
-    pub span: Span,
-}
-
-#[derive(Debug)]
-pub struct TestInfo {
-    pub module: ModuleId,
-    pub name: String,
-    pub body: ast::ExprId,
-    pub span: Span,
-}
-
-#[derive(Debug)]
-pub(crate) enum SignatureTypeCheck {
-    MapKey {
-        key: Ty,
-        bounds: Vec<TraitSet>,
-        names: Vec<String>,
-        span: Span,
-    },
-    SetElement {
-        element: Ty,
-        bounds: Vec<TraitSet>,
-        names: Vec<String>,
-        span: Span,
-    },
-    Bound {
-        arg: Ty,
-        wanted: Trait,
-        outer: Vec<TraitSet>,
-        owner: String,
-        span: Span,
-    },
-}
-
-#[derive(Debug)]
-pub struct BuiltinSig {
-    pub name: &'static str,
-    pub generics: u32,
-    pub params: Vec<Ty>,
-    pub ret: Ty,
-    pub first_inout: bool,
-    pub first_read: bool,
-    pub kind: Builtin,
-}
-
-impl StructInfo {
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(3)?;
-        prepare_texts_drop(&self.generic_names, meter)?;
-        prepare_bounds_drop(&self.bounds, meter)?;
-        meter.work(1)?;
-        for (name, ty) in &self.fields {
-            let _ = name;
-            meter.work(2)?;
-            prepare_ty_drop(ty, meter)?;
-        }
-        Ok(())
-    }
-}
-
-impl EnumInfo {
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(3)?;
-        prepare_texts_drop(&self.generic_names, meter)?;
-        prepare_bounds_drop(&self.bounds, meter)?;
-        meter.work(1)?;
-        for (name, payload) in &self.variants {
-            let _ = name;
-            meter.work(3)?;
-            for ty in payload {
-                prepare_ty_drop(ty, meter)?;
-            }
-        }
-        for labels in &self.labels {
-            prepare_texts_drop(labels, meter)?;
-        }
-        Ok(())
-    }
-}
-
-impl FnInfo {
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(3)?;
-        prepare_texts_drop(&self.generic_names, meter)?;
-        prepare_bounds_drop(&self.bounds, meter)?;
-        meter.work(1)?;
-        for witness in &self.witnesses {
-            witness.prepare_drop(meter)?;
-        }
-        meter.work(1)?;
-        for param in &self.params {
-            param.prepare_drop(meter)?;
-        }
-        prepare_ty_drop(&self.ret, meter)?;
-        self.declared_effects.prepare_drop(meter)?;
-        meter.work(1)?;
-        meter.work(self.effect_params.len())
-    }
-}
-
-impl ParamSig {
-    /// How a signature spells this parameter's mode before its type.
-    pub fn mode_prefix(&self) -> &'static str {
-        mode_prefix(self.inout, self.read)
-    }
-
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(1)?;
-        if self.label.is_some() {
-            meter.work(1)?;
-        }
-        prepare_ty_drop(&self.ty, meter)
-    }
-}
-
-impl ConstInfo {
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(3)?;
-        if let Some(annotation) = &self.annotation {
-            prepare_ty_drop(annotation, meter)?;
-        }
-        Ok(())
-    }
-}
-
-impl TestInfo {
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(2)
-    }
-}
-
-impl BuiltinSig {
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(2)?;
-        for ty in &self.params {
-            prepare_ty_drop(ty, meter)?;
-        }
-        prepare_ty_drop(&self.ret, meter)
-    }
-}
-
-fn prepare_texts_drop<M: Materializer>(values: &[String], meter: &M) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.work(values.len())
-}
-
-fn prepare_bounds_drop<M: Materializer>(values: &[TraitSet], meter: &M) -> Result<(), M::Error> {
-    meter.work(1)?;
-    for value in values {
-        value.prepare_drop(meter)?;
-    }
-    Ok(())
-}
-
-fn prepare_ty_drop<M: Materializer>(ty: &Ty, meter: &M) -> Result<(), M::Error> {
-    bootstrap::materialize::prepare_ty_drop(ty, meter)
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ReceiverUse {
-    Any,
-    Read,
-    Inout,
-}
-
-impl ReceiverUse {
-    pub(crate) fn accepts(self, inout: bool) -> bool {
-        match self {
-            Self::Any => true,
-            Self::Read => !inout,
-            Self::Inout => inout,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum ReceiverViability {
-    Mismatch,
-    MissingBound,
-    Viable,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ReceiverCandidateScope {
-    Direct,
-    Dot,
-}
-
-pub fn mode_prefix(inout: bool, read: bool) -> &'static str {
-    if inout {
-        "inout "
-    } else if read {
-        "read "
-    } else {
-        ""
-    }
-}
-
-impl TypeNames for World {
-    fn struct_name(&self, id: StructId) -> &str {
-        &self.structs[id.0 as usize].name
-    }
-
-    fn enum_name(&self, id: EnumId) -> &str {
-        &self.enums[id.0 as usize].name
-    }
-
-    fn effect_path(&self, id: effects::EffectId) -> &str {
-        self.effects.path(id)
-    }
-}
-
-impl TypeNames for std::sync::Arc<World> {
-    fn struct_name(&self, id: StructId) -> &str {
-        self.as_ref().struct_name(id)
-    }
-
-    fn enum_name(&self, id: EnumId) -> &str {
-        self.as_ref().enum_name(id)
-    }
-
-    fn effect_path(&self, id: effects::EffectId) -> &str {
-        self.as_ref().effect_path(id)
-    }
-}
-
-impl Default for World {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -924,6 +455,478 @@ impl World {
     }
 }
 
+impl fmt::Debug for World {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("World")
+            .field("effects", &self.effects)
+            .field("modules", &self.modules)
+            .field("structs", &self.structs)
+            .field("enums", &self.enums)
+            .field("fns", &self.fns)
+            .field("fn_sites", &self.fn_sites)
+            .field("consts", &self.consts)
+            .field("tests", &self.tests)
+            .field("interfaces", &self.interfaces)
+            .field("conformances", &self.conformances)
+            .field("builtins", &self.builtins)
+            .field("prelude_values", &self.prelude_values)
+            .field("prelude_fns", &self.prelude_fns)
+            .field("prelude_module", &self.prelude_module)
+            .field("json_module", &self.json_module)
+            .field("range", &self.range)
+            .field("caps", &self.caps)
+            .field("utf8_error", &self.utf8_error)
+            .field("option", &self.option)
+            .field("result", &self.result)
+            .field("parse_error", &self.parse_error)
+            .field("fs_error", &self.fs_error)
+            .field("desc", &self.desc)
+            .field("resource_shapes", &self.resource_shapes)
+            .finish()
+    }
+}
+
+impl TypeNames for World {
+    fn struct_name(&self, id: StructId) -> &str {
+        &self.structs[id.0 as usize].name
+    }
+
+    fn enum_name(&self, id: EnumId) -> &str {
+        &self.enums[id.0 as usize].name
+    }
+
+    fn effect_path(&self, id: effects::EffectId) -> &str {
+        self.effects.path(id)
+    }
+}
+
+impl Default for World {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub struct ModuleInfo {
+    pub name: String,
+    pub types: HashMap<String, TypeDef>,
+    pub values: HashMap<String, ValueDef>,
+    pub variants: HashMap<String, Vec<(EnumId, u32)>>,
+    pub imports: HashMap<String, ModuleId>,
+    /// Names an import whose path did not resolve would have bound: one mark
+    /// per name, answering in the value and the type namespace alike and kept
+    /// apart so nothing reading `imports` or `types` mistakes it for a
+    /// binding ([ADR-0119]).
+    pub marked_imports: HashSet<String>,
+    /// Interfaces declared here or imported by name. An interface is not a
+    /// type, so it never sits in `types`.
+    pub interfaces: HashMap<String, InterfaceId>,
+    storage: ModuleStorage,
+}
+
+impl ModuleInfo {
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(2)?;
+        self.storage.types.prepare_drop(meter, &self.types)?;
+        self.storage.values.prepare_drop(meter, &self.values)?;
+        self.storage.variants.prepare_drop(meter, &self.variants)?;
+        self.storage.imports.prepare_drop(meter, &self.imports)?;
+        self.storage
+            .marked_imports
+            .prepare_drop(meter, &self.marked_imports)?;
+        self.storage
+            .interfaces
+            .prepare_drop(meter, &self.interfaces)?;
+        self.storage.prepare_drop(meter)
+    }
+}
+
+impl fmt::Debug for ModuleInfo {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ModuleInfo")
+            .field("name", &self.name)
+            .field("types", &self.types)
+            .field("values", &self.values)
+            .field("variants", &self.variants)
+            .field("imports", &self.imports)
+            .field("marked_imports", &self.marked_imports)
+            .field("interfaces", &self.interfaces)
+            .finish()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TypeDef {
+    Struct(StructId),
+    Enum(EnumId),
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum ValueDef {
+    /// One name, one or more functions, resolved on the first argument's
+    /// type ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) §2).
+    Fns(FunctionSet),
+    Const(ConstId),
+    Builtins(Vec<BuiltinId>),
+    Variant(EnumId, u32),
+}
+
+impl ValueDef {
+    /// The function this name means, when it means exactly one.
+    ///
+    /// A name that carries several is resolved on its first argument, which
+    /// only a call site can do: every other caller wants the sole one.
+    pub fn sole_fn(&self) -> Option<FnId> {
+        match self {
+            Self::Fns(set) if set.len() == 1 => Some(set[0]),
+            _ => None,
+        }
+    }
+
+    pub fn fns(&self) -> &[FnId] {
+        match self {
+            Self::Fns(set) => set,
+            _ => &[],
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct StructInfo {
+    pub module: ModuleId,
+    pub name: String,
+    /// Where the name itself is written, which is where a jump should land.
+    pub name_span: Span,
+    /// The `///` lines written above it.
+    pub docs: String,
+    pub generics: u32,
+    pub generic_names: Vec<String>,
+    /// One entry per type parameter: the traits it is bounded by, closed under
+    /// implication.
+    pub bounds: Vec<TraitSet>,
+    pub fields: Vec<(String, Ty)>,
+    pub is_pub: bool,
+    pub is_opaque: bool,
+    /// Declared `resource`: linear, non-copyable, must be consumed
+    /// ([crate::check::linear]).
+    pub is_resource: bool,
+    /// The `close` a resource is abandoned to when a path leaves without
+    /// consuming it.
+    pub close: Option<FnId>,
+    pub span: Span,
+}
+
+impl StructInfo {
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(3)?;
+        prepare_texts_drop(&self.generic_names, meter)?;
+        prepare_bounds_drop(&self.bounds, meter)?;
+        meter.work(1)?;
+        for (name, ty) in &self.fields {
+            let _ = name;
+            meter.work(2)?;
+            prepare_ty_drop(ty, meter)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct EnumInfo {
+    pub module: ModuleId,
+    pub name: String,
+    /// Where the name itself is written, which is where a jump should land.
+    pub name_span: Span,
+    /// The `///` lines written above it.
+    pub docs: String,
+    pub generics: u32,
+    pub generic_names: Vec<String>,
+    pub bounds: Vec<TraitSet>,
+    pub variants: Vec<(String, Vec<Ty>)>,
+    /// Each variant's payload labels, in variant order; empty when no variant
+    /// of the enum is labeled.
+    pub labels: Vec<Vec<String>>,
+    pub is_pub: bool,
+    pub is_opaque: bool,
+    pub span: Span,
+}
+
+impl EnumInfo {
+    pub fn variant(&self, name: &str) -> Option<u32> {
+        self.variants
+            .iter()
+            .position(|(v, _)| v == name)
+            .map(|i| i as u32)
+    }
+
+    /// The labels of a labeled variant, or nothing for a positional one.
+    pub fn variant_labels(&self, variant: u32) -> &[String] {
+        self.labels.get(variant as usize).map_or(&[], Vec::as_slice)
+    }
+}
+
+impl EnumInfo {
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(3)?;
+        prepare_texts_drop(&self.generic_names, meter)?;
+        prepare_bounds_drop(&self.bounds, meter)?;
+        meter.work(1)?;
+        for (name, payload) in &self.variants {
+            let _ = name;
+            meter.work(3)?;
+            for ty in payload {
+                prepare_ty_drop(ty, meter)?;
+            }
+        }
+        for labels in &self.labels {
+            prepare_texts_drop(labels, meter)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct FnInfo {
+    pub module: ModuleId,
+    pub site: ast::ItemId,
+    pub name: String,
+    /// Where the name itself is written, which is where a jump should land.
+    pub name_span: Span,
+    /// The `///` lines written above it.
+    pub docs: String,
+    pub generics: u32,
+    /// What the author called them, in order: the IR uses indices, and a
+    /// diagnostic that says `T0` is one the author cannot read.
+    pub generic_names: Vec<String>,
+    pub bounds: Vec<TraitSet>,
+    /// Its interface bounds in order, each a dictionary the function takes.
+    /// An implementation's begin with its conformance's.
+    pub witnesses: Vec<BoundWitness>,
+    /// The conformance whose `conform` block declares it.
+    pub conformance: Option<ConformanceId>,
+    pub params: Vec<ParamSig>,
+    pub ret: Ty,
+    /// What the `uses` clause claims, resolved. A bare signature claims nothing.
+    pub declared_effects: EffectSet,
+    pub uses_span: Option<Span>,
+    /// Where a machine-written `uses` clause is inserted or replaced from.
+    pub sig_end: u32,
+    /// Parameters of function type: bare `fn` in parameter position is
+    /// effect-polymorphic, so whatever is passed carries its effects to us.
+    pub effect_params: Vec<u32>,
+    pub body: ast::ExprId,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+impl FnInfo {
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(3)?;
+        prepare_texts_drop(&self.generic_names, meter)?;
+        prepare_bounds_drop(&self.bounds, meter)?;
+        meter.work(1)?;
+        for witness in &self.witnesses {
+            witness.prepare_drop(meter)?;
+        }
+        meter.work(1)?;
+        for param in &self.params {
+            param.prepare_drop(meter)?;
+        }
+        prepare_ty_drop(&self.ret, meter)?;
+        self.declared_effects.prepare_drop(meter)?;
+        meter.work(1)?;
+        meter.work(self.effect_params.len())
+    }
+}
+
+#[derive(Debug)]
+pub struct ParamSig {
+    pub label: Option<String>,
+    pub pattern: ast::PatId,
+    pub inout: bool,
+    pub read: bool,
+    pub ty: Ty,
+    pub default: Option<ast::ExprId>,
+    pub span: Span,
+    /// Whether a closure written here can outlive the call
+    /// ([escape](super::escape)). Only a `fn`-typed parameter is ever asked.
+    pub nonescaping: bool,
+}
+
+impl ParamSig {
+    /// How a signature spells this parameter's mode before its type.
+    pub fn mode_prefix(&self) -> &'static str {
+        mode_prefix(self.inout, self.read)
+    }
+
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(1)?;
+        if self.label.is_some() {
+            meter.work(1)?;
+        }
+        prepare_ty_drop(&self.ty, meter)
+    }
+}
+
+#[derive(Debug)]
+pub struct ConstInfo {
+    pub module: ModuleId,
+    pub name: String,
+    /// Where the name itself is written, which is where a jump should land.
+    pub name_span: Span,
+    /// The `///` lines written above it.
+    pub docs: String,
+    pub annotation: Option<Ty>,
+    pub value: ast::ExprId,
+    pub is_pub: bool,
+    pub span: Span,
+}
+
+impl ConstInfo {
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(3)?;
+        if let Some(annotation) = &self.annotation {
+            prepare_ty_drop(annotation, meter)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+pub struct TestInfo {
+    pub module: ModuleId,
+    pub name: String,
+    pub body: ast::ExprId,
+    pub span: Span,
+}
+
+impl TestInfo {
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(2)
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum SignatureTypeCheck {
+    MapKey {
+        key: Ty,
+        bounds: Vec<TraitSet>,
+        names: Vec<String>,
+        span: Span,
+    },
+    SetElement {
+        element: Ty,
+        bounds: Vec<TraitSet>,
+        names: Vec<String>,
+        span: Span,
+    },
+    Bound {
+        arg: Ty,
+        wanted: Trait,
+        outer: Vec<TraitSet>,
+        owner: String,
+        span: Span,
+    },
+}
+
+#[derive(Debug)]
+pub struct BuiltinSig {
+    pub name: &'static str,
+    pub generics: u32,
+    pub params: Vec<Ty>,
+    pub ret: Ty,
+    pub first_inout: bool,
+    pub first_read: bool,
+    pub kind: Builtin,
+}
+
+impl BuiltinSig {
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(2)?;
+        for ty in &self.params {
+            prepare_ty_drop(ty, meter)?;
+        }
+        prepare_ty_drop(&self.ret, meter)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ReceiverUse {
+    Any,
+    Read,
+    Inout,
+}
+
+impl ReceiverUse {
+    pub(crate) fn accepts(self, inout: bool) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Read => !inout,
+            Self::Inout => inout,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ReceiverViability {
+    Mismatch,
+    MissingBound,
+    Viable,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReceiverCandidateScope {
+    Direct,
+    Dot,
+}
+
+impl TypeNames for std::sync::Arc<World> {
+    fn struct_name(&self, id: StructId) -> &str {
+        self.as_ref().struct_name(id)
+    }
+
+    fn enum_name(&self, id: EnumId) -> &str {
+        self.as_ref().enum_name(id)
+    }
+
+    fn effect_path(&self, id: effects::EffectId) -> &str {
+        self.as_ref().effect_path(id)
+    }
+}
+
+pub fn mode_prefix(inout: bool, read: bool) -> &'static str {
+    if inout {
+        "inout "
+    } else if read {
+        "read "
+    } else {
+        ""
+    }
+}
+
+/// Whether a key is one [key_of] invented, rather than one somebody wrote.
+pub fn is_anonymous(key: &str) -> bool {
+    key.starts_with('\0')
+}
+
+fn prepare_texts_drop<M: Materializer>(values: &[String], meter: &M) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.work(values.len())
+}
+
+fn prepare_bounds_drop<M: Materializer>(values: &[TraitSet], meter: &M) -> Result<(), M::Error> {
+    meter.work(1)?;
+    for value in values {
+        value.prepare_drop(meter)?;
+    }
+    Ok(())
+}
+
+fn prepare_ty_drop<M: Materializer>(ty: &Ty, meter: &M) -> Result<(), M::Error> {
+    bootstrap::materialize::prepare_ty_drop(ty, meter)
+}
+
 fn joined_text<M: Producer>(meter: &M, parts: &[&str]) -> Result<String, M::Error> {
     let mut text = bootstrap::materialize::text(meter, "")?;
     let mut capacity = 0;
@@ -1069,7 +1072,5 @@ fn copy_names_for_world<M: Producer>(
     Ok(output)
 }
 
-/// Whether a key is one [key_of] invented, rather than one somebody wrote.
-pub fn is_anonymous(key: &str) -> bool {
-    key.starts_with('\0')
-}
+#[cfg(test)]
+mod tests;

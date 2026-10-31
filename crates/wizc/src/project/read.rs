@@ -24,20 +24,6 @@ pub fn read_source_in_batch_with_request(
     read_source(request, path, false)
 }
 
-fn read_source(
-    request: &CompilerRequest,
-    path: &Path,
-    stop_on_load_error: bool,
-) -> Result<String, CompilerError> {
-    let control = request.control();
-    control.poll()?;
-    precharge_file_open_and_retirement(request)?;
-    let file = std::fs::File::open(path)
-        .map_err(|error| unreadable(control, path, error, stop_on_load_error))?;
-    control.poll()?;
-    source_with_policy(control, file, path, stop_on_load_error)
-}
-
 pub(in crate::project) fn precharge_file_open_and_retirement(
     request: &CompilerRequest,
 ) -> Result<(), CompilerError> {
@@ -60,6 +46,20 @@ pub(super) fn source_in_batch(
     path: &Path,
 ) -> Result<String, CompilerError> {
     source_with_policy(control, input, path, false)
+}
+
+fn read_source(
+    request: &CompilerRequest,
+    path: &Path,
+    stop_on_load_error: bool,
+) -> Result<String, CompilerError> {
+    let control = request.control();
+    control.poll()?;
+    precharge_file_open_and_retirement(request)?;
+    let file = std::fs::File::open(path)
+        .map_err(|error| unreadable(control, path, error, stop_on_load_error))?;
+    control.poll()?;
+    source_with_policy(control, file, path, stop_on_load_error)
 }
 
 fn source_with_policy(
@@ -124,6 +124,25 @@ fn source_with_policy(
     })
 }
 
+fn unreadable(
+    control: &CompilerControl,
+    path: &Path,
+    error: io::Error,
+    stop_on_load_error: bool,
+) -> CompilerError {
+    match LoadError::unreadable_with_control(control, path, &error) {
+        Ok(error) => {
+            let error = CompilerError::Load(error);
+            if stop_on_load_error {
+                stop(control, error)
+            } else {
+                error
+            }
+        }
+        Err(error) => stop(control, error),
+    }
+}
+
 fn fill(
     control: &CompilerControl,
     input: &mut impl Read,
@@ -145,25 +164,6 @@ fn fill(
         }
     }
     Ok(filled)
-}
-
-fn unreadable(
-    control: &CompilerControl,
-    path: &Path,
-    error: io::Error,
-    stop_on_load_error: bool,
-) -> CompilerError {
-    match LoadError::unreadable_with_control(control, path, &error) {
-        Ok(error) => {
-            let error = CompilerError::Load(error);
-            if stop_on_load_error {
-                stop(control, error)
-            } else {
-                error
-            }
-        }
-        Err(error) => stop(control, error),
-    }
 }
 
 fn stop(control: &CompilerControl, error: CompilerError) -> CompilerError {

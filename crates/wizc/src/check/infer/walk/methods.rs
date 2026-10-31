@@ -273,6 +273,22 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    pub(super) fn method_field(&mut self, call: CallInput, index: u32, ty: Ty) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            checker.insert_field_res(call.expr, index)?;
+            walk.value_call(
+                call.expr,
+                ty,
+                materialize::copy_args(checker.budget, &call.args)?,
+                call.span,
+            )?;
+
+            Ok(())
+        })?;
+
+        Ok(())
+    }
+
     fn method_base(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -663,22 +679,6 @@ impl<'budget> Walk<'budget> {
         } else {
             self.method_choice(checker, state, field, field_probe, Vec::new())?;
         }
-
-        Ok(())
-    }
-
-    pub(super) fn method_field(&mut self, call: CallInput, index: u32, ty: Ty) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            checker.insert_field_res(call.expr, index)?;
-            walk.value_call(
-                call.expr,
-                ty,
-                materialize::copy_args(checker.budget, &call.args)?,
-                call.span,
-            )?;
-
-            Ok(())
-        })?;
 
         Ok(())
     }

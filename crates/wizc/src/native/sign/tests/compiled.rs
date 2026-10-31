@@ -1,24 +1,5 @@
 use super::*;
 
-fn compile(source: &str) -> (crate::check::Checked, Program) {
-    let modules = crate::project::with_prelude(vec![
-        crate::project::analyze_source("main", "main.wzi", source.to_string())
-            .expect("the fixture analyzes"),
-    ])
-    .expect("the prelude loads");
-    let checked = crate::project::check_modules(&modules, 0).expect("the fixture checks");
-    assert!(
-        checked
-            .module_tables()
-            .iter()
-            .all(|tables| tables.diagnostics.is_empty()),
-        "the fixture checks cleanly"
-    );
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = crate::vm::compile(&checked, &units).expect("the fixture compiles");
-    (checked, program)
-}
-
 const LOOP_FORMS: &str = "\
 fn exclusive(n: Int) -> Int {
     var total = 0
@@ -80,6 +61,29 @@ fn main() uses io {
 }
 ";
 
+fn compile(source: &str) -> (crate::check::Checked, Program) {
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.to_string())
+            .expect("the fixture analyzes"),
+    ])
+    .expect("the prelude loads");
+    let checked = crate::project::check_modules(&modules, 0).expect("the fixture checks");
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|tables| tables.diagnostics.is_empty()),
+        "the fixture checks cleanly"
+    );
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(&checked, &units).expect("the fixture compiles");
+    (checked, program)
+}
+
+fn native(program: &Program) -> NativeProgram {
+    NativeProgram::compile(program).expect("the integer subset lowers natively")
+}
+
 #[test]
 fn every_compiled_loop_form_licenses_its_step() {
     let (_, program) = compile(LOOP_FORMS);
@@ -119,10 +123,6 @@ fn every_compiled_loop_form_licenses_its_step() {
             );
         }
     }
-}
-
-fn native(program: &Program) -> NativeProgram {
-    NativeProgram::compile(program).expect("the integer subset lowers natively")
 }
 
 #[test]

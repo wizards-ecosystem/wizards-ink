@@ -10,165 +10,9 @@
 //! every part of the type has a codec; its signature comes from the
 //! requirement, not from the generated text.
 
-use super::*;
 use crate::db::phase::PhaseMeter;
 
-/// Lowers the codecs of the types the lowered module declares, numbering
-/// their functions from `next_item`.
-pub(super) fn codecs(
-    lowerer: Lowerer<'_, '_, '_>,
-    next_item: u32,
-) -> Result<(Module, Vec<Diagnostic>), CompilerError> {
-    // A module that does not import `std.json` pays nothing for codecs.
-    if !lowerer.imports_json {
-        return Ok((lowerer.module, lowerer.diagnostics));
-    }
-    let meter = lowerer.meter;
-    let source = lowerer.source;
-    let text = codec_source(meter, &lowerer.module)?;
-    if text.is_empty() {
-        return Ok((lowerer.module, lowerer.diagnostics));
-    }
-    let base = u32::try_from(source.len())
-        .ok()
-        .and_then(|len| len.checked_add(1))
-        .ok_or_else(|| meter.overflow_error())?;
-    let mut combined = String::new();
-    let mut capacity = 0;
-    meter.append_text(&mut combined, &mut capacity, source)?;
-    meter.append_text(&mut combined, &mut capacity, "\n")?;
-    meter.append_text(&mut combined, &mut capacity, &text)?;
-    let mut lexed = crate::syntax::lexer::lex_with_meter(&text, meter)?;
-    let mut parsed = crate::syntax::parser::parse_with_meter(&text, &lexed, meter)?;
-    for token in &mut lexed.tokens {
-        meter.work(1)?;
-        token.span = shifted(meter, token.span, base)?;
-    }
-    for node in &mut parsed.tree.nodes {
-        meter.work(1)?;
-        node.span = shifted(meter, node.span, base)?;
-    }
-    debug_assert!(
-        lexed.diagnostics.is_empty() && parsed.diagnostics.is_empty(),
-        "generated codec source parses:\n{text}"
-    );
-    let start = u32::try_from(lowerer.module.items.len()).map_err(|_| meter.overflow_error())?;
-    let mut derived = lowerer.resume(&combined, &lexed, &parsed.tree);
-    let end = u32::try_from(combined.len()).map_err(|_| meter.overflow_error())?;
-    derived.module.derived = Some(Derived {
-        first_item: start,
-        text: Span::new(base, end),
-    });
-    derived.module_from(parsed.tree.root, next_item)?;
-    #[cfg(debug_assertions)]
-    assert!(
-        crate::ast::invariants::check(&combined, &derived.module, meter)?,
-        "arena AST invariant in derived codecs"
-    );
-    Ok((derived.module, derived.diagnostics))
-}
-
-fn shifted(meter: &PhaseMeter<'_>, span: Span, base: u32) -> Result<Span, CompilerError> {
-    let start = span.start.checked_add(base);
-    let end = span.end.checked_add(base);
-    match (start, end) {
-        (Some(start), Some(end)) => Ok(Span::new(start, end)),
-        _ => Err(meter.overflow_error()),
-    }
-}
-
-/// The generated source: one block per struct and enum that can have a
-/// codec. A resource is not data, and an opaque type keeps its
-/// representation to its module, so neither has one. A declaration the
-/// checker will refuse, whose names are not plain or are repeated, has none
-/// either, so its codec adds nothing to what is reported about it.
-fn codec_source(meter: &PhaseMeter<'_>, module: &Module) -> Result<String, CompilerError> {
-    let mut out = Writer {
-        meter,
-        text: String::new(),
-        capacity: 0,
-    };
-    for item in &module.items {
-        meter.work(1)?;
-        match item {
-            Item::Struct(def)
-                if !def.is_resource
-                    && !def.is_opaque
-                    && declared_plainly(meter, &def.name, &def.generics)?
-                    && distinct(meter, def.fields.iter().map(|field| &field.name))? =>
-            {
-                out.struct_codec(def)?;
-            }
-            Item::Enum(def)
-                if !def.is_opaque
-                    && declared_plainly(meter, &def.name, &def.generics)?
-                    && distinct(meter, def.variants.iter().map(|variant| &variant.name))?
-                    && every_variant_plain(meter, &def.variants)? =>
-            {
-                out.enum_codec(def)?;
-            }
-            _ => {}
-        }
-    }
-    Ok(out.text)
-}
-
-/// Whether `name` reads back as the identifier it was written as.
-fn plain(meter: &PhaseMeter<'_>, name: &Name) -> Result<bool, CompilerError> {
-    meter.work(1)?;
-    let mut chars = name.text.chars();
-    let first = matches!(chars.next(), Some('a'..='z' | 'A'..='Z' | '_'));
-    meter.work(name.text.len() as u64)?;
-    let rest = chars.all(|c| matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'));
-    Ok(first && rest && crate::syntax::token::keyword(&name.text).is_none())
-}
-
-fn declared_plainly(
-    meter: &PhaseMeter<'_>,
-    name: &Name,
-    generics: &[GenericParam],
-) -> Result<bool, CompilerError> {
-    if !plain(meter, name)? {
-        return Ok(false);
-    }
-    for generic in generics {
-        if !plain(meter, &generic.name)? {
-            return Ok(false);
-        }
-    }
-    distinct(meter, generics.iter().map(|generic| &generic.name))
-}
-
-/// Whether every name is plain and none repeats another.
-fn distinct<'names>(
-    meter: &PhaseMeter<'_>,
-    names: impl Iterator<Item = &'names Name> + Clone,
-) -> Result<bool, CompilerError> {
-    for (index, name) in names.clone().enumerate() {
-        if !plain(meter, name)? {
-            return Ok(false);
-        }
-        for earlier in names.clone().take(index) {
-            meter.work(1)?;
-            if earlier.text == name.text {
-                return Ok(false);
-            }
-        }
-    }
-    Ok(true)
-}
-
-fn every_variant_plain(
-    meter: &PhaseMeter<'_>,
-    variants: &[Variant],
-) -> Result<bool, CompilerError> {
-    for variant in variants {
-        if !distinct(meter, variant.labels.iter())? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
+use super::*;
 
 struct Writer<'meter, 'db> {
     meter: &'meter PhaseMeter<'db>,
@@ -456,9 +300,166 @@ impl Writer<'_, '_> {
     }
 }
 
+/// Lowers the codecs of the types the lowered module declares, numbering
+/// their functions from `next_item`.
+pub(super) fn codecs(
+    lowerer: Lowerer<'_, '_, '_>,
+    next_item: u32,
+) -> Result<(Module, Vec<Diagnostic>), CompilerError> {
+    // A module that does not import `std.json` pays nothing for codecs.
+    if !lowerer.imports_json {
+        return Ok((lowerer.module, lowerer.diagnostics));
+    }
+    let meter = lowerer.meter;
+    let source = lowerer.source;
+    let text = codec_source(meter, &lowerer.module)?;
+    if text.is_empty() {
+        return Ok((lowerer.module, lowerer.diagnostics));
+    }
+    let base = u32::try_from(source.len())
+        .ok()
+        .and_then(|len| len.checked_add(1))
+        .ok_or_else(|| meter.overflow_error())?;
+    let mut combined = String::new();
+    let mut capacity = 0;
+    meter.append_text(&mut combined, &mut capacity, source)?;
+    meter.append_text(&mut combined, &mut capacity, "\n")?;
+    meter.append_text(&mut combined, &mut capacity, &text)?;
+    let mut lexed = crate::syntax::lexer::lex_with_meter(&text, meter)?;
+    let mut parsed = crate::syntax::parser::parse_with_meter(&text, &lexed, meter)?;
+    for token in &mut lexed.tokens {
+        meter.work(1)?;
+        token.span = shifted(meter, token.span, base)?;
+    }
+    for node in &mut parsed.tree.nodes {
+        meter.work(1)?;
+        node.span = shifted(meter, node.span, base)?;
+    }
+    debug_assert!(
+        lexed.diagnostics.is_empty() && parsed.diagnostics.is_empty(),
+        "generated codec source parses:\n{text}"
+    );
+    let start = u32::try_from(lowerer.module.items.len()).map_err(|_| meter.overflow_error())?;
+    let mut derived = lowerer.resume(&combined, &lexed, &parsed.tree);
+    let end = u32::try_from(combined.len()).map_err(|_| meter.overflow_error())?;
+    derived.module.derived = Some(Derived {
+        first_item: start,
+        text: Span::new(base, end),
+    });
+    derived.module_from(parsed.tree.root, next_item)?;
+    #[cfg(debug_assertions)]
+    assert!(
+        crate::ast::invariants::check(&combined, &derived.module, meter)?,
+        "arena AST invariant in derived codecs"
+    );
+    Ok((derived.module, derived.diagnostics))
+}
+
 /// The name a field is written under: its `as "key"`, or its own.
 fn external<'name>(name: &'name Name, external: Option<&'name Name>) -> &'name str {
     &external.unwrap_or(name).text
+}
+
+/// The generated source: one block per struct and enum that can have a
+/// codec. A resource is not data, and an opaque type keeps its
+/// representation to its module, so neither has one. A declaration the
+/// checker will refuse, whose names are not plain or are repeated, has none
+/// either, so its codec adds nothing to what is reported about it.
+fn codec_source(meter: &PhaseMeter<'_>, module: &Module) -> Result<String, CompilerError> {
+    let mut out = Writer {
+        meter,
+        text: String::new(),
+        capacity: 0,
+    };
+    for item in &module.items {
+        meter.work(1)?;
+        match item {
+            Item::Struct(def)
+                if !def.is_resource
+                    && !def.is_opaque
+                    && declared_plainly(meter, &def.name, &def.generics)?
+                    && distinct(meter, def.fields.iter().map(|field| &field.name))? =>
+            {
+                out.struct_codec(def)?;
+            }
+            Item::Enum(def)
+                if !def.is_opaque
+                    && declared_plainly(meter, &def.name, &def.generics)?
+                    && distinct(meter, def.variants.iter().map(|variant| &variant.name))?
+                    && every_variant_plain(meter, &def.variants)? =>
+            {
+                out.enum_codec(def)?;
+            }
+            _ => {}
+        }
+    }
+    Ok(out.text)
+}
+
+fn shifted(meter: &PhaseMeter<'_>, span: Span, base: u32) -> Result<Span, CompilerError> {
+    let start = span.start.checked_add(base);
+    let end = span.end.checked_add(base);
+    match (start, end) {
+        (Some(start), Some(end)) => Ok(Span::new(start, end)),
+        _ => Err(meter.overflow_error()),
+    }
+}
+
+fn declared_plainly(
+    meter: &PhaseMeter<'_>,
+    name: &Name,
+    generics: &[GenericParam],
+) -> Result<bool, CompilerError> {
+    if !plain(meter, name)? {
+        return Ok(false);
+    }
+    for generic in generics {
+        if !plain(meter, &generic.name)? {
+            return Ok(false);
+        }
+    }
+    distinct(meter, generics.iter().map(|generic| &generic.name))
+}
+
+/// Whether every name is plain and none repeats another.
+fn distinct<'names>(
+    meter: &PhaseMeter<'_>,
+    names: impl Iterator<Item = &'names Name> + Clone,
+) -> Result<bool, CompilerError> {
+    for (index, name) in names.clone().enumerate() {
+        if !plain(meter, name)? {
+            return Ok(false);
+        }
+        for earlier in names.clone().take(index) {
+            meter.work(1)?;
+            if earlier.text == name.text {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn every_variant_plain(
+    meter: &PhaseMeter<'_>,
+    variants: &[Variant],
+) -> Result<bool, CompilerError> {
+    for variant in variants {
+        if !distinct(meter, variant.labels.iter())? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `name` reads back as the identifier it was written as.
+fn plain(meter: &PhaseMeter<'_>, name: &Name) -> Result<bool, CompilerError> {
+    meter.work(1)?;
+    let mut chars = name.text.chars();
+    let first = matches!(chars.next(), Some('a'..='z' | 'A'..='Z' | '_'));
+    meter.work(name.text.len() as u64)?;
+    let rest = chars.all(|c| matches!(c, 'a'..='z' | 'A'..='Z' | '0'..='9' | '_'));
+    Ok(first && rest && crate::syntax::token::keyword(&name.text).is_none())
 }
 
 #[cfg(test)]

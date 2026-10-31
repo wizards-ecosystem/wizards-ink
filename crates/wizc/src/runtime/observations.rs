@@ -3,10 +3,25 @@ use std::fmt;
 use std::io::{self, Write};
 use std::time::Instant;
 
-use super::{EffectEvent, RuntimeDriver};
 use crate::execution::{ConfigurationError, ExecutionProfile};
 use crate::interp::ModuleUnit;
 use crate::span::Span;
+
+use super::{EffectEvent, RuntimeDriver};
+
+macro_rules! host {
+    ($self:ident, $operation:ident, $call:expr, $outcome:expr) => {{
+        let interval = HostInterval::new(
+            &mut $self.collector,
+            $self.site,
+            $self.task,
+            HostOperation::$operation,
+        );
+        let result = $call;
+        interval.finish($outcome(&result));
+        result
+    }};
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct Task {
@@ -37,6 +52,18 @@ pub enum Wait {
     ScopeFailure { id: u64 },
     ChannelSend { id: u64 },
     ChannelReceive { id: u64 },
+}
+
+impl Wait {
+    fn cause(self) -> WaitCause {
+        match self {
+            Self::Join { .. } => WaitCause::Join,
+            Self::Scope { .. } => WaitCause::Scope,
+            Self::ScopeFailure { .. } => WaitCause::ScopeFailure,
+            Self::ChannelSend { .. } => WaitCause::ChannelSend,
+            Self::ChannelReceive { .. } => WaitCause::ChannelReceive,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -159,6 +186,39 @@ pub enum Kind {
     Refused {
         reason: Refusal,
     },
+}
+
+impl Kind {
+    fn category(self) -> Category {
+        match self {
+            Self::QuantumYield => Category::QuantumYield,
+            Self::Queued => Category::Queued,
+            Self::QueueAbandoned => Category::QueueAbandoned,
+            Self::Resumed => Category::Resumed,
+            Self::Retired => Category::Retired,
+            Self::Crossed { site, mode } => Category::Crossed { site, mode },
+            Self::CopyOnWrite { native, .. } => Category::CopyOnWrite { native },
+            Self::Parked { wait, .. } => Category::Parked {
+                cause: wait.cause(),
+            },
+            Self::Woken { wait, .. } => Category::Woken {
+                cause: wait.cause(),
+            },
+            Self::WaitAbandoned { wait, .. } => Category::WaitAbandoned {
+                cause: wait.cause(),
+            },
+            Self::CancellationCheckpoint { outcome } => {
+                Category::CancellationCheckpoint { outcome }
+            }
+            Self::ScopeFailureCheckpoint { outcome } => {
+                Category::ScopeFailureCheckpoint { outcome }
+            }
+            Self::Native { transition } => Category::Native { transition },
+            Self::HostBegin { operation } => Category::HostBegin { operation },
+            Self::HostEnd { operation, outcome } => Category::HostEnd { operation, outcome },
+            Self::Refused { reason } => Category::Refused { reason },
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -322,51 +382,6 @@ pub enum WaitCause {
     ChannelReceive,
 }
 
-impl Wait {
-    fn cause(self) -> WaitCause {
-        match self {
-            Self::Join { .. } => WaitCause::Join,
-            Self::Scope { .. } => WaitCause::Scope,
-            Self::ScopeFailure { .. } => WaitCause::ScopeFailure,
-            Self::ChannelSend { .. } => WaitCause::ChannelSend,
-            Self::ChannelReceive { .. } => WaitCause::ChannelReceive,
-        }
-    }
-}
-
-impl Kind {
-    fn category(self) -> Category {
-        match self {
-            Self::QuantumYield => Category::QuantumYield,
-            Self::Queued => Category::Queued,
-            Self::QueueAbandoned => Category::QueueAbandoned,
-            Self::Resumed => Category::Resumed,
-            Self::Retired => Category::Retired,
-            Self::Crossed { site, mode } => Category::Crossed { site, mode },
-            Self::CopyOnWrite { native, .. } => Category::CopyOnWrite { native },
-            Self::Parked { wait, .. } => Category::Parked {
-                cause: wait.cause(),
-            },
-            Self::Woken { wait, .. } => Category::Woken {
-                cause: wait.cause(),
-            },
-            Self::WaitAbandoned { wait, .. } => Category::WaitAbandoned {
-                cause: wait.cause(),
-            },
-            Self::CancellationCheckpoint { outcome } => {
-                Category::CancellationCheckpoint { outcome }
-            }
-            Self::ScopeFailureCheckpoint { outcome } => {
-                Category::ScopeFailureCheckpoint { outcome }
-            }
-            Self::Native { transition } => Category::Native { transition },
-            Self::HostBegin { operation } => Category::HostBegin { operation },
-            Self::HostEnd { operation, outcome } => Category::HostEnd { operation, outcome },
-            Self::Refused { reason } => Category::Refused { reason },
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 struct Stamp {
     sequence: u64,
@@ -406,23 +421,6 @@ pub struct Collector {
     tasks: Vec<TaskState>,
     #[serde(skip)]
     open_hosts: usize,
-}
-
-fn copy_text(text: &str) -> Result<String, ()> {
-    let mut result = String::new();
-    result.try_reserve_exact(text.len()).map_err(|_| ())?;
-    result.push_str(text);
-    Ok(result)
-}
-
-fn reserve_one<T>(items: &mut Vec<T>, limit: usize) -> Result<(), Refusal> {
-    if items.len() < items.capacity() {
-        return Ok(());
-    }
-    let capacity = items.capacity().saturating_mul(2).max(8).min(limit);
-    items
-        .try_reserve_exact(capacity.saturating_sub(items.len()))
-        .map_err(|_| Refusal::Allocation)
 }
 
 impl Collector {
@@ -518,19 +516,6 @@ impl Collector {
             }
         }
         result
-    }
-
-    fn stamp(&self) -> Stamp {
-        Stamp {
-            sequence: self.observed,
-            nanos: (self.timing == Timing::Monotonic)
-                .then(|| self.started.elapsed().as_nanos().min(u64::MAX as u128) as u64),
-            site: None,
-        }
-    }
-
-    fn refuse(&mut self, reason: Refusal) {
-        self.refusal.get_or_insert(reason);
     }
 
     pub fn observe(&mut self, observation: Observation) {
@@ -681,28 +666,6 @@ impl Collector {
         }
     }
 
-    fn absent_source(&self, site: Option<SourceSite>, category: Category) -> Option<AbsentSource> {
-        match site {
-            Some(site)
-                if self
-                    .sources
-                    .iter()
-                    .all(|source| source.module != site.module) =>
-            {
-                Some(AbsentSource::MetadataRefused)
-            }
-            Some(_) => None,
-            None if matches!(
-                category,
-                Category::HostBegin { .. } | Category::HostEnd { .. }
-            ) =>
-            {
-                Some(AbsentSource::HostEntry)
-            }
-            None => Some(AbsentSource::RuntimeTransition),
-        }
-    }
-
     pub fn complete(&self) -> bool {
         self.refusal.is_none()
     }
@@ -809,6 +772,41 @@ impl Collector {
         }
         Ok(out.bytes)
     }
+
+    fn stamp(&self) -> Stamp {
+        Stamp {
+            sequence: self.observed,
+            nanos: (self.timing == Timing::Monotonic)
+                .then(|| self.started.elapsed().as_nanos().min(u64::MAX as u128) as u64),
+            site: None,
+        }
+    }
+
+    fn refuse(&mut self, reason: Refusal) {
+        self.refusal.get_or_insert(reason);
+    }
+
+    fn absent_source(&self, site: Option<SourceSite>, category: Category) -> Option<AbsentSource> {
+        match site {
+            Some(site)
+                if self
+                    .sources
+                    .iter()
+                    .all(|source| source.module != site.module) =>
+            {
+                Some(AbsentSource::MetadataRefused)
+            }
+            Some(_) => None,
+            None if matches!(
+                category,
+                Category::HostBegin { .. } | Category::HostEnd { .. }
+            ) =>
+            {
+                Some(AbsentSource::HostEntry)
+            }
+            None => Some(AbsentSource::RuntimeTransition),
+        }
+    }
 }
 
 struct BoundedOutput {
@@ -862,14 +860,6 @@ pub struct ObservedDriver<'inner> {
     task: Option<Task>,
 }
 
-impl fmt::Debug for ObservedDriver<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("ObservedDriver")
-            .finish_non_exhaustive()
-    }
-}
-
 impl<'inner> ObservedDriver<'inner> {
     pub fn new(inner: &'inner mut dyn RuntimeDriver, collector: Collector) -> Self {
         Self {
@@ -881,105 +871,12 @@ impl<'inner> ObservedDriver<'inner> {
     }
 }
 
-struct HostInterval<'collector> {
-    collector: &'collector mut Collector,
-    observation: Observation,
-    start: Stamp,
-    finished: bool,
-}
-
-impl<'collector> HostInterval<'collector> {
-    fn new(
-        collector: &'collector mut Collector,
-        site: Option<SourceSite>,
-        task: Option<Task>,
-        operation: HostOperation,
-    ) -> Self {
-        let observation = Observation {
-            task,
-            site,
-            kind: Kind::HostBegin { operation },
-        };
-        let start = collector.stamp();
-        collector.observe(observation);
-        Self {
-            collector,
-            observation,
-            start,
-            finished: false,
-        }
+impl fmt::Debug for ObservedDriver<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ObservedDriver")
+            .finish_non_exhaustive()
     }
-
-    fn finish(mut self, outcome: HostOutcome) {
-        self.end(outcome);
-        self.finished = true;
-    }
-
-    fn end(&mut self, outcome: HostOutcome) {
-        let Kind::HostBegin { operation } = self.observation.kind else {
-            unreachable!()
-        };
-        self.collector.observe(Observation {
-            kind: Kind::HostEnd { operation, outcome },
-            ..self.observation
-        });
-        if let Some(event) = self.collector.events.last_mut()
-            && event.sequence == self.collector.observed.saturating_sub(1)
-            && event.observation
-                == (Observation {
-                    kind: Kind::HostEnd { operation, outcome },
-                    ..self.observation
-                })
-        {
-            let interval = Interval {
-                steps: event.sequence.saturating_sub(self.start.sequence),
-                nanoseconds: event
-                    .elapsed_nanoseconds
-                    .zip(self.start.nanos)
-                    .map(|(end, start)| end.saturating_sub(start)),
-                origin: self.observation.site,
-            };
-            event.interval = Some(interval);
-            if let Some(row) = self.collector.aggregates.iter_mut().find(|row| {
-                row.task == event.observation.task
-                    && row.site == event.observation.site
-                    && row.kind == event.observation.kind.category()
-            }) {
-                row.intervals = row.intervals.saturating_add(1);
-                row.steps = row.steps.saturating_add(interval.steps);
-                row.nanoseconds = row
-                    .nanoseconds
-                    .zip(interval.nanoseconds)
-                    .map(|(a, b)| a.saturating_add(b));
-                row.max_nanoseconds = row
-                    .max_nanoseconds
-                    .zip(interval.nanoseconds)
-                    .map(|(a, b)| a.max(b));
-            }
-        }
-    }
-}
-
-impl Drop for HostInterval<'_> {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.end(HostOutcome::Panic);
-        }
-    }
-}
-
-macro_rules! host {
-    ($self:ident, $operation:ident, $call:expr, $outcome:expr) => {{
-        let interval = HostInterval::new(
-            &mut $self.collector,
-            $self.site,
-            $self.task,
-            HostOperation::$operation,
-        );
-        let result = $call;
-        interval.finish($outcome(&result));
-        result
-    }};
 }
 
 impl RuntimeDriver for ObservedDriver<'_> {
@@ -1093,6 +990,110 @@ impl RuntimeDriver for ObservedDriver<'_> {
         self.task = None;
         self.inner.finish();
     }
+}
+
+struct HostInterval<'collector> {
+    collector: &'collector mut Collector,
+    observation: Observation,
+    start: Stamp,
+    finished: bool,
+}
+
+impl<'collector> HostInterval<'collector> {
+    fn new(
+        collector: &'collector mut Collector,
+        site: Option<SourceSite>,
+        task: Option<Task>,
+        operation: HostOperation,
+    ) -> Self {
+        let observation = Observation {
+            task,
+            site,
+            kind: Kind::HostBegin { operation },
+        };
+        let start = collector.stamp();
+        collector.observe(observation);
+        Self {
+            collector,
+            observation,
+            start,
+            finished: false,
+        }
+    }
+
+    fn finish(mut self, outcome: HostOutcome) {
+        self.end(outcome);
+        self.finished = true;
+    }
+
+    fn end(&mut self, outcome: HostOutcome) {
+        let Kind::HostBegin { operation } = self.observation.kind else {
+            unreachable!()
+        };
+        self.collector.observe(Observation {
+            kind: Kind::HostEnd { operation, outcome },
+            ..self.observation
+        });
+        if let Some(event) = self.collector.events.last_mut()
+            && event.sequence == self.collector.observed.saturating_sub(1)
+            && event.observation
+                == (Observation {
+                    kind: Kind::HostEnd { operation, outcome },
+                    ..self.observation
+                })
+        {
+            let interval = Interval {
+                steps: event.sequence.saturating_sub(self.start.sequence),
+                nanoseconds: event
+                    .elapsed_nanoseconds
+                    .zip(self.start.nanos)
+                    .map(|(end, start)| end.saturating_sub(start)),
+                origin: self.observation.site,
+            };
+            event.interval = Some(interval);
+            if let Some(row) = self.collector.aggregates.iter_mut().find(|row| {
+                row.task == event.observation.task
+                    && row.site == event.observation.site
+                    && row.kind == event.observation.kind.category()
+            }) {
+                row.intervals = row.intervals.saturating_add(1);
+                row.steps = row.steps.saturating_add(interval.steps);
+                row.nanoseconds = row
+                    .nanoseconds
+                    .zip(interval.nanoseconds)
+                    .map(|(a, b)| a.saturating_add(b));
+                row.max_nanoseconds = row
+                    .max_nanoseconds
+                    .zip(interval.nanoseconds)
+                    .map(|(a, b)| a.max(b));
+            }
+        }
+    }
+}
+
+impl Drop for HostInterval<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.end(HostOutcome::Panic);
+        }
+    }
+}
+
+fn copy_text(text: &str) -> Result<String, ()> {
+    let mut result = String::new();
+    result.try_reserve_exact(text.len()).map_err(|_| ())?;
+    result.push_str(text);
+    Ok(result)
+}
+
+fn reserve_one<T>(items: &mut Vec<T>, limit: usize) -> Result<(), Refusal> {
+    if items.len() < items.capacity() {
+        return Ok(());
+    }
+    let capacity = items.capacity().saturating_mul(2).max(8).min(limit);
+    items
+        .try_reserve_exact(capacity.saturating_sub(items.len()))
+        .map_err(|_| Refusal::Allocation)
 }
 
 fn io_outcome<T>(result: &io::Result<T>) -> HostOutcome {

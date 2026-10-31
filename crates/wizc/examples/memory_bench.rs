@@ -23,27 +23,6 @@ struct Report {
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn run(
-    program: &wizc::vm::Program,
-    native: &wizc::native::NativeProgram,
-    session: &Session,
-    main: wizc::check::types::FnId,
-) -> Result<String, String> {
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let mut driver = ProductionDriver::new(Vec::new(), 0, &mut stdout, &mut stderr);
-    let result = {
-        let mut vm = wizc::vm::Vm::new_native(program, &session.checked, &mut driver, native)
-            .map_err(|error| error.to_string())?;
-        vm.call_named_fn(main)
-    };
-    if result.is_err() {
-        return Err("benchmark program trapped".to_string());
-    }
-    String::from_utf8(stdout).map_err(|error| error.to_string())
-}
-
-#[cfg(not(target_family = "wasm"))]
 fn main() -> Result<(), String> {
     let path = std::env::args_os()
         .nth(1)
@@ -122,4 +101,25 @@ fn main() -> Result<(), String> {
 #[cfg(target_family = "wasm")]
 fn main() -> Result<(), String> {
     Err("the native memory benchmark is unavailable on WebAssembly".to_string())
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn run(
+    program: &wizc::vm::Program,
+    native: &wizc::native::NativeProgram,
+    session: &Session,
+    main: wizc::check::types::FnId,
+) -> Result<String, String> {
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut driver = ProductionDriver::new(Vec::new(), 0, &mut stdout, &mut stderr);
+    let result = {
+        let mut vm = wizc::vm::Vm::new_native(program, &session.checked, &mut driver, native)
+            .map_err(|error| error.to_string())?;
+        vm.call_named_fn(main)
+    };
+    if result.is_err() {
+        return Err("benchmark program trapped".to_string());
+    }
+    String::from_utf8(stdout).map_err(|error| error.to_string())
 }

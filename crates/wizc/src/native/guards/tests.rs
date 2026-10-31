@@ -1,3 +1,5 @@
+use super::*;
+
 use crate::check::types::ModuleId;
 use crate::execution::{CallDepth, ExecutionProfile, FailureCause, TaskKey};
 use crate::interp::value::{Value as GuestValue, WzList};
@@ -6,103 +8,6 @@ use crate::native::{
 };
 use crate::span::Span;
 use crate::vm::code::{BodyId, Mode as OperandMode, Operand, Place, Proj, ScalarType};
-
-use super::*;
-
-pub(crate) fn compile(source: &str) -> (crate::check::Checked, Program) {
-    let modules = crate::project::with_prelude(vec![
-        crate::project::analyze_source("main", "main.wzi", source.to_string())
-            .expect("the fixture analyzes"),
-    ])
-    .expect("the prelude loads");
-    let checked = crate::project::check_modules(&modules, 0).expect("the fixture checks");
-    assert!(
-        checked
-            .module_tables()
-            .iter()
-            .all(|tables| tables.diagnostics.is_empty()),
-        "the fixture checks cleanly"
-    );
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = crate::vm::compile(&checked, &units).expect("the fixture compiles");
-    (checked, program)
-}
-
-#[derive(PartialEq, Eq, Debug)]
-pub(crate) struct Outcome {
-    stdout: String,
-    trap: Option<(String, FailureCause, ModuleId, Span)>,
-}
-
-fn run(
-    program: &Program,
-    checked: &crate::check::Checked,
-    native: Option<&NativeProgram>,
-) -> Outcome {
-    let main = checked.main_fn().expect("main");
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let mut driver = crate::runtime::ProductionDriver::new(
-        Vec::new(),
-        crate::interp::eval::TEST_SEED,
-        &mut stdout,
-        &mut stderr,
-    );
-    let result = match native {
-        Some(native) => crate::vm::Vm::new_native(program, checked, &mut driver, native)
-            .expect("native vm")
-            .call_named_fn(main),
-        None => crate::vm::Vm::new(program, checked, &mut driver)
-            .expect("vm")
-            .call_named_fn(main),
-    };
-    drop(driver);
-    Outcome {
-        stdout: String::from_utf8(stdout).expect("utf-8"),
-        trap: result
-            .err()
-            .map(|panic| (panic.message, panic.cause, panic.module, panic.span)),
-    }
-}
-
-/// Compiles `source`, lowers it natively, and requires that every loop `main`
-/// reaches runs natively.
-fn native_hot(source: &str) -> (crate::check::Checked, Program, NativeProgram) {
-    let (checked, program) = compile(source);
-    let native = NativeProgram::compile(&program).expect("the fixture lowers natively");
-    let main = program
-        .fn_body(checked.main_fn().expect("main"))
-        .expect("main body");
-    assert_eq!(native.require_native_hot_paths(&program, main), Ok(()));
-    (checked, program, native)
-}
-
-/// Runs `main` on the VM, then natively with the transition counters reset, and
-/// returns the VM's outcome and the native run's transitions once the two agree
-/// on the output and on any trap's message and site.
-pub(crate) fn compare(
-    program: &Program,
-    checked: &crate::check::Checked,
-    native: &NativeProgram,
-) -> (Outcome, NativeTransitions) {
-    let vm = run(program, checked, None);
-    reset_transitions();
-    let natively = run(program, checked, Some(native));
-    let transitions = transitions();
-    assert_eq!(natively, vm);
-    (vm, transitions)
-}
-
-/// Runs `main` on the VM and with its loops native, and returns the VM's outcome
-/// once the two agree on the output and on any trap's message and site.
-fn agree(source: &str) -> Outcome {
-    let (checked, program, native) = native_hot(source);
-    compare(&program, &checked, &native).0
-}
-
-fn trap(outcome: &Outcome) -> &str {
-    &outcome.trap.as_ref().expect("the program traps").0
-}
 
 pub(crate) const SHORT_WITH_BRANCH: &str = "\
 fn main() uses io {
@@ -249,6 +154,143 @@ fn main() uses io {
 
 const OUT_OF_BOUNDS: &str = "index 2 is out of bounds (length 2)";
 
+const COPIED_BEFORE_A_WRITE_LOOP: &str = "\
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..8 {
+        xs.push(i + 1)
+    }
+    let ys = xs
+    for i in 0..20000 {
+        xs[i % 8] = i
+    }
+    print(\"{ys[0]} {xs[0]} {ys[7]} {xs[7]}\")
+}
+";
+
+const TRAP_IN_A_REFUSED_REGION: &str = "\
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..5 {
+        xs.push(i * 7)
+    }
+    var total = 0
+    for i in 0..40000 {
+        total += xs[i % 8]
+    }
+    print(\"{total}\")
+}
+";
+
+const TRAP_THROUGH_AN_EXPORTED_BORROW: &str = "\
+fn main() uses io {
+    var xs: List<Int> = []
+    for i in 0..8 {
+        xs.push(i)
+    }
+    var total = 0
+    for i in 0..100 {
+        total += xs[xs.len() - 9 + i]
+    }
+    print(\"{total}\")
+}
+";
+
+#[derive(PartialEq, Eq, Debug)]
+pub(crate) struct Outcome {
+    stdout: String,
+    trap: Option<(String, FailureCause, ModuleId, Span)>,
+}
+
+pub(crate) fn compile(source: &str) -> (crate::check::Checked, Program) {
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.to_string())
+            .expect("the fixture analyzes"),
+    ])
+    .expect("the prelude loads");
+    let checked = crate::project::check_modules(&modules, 0).expect("the fixture checks");
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|tables| tables.diagnostics.is_empty()),
+        "the fixture checks cleanly"
+    );
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(&checked, &units).expect("the fixture compiles");
+    (checked, program)
+}
+
+fn run(
+    program: &Program,
+    checked: &crate::check::Checked,
+    native: Option<&NativeProgram>,
+) -> Outcome {
+    let main = checked.main_fn().expect("main");
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut driver = crate::runtime::ProductionDriver::new(
+        Vec::new(),
+        crate::interp::eval::TEST_SEED,
+        &mut stdout,
+        &mut stderr,
+    );
+    let result = match native {
+        Some(native) => crate::vm::Vm::new_native(program, checked, &mut driver, native)
+            .expect("native vm")
+            .call_named_fn(main),
+        None => crate::vm::Vm::new(program, checked, &mut driver)
+            .expect("vm")
+            .call_named_fn(main),
+    };
+    drop(driver);
+    Outcome {
+        stdout: String::from_utf8(stdout).expect("utf-8"),
+        trap: result
+            .err()
+            .map(|panic| (panic.message, panic.cause, panic.module, panic.span)),
+    }
+}
+
+/// Compiles `source`, lowers it natively, and requires that every loop `main`
+/// reaches runs natively.
+fn native_hot(source: &str) -> (crate::check::Checked, Program, NativeProgram) {
+    let (checked, program) = compile(source);
+    let native = NativeProgram::compile(&program).expect("the fixture lowers natively");
+    let main = program
+        .fn_body(checked.main_fn().expect("main"))
+        .expect("main body");
+    assert_eq!(native.require_native_hot_paths(&program, main), Ok(()));
+    (checked, program, native)
+}
+
+/// Runs `main` on the VM, then natively with the transition counters reset, and
+/// returns the VM's outcome and the native run's transitions once the two agree
+/// on the output and on any trap's message and site.
+pub(crate) fn compare(
+    program: &Program,
+    checked: &crate::check::Checked,
+    native: &NativeProgram,
+) -> (Outcome, NativeTransitions) {
+    let vm = run(program, checked, None);
+    reset_transitions();
+    let natively = run(program, checked, Some(native));
+    let transitions = transitions();
+    assert_eq!(natively, vm);
+    (vm, transitions)
+}
+
+/// Runs `main` on the VM and with its loops native, and returns the VM's outcome
+/// once the two agree on the output and on any trap's message and site.
+fn agree(source: &str) -> Outcome {
+    let (checked, program, native) = native_hot(source);
+    compare(&program, &checked, &native).0
+}
+
+fn trap(outcome: &Outcome) -> &str {
+    &outcome.trap.as_ref().expect("the program traps").0
+}
+
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_short_list_written_past_its_end_behind_a_second_loop_entry_traps_like_the_vm() {
@@ -313,20 +355,6 @@ fn guarded_accesses_agree_with_the_vm_across_yields_and_both_loop_entries() {
     assert_eq!(agree(IN_BOUNDS).stdout, "9546189 2858 2859\n");
 }
 
-const COPIED_BEFORE_A_WRITE_LOOP: &str = "\
-fn main() uses io {
-    var xs: List<Int> = []
-    for i in 0..8 {
-        xs.push(i + 1)
-    }
-    let ys = xs
-    for i in 0..20000 {
-        xs[i % 8] = i
-    }
-    print(\"{ys[0]} {xs[0]} {ys[7]} {xs[7]}\")
-}
-";
-
 /// Native code builds `xs` and copies it into `ys`, which makes the list
 /// shared, so the write loop's guard accepts a shared list. The loop's first
 /// write finds the owner's tag shared and copies the list, as the VM's
@@ -350,34 +378,6 @@ fn a_guarded_write_copies_a_list_native_code_shared_like_the_vm() {
         "{transitions:?}"
     );
 }
-
-const TRAP_IN_A_REFUSED_REGION: &str = "\
-fn main() uses io {
-    var xs: List<Int> = []
-    for i in 0..5 {
-        xs.push(i * 7)
-    }
-    var total = 0
-    for i in 0..40000 {
-        total += xs[i % 8]
-    }
-    print(\"{total}\")
-}
-";
-
-const TRAP_THROUGH_AN_EXPORTED_BORROW: &str = "\
-fn main() uses io {
-    var xs: List<Int> = []
-    for i in 0..8 {
-        xs.push(i)
-    }
-    var total = 0
-    for i in 0..100 {
-        total += xs[xs.len() - 9 + i]
-    }
-    print(\"{total}\")
-}
-";
 
 /// A copy of a borrow shares its owner's list, so a write through the owner
 /// must copy the list first, as the VM's copy-on-write does, and the copy keeps

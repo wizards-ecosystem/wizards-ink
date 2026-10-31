@@ -21,6 +21,49 @@ fn block<'text>(text: &'text str, name: &str) -> &'text str {
     body.trim()
 }
 
+fn read_path(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+/// Every page a reader reaches without opening the evidence trail: the
+/// top-level pages, the law and its designs, the launch documents, and the
+/// authored site. `docs/research/` keeps history as it was written, and the
+/// staged site copies are generated from these files.
+fn public_surfaces() -> Vec<PathBuf> {
+    let root = root();
+    let mut out = vec![
+        root.join("README.md"),
+        root.join("STATUS.md"),
+        root.join("ROADMAP.md"),
+        root.join("GOVERNANCE.md"),
+        root.join("CONTRIBUTING.md"),
+        root.join("SUPPORT.md"),
+        root.join("SECURITY.md"),
+        root.join("site/src/pages/index.astro"),
+    ];
+    let mut stack = vec![root.join("docs"), root.join("site/src/content/docs")];
+    while let Some(dir) = stack.pop() {
+        let name = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        if matches!(name.as_deref(), Some("research" | "canonical")) {
+            continue;
+        }
+        let entries =
+            std::fs::read_dir(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
+        for entry in entries {
+            let path = entry.expect("directory entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "md") {
+                out.push(path);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 #[test]
 fn thesis_and_status_have_one_source() {
     let vision = read("docs/vision.md");
@@ -147,49 +190,6 @@ fn evidence_vocabulary_is_closed() {
     for class in expected {
         assert!(constant.contains(class), "claims checker omits {class}");
     }
-}
-
-fn read_path(path: &Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
-}
-
-/// Every page a reader reaches without opening the evidence trail: the
-/// top-level pages, the law and its designs, the launch documents, and the
-/// authored site. `docs/research/` keeps history as it was written, and the
-/// staged site copies are generated from these files.
-fn public_surfaces() -> Vec<PathBuf> {
-    let root = root();
-    let mut out = vec![
-        root.join("README.md"),
-        root.join("STATUS.md"),
-        root.join("ROADMAP.md"),
-        root.join("GOVERNANCE.md"),
-        root.join("CONTRIBUTING.md"),
-        root.join("SUPPORT.md"),
-        root.join("SECURITY.md"),
-        root.join("site/src/pages/index.astro"),
-    ];
-    let mut stack = vec![root.join("docs"), root.join("site/src/content/docs")];
-    while let Some(dir) = stack.pop() {
-        let name = dir
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        if matches!(name.as_deref(), Some("research" | "canonical")) {
-            continue;
-        }
-        let entries =
-            std::fs::read_dir(&dir).unwrap_or_else(|error| panic!("{}: {error}", dir.display()));
-        for entry in entries {
-            let path = entry.expect("directory entry").path();
-            if path.is_dir() {
-                stack.push(path);
-            } else if path.extension().is_some_and(|extension| extension == "md") {
-                out.push(path);
-            }
-        }
-    }
-    out.sort();
-    out
 }
 
 /// The block is one source, and it is the source of these facts in

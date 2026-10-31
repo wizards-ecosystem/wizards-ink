@@ -1,7 +1,8 @@
-use super::storage::{Result, State};
-use super::*;
 use crate::check::transaction::retire::admit;
 use crate::compiler_control::materialize::reserve_vec;
+
+use super::storage::{Result, State};
+use super::*;
 
 #[derive(Clone, Copy)]
 pub(super) enum Use {
@@ -148,16 +149,6 @@ pub(super) struct Work<'budget> {
 }
 
 impl<'budget> Work<'budget> {
-    fn new(budget: &'budget dyn Budget) -> Result<Self> {
-        budget.nodes(1)?;
-        Ok(Self {
-            budget,
-            steps: admit(budget, 1, Vec::new)?,
-            capacity: 0,
-            flow: Flow::Normal,
-        })
-    }
-
     pub(super) fn push(&mut self, make: impl FnOnce() -> Frame<'budget>) -> Result<()> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
@@ -173,15 +164,6 @@ impl<'budget> Work<'budget> {
         Ok(())
     }
 
-    fn pop(&mut self) -> Result<Option<Frame<'budget>>> {
-        self.budget.work(1)?;
-        if !self.steps.is_empty() {
-            self.budget.work(1)?;
-        }
-        self.budget.poll()?;
-        Ok(self.steps.pop())
-    }
-
     pub(super) fn aggregate(&mut self, values: &[ExprId]) -> Result<()> {
         for expr in values.iter().rev() {
             self.push(|| Frame::Consume(*expr))?;
@@ -190,6 +172,25 @@ impl<'budget> Work<'budget> {
             self.push(|| Frame::Expr(*expr, Use::Value))?;
         }
         Ok(())
+    }
+
+    fn new(budget: &'budget dyn Budget) -> Result<Self> {
+        budget.nodes(1)?;
+        Ok(Self {
+            budget,
+            steps: admit(budget, 1, Vec::new)?,
+            capacity: 0,
+            flow: Flow::Normal,
+        })
+    }
+
+    fn pop(&mut self) -> Result<Option<Frame<'budget>>> {
+        self.budget.work(1)?;
+        if !self.steps.is_empty() {
+            self.budget.work(1)?;
+        }
+        self.budget.poll()?;
+        Ok(self.steps.pop())
     }
 
     fn finish(self) -> Result<()> {

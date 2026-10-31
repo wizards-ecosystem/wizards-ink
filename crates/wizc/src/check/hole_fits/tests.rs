@@ -1,61 +1,16 @@
 use super::*;
+
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::types::{EnumId, StructId};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-use std::cell::{Cell, RefCell};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 struct Entry {
     name: String,
     ty: Ty,
     effects: Vec<String>,
-}
-
-fn entry(name: &str, ty: Ty, effects: &[&str]) -> Entry {
-    Entry {
-        name: name.to_owned(),
-        ty,
-        effects: effects.iter().map(|effect| (*effect).to_owned()).collect(),
-    }
-}
-
-fn call(arguments: usize, result: Ty) -> Ty {
-    Ty::Fn(
-        vec![Ty::Int; arguments],
-        Box::new(result),
-        crate::check::types::Row::free(),
-    )
-}
-
-fn rank(
-    entries: &[Entry],
-    expected: &Ty,
-    allowed: &[&str],
-    enclosing: Option<&str>,
-) -> Vec<Choice> {
-    let allowed: Vec<String> = allowed.iter().map(|effect| (*effect).to_owned()).collect();
-    let mut fits = HoleFits::new(expected, &allowed, enclosing);
-    for (index, entry) in entries.iter().enumerate() {
-        fits.consider(Candidate {
-            index,
-            name: &entry.name,
-            ty: entry.ty.clone(),
-            effects: &entry.effects,
-        });
-    }
-    fits.finish()
-}
-
-fn control(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
 }
 
 #[derive(Clone, Copy)]
@@ -132,6 +87,81 @@ impl Budget for AdmissionBudget {
             AdmissionStop::Panic => panic!("retirement admission {target}"),
         }
     }
+}
+
+fn entry(name: &str, ty: Ty, effects: &[&str]) -> Entry {
+    Entry {
+        name: name.to_owned(),
+        ty,
+        effects: effects.iter().map(|effect| (*effect).to_owned()).collect(),
+    }
+}
+
+fn call(arguments: usize, result: Ty) -> Ty {
+    Ty::Fn(
+        vec![Ty::Int; arguments],
+        Box::new(result),
+        crate::check::types::Row::free(),
+    )
+}
+
+fn rank(
+    entries: &[Entry],
+    expected: &Ty,
+    allowed: &[&str],
+    enclosing: Option<&str>,
+) -> Vec<Choice> {
+    let allowed: Vec<String> = allowed.iter().map(|effect| (*effect).to_owned()).collect();
+    let mut fits = HoleFits::new(expected, &allowed, enclosing);
+    for (index, entry) in entries.iter().enumerate() {
+        fits.consider(Candidate {
+            index,
+            name: &entry.name,
+            ty: entry.ty.clone(),
+            effects: &entry.effects,
+        });
+    }
+    fits.finish()
+}
+
+fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn rank_in(
+    budget: &dyn Budget,
+    entries: &[Entry],
+    expected: &Ty,
+    allowed: &[String],
+) -> Result<Vec<Choice>, CompilerError> {
+    let mut fits = HoleFits::new_in(budget, expected, allowed, None)?;
+    for (index, entry) in entries.iter().enumerate() {
+        fits.consider_in(
+            budget,
+            Candidate {
+                index,
+                name: &entry.name,
+                ty: entry.ty.clone(),
+                effects: &entry.effects,
+            },
+        )?;
+    }
+    fits.finish_in(budget)
+}
+
+fn spellings(choices: &[Choice]) -> Vec<(&str, Kind)> {
+    choices
+        .iter()
+        .map(|choice| (choice.text.as_str(), choice.kind))
+        .collect()
 }
 
 #[test]
@@ -503,34 +533,6 @@ fn recoverable_shape_failure_retires_remaining_frames() {
         Err(CompilerError::Invalidated)
     );
     assert_eq!(budget.control.usage().work, 6);
-}
-
-fn rank_in(
-    budget: &dyn Budget,
-    entries: &[Entry],
-    expected: &Ty,
-    allowed: &[String],
-) -> Result<Vec<Choice>, CompilerError> {
-    let mut fits = HoleFits::new_in(budget, expected, allowed, None)?;
-    for (index, entry) in entries.iter().enumerate() {
-        fits.consider_in(
-            budget,
-            Candidate {
-                index,
-                name: &entry.name,
-                ty: entry.ty.clone(),
-                effects: &entry.effects,
-            },
-        )?;
-    }
-    fits.finish_in(budget)
-}
-
-fn spellings(choices: &[Choice]) -> Vec<(&str, Kind)> {
-    choices
-        .iter()
-        .map(|choice| (choice.text.as_str(), choice.kind))
-        .collect()
 }
 
 #[test]

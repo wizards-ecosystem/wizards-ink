@@ -1,13 +1,17 @@
 //! Structural linearity and deterministic cleanup on both backends.
 
+#[path = "support/backends.rs"]
+mod backends;
+
 use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
-#[path = "support/backends.rs"]
-mod backends;
-
 const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
+
+const DICTIONARY_AFTER_RESOURCE: &str = "a 2\nb 3\na 1003\nb 12\na 4\nb 6\nclosed o\na 1\n\
+     b Err(Wrapped(\"w\"))\nclosed p\na 1\nb 3\nclosed q\na 1\nb    8\na 1\nb 5 7\na held\nb 3\n\
+     closed held\na 3\nb 3\na 1\nb <Pair(a: 1, b: 2)> 3 [9]\n";
 
 /// The tree walker, the VM and the native tier each print exactly `expected`
 /// and end with a panic starting `panic`, or with none.
@@ -26,6 +30,295 @@ fn everywhere(body: &str, expected: &str, panic: Option<&str>) {
             None => assert_eq!(launched.failure, None, "{backend}"),
         }
     }
+}
+
+fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
+    modules.iter().map(|m| m.unit()).collect()
+}
+
+/// The diagnostics a program produces, as `code: message` lines.
+fn diagnostics(body: &str) -> Vec<String> {
+    let source = format!("{LEDGER}{body}");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let syntax = modules[0].syntax_diagnostics();
+    assert!(syntax.is_empty(), "{syntax:?}");
+    let checked = project::check_modules(&modules, 0).unwrap();
+    checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .map(|d| format!("{}: {}", d.code, d.message))
+        .collect()
+}
+
+/// Each diagnostic's code and the trimmed source line it starts on.
+fn sites(body: &str) -> Vec<(&'static str, String)> {
+    let source = format!("{LEDGER}{body}");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.clone()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    checked.module_tables()[0]
+        .diagnostics
+        .iter()
+        .map(|d| {
+            let start = d.span.start as usize;
+            let line = source[..start].rfind('\n').map_or(0, |at| at + 1);
+            let end = source[start..]
+                .find('\n')
+                .map_or(source.len(), |at| start + at);
+            (d.code, source[line..end].trim().to_string())
+        })
+        .collect()
+}
+
+fn codes(body: &str) -> Vec<String> {
+    diagnostics(body)
+        .into_iter()
+        .map(|d| d.split(':').next().unwrap_or_default().to_string())
+        .collect()
+}
+
+fn clean(body: &str) {
+    let found = diagnostics(body);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+/// Runs a program on both backends and returns what they printed, having
+/// checked they agree.
+fn run_both(body: &str) -> (String, String) {
+    run_both_with_profile(body, None)
+}
+
+fn run_both_with_profile(
+    body: &str,
+    profile: Option<wizc::execution::ExecutionProfile>,
+) -> (String, String) {
+    let source = format!("{LEDGER}{body}");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        checked.module_tables()[0].diagnostics.is_empty(),
+        "{:?}",
+        checked.module_tables()[0].diagnostics
+    );
+    let units = units(&modules);
+    let execute = |use_vm: bool, output: &mut Vec<u8>| {
+        let Some(profile) = profile else {
+            return if use_vm {
+                vm::run_main(
+                    &checked,
+                    &units,
+                    vec!["main.wzi".to_string()],
+                    interp::eval::TEST_SEED,
+                    output,
+                )
+            } else {
+                interp::run_main(
+                    &checked,
+                    &units,
+                    vec!["main.wzi".to_string()],
+                    interp::eval::TEST_SEED,
+                    output,
+                )
+            }
+            .err()
+            .unwrap_or_default();
+        };
+        let mut stderr = Vec::new();
+        let launch = wizc::authority::Launch::unflagged(&checked);
+        let outcome = {
+            let mut driver = wizc::runtime::ProductionDriver::new(
+                vec!["main.wzi".to_string()],
+                interp::eval::TEST_SEED,
+                output,
+                &mut stderr,
+            );
+            if use_vm {
+                vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
+            } else {
+                interp::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
+            }
+        };
+        assert!(stderr.is_empty());
+        assert!(outcome.entry_error.is_none() && outcome.configuration_error.is_none());
+        let failure = outcome
+            .failure_detail
+            .expect("the recorded depth case refuses a call");
+        let wizc::execution::FailureCause::ResourceLimit(limit) = failure.cause else {
+            panic!("unexpected failure: {failure:?}");
+        };
+        assert_eq!(
+            (limit.limit, limit.attempted),
+            (
+                profile.max_call_depth(),
+                u64::from(profile.max_call_depth()) + 1,
+            ),
+        );
+        outcome.failure.expect("rendered resource limit")
+    };
+    let mut walked = Vec::new();
+    let walk_panic = execute(false, &mut walked);
+    let mut compiled = Vec::new();
+    let vm_panic = execute(true, &mut compiled);
+    let walked = String::from_utf8(walked).expect("utf-8");
+    let compiled = String::from_utf8(compiled).expect("utf-8");
+    assert_eq!(walked, compiled, "the backends disagreed");
+    assert_eq!(walk_panic, vm_panic, "the backends disagreed on the panic");
+    (walked, walk_panic)
+}
+
+fn output(body: &str) -> String {
+    let (out, panic) = run_both(body);
+    assert!(panic.is_empty(), "{panic}");
+    out
+}
+
+fn run_vm(body: &str) -> (String, String) {
+    let source = format!("{LEDGER}{body}");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        checked.module_tables()[0].diagnostics.is_empty(),
+        "{:?}",
+        checked.module_tables()[0].diagnostics
+    );
+    let mut out = Vec::new();
+    let panic = vm::run_main(
+        &checked,
+        &units(&modules),
+        vec!["main.wzi".to_string()],
+        wizc::interp::eval::TEST_SEED,
+        &mut out,
+    )
+    .err()
+    .unwrap_or_default();
+    (String::from_utf8(out).expect("utf-8"), panic)
+}
+
+fn ends_everywhere(
+    body: &str,
+    profile: wizc::execution::ExecutionProfile,
+    expected: &str,
+    ending: (u8, Option<&str>),
+) {
+    let found = diagnostics(body);
+    assert!(found.is_empty(), "{found:?}");
+    runs_everywhere(body, profile, expected, ending);
+}
+
+fn runs_everywhere(
+    body: &str,
+    profile: wizc::execution::ExecutionProfile,
+    expected: &str,
+    (status, failure): (u8, Option<&str>),
+) {
+    for (backend, launched) in backends::launch_everywhere_with(&format!("{LEDGER}{body}"), profile)
+    {
+        assert_eq!(
+            launched.stdout, expected,
+            "{backend}: {:?}",
+            launched.failure
+        );
+        assert_eq!(launched.code, status, "{backend}");
+        match (failure, launched.failure) {
+            (None, None) => {}
+            (Some(wanted), Some(found)) => assert!(found.starts_with(wanted), "{backend}: {found}"),
+            (wanted, found) => panic!("{backend}: wanted {wanted:?}, found {found:?}"),
+        }
+    }
+}
+
+/// Checks a program, compiles it, and returns how many calls enter a Copy body.
+fn copy_calls(body: &str) -> usize {
+    let source = format!("{LEDGER}{body}");
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    let program = vm::compile(&checked, &units(&modules)).unwrap();
+    program
+        .bodies()
+        .iter()
+        .map(|body| body.copy_calls.len())
+        .sum()
+}
+
+fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors());
+    let units = units(&modules);
+    let mut out = Vec::new();
+    wizc::memory::reset_runtime_counters();
+    let result = if use_vm {
+        vm::run_main(
+            &checked,
+            &units,
+            vec!["main.wzi".to_string()],
+            interp::eval::TEST_SEED,
+            &mut out,
+        )
+    } else {
+        interp::run_main(
+            &checked,
+            &units,
+            vec!["main.wzi".to_string()],
+            interp::eval::TEST_SEED,
+            &mut out,
+        )
+    };
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    result.expect("the cost probe runs");
+    (String::from_utf8(out).expect("utf-8"), counters)
+}
+
+/// Every run printed `expected` and ended with status `code` and a report
+/// starting `failure`.
+fn ended_as(
+    runs: Vec<(&'static str, backends::Launched)>,
+    expected: &str,
+    code: u8,
+    failure: &str,
+) {
+    for (backend, launched) in runs {
+        assert_eq!(
+            launched.stdout, expected,
+            "{backend}: {:?}",
+            launched.failure
+        );
+        assert_eq!(launched.code, code, "{backend} status");
+        let rendered = launched.failure.unwrap_or_default();
+        assert!(rendered.starts_with(failure), "{backend}: {rendered}");
+    }
+}
+
+fn vm_and_native(
+    runs: Vec<(&'static str, backends::Launched)>,
+) -> Vec<(&'static str, backends::Launched)> {
+    runs.into_iter()
+        .filter(|(backend, _)| *backend != "tree")
+        .collect()
+}
+
+fn depth(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
+    wizc::execution::ExecutionOptions { max_call_depth }
+        .validate()
+        .expect("a supported call depth")
 }
 
 /// A guard runs before its arm takes the scrutinee, so a `return`, `break`,
@@ -96,10 +389,6 @@ fn a_wildcard_abandons_what_it_discards_when_it_binds() {
     assert_eq!(out, "closed early\nann in arm\nheld\nclosed held\n");
     assert!(panic.starts_with("panic: stop"), "{panic}");
 }
-
-const DICTIONARY_AFTER_RESOURCE: &str = "a 2\nb 3\na 1003\nb 12\na 4\nb 6\nclosed o\na 1\n\
-     b Err(Wrapped(\"w\"))\nclosed p\na 1\nb 3\nclosed q\na 1\nb    8\na 1\nb 5 7\na held\nb 3\n\
-     closed held\na 3\nb 3\na 1\nb <Pair(a: 1, b: 2)> 3 [9]\n";
 
 /// A dictionary built into a register that a consumed resource temporary used
 /// earlier declares its own class instead of keeping the resource's: each
@@ -230,61 +519,6 @@ fn an_inout_receiver_on_an_element_is_its_place() {
     );
 }
 
-fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules.iter().map(|m| m.unit()).collect()
-}
-
-/// The diagnostics a program produces, as `code: message` lines.
-fn diagnostics(body: &str) -> Vec<String> {
-    let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source).unwrap(),
-    ])
-    .unwrap();
-    let syntax = modules[0].syntax_diagnostics();
-    assert!(syntax.is_empty(), "{syntax:?}");
-    let checked = project::check_modules(&modules, 0).unwrap();
-    checked.module_tables()[0]
-        .diagnostics
-        .iter()
-        .map(|d| format!("{}: {}", d.code, d.message))
-        .collect()
-}
-
-/// Each diagnostic's code and the trimmed source line it starts on.
-fn sites(body: &str) -> Vec<(&'static str, String)> {
-    let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.clone()).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    checked.module_tables()[0]
-        .diagnostics
-        .iter()
-        .map(|d| {
-            let start = d.span.start as usize;
-            let line = source[..start].rfind('\n').map_or(0, |at| at + 1);
-            let end = source[start..]
-                .find('\n')
-                .map_or(source.len(), |at| start + at);
-            (d.code, source[line..end].trim().to_string())
-        })
-        .collect()
-}
-
-fn codes(body: &str) -> Vec<String> {
-    diagnostics(body)
-        .into_iter()
-        .map(|d| d.split(':').next().unwrap_or_default().to_string())
-        .collect()
-}
-
-fn clean(body: &str) {
-    let found = diagnostics(body);
-    assert!(found.is_empty(), "{found:?}");
-}
-
 #[test]
 fn parameter_patterns_transfer_resource_ownership_to_their_bindings() {
     clean(include_str!(
@@ -316,124 +550,6 @@ fn desc_is_structural_like_every_other_enum() {
     clean(include_str!(
         "fixtures/embedded/programs/resources/desc_cannot_hide_a_resource-01.wzi"
     ));
-}
-
-/// Runs a program on both backends and returns what they printed, having
-/// checked they agree.
-fn run_both(body: &str) -> (String, String) {
-    run_both_with_profile(body, None)
-}
-
-fn run_both_with_profile(
-    body: &str,
-    profile: Option<wizc::execution::ExecutionProfile>,
-) -> (String, String) {
-    let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(
-        checked.module_tables()[0].diagnostics.is_empty(),
-        "{:?}",
-        checked.module_tables()[0].diagnostics
-    );
-    let units = units(&modules);
-    let execute = |use_vm: bool, output: &mut Vec<u8>| {
-        let Some(profile) = profile else {
-            return if use_vm {
-                vm::run_main(
-                    &checked,
-                    &units,
-                    vec!["main.wzi".to_string()],
-                    interp::eval::TEST_SEED,
-                    output,
-                )
-            } else {
-                interp::run_main(
-                    &checked,
-                    &units,
-                    vec!["main.wzi".to_string()],
-                    interp::eval::TEST_SEED,
-                    output,
-                )
-            }
-            .err()
-            .unwrap_or_default();
-        };
-        let mut stderr = Vec::new();
-        let launch = wizc::authority::Launch::unflagged(&checked);
-        let outcome = {
-            let mut driver = wizc::runtime::ProductionDriver::new(
-                vec!["main.wzi".to_string()],
-                interp::eval::TEST_SEED,
-                output,
-                &mut stderr,
-            );
-            if use_vm {
-                vm::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
-            } else {
-                interp::run_main_with_profile(&checked, &units, &launch, &mut driver, profile)
-            }
-        };
-        assert!(stderr.is_empty());
-        assert!(outcome.entry_error.is_none() && outcome.configuration_error.is_none());
-        let failure = outcome
-            .failure_detail
-            .expect("the recorded depth case refuses a call");
-        let wizc::execution::FailureCause::ResourceLimit(limit) = failure.cause else {
-            panic!("unexpected failure: {failure:?}");
-        };
-        assert_eq!(
-            (limit.limit, limit.attempted),
-            (
-                profile.max_call_depth(),
-                u64::from(profile.max_call_depth()) + 1,
-            ),
-        );
-        outcome.failure.expect("rendered resource limit")
-    };
-    let mut walked = Vec::new();
-    let walk_panic = execute(false, &mut walked);
-    let mut compiled = Vec::new();
-    let vm_panic = execute(true, &mut compiled);
-    let walked = String::from_utf8(walked).expect("utf-8");
-    let compiled = String::from_utf8(compiled).expect("utf-8");
-    assert_eq!(walked, compiled, "the backends disagreed");
-    assert_eq!(walk_panic, vm_panic, "the backends disagreed on the panic");
-    (walked, walk_panic)
-}
-
-fn output(body: &str) -> String {
-    let (out, panic) = run_both(body);
-    assert!(panic.is_empty(), "{panic}");
-    out
-}
-
-fn run_vm(body: &str) -> (String, String) {
-    let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(
-        checked.module_tables()[0].diagnostics.is_empty(),
-        "{:?}",
-        checked.module_tables()[0].diagnostics
-    );
-    let mut out = Vec::new();
-    let panic = vm::run_main(
-        &checked,
-        &units(&modules),
-        vec!["main.wzi".to_string()],
-        wizc::interp::eval::TEST_SEED,
-        &mut out,
-    )
-    .err()
-    .unwrap_or_default();
-    (String::from_utf8(out).expect("utf-8"), panic)
 }
 
 #[test]
@@ -857,39 +973,6 @@ fn an_operand_that_never_yields_ends_its_expression() {
         ),
     ] {
         runs_everywhere(source, normal, expected, ending);
-    }
-}
-
-fn ends_everywhere(
-    body: &str,
-    profile: wizc::execution::ExecutionProfile,
-    expected: &str,
-    ending: (u8, Option<&str>),
-) {
-    let found = diagnostics(body);
-    assert!(found.is_empty(), "{found:?}");
-    runs_everywhere(body, profile, expected, ending);
-}
-
-fn runs_everywhere(
-    body: &str,
-    profile: wizc::execution::ExecutionProfile,
-    expected: &str,
-    (status, failure): (u8, Option<&str>),
-) {
-    for (backend, launched) in backends::launch_everywhere_with(&format!("{LEDGER}{body}"), profile)
-    {
-        assert_eq!(
-            launched.stdout, expected,
-            "{backend}: {:?}",
-            launched.failure
-        );
-        assert_eq!(launched.code, status, "{backend}");
-        match (failure, launched.failure) {
-            (None, None) => {}
-            (Some(wanted), Some(found)) => assert!(found.starts_with(wanted), "{backend}: {found}"),
-            (wanted, found) => panic!("{backend}: wanted {wanted:?}, found {found:?}"),
-        }
     }
 }
 
@@ -2265,22 +2348,6 @@ fn a_closure_cannot_capture_an_inout_resource() {
     );
 }
 
-/// Checks a program, compiles it, and returns how many calls enter a Copy body.
-fn copy_calls(body: &str) -> usize {
-    let source = format!("{LEDGER}{body}");
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    let program = vm::compile(&checked, &units(&modules)).unwrap();
-    program
-        .bodies()
-        .iter()
-        .map(|body| body.copy_calls.len())
-        .sum()
-}
-
 #[test]
 fn generic_calls_close_resource_lists_once() {
     let ordinary = include_str!(
@@ -2390,39 +2457,6 @@ fn cancellation_closes_resources_around_a_copy_frame() {
     }
 }
 
-fn counted(source: &str, use_vm: bool) -> (String, wizc::memory::RuntimeCounters) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(!checked.has_errors());
-    let units = units(&modules);
-    let mut out = Vec::new();
-    wizc::memory::reset_runtime_counters();
-    let result = if use_vm {
-        vm::run_main(
-            &checked,
-            &units,
-            vec!["main.wzi".to_string()],
-            interp::eval::TEST_SEED,
-            &mut out,
-        )
-    } else {
-        interp::run_main(
-            &checked,
-            &units,
-            vec!["main.wzi".to_string()],
-            interp::eval::TEST_SEED,
-            &mut out,
-        )
-    };
-    let counters = wizc::memory::runtime_counters();
-    wizc::memory::stop_runtime_counters();
-    result.expect("the cost probe runs");
-    (String::from_utf8(out).expect("utf-8"), counters)
-}
-
 /// A shared `List<String>` handed to an unbounded generic function and sliced
 /// through prelude `slice` costs a constant amount per call on both backends.
 #[test]
@@ -2455,40 +2489,6 @@ fn copy_instantiations_share_their_list_through_generic_calls() {
             );
         }
     }
-}
-
-/// Every run printed `expected` and ended with status `code` and a report
-/// starting `failure`.
-fn ended_as(
-    runs: Vec<(&'static str, backends::Launched)>,
-    expected: &str,
-    code: u8,
-    failure: &str,
-) {
-    for (backend, launched) in runs {
-        assert_eq!(
-            launched.stdout, expected,
-            "{backend}: {:?}",
-            launched.failure
-        );
-        assert_eq!(launched.code, code, "{backend} status");
-        let rendered = launched.failure.unwrap_or_default();
-        assert!(rendered.starts_with(failure), "{backend}: {rendered}");
-    }
-}
-
-fn vm_and_native(
-    runs: Vec<(&'static str, backends::Launched)>,
-) -> Vec<(&'static str, backends::Launched)> {
-    runs.into_iter()
-        .filter(|(backend, _)| *backend != "tree")
-        .collect()
-}
-
-fn depth(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
-    wizc::execution::ExecutionOptions { max_call_depth }
-        .validate()
-        .expect("a supported call depth")
 }
 
 /// A `close` consumes its argument only by taking it apart with the

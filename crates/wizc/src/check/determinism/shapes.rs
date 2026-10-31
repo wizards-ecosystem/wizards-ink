@@ -1,26 +1,10 @@
-use super::*;
-use crate::check::types::{EnumId, StructId};
-
 mod solver;
 
+use crate::check::types::{EnumId, StructId};
+
+use super::*;
+
 pub(super) struct ChannelShapes;
-
-#[must_use]
-struct FormulaScratch {
-    always: bool,
-    params: retire::Transferred<Vec<u32>>,
-}
-
-impl FormulaScratch {
-    fn use_with<R: Copy>(
-        self,
-        budget: &dyn Budget,
-        use_formula: impl FnOnce(bool, &[u32]) -> Result<R, CompilerError>,
-    ) -> Result<R, CompilerError> {
-        let result = use_formula(self.always, self.params.as_ref());
-        self.params.finish_in(budget, result)
-    }
-}
 
 impl ChannelShapes {
     pub(super) fn solve(
@@ -42,125 +26,27 @@ impl ChannelShapes {
     }
 }
 
+#[must_use]
+struct FormulaScratch {
+    always: bool,
+    params: retire::Transferred<Vec<u32>>,
+}
+
+impl FormulaScratch {
+    fn use_with<R: Copy>(
+        self,
+        budget: &dyn Budget,
+        use_formula: impl FnOnce(bool, &[u32]) -> Result<R, CompilerError>,
+    ) -> Result<R, CompilerError> {
+        let result = use_formula(self.always, self.params.as_ref());
+        self.params.finish_in(budget, result)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Shape {
     Struct(usize),
     Enum(usize),
-}
-
-fn shape_id(
-    budget: &dyn Budget,
-    workspace: &Workspace<'_>,
-    shape: Shape,
-) -> Result<usize, CompilerError> {
-    let value = match shape {
-        Shape::Struct(index) => workspace.struct_shapes.values.get(index),
-        Shape::Enum(index) => workspace.enum_shapes.values.get(index),
-    };
-    value
-        .copied()
-        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
-}
-
-fn formula_for<'roots>(
-    budget: &dyn Budget,
-    workspace: &Workspace<'_>,
-    roots: impl IntoIterator<Item = &'roots Ty>,
-) -> Result<FormulaScratch, CompilerError> {
-    let mut pending = Stack::new(budget)?;
-    let mut params = match TransferredVec::new(budget) {
-        Ok(params) => params,
-        Err(error) => {
-            return Err(retire::reject_owner(budget, pending, error));
-        }
-    };
-    let result = (|| {
-        for ty in roots {
-            budget.work(1)?;
-            pending.push(budget, ty)?;
-        }
-        let mut always = false;
-        while let Some(ty) = pending.pop(budget)? {
-            budget.work(1)?;
-            match ty {
-                Ty::Chan(_) | Ty::Var(_) | Ty::Error => always = true,
-                Ty::Param(index) => push_param(budget, &mut params, *index)?,
-                Ty::List(inner)
-                | Ty::Set(inner)
-                | Ty::Deque(inner)
-                | Ty::Heap(inner)
-                | Ty::Task(inner) => pending.push(budget, inner)?,
-                Ty::Map(key, value) => {
-                    pending.push(budget, value)?;
-                    pending.push(budget, key)?;
-                }
-                Ty::Tuple(parts) => {
-                    for part in parts.iter().rev() {
-                        budget.work(1)?;
-                        pending.push(budget, part)?;
-                    }
-                }
-                Ty::Struct(_, args) | Ty::Enum(_, args) => {
-                    let shape = match ty {
-                        Ty::Struct(id, _) => Shape::Struct(id.0 as usize),
-                        Ty::Enum(id, _) => Shape::Enum(id.0 as usize),
-                        _ => unreachable!("a nominal type has a nominal shape"),
-                    };
-                    let formula = workspace.formula(shape_id(budget, workspace, shape)?);
-                    always |= formula.always;
-                    for index in workspace.formula_params(formula).iter().rev() {
-                        budget.work(1)?;
-                        match args.get(*index as usize) {
-                            Some(arg) => pending.push(budget, arg)?,
-                            None => always = true,
-                        }
-                    }
-                }
-                Ty::Fn(..)
-                | Ty::Never
-                | Ty::Int
-                | Ty::Float
-                | Ty::Fixed(_)
-                | Ty::Raw(_)
-                | Ty::Bool
-                | Ty::Str
-                | Ty::Bytes => {}
-            }
-        }
-        budget.poll()?;
-        Ok(always)
-    })();
-    let result = pending.finish(budget, result);
-    let mut params = params.finish();
-    let result = match result {
-        Ok(always) => canonicalize_params(budget, params.as_mut()).map(|()| always),
-        Err(error) => Err(error),
-    };
-    match result {
-        Ok(always) => Ok(FormulaScratch { always, params }),
-        Err(error) => Err(params.reject_in(budget, error)),
-    }
-}
-
-fn push_param(
-    budget: &dyn Budget,
-    params: &mut TransferredVec<u32>,
-    param: u32,
-) -> Result<(), CompilerError> {
-    params.try_push_with(budget, || {
-        retire::prepare_transfer::<u32>(budget)?.create(|| param)
-    })
-}
-
-fn canonicalize_params(budget: &dyn Budget, params: &mut Vec<u32>) -> Result<(), CompilerError> {
-    let count = u64::try_from(params.len()).map_err(|_| budget.overflow_error())?;
-    budget.sort(count, 4)?;
-    budget.poll()?;
-    params.sort_unstable();
-    budget.work(count)?;
-    budget.poll()?;
-    params.dedup();
-    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -519,118 +405,84 @@ impl<'budget> Checker<'budget, '_> {
     }
 }
 
-fn type_kind(workspace: &Workspace<'_>, ty: TypeRef<'_>) -> TypeKind {
-    match workspace.type_ref(ty) {
-        Ty::Chan(_) => TypeKind::Channel,
-        Ty::Param(_) | Ty::Var(_) | Ty::Error => TypeKind::Unknown,
-        Ty::List(_) | Ty::Set(_) | Ty::Deque(_) | Ty::Heap(_) => TypeKind::Elements,
-        Ty::Map(..) => TypeKind::Map,
-        Ty::Tuple(parts) => TypeKind::Tuple(parts.len()),
-        Ty::Task(_) => TypeKind::Task,
-        Ty::Struct(id, _) => TypeKind::Struct(*id),
-        Ty::Enum(id, _) => TypeKind::Enum(*id),
-        Ty::Fn(..)
-        | Ty::Never
-        | Ty::Int
-        | Ty::Float
-        | Ty::Fixed(_)
-        | Ty::Raw(_)
-        | Ty::Bool
-        | Ty::Str
-        | Ty::Bytes => TypeKind::Other,
-    }
-}
-
-fn select_child(ty: &Ty, child: Child) -> Option<&Ty> {
-    match (ty, child) {
-        (
-            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) | Ty::Task(inner),
-            Child::Inner,
-        ) => Some(inner),
-        (Ty::Map(key, _), Child::MapKey) => Some(key),
-        (Ty::Map(_, value), Child::MapValue) => Some(value),
-        (Ty::Tuple(parts), Child::Part(index)) => parts.get(index),
-        _ => None,
-    }
-}
-
-fn child_type<'workspace>(
+fn formula_for<'roots>(
     budget: &dyn Budget,
-    workspace: &mut Workspace<'workspace>,
-    parent: TypeRef<'workspace>,
-    child: Child,
-) -> Result<TypeRef<'workspace>, CompilerError> {
-    match parent {
-        TypeRef::Borrowed(ty) => select_child(ty, child)
-            .map(TypeRef::Borrowed)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated)),
-        TypeRef::Stored(id) => {
-            let child = {
-                let ty = workspace
-                    .types
-                    .values
-                    .get(id)
-                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                select_child(ty, child)
-                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-                    .copy_prepaid_in(budget)?
-            };
-            workspace
-                .push_type_prepaid(budget, child)
-                .map(TypeRef::Stored)
+    workspace: &Workspace<'_>,
+    roots: impl IntoIterator<Item = &'roots Ty>,
+) -> Result<FormulaScratch, CompilerError> {
+    let mut pending = Stack::new(budget)?;
+    let mut params = match TransferredVec::new(budget) {
+        Ok(params) => params,
+        Err(error) => {
+            return Err(retire::reject_owner(budget, pending, error));
         }
-    }
-}
-
-fn instantiate_field<'workspace>(
-    budget: &dyn Budget,
-    workspace: &mut Workspace<'workspace>,
-    parent: TypeRef<'workspace>,
-    field: &Ty,
-) -> Result<TypeRef<'workspace>, CompilerError> {
-    let ty = {
-        let parent = workspace.type_ref(parent);
-        let (Ty::Struct(_, args) | Ty::Enum(_, args)) = parent else {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        };
-        field.instantiate_in(args, budget)?
     };
-    workspace.push_type(budget, ty).map(TypeRef::Stored)
-}
-
-fn push_projected<'workspace>(
-    budget: &dyn Budget,
-    workspace: &mut Workspace<'workspace>,
-    pending: &mut Stack<ProjectStep<'workspace>>,
-    parent: ProjectStep<'workspace>,
-    child: ProjectedChild<'workspace, '_>,
-) -> Result<(), CompilerError> {
-    let mut reverse_path = parent.reverse_path;
-    for projection in child.projections {
-        budget.work(1)?;
-        reverse_path = workspace.path_prepend(budget, *projection, reverse_path)?;
-    }
-    let (reverse_moved, moved_depth) = match (parent.moved_depth, child.moved_field) {
-        (Some(depth), Some(field)) => {
-            let depth = depth
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            let path =
-                workspace.path_prepend(budget, Projection::Field(field), parent.reverse_moved)?;
-            (path, Some(depth))
+    let result = (|| {
+        for ty in roots {
+            budget.work(1)?;
+            pending.push(budget, ty)?;
         }
-        _ => (None, None),
+        let mut always = false;
+        while let Some(ty) = pending.pop(budget)? {
+            budget.work(1)?;
+            match ty {
+                Ty::Chan(_) | Ty::Var(_) | Ty::Error => always = true,
+                Ty::Param(index) => push_param(budget, &mut params, *index)?,
+                Ty::List(inner)
+                | Ty::Set(inner)
+                | Ty::Deque(inner)
+                | Ty::Heap(inner)
+                | Ty::Task(inner) => pending.push(budget, inner)?,
+                Ty::Map(key, value) => {
+                    pending.push(budget, value)?;
+                    pending.push(budget, key)?;
+                }
+                Ty::Tuple(parts) => {
+                    for part in parts.iter().rev() {
+                        budget.work(1)?;
+                        pending.push(budget, part)?;
+                    }
+                }
+                Ty::Struct(_, args) | Ty::Enum(_, args) => {
+                    let shape = match ty {
+                        Ty::Struct(id, _) => Shape::Struct(id.0 as usize),
+                        Ty::Enum(id, _) => Shape::Enum(id.0 as usize),
+                        _ => unreachable!("a nominal type has a nominal shape"),
+                    };
+                    let formula = workspace.formula(shape_id(budget, workspace, shape)?);
+                    always |= formula.always;
+                    for index in workspace.formula_params(formula).iter().rev() {
+                        budget.work(1)?;
+                        match args.get(*index as usize) {
+                            Some(arg) => pending.push(budget, arg)?,
+                            None => always = true,
+                        }
+                    }
+                }
+                Ty::Fn(..)
+                | Ty::Never
+                | Ty::Int
+                | Ty::Float
+                | Ty::Fixed(_)
+                | Ty::Raw(_)
+                | Ty::Bool
+                | Ty::Str
+                | Ty::Bytes => {}
+            }
+        }
+        budget.poll()?;
+        Ok(always)
+    })();
+    let result = pending.finish(budget, result);
+    let mut params = params.finish();
+    let result = match result {
+        Ok(always) => canonicalize_params(budget, params.as_mut()).map(|()| always),
+        Err(error) => Err(error),
     };
-    pending.push(
-        budget,
-        ProjectStep {
-            ty: child.ty,
-            reverse_path,
-            active: parent.active,
-            reverse_moved,
-            moved_depth,
-        },
-    )
+    match result {
+        Ok(always) => Ok(FormulaScratch { always, params }),
+        Err(error) => Err(params.reject_in(budget, error)),
+    }
 }
 
 fn moved_exact(
@@ -669,6 +521,28 @@ fn moved_exact(
     Ok(false)
 }
 
+fn type_kind(workspace: &Workspace<'_>, ty: TypeRef<'_>) -> TypeKind {
+    match workspace.type_ref(ty) {
+        Ty::Chan(_) => TypeKind::Channel,
+        Ty::Param(_) | Ty::Var(_) | Ty::Error => TypeKind::Unknown,
+        Ty::List(_) | Ty::Set(_) | Ty::Deque(_) | Ty::Heap(_) => TypeKind::Elements,
+        Ty::Map(..) => TypeKind::Map,
+        Ty::Tuple(parts) => TypeKind::Tuple(parts.len()),
+        Ty::Task(_) => TypeKind::Task,
+        Ty::Struct(id, _) => TypeKind::Struct(*id),
+        Ty::Enum(id, _) => TypeKind::Enum(*id),
+        Ty::Fn(..)
+        | Ty::Never
+        | Ty::Int
+        | Ty::Float
+        | Ty::Fixed(_)
+        | Ty::Raw(_)
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Bytes => TypeKind::Other,
+    }
+}
+
 fn forward_path(
     budget: &dyn Budget,
     workspace: &mut Workspace<'_>,
@@ -682,4 +556,131 @@ fn forward_path(
     }
     budget.poll()?;
     Ok(path)
+}
+
+fn child_type<'workspace>(
+    budget: &dyn Budget,
+    workspace: &mut Workspace<'workspace>,
+    parent: TypeRef<'workspace>,
+    child: Child,
+) -> Result<TypeRef<'workspace>, CompilerError> {
+    match parent {
+        TypeRef::Borrowed(ty) => select_child(ty, child)
+            .map(TypeRef::Borrowed)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated)),
+        TypeRef::Stored(id) => {
+            let child = {
+                let ty = workspace
+                    .types
+                    .values
+                    .get(id)
+                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+                select_child(ty, child)
+                    .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+                    .copy_prepaid_in(budget)?
+            };
+            workspace
+                .push_type_prepaid(budget, child)
+                .map(TypeRef::Stored)
+        }
+    }
+}
+
+fn push_projected<'workspace>(
+    budget: &dyn Budget,
+    workspace: &mut Workspace<'workspace>,
+    pending: &mut Stack<ProjectStep<'workspace>>,
+    parent: ProjectStep<'workspace>,
+    child: ProjectedChild<'workspace, '_>,
+) -> Result<(), CompilerError> {
+    let mut reverse_path = parent.reverse_path;
+    for projection in child.projections {
+        budget.work(1)?;
+        reverse_path = workspace.path_prepend(budget, *projection, reverse_path)?;
+    }
+    let (reverse_moved, moved_depth) = match (parent.moved_depth, child.moved_field) {
+        (Some(depth), Some(field)) => {
+            let depth = depth
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            let path =
+                workspace.path_prepend(budget, Projection::Field(field), parent.reverse_moved)?;
+            (path, Some(depth))
+        }
+        _ => (None, None),
+    };
+    pending.push(
+        budget,
+        ProjectStep {
+            ty: child.ty,
+            reverse_path,
+            active: parent.active,
+            reverse_moved,
+            moved_depth,
+        },
+    )
+}
+
+fn instantiate_field<'workspace>(
+    budget: &dyn Budget,
+    workspace: &mut Workspace<'workspace>,
+    parent: TypeRef<'workspace>,
+    field: &Ty,
+) -> Result<TypeRef<'workspace>, CompilerError> {
+    let ty = {
+        let parent = workspace.type_ref(parent);
+        let (Ty::Struct(_, args) | Ty::Enum(_, args)) = parent else {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        };
+        field.instantiate_in(args, budget)?
+    };
+    workspace.push_type(budget, ty).map(TypeRef::Stored)
+}
+
+fn push_param(
+    budget: &dyn Budget,
+    params: &mut TransferredVec<u32>,
+    param: u32,
+) -> Result<(), CompilerError> {
+    params.try_push_with(budget, || {
+        retire::prepare_transfer::<u32>(budget)?.create(|| param)
+    })
+}
+
+fn shape_id(
+    budget: &dyn Budget,
+    workspace: &Workspace<'_>,
+    shape: Shape,
+) -> Result<usize, CompilerError> {
+    let value = match shape {
+        Shape::Struct(index) => workspace.struct_shapes.values.get(index),
+        Shape::Enum(index) => workspace.enum_shapes.values.get(index),
+    };
+    value
+        .copied()
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+}
+
+fn canonicalize_params(budget: &dyn Budget, params: &mut Vec<u32>) -> Result<(), CompilerError> {
+    let count = u64::try_from(params.len()).map_err(|_| budget.overflow_error())?;
+    budget.sort(count, 4)?;
+    budget.poll()?;
+    params.sort_unstable();
+    budget.work(count)?;
+    budget.poll()?;
+    params.dedup();
+    Ok(())
+}
+
+fn select_child(ty: &Ty, child: Child) -> Option<&Ty> {
+    match (ty, child) {
+        (
+            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) | Ty::Task(inner),
+            Child::Inner,
+        ) => Some(inner),
+        (Ty::Map(key, _), Child::MapKey) => Some(key),
+        (Ty::Map(_, value), Child::MapValue) => Some(value),
+        (Ty::Tuple(parts), Child::Part(index)) => parts.get(index),
+        _ => None,
+    }
 }

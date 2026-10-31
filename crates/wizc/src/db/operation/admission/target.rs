@@ -29,113 +29,7 @@ pub(in crate::db::operation) struct TargetRegistry<S = RandomState> {
     texts_capacity: u64,
 }
 
-pub(super) fn prepare(
-    budget: &dyn Budget,
-    modules: impl IntoIterator<Item = Result<AdmittedModule, CompilerError>>,
-    entry: usize,
-    implicit_prelude: Option<AdmittedModule>,
-) -> Result<AdmittedProgram, CompilerError> {
-    record(budget, 0)?;
-    let mut ordered = Vec::new();
-    let mut capacity = 0;
-    let mut modules = modules.into_iter();
-    loop {
-        budget.work(1)?;
-        let Some(module) = modules.next() else { break };
-        let module = module?;
-        let required = next_len(budget, ordered.len())?;
-        reserve_vec(budget, &mut ordered, &mut capacity, required)?;
-        budget.work(1)?;
-        ordered.push(module);
-    }
-    record(budget, 1)?;
-    let count = u64::try_from(ordered.len()).map_err(|_| budget.overflow_error())?;
-    budget.charge(CompilerUsage {
-        work: count
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?,
-        storage: count
-            .checked_mul(LOGICAL_SLOT_BYTES)
-            .ok_or_else(|| budget.overflow_error())?,
-        ..CompilerUsage::default()
-    })?;
-    budget.poll()?;
-    Ok(AdmittedProgram {
-        modules: Arc::from(ordered),
-        entry,
-        implicit_prelude,
-    })
-}
-
 impl<S: BuildHasher> TargetRegistry<S> {
-    fn text_fingerprint(
-        &mut self,
-        budget: &dyn Budget,
-        text: &Arc<str>,
-    ) -> Result<u64, CompilerError> {
-        let identity = Arc::as_ptr(text) as *const () as usize;
-        budget.lookup(8)?;
-        if let Some((retained, fingerprint)) = self.texts.get(&identity) {
-            budget.work(1)?;
-            if !Arc::ptr_eq(retained, text) {
-                return Err(budget.stop_error(CompilerError::Invalidated));
-            }
-            return Ok(*fingerprint);
-        }
-        let mut state = self.hasher.build_hasher();
-        hash_text(budget, &mut state, text)?;
-        let fingerprint = state.finish();
-        let required = next_len(budget, self.texts.len())?;
-        reserve_map(budget, &mut self.texts, &mut self.texts_capacity, required)?;
-        record(budget, 1)?;
-        budget.poll()?;
-        self.texts.insert(identity, (Arc::clone(text), fingerprint));
-        Ok(fingerprint)
-    }
-
-    fn hash_module(
-        &mut self,
-        budget: &dyn Budget,
-        state: &mut impl Hasher,
-        module: &AdmittedModule,
-    ) -> Result<(), CompilerError> {
-        for text in [
-            &module.name,
-            &module.original_path,
-            &module.source.file,
-            &module.source.text,
-        ] {
-            state.write_u64(self.text_fingerprint(budget, text)?);
-        }
-        budget.work(1)?;
-        state.write_u8(u8::from(module.is_standard));
-        Ok(())
-    }
-
-    fn fingerprint_program(
-        &mut self,
-        budget: &dyn Budget,
-        key: &AdmittedProgram,
-    ) -> Result<u64, CompilerError> {
-        let mut state = self.hasher.build_hasher();
-        budget.work(2)?;
-        state.write_u64(u64::try_from(key.modules.len()).map_err(|_| budget.overflow_error())?);
-        state.write_u64(u64::try_from(key.entry).map_err(|_| budget.overflow_error())?);
-        for module in key.modules.iter() {
-            budget.work(1)?;
-            self.hash_module(budget, &mut state, module)?;
-        }
-        budget.work(1)?;
-        match &key.implicit_prelude {
-            Some(module) => {
-                state.write_u8(1);
-                self.hash_module(budget, &mut state, module)?;
-            }
-            None => state.write_u8(0),
-        }
-        Ok(state.finish())
-    }
-
     pub(super) fn admit(
         &mut self,
         budget: &dyn Budget,
@@ -190,20 +84,139 @@ impl<S: BuildHasher> TargetRegistry<S> {
     pub(super) fn capacity(&self) -> u64 {
         self.values_capacity
     }
+
+    fn fingerprint_program(
+        &mut self,
+        budget: &dyn Budget,
+        key: &AdmittedProgram,
+    ) -> Result<u64, CompilerError> {
+        let mut state = self.hasher.build_hasher();
+        budget.work(2)?;
+        state.write_u64(u64::try_from(key.modules.len()).map_err(|_| budget.overflow_error())?);
+        state.write_u64(u64::try_from(key.entry).map_err(|_| budget.overflow_error())?);
+        for module in key.modules.iter() {
+            budget.work(1)?;
+            self.hash_module(budget, &mut state, module)?;
+        }
+        budget.work(1)?;
+        match &key.implicit_prelude {
+            Some(module) => {
+                state.write_u8(1);
+                self.hash_module(budget, &mut state, module)?;
+            }
+            None => state.write_u8(0),
+        }
+        Ok(state.finish())
+    }
+
+    fn hash_module(
+        &mut self,
+        budget: &dyn Budget,
+        state: &mut impl Hasher,
+        module: &AdmittedModule,
+    ) -> Result<(), CompilerError> {
+        for text in [
+            &module.name,
+            &module.original_path,
+            &module.source.file,
+            &module.source.text,
+        ] {
+            state.write_u64(self.text_fingerprint(budget, text)?);
+        }
+        budget.work(1)?;
+        state.write_u8(u8::from(module.is_standard));
+        Ok(())
+    }
+
+    fn text_fingerprint(
+        &mut self,
+        budget: &dyn Budget,
+        text: &Arc<str>,
+    ) -> Result<u64, CompilerError> {
+        let identity = Arc::as_ptr(text) as *const () as usize;
+        budget.lookup(8)?;
+        if let Some((retained, fingerprint)) = self.texts.get(&identity) {
+            budget.work(1)?;
+            if !Arc::ptr_eq(retained, text) {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            return Ok(*fingerprint);
+        }
+        let mut state = self.hasher.build_hasher();
+        hash_text(budget, &mut state, text)?;
+        let fingerprint = state.finish();
+        let required = next_len(budget, self.texts.len())?;
+        reserve_map(budget, &mut self.texts, &mut self.texts_capacity, required)?;
+        record(budget, 1)?;
+        budget.poll()?;
+        self.texts.insert(identity, (Arc::clone(text), fingerprint));
+        Ok(fingerprint)
+    }
 }
 
-fn copy_module(budget: &dyn Budget, key: &AdmittedModule) -> Result<AdmittedModule, CompilerError> {
-    record(budget, 2)?;
-    record(budget, 2)?;
-    Ok(AdmittedModule {
-        name: Arc::clone(&key.name),
-        original_path: Arc::clone(&key.original_path),
-        source: AdmittedSource {
-            file: Arc::clone(&key.source.file),
-            text: Arc::clone(&key.source.text),
-        },
-        is_standard: key.is_standard,
+pub(super) fn prepare(
+    budget: &dyn Budget,
+    modules: impl IntoIterator<Item = Result<AdmittedModule, CompilerError>>,
+    entry: usize,
+    implicit_prelude: Option<AdmittedModule>,
+) -> Result<AdmittedProgram, CompilerError> {
+    record(budget, 0)?;
+    let mut ordered = Vec::new();
+    let mut capacity = 0;
+    let mut modules = modules.into_iter();
+    loop {
+        budget.work(1)?;
+        let Some(module) = modules.next() else { break };
+        let module = module?;
+        let required = next_len(budget, ordered.len())?;
+        reserve_vec(budget, &mut ordered, &mut capacity, required)?;
+        budget.work(1)?;
+        ordered.push(module);
+    }
+    record(budget, 1)?;
+    let count = u64::try_from(ordered.len()).map_err(|_| budget.overflow_error())?;
+    budget.charge(CompilerUsage {
+        work: count
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?,
+        storage: count
+            .checked_mul(LOGICAL_SLOT_BYTES)
+            .ok_or_else(|| budget.overflow_error())?,
+        ..CompilerUsage::default()
+    })?;
+    budget.poll()?;
+    Ok(AdmittedProgram {
+        modules: Arc::from(ordered),
+        entry,
+        implicit_prelude,
     })
+}
+
+fn program_eq(
+    budget: &dyn Budget,
+    left: &AdmittedProgram,
+    right: &AdmittedProgram,
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    if left.entry != right.entry {
+        return Ok(false);
+    }
+    budget.work(1)?;
+    if left.modules.len() != right.modules.len() {
+        return Ok(false);
+    }
+    for index in 0..left.modules.len() {
+        budget.work(1)?;
+        if !module_eq(budget, &left.modules[index], &right.modules[index])? {
+            return Ok(false);
+        }
+    }
+    budget.work(1)?;
+    match (&left.implicit_prelude, &right.implicit_prelude) {
+        (Some(left), Some(right)) => module_eq(budget, left, right),
+        (None, None) => Ok(true),
+        (Some(_), None) | (None, Some(_)) => Ok(false),
+    }
 }
 
 fn copy_program(
@@ -238,33 +251,6 @@ fn prepare_discard(budget: &dyn Budget, key: &AdmittedProgram) -> Result<(), Com
     budget.work(work)
 }
 
-fn program_eq(
-    budget: &dyn Budget,
-    left: &AdmittedProgram,
-    right: &AdmittedProgram,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    if left.entry != right.entry {
-        return Ok(false);
-    }
-    budget.work(1)?;
-    if left.modules.len() != right.modules.len() {
-        return Ok(false);
-    }
-    for index in 0..left.modules.len() {
-        budget.work(1)?;
-        if !module_eq(budget, &left.modules[index], &right.modules[index])? {
-            return Ok(false);
-        }
-    }
-    budget.work(1)?;
-    match (&left.implicit_prelude, &right.implicit_prelude) {
-        (Some(left), Some(right)) => module_eq(budget, left, right),
-        (None, None) => Ok(true),
-        (Some(_), None) | (None, Some(_)) => Ok(false),
-    }
-}
-
 fn module_eq(
     budget: &dyn Budget,
     left: &AdmittedModule,
@@ -283,6 +269,20 @@ fn module_eq(
     }
     budget.work(1)?;
     Ok(left.is_standard == right.is_standard)
+}
+
+fn copy_module(budget: &dyn Budget, key: &AdmittedModule) -> Result<AdmittedModule, CompilerError> {
+    record(budget, 2)?;
+    record(budget, 2)?;
+    Ok(AdmittedModule {
+        name: Arc::clone(&key.name),
+        original_path: Arc::clone(&key.original_path),
+        source: AdmittedSource {
+            file: Arc::clone(&key.source.file),
+            text: Arc::clone(&key.source.text),
+        },
+        is_standard: key.is_standard,
+    })
 }
 
 #[cfg(test)]

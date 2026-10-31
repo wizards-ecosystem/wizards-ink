@@ -198,16 +198,6 @@ fn assert_safe(label: &str, source: &str) -> String {
     once
 }
 
-#[test]
-fn v01_examples_are_canonical_and_stable() {
-    for path in corpus("v0.1") {
-        let source = std::fs::read_to_string(&path).expect("readable example");
-        let label = path.display().to_string();
-        let formatted = assert_safe(&label, &source);
-        assert_eq!(formatted, source, "{label} is not in canonical form");
-    }
-}
-
 /// The same lines with hostile indentation.
 fn noisy(source: &str) -> String {
     source
@@ -223,6 +213,16 @@ fn noisy(source: &str) -> String {
             }
         })
         .collect()
+}
+
+#[test]
+fn v01_examples_are_canonical_and_stable() {
+    for path in corpus("v0.1") {
+        let source = std::fs::read_to_string(&path).expect("readable example");
+        let label = path.display().to_string();
+        let formatted = assert_safe(&label, &source);
+        assert_eq!(formatted, source, "{label} is not in canonical form");
+    }
 }
 
 /// Every example rewritten with hostile whitespace still formats back to the

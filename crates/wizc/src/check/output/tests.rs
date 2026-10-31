@@ -1,10 +1,63 @@
 use super::*;
+
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::types::materialize::Producer;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
 };
-use std::cell::{Cell, RefCell};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+
+const WORLD_PREPARATION_WORK: u64 = 5_189 + 98;
+const WORLD_PREPARATION_STORAGE: u64 = 1_072;
+const MODULE_TABLES_FORMULA: (u64, u64, u64) = (1 + 29, 1 + 29, 0);
+const CONST_TYS_FORMULA: (u64, u64, u64) = (2, 2, 0);
+const EFFECTS_FORMULA: (u64, u64, u64) = (3, 3, 0);
+const ENTRY_FORMULA: (u64, u64, u64) = (1, 1, 0);
+const MAIN_FORMULA: (u64, u64, u64) = (1, 1, 0);
+const CONST_GRAPH_FORMULA: (u64, u64, u64) = (3, 3, 0);
+const EXECUTION_MODULES_FORMULA: (u64, u64, u64) = (10, 10, 0);
+const REPLACEMENT_PLAN_FORMULA: (u64, u64, u64) = (3, 3, 0);
+const COPY_PLAN_FORMULA: (u64, u64, u64) = (6, 6, 0);
+const EXECUTION_IDENTITY_FORMULA: (u64, u64, u64) = (1, 1, 0);
+const OUTER_RECORD_WORK: u64 = 1;
+const FIELD_RETIREMENT_WORK: u64 = MODULE_TABLES_FORMULA.0
+    + CONST_TYS_FORMULA.0
+    + EFFECTS_FORMULA.0
+    + ENTRY_FORMULA.0
+    + MAIN_FORMULA.0
+    + CONST_GRAPH_FORMULA.0
+    + EXECUTION_MODULES_FORMULA.0
+    + REPLACEMENT_PLAN_FORMULA.0
+    + COPY_PLAN_FORMULA.0
+    + EXECUTION_IDENTITY_FORMULA.0;
+const FIELD_FORMULA_WORK: u64 = MODULE_TABLES_FORMULA.1
+    + CONST_TYS_FORMULA.1
+    + EFFECTS_FORMULA.1
+    + ENTRY_FORMULA.1
+    + MAIN_FORMULA.1
+    + CONST_GRAPH_FORMULA.1
+    + EXECUTION_MODULES_FORMULA.1
+    + REPLACEMENT_PLAN_FORMULA.1
+    + COPY_PLAN_FORMULA.1
+    + EXECUTION_IDENTITY_FORMULA.1;
+const FIELD_FORMULA_STORAGE: u64 = MODULE_TABLES_FORMULA.2
+    + CONST_TYS_FORMULA.2
+    + EFFECTS_FORMULA.2
+    + ENTRY_FORMULA.2
+    + MAIN_FORMULA.2
+    + CONST_GRAPH_FORMULA.2
+    + EXECUTION_MODULES_FORMULA.2
+    + REPLACEMENT_PLAN_FORMULA.2
+    + COPY_PLAN_FORMULA.2
+    + EXECUTION_IDENTITY_FORMULA.2;
+const CHECKED_RETIREMENT_FIXTURE_WORK: u64 = 2
+    + WORLD_PREPARATION_WORK
+    + OUTER_RECORD_WORK
+    + FIELD_FORMULA_WORK
+    + OUTER_RECORD_WORK
+    + FIELD_RETIREMENT_WORK;
+const CHECKED_RETIREMENT_FIXTURE_STORAGE: u64 = WORLD_PREPARATION_STORAGE + FIELD_FORMULA_STORAGE;
 
 #[derive(Clone, Copy)]
 enum PollStop {
@@ -149,6 +202,96 @@ fn prepared_fixture(
     })
 }
 
+fn marked_table() -> ModuleTables {
+    let mut table = ModuleTables::default();
+    table.float_exprs.insert(crate::ast::ExprId(7));
+    table
+}
+
+fn filename_candidates(
+    budget: &dyn Budget,
+    modules: [usize; 2],
+) -> Result<FilenameDiagnostics, CompilerError> {
+    let mut diagnostics = FilenameDiagnostics::new(budget)?;
+    let result = (|| {
+        diagnostics.push_noncanonical(
+            budget,
+            modules[0],
+            "FirstName",
+            Some(copy_text(budget, "first_name")?),
+        )?;
+        diagnostics.push_noncanonical(
+            budget,
+            modules[1],
+            "SecondName",
+            Some(copy_text(budget, "second_name")?),
+        )
+    })();
+    match result {
+        Ok(()) => Ok(diagnostics),
+        Err(error) => Err(diagnostics.reject_error(budget, error)),
+    }
+}
+
+fn empty_filename_targets() -> (Vec<ModuleTables>, Vec<TableStorage>) {
+    (
+        vec![ModuleTables::default(), ModuleTables::default()],
+        vec![TableStorage::default(), TableStorage::default()],
+    )
+}
+
+fn filename_publication_control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn prepared_with_execution(
+    budget: &dyn Budget,
+    module: &crate::project::ModuleData,
+) -> PreparedChecked {
+    prepared_fixture(budget, 1)
+        .unwrap()
+        .bind_execution_modules(budget, std::slice::from_ref(module), None)
+        .unwrap()
+}
+
+fn published_with_execution(budget: &dyn Budget, module: &crate::project::ModuleData) -> Checked {
+    prepared_with_execution(budget, module)
+        .prepare_publish(budget, Ok(()))
+        .unwrap()
+        .publish()
+}
+
+fn assert_retirement_formula(value: &dyn Retirement, expected: (u64, u64, u64)) {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    assert_eq!(value.retirement_work_in(&budget), Ok(expected.0));
+    assert_eq!(
+        budget.usage(),
+        CompilerUsage {
+            work: expected.1,
+            storage: expected.2,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
+fn empty_replacement_plan(budget: &dyn Budget) -> Transferred<super::super::replacement::Plan> {
+    super::super::replacement::build(budget, &super::super::world::World::new(), &[], None, &[])
+        .unwrap()
+}
+
+fn empty_copy_plan(budget: &dyn Budget) -> Transferred<super::super::copy_variants::Plan> {
+    super::super::copy_variants::build(budget, &super::super::world::World::new(), &[], None, &[])
+        .unwrap()
+}
+
 #[test]
 fn checked_shell_admission_is_exact_and_one_under() {
     let exact = CompilerControl::new(
@@ -237,12 +380,6 @@ fn checked_creation_final_poll_owns_error_cancel_and_panic() {
     }
 }
 
-fn marked_table() -> ModuleTables {
-    let mut table = ModuleTables::default();
-    table.float_exprs.insert(crate::ast::ExprId(7));
-    table
-}
-
 #[test]
 fn table_handoff_owns_callback_error_cancel_and_panic() {
     let budget = AdmissionBudget::new();
@@ -318,50 +455,6 @@ fn table_handoff_final_poll_owns_error_cancel_and_panic() {
         assert!(checked.get());
         assert_eq!(target, ModuleTables::default());
     }
-}
-
-fn filename_candidates(
-    budget: &dyn Budget,
-    modules: [usize; 2],
-) -> Result<FilenameDiagnostics, CompilerError> {
-    let mut diagnostics = FilenameDiagnostics::new(budget)?;
-    let result = (|| {
-        diagnostics.push_noncanonical(
-            budget,
-            modules[0],
-            "FirstName",
-            Some(copy_text(budget, "first_name")?),
-        )?;
-        diagnostics.push_noncanonical(
-            budget,
-            modules[1],
-            "SecondName",
-            Some(copy_text(budget, "second_name")?),
-        )
-    })();
-    match result {
-        Ok(()) => Ok(diagnostics),
-        Err(error) => Err(diagnostics.reject_error(budget, error)),
-    }
-}
-
-fn empty_filename_targets() -> (Vec<ModuleTables>, Vec<TableStorage>) {
-    (
-        vec![ModuleTables::default(), ModuleTables::default()],
-        vec![TableStorage::default(), TableStorage::default()],
-    )
-}
-
-fn filename_publication_control(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
 }
 
 #[test]
@@ -514,87 +607,6 @@ fn checked_publication_terminal_owns_error_cancel_and_panic() {
     let checked = checked.prepare_temporary(&budget).unwrap();
     assert_send_sync(&checked);
     checked.finish(Ok::<(), CompilerError>(())).unwrap();
-}
-
-fn prepared_with_execution(
-    budget: &dyn Budget,
-    module: &crate::project::ModuleData,
-) -> PreparedChecked {
-    prepared_fixture(budget, 1)
-        .unwrap()
-        .bind_execution_modules(budget, std::slice::from_ref(module), None)
-        .unwrap()
-}
-
-fn published_with_execution(budget: &dyn Budget, module: &crate::project::ModuleData) -> Checked {
-    prepared_with_execution(budget, module)
-        .prepare_publish(budget, Ok(()))
-        .unwrap()
-        .publish()
-}
-
-const WORLD_PREPARATION_WORK: u64 = 5_189 + 98;
-const WORLD_PREPARATION_STORAGE: u64 = 1_072;
-const MODULE_TABLES_FORMULA: (u64, u64, u64) = (1 + 29, 1 + 29, 0);
-const CONST_TYS_FORMULA: (u64, u64, u64) = (2, 2, 0);
-const EFFECTS_FORMULA: (u64, u64, u64) = (3, 3, 0);
-const ENTRY_FORMULA: (u64, u64, u64) = (1, 1, 0);
-const MAIN_FORMULA: (u64, u64, u64) = (1, 1, 0);
-const CONST_GRAPH_FORMULA: (u64, u64, u64) = (3, 3, 0);
-const EXECUTION_MODULES_FORMULA: (u64, u64, u64) = (10, 10, 0);
-const REPLACEMENT_PLAN_FORMULA: (u64, u64, u64) = (3, 3, 0);
-const COPY_PLAN_FORMULA: (u64, u64, u64) = (6, 6, 0);
-const EXECUTION_IDENTITY_FORMULA: (u64, u64, u64) = (1, 1, 0);
-const OUTER_RECORD_WORK: u64 = 1;
-const FIELD_RETIREMENT_WORK: u64 = MODULE_TABLES_FORMULA.0
-    + CONST_TYS_FORMULA.0
-    + EFFECTS_FORMULA.0
-    + ENTRY_FORMULA.0
-    + MAIN_FORMULA.0
-    + CONST_GRAPH_FORMULA.0
-    + EXECUTION_MODULES_FORMULA.0
-    + REPLACEMENT_PLAN_FORMULA.0
-    + COPY_PLAN_FORMULA.0
-    + EXECUTION_IDENTITY_FORMULA.0;
-const FIELD_FORMULA_WORK: u64 = MODULE_TABLES_FORMULA.1
-    + CONST_TYS_FORMULA.1
-    + EFFECTS_FORMULA.1
-    + ENTRY_FORMULA.1
-    + MAIN_FORMULA.1
-    + CONST_GRAPH_FORMULA.1
-    + EXECUTION_MODULES_FORMULA.1
-    + REPLACEMENT_PLAN_FORMULA.1
-    + COPY_PLAN_FORMULA.1
-    + EXECUTION_IDENTITY_FORMULA.1;
-const FIELD_FORMULA_STORAGE: u64 = MODULE_TABLES_FORMULA.2
-    + CONST_TYS_FORMULA.2
-    + EFFECTS_FORMULA.2
-    + ENTRY_FORMULA.2
-    + MAIN_FORMULA.2
-    + CONST_GRAPH_FORMULA.2
-    + EXECUTION_MODULES_FORMULA.2
-    + REPLACEMENT_PLAN_FORMULA.2
-    + COPY_PLAN_FORMULA.2
-    + EXECUTION_IDENTITY_FORMULA.2;
-const CHECKED_RETIREMENT_FIXTURE_WORK: u64 = 2
-    + WORLD_PREPARATION_WORK
-    + OUTER_RECORD_WORK
-    + FIELD_FORMULA_WORK
-    + OUTER_RECORD_WORK
-    + FIELD_RETIREMENT_WORK;
-const CHECKED_RETIREMENT_FIXTURE_STORAGE: u64 = WORLD_PREPARATION_STORAGE + FIELD_FORMULA_STORAGE;
-
-fn assert_retirement_formula(value: &dyn Retirement, expected: (u64, u64, u64)) {
-    let budget = CompilerControl::new(CompilerProfile::default());
-    assert_eq!(value.retirement_work_in(&budget), Ok(expected.0));
-    assert_eq!(
-        budget.usage(),
-        CompilerUsage {
-            work: expected.1,
-            storage: expected.2,
-            ..CompilerUsage::default()
-        }
-    );
 }
 
 #[test]
@@ -921,16 +933,6 @@ fn replacement_preserves_the_original_until_publication() {
         std::ptr::from_ref(target_plan.as_ref().unwrap()),
         original_plan
     );
-}
-
-fn empty_replacement_plan(budget: &dyn Budget) -> Transferred<super::super::replacement::Plan> {
-    super::super::replacement::build(budget, &super::super::world::World::new(), &[], None, &[])
-        .unwrap()
-}
-
-fn empty_copy_plan(budget: &dyn Budget) -> Transferred<super::super::copy_variants::Plan> {
-    super::super::copy_variants::build(budget, &super::super::world::World::new(), &[], None, &[])
-        .unwrap()
 }
 
 #[test]

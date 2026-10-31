@@ -5,16 +5,16 @@
 //! module writing `effect ai`. Declaring `fs.read` also declares the namespace
 //! `fs`, which is what makes `uses fs` a rollup of everything under it.
 
-use std::collections::HashMap;
-
-use crate::check::types::ModuleId;
-
 mod canonical;
 mod registry;
 mod set;
 
 pub(in crate::check) use registry::EffectDeclarations;
 pub use set::EffectSet;
+
+use std::collections::HashMap;
+
+use crate::check::types::ModuleId;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct EffectId(pub u32);
@@ -39,13 +39,6 @@ pub struct Effects {
     infos_capacity: u64,
     paths_capacity: u64,
     path_hash_work: usize,
-}
-
-/// Why a `effect` declaration was refused.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum DeclareError {
-    /// Already declared in the same module.
-    Duplicate,
 }
 
 impl Effects {
@@ -76,6 +69,13 @@ impl Effects {
     pub fn is_declared(&self, id: EffectId) -> bool {
         self.infos[id.0 as usize].declared
     }
+}
+
+/// Why a `effect` declaration was refused.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DeclareError {
+    /// Already declared in the same module.
+    Duplicate,
 }
 
 #[cfg(test)]

@@ -1,21 +1,3 @@
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::fmt;
-use std::mem;
-use std::rc::Rc;
-use std::sync::Arc;
-
-use cranelift::jit::{JITBuilder, JITModule};
-use cranelift::module::{Linkage, Module, default_libcall_names};
-use cranelift::prelude::{AbiParam, Configurable, settings};
-
-use crate::execution::{
-    CallDepth, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit, TaskKey,
-};
-use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
-use crate::vm::Program;
-use crate::vm::code::{BodyId, Callee, Op, Reg, ScalarType};
-
 mod aggregates;
 mod calls;
 mod compile;
@@ -37,6 +19,29 @@ mod stack;
 mod state;
 mod tasks;
 
+pub(crate) use helpers::{native_value, scalar_ref};
+pub(crate) use objects::{NativeObject, NativePendingHandle, NativeSlot};
+pub(crate) use state::NativeState;
+pub(crate) use tasks::{NativeScalarTask, NativeTaskStatus};
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::fmt;
+use std::mem;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use cranelift::jit::{JITBuilder, JITModule};
+use cranelift::module::{Linkage, Module, default_libcall_names};
+use cranelift::prelude::{AbiParam, Configurable, settings};
+
+use crate::execution::{
+    CallDepth, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit, TaskKey,
+};
+use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
+use crate::vm::Program;
+use crate::vm::code::{BodyId, Callee, Op, Reg, ScalarType};
+
 use aggregates::{TreeFieldPool, TreeSchema};
 use compile::{BodyCompile, CompiledBody, compile_body, declare_helpers, direct_signature};
 use eligibility::{
@@ -51,46 +56,11 @@ use helpers::{
     list_new, list_push, list_read, list_write, map_new, map_read, map_write, release_object,
     select_field_object, task_join,
 };
-pub(crate) use helpers::{native_value, scalar_ref};
-pub(crate) use objects::{NativeObject, NativePendingHandle, NativeSlot};
 use regions::{
     cyclic_instructions, function_recurses, native_computation_entries, native_cycle_entries,
 };
 use registers::native_regs;
-pub(crate) use state::NativeState;
 use tasks::ScalarClosurePlan;
-pub(crate) use tasks::{NativeScalarTask, NativeTaskStatus};
-
-type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
-
-/// Times native execution handed control to Rust or the VM, on the calling OS
-/// thread since the last reset.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub struct NativeTransitions {
-    /// Guest calls compiled code handed to the call trampoline.
-    pub call_exits: u64,
-    /// Spawns compiled code handed to the VM.
-    pub spawn_exits: u64,
-    /// Chunks that ended in a VM fallback.
-    pub vm_fallbacks: u64,
-    /// Native states started at a VM frame's region entry.
-    pub region_starts: u64,
-    /// Native states started for a child task's first chunk, before the
-    /// child has a VM frame.
-    pub closure_starts: u64,
-    /// Native continuations exported to VM frames.
-    pub exports: u64,
-    /// Chunks that ended by yielding to the scheduler.
-    pub yields: u64,
-    /// Trees copied from another arena into a state's arena.
-    pub tree_copies: u64,
-    /// The tree fields those copies appended.
-    pub tree_copied_fields: u64,
-    /// Resident tree arenas cleared before resuming compiled code.
-    pub tree_arena_resets: u64,
-    /// Dead tree fields cleared at resident resume points.
-    pub tree_reclaimed_fields: u64,
-}
 
 const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
     call_exits: 0,
@@ -109,22 +79,6 @@ const NO_TRANSITIONS: NativeTransitions = NativeTransitions {
 thread_local! {
     #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
     static TRANSITIONS: Cell<NativeTransitions> = const { Cell::new(NO_TRANSITIONS) };
-}
-
-/// The transitions counted on the calling OS thread since the last reset.
-pub fn transitions() -> NativeTransitions {
-    TRANSITIONS.get()
-}
-
-/// Starts a fresh transition count on the calling OS thread.
-pub fn reset_transitions() {
-    TRANSITIONS.set(NativeTransitions::default());
-}
-
-fn count_transition(update: impl FnOnce(&mut NativeTransitions)) {
-    let mut transitions = TRANSITIONS.get();
-    update(&mut transitions);
-    TRANSITIONS.set(transitions);
 }
 
 const EXIT_VALUE: i32 = std::mem::offset_of!(NativeExit, value) as i32;
@@ -215,16 +169,6 @@ const NATIVE_MAX_DIRECT_FRAME: usize = 64 * 1024;
 /// what Cranelift reports below the frame pointer.
 const NATIVE_FRAME_SETUP: usize = 64;
 
-/// The lowest stack pointer at which compiled code entered at `here` makes a
-/// direct call: no more than the budget below the entry, and never within
-/// `reserve` of the thread's low bound, so a callee frame and the helpers it
-/// calls always fit. With no known low bound, no direct call is made.
-fn direct_stack_floor(here: usize, low: Option<usize>, reserve: usize) -> usize {
-    low.map_or(usize::MAX, |low| {
-        here.saturating_sub(NATIVE_STACK_BUDGET)
-            .max(low.saturating_add(reserve))
-    })
-}
 const STATUS_FINISHED: u32 = 0;
 
 /// The tags of the values a state must release. Trees come last: the arena
@@ -270,9 +214,6 @@ const BORROWED_TAGS: [i64; 7] = [
     SLOT_SHARED_PACKED_BORROWED,
 ];
 
-fn owned_tag(tag: i64) -> bool {
-    OWNED_TAGS.contains(&tag)
-}
 const STATUS_YIELDED: u32 = 1;
 const STATUS_INVALID_PC: u32 = 2;
 const STATUS_VM_FALLBACK: u32 = 3;
@@ -283,6 +224,37 @@ const STATUS_SPAWN: u32 = 5;
 const STATUS_HANDOFF: u32 = 6;
 /// A loop region's list guard failed at the exit pc.
 const STATUS_GUARD_FAILED: u32 = 7;
+
+type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
+
+/// Times native execution handed control to Rust or the VM, on the calling OS
+/// thread since the last reset.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct NativeTransitions {
+    /// Guest calls compiled code handed to the call trampoline.
+    pub call_exits: u64,
+    /// Spawns compiled code handed to the VM.
+    pub spawn_exits: u64,
+    /// Chunks that ended in a VM fallback.
+    pub vm_fallbacks: u64,
+    /// Native states started at a VM frame's region entry.
+    pub region_starts: u64,
+    /// Native states started for a child task's first chunk, before the
+    /// child has a VM frame.
+    pub closure_starts: u64,
+    /// Native continuations exported to VM frames.
+    pub exports: u64,
+    /// Chunks that ended by yielding to the scheduler.
+    pub yields: u64,
+    /// Trees copied from another arena into a state's arena.
+    pub tree_copies: u64,
+    /// The tree fields those copies appended.
+    pub tree_copied_fields: u64,
+    /// Resident tree arenas cleared before resuming compiled code.
+    pub tree_arena_resets: u64,
+    /// Dead tree fields cleared at resident resume points.
+    pub tree_reclaimed_fields: u64,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
@@ -301,6 +273,22 @@ pub enum NativeTrapKind {
 }
 
 impl NativeTrapKind {
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::AddOverflow => "Int overflow in `+`",
+            Self::SubOverflow => "Int overflow in `-`",
+            Self::MulOverflow => "Int overflow in `*`",
+            Self::DivByZero => "division by zero",
+            Self::DivOverflow => "Int overflow in `/`",
+            Self::RemByZero => "modulo by zero",
+            Self::NegOverflow => "Int overflow in negation",
+            Self::FloatAddOverflow => "Float overflow in `+`",
+            Self::FloatSubOverflow => "Float overflow in `-`",
+            Self::FloatMulOverflow => "Float overflow in `*`",
+            Self::FloatDivOverflow => "Float overflow in `/`",
+        }
+    }
+
     fn from_raw(raw: u32) -> Option<Self> {
         Some(match raw {
             1 => Self::AddOverflow,
@@ -316,22 +304,6 @@ impl NativeTrapKind {
             11 => Self::FloatDivOverflow,
             _ => return None,
         })
-    }
-
-    pub(crate) fn message(self) -> &'static str {
-        match self {
-            Self::AddOverflow => "Int overflow in `+`",
-            Self::SubOverflow => "Int overflow in `-`",
-            Self::MulOverflow => "Int overflow in `*`",
-            Self::DivByZero => "division by zero",
-            Self::DivOverflow => "Int overflow in `/`",
-            Self::RemByZero => "modulo by zero",
-            Self::NegOverflow => "Int overflow in negation",
-            Self::FloatAddOverflow => "Float overflow in `+`",
-            Self::FloatSubOverflow => "Float overflow in `-`",
-            Self::FloatMulOverflow => "Float overflow in `*`",
-            Self::FloatDivOverflow => "Float overflow in `/`",
-        }
     }
 }
 
@@ -440,46 +412,269 @@ pub struct NativeProgram {
     program_identity: Arc<()>,
 }
 
-impl fmt::Debug for NativeProgram {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("NativeProgram")
-            .finish_non_exhaustive()
-    }
-}
-
-fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
-    let mut flags = settings::builder();
-    flags
-        .set("use_colocated_libcalls", "false")
-        .map_err(|error| error.to_string())?;
-    flags
-        .set("is_pic", "false")
-        .map_err(|error| error.to_string())?;
-    flags
-        .set("opt_level", "speed")
-        .map_err(|error| error.to_string())?;
-    // A frame larger than a guard page touches each page in order, so the
-    // platform commits stack, or reports overflow, before it is used.
-    flags
-        .set("enable_probestack", "true")
-        .map_err(|error| error.to_string())?;
-    flags
-        .set("probestack_strategy", "inline")
-        .map_err(|error| error.to_string())?;
-    // The invariant check on emitted code, kept in release builds too.
-    flags
-        .set("enable_verifier", "true")
-        .map_err(|error| error.to_string())?;
-    cranelift::native::builder()
-        .map_err(|error| error.to_string())?
-        .finish(settings::Flags::new(flags))
-        .map_err(|error| error.to_string())
-}
-
 impl NativeProgram {
     pub fn compile(program: &Program) -> Result<Self, String> {
         Self::compile_observed(program, &mut |_, _| {})
+    }
+
+    pub(crate) fn belongs_to(&self, program: &Program) -> bool {
+        Arc::ptr_eq(&self.program_identity, &program.identity)
+    }
+
+    pub fn supports(&self, body: BodyId) -> bool {
+        self.bodies
+            .get(body.0 as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|body| body.complete)
+    }
+
+    pub fn require_native_hot_paths(&self, program: &Program, root: BodyId) -> Result<(), String> {
+        let mut reachable = vec![false; program.bodies.len()];
+        let mut work = vec![root];
+        while let Some(body_id) = work.pop() {
+            let index = body_id.0 as usize;
+            if index >= reachable.len() || std::mem::replace(&mut reachable[index], true) {
+                continue;
+            }
+            let caller = program.body(body_id);
+            for (pc, op) in caller.code.iter().copied().enumerate() {
+                match op {
+                    Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                        if let Some(body) = program.call_body(caller, pc, callee) {
+                            work.push(body);
+                        }
+                    }
+                    Op::Closure(_, body, _) => work.push(body),
+                    _ => {}
+                }
+            }
+        }
+
+        let mut failures = Vec::new();
+        for (index, body) in program.bodies.iter().enumerate() {
+            if !reachable[index] {
+                continue;
+            }
+            if !self.hot_loop_complete.get(index).copied().unwrap_or(false) {
+                failures.push(format!(
+                    "{} has a loop with a generic VM operation",
+                    body.name
+                ));
+            }
+            if !self.direct_bodies.get(index).copied().unwrap_or(false)
+                && function_recurses(program, BodyId(index as u32))
+            {
+                failures.push(format!(
+                    "{} has recursion without complete direct native lowering",
+                    body.name
+                ));
+            }
+        }
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(failures.join("; "))
+        }
+    }
+
+    pub(crate) fn supports_closure(&self, body: BodyId, captures: &[NativeValue]) -> bool {
+        self.bodies
+            .get(body.0 as usize)
+            .and_then(Option::as_ref)
+            .is_some_and(|compiled| {
+                (compiled.closure_complete || compiled.complete)
+                    && compiled.captures.len() == captures.len()
+                    && compiled
+                        .captures
+                        .iter()
+                        .copied()
+                        .zip(captures.iter().copied().map(NativeValue::kind))
+                        .all(|(expected, actual)| expected == actual)
+            })
+    }
+
+    pub(crate) fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
+        let compiled = self.compiled(body)?;
+        if !compiled.closure_complete && !compiled.complete {
+            return Err(format!("body {} has no native closure lowering", body.0));
+        }
+        Ok(NativeState::new(
+            body,
+            compiled.registers,
+            Rc::clone(&self.closure_plans),
+            Rc::clone(&self.tree_schemas),
+            Rc::clone(&self.tree_schema_tags),
+            &self.tree_field_pool,
+        ))
+    }
+
+    pub(crate) fn start_closure(
+        &self,
+        body: BodyId,
+        captures: &[NativeValue],
+    ) -> Result<NativeState, String> {
+        if !self.supports_closure(body, captures) {
+            return Err(format!("body {} has no native closure lowering", body.0));
+        }
+        count_transition(|count| count.closure_starts += 1);
+        let kept = self
+            .closure_states
+            .borrow_mut()
+            .get_mut(body.0 as usize)
+            .and_then(Option::take);
+        let mut state = match kept {
+            Some(mut state) => {
+                state.restart();
+                state
+            }
+            None => self.start_closure_state(body)?,
+        };
+        let preloads = &self.compiled(body)?.capture_preloads;
+        for &(dst, capture) in preloads {
+            state.write(dst, captures[capture]);
+        }
+        state.pc = preloads.len() as u32;
+        Ok(state)
+    }
+
+    /// Keeps a closure task's finished state for its body's next task when it
+    /// holds nothing that can outlive the task: no call, no object, no started
+    /// task, and a tree arena that no aggregate shares and that holds no buffer.
+    pub(crate) fn keep_closure_state(&self, state: NativeState) {
+        let arena_idle = Rc::strong_count(&state.tree_storage) == 1
+            && state.tree_storage.borrow().fields.capacity() == 0;
+        let tasks_idle = state
+            .task_arena
+            .as_ref()
+            .is_none_or(|arena| Rc::strong_count(arena) == 1);
+        if state.owns_nothing() && state.started.is_empty() && arena_idle && tasks_idle {
+            let body = state.root_body.0 as usize;
+            if let Some(kept) = self.closure_states.borrow_mut().get_mut(body) {
+                *kept = Some(state);
+            }
+        }
+    }
+
+    pub fn supports_region(&self, body: BodyId, pc: usize) -> bool {
+        self.bodies
+            .get(body.0 as usize)
+            .and_then(Option::as_ref)
+            .filter(|body| !body.closure_complete || pc >= body.capture_preloads.len())
+            .and_then(|body| body.entries.get(pc))
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// The loop region `pc` lies in, when that region runs list guards.
+    pub(crate) fn guarded_region(&self, body: BodyId, pc: usize) -> Option<u32> {
+        self.bodies
+            .get(body.0 as usize)
+            .and_then(Option::as_ref)
+            .and_then(|body| body.guard_regions.get(pc).copied())
+            .flatten()
+    }
+
+    pub fn run_scalar(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeOutcome, String> {
+        self.run_scalar_with_profile(body, args, ExecutionProfile::default())
+    }
+
+    pub fn run_scalar_with_profile(
+        &self,
+        body: BodyId,
+        args: &[NativeValue],
+        profile: ExecutionProfile,
+    ) -> Result<NativeOutcome, String> {
+        let mut state = self.start(body, args)?;
+        let mut depth = CallDepth::new(profile);
+        let root = match depth.admit() {
+            Ok(owner) => owner,
+            Err(refusal) => {
+                return Ok(NativeOutcome::ResourceLimit(refusal.at(
+                    TaskKey::ROOT,
+                    FailureSite::HostEntry,
+                    self.identities[body.0 as usize].clone(),
+                )));
+            }
+        };
+        let mut fuel = u32::MAX - 1;
+        let result = loop {
+            match self.run_chunk(&mut state, &mut depth, TaskKey::ROOT, fuel) {
+                Ok((NativeChunk::Returned(value), _)) => break Ok(NativeOutcome::Returned(value)),
+                Ok((NativeChunk::Trapped(trap), _)) => break Ok(NativeOutcome::Trapped(trap)),
+                Ok((NativeChunk::ResourceLimit(limit), _)) => {
+                    break Ok(NativeOutcome::ResourceLimit(limit));
+                }
+                Ok((NativeChunk::Yielded, _)) => fuel = u32::MAX,
+                Ok((
+                    NativeChunk::VmFallback | NativeChunk::GuardFailed | NativeChunk::Spawn { .. },
+                    _,
+                )) => {
+                    break Err(format!(
+                        "body {} exited an allegedly complete native lowering",
+                        body.0
+                    ));
+                }
+                Err(error) => break Err(error),
+            }
+        };
+        state.retire_calls(&mut depth);
+        depth.retire(root);
+        result
+    }
+
+    pub(crate) fn start(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeState, String> {
+        let compiled = self.compiled(body)?;
+        if !compiled.complete {
+            return Err(format!("body {} has no complete native lowering", body.0));
+        }
+        if args.len() != compiled.params.len() {
+            return Err(format!(
+                "body {} takes {} arguments, got {}",
+                body.0,
+                compiled.params.len(),
+                args.len()
+            ));
+        }
+        if let Some((index, (expected, actual))) = compiled
+            .params
+            .iter()
+            .copied()
+            .zip(args.iter().copied().map(NativeValue::kind))
+            .enumerate()
+            .find(|(_, (expected, actual))| expected != actual)
+        {
+            return Err(format!(
+                "body {} argument {index} expects {}, got {}",
+                body.0,
+                expected.name(),
+                actual.name()
+            ));
+        }
+        let mut state = NativeState::new(
+            body,
+            compiled.registers,
+            Rc::clone(&self.closure_plans),
+            Rc::clone(&self.tree_schemas),
+            Rc::clone(&self.tree_schema_tags),
+            &self.tree_field_pool,
+        );
+        for (reg, value) in args.iter().copied().enumerate() {
+            state.write(reg as Reg, value);
+        }
+        Ok(state)
+    }
+
+    pub(crate) fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
+        let compiled = self.compiled(body)?;
+        count_transition(|count| count.region_starts += 1);
+        Ok(NativeState::new(
+            body,
+            compiled.registers,
+            Rc::clone(&self.closure_plans),
+            Rc::clone(&self.tree_schemas),
+            Rc::clone(&self.tree_schema_tags),
+            &self.tree_field_pool,
+        ))
     }
 
     /// Compiles `program`, showing `observe` each body's generated function
@@ -491,6 +686,13 @@ impl NativeProgram {
         observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
     ) -> Result<Self, String> {
         Self::compile_bounded(program, observe, NATIVE_MAX_DIRECT_FRAME)
+    }
+
+    fn compiled(&self, body: BodyId) -> Result<&CompiledBody, String> {
+        self.bodies
+            .get(body.0 as usize)
+            .and_then(Option::as_ref)
+            .ok_or_else(|| format!("body {} has no native lowering", body.0))
     }
 
     fn compile_bounded(
@@ -895,272 +1097,13 @@ impl NativeProgram {
             program_identity: Arc::clone(&program.identity),
         }))
     }
+}
 
-    pub(crate) fn belongs_to(&self, program: &Program) -> bool {
-        Arc::ptr_eq(&self.program_identity, &program.identity)
-    }
-
-    pub fn supports(&self, body: BodyId) -> bool {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .is_some_and(|body| body.complete)
-    }
-
-    pub fn require_native_hot_paths(&self, program: &Program, root: BodyId) -> Result<(), String> {
-        let mut reachable = vec![false; program.bodies.len()];
-        let mut work = vec![root];
-        while let Some(body_id) = work.pop() {
-            let index = body_id.0 as usize;
-            if index >= reachable.len() || std::mem::replace(&mut reachable[index], true) {
-                continue;
-            }
-            let caller = program.body(body_id);
-            for (pc, op) in caller.code.iter().copied().enumerate() {
-                match op {
-                    Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
-                        if let Some(body) = program.call_body(caller, pc, callee) {
-                            work.push(body);
-                        }
-                    }
-                    Op::Closure(_, body, _) => work.push(body),
-                    _ => {}
-                }
-            }
-        }
-
-        let mut failures = Vec::new();
-        for (index, body) in program.bodies.iter().enumerate() {
-            if !reachable[index] {
-                continue;
-            }
-            if !self.hot_loop_complete.get(index).copied().unwrap_or(false) {
-                failures.push(format!(
-                    "{} has a loop with a generic VM operation",
-                    body.name
-                ));
-            }
-            if !self.direct_bodies.get(index).copied().unwrap_or(false)
-                && function_recurses(program, BodyId(index as u32))
-            {
-                failures.push(format!(
-                    "{} has recursion without complete direct native lowering",
-                    body.name
-                ));
-            }
-        }
-        if failures.is_empty() {
-            Ok(())
-        } else {
-            Err(failures.join("; "))
-        }
-    }
-
-    pub(crate) fn supports_closure(&self, body: BodyId, captures: &[NativeValue]) -> bool {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .is_some_and(|compiled| {
-                (compiled.closure_complete || compiled.complete)
-                    && compiled.captures.len() == captures.len()
-                    && compiled
-                        .captures
-                        .iter()
-                        .copied()
-                        .zip(captures.iter().copied().map(NativeValue::kind))
-                        .all(|(expected, actual)| expected == actual)
-            })
-    }
-
-    pub(crate) fn start_closure_state(&self, body: BodyId) -> Result<NativeState, String> {
-        let compiled = self.compiled(body)?;
-        if !compiled.closure_complete && !compiled.complete {
-            return Err(format!("body {} has no native closure lowering", body.0));
-        }
-        Ok(NativeState::new(
-            body,
-            compiled.registers,
-            Rc::clone(&self.closure_plans),
-            Rc::clone(&self.tree_schemas),
-            Rc::clone(&self.tree_schema_tags),
-            &self.tree_field_pool,
-        ))
-    }
-
-    pub(crate) fn start_closure(
-        &self,
-        body: BodyId,
-        captures: &[NativeValue],
-    ) -> Result<NativeState, String> {
-        if !self.supports_closure(body, captures) {
-            return Err(format!("body {} has no native closure lowering", body.0));
-        }
-        count_transition(|count| count.closure_starts += 1);
-        let kept = self
-            .closure_states
-            .borrow_mut()
-            .get_mut(body.0 as usize)
-            .and_then(Option::take);
-        let mut state = match kept {
-            Some(mut state) => {
-                state.restart();
-                state
-            }
-            None => self.start_closure_state(body)?,
-        };
-        let preloads = &self.compiled(body)?.capture_preloads;
-        for &(dst, capture) in preloads {
-            state.write(dst, captures[capture]);
-        }
-        state.pc = preloads.len() as u32;
-        Ok(state)
-    }
-
-    /// Keeps a closure task's finished state for its body's next task when it
-    /// holds nothing that can outlive the task: no call, no object, no started
-    /// task, and a tree arena that no aggregate shares and that holds no buffer.
-    pub(crate) fn keep_closure_state(&self, state: NativeState) {
-        let arena_idle = Rc::strong_count(&state.tree_storage) == 1
-            && state.tree_storage.borrow().fields.capacity() == 0;
-        let tasks_idle = state
-            .task_arena
-            .as_ref()
-            .is_none_or(|arena| Rc::strong_count(arena) == 1);
-        if state.owns_nothing() && state.started.is_empty() && arena_idle && tasks_idle {
-            let body = state.root_body.0 as usize;
-            if let Some(kept) = self.closure_states.borrow_mut().get_mut(body) {
-                *kept = Some(state);
-            }
-        }
-    }
-
-    pub fn supports_region(&self, body: BodyId, pc: usize) -> bool {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .filter(|body| !body.closure_complete || pc >= body.capture_preloads.len())
-            .and_then(|body| body.entries.get(pc))
-            .copied()
-            .unwrap_or(false)
-    }
-
-    /// The loop region `pc` lies in, when that region runs list guards.
-    pub(crate) fn guarded_region(&self, body: BodyId, pc: usize) -> Option<u32> {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .and_then(|body| body.guard_regions.get(pc).copied())
-            .flatten()
-    }
-
-    pub fn run_scalar(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeOutcome, String> {
-        self.run_scalar_with_profile(body, args, ExecutionProfile::default())
-    }
-
-    pub fn run_scalar_with_profile(
-        &self,
-        body: BodyId,
-        args: &[NativeValue],
-        profile: ExecutionProfile,
-    ) -> Result<NativeOutcome, String> {
-        let mut state = self.start(body, args)?;
-        let mut depth = CallDepth::new(profile);
-        let root = match depth.admit() {
-            Ok(owner) => owner,
-            Err(refusal) => {
-                return Ok(NativeOutcome::ResourceLimit(refusal.at(
-                    TaskKey::ROOT,
-                    FailureSite::HostEntry,
-                    self.identities[body.0 as usize].clone(),
-                )));
-            }
-        };
-        let mut fuel = u32::MAX - 1;
-        let result = loop {
-            match self.run_chunk(&mut state, &mut depth, TaskKey::ROOT, fuel) {
-                Ok((NativeChunk::Returned(value), _)) => break Ok(NativeOutcome::Returned(value)),
-                Ok((NativeChunk::Trapped(trap), _)) => break Ok(NativeOutcome::Trapped(trap)),
-                Ok((NativeChunk::ResourceLimit(limit), _)) => {
-                    break Ok(NativeOutcome::ResourceLimit(limit));
-                }
-                Ok((NativeChunk::Yielded, _)) => fuel = u32::MAX,
-                Ok((
-                    NativeChunk::VmFallback | NativeChunk::GuardFailed | NativeChunk::Spawn { .. },
-                    _,
-                )) => {
-                    break Err(format!(
-                        "body {} exited an allegedly complete native lowering",
-                        body.0
-                    ));
-                }
-                Err(error) => break Err(error),
-            }
-        };
-        state.retire_calls(&mut depth);
-        depth.retire(root);
-        result
-    }
-
-    pub(crate) fn start(&self, body: BodyId, args: &[NativeValue]) -> Result<NativeState, String> {
-        let compiled = self.compiled(body)?;
-        if !compiled.complete {
-            return Err(format!("body {} has no complete native lowering", body.0));
-        }
-        if args.len() != compiled.params.len() {
-            return Err(format!(
-                "body {} takes {} arguments, got {}",
-                body.0,
-                compiled.params.len(),
-                args.len()
-            ));
-        }
-        if let Some((index, (expected, actual))) = compiled
-            .params
-            .iter()
-            .copied()
-            .zip(args.iter().copied().map(NativeValue::kind))
-            .enumerate()
-            .find(|(_, (expected, actual))| expected != actual)
-        {
-            return Err(format!(
-                "body {} argument {index} expects {}, got {}",
-                body.0,
-                expected.name(),
-                actual.name()
-            ));
-        }
-        let mut state = NativeState::new(
-            body,
-            compiled.registers,
-            Rc::clone(&self.closure_plans),
-            Rc::clone(&self.tree_schemas),
-            Rc::clone(&self.tree_schema_tags),
-            &self.tree_field_pool,
-        );
-        for (reg, value) in args.iter().copied().enumerate() {
-            state.write(reg as Reg, value);
-        }
-        Ok(state)
-    }
-
-    pub(crate) fn start_region(&self, body: BodyId) -> Result<NativeState, String> {
-        let compiled = self.compiled(body)?;
-        count_transition(|count| count.region_starts += 1);
-        Ok(NativeState::new(
-            body,
-            compiled.registers,
-            Rc::clone(&self.closure_plans),
-            Rc::clone(&self.tree_schemas),
-            Rc::clone(&self.tree_schema_tags),
-            &self.tree_field_pool,
-        ))
-    }
-
-    fn compiled(&self, body: BodyId) -> Result<&CompiledBody, String> {
-        self.bodies
-            .get(body.0 as usize)
-            .and_then(Option::as_ref)
-            .ok_or_else(|| format!("body {} has no native lowering", body.0))
+impl fmt::Debug for NativeProgram {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NativeProgram")
+            .finish_non_exhaustive()
     }
 }
 
@@ -1172,19 +1115,6 @@ enum ScalarKind {
     Raw(FloatKind),
     Bool,
     Unit,
-}
-
-impl From<ScalarType> for ScalarKind {
-    fn from(value: ScalarType) -> Self {
-        match value {
-            ScalarType::Int => Self::Int,
-            ScalarType::Float => Self::Float,
-            ScalarType::Fixed(kind) => Self::Fixed(kind),
-            ScalarType::Raw(kind) => Self::Raw(kind),
-            ScalarType::Bool => Self::Bool,
-            ScalarType::Unit => Self::Unit,
-        }
-    }
 }
 
 impl ScalarKind {
@@ -1242,6 +1172,79 @@ impl ScalarKind {
             Self::Unit => NativeValue::Unit,
         }
     }
+}
+
+impl From<ScalarType> for ScalarKind {
+    fn from(value: ScalarType) -> Self {
+        match value {
+            ScalarType::Int => Self::Int,
+            ScalarType::Float => Self::Float,
+            ScalarType::Fixed(kind) => Self::Fixed(kind),
+            ScalarType::Raw(kind) => Self::Raw(kind),
+            ScalarType::Bool => Self::Bool,
+            ScalarType::Unit => Self::Unit,
+        }
+    }
+}
+
+/// The transitions counted on the calling OS thread since the last reset.
+pub fn transitions() -> NativeTransitions {
+    TRANSITIONS.get()
+}
+
+/// Starts a fresh transition count on the calling OS thread.
+pub fn reset_transitions() {
+    TRANSITIONS.set(NativeTransitions::default());
+}
+
+fn count_transition(update: impl FnOnce(&mut NativeTransitions)) {
+    let mut transitions = TRANSITIONS.get();
+    update(&mut transitions);
+    TRANSITIONS.set(transitions);
+}
+
+fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
+    let mut flags = settings::builder();
+    flags
+        .set("use_colocated_libcalls", "false")
+        .map_err(|error| error.to_string())?;
+    flags
+        .set("is_pic", "false")
+        .map_err(|error| error.to_string())?;
+    flags
+        .set("opt_level", "speed")
+        .map_err(|error| error.to_string())?;
+    // A frame larger than a guard page touches each page in order, so the
+    // platform commits stack, or reports overflow, before it is used.
+    flags
+        .set("enable_probestack", "true")
+        .map_err(|error| error.to_string())?;
+    flags
+        .set("probestack_strategy", "inline")
+        .map_err(|error| error.to_string())?;
+    // The invariant check on emitted code, kept in release builds too.
+    flags
+        .set("enable_verifier", "true")
+        .map_err(|error| error.to_string())?;
+    cranelift::native::builder()
+        .map_err(|error| error.to_string())?
+        .finish(settings::Flags::new(flags))
+        .map_err(|error| error.to_string())
+}
+
+/// The lowest stack pointer at which compiled code entered at `here` makes a
+/// direct call: no more than the budget below the entry, and never within
+/// `reserve` of the thread's low bound, so a callee frame and the helpers it
+/// calls always fit. With no known low bound, no direct call is made.
+fn direct_stack_floor(here: usize, low: Option<usize>, reserve: usize) -> usize {
+    low.map_or(usize::MAX, |low| {
+        here.saturating_sub(NATIVE_STACK_BUDGET)
+            .max(low.saturating_add(reserve))
+    })
+}
+
+fn owned_tag(tag: i64) -> bool {
+    OWNED_TAGS.contains(&tag)
 }
 
 #[cfg(test)]

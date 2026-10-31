@@ -1,3 +1,9 @@
+use std::path::PathBuf;
+
+use wizc::api::{PreparedSessionEdit, ProgramView, RetainedInputUsage, Session};
+
+use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+
 use super::{
     CompilerError, CompilerRequest, OpenProgram, ProgramTarget, QueryError, Service,
     WorkspacePrograms, WorkspaceView, add_retirement_work,
@@ -5,9 +11,6 @@ use super::{
     path_text_with_request, program_target_retirement_work, request_error,
     resident_target_text_bytes,
 };
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
-use std::path::PathBuf;
-use wizc::api::{PreparedSessionEdit, ProgramView, RetainedInputUsage, Session};
 
 pub(super) enum BufferChange<'input> {
     Open {
@@ -23,95 +26,15 @@ pub(super) enum BufferChange<'input> {
     },
 }
 
-#[cfg(test)]
-#[path = "edit/tests.rs"]
-mod tests;
-
 enum Undo {
     Replaced(usize, (String, String)),
     Inserted(Vec<(String, String)>),
     Removed(usize, (String, String)),
 }
 
-fn buffer_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
-    request.work(3)?;
-    Ok(3)
-}
-
-fn buffers_retirement_work(request: &CompilerRequest, count: usize) -> Result<u64, CompilerError> {
-    request.work(1)?;
-    let mut work = 1;
-    for _ in 0..count {
-        work = add_retirement_work(request, work, buffer_retirement_work(request)?)?;
-    }
-    Ok(work)
-}
-
-fn buffer_transition_retirement_work(
-    request: &CompilerRequest,
-    published_count: usize,
-    staged_count: usize,
-) -> Result<u64, CompilerError> {
-    buffers_retirement_work(request, published_count.max(staged_count))
-}
-
 struct BufferEdit<'buffers> {
     buffers: &'buffers mut Vec<(String, String)>,
     undo: Option<Undo>,
-}
-
-enum PreparedProgram<'session> {
-    Unchanged(&'session Session),
-    Edited(Option<PreparedSessionEdit<'session>>),
-}
-
-fn charge_edit_collection_retirement_walk(
-    request: &CompilerRequest,
-    length: usize,
-) -> Result<(), CompilerError> {
-    request.work(1)?;
-    for _ in 0..length {
-        request.work(1)?;
-    }
-    Ok(())
-}
-
-impl PreparedProgram<'_> {
-    fn view(&self) -> ProgramView<'_> {
-        match self {
-            Self::Unchanged(session) => session.view(),
-            Self::Edited(edit) => edit.as_ref().expect("prepared edit").view(),
-        }
-    }
-
-    fn retained_input_usage_with_request(
-        &self,
-        request: &CompilerRequest,
-    ) -> Result<RetainedInputUsage, CompilerError> {
-        match self {
-            Self::Unchanged(session) => session.retained_input_usage_with_request(request),
-            Self::Edited(edit) => edit
-                .as_ref()
-                .expect("prepared edit")
-                .retained_input_usage_with_request(request),
-        }
-    }
-
-    fn commit(mut self) {
-        if let Self::Edited(edit) = &mut self {
-            edit.take().expect("prepared edit").commit();
-        }
-    }
-}
-
-impl Drop for PreparedProgram<'_> {
-    fn drop(&mut self) {
-        if let Self::Edited(edit) = self
-            && let Some(edit) = edit.take()
-        {
-            edit.discard();
-        }
-    }
 }
 
 impl<'buffers> BufferEdit<'buffers> {
@@ -207,29 +130,54 @@ impl Drop for BufferEdit<'_> {
     }
 }
 
+enum PreparedProgram<'session> {
+    Unchanged(&'session Session),
+    Edited(Option<PreparedSessionEdit<'session>>),
+}
+
+impl PreparedProgram<'_> {
+    fn view(&self) -> ProgramView<'_> {
+        match self {
+            Self::Unchanged(session) => session.view(),
+            Self::Edited(edit) => edit.as_ref().expect("prepared edit").view(),
+        }
+    }
+
+    fn retained_input_usage_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<RetainedInputUsage, CompilerError> {
+        match self {
+            Self::Unchanged(session) => session.retained_input_usage_with_request(request),
+            Self::Edited(edit) => edit
+                .as_ref()
+                .expect("prepared edit")
+                .retained_input_usage_with_request(request),
+        }
+    }
+
+    fn commit(mut self) {
+        if let Self::Edited(edit) = &mut self {
+            edit.take().expect("prepared edit").commit();
+        }
+    }
+}
+
+impl Drop for PreparedProgram<'_> {
+    fn drop(&mut self) {
+        if let Self::Edited(edit) = self
+            && let Some(edit) = edit.take()
+        {
+            edit.discard();
+        }
+    }
+}
+
 impl Service {
     #[cfg(test)]
     pub(super) fn change_buffer(&mut self, change: BufferChange<'_>) -> Result<(), QueryError> {
         let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let changed = self.change_buffer_prepared_with_request(&request, change, || Ok(()));
-        super::publish_prepared_query(&request, changed)
-    }
-
-    #[cfg(test)]
-    fn change_buffer_with(
-        &mut self,
-        change: BufferChange<'_>,
-        mut admit: impl FnMut(usize) -> Result<(), String>,
-    ) -> Result<(), QueryError> {
-        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
-        let changed = self.change_buffer_with_admission(
-            &request,
-            change,
-            |index| {
-                admit(index).map_err(|message| request_error(&request, format_args!("{message}")))
-            },
-            |_| Ok(()),
-        );
         super::publish_prepared_query(&request, changed)
     }
 
@@ -581,44 +529,53 @@ impl Service {
         buffer.commit();
         Ok(response)
     }
+
+    #[cfg(test)]
+    fn change_buffer_with(
+        &mut self,
+        change: BufferChange<'_>,
+        mut admit: impl FnMut(usize) -> Result<(), String>,
+    ) -> Result<(), QueryError> {
+        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
+        let changed = self.change_buffer_with_admission(
+            &request,
+            change,
+            |index| {
+                admit(index).map_err(|message| request_error(&request, format_args!("{message}")))
+            },
+            |_| Ok(()),
+        );
+        super::publish_prepared_query(&request, changed)
+    }
 }
 
-fn same_optional_texts_with_request(
-    request: &CompilerRequest,
-    left: Option<&[String]>,
-    right: Option<&[String]>,
-) -> Result<bool, CompilerError> {
-    request.work(1)?;
-    match (left, right) {
-        (Some(left), Some(right)) => same_texts_with_request(request, left, right),
-        (None, None) => Ok(true),
-        _ => Ok(false),
-    }
+fn buffer_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+    request.work(3)?;
+    Ok(3)
 }
 
-fn same_texts_with_request(
+fn buffer_transition_retirement_work(
     request: &CompilerRequest,
-    left: &[String],
-    right: &[String],
+    published_count: usize,
+    staged_count: usize,
+) -> Result<u64, CompilerError> {
+    buffers_retirement_work(request, published_count.max(staged_count))
+}
+
+fn target_is_document_with_request(
+    request: &CompilerRequest,
+    target: &ProgramTarget,
+    file: &str,
 ) -> Result<bool, CompilerError> {
-    request.work(1)?;
-    if left.len() != right.len() {
-        return Ok(false);
+    match target {
+        ProgramTarget::File(entry) => wizc::project::same_file_with_request(
+            request,
+            path_text_with_request(request, entry)?,
+            file,
+        ),
+        ProgramTarget::Virtual(open) => wizc::project::same_file_with_request(request, open, file),
+        ProgramTarget::Project(_) => Ok(false),
     }
-    for (left, right) in left.iter().zip(right) {
-        request.work(1)?;
-        let bytes = left
-            .len()
-            .checked_add(right.len())
-            .and_then(|value| u64::try_from(value).ok())
-            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
-        request.lookup(bytes)?;
-        if left != right {
-            return Ok(false);
-        }
-    }
-    request.poll()?;
-    Ok(true)
 }
 
 fn program_affects_with_request(
@@ -636,20 +593,37 @@ fn program_affects_with_request(
     target_covers_with_request(request, &program.target, file)
 }
 
-fn target_is_document_with_request(
+fn charge_edit_collection_retirement_walk(
     request: &CompilerRequest,
-    target: &ProgramTarget,
-    file: &str,
-) -> Result<bool, CompilerError> {
-    match target {
-        ProgramTarget::File(entry) => wizc::project::same_file_with_request(
-            request,
-            path_text_with_request(request, entry)?,
-            file,
-        ),
-        ProgramTarget::Virtual(open) => wizc::project::same_file_with_request(request, open, file),
-        ProgramTarget::Project(_) => Ok(false),
+    length: usize,
+) -> Result<(), CompilerError> {
+    request.work(1)?;
+    for _ in 0..length {
+        request.work(1)?;
     }
+    Ok(())
+}
+
+fn same_optional_texts_with_request(
+    request: &CompilerRequest,
+    left: Option<&[String]>,
+    right: Option<&[String]>,
+) -> Result<bool, CompilerError> {
+    request.work(1)?;
+    match (left, right) {
+        (Some(left), Some(right)) => same_texts_with_request(request, left, right),
+        (None, None) => Ok(true),
+        _ => Ok(false),
+    }
+}
+
+fn buffers_retirement_work(request: &CompilerRequest, count: usize) -> Result<u64, CompilerError> {
+    request.work(1)?;
+    let mut work = 1;
+    for _ in 0..count {
+        work = add_retirement_work(request, work, buffer_retirement_work(request)?)?;
+    }
+    Ok(work)
 }
 
 fn target_covers_with_request(
@@ -693,3 +667,32 @@ fn target_covers_with_request(
         ProgramTarget::Project(_) => Ok(false),
     }
 }
+
+fn same_texts_with_request(
+    request: &CompilerRequest,
+    left: &[String],
+    right: &[String],
+) -> Result<bool, CompilerError> {
+    request.work(1)?;
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.iter().zip(right) {
+        request.work(1)?;
+        let bytes = left
+            .len()
+            .checked_add(right.len())
+            .and_then(|value| u64::try_from(value).ok())
+            .ok_or_else(|| request.fail(CompilerError::AllocationFailed))?;
+        request.lookup(bytes)?;
+        if left != right {
+            return Ok(false);
+        }
+    }
+    request.poll()?;
+    Ok(true)
+}
+
+#[cfg(test)]
+#[path = "edit/tests.rs"]
+mod tests;

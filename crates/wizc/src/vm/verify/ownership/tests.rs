@@ -1,14 +1,15 @@
-use super::super::*;
-use crate::check::types::ModuleId;
-use crate::span::Span;
-use crate::vm::code::{CleanupDrop, OwnershipClass as Class, ParamDecl};
-
 mod calls;
 mod cleanup;
 mod dictionaries;
 mod holes;
 mod moves;
 mod source;
+
+use crate::check::types::ModuleId;
+use crate::span::Span;
+use crate::vm::code::{CleanupDrop, OwnershipClass as Class, ParamDecl};
+
+use super::super::*;
 
 pub(super) fn fixture(
     code: Vec<Op>,

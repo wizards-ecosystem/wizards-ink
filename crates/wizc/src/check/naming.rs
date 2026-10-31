@@ -8,6 +8,106 @@ use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::naming::{NameClass, canonicalize_in, is_canonical_in};
 use crate::span::Span;
 
+struct Names<'budget> {
+    budget: &'budget dyn Budget,
+    diagnostics: TransferredVec<Diagnostic>,
+}
+
+impl Names<'_> {
+    fn generics(&mut self, generics: &[ast::GenericParam]) -> Result<(), CompilerError> {
+        for generic in generics {
+            self.budget.work(1)?;
+            self.check(&generic.name, NameClass::UpperCamel, "generic parameter")?;
+        }
+        Ok(())
+    }
+
+    fn check(
+        &mut self,
+        name: &ast::Name,
+        class: NameClass,
+        role: &str,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        // A missing name was refused where the parser met it.
+        if name.text.is_empty() || is_canonical_in(self.budget, &name.text, class)? {
+            return Ok(());
+        }
+        let expected = match class {
+            NameClass::Snake => "snake_case",
+            NameClass::Binder => "snake_case with at most one leading underscore",
+            NameClass::UpperCamel => "UpperCamel",
+        };
+        let canonical = canonicalize_in(self.budget, &name.text, class)?;
+        let text = &name.text;
+        let producer =
+            prepare_diagnostic(self.budget, Severity::Error, "noncanonical-name", name.span)?;
+        let diagnostic = match &canonical {
+            Some(canonical) => producer.create(format_args!(
+                "`{text}` is not a canonical {role} name; use `{canonical}` ({expected})"
+            ))?,
+            None => producer.create(format_args!(
+                "`{text}` is not a canonical {role} name ({expected})"
+            ))?,
+        };
+        let retirement = (|| {
+            let retirement = canonical.retirement_work_in(self.budget)?;
+            self.budget.work(retirement)?;
+            self.budget.poll()
+        })();
+        drop(canonical);
+        if let Err(error) = retirement {
+            return diagnostic.finish_in(self.budget, Err(error));
+        }
+        self.diagnostics.push(self.budget, diagnostic)
+    }
+
+    /// `import std.fs as fs` binds what `import std.fs` already does.
+    fn redundant_alias(
+        &mut self,
+        last: &ast::Name,
+        alias: &ast::Name,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        if !text_eq(self.budget, &last.text, &alias.text)? {
+            return Ok(());
+        }
+        let text = &alias.text;
+        let mut diagnostic = prepare_diagnostic(
+            self.budget,
+            Severity::Warning,
+            "redundant-import-alias",
+            alias.span,
+        )?
+        .create(format_args!(
+            "an import already binds its last segment, so `as {text}` repeats it: remove the alias"
+        ))?;
+        let mut edits = new_edits(self.budget)?;
+        let mut capacity = 0;
+        let pushed = push_edit(
+            self.budget,
+            &mut edits,
+            &mut capacity,
+            Span::new(last.span.end, alias.span.end),
+            format_args!(""),
+        );
+        if let Err(error) = pushed {
+            return diagnostic.finish_in(self.budget, Err(error));
+        }
+        if let Err(error) = push_diagnostic_fixit(
+            self.budget,
+            &mut diagnostic,
+            &mut 0,
+            format_args!("remove `as {text}`"),
+            edits,
+            Applicability::MachineApplicable,
+        ) {
+            return diagnostic.finish_in(self.budget, Err(error));
+        }
+        self.diagnostics.push(self.budget, diagnostic)
+    }
+}
+
 pub(super) fn check_module(
     budget: &dyn Budget,
     module: &ast::Module,
@@ -119,106 +219,6 @@ pub(super) fn check_module(
     match result {
         Ok(()) => Ok(names.diagnostics),
         Err(error) => Err(names.diagnostics.finish().reject_in(budget, error)),
-    }
-}
-
-struct Names<'budget> {
-    budget: &'budget dyn Budget,
-    diagnostics: TransferredVec<Diagnostic>,
-}
-
-impl Names<'_> {
-    fn generics(&mut self, generics: &[ast::GenericParam]) -> Result<(), CompilerError> {
-        for generic in generics {
-            self.budget.work(1)?;
-            self.check(&generic.name, NameClass::UpperCamel, "generic parameter")?;
-        }
-        Ok(())
-    }
-
-    /// `import std.fs as fs` binds what `import std.fs` already does.
-    fn redundant_alias(
-        &mut self,
-        last: &ast::Name,
-        alias: &ast::Name,
-    ) -> Result<(), CompilerError> {
-        self.budget.work(1)?;
-        if !text_eq(self.budget, &last.text, &alias.text)? {
-            return Ok(());
-        }
-        let text = &alias.text;
-        let mut diagnostic = prepare_diagnostic(
-            self.budget,
-            Severity::Warning,
-            "redundant-import-alias",
-            alias.span,
-        )?
-        .create(format_args!(
-            "an import already binds its last segment, so `as {text}` repeats it: remove the alias"
-        ))?;
-        let mut edits = new_edits(self.budget)?;
-        let mut capacity = 0;
-        let pushed = push_edit(
-            self.budget,
-            &mut edits,
-            &mut capacity,
-            Span::new(last.span.end, alias.span.end),
-            format_args!(""),
-        );
-        if let Err(error) = pushed {
-            return diagnostic.finish_in(self.budget, Err(error));
-        }
-        if let Err(error) = push_diagnostic_fixit(
-            self.budget,
-            &mut diagnostic,
-            &mut 0,
-            format_args!("remove `as {text}`"),
-            edits,
-            Applicability::MachineApplicable,
-        ) {
-            return diagnostic.finish_in(self.budget, Err(error));
-        }
-        self.diagnostics.push(self.budget, diagnostic)
-    }
-
-    fn check(
-        &mut self,
-        name: &ast::Name,
-        class: NameClass,
-        role: &str,
-    ) -> Result<(), CompilerError> {
-        self.budget.work(1)?;
-        // A missing name was refused where the parser met it.
-        if name.text.is_empty() || is_canonical_in(self.budget, &name.text, class)? {
-            return Ok(());
-        }
-        let expected = match class {
-            NameClass::Snake => "snake_case",
-            NameClass::Binder => "snake_case with at most one leading underscore",
-            NameClass::UpperCamel => "UpperCamel",
-        };
-        let canonical = canonicalize_in(self.budget, &name.text, class)?;
-        let text = &name.text;
-        let producer =
-            prepare_diagnostic(self.budget, Severity::Error, "noncanonical-name", name.span)?;
-        let diagnostic = match &canonical {
-            Some(canonical) => producer.create(format_args!(
-                "`{text}` is not a canonical {role} name; use `{canonical}` ({expected})"
-            ))?,
-            None => producer.create(format_args!(
-                "`{text}` is not a canonical {role} name ({expected})"
-            ))?,
-        };
-        let retirement = (|| {
-            let retirement = canonical.retirement_work_in(self.budget)?;
-            self.budget.work(retirement)?;
-            self.budget.poll()
-        })();
-        drop(canonical);
-        if let Err(error) = retirement {
-            return diagnostic.finish_in(self.budget, Err(error));
-        }
-        self.diagnostics.push(self.budget, diagnostic)
     }
 }
 

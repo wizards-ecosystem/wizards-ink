@@ -27,6 +27,9 @@ const CURSOR_HOLE: &str = include_str!(
     "fixtures/embedded/programs/holes/the_cursor_is_a_hole_even_where_none_is_written-01.wzi"
 );
 
+// Per phase: bodies executed by the edit, and the functions whose result identity it replaced.
+type EditEvidence = ([u64; 5], [Vec<String>; 5]);
+
 fn delta(after: QueryCounts, before: QueryCounts) -> QueryCounts {
     QueryCounts {
         lex: after.lex - before.lex,
@@ -143,9 +146,6 @@ fn presence(results: &[InferenceResult]) -> Vec<(String, [bool; 5])> {
         .collect()
 }
 
-// Per phase: bodies executed by the edit, and the functions whose result identity it replaced.
-type EditEvidence = ([u64; 5], [Vec<String>; 5]);
-
 fn assert_evidence(
     (executed, replaced): EditEvidence,
     expected_executed: [u64; 5],
@@ -198,6 +198,16 @@ fn assert_summaries_match_fresh(session: &Session, fresh: &Session) {
         session.checked.effects().tests,
         fresh.checked.effects().tests
     );
+}
+
+fn frontend_snapshot(session: &Session) -> (String, String, String, String) {
+    let module = &session.modules[session.index_of("main.wzi").unwrap().unwrap()];
+    (
+        format!("{:?}", module.lexed),
+        format!("{:?}", module.parsed),
+        format!("{:?}", module.ast()),
+        format!("{:?}", session.diagnostics().unwrap()),
+    )
 }
 
 #[test]
@@ -1198,16 +1208,6 @@ fn changed_signature_revalidation_has_a_reproducible_exact_budget() {
             );
         }
     }
-}
-
-fn frontend_snapshot(session: &Session) -> (String, String, String, String) {
-    let module = &session.modules[session.index_of("main.wzi").unwrap().unwrap()];
-    (
-        format!("{:?}", module.lexed),
-        format!("{:?}", module.parsed),
-        format!("{:?}", module.ast()),
-        format!("{:?}", session.diagnostics().unwrap()),
-    )
 }
 
 #[test]

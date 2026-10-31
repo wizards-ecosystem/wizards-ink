@@ -15,6 +15,114 @@ pub(in crate::check) struct EffectDeclarations {
     prepared: bool,
 }
 
+impl EffectDeclarations {
+    pub(in crate::check) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        let staged = Effects::new_for(meter)?;
+        meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
+        Ok(Self {
+            staged,
+            infos_capacity: 0,
+            paths_capacity: 0,
+            path_hash_work: 0,
+            prepared: false,
+        })
+    }
+
+    pub(in crate::check) fn declare_for<M: Producer>(
+        &mut self,
+        base: &Effects,
+        meter: &M,
+        path: &str,
+        owner: (ModuleId, bool),
+    ) -> Result<Option<EffectId>, M::Error> {
+        if base.lookup_for(meter, Some(owner.0), path)?.is_some() {
+            meter.poll()?;
+            return Ok(None);
+        }
+        let Some(local) = self.staged.declare_for(meter, path, Some(owner))? else {
+            return Ok(None);
+        };
+        let index = meter.add(base.infos.len(), local.0 as usize)?;
+        Ok(Some(EffectId(meter.index(index)?)))
+    }
+
+    pub(in crate::check) fn prepare<M: Producer>(
+        &mut self,
+        base: &mut Effects,
+        meter: &M,
+    ) -> Result<(), M::Error> {
+        assert!(!self.prepared, "unprepared effect declarations");
+        if self.staged.infos.is_empty() {
+            meter.work(4)?;
+            meter.poll()?;
+            self.infos_capacity = base.infos_capacity;
+            self.paths_capacity = base.paths_capacity;
+            self.path_hash_work = base.path_hash_work;
+            self.prepared = true;
+            return Ok(());
+        }
+        let offset = base.infos.len();
+        for info in &mut self.staged.infos {
+            meter.work(1)?;
+            if let Some(parent) = &mut info.parent {
+                meter.work(1)?;
+                *parent = rebase(meter, offset, *parent)?;
+            }
+            for child in &mut info.children {
+                meter.work(1)?;
+                *child = rebase(meter, offset, *child)?;
+            }
+        }
+        for (key, id) in &mut self.staged.by_path {
+            meter.work(1)?;
+            let key_work = key_hash_work(meter, key.0, &key.1)?;
+            meter.work(meter.add(key_work, 5)?)?;
+            assert!(!base.by_path.contains_key(key), "a new effect declaration");
+            *id = rebase(meter, offset, *id)?;
+        }
+
+        let mut infos_capacity = base.infos_capacity;
+        meter.grow(
+            &mut base.infos,
+            &mut infos_capacity,
+            self.staged.infos.len(),
+        )?;
+        let required = meter.add(base.by_path.len(), self.staged.by_path.len())?;
+        let mut paths_capacity = base.paths_capacity;
+        if required as u128 > u128::from(paths_capacity) {
+            meter.work(base.path_hash_work)?;
+        }
+        meter.grow_map(
+            &mut base.by_path,
+            &mut paths_capacity,
+            self.staged.by_path.len(),
+        )?;
+        let path_hash_work = meter.add(base.path_hash_work, self.staged.path_hash_work)?;
+        meter.work(4)?;
+        meter.poll()?;
+        self.infos_capacity = infos_capacity;
+        self.paths_capacity = paths_capacity;
+        self.path_hash_work = path_hash_work;
+        self.prepared = true;
+        Ok(())
+    }
+
+    pub(in crate::check) fn commit(mut self, base: &mut Effects) {
+        assert!(self.prepared, "prepared effect declarations");
+        base.infos.append(&mut self.staged.infos);
+        for (key, id) in self.staged.by_path.drain() {
+            assert!(
+                base.by_path.insert(key, id).is_none(),
+                "a prepared effect declaration"
+            );
+        }
+        base.infos_capacity = self.infos_capacity;
+        base.paths_capacity = self.paths_capacity;
+        base.path_hash_work = self.path_hash_work;
+    }
+}
+
 impl Default for Effects {
     fn default() -> Self {
         ordinary(Self::new_for(&Ordinary))
@@ -358,114 +466,6 @@ impl Effects {
     }
 }
 
-impl EffectDeclarations {
-    pub(in crate::check) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        let staged = Effects::new_for(meter)?;
-        meter.nodes(1)?;
-        meter.prepay_retirement(1)?;
-        Ok(Self {
-            staged,
-            infos_capacity: 0,
-            paths_capacity: 0,
-            path_hash_work: 0,
-            prepared: false,
-        })
-    }
-
-    pub(in crate::check) fn declare_for<M: Producer>(
-        &mut self,
-        base: &Effects,
-        meter: &M,
-        path: &str,
-        owner: (ModuleId, bool),
-    ) -> Result<Option<EffectId>, M::Error> {
-        if base.lookup_for(meter, Some(owner.0), path)?.is_some() {
-            meter.poll()?;
-            return Ok(None);
-        }
-        let Some(local) = self.staged.declare_for(meter, path, Some(owner))? else {
-            return Ok(None);
-        };
-        let index = meter.add(base.infos.len(), local.0 as usize)?;
-        Ok(Some(EffectId(meter.index(index)?)))
-    }
-
-    pub(in crate::check) fn prepare<M: Producer>(
-        &mut self,
-        base: &mut Effects,
-        meter: &M,
-    ) -> Result<(), M::Error> {
-        assert!(!self.prepared, "unprepared effect declarations");
-        if self.staged.infos.is_empty() {
-            meter.work(4)?;
-            meter.poll()?;
-            self.infos_capacity = base.infos_capacity;
-            self.paths_capacity = base.paths_capacity;
-            self.path_hash_work = base.path_hash_work;
-            self.prepared = true;
-            return Ok(());
-        }
-        let offset = base.infos.len();
-        for info in &mut self.staged.infos {
-            meter.work(1)?;
-            if let Some(parent) = &mut info.parent {
-                meter.work(1)?;
-                *parent = rebase(meter, offset, *parent)?;
-            }
-            for child in &mut info.children {
-                meter.work(1)?;
-                *child = rebase(meter, offset, *child)?;
-            }
-        }
-        for (key, id) in &mut self.staged.by_path {
-            meter.work(1)?;
-            let key_work = key_hash_work(meter, key.0, &key.1)?;
-            meter.work(meter.add(key_work, 5)?)?;
-            assert!(!base.by_path.contains_key(key), "a new effect declaration");
-            *id = rebase(meter, offset, *id)?;
-        }
-
-        let mut infos_capacity = base.infos_capacity;
-        meter.grow(
-            &mut base.infos,
-            &mut infos_capacity,
-            self.staged.infos.len(),
-        )?;
-        let required = meter.add(base.by_path.len(), self.staged.by_path.len())?;
-        let mut paths_capacity = base.paths_capacity;
-        if required as u128 > u128::from(paths_capacity) {
-            meter.work(base.path_hash_work)?;
-        }
-        meter.grow_map(
-            &mut base.by_path,
-            &mut paths_capacity,
-            self.staged.by_path.len(),
-        )?;
-        let path_hash_work = meter.add(base.path_hash_work, self.staged.path_hash_work)?;
-        meter.work(4)?;
-        meter.poll()?;
-        self.infos_capacity = infos_capacity;
-        self.paths_capacity = paths_capacity;
-        self.path_hash_work = path_hash_work;
-        self.prepared = true;
-        Ok(())
-    }
-
-    pub(in crate::check) fn commit(mut self, base: &mut Effects) {
-        assert!(self.prepared, "prepared effect declarations");
-        base.infos.append(&mut self.staged.infos);
-        for (key, id) in self.staged.by_path.drain() {
-            assert!(
-                base.by_path.insert(key, id).is_none(),
-                "a prepared effect declaration"
-            );
-        }
-        base.infos_capacity = self.infos_capacity;
-        base.paths_capacity = self.paths_capacity;
-        base.path_hash_work = self.path_hash_work;
-    }
-}
-
 fn rebase<M: Materializer>(meter: &M, offset: usize, id: EffectId) -> Result<EffectId, M::Error> {
     let index = meter.add(offset, id.0 as usize)?;
     Ok(EffectId(meter.index(index)?))
@@ -479,17 +479,6 @@ fn key_hash_work<M: Materializer>(
     meter.add(path.len(), if module.is_some() { 5 } else { 1 })
 }
 
-fn copy<M: Materializer>(meter: &M, text: &str) -> Result<String, M::Error> {
-    let mut output = String::new();
-    meter.append(&mut output, &mut 0, text)?;
-    Ok(output)
-}
-
-fn owned_copy<M: Producer>(meter: &M, text: &str) -> Result<String, M::Error> {
-    meter.prepay_retirement(1)?;
-    copy(meter, text)
-}
-
 fn last_dot<M: Materializer>(meter: &M, text: &str) -> Result<Option<usize>, M::Error> {
     for index in (0..text.len()).rev() {
         meter.work(1)?;
@@ -498,4 +487,15 @@ fn last_dot<M: Materializer>(meter: &M, text: &str) -> Result<Option<usize>, M::
         }
     }
     Ok(None)
+}
+
+fn owned_copy<M: Producer>(meter: &M, text: &str) -> Result<String, M::Error> {
+    meter.prepay_retirement(1)?;
+    copy(meter, text)
+}
+
+fn copy<M: Materializer>(meter: &M, text: &str) -> Result<String, M::Error> {
+    let mut output = String::new();
+    meter.append(&mut output, &mut 0, text)?;
+    Ok(output)
 }

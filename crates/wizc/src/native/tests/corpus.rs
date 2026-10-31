@@ -1,52 +1,5 @@
 use super::*;
 
-#[test]
-#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
-fn memory_workloads_compile_natively_with_hot_paths() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
-    let repetitions = if cfg!(debug_assertions) { 1 } else { 5 };
-    for case in [
-        "alloc_churn",
-        "cow_unique",
-        "cow_shared",
-        "green_fanout",
-        "deep_drop",
-        "frame_reuse",
-        "list_map_churn",
-    ] {
-        let path = root.join(format!("{case}.wzi"));
-        let source = std::fs::read_to_string(&path).expect("workload source");
-        let module = crate::project::analyze_source("main", &path.to_string_lossy(), source)
-            .expect("workload analyzes");
-        let session = crate::api::Session::from_modules(vec![module], 0).expect("workload session");
-        assert!(
-            session.diagnostics().expect("diagnostics").is_empty(),
-            "{case} checks"
-        );
-        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-        let program = crate::vm::compile(&session.checked, &units).expect("workload compiles");
-        let mut samples = Vec::new();
-        let mut native = None;
-        for _ in 0..repetitions {
-            let started = std::time::Instant::now();
-            let compiled = NativeProgram::compile(&program).expect("workload lowers natively");
-            samples.push(started.elapsed());
-            native = Some(compiled);
-        }
-        samples.sort();
-        let main = session.checked.main_fn().expect("workload main");
-        let main_body = program.fn_body(main).expect("workload main body");
-        native
-            .expect("at least one compile")
-            .require_native_hot_paths(&program, main_body)
-            .unwrap_or_else(|error| panic!("{case}: {error}"));
-        println!(
-            "{case}: NativeProgram::compile median {:?} over {repetitions} runs",
-            samples[samples.len() / 2]
-        );
-    }
-}
-
 /// The module function index of every helper call on a cycle of `function`.
 fn helper_calls_in_loops(function: &cranelift::codegen::ir::Function) -> Vec<u32> {
     use cranelift::codegen::flowgraph::ControlFlowGraph;
@@ -80,48 +33,6 @@ fn helper_calls_in_loops(function: &cranelift::codegen::ir::Function) -> Vec<u32
             _ => None,
         })
         .collect()
-}
-
-#[test]
-#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
-fn memory_workload_loops_call_only_the_helpers_their_operations_need() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
-    let mut helper_module = JITModule::new(JITBuilder::with_isa(
-        native_isa().expect("native isa"),
-        default_libcall_names(),
-    ));
-    let helpers = declare_helpers(&mut helper_module).expect("declare helpers");
-    for case in ["frame_reuse", "cow_unique"] {
-        let path = root.join(format!("{case}.wzi"));
-        let source = std::fs::read_to_string(&path).expect("workload source");
-        let module = crate::project::analyze_source("main", &path.to_string_lossy(), source)
-            .expect("workload analyzes");
-        let session = crate::api::Session::from_modules(vec![module], 0).expect("workload session");
-        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-        let program = crate::vm::compile(&session.checked, &units).expect("workload compiles");
-        let main = program
-            .fn_body(session.checked.main_fn().expect("workload main"))
-            .expect("workload main body");
-        let mut calls = None;
-        NativeProgram::compile_observed(&program, &mut |body, function| {
-            if body == main {
-                calls = Some(helper_calls_in_loops(function));
-            }
-        })
-        .expect("workload lowers natively");
-        let calls = calls.expect("main compiles natively");
-        assert!(
-            !calls.contains(&helpers.release.as_u32()),
-            "{case}: {calls:?}"
-        );
-        if case == "frame_reuse" {
-            assert_eq!(calls, [helpers.construct_project.as_u32()], "{case}");
-        } else {
-            for helper in [helpers.list_push, helpers.list_write] {
-                assert!(calls.contains(&helper.as_u32()), "{case}: {calls:?}");
-            }
-        }
-    }
 }
 
 fn assert_native_fixture(relative: &str, expected: &str) {
@@ -191,6 +102,146 @@ fn assert_native_fixture(relative: &str, expected: &str) {
         .expect("plain VM never panics the host");
     assert_eq!((outcome.code, &outcome.failure), (0, &None));
     assert_eq!(observations[1], observations[0], "{relative}");
+}
+
+fn remaining_fixture(
+    relative: &str,
+    stdout: &str,
+    failure: Option<&str>,
+) -> (Program, NativeProgram) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
+    let source = std::fs::read_to_string(path).unwrap();
+    let module = crate::project::analyze_source("main", "main.wzi", source).unwrap();
+    let session = crate::api::Session::from_modules(vec![module], 0).unwrap();
+    assert!(session.diagnostics().unwrap().is_empty());
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(&session.checked, &units).unwrap();
+    let native = NativeProgram::compile(&program).unwrap();
+    let launch = crate::authority::Launch::unflagged(&session.checked);
+    let mut observations = Vec::new();
+    for enabled in [false, true] {
+        let mut driver = crate::runtime::SimulationDriver::new(crate::interp::eval::TEST_SEED);
+        driver.strategy = crate::runtime::ScheduleStrategy::Fifo;
+        reset_transitions();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::vm::run_main_on(
+                &session.checked,
+                &units,
+                &launch,
+                &mut driver,
+                ExecutionProfile::default(),
+                enabled.then_some(crate::vm::NativeTier {
+                    program: &program,
+                    native: &native,
+                }),
+            )
+        }));
+        let outcome = outcome.expect("neither backend panics the host");
+        assert_eq!(driver.stdout, stdout);
+        assert_eq!(driver.stderr, "");
+        match failure {
+            Some(message) => {
+                assert_eq!(outcome.code, 1);
+                assert!(outcome.failure.as_ref().unwrap().contains(message));
+            }
+            None => assert_eq!((outcome.code, &outcome.failure), (0, &None)),
+        }
+        if enabled {
+            assert!(transitions().region_starts > 0);
+        }
+        observations.push(outcome);
+    }
+    assert_eq!(observations[0], observations[1]);
+    (program, native)
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn memory_workloads_compile_natively_with_hot_paths() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
+    let repetitions = if cfg!(debug_assertions) { 1 } else { 5 };
+    for case in [
+        "alloc_churn",
+        "cow_unique",
+        "cow_shared",
+        "green_fanout",
+        "deep_drop",
+        "frame_reuse",
+        "list_map_churn",
+    ] {
+        let path = root.join(format!("{case}.wzi"));
+        let source = std::fs::read_to_string(&path).expect("workload source");
+        let module = crate::project::analyze_source("main", &path.to_string_lossy(), source)
+            .expect("workload analyzes");
+        let session = crate::api::Session::from_modules(vec![module], 0).expect("workload session");
+        assert!(
+            session.diagnostics().expect("diagnostics").is_empty(),
+            "{case} checks"
+        );
+        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&session.checked, &units).expect("workload compiles");
+        let mut samples = Vec::new();
+        let mut native = None;
+        for _ in 0..repetitions {
+            let started = std::time::Instant::now();
+            let compiled = NativeProgram::compile(&program).expect("workload lowers natively");
+            samples.push(started.elapsed());
+            native = Some(compiled);
+        }
+        samples.sort();
+        let main = session.checked.main_fn().expect("workload main");
+        let main_body = program.fn_body(main).expect("workload main body");
+        native
+            .expect("at least one compile")
+            .require_native_hot_paths(&program, main_body)
+            .unwrap_or_else(|error| panic!("{case}: {error}"));
+        println!(
+            "{case}: NativeProgram::compile median {:?} over {repetitions} runs",
+            samples[samples.len() / 2]
+        );
+    }
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
+fn memory_workload_loops_call_only_the_helpers_their_operations_need() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
+    let mut helper_module = JITModule::new(JITBuilder::with_isa(
+        native_isa().expect("native isa"),
+        default_libcall_names(),
+    ));
+    let helpers = declare_helpers(&mut helper_module).expect("declare helpers");
+    for case in ["frame_reuse", "cow_unique"] {
+        let path = root.join(format!("{case}.wzi"));
+        let source = std::fs::read_to_string(&path).expect("workload source");
+        let module = crate::project::analyze_source("main", &path.to_string_lossy(), source)
+            .expect("workload analyzes");
+        let session = crate::api::Session::from_modules(vec![module], 0).expect("workload session");
+        let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+        let program = crate::vm::compile(&session.checked, &units).expect("workload compiles");
+        let main = program
+            .fn_body(session.checked.main_fn().expect("workload main"))
+            .expect("workload main body");
+        let mut calls = None;
+        NativeProgram::compile_observed(&program, &mut |body, function| {
+            if body == main {
+                calls = Some(helper_calls_in_loops(function));
+            }
+        })
+        .expect("workload lowers natively");
+        let calls = calls.expect("main compiles natively");
+        assert!(
+            !calls.contains(&helpers.release.as_u32()),
+            "{case}: {calls:?}"
+        );
+        if case == "frame_reuse" {
+            assert_eq!(calls, [helpers.construct_project.as_u32()], "{case}");
+        } else {
+            for helper in [helpers.list_push, helpers.list_write] {
+                assert!(calls.contains(&helper.as_u32()), "{case}: {calls:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -451,57 +502,6 @@ fn inout_publication_separates_resumption_from_terminal_traps() {
     assert_eq!(state.read(0), None);
     assert_eq!(state.registers[1], SLOT_UNINIT);
     depth.retire(root);
-}
-
-fn remaining_fixture(
-    relative: &str,
-    stdout: &str,
-    failure: Option<&str>,
-) -> (Program, NativeProgram) {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(relative);
-    let source = std::fs::read_to_string(path).unwrap();
-    let module = crate::project::analyze_source("main", "main.wzi", source).unwrap();
-    let session = crate::api::Session::from_modules(vec![module], 0).unwrap();
-    assert!(session.diagnostics().unwrap().is_empty());
-    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-    let program = crate::vm::compile(&session.checked, &units).unwrap();
-    let native = NativeProgram::compile(&program).unwrap();
-    let launch = crate::authority::Launch::unflagged(&session.checked);
-    let mut observations = Vec::new();
-    for enabled in [false, true] {
-        let mut driver = crate::runtime::SimulationDriver::new(crate::interp::eval::TEST_SEED);
-        driver.strategy = crate::runtime::ScheduleStrategy::Fifo;
-        reset_transitions();
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            crate::vm::run_main_on(
-                &session.checked,
-                &units,
-                &launch,
-                &mut driver,
-                ExecutionProfile::default(),
-                enabled.then_some(crate::vm::NativeTier {
-                    program: &program,
-                    native: &native,
-                }),
-            )
-        }));
-        let outcome = outcome.expect("neither backend panics the host");
-        assert_eq!(driver.stdout, stdout);
-        assert_eq!(driver.stderr, "");
-        match failure {
-            Some(message) => {
-                assert_eq!(outcome.code, 1);
-                assert!(outcome.failure.as_ref().unwrap().contains(message));
-            }
-            None => assert_eq!((outcome.code, &outcome.failure), (0, &None)),
-        }
-        if enabled {
-            assert!(transitions().region_starts > 0);
-        }
-        observations.push(outcome);
-    }
-    assert_eq!(observations[0], observations[1]);
-    (program, native)
 }
 
 #[test]

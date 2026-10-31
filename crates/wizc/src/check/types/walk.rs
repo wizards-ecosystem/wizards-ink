@@ -1,7 +1,8 @@
-use super::materialize::{Controlled, Ordinary, PrepaidText, PrepaidWorkspace, Producer, ordinary};
-use super::{EffectRow, Row, Ty, TypeNames};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
+
+use super::materialize::{Controlled, Ordinary, PrepaidText, PrepaidWorkspace, Producer, ordinary};
+use super::{EffectRow, Row, Ty, TypeNames};
 
 pub(super) enum Rewrite<'ty> {
     Descend(&'ty Ty),
@@ -26,6 +27,29 @@ pub(super) enum Build<'ty> {
 #[must_use]
 pub(in crate::check) struct PrepaidTy(Ty);
 
+impl PrepaidTy {
+    pub(in crate::check) fn as_ref(&self) -> &Ty {
+        &self.0
+    }
+
+    pub(super) fn new<M: Producer>(meter: &M, make: impl FnOnce() -> Ty) -> Result<Self, M::Error> {
+        Ok(Self::reserve(meter)?.write(make()))
+    }
+
+    pub(in crate::check) fn transfer(self) -> Ty {
+        self.0
+    }
+
+    fn reserve<M: Producer>(meter: &M) -> Result<TyPermit, M::Error> {
+        meter.prepay_retirement(1)?;
+        Ok(TyPermit)
+    }
+
+    fn finish(self) -> Ty {
+        self.0
+    }
+}
+
 struct TyPermit;
 
 impl TyPermit {
@@ -34,71 +58,11 @@ impl TyPermit {
     }
 }
 
-impl PrepaidTy {
-    pub(in crate::check) fn as_ref(&self) -> &Ty {
-        &self.0
-    }
-    pub(super) fn new<M: Producer>(meter: &M, make: impl FnOnce() -> Ty) -> Result<Self, M::Error> {
-        Ok(Self::reserve(meter)?.write(make()))
-    }
-
-    fn reserve<M: Producer>(meter: &M) -> Result<TyPermit, M::Error> {
-        meter.prepay_retirement(1)?;
-        Ok(TyPermit)
-    }
-
-    pub(in crate::check) fn transfer(self) -> Ty {
-        self.0
-    }
-
-    fn finish(self) -> Ty {
-        self.0
-    }
-}
-
-fn prepaid_leaf<M: Producer>(ty: &Ty, meter: &M) -> Result<Option<PrepaidTy>, M::Error> {
-    let make = || match ty {
-        Ty::Int => Ty::Int,
-        Ty::Float => Ty::Float,
-        Ty::Fixed(kind) => Ty::Fixed(*kind),
-        Ty::Raw(kind) => Ty::Raw(*kind),
-        Ty::Bool => Ty::Bool,
-        Ty::Str => Ty::Str,
-        Ty::Bytes => Ty::Bytes,
-        Ty::Never => Ty::Never,
-        Ty::Error => Ty::Error,
-        Ty::Param(index) => Ty::Param(*index),
-        Ty::Var(index) => Ty::Var(*index),
-        Ty::Tuple(_)
-        | Ty::List(_)
-        | Ty::Map(_, _)
-        | Ty::Set(_)
-        | Ty::Deque(_)
-        | Ty::Heap(_)
-        | Ty::Fn(..)
-        | Ty::Task(_)
-        | Ty::Chan(_)
-        | Ty::Struct(_, _)
-        | Ty::Enum(_, _) => unreachable!("a composite type is not a leaf"),
-    };
-    if matches!(
-        ty,
-        Ty::Tuple(_)
-            | Ty::List(_)
-            | Ty::Map(_, _)
-            | Ty::Set(_)
-            | Ty::Deque(_)
-            | Ty::Heap(_)
-            | Ty::Fn(..)
-            | Ty::Task(_)
-            | Ty::Chan(_)
-            | Ty::Struct(_, _)
-            | Ty::Enum(_, _)
-    ) {
-        Ok(None)
-    } else {
-        PrepaidTy::new(meter, make).map(Some)
-    }
+pub(super) enum Print<'ty> {
+    Type(&'ty Ty),
+    Text(&'static str),
+    /// A function type's written row, rendered as its `uses` clause.
+    Row(String),
 }
 
 impl Ty {
@@ -131,67 +95,24 @@ impl Ty {
     }
 }
 
+impl Clone for Ty {
+    fn clone(&self) -> Self {
+        ordinary(copy(self, &Ordinary))
+    }
+}
+
+impl PartialEq for Ty {
+    fn eq(&self, other: &Self) -> bool {
+        ordinary(equal(self, other, &Ordinary))
+    }
+}
+
 pub(super) fn copy<M: Producer>(ty: &Ty, meter: &M) -> Result<Ty, M::Error> {
     rebuild_with(ty, meter, |ty| Ok(Rewrite::Descend(ty)))
 }
 
 pub(super) fn copy_prepaid<M: Producer>(ty: &Ty, meter: &M) -> Result<PrepaidTy, M::Error> {
     rebuild_prepaid(ty, meter, |ty| Ok(Rewrite::Descend(ty)))
-}
-
-pub(super) fn retirement_work(ty: &Ty, budget: &dyn Budget) -> Result<u64, CompilerError> {
-    let work = retirement_work_for(ty, &Controlled(budget))?;
-    u64::try_from(work).map_err(|_| budget.overflow_error())
-}
-
-pub(super) fn retirement_work_for<M: Producer>(ty: &Ty, meter: &M) -> Result<usize, M::Error> {
-    if matches!(
-        ty,
-        Ty::Int
-            | Ty::Float
-            | Ty::Bool
-            | Ty::Str
-            | Ty::Bytes
-            | Ty::Never
-            | Ty::Error
-            | Ty::Param(_)
-            | Ty::Var(_)
-    ) {
-        meter.work(1)?;
-        meter.poll()?;
-        return Ok(1);
-    }
-    let mut pending = PrepaidWorkspace::new_for(meter)?;
-    let result = (|| {
-        pending.frame(meter, || ty)?;
-        let mut work = 0;
-        while !pending.is_empty() {
-            let ty = pending.pop(meter)?.expect("a pending type retirement");
-            let containers = match ty {
-                Ty::Tuple(_)
-                | Ty::Struct(_, _)
-                | Ty::Enum(_, _)
-                | Ty::List(_)
-                | Ty::Set(_)
-                | Ty::Deque(_)
-                | Ty::Heap(_)
-                | Ty::Task(_)
-                | Ty::Chan(_) => 1,
-                Ty::Map(_, _) => 2,
-                Ty::Fn(_, _, row) => 2 + row.retirement_work(),
-                _ => 0,
-            };
-            // Retirement visits each owned type and releases each Box/Vec container.
-            work = meter.add(work, 1 + containers)?;
-            for child in ty.children().rev() {
-                meter.work(1)?;
-                pending.frame(meter, || child)?;
-            }
-        }
-        meter.poll()?;
-        Ok(work)
-    })();
-    pending.finish(meter, result)
 }
 
 pub(super) fn instantiate<M: Producer>(ty: &Ty, args: &[Ty], meter: &M) -> Result<Ty, M::Error> {
@@ -380,46 +301,6 @@ pub(super) fn rebuild_nominals<'ty, M: Producer>(
     pending.finish_prepaid_ty(meter, result)
 }
 
-fn split_completed<M: Producer>(
-    meter: &M,
-    completed: &mut PrepaidWorkspace<PrepaidTy>,
-    start: usize,
-) -> Result<Vec<Ty>, M::Error> {
-    let count = completed.len() - start;
-    meter.prepay_retirement(1)?;
-    let mut output = Vec::new();
-    meter.grow(&mut output, &mut 0, count)?;
-    output.extend(completed.drain_from(meter, start)?.map(PrepaidTy::transfer));
-    meter.poll()?;
-    Ok(output)
-}
-
-fn schedule_build<'pending, M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidWorkspace<Build<'pending>>,
-    ty: &'pending Ty,
-    start: usize,
-) -> Result<(), M::Error> {
-    pending.frame(meter, || Build::Finish(ty, start))?;
-    for child in ty.children().rev() {
-        meter.work(1)?;
-        pending.frame(meter, || Build::Enter(child))?;
-    }
-    Ok(())
-}
-
-impl Clone for Ty {
-    fn clone(&self) -> Self {
-        ordinary(copy(self, &Ordinary))
-    }
-}
-
-impl PartialEq for Ty {
-    fn eq(&self, other: &Self) -> bool {
-        ordinary(equal(self, other, &Ordinary))
-    }
-}
-
 pub(super) fn equal<M: Producer>(left: &Ty, right: &Ty, meter: &M) -> Result<bool, M::Error> {
     compare(left, right, meter, false)
 }
@@ -428,145 +309,6 @@ pub(super) fn equal<M: Producer>(left: &Ty, right: &Ty, meter: &M) -> Result<boo
 /// failed draws no second diagnostic.
 pub(super) fn agree<M: Producer>(left: &Ty, right: &Ty, meter: &M) -> Result<bool, M::Error> {
     compare(left, right, meter, true)
-}
-
-fn compare<M: Producer>(left: &Ty, right: &Ty, meter: &M, lenient: bool) -> Result<bool, M::Error> {
-    let mut pending = PrepaidWorkspace::new_for(meter)?;
-    let result = (|| {
-        pending.frame(meter, || (left, right))?;
-        while !pending.is_empty() {
-            let (left, right) = pending.pop(meter)?.expect("a pending type pair");
-            meter.work(2)?;
-            match (left, right) {
-                (Ty::Fixed(left), Ty::Fixed(right)) if left == right => {}
-                (Ty::Raw(left), Ty::Raw(right)) if left == right => {}
-                (Ty::Int, Ty::Int)
-                | (Ty::Float, Ty::Float)
-                | (Ty::Bool, Ty::Bool)
-                | (Ty::Str, Ty::Str)
-                | (Ty::Bytes, Ty::Bytes)
-                | (Ty::Never, Ty::Never)
-                | (Ty::Error, Ty::Error) => {}
-                (Ty::Error, _) | (_, Ty::Error) if lenient => {}
-                (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right))
-                    if left == right => {}
-                (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => {
-                    schedule_pairs(meter, &mut pending, left, right)?;
-                }
-                (Ty::Struct(left_id, left), Ty::Struct(right_id, right))
-                    if left_id == right_id && left.len() == right.len() =>
-                {
-                    schedule_pairs(meter, &mut pending, left, right)?;
-                }
-                (Ty::Enum(left_id, left), Ty::Enum(right_id, right))
-                    if left_id == right_id && left.len() == right.len() =>
-                {
-                    schedule_pairs(meter, &mut pending, left, right)?;
-                }
-                (Ty::Fn(left, left_ret, left_row), Ty::Fn(right, right_ret, right_row))
-                    if left.len() == right.len() =>
-                {
-                    meter.work(left_row.work())?;
-                    if left_row != right_row {
-                        return Ok(false);
-                    }
-                    pending.frame(meter, || (left_ret.as_ref(), right_ret.as_ref()))?;
-                    schedule_pairs(meter, &mut pending, left, right)?;
-                }
-                (Ty::List(left), Ty::List(right))
-                | (Ty::Set(left), Ty::Set(right))
-                | (Ty::Deque(left), Ty::Deque(right))
-                | (Ty::Heap(left), Ty::Heap(right))
-                | (Ty::Task(left), Ty::Task(right))
-                | (Ty::Chan(left), Ty::Chan(right)) => {
-                    pending.frame(meter, || (left.as_ref(), right.as_ref()))?;
-                }
-                (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) => {
-                    pending.frame(meter, || (left_value.as_ref(), right_value.as_ref()))?;
-                    pending.frame(meter, || (left_key.as_ref(), right_key.as_ref()))?;
-                }
-                _ => return Ok(false),
-            }
-        }
-        meter.poll()?;
-        Ok(true)
-    })();
-    pending.finish(meter, result)
-}
-
-fn schedule_pairs<'pending, M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidWorkspace<(&'pending Ty, &'pending Ty)>,
-    left: &'pending [Ty],
-    right: &'pending [Ty],
-) -> Result<(), M::Error> {
-    for pair in left.iter().zip(right).rev() {
-        meter.work(2)?;
-        pending.frame(meter, || pair)?;
-    }
-    Ok(())
-}
-
-pub(super) enum Print<'ty> {
-    Type(&'ty Ty),
-    Text(&'static str),
-    /// A function type's written row, rendered as its `uses` clause.
-    Row(String),
-}
-
-/// ` uses io`, or ` uses (fs, io)` for more than one: the row's canonical
-/// members sorted by path.
-fn row_text<M: Producer>(
-    names: &dyn TypeNames,
-    row: &EffectRow,
-    meter: &M,
-) -> Result<String, M::Error> {
-    let effects = row.effects();
-    let mut paths = Vec::new();
-    let mut key_bytes = 0;
-    meter.grow(&mut paths, &mut 0, effects.len())?;
-    for &effect in effects {
-        meter.work(1)?;
-        let path = names.effect_path(effect);
-        key_bytes = meter.add(key_bytes, path.len())?;
-        paths.push(path);
-    }
-    meter.sort(paths.len(), key_bytes)?;
-    paths.sort_unstable();
-    meter.prepay_retirement(1)?;
-    let mut text = String::new();
-    let mut capacity = 0;
-    meter.append(&mut text, &mut capacity, " uses ")?;
-    if paths.len() > 1 {
-        meter.append(&mut text, &mut capacity, "(")?;
-    }
-    for (index, path) in paths.iter().enumerate() {
-        meter.work(1)?;
-        if index != 0 {
-            meter.append(&mut text, &mut capacity, ", ")?;
-        }
-        meter.append(&mut text, &mut capacity, path)?;
-    }
-    if paths.len() > 1 {
-        meter.append(&mut text, &mut capacity, ")")?;
-    }
-    meter.work(paths.len())?;
-    Ok(text)
-}
-
-fn separated<'pending, M: Producer>(
-    meter: &M,
-    pending: &mut PrepaidWorkspace<Print<'pending>>,
-    types: &'pending [Ty],
-) -> Result<(), M::Error> {
-    for (index, ty) in types.iter().enumerate().rev() {
-        meter.work(1)?;
-        pending.frame(meter, || Print::Type(ty))?;
-        if index > 0 {
-            pending.frame(meter, || Print::Text(", "))?;
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn write<M: Producer>(
@@ -702,6 +444,198 @@ pub(super) fn write_to<M: Producer>(
     pending.finish_prepaid_text(meter, result)
 }
 
+pub(super) fn retirement_work(ty: &Ty, budget: &dyn Budget) -> Result<u64, CompilerError> {
+    let work = retirement_work_for(ty, &Controlled(budget))?;
+    u64::try_from(work).map_err(|_| budget.overflow_error())
+}
+
+pub(super) fn retirement_work_for<M: Producer>(ty: &Ty, meter: &M) -> Result<usize, M::Error> {
+    if matches!(
+        ty,
+        Ty::Int
+            | Ty::Float
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::Never
+            | Ty::Error
+            | Ty::Param(_)
+            | Ty::Var(_)
+    ) {
+        meter.work(1)?;
+        meter.poll()?;
+        return Ok(1);
+    }
+    let mut pending = PrepaidWorkspace::new_for(meter)?;
+    let result = (|| {
+        pending.frame(meter, || ty)?;
+        let mut work = 0;
+        while !pending.is_empty() {
+            let ty = pending.pop(meter)?.expect("a pending type retirement");
+            let containers = match ty {
+                Ty::Tuple(_)
+                | Ty::Struct(_, _)
+                | Ty::Enum(_, _)
+                | Ty::List(_)
+                | Ty::Set(_)
+                | Ty::Deque(_)
+                | Ty::Heap(_)
+                | Ty::Task(_)
+                | Ty::Chan(_) => 1,
+                Ty::Map(_, _) => 2,
+                Ty::Fn(_, _, row) => 2 + row.retirement_work(),
+                _ => 0,
+            };
+            // Retirement visits each owned type and releases each Box/Vec container.
+            work = meter.add(work, 1 + containers)?;
+            for child in ty.children().rev() {
+                meter.work(1)?;
+                pending.frame(meter, || child)?;
+            }
+        }
+        meter.poll()?;
+        Ok(work)
+    })();
+    pending.finish(meter, result)
+}
+
+fn prepaid_leaf<M: Producer>(ty: &Ty, meter: &M) -> Result<Option<PrepaidTy>, M::Error> {
+    let make = || match ty {
+        Ty::Int => Ty::Int,
+        Ty::Float => Ty::Float,
+        Ty::Fixed(kind) => Ty::Fixed(*kind),
+        Ty::Raw(kind) => Ty::Raw(*kind),
+        Ty::Bool => Ty::Bool,
+        Ty::Str => Ty::Str,
+        Ty::Bytes => Ty::Bytes,
+        Ty::Never => Ty::Never,
+        Ty::Error => Ty::Error,
+        Ty::Param(index) => Ty::Param(*index),
+        Ty::Var(index) => Ty::Var(*index),
+        Ty::Tuple(_)
+        | Ty::List(_)
+        | Ty::Map(_, _)
+        | Ty::Set(_)
+        | Ty::Deque(_)
+        | Ty::Heap(_)
+        | Ty::Fn(..)
+        | Ty::Task(_)
+        | Ty::Chan(_)
+        | Ty::Struct(_, _)
+        | Ty::Enum(_, _) => unreachable!("a composite type is not a leaf"),
+    };
+    if matches!(
+        ty,
+        Ty::Tuple(_)
+            | Ty::List(_)
+            | Ty::Map(_, _)
+            | Ty::Set(_)
+            | Ty::Deque(_)
+            | Ty::Heap(_)
+            | Ty::Fn(..)
+            | Ty::Task(_)
+            | Ty::Chan(_)
+            | Ty::Struct(_, _)
+            | Ty::Enum(_, _)
+    ) {
+        Ok(None)
+    } else {
+        PrepaidTy::new(meter, make).map(Some)
+    }
+}
+
+fn schedule_build<'pending, M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidWorkspace<Build<'pending>>,
+    ty: &'pending Ty,
+    start: usize,
+) -> Result<(), M::Error> {
+    pending.frame(meter, || Build::Finish(ty, start))?;
+    for child in ty.children().rev() {
+        meter.work(1)?;
+        pending.frame(meter, || Build::Enter(child))?;
+    }
+    Ok(())
+}
+
+fn split_completed<M: Producer>(
+    meter: &M,
+    completed: &mut PrepaidWorkspace<PrepaidTy>,
+    start: usize,
+) -> Result<Vec<Ty>, M::Error> {
+    let count = completed.len() - start;
+    meter.prepay_retirement(1)?;
+    let mut output = Vec::new();
+    meter.grow(&mut output, &mut 0, count)?;
+    output.extend(completed.drain_from(meter, start)?.map(PrepaidTy::transfer));
+    meter.poll()?;
+    Ok(output)
+}
+
+fn compare<M: Producer>(left: &Ty, right: &Ty, meter: &M, lenient: bool) -> Result<bool, M::Error> {
+    let mut pending = PrepaidWorkspace::new_for(meter)?;
+    let result = (|| {
+        pending.frame(meter, || (left, right))?;
+        while !pending.is_empty() {
+            let (left, right) = pending.pop(meter)?.expect("a pending type pair");
+            meter.work(2)?;
+            match (left, right) {
+                (Ty::Fixed(left), Ty::Fixed(right)) if left == right => {}
+                (Ty::Raw(left), Ty::Raw(right)) if left == right => {}
+                (Ty::Int, Ty::Int)
+                | (Ty::Float, Ty::Float)
+                | (Ty::Bool, Ty::Bool)
+                | (Ty::Str, Ty::Str)
+                | (Ty::Bytes, Ty::Bytes)
+                | (Ty::Never, Ty::Never)
+                | (Ty::Error, Ty::Error) => {}
+                (Ty::Error, _) | (_, Ty::Error) if lenient => {}
+                (Ty::Param(left), Ty::Param(right)) | (Ty::Var(left), Ty::Var(right))
+                    if left == right => {}
+                (Ty::Tuple(left), Ty::Tuple(right)) if left.len() == right.len() => {
+                    schedule_pairs(meter, &mut pending, left, right)?;
+                }
+                (Ty::Struct(left_id, left), Ty::Struct(right_id, right))
+                    if left_id == right_id && left.len() == right.len() =>
+                {
+                    schedule_pairs(meter, &mut pending, left, right)?;
+                }
+                (Ty::Enum(left_id, left), Ty::Enum(right_id, right))
+                    if left_id == right_id && left.len() == right.len() =>
+                {
+                    schedule_pairs(meter, &mut pending, left, right)?;
+                }
+                (Ty::Fn(left, left_ret, left_row), Ty::Fn(right, right_ret, right_row))
+                    if left.len() == right.len() =>
+                {
+                    meter.work(left_row.work())?;
+                    if left_row != right_row {
+                        return Ok(false);
+                    }
+                    pending.frame(meter, || (left_ret.as_ref(), right_ret.as_ref()))?;
+                    schedule_pairs(meter, &mut pending, left, right)?;
+                }
+                (Ty::List(left), Ty::List(right))
+                | (Ty::Set(left), Ty::Set(right))
+                | (Ty::Deque(left), Ty::Deque(right))
+                | (Ty::Heap(left), Ty::Heap(right))
+                | (Ty::Task(left), Ty::Task(right))
+                | (Ty::Chan(left), Ty::Chan(right)) => {
+                    pending.frame(meter, || (left.as_ref(), right.as_ref()))?;
+                }
+                (Ty::Map(left_key, left_value), Ty::Map(right_key, right_value)) => {
+                    pending.frame(meter, || (left_value.as_ref(), right_value.as_ref()))?;
+                    pending.frame(meter, || (left_key.as_ref(), right_key.as_ref()))?;
+                }
+                _ => return Ok(false),
+            }
+        }
+        meter.poll()?;
+        Ok(true)
+    })();
+    pending.finish(meter, result)
+}
+
 fn anonymous_param<M: Producer>(index: u32, meter: &M) -> Result<PrepaidText, M::Error> {
     const LETTERS: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
     meter.work(1)?;
@@ -716,4 +650,72 @@ fn anonymous_param<M: Producer>(index: u32, meter: &M) -> Result<PrepaidText, M:
             PrepaidText::formatted(meter, format_args!("T{index}"))
         }
     }
+}
+
+fn separated<'pending, M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidWorkspace<Print<'pending>>,
+    types: &'pending [Ty],
+) -> Result<(), M::Error> {
+    for (index, ty) in types.iter().enumerate().rev() {
+        meter.work(1)?;
+        pending.frame(meter, || Print::Type(ty))?;
+        if index > 0 {
+            pending.frame(meter, || Print::Text(", "))?;
+        }
+    }
+    Ok(())
+}
+
+/// ` uses io`, or ` uses (fs, io)` for more than one: the row's canonical
+/// members sorted by path.
+fn row_text<M: Producer>(
+    names: &dyn TypeNames,
+    row: &EffectRow,
+    meter: &M,
+) -> Result<String, M::Error> {
+    let effects = row.effects();
+    let mut paths = Vec::new();
+    let mut key_bytes = 0;
+    meter.grow(&mut paths, &mut 0, effects.len())?;
+    for &effect in effects {
+        meter.work(1)?;
+        let path = names.effect_path(effect);
+        key_bytes = meter.add(key_bytes, path.len())?;
+        paths.push(path);
+    }
+    meter.sort(paths.len(), key_bytes)?;
+    paths.sort_unstable();
+    meter.prepay_retirement(1)?;
+    let mut text = String::new();
+    let mut capacity = 0;
+    meter.append(&mut text, &mut capacity, " uses ")?;
+    if paths.len() > 1 {
+        meter.append(&mut text, &mut capacity, "(")?;
+    }
+    for (index, path) in paths.iter().enumerate() {
+        meter.work(1)?;
+        if index != 0 {
+            meter.append(&mut text, &mut capacity, ", ")?;
+        }
+        meter.append(&mut text, &mut capacity, path)?;
+    }
+    if paths.len() > 1 {
+        meter.append(&mut text, &mut capacity, ")")?;
+    }
+    meter.work(paths.len())?;
+    Ok(text)
+}
+
+fn schedule_pairs<'pending, M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidWorkspace<(&'pending Ty, &'pending Ty)>,
+    left: &'pending [Ty],
+    right: &'pending [Ty],
+) -> Result<(), M::Error> {
+    for pair in left.iter().zip(right).rev() {
+        meter.work(2)?;
+        pending.frame(meter, || pair)?;
+    }
+    Ok(())
 }

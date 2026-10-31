@@ -33,6 +33,12 @@ pub(super) enum DirectParameterKind {
     Tagged,
 }
 
+pub(super) struct DirectParameterAnalysis {
+    pub(super) kinds: Vec<Vec<DirectParameterKind>>,
+    /// Whether every return of a direct body delivers a tree.
+    pub(super) tree_results: Vec<bool>,
+}
+
 pub(super) fn result_kind(body: &Body, kinds: &[Option<ScalarKind>]) -> Option<ScalarKind> {
     let mut result = None;
     for op in &body.code {
@@ -110,90 +116,6 @@ pub(super) fn native_capture_kinds(body: &Body) -> Option<Vec<ScalarKind>> {
         }
     }
     captures.into_iter().collect()
-}
-
-pub(super) fn native_capture_preloads(body: &Body) -> Option<Vec<(Reg, usize)>> {
-    let mut loads = Vec::new();
-    let mut prefix = true;
-    for op in &body.code {
-        match *op {
-            Op::Load(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Capture(index),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                },
-            ) if prefix => loads.push((dst, index as usize)),
-            Op::Load(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Capture(_),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                },
-            ) => return None,
-            _ => prefix = false,
-        }
-    }
-    Some(loads)
-}
-
-pub(super) fn scalar_closure_plan(
-    outer: &Body,
-    kinds: &[Option<ScalarKind>],
-    pc: usize,
-    body: BodyId,
-    captures: u32,
-    program: &Program,
-) -> Option<ScalarClosurePlan> {
-    let sources = program.captures.get(captures as usize)?;
-    let captures = sources
-        .iter()
-        .map(|source| match *source {
-            CaptureSrc::Snapshot(Operand {
-                place:
-                    Place {
-                        root: Root::Local(reg),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            }) => Some((reg, false)),
-            CaptureSrc::Snapshot(Operand {
-                place:
-                    Place {
-                        root: Root::Local(reg),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            }) => Some((reg, true)),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let captures = captures
-        .into_iter()
-        .map(|(reg, moved)| {
-            (!outer.cells.contains(&reg))
-                .then(|| scalar_kind_at(outer, program, kinds, pc, reg))
-                .flatten()
-                .map(|kind| (reg, moved, kind))
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let (module, site) = program.body(body).site?;
-    Some(ScalarClosurePlan {
-        body,
-        module,
-        site,
-        copy: program.copy_of.contains_key(&body),
-        captures,
-        result_scalar: program.body(body).result_scalar,
-    })
 }
 
 /// Bodies with direct calls and operations, except terminal panic tails that
@@ -414,12 +336,6 @@ pub(super) fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -
     }
 }
 
-pub(super) struct DirectParameterAnalysis {
-    pub(super) kinds: Vec<Vec<DirectParameterKind>>,
-    /// Whether every return of a direct body delivers a tree.
-    pub(super) tree_results: Vec<bool>,
-}
-
 /// The instruction before `pc` is its only predecessor.
 pub(super) fn fallthrough_only(body: &Body, pc: usize) -> bool {
     body.code
@@ -428,59 +344,6 @@ pub(super) fn fallthrough_only(body: &Body, pc: usize) -> bool {
         .filter(|(at, _)| op_successors(body, *at).contains(&pc))
         .map(|(at, _)| at)
         .eq(std::iter::once(pc - 1))
-}
-
-/// The variant a match arm has proved `src` to be at `pc`: the arm's
-/// `IsVariant` and `JumpIfFalse` lead straight into `pc`.
-fn tested_variant(body: &Body, pc: usize, src: Reg) -> Option<PackedKind> {
-    let test_pc = pc.checked_sub(2)?;
-    let Op::IsVariant(test, tested, id, variant) = body.code[test_pc] else {
-        return None;
-    };
-    let Op::JumpIfFalse(condition, target) = body.code[test_pc + 1] else {
-        return None;
-    };
-    (tested == src
-        && test != src
-        && condition == test
-        && target as usize != pc
-        && fallthrough_only(body, test_pc + 1)
-        && fallthrough_only(body, pc))
-    .then_some(PackedKind::Enum(id, variant))
-}
-
-/// Whether projecting `field` out of `src` at `pc` yields a tree: the compiler
-/// proved no scalar result, and no schema the source can have holds a scalar
-/// in that field. A match arm's variant test narrows the schemas to its
-/// variant's; otherwise every unnested schema with the field counts.
-fn projection_is_tree(
-    body: &Body,
-    schemas: &[TreeSchema],
-    pc: usize,
-    src: Reg,
-    field: u32,
-) -> bool {
-    let tested = tested_variant(body, pc, src);
-    body.scalar_results[pc].is_none()
-        && schemas.iter().all(|schema| {
-            schema.nested != u32::MAX
-                || field >= schema.fields
-                || tested.is_some_and(|kind| schema.kind() != kind)
-                || !schema.scalar_field(field)
-        })
-}
-
-pub(super) fn field_path(program: &Program, path: u32) -> Option<&[Proj]> {
-    let fields = program.paths.get(path as usize)?;
-    (!fields.is_empty() && fields.iter().all(|field| matches!(field, Proj::Field(_))))
-        .then_some(fields)
-}
-
-pub(super) fn selected_field(program: &Program, path: u32) -> Option<u32> {
-    match program.paths.get(path as usize)?.as_slice() {
-        [Proj::Field(field)] => Some(*field),
-        _ => None,
-    }
 }
 
 pub(super) fn direct_parameter_analysis(
@@ -832,6 +695,13 @@ pub(super) fn direct_parameter_analysis(
     }
 }
 
+pub(super) fn selected_field(program: &Program, path: u32) -> Option<u32> {
+    match program.paths.get(path as usize)?.as_slice() {
+        [Proj::Field(field)] => Some(*field),
+        _ => None,
+    }
+}
+
 pub(super) fn op_is_native(
     pc: usize,
     body: &Body,
@@ -1091,6 +961,96 @@ pub(super) fn op_is_native(
     }
 }
 
+pub(super) fn native_capture_preloads(body: &Body) -> Option<Vec<(Reg, usize)>> {
+    let mut loads = Vec::new();
+    let mut prefix = true;
+    for op in &body.code {
+        match *op {
+            Op::Load(
+                dst,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) if prefix => loads.push((dst, index as usize)),
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            ) => return None,
+            _ => prefix = false,
+        }
+    }
+    Some(loads)
+}
+
+pub(super) fn scalar_closure_plan(
+    outer: &Body,
+    kinds: &[Option<ScalarKind>],
+    pc: usize,
+    body: BodyId,
+    captures: u32,
+    program: &Program,
+) -> Option<ScalarClosurePlan> {
+    let sources = program.captures.get(captures as usize)?;
+    let captures = sources
+        .iter()
+        .map(|source| match *source {
+            CaptureSrc::Snapshot(Operand {
+                place:
+                    Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            }) => Some((reg, false)),
+            CaptureSrc::Snapshot(Operand {
+                place:
+                    Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            }) => Some((reg, true)),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let captures = captures
+        .into_iter()
+        .map(|(reg, moved)| {
+            (!outer.cells.contains(&reg))
+                .then(|| scalar_kind_at(outer, program, kinds, pc, reg))
+                .flatten()
+                .map(|kind| (reg, moved, kind))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let (module, site) = program.body(body).site?;
+    Some(ScalarClosurePlan {
+        body,
+        module,
+        site,
+        copy: program.copy_of.contains_key(&body),
+        captures,
+        result_scalar: program.body(body).result_scalar,
+    })
+}
+
+pub(super) fn field_path(program: &Program, path: u32) -> Option<&[Proj]> {
+    let fields = program.paths.get(path as usize)?;
+    (!fields.is_empty() && fields.iter().all(|field| matches!(field, Proj::Field(_))))
+        .then_some(fields)
+}
+
 pub(super) fn path_is_empty(program: &Program, path: u32) -> bool {
     program.paths.get(path as usize).is_some_and(Vec::is_empty)
 }
@@ -1156,4 +1116,44 @@ pub(super) fn call_retains_linear_cleanup(
             !(start..end).contains(&drop.slot)
                 && classes.get(drop.slot as usize) == Some(&OwnershipClass::Linear)
         })
+}
+
+/// Whether projecting `field` out of `src` at `pc` yields a tree: the compiler
+/// proved no scalar result, and no schema the source can have holds a scalar
+/// in that field. A match arm's variant test narrows the schemas to its
+/// variant's; otherwise every unnested schema with the field counts.
+fn projection_is_tree(
+    body: &Body,
+    schemas: &[TreeSchema],
+    pc: usize,
+    src: Reg,
+    field: u32,
+) -> bool {
+    let tested = tested_variant(body, pc, src);
+    body.scalar_results[pc].is_none()
+        && schemas.iter().all(|schema| {
+            schema.nested != u32::MAX
+                || field >= schema.fields
+                || tested.is_some_and(|kind| schema.kind() != kind)
+                || !schema.scalar_field(field)
+        })
+}
+
+/// The variant a match arm has proved `src` to be at `pc`: the arm's
+/// `IsVariant` and `JumpIfFalse` lead straight into `pc`.
+fn tested_variant(body: &Body, pc: usize, src: Reg) -> Option<PackedKind> {
+    let test_pc = pc.checked_sub(2)?;
+    let Op::IsVariant(test, tested, id, variant) = body.code[test_pc] else {
+        return None;
+    };
+    let Op::JumpIfFalse(condition, target) = body.code[test_pc + 1] else {
+        return None;
+    };
+    (tested == src
+        && test != src
+        && condition == test
+        && target as usize != pc
+        && fallthrough_only(body, test_pc + 1)
+        && fallthrough_only(body, pc))
+    .then_some(PackedKind::Enum(id, variant))
 }

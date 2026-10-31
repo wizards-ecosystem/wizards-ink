@@ -7,6 +7,15 @@ enum Step {
     Unit,
 }
 
+impl Step {
+    fn retirement_work(&self) -> usize {
+        match self {
+            Self::Enter(_) | Self::Unit => 1,
+            Self::Finish(_, _) => 3,
+        }
+    }
+}
+
 struct Lowering {
     pending: Vec<Step>,
     pending_capacity: u64,
@@ -59,161 +68,6 @@ impl Lowering {
         assert!(self.pending.is_empty());
         assert_eq!(self.values.len(), 1);
         Ok(self.values.pop().expect("a lowered type"))
-    }
-}
-
-impl Step {
-    fn retirement_work(&self) -> usize {
-        match self {
-            Self::Enter(_) | Self::Unit => 1,
-            Self::Finish(_, _) => 3,
-        }
-    }
-}
-
-impl World {
-    /// A function type's written row, held to the one canonical spelling a
-    /// `uses` clause has.
-    fn lower_row_with<M: BootstrapProducer, D: TypeLoweringDiagnostics<M>>(
-        &self,
-        meter: &M,
-        module_id: ModuleId,
-        clause: &ast::UsesClause,
-        diagnostics: &mut D,
-    ) -> Result<EffectRow, M::Error> {
-        let set = self.resolve_uses_with(meter, module_id, Some(clause), diagnostics)?;
-        let canonical = self.effects.canonical_for(meter, &set)?;
-        let spelled = self.effects.render_for(meter, &canonical, false)?;
-        let mut written = String::new();
-        let mut capacity = 0;
-        for (index, path) in clause.effects.iter().enumerate() {
-            for (part, segment) in path.segments.iter().enumerate() {
-                meter.work(1)?;
-                if index != 0 && part == 0 {
-                    meter.append(&mut written, &mut capacity, ", ")?;
-                }
-                if part != 0 {
-                    meter.append(&mut written, &mut capacity, ".")?;
-                }
-                meter.append(&mut written, &mut capacity, &segment.text)?;
-            }
-        }
-        meter.work(written.len().max(spelled.len()))?;
-        if written != spelled && canonical.iter().len() != 0 {
-            let shown = if canonical.iter().len() > 1 {
-                format!("uses ({spelled})")
-            } else {
-                format!("uses {spelled}")
-            };
-            diagnostics.error(
-                meter,
-                "uncanonical-effects",
-                clause.span,
-                format_args!("a row has one spelling, sorted and rolled up: write `{shown}`"),
-            )?;
-        }
-        meter.nodes(1)?;
-        let ids: Vec<crate::check::effects::EffectId> = canonical.iter().collect();
-        meter.work(ids.len())?;
-        canonical.prepare_drop(meter)?;
-        set.prepare_drop(meter)?;
-        Ok(EffectRow::of(&ids))
-    }
-
-    pub(super) fn lower_type_with<M: BootstrapProducer, D: TypeLoweringDiagnostics<M>>(
-        &self,
-        meter: &M,
-        scope: TypeLoweringScope<'_>,
-        ty: ast::TypeId,
-        diagnostics: &mut D,
-        checks: &mut TypeCheckMode<'_>,
-        bare_row: &mut dyn FnMut() -> Result<Row, M::Error>,
-    ) -> Result<Ty, M::Error> {
-        let mut lowering = Lowering::new(meter, ty)?;
-        while !lowering.pending.is_empty() {
-            meter.work(1)?;
-            let step = lowering.pending.pop().expect("a pending type");
-            meter.work(step.retirement_work())?;
-            match step {
-                Step::Enter(id) => {
-                    let type_ref = scope.module.ty(id);
-                    match &type_ref.kind {
-                        ast::TypeRefKind::Missing => {
-                            let value = leaf(meter, || Ty::Error)?;
-                            lowering.value(meter, value)?;
-                        }
-                        ast::TypeRefKind::Tuple(elems) => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            for elem in elems.iter().rev() {
-                                lowering.step(meter, Step::Enter(*elem))?;
-                            }
-                        }
-                        ast::TypeRefKind::Optional(inner) => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            lowering.step(meter, Step::Enter(*inner))?;
-                        }
-                        ast::TypeRefKind::Fn { params, ret, .. } => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            lowering.step(meter, ret.map_or(Step::Unit, Step::Enter))?;
-                            for param in params.iter().rev() {
-                                lowering.step(meter, Step::Enter(*param))?;
-                            }
-                        }
-                        ast::TypeRefKind::Path { args, .. } => {
-                            let start = lowering.values.len();
-                            lowering.step(meter, Step::Finish(id, start))?;
-                            for arg in args.iter().rev() {
-                                lowering.step(meter, Step::Enter(*arg))?;
-                            }
-                        }
-                    }
-                }
-                Step::Finish(id, start) => {
-                    let type_ref = scope.module.ty(id);
-                    let value = match &type_ref.kind {
-                        ast::TypeRefKind::Tuple(_) => tuple(meter, lowering.tail(meter, start)?)?,
-                        ast::TypeRefKind::Optional(_) => {
-                            let inner = lowering.values.pop().expect("optional inner type");
-                            nominal(meter, self.option, lowering.one(meter, inner)?, Ty::Enum)?
-                        }
-                        ast::TypeRefKind::Fn { uses, .. } => {
-                            let ret = lowering.values.pop().expect("function return type");
-                            let row = match uses {
-                                None => bare_row()?,
-                                Some(clause) => Row::Uses(self.lower_row_with(
-                                    meter,
-                                    scope.module_id,
-                                    clause,
-                                    diagnostics,
-                                )?),
-                            };
-                            function(meter, lowering.tail(meter, start)?, ret, row)?
-                        }
-                        ast::TypeRefKind::Path { segments, .. } => self.lower_path_type_with(
-                            meter,
-                            scope,
-                            LoweredTypePath {
-                                segments,
-                                args: lowering.tail(meter, start)?,
-                                span: type_ref.span,
-                            },
-                            diagnostics,
-                            checks,
-                        )?,
-                        ast::TypeRefKind::Missing => unreachable!("missing types finish on entry"),
-                    };
-                    lowering.value(meter, value)?;
-                }
-                Step::Unit => {
-                    let value = tuple(meter, vector(meter)?)?;
-                    lowering.value(meter, value)?;
-                }
-            }
-        }
-        lowering.finish(meter)
     }
 }
 
@@ -461,6 +315,152 @@ impl TypeLoweringDiagnostics<Controlled<'_>> for TransferredVec<Diagnostic> {
 }
 
 impl World {
+    pub(super) fn lower_type_with<M: BootstrapProducer, D: TypeLoweringDiagnostics<M>>(
+        &self,
+        meter: &M,
+        scope: TypeLoweringScope<'_>,
+        ty: ast::TypeId,
+        diagnostics: &mut D,
+        checks: &mut TypeCheckMode<'_>,
+        bare_row: &mut dyn FnMut() -> Result<Row, M::Error>,
+    ) -> Result<Ty, M::Error> {
+        let mut lowering = Lowering::new(meter, ty)?;
+        while !lowering.pending.is_empty() {
+            meter.work(1)?;
+            let step = lowering.pending.pop().expect("a pending type");
+            meter.work(step.retirement_work())?;
+            match step {
+                Step::Enter(id) => {
+                    let type_ref = scope.module.ty(id);
+                    match &type_ref.kind {
+                        ast::TypeRefKind::Missing => {
+                            let value = leaf(meter, || Ty::Error)?;
+                            lowering.value(meter, value)?;
+                        }
+                        ast::TypeRefKind::Tuple(elems) => {
+                            let start = lowering.values.len();
+                            lowering.step(meter, Step::Finish(id, start))?;
+                            for elem in elems.iter().rev() {
+                                lowering.step(meter, Step::Enter(*elem))?;
+                            }
+                        }
+                        ast::TypeRefKind::Optional(inner) => {
+                            let start = lowering.values.len();
+                            lowering.step(meter, Step::Finish(id, start))?;
+                            lowering.step(meter, Step::Enter(*inner))?;
+                        }
+                        ast::TypeRefKind::Fn { params, ret, .. } => {
+                            let start = lowering.values.len();
+                            lowering.step(meter, Step::Finish(id, start))?;
+                            lowering.step(meter, ret.map_or(Step::Unit, Step::Enter))?;
+                            for param in params.iter().rev() {
+                                lowering.step(meter, Step::Enter(*param))?;
+                            }
+                        }
+                        ast::TypeRefKind::Path { args, .. } => {
+                            let start = lowering.values.len();
+                            lowering.step(meter, Step::Finish(id, start))?;
+                            for arg in args.iter().rev() {
+                                lowering.step(meter, Step::Enter(*arg))?;
+                            }
+                        }
+                    }
+                }
+                Step::Finish(id, start) => {
+                    let type_ref = scope.module.ty(id);
+                    let value = match &type_ref.kind {
+                        ast::TypeRefKind::Tuple(_) => tuple(meter, lowering.tail(meter, start)?)?,
+                        ast::TypeRefKind::Optional(_) => {
+                            let inner = lowering.values.pop().expect("optional inner type");
+                            nominal(meter, self.option, lowering.one(meter, inner)?, Ty::Enum)?
+                        }
+                        ast::TypeRefKind::Fn { uses, .. } => {
+                            let ret = lowering.values.pop().expect("function return type");
+                            let row = match uses {
+                                None => bare_row()?,
+                                Some(clause) => Row::Uses(self.lower_row_with(
+                                    meter,
+                                    scope.module_id,
+                                    clause,
+                                    diagnostics,
+                                )?),
+                            };
+                            function(meter, lowering.tail(meter, start)?, ret, row)?
+                        }
+                        ast::TypeRefKind::Path { segments, .. } => self.lower_path_type_with(
+                            meter,
+                            scope,
+                            LoweredTypePath {
+                                segments,
+                                args: lowering.tail(meter, start)?,
+                                span: type_ref.span,
+                            },
+                            diagnostics,
+                            checks,
+                        )?,
+                        ast::TypeRefKind::Missing => unreachable!("missing types finish on entry"),
+                    };
+                    lowering.value(meter, value)?;
+                }
+                Step::Unit => {
+                    let value = tuple(meter, vector(meter)?)?;
+                    lowering.value(meter, value)?;
+                }
+            }
+        }
+        lowering.finish(meter)
+    }
+
+    /// A function type's written row, held to the one canonical spelling a
+    /// `uses` clause has.
+    fn lower_row_with<M: BootstrapProducer, D: TypeLoweringDiagnostics<M>>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        clause: &ast::UsesClause,
+        diagnostics: &mut D,
+    ) -> Result<EffectRow, M::Error> {
+        let set = self.resolve_uses_with(meter, module_id, Some(clause), diagnostics)?;
+        let canonical = self.effects.canonical_for(meter, &set)?;
+        let spelled = self.effects.render_for(meter, &canonical, false)?;
+        let mut written = String::new();
+        let mut capacity = 0;
+        for (index, path) in clause.effects.iter().enumerate() {
+            for (part, segment) in path.segments.iter().enumerate() {
+                meter.work(1)?;
+                if index != 0 && part == 0 {
+                    meter.append(&mut written, &mut capacity, ", ")?;
+                }
+                if part != 0 {
+                    meter.append(&mut written, &mut capacity, ".")?;
+                }
+                meter.append(&mut written, &mut capacity, &segment.text)?;
+            }
+        }
+        meter.work(written.len().max(spelled.len()))?;
+        if written != spelled && canonical.iter().len() != 0 {
+            let shown = if canonical.iter().len() > 1 {
+                format!("uses ({spelled})")
+            } else {
+                format!("uses {spelled}")
+            };
+            diagnostics.error(
+                meter,
+                "uncanonical-effects",
+                clause.span,
+                format_args!("a row has one spelling, sorted and rolled up: write `{shown}`"),
+            )?;
+        }
+        meter.nodes(1)?;
+        let ids: Vec<crate::check::effects::EffectId> = canonical.iter().collect();
+        meter.work(ids.len())?;
+        canonical.prepare_drop(meter)?;
+        set.prepare_drop(meter)?;
+        Ok(EffectRow::of(&ids))
+    }
+}
+
+impl World {
     /// A map key must hash; ADR-0024 excludes `Float` and anything holding one.
     pub fn require_hashable_key(
         &self,
@@ -580,46 +580,6 @@ impl World {
                 position: HashablePosition::SetElement,
             },
         )
-    }
-
-    fn require_hashable_in(
-        &self,
-        budget: &dyn Budget,
-        requirement: HashableRequirement<'_>,
-    ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
-        let HashableRequirement {
-            from,
-            ty,
-            bounds,
-            names,
-            span,
-            position,
-        } = requirement;
-        let missing = if !traits::holds_from_in(budget, self, from, ty, Trait::Hash, bounds)? {
-            Some(Trait::Hash)
-        } else if !traits::holds_from_in(budget, self, from, ty, Trait::Copy, bounds)? {
-            Some(Trait::Copy)
-        } else {
-            None
-        };
-        let Some(missing) = missing else {
-            return Ok(None);
-        };
-        let culprit = match traits::blame_from_in(budget, self, from, ty, missing, bounds)? {
-            Some(culprit) => culprit,
-            None => ty.copy_in(budget)?,
-        };
-        let named = WithParams {
-            names: self,
-            params: names,
-        };
-        with_display_in(ty, &named, budget, |shown| {
-            with_display_in(&culprit, &named, budget, |blamed| {
-                position
-                    .diagnostic(budget, span, shown, blamed, &culprit, missing)
-                    .map(Some)
-            })
-        })
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -1154,6 +1114,46 @@ impl World {
         }
     }
 
+    fn require_hashable_in(
+        &self,
+        budget: &dyn Budget,
+        requirement: HashableRequirement<'_>,
+    ) -> Result<Option<Transferred<Diagnostic>>, CompilerError> {
+        let HashableRequirement {
+            from,
+            ty,
+            bounds,
+            names,
+            span,
+            position,
+        } = requirement;
+        let missing = if !traits::holds_from_in(budget, self, from, ty, Trait::Hash, bounds)? {
+            Some(Trait::Hash)
+        } else if !traits::holds_from_in(budget, self, from, ty, Trait::Copy, bounds)? {
+            Some(Trait::Copy)
+        } else {
+            None
+        };
+        let Some(missing) = missing else {
+            return Ok(None);
+        };
+        let culprit = match traits::blame_from_in(budget, self, from, ty, missing, bounds)? {
+            Some(culprit) => culprit,
+            None => ty.copy_in(budget)?,
+        };
+        let named = WithParams {
+            names: self,
+            params: names,
+        };
+        with_display_in(ty, &named, budget, |shown| {
+            with_display_in(&culprit, &named, budget, |blamed| {
+                position
+                    .diagnostic(budget, span, shown, blamed, &culprit, missing)
+                    .map(Some)
+            })
+        })
+    }
+
     fn check_def_arity_with<
         M: bootstrap::materialize::BootstrapProducer,
         D: TypeLoweringDiagnostics<M>,
@@ -1283,12 +1283,6 @@ impl World {
     }
 }
 
-fn invalid_type<M: Producer>(meter: &M, args: Vec<Ty>) -> Result<Ty, M::Error> {
-    prepare_ty_vector_drop(&args, meter)?;
-    drop(args);
-    bootstrap::materialize::leaf(meter, || Ty::Error)
-}
-
 pub(super) fn type_arity<M: Producer, D: TypeLoweringDiagnostics<M>>(
     meter: &M,
     actual: usize,
@@ -1310,57 +1304,6 @@ pub(super) fn type_arity<M: Producer, D: TypeLoweringDiagnostics<M>>(
         ),
     )?;
     Ok(false)
-}
-
-fn push_signature_check<M: Producer>(
-    meter: &M,
-    checks: &mut Vec<SignatureTypeCheck>,
-    capacity: &mut u64,
-    check: SignatureTypeCheck,
-) -> Result<(), M::Error> {
-    meter.grow(checks, capacity, 1)?;
-    checks.push(check);
-    Ok(())
-}
-
-fn push_map_check<M: bootstrap::materialize::BootstrapProducer>(
-    meter: &M,
-    checks: &mut Vec<SignatureTypeCheck>,
-    capacity: &mut u64,
-    key: &Ty,
-    bounds: &[TraitSet],
-    names: &[String],
-    span: Span,
-) -> Result<(), M::Error> {
-    let check = bootstrap::materialize::record(meter, || {
-        Ok(SignatureTypeCheck::MapKey {
-            key: copy_ty_for_world(key, meter)?,
-            bounds: copy_bounds_for_world(bounds, meter)?,
-            names: copy_names_for_world(names, meter)?,
-            span,
-        })
-    })?;
-    push_signature_check(meter, checks, capacity, check)
-}
-
-fn push_set_check<M: bootstrap::materialize::BootstrapProducer>(
-    meter: &M,
-    checks: &mut Vec<SignatureTypeCheck>,
-    capacity: &mut u64,
-    element: &Ty,
-    bounds: &[TraitSet],
-    names: &[String],
-    span: Span,
-) -> Result<(), M::Error> {
-    let check = bootstrap::materialize::record(meter, || {
-        Ok(SignatureTypeCheck::SetElement {
-            element: copy_ty_for_world(element, meter)?,
-            bounds: copy_bounds_for_world(bounds, meter)?,
-            names: copy_names_for_world(names, meter)?,
-            span,
-        })
-    })?;
-    push_signature_check(meter, checks, capacity, check)
 }
 
 pub(super) fn push_bound_check<M: bootstrap::materialize::BootstrapProducer>(
@@ -1386,4 +1329,61 @@ pub(super) fn push_bound_check<M: bootstrap::materialize::BootstrapProducer>(
         })
     })?;
     push_signature_check(meter, checks, capacity, check)
+}
+
+fn invalid_type<M: Producer>(meter: &M, args: Vec<Ty>) -> Result<Ty, M::Error> {
+    prepare_ty_vector_drop(&args, meter)?;
+    drop(args);
+    bootstrap::materialize::leaf(meter, || Ty::Error)
+}
+
+fn push_set_check<M: bootstrap::materialize::BootstrapProducer>(
+    meter: &M,
+    checks: &mut Vec<SignatureTypeCheck>,
+    capacity: &mut u64,
+    element: &Ty,
+    bounds: &[TraitSet],
+    names: &[String],
+    span: Span,
+) -> Result<(), M::Error> {
+    let check = bootstrap::materialize::record(meter, || {
+        Ok(SignatureTypeCheck::SetElement {
+            element: copy_ty_for_world(element, meter)?,
+            bounds: copy_bounds_for_world(bounds, meter)?,
+            names: copy_names_for_world(names, meter)?,
+            span,
+        })
+    })?;
+    push_signature_check(meter, checks, capacity, check)
+}
+
+fn push_map_check<M: bootstrap::materialize::BootstrapProducer>(
+    meter: &M,
+    checks: &mut Vec<SignatureTypeCheck>,
+    capacity: &mut u64,
+    key: &Ty,
+    bounds: &[TraitSet],
+    names: &[String],
+    span: Span,
+) -> Result<(), M::Error> {
+    let check = bootstrap::materialize::record(meter, || {
+        Ok(SignatureTypeCheck::MapKey {
+            key: copy_ty_for_world(key, meter)?,
+            bounds: copy_bounds_for_world(bounds, meter)?,
+            names: copy_names_for_world(names, meter)?,
+            span,
+        })
+    })?;
+    push_signature_check(meter, checks, capacity, check)
+}
+
+fn push_signature_check<M: Producer>(
+    meter: &M,
+    checks: &mut Vec<SignatureTypeCheck>,
+    capacity: &mut u64,
+    check: SignatureTypeCheck,
+) -> Result<(), M::Error> {
+    meter.grow(checks, capacity, 1)?;
+    checks.push(check);
+    Ok(())
 }

@@ -7,56 +7,17 @@ mod structure;
 mod terms;
 mod transactions;
 
-use super::super::*;
+use std::cell::{Cell, RefCell};
+use std::fmt::Debug;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::types::materialize::Controlled;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
     LOGICAL_SLOT_BYTES,
 };
-use std::cell::{Cell, RefCell};
-use std::fmt::Debug;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
-pub(super) fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-pub(super) fn boundary<T>(
-    work: u64,
-    storage: u64,
-    run: impl Fn(&dyn Budget) -> Result<T, CompilerError>,
-    check: impl Fn(T),
-) {
-    for (w, s) in [(work, storage), (work + 1, storage + 1)] {
-        let budget = limited(w, s);
-        check(run(&budget).unwrap());
-        assert_eq!(
-            budget.usage(),
-            CompilerUsage {
-                work,
-                storage,
-                ..CompilerUsage::default()
-            }
-        );
-    }
-    for (w, s) in [(work - 1, storage), (work, storage - 1)] {
-        let budget = limited(w, s);
-        let result = run(&budget);
-        assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-        assert!(matches!(
-            budget.stop_reason(),
-            Some(CompilerError::BudgetExceeded { .. })
-        ));
-    }
-}
+use super::super::*;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Stop {
@@ -141,6 +102,47 @@ impl Budget for StopBudget {
         let admission = self.admissions.get() + 1;
         self.admissions.set(admission);
         self.stop(StopAt::Admission(admission))
+    }
+}
+
+pub(super) fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+pub(super) fn boundary<T>(
+    work: u64,
+    storage: u64,
+    run: impl Fn(&dyn Budget) -> Result<T, CompilerError>,
+    check: impl Fn(T),
+) {
+    for (w, s) in [(work, storage), (work + 1, storage + 1)] {
+        let budget = limited(w, s);
+        check(run(&budget).unwrap());
+        assert_eq!(
+            budget.usage(),
+            CompilerUsage {
+                work,
+                storage,
+                ..CompilerUsage::default()
+            }
+        );
+    }
+    for (w, s) in [(work - 1, storage), (work, storage - 1)] {
+        let budget = limited(w, s);
+        let result = run(&budget);
+        assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        assert!(matches!(
+            budget.stop_reason(),
+            Some(CompilerError::BudgetExceeded { .. })
+        ));
     }
 }
 

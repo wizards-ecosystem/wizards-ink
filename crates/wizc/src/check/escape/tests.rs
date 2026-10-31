@@ -1,8 +1,9 @@
+mod metering;
+
 use super::*;
+
 use crate::compiler_control::CompilerControl;
 use crate::span::Span;
-
-mod metering;
 
 fn append(module: &mut ast::Module, kind: ExprKind) -> ExprId {
     let id = ExprId(module.exprs.len() as u32);

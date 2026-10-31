@@ -10,6 +10,10 @@
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
+const URI: &str = "file:///main.wzi";
+const TYPES_URI: &str = "file:///types.wzi";
+const PROGRAM: &str = "fn greet(name: String) uses io {\n    print(\"hello, {name}\")\n}\n\nfn main() uses io {\n    greet(\"world\")\n}\n";
+
 /// One conversation with the server, framed the way LSP frames it.
 fn talk(messages: &[serde_json::Value]) -> Output {
     let mut framed = Vec::new();
@@ -130,10 +134,6 @@ fn at(uri: &str, line: u32, character: u32) -> serde_json::Value {
         "position": { "line": line, "character": character },
     })
 }
-
-const URI: &str = "file:///main.wzi";
-const TYPES_URI: &str = "file:///types.wzi";
-const PROGRAM: &str = "fn greet(name: String) uses io {\n    print(\"hello, {name}\")\n}\n\nfn main() uses io {\n    greet(\"world\")\n}\n";
 
 #[test]
 fn the_server_answers_every_request_it_is_given() {

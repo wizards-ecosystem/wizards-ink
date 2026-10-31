@@ -1,3 +1,5 @@
+use super::*;
+
 use std::cell::Cell;
 use std::io::Cursor;
 
@@ -7,7 +9,9 @@ use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, Com
 use crate::lsp::transport::{Cancellations, request_failed};
 use crate::queries::QueryError;
 
-use super::*;
+fn cancel_with(id: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": id } })
+}
 
 #[test]
 fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
@@ -209,10 +213,6 @@ fn a_cancellation_after_retirement_reaches_nothing_and_a_stale_handle_reaches_no
     assert_eq!(third.poll(), Ok(()));
     cancellations.observe(&cancel_with(json!(1)));
     assert_eq!(third.poll(), Err(CompilerError::Cancelled));
-}
-
-fn cancel_with(id: Value) -> Value {
-    json!({ "jsonrpc": "2.0", "method": "$/cancelRequest", "params": { "id": id } })
 }
 
 #[test]

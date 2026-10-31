@@ -7,10 +7,10 @@ use crate::compiler_control::materialize::Budget;
 
 use super::FnEffects;
 
+const KEY_BYTES: usize = 8;
+
 /// A bound function slot: the scope body that owns it and its local index.
 pub(super) type SlotKey = (Option<ExprId>, u32);
-
-const KEY_BYTES: usize = 8;
 
 /// What every bound function slot is known to do, owned by one walk, and
 /// what every row variable of the walked body holds: the function values

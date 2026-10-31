@@ -1,10 +1,14 @@
-use super::CheckResult;
 use crate::check::transaction::retire::{
     self, FixedRetirement, Publication, Retirement, TransferredVec, prepare_transfer,
 };
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerError, logical_capacity_growth};
 use crate::db::phase::scan::character;
+
+use super::CheckResult;
+
+pub(super) type BorrowedCandidates<'borrowed_candidate, T> =
+    Scratch<BorrowedCandidate<'borrowed_candidate, T>>;
 
 #[must_use = "finish the admitted scratch collection"]
 pub(super) struct Scratch<T> {
@@ -43,12 +47,12 @@ impl<T: Retirement> Scratch<T> {
         self.finish_in(budget, result)
     }
 
-    fn finish_in<R: Copy>(self, budget: &dyn Budget, result: CheckResult<R>) -> CheckResult<R> {
-        self.values.finish().finish_in(budget, result)
-    }
-
     fn reject(self, budget: &dyn Budget, error: CompilerError) -> CompilerError {
         self.values.finish().reject_in(budget, error)
+    }
+
+    fn finish_in<R: Copy>(self, budget: &dyn Budget, result: CheckResult<R>) -> CheckResult<R> {
+        self.values.finish().finish_in(budget, result)
     }
 }
 
@@ -62,26 +66,6 @@ impl<T: Publication> Scratch<T> {
             .try_push_with(budget, || prepare_transfer::<T>(budget)?.create(make))
     }
 }
-
-#[derive(Clone, Copy)]
-pub(super) struct BorrowedCandidate<'name, T> {
-    pub(super) name: &'name str,
-    pub(super) rank: u8,
-    pub(super) payload: T,
-}
-
-impl<T: FixedRetirement> FixedRetirement for BorrowedCandidate<'_, T> {
-    const RETIREMENT_WORK: u64 = 3 + T::RETIREMENT_WORK;
-}
-
-impl<T: Retirement> Retirement for BorrowedCandidate<'_, T> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
-        retire::record(budget, [&self.name, &self.rank, &self.payload])
-    }
-}
-
-pub(super) type BorrowedCandidates<'borrowed_candidate, T> =
-    Scratch<BorrowedCandidate<'borrowed_candidate, T>>;
 
 impl<'name, T: FixedRetirement + Retirement> Scratch<BorrowedCandidate<'name, T>> {
     pub(super) fn push_candidate(
@@ -124,16 +108,58 @@ impl<'name, T: FixedRetirement + Retirement> Scratch<BorrowedCandidate<'name, T>
     }
 }
 
-fn codepoints(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<u32>> {
-    Scratch::collect(budget, |values| {
-        let mut offset = 0;
-        while let Some(value) = character(budget, text, offset)? {
-            values.push_with(budget, || u32::from(value))?;
-            offset = offset
-                .checked_add(value.len_utf8())
-                .ok_or_else(|| budget.overflow_error())?;
-        }
-        Ok(())
+#[derive(Clone, Copy)]
+pub(super) struct BorrowedCandidate<'name, T> {
+    pub(super) name: &'name str,
+    pub(super) rank: u8,
+    pub(super) payload: T,
+}
+
+impl<T: FixedRetirement> FixedRetirement for BorrowedCandidate<'_, T> {
+    const RETIREMENT_WORK: u64 = 3 + T::RETIREMENT_WORK;
+}
+
+impl<T: Retirement> Retirement for BorrowedCandidate<'_, T> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
+        retire::record(budget, [&self.name, &self.rank, &self.payload])
+    }
+}
+
+pub(super) fn near_in(
+    budget: &dyn Budget,
+    candidate: &str,
+    written: &str,
+) -> CheckResult<Option<usize>> {
+    if crate::compiler_control::materialize::text_eq(budget, candidate, written)?
+        || written.len() <= 2
+    {
+        return Ok(None);
+    }
+    budget.poll()?;
+    let folded = lowercase_edit_distance(budget, candidate, written)?
+        .checked_mul(2)
+        .ok_or_else(|| budget.overflow_error())?;
+    let exact = edit_distance_in(budget, candidate, written)?
+        .checked_mul(2)
+        .ok_or_else(|| budget.overflow_error())?;
+    let distance = folded
+        .min(exact)
+        .checked_add(usize::from(folded < exact))
+        .ok_or_else(|| budget.overflow_error())?;
+    Ok((distance <= 4).then_some(distance))
+}
+
+pub(super) fn edit_distance_in(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
+    exact_edit_distance(budget, left, right)
+}
+
+fn lowercase_edit_distance(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
+    let left = lowercase_text(budget, left)?;
+    left.with(budget, |left| {
+        let right = lowercase_text(budget, right)?;
+        right.with(budget, |right| {
+            exact_edit_distance(budget, &left[0], &right[0])
+        })
     })
 }
 
@@ -212,42 +238,17 @@ fn lowercase_text(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<String
     })
 }
 
-fn lowercase_edit_distance(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
-    let left = lowercase_text(budget, left)?;
-    left.with(budget, |left| {
-        let right = lowercase_text(budget, right)?;
-        right.with(budget, |right| {
-            exact_edit_distance(budget, &left[0], &right[0])
-        })
+fn codepoints(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<u32>> {
+    Scratch::collect(budget, |values| {
+        let mut offset = 0;
+        while let Some(value) = character(budget, text, offset)? {
+            values.push_with(budget, || u32::from(value))?;
+            offset = offset
+                .checked_add(value.len_utf8())
+                .ok_or_else(|| budget.overflow_error())?;
+        }
+        Ok(())
     })
-}
-
-pub(super) fn edit_distance_in(budget: &dyn Budget, left: &str, right: &str) -> CheckResult<usize> {
-    exact_edit_distance(budget, left, right)
-}
-
-pub(super) fn near_in(
-    budget: &dyn Budget,
-    candidate: &str,
-    written: &str,
-) -> CheckResult<Option<usize>> {
-    if crate::compiler_control::materialize::text_eq(budget, candidate, written)?
-        || written.len() <= 2
-    {
-        return Ok(None);
-    }
-    budget.poll()?;
-    let folded = lowercase_edit_distance(budget, candidate, written)?
-        .checked_mul(2)
-        .ok_or_else(|| budget.overflow_error())?;
-    let exact = edit_distance_in(budget, candidate, written)?
-        .checked_mul(2)
-        .ok_or_else(|| budget.overflow_error())?;
-    let distance = folded
-        .min(exact)
-        .checked_add(usize::from(folded < exact))
-        .ok_or_else(|| budget.overflow_error())?;
-    Ok((distance <= 4).then_some(distance))
 }
 
 #[cfg(test)]

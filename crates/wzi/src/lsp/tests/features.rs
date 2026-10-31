@@ -1,3 +1,5 @@
+use super::*;
+
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
@@ -13,7 +15,123 @@ use crate::lsp::protocol::ClientCapabilities;
 use crate::queries::QueryError;
 use crate::serve::tests::{PROGRAM, scratch};
 
-use super::*;
+fn fitting_owner_boundary(warm: bool) {
+    const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
+    let file = "untitled:owned-fits";
+    let mut service = crate::queries::Service::new();
+    service.open_buffer(file, HALF.to_string()).unwrap();
+    let position = LspPosition {
+        path: file.to_string(),
+        line: 11,
+        character: 21,
+    };
+    let make_service = || {
+        let mut service = crate::queries::Service::new();
+        service.open_buffer(file, HALF.to_string()).unwrap();
+        service
+    };
+    let run = |service: &crate::queries::Service, request: &CompilerRequest| {
+        crate::lsp::features::fitting(request, service, &position)
+    };
+    let warmup = CompilerRequest::new(CompilerProfile::default());
+    if warm {
+        assert!(!run(&service, &warmup).unwrap().is_empty());
+        warmup.try_publish().unwrap();
+    }
+
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let fits = run(&service, &measured).unwrap();
+    let expected = serde_json::to_value(&fits).unwrap();
+    assert!(!fits.is_empty());
+    let usage = measured.usage();
+    assert!(usage.work > 0);
+    assert!(usage.storage > 0);
+    measured.try_publish().unwrap();
+
+    let exact = CompilerRequest::new(request_profile(usage.work, usage.storage));
+    let cold_exact = (!warm).then(make_service);
+    let exact_service = cold_exact.as_ref().unwrap_or(&service);
+    let fits = run(exact_service, &exact).unwrap();
+    assert_eq!(serde_json::to_value(&fits).unwrap(), expected);
+    assert_eq!(exact.usage(), usage);
+    exact.try_publish().unwrap();
+
+    for (work, storage) in [
+        (usage.work - 1, CompilerLimits::V1.storage),
+        (CompilerLimits::V1.work, usage.storage - 1),
+    ] {
+        let request = CompilerRequest::new(request_profile(work, storage));
+        let cold_refusal = (!warm).then(make_service);
+        let refusal_service = cold_refusal.as_ref().unwrap_or(&service);
+        let Err(failure) = run(refusal_service, &request) else {
+            panic!("a one-under fitting query must be refused")
+        };
+        assert!(matches!(
+            failure,
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(run(refusal_service, &request).err(), Some(failure.clone()));
+        let QueryError::Compiler(error) = failure else {
+            unreachable!()
+        };
+        assert_eq!(request.try_publish(), Err(error));
+    }
+
+    let cold_cancelled = (!warm).then(make_service);
+    let cancelled_service = cold_cancelled.as_ref().unwrap_or(&service);
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    assert!(cancelled.cancel_handle().cancel());
+    assert!(matches!(
+        run(cancelled_service, &cancelled),
+        Err(QueryError::Compiler(CompilerError::Cancelled))
+    ));
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    for observed in [&service, exact_service, cancelled_service] {
+        let inspect = CompilerRequest::new(CompilerProfile::default());
+        let session = observed.for_file_with_request(&inspect, file).unwrap();
+        assert_eq!(session.source(file).unwrap(), Some(HALF));
+    }
+}
+
+fn assert_callable_text(text: &str, inferred: bool, expanded: bool) {
+    assert!(
+        text.contains(if inferred {
+            "Inferred authority: io"
+        } else {
+            "Inferred authority: none"
+        }),
+        "{text}"
+    );
+    assert!(
+        text.contains(if expanded {
+            "Declared ceiling: uses: audit, io"
+        } else {
+            "Declared ceiling: uses: io"
+        }),
+        "{text}"
+    );
+    assert!(
+        text.contains(if expanded {
+            "Reserved headroom: audit, io"
+        } else if inferred {
+            "Reserved headroom: none"
+        } else {
+            "Reserved headroom: io"
+        }),
+        "{text}"
+    );
+    assert!(
+        text.contains(if inferred {
+            "Behavior: state"
+        } else {
+            "Behavior: none"
+        }),
+        "{text}"
+    );
+    assert!(!text.contains("Callable facts incomplete"), "{text}");
+    assert!(text.contains("where pending cancellation is also delivered"));
+    assert!(text.contains("this summary does not bound synchronous host-callback duration"));
+}
 
 #[test]
 fn typed_completion_reaches_answer_admission_and_zero_bytes_stays_sticky() {
@@ -1013,84 +1131,6 @@ fn completion_projection_has_exact_work_and_storage_boundaries() {
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 }
 
-fn fitting_owner_boundary(warm: bool) {
-    const HALF: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn label() -> String {\n    \"x\"\n}\n\nfn main() uses io {\n    let n = 3\n    let s = \"y\"\n    let total: Int = \n    print(\"{total}{s}{label()}\")\n}\n";
-    let file = "untitled:owned-fits";
-    let mut service = crate::queries::Service::new();
-    service.open_buffer(file, HALF.to_string()).unwrap();
-    let position = LspPosition {
-        path: file.to_string(),
-        line: 11,
-        character: 21,
-    };
-    let make_service = || {
-        let mut service = crate::queries::Service::new();
-        service.open_buffer(file, HALF.to_string()).unwrap();
-        service
-    };
-    let run = |service: &crate::queries::Service, request: &CompilerRequest| {
-        crate::lsp::features::fitting(request, service, &position)
-    };
-    let warmup = CompilerRequest::new(CompilerProfile::default());
-    if warm {
-        assert!(!run(&service, &warmup).unwrap().is_empty());
-        warmup.try_publish().unwrap();
-    }
-
-    let measured = CompilerRequest::new(CompilerProfile::default());
-    let fits = run(&service, &measured).unwrap();
-    let expected = serde_json::to_value(&fits).unwrap();
-    assert!(!fits.is_empty());
-    let usage = measured.usage();
-    assert!(usage.work > 0);
-    assert!(usage.storage > 0);
-    measured.try_publish().unwrap();
-
-    let exact = CompilerRequest::new(request_profile(usage.work, usage.storage));
-    let cold_exact = (!warm).then(make_service);
-    let exact_service = cold_exact.as_ref().unwrap_or(&service);
-    let fits = run(exact_service, &exact).unwrap();
-    assert_eq!(serde_json::to_value(&fits).unwrap(), expected);
-    assert_eq!(exact.usage(), usage);
-    exact.try_publish().unwrap();
-
-    for (work, storage) in [
-        (usage.work - 1, CompilerLimits::V1.storage),
-        (CompilerLimits::V1.work, usage.storage - 1),
-    ] {
-        let request = CompilerRequest::new(request_profile(work, storage));
-        let cold_refusal = (!warm).then(make_service);
-        let refusal_service = cold_refusal.as_ref().unwrap_or(&service);
-        let Err(failure) = run(refusal_service, &request) else {
-            panic!("a one-under fitting query must be refused")
-        };
-        assert!(matches!(
-            failure,
-            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
-        ));
-        assert_eq!(run(refusal_service, &request).err(), Some(failure.clone()));
-        let QueryError::Compiler(error) = failure else {
-            unreachable!()
-        };
-        assert_eq!(request.try_publish(), Err(error));
-    }
-
-    let cold_cancelled = (!warm).then(make_service);
-    let cancelled_service = cold_cancelled.as_ref().unwrap_or(&service);
-    let cancelled = CompilerRequest::new(CompilerProfile::default());
-    assert!(cancelled.cancel_handle().cancel());
-    assert!(matches!(
-        run(cancelled_service, &cancelled),
-        Err(QueryError::Compiler(CompilerError::Cancelled))
-    ));
-    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
-    for observed in [&service, exact_service, cancelled_service] {
-        let inspect = CompilerRequest::new(CompilerProfile::default());
-        let session = observed.for_file_with_request(&inspect, file).unwrap();
-        assert_eq!(session.source(file).unwrap(), Some(HALF));
-    }
-}
-
 #[test]
 fn fitting_retires_the_hole_while_transferring_fits_at_exact_boundaries() {
     fitting_owner_boundary(false);
@@ -1641,46 +1681,6 @@ fn completion_puts_what_would_fit_first() {
         items.iter().all(|item| item.get("preselect").is_none()),
         "a baseline client did not advertise preselect support: {items:?}"
     );
-}
-
-fn assert_callable_text(text: &str, inferred: bool, expanded: bool) {
-    assert!(
-        text.contains(if inferred {
-            "Inferred authority: io"
-        } else {
-            "Inferred authority: none"
-        }),
-        "{text}"
-    );
-    assert!(
-        text.contains(if expanded {
-            "Declared ceiling: uses: audit, io"
-        } else {
-            "Declared ceiling: uses: io"
-        }),
-        "{text}"
-    );
-    assert!(
-        text.contains(if expanded {
-            "Reserved headroom: audit, io"
-        } else if inferred {
-            "Reserved headroom: none"
-        } else {
-            "Reserved headroom: io"
-        }),
-        "{text}"
-    );
-    assert!(
-        text.contains(if inferred {
-            "Behavior: state"
-        } else {
-            "Behavior: none"
-        }),
-        "{text}"
-    );
-    assert!(!text.contains("Callable facts incomplete"), "{text}");
-    assert!(text.contains("where pending cancellation is also delivered"));
-    assert!(text.contains("this summary does not bound synchronous host-callback duration"));
 }
 
 #[test]

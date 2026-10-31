@@ -9,6 +9,22 @@ use wizc::interp::ModuleUnit;
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
+type RunMain = fn(
+    &wizc::check::Checked,
+    &[ModuleUnit<'_>],
+    Vec<String>,
+    u64,
+    &mut dyn std::io::Write,
+) -> Result<(), String>;
+
+/// What one run showed: its output and its rendered failure.
+#[cfg(not(target_family = "wasm"))]
+#[derive(PartialEq, Eq, Debug)]
+struct Observed {
+    stdout: String,
+    failure: Option<String>,
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
@@ -23,14 +39,6 @@ fn run(source: &str) -> (String, String) {
 fn walk(source: &str) -> String {
     run_on(source, wizc::interp::run_main).1
 }
-
-type RunMain = fn(
-    &wizc::check::Checked,
-    &[ModuleUnit<'_>],
-    Vec<String>,
-    u64,
-    &mut dyn std::io::Write,
-) -> Result<(), String>;
 
 fn run_on(source: &str, run_main: RunMain) -> (String, String) {
     let source = source.to_string();
@@ -82,6 +90,96 @@ fn diagnostics(source: &str) -> Vec<String> {
         .iter()
         .map(|d| format!("{}: {}", d.code, d.message))
         .collect()
+}
+
+/// Runs a program on the VM and natively, which must agree, and returns the
+/// native run with the native transitions it made.
+#[cfg(not(target_family = "wasm"))]
+fn native_transitions(source: &str) -> (Observed, wizc::native::NativeTransitions) {
+    let (observed, transitions, _) =
+        native_run(source, wizc::execution::ExecutionProfile::default());
+    (observed, transitions)
+}
+
+/// Runs a program on the VM and natively under `profile`, each with memory
+/// counters, which must agree on what they show, and returns the native run
+/// with its transitions and both runs' counters, VM first.
+#[cfg(not(target_family = "wasm"))]
+fn native_run(
+    source: &str,
+    profile: wizc::execution::ExecutionProfile,
+) -> (
+    Observed,
+    wizc::native::NativeTransitions,
+    [wizc::memory::RuntimeCounters; 2],
+) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units = units(&modules);
+    let program = vm::compile(&checked, &units).expect("program compiles");
+    let native = wizc::native::NativeProgram::compile(&program).expect("program lowers natively");
+    let main = checked.main_fn().expect("program main");
+    native
+        .require_native_hot_paths(&program, program.fn_body(main).expect("main body"))
+        .expect("the hot path is native");
+    let observe = |native: Option<&wizc::native::NativeProgram>| {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let failure = {
+            let mut driver = wizc::runtime::ProductionDriver::new(
+                Vec::new(),
+                wizc::interp::eval::TEST_SEED,
+                &mut stdout,
+                &mut stderr,
+            );
+            let mut machine = match native {
+                Some(native) => vm::Vm::new_native_with_profile(
+                    &program,
+                    &checked,
+                    &mut driver,
+                    native,
+                    profile,
+                ),
+                None => vm::Vm::new_with_profile(&program, &checked, &mut driver, profile),
+            }
+            .expect("program matches its check");
+            machine
+                .call_named_fn(main)
+                .err()
+                .map(|panic| wizc::interp::render_panic(&panic, &units))
+        };
+        assert!(stderr.is_empty());
+        Observed {
+            stdout: String::from_utf8(stdout).expect("utf-8 output"),
+            failure,
+        }
+    };
+    let on_vm = observe(None);
+    wizc::native::reset_transitions();
+    let natively = observe(Some(&native));
+    let transitions = wizc::native::transitions();
+    assert_eq!(natively, on_vm);
+    let counted = |native: Option<&wizc::native::NativeProgram>| {
+        wizc::memory::reset_runtime_counters();
+        let observed = observe(native);
+        let counters = wizc::memory::runtime_counters();
+        wizc::memory::stop_runtime_counters();
+        assert_eq!(observed, on_vm);
+        counters
+    };
+    let counters = [counted(None), counted(Some(&native))];
+    (natively, transitions, counters)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn depth_profile(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
+    wizc::execution::ExecutionOptions { max_call_depth }
+        .validate()
+        .expect("a supported profile")
 }
 
 #[test]
@@ -452,97 +550,6 @@ fn a_failing_task_cancels_what_it_started_itself() {
     assert!(panic.starts_with("panic: boom"), "{panic}");
 }
 
-/// What one run showed: its output and its rendered failure.
-#[cfg(not(target_family = "wasm"))]
-#[derive(PartialEq, Eq, Debug)]
-struct Observed {
-    stdout: String,
-    failure: Option<String>,
-}
-
-/// Runs a program on the VM and natively, which must agree, and returns the
-/// native run with the native transitions it made.
-#[cfg(not(target_family = "wasm"))]
-fn native_transitions(source: &str) -> (Observed, wizc::native::NativeTransitions) {
-    let (observed, transitions, _) =
-        native_run(source, wizc::execution::ExecutionProfile::default());
-    (observed, transitions)
-}
-
-/// Runs a program on the VM and natively under `profile`, each with memory
-/// counters, which must agree on what they show, and returns the native run
-/// with its transitions and both runs' counters, VM first.
-#[cfg(not(target_family = "wasm"))]
-fn native_run(
-    source: &str,
-    profile: wizc::execution::ExecutionProfile,
-) -> (
-    Observed,
-    wizc::native::NativeTransitions,
-    [wizc::memory::RuntimeCounters; 2],
-) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    let units = units(&modules);
-    let program = vm::compile(&checked, &units).expect("program compiles");
-    let native = wizc::native::NativeProgram::compile(&program).expect("program lowers natively");
-    let main = checked.main_fn().expect("program main");
-    native
-        .require_native_hot_paths(&program, program.fn_body(main).expect("main body"))
-        .expect("the hot path is native");
-    let observe = |native: Option<&wizc::native::NativeProgram>| {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let failure = {
-            let mut driver = wizc::runtime::ProductionDriver::new(
-                Vec::new(),
-                wizc::interp::eval::TEST_SEED,
-                &mut stdout,
-                &mut stderr,
-            );
-            let mut machine = match native {
-                Some(native) => vm::Vm::new_native_with_profile(
-                    &program,
-                    &checked,
-                    &mut driver,
-                    native,
-                    profile,
-                ),
-                None => vm::Vm::new_with_profile(&program, &checked, &mut driver, profile),
-            }
-            .expect("program matches its check");
-            machine
-                .call_named_fn(main)
-                .err()
-                .map(|panic| wizc::interp::render_panic(&panic, &units))
-        };
-        assert!(stderr.is_empty());
-        Observed {
-            stdout: String::from_utf8(stdout).expect("utf-8 output"),
-            failure,
-        }
-    };
-    let on_vm = observe(None);
-    wizc::native::reset_transitions();
-    let natively = observe(Some(&native));
-    let transitions = wizc::native::transitions();
-    assert_eq!(natively, on_vm);
-    let counted = |native: Option<&wizc::native::NativeProgram>| {
-        wizc::memory::reset_runtime_counters();
-        let observed = observe(native);
-        let counters = wizc::memory::runtime_counters();
-        wizc::memory::stop_runtime_counters();
-        assert_eq!(observed, on_vm);
-        counters
-    };
-    let counters = [counted(None), counted(Some(&native))];
-    (natively, transitions, counters)
-}
-
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn native_spawns_do_not_export_their_parent() {
@@ -684,376 +691,6 @@ fn a_childs_first_chunk_drops_within_the_deferred_budget() {
     );
     within_budget(&vm);
     within_budget(&native);
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn depth_profile(max_call_depth: u32) -> wizc::execution::ExecutionProfile {
-    wizc::execution::ExecutionOptions { max_call_depth }
-        .validate()
-        .expect("a supported profile")
-}
-
-/// The ownership-transition model of a task handoff ([ADR-0132]). It imports
-/// nothing from the runtime: it states the protocol as a four-state machine,
-/// checks its invariants over every bounded interleaving, and predicts what
-/// the runtime fixtures below must print.
-mod handoff_model {
-    use std::collections::HashSet;
-
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum State {
-        SenderOwned,
-        InFlight,
-        ReceiverOwned,
-        Retired,
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum Owner {
-        Sender,
-        Store,
-        Receiver,
-        /// The scope that started a task owns its result until a join takes
-        /// it or the scope exits.
-        Scope,
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum Handoff {
-        /// A channel of capacity zero: the store is the waiting receiver's
-        /// delivery, which only that receiver can take.
-        Rendezvous,
-        /// A channel with room: the store is its buffer.
-        Buffered,
-        /// A value a spawned task captures: the store is the pending task.
-        SpawnArgument,
-        /// A spawned task's result: the store is the scope that started it.
-        TaskResult,
-    }
-
-    pub(crate) const HANDOFFS: [Handoff; 4] = [
-        Handoff::Rendezvous,
-        Handoff::Buffered,
-        Handoff::SpawnArgument,
-        Handoff::TaskResult,
-    ];
-
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum Party {
-        Sender,
-        Receiver,
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) enum Event {
-        /// The store accepts the value: a send completes, a spawn registers
-        /// its task, a task returns.
-        Commit,
-        /// The receiving side takes it: a receive returns, the task starts,
-        /// a join returns.
-        Take,
-        /// Its owner closes it on purpose.
-        Close,
-        Cancel(Party),
-        Panic(Party),
-        /// The channel closes.
-        ChannelClose,
-        /// The store refuses the value: a send on a closed channel, a spawn
-        /// refused admission.
-        Reject,
-        /// The store's last reference goes: a channel's last handle dropped.
-        Abandon,
-        /// The scope that started the task exits, after its children and,
-        /// on every exit, after the owners its body acquired.
-        ScopeExit,
-    }
-
-    pub(crate) const EVENTS: [Event; 11] = [
-        Event::Commit,
-        Event::Take,
-        Event::Close,
-        Event::Cancel(Party::Sender),
-        Event::Cancel(Party::Receiver),
-        Event::Panic(Party::Sender),
-        Event::Panic(Party::Receiver),
-        Event::ChannelClose,
-        Event::Reject,
-        Event::Abandon,
-        Event::ScopeExit,
-    ];
-
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-    pub(crate) struct Machine {
-        pub handoff: Handoff,
-        pub state: State,
-        pub closed: bool,
-        /// Which side is gone: a failed or finished party owns nothing more.
-        pub sender_live: bool,
-        pub receiver_live: bool,
-        pub discharges: u32,
-        pub closer: Option<Owner>,
-    }
-
-    impl Machine {
-        pub(crate) fn new(handoff: Handoff) -> Self {
-            Self {
-                handoff,
-                state: State::SenderOwned,
-                closed: false,
-                sender_live: true,
-                receiver_live: true,
-                discharges: 0,
-                closer: None,
-            }
-        }
-
-        pub(crate) fn owner(&self) -> Option<Owner> {
-            match self.state {
-                State::SenderOwned => Some(Owner::Sender),
-                State::InFlight => Some(self.store()),
-                State::ReceiverOwned => Some(Owner::Receiver),
-                State::Retired => None,
-            }
-        }
-
-        fn store(&self) -> Owner {
-            match self.handoff {
-                Handoff::TaskResult => Owner::Scope,
-                _ => Owner::Store,
-            }
-        }
-
-        fn retire(&mut self, by: Owner) {
-            self.state = State::Retired;
-            self.discharges += 1;
-            self.closer = Some(by);
-        }
-
-        /// Whether the protocol lets `event` happen now.
-        pub(crate) fn admits(&self, event: Event) -> bool {
-            let channel = matches!(self.handoff, Handoff::Rendezvous | Handoff::Buffered);
-            match event {
-                Event::Commit => {
-                    self.state == State::SenderOwned
-                        && self.sender_live
-                        && !(channel && self.closed)
-                        // A rendezvous completes only into a waiting receiver.
-                        && (self.handoff != Handoff::Rendezvous || self.receiver_live)
-                }
-                Event::Take => self.state == State::InFlight && self.receiver_live,
-                Event::Close => self.state == State::ReceiverOwned && self.receiver_live,
-                Event::Cancel(Party::Sender) | Event::Panic(Party::Sender) => self.sender_live,
-                Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver) => {
-                    self.receiver_live
-                }
-                Event::ChannelClose => channel && !self.closed,
-                Event::Reject => {
-                    self.state == State::SenderOwned
-                        && self.sender_live
-                        && match self.handoff {
-                            Handoff::Rendezvous | Handoff::Buffered => self.closed,
-                            Handoff::SpawnArgument => true,
-                            Handoff::TaskResult => false,
-                        }
-                }
-                Event::Abandon => {
-                    self.state == State::InFlight
-                        && match self.handoff {
-                            // The delivery belongs to its receiver, which is
-                            // the one thing that can end it.
-                            Handoff::Rendezvous => false,
-                            Handoff::Buffered => true,
-                            // Dropping a task handle leaves the result with its scope.
-                            Handoff::SpawnArgument | Handoff::TaskResult => false,
-                        }
-                }
-                Event::ScopeExit => {
-                    self.handoff == Handoff::TaskResult && self.state != State::SenderOwned
-                }
-            }
-        }
-
-        pub(crate) fn step(&mut self, event: Event) {
-            assert!(self.admits(event), "{self:?} does not admit {event:?}");
-            match (self.state, event) {
-                (State::SenderOwned, Event::Commit) => self.state = State::InFlight,
-                (State::SenderOwned, Event::Reject) => {
-                    self.sender_live = false;
-                    self.retire(Owner::Sender);
-                }
-                (
-                    State::SenderOwned,
-                    Event::Cancel(Party::Sender) | Event::Panic(Party::Sender),
-                ) => {
-                    self.sender_live = false;
-                    self.retire(Owner::Sender);
-                }
-                (State::InFlight, Event::Take) => self.state = State::ReceiverOwned,
-                (State::InFlight, Event::Abandon) => self.retire(Owner::Store),
-                (State::InFlight, Event::ScopeExit) => self.retire(Owner::Scope),
-                (_, Event::ScopeExit) => {}
-                // A delivery the receiver never took, and a task that never
-                // started, are closed by the receiving side as it unwinds.
-                (
-                    State::InFlight,
-                    Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver),
-                ) if matches!(self.handoff, Handoff::Rendezvous | Handoff::SpawnArgument) => {
-                    self.receiver_live = false;
-                    self.retire(Owner::Store);
-                }
-                (State::ReceiverOwned, Event::Close) => self.retire(Owner::Receiver),
-                (
-                    State::ReceiverOwned,
-                    Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver),
-                ) => {
-                    self.receiver_live = false;
-                    self.retire(Owner::Receiver);
-                }
-                (_, Event::ChannelClose) => self.closed = true,
-                (_, Event::Cancel(Party::Sender) | Event::Panic(Party::Sender)) => {
-                    self.sender_live = false;
-                }
-                (_, Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver)) => {
-                    self.receiver_live = false;
-                }
-                (state, event) => unreachable!("{state:?} admitted {event:?}"),
-            }
-            self.check();
-        }
-
-        /// Exactly one owner until the value retires, and one discharge after.
-        pub(crate) fn check(&self) {
-            match self.state {
-                State::Retired => {
-                    assert_eq!(self.discharges, 1, "{self:?}");
-                    assert!(self.owner().is_none());
-                }
-                _ => {
-                    assert_eq!(self.discharges, 0, "{self:?}");
-                    assert!(self.owner().is_some());
-                }
-            }
-        }
-
-        /// The termination protocol: every party and store that still exists
-        /// retires, and whatever it owns is closed by it.
-        pub(crate) fn quiesce(&mut self) {
-            match self.state {
-                State::SenderOwned => self.retire(Owner::Sender),
-                State::InFlight => self.retire(self.store()),
-                State::ReceiverOwned => self.retire(Owner::Receiver),
-                State::Retired => {}
-            }
-            self.sender_live = false;
-            self.receiver_live = false;
-            self.check();
-        }
-
-        /// Whether a failure of `party` is visible: the sender until its
-        /// commit, the receiver until it closes the value. A spawned
-        /// receiver runs only once it has taken the value.
-        fn observed(&self, party: Party) -> bool {
-            match party {
-                Party::Sender => self.state == State::SenderOwned,
-                Party::Receiver => match self.state {
-                    State::ReceiverOwned => true,
-                    _ if self.handoff == Handoff::SpawnArgument => false,
-                    State::Retired => self.closer != Some(Owner::Receiver),
-                    _ => true,
-                },
-            }
-        }
-
-        /// What a guest program can see of the run: ownership and its close,
-        /// each party that unwinds, the channel closing, and the run's
-        /// outcome. The store is invisible.
-        pub(crate) fn observable(handoff: Handoff, events: &[Event]) -> (Vec<Seen>, Outcome) {
-            let mut machine = Self::new(handoff);
-            let mut seen = vec![Seen::SenderOwns];
-            let mut outcome = Outcome::Finished;
-            for &event in events {
-                let failing = match event {
-                    Event::Cancel(party) | Event::Panic(party) => Some(party),
-                    Event::Reject => Some(Party::Sender),
-                    _ => None,
-                }
-                .filter(|&party| machine.observed(party));
-                let before = machine.state;
-                machine.step(event);
-                match machine.state {
-                    State::ReceiverOwned if before != State::ReceiverOwned => {
-                        seen.push(Seen::ReceiverOwns);
-                    }
-                    State::Retired if before != State::Retired => seen.push(Seen::Retired),
-                    _ => {}
-                }
-                if event == Event::ChannelClose {
-                    seen.push(Seen::ChannelClosed);
-                }
-                seen.extend(failing.map(Seen::Unwound));
-                if outcome == Outcome::Finished {
-                    outcome = match event {
-                        Event::Panic(party) => Outcome::Panicked(party),
-                        Event::Cancel(_) => Outcome::Bystander,
-                        Event::Reject => Outcome::Rejected,
-                        _ => Outcome::Finished,
-                    };
-                }
-            }
-            if machine.state != State::Retired {
-                seen.push(Seen::Retired);
-            }
-            machine.quiesce();
-            (seen, outcome)
-        }
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub(crate) enum Seen {
-        SenderOwns,
-        ReceiverOwns,
-        Retired,
-        Unwound(Party),
-        ChannelClosed,
-    }
-
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-    pub(crate) enum Outcome {
-        Finished,
-        Panicked(Party),
-        /// A task outside the handoff panicked, and the cancellation it
-        /// caused is the run's first failure.
-        Bystander,
-        Rejected,
-    }
-
-    /// Every admitted interleaving up to `depth` events, followed by
-    /// quiescence. Returns the distinct reachable machines.
-    pub(crate) fn explore(handoff: Handoff, depth: usize) -> HashSet<Machine> {
-        let mut reached = HashSet::new();
-        let mut frontier = vec![Machine::new(handoff)];
-        for _ in 0..=depth {
-            let mut next = Vec::new();
-            for machine in frontier {
-                machine.check();
-                let mut done = machine;
-                done.quiesce();
-                assert_eq!(done.discharges, 1);
-                if !reached.insert(machine) {
-                    continue;
-                }
-                for event in EVENTS {
-                    if machine.admits(event) {
-                        let mut stepped = machine;
-                        stepped.step(event);
-                        next.push(stepped);
-                    }
-                }
-            }
-            frontier = next;
-        }
-        reached
-    }
 }
 
 #[test]
@@ -1776,4 +1413,367 @@ fn a_buffered_message_left_in_a_deferred_drop_is_still_closed() {
         )),
         "end of main 5000\nretired deep\n"
     );
+}
+
+/// The ownership-transition model of a task handoff ([ADR-0132]). It imports
+/// nothing from the runtime: it states the protocol as a four-state machine,
+/// checks its invariants over every bounded interleaving, and predicts what
+/// the runtime fixtures below must print.
+mod handoff_model {
+    use std::collections::HashSet;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub(crate) enum State {
+        SenderOwned,
+        InFlight,
+        ReceiverOwned,
+        Retired,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub(crate) enum Owner {
+        Sender,
+        Store,
+        Receiver,
+        /// The scope that started a task owns its result until a join takes
+        /// it or the scope exits.
+        Scope,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub(crate) enum Handoff {
+        /// A channel of capacity zero: the store is the waiting receiver's
+        /// delivery, which only that receiver can take.
+        Rendezvous,
+        /// A channel with room: the store is its buffer.
+        Buffered,
+        /// A value a spawned task captures: the store is the pending task.
+        SpawnArgument,
+        /// A spawned task's result: the store is the scope that started it.
+        TaskResult,
+    }
+
+    pub(crate) const HANDOFFS: [Handoff; 4] = [
+        Handoff::Rendezvous,
+        Handoff::Buffered,
+        Handoff::SpawnArgument,
+        Handoff::TaskResult,
+    ];
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub(crate) enum Party {
+        Sender,
+        Receiver,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub(crate) enum Event {
+        /// The store accepts the value: a send completes, a spawn registers
+        /// its task, a task returns.
+        Commit,
+        /// The receiving side takes it: a receive returns, the task starts,
+        /// a join returns.
+        Take,
+        /// Its owner closes it on purpose.
+        Close,
+        Cancel(Party),
+        Panic(Party),
+        /// The channel closes.
+        ChannelClose,
+        /// The store refuses the value: a send on a closed channel, a spawn
+        /// refused admission.
+        Reject,
+        /// The store's last reference goes: a channel's last handle dropped.
+        Abandon,
+        /// The scope that started the task exits, after its children and,
+        /// on every exit, after the owners its body acquired.
+        ScopeExit,
+    }
+
+    pub(crate) const EVENTS: [Event; 11] = [
+        Event::Commit,
+        Event::Take,
+        Event::Close,
+        Event::Cancel(Party::Sender),
+        Event::Cancel(Party::Receiver),
+        Event::Panic(Party::Sender),
+        Event::Panic(Party::Receiver),
+        Event::ChannelClose,
+        Event::Reject,
+        Event::Abandon,
+        Event::ScopeExit,
+    ];
+
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+    pub(crate) struct Machine {
+        pub handoff: Handoff,
+        pub state: State,
+        pub closed: bool,
+        /// Which side is gone: a failed or finished party owns nothing more.
+        pub sender_live: bool,
+        pub receiver_live: bool,
+        pub discharges: u32,
+        pub closer: Option<Owner>,
+    }
+
+    impl Machine {
+        pub(crate) fn new(handoff: Handoff) -> Self {
+            Self {
+                handoff,
+                state: State::SenderOwned,
+                closed: false,
+                sender_live: true,
+                receiver_live: true,
+                discharges: 0,
+                closer: None,
+            }
+        }
+
+        pub(crate) fn owner(&self) -> Option<Owner> {
+            match self.state {
+                State::SenderOwned => Some(Owner::Sender),
+                State::InFlight => Some(self.store()),
+                State::ReceiverOwned => Some(Owner::Receiver),
+                State::Retired => None,
+            }
+        }
+
+        fn store(&self) -> Owner {
+            match self.handoff {
+                Handoff::TaskResult => Owner::Scope,
+                _ => Owner::Store,
+            }
+        }
+
+        fn retire(&mut self, by: Owner) {
+            self.state = State::Retired;
+            self.discharges += 1;
+            self.closer = Some(by);
+        }
+
+        /// Whether the protocol lets `event` happen now.
+        pub(crate) fn admits(&self, event: Event) -> bool {
+            let channel = matches!(self.handoff, Handoff::Rendezvous | Handoff::Buffered);
+            match event {
+                Event::Commit => {
+                    self.state == State::SenderOwned
+                        && self.sender_live
+                        && !(channel && self.closed)
+                        // A rendezvous completes only into a waiting receiver.
+                        && (self.handoff != Handoff::Rendezvous || self.receiver_live)
+                }
+                Event::Take => self.state == State::InFlight && self.receiver_live,
+                Event::Close => self.state == State::ReceiverOwned && self.receiver_live,
+                Event::Cancel(Party::Sender) | Event::Panic(Party::Sender) => self.sender_live,
+                Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver) => {
+                    self.receiver_live
+                }
+                Event::ChannelClose => channel && !self.closed,
+                Event::Reject => {
+                    self.state == State::SenderOwned
+                        && self.sender_live
+                        && match self.handoff {
+                            Handoff::Rendezvous | Handoff::Buffered => self.closed,
+                            Handoff::SpawnArgument => true,
+                            Handoff::TaskResult => false,
+                        }
+                }
+                Event::Abandon => {
+                    self.state == State::InFlight
+                        && match self.handoff {
+                            // The delivery belongs to its receiver, which is
+                            // the one thing that can end it.
+                            Handoff::Rendezvous => false,
+                            Handoff::Buffered => true,
+                            // Dropping a task handle leaves the result with its scope.
+                            Handoff::SpawnArgument | Handoff::TaskResult => false,
+                        }
+                }
+                Event::ScopeExit => {
+                    self.handoff == Handoff::TaskResult && self.state != State::SenderOwned
+                }
+            }
+        }
+
+        pub(crate) fn step(&mut self, event: Event) {
+            assert!(self.admits(event), "{self:?} does not admit {event:?}");
+            match (self.state, event) {
+                (State::SenderOwned, Event::Commit) => self.state = State::InFlight,
+                (State::SenderOwned, Event::Reject) => {
+                    self.sender_live = false;
+                    self.retire(Owner::Sender);
+                }
+                (
+                    State::SenderOwned,
+                    Event::Cancel(Party::Sender) | Event::Panic(Party::Sender),
+                ) => {
+                    self.sender_live = false;
+                    self.retire(Owner::Sender);
+                }
+                (State::InFlight, Event::Take) => self.state = State::ReceiverOwned,
+                (State::InFlight, Event::Abandon) => self.retire(Owner::Store),
+                (State::InFlight, Event::ScopeExit) => self.retire(Owner::Scope),
+                (_, Event::ScopeExit) => {}
+                // A delivery the receiver never took, and a task that never
+                // started, are closed by the receiving side as it unwinds.
+                (
+                    State::InFlight,
+                    Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver),
+                ) if matches!(self.handoff, Handoff::Rendezvous | Handoff::SpawnArgument) => {
+                    self.receiver_live = false;
+                    self.retire(Owner::Store);
+                }
+                (State::ReceiverOwned, Event::Close) => self.retire(Owner::Receiver),
+                (
+                    State::ReceiverOwned,
+                    Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver),
+                ) => {
+                    self.receiver_live = false;
+                    self.retire(Owner::Receiver);
+                }
+                (_, Event::ChannelClose) => self.closed = true,
+                (_, Event::Cancel(Party::Sender) | Event::Panic(Party::Sender)) => {
+                    self.sender_live = false;
+                }
+                (_, Event::Cancel(Party::Receiver) | Event::Panic(Party::Receiver)) => {
+                    self.receiver_live = false;
+                }
+                (state, event) => unreachable!("{state:?} admitted {event:?}"),
+            }
+            self.check();
+        }
+
+        /// Exactly one owner until the value retires, and one discharge after.
+        pub(crate) fn check(&self) {
+            match self.state {
+                State::Retired => {
+                    assert_eq!(self.discharges, 1, "{self:?}");
+                    assert!(self.owner().is_none());
+                }
+                _ => {
+                    assert_eq!(self.discharges, 0, "{self:?}");
+                    assert!(self.owner().is_some());
+                }
+            }
+        }
+
+        /// The termination protocol: every party and store that still exists
+        /// retires, and whatever it owns is closed by it.
+        pub(crate) fn quiesce(&mut self) {
+            match self.state {
+                State::SenderOwned => self.retire(Owner::Sender),
+                State::InFlight => self.retire(self.store()),
+                State::ReceiverOwned => self.retire(Owner::Receiver),
+                State::Retired => {}
+            }
+            self.sender_live = false;
+            self.receiver_live = false;
+            self.check();
+        }
+
+        /// Whether a failure of `party` is visible: the sender until its
+        /// commit, the receiver until it closes the value. A spawned
+        /// receiver runs only once it has taken the value.
+        fn observed(&self, party: Party) -> bool {
+            match party {
+                Party::Sender => self.state == State::SenderOwned,
+                Party::Receiver => match self.state {
+                    State::ReceiverOwned => true,
+                    _ if self.handoff == Handoff::SpawnArgument => false,
+                    State::Retired => self.closer != Some(Owner::Receiver),
+                    _ => true,
+                },
+            }
+        }
+
+        /// What a guest program can see of the run: ownership and its close,
+        /// each party that unwinds, the channel closing, and the run's
+        /// outcome. The store is invisible.
+        pub(crate) fn observable(handoff: Handoff, events: &[Event]) -> (Vec<Seen>, Outcome) {
+            let mut machine = Self::new(handoff);
+            let mut seen = vec![Seen::SenderOwns];
+            let mut outcome = Outcome::Finished;
+            for &event in events {
+                let failing = match event {
+                    Event::Cancel(party) | Event::Panic(party) => Some(party),
+                    Event::Reject => Some(Party::Sender),
+                    _ => None,
+                }
+                .filter(|&party| machine.observed(party));
+                let before = machine.state;
+                machine.step(event);
+                match machine.state {
+                    State::ReceiverOwned if before != State::ReceiverOwned => {
+                        seen.push(Seen::ReceiverOwns);
+                    }
+                    State::Retired if before != State::Retired => seen.push(Seen::Retired),
+                    _ => {}
+                }
+                if event == Event::ChannelClose {
+                    seen.push(Seen::ChannelClosed);
+                }
+                seen.extend(failing.map(Seen::Unwound));
+                if outcome == Outcome::Finished {
+                    outcome = match event {
+                        Event::Panic(party) => Outcome::Panicked(party),
+                        Event::Cancel(_) => Outcome::Bystander,
+                        Event::Reject => Outcome::Rejected,
+                        _ => Outcome::Finished,
+                    };
+                }
+            }
+            if machine.state != State::Retired {
+                seen.push(Seen::Retired);
+            }
+            machine.quiesce();
+            (seen, outcome)
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(crate) enum Seen {
+        SenderOwns,
+        ReceiverOwns,
+        Retired,
+        Unwound(Party),
+        ChannelClosed,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(crate) enum Outcome {
+        Finished,
+        Panicked(Party),
+        /// A task outside the handoff panicked, and the cancellation it
+        /// caused is the run's first failure.
+        Bystander,
+        Rejected,
+    }
+
+    /// Every admitted interleaving up to `depth` events, followed by
+    /// quiescence. Returns the distinct reachable machines.
+    pub(crate) fn explore(handoff: Handoff, depth: usize) -> HashSet<Machine> {
+        let mut reached = HashSet::new();
+        let mut frontier = vec![Machine::new(handoff)];
+        for _ in 0..=depth {
+            let mut next = Vec::new();
+            for machine in frontier {
+                machine.check();
+                let mut done = machine;
+                done.quiesce();
+                assert_eq!(done.discharges, 1);
+                if !reached.insert(machine) {
+                    continue;
+                }
+                for event in EVENTS {
+                    if machine.admits(event) {
+                        let mut stepped = machine;
+                        stepped.step(event);
+                        next.push(stepped);
+                    }
+                }
+            }
+            frontier = next;
+        }
+        reached
+    }
 }

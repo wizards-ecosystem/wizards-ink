@@ -1,7 +1,8 @@
-use super::storage::{ModuleOutput, Result};
-use super::*;
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit};
 use crate::compiler_control::materialize::reserve_vec;
+
+use super::storage::{ModuleOutput, Result};
+use super::*;
 
 struct Pending<T> {
     values: Vec<T>,
@@ -112,6 +113,48 @@ pub(super) fn allocate_temps(
         allocate_body_temps(budget, &mut context, key, body, spawned_from)?;
     }
     bodies.finish(budget)
+}
+
+pub(super) fn pattern_nodes(
+    budget: &dyn Budget,
+    ast: &ast::Module,
+    root: ast::PatId,
+) -> Result<Vec<ast::PatId>> {
+    budget.nodes(1)?;
+    let mut found = admit(budget, 1, Vec::new)?;
+    let mut found_capacity = 0;
+    let mut pending = Pending::new(budget)?;
+    pending.push(budget, || root)?;
+    while let Some(pat) = pending.pop(budget)? {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        let required = found
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut found, &mut found_capacity, required)?;
+        found.push(retire::admit_fixed(budget, || pat)?);
+        match &ast.pat(pat).kind {
+            ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
+                for part in parts.iter().rev() {
+                    budget.work(1)?;
+                    pending.push(budget, || *part)?;
+                }
+            }
+            ast::PatKind::Path {
+                args: Some(args), ..
+            } => {
+                for arg in args.args.iter().rev() {
+                    budget.work(1)?;
+                    pending.push(budget, || arg.pat)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    pending.finish(budget)?;
+    budget.poll()?;
+    Ok(found)
 }
 
 fn allocate_body_temps(
@@ -362,46 +405,4 @@ fn schedule_children(
         }
     }
     Ok(())
-}
-
-pub(super) fn pattern_nodes(
-    budget: &dyn Budget,
-    ast: &ast::Module,
-    root: ast::PatId,
-) -> Result<Vec<ast::PatId>> {
-    budget.nodes(1)?;
-    let mut found = admit(budget, 1, Vec::new)?;
-    let mut found_capacity = 0;
-    let mut pending = Pending::new(budget)?;
-    pending.push(budget, || root)?;
-    while let Some(pat) = pending.pop(budget)? {
-        budget.work(1)?;
-        budget.nodes(1)?;
-        let required = found
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut found, &mut found_capacity, required)?;
-        found.push(retire::admit_fixed(budget, || pat)?);
-        match &ast.pat(pat).kind {
-            ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
-                for part in parts.iter().rev() {
-                    budget.work(1)?;
-                    pending.push(budget, || *part)?;
-                }
-            }
-            ast::PatKind::Path {
-                args: Some(args), ..
-            } => {
-                for arg in args.args.iter().rev() {
-                    budget.work(1)?;
-                    pending.push(budget, || arg.pat)?;
-                }
-            }
-            _ => {}
-        }
-    }
-    pending.finish(budget)?;
-    budget.poll()?;
-    Ok(found)
 }

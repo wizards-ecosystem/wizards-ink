@@ -39,6 +39,31 @@ use table::Table;
 
 const MAX_CLAUSES: usize = 32;
 
+trait DiagnosticSlots {
+    fn len(&self) -> usize;
+    fn diagnostics_mut(&mut self, index: usize) -> &mut Vec<Diagnostic>;
+}
+
+impl DiagnosticSlots for [Vec<Diagnostic>] {
+    fn len(&self) -> usize {
+        <[Vec<Diagnostic>]>::len(self)
+    }
+
+    fn diagnostics_mut(&mut self, index: usize) -> &mut Vec<Diagnostic> {
+        &mut self[index]
+    }
+}
+
+impl DiagnosticSlots for [ModuleTables] {
+    fn len(&self) -> usize {
+        <[ModuleTables]>::len(self)
+    }
+
+    fn diagnostics_mut(&mut self, index: usize) -> &mut Vec<Diagnostic> {
+        &mut self[index].diagnostics
+    }
+}
+
 /// Reports types that cannot hold a value because their recursion cannot bottom out.
 pub fn check(
     request: &CompilerRequest,
@@ -84,31 +109,6 @@ pub(crate) fn check_tables_in(
     storage: &[TableStorage],
 ) -> Result<(), CompilerError> {
     check_slots(budget, world, tables, storage)
-}
-
-trait DiagnosticSlots {
-    fn len(&self) -> usize;
-    fn diagnostics_mut(&mut self, index: usize) -> &mut Vec<Diagnostic>;
-}
-
-impl DiagnosticSlots for [Vec<Diagnostic>] {
-    fn len(&self) -> usize {
-        <[Vec<Diagnostic>]>::len(self)
-    }
-
-    fn diagnostics_mut(&mut self, index: usize) -> &mut Vec<Diagnostic> {
-        &mut self[index]
-    }
-}
-
-impl DiagnosticSlots for [ModuleTables] {
-    fn len(&self) -> usize {
-        <[ModuleTables]>::len(self)
-    }
-
-    fn diagnostics_mut(&mut self, index: usize) -> &mut Vec<Diagnostic> {
-        &mut self[index].diagnostics
-    }
 }
 
 fn check_slots<D: DiagnosticSlots + ?Sized>(
@@ -169,6 +169,21 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
     budget.poll()
 }
 
+fn blames_recursion(
+    budget: &dyn Budget,
+    truth: &Formula,
+    bottomed_out: &Formula,
+) -> Result<bool, CompilerError> {
+    Ok(truth.is_never(budget)? && !bottomed_out.is_never(budget)?)
+}
+
+fn slot(budget: &dyn Budget, module: u32, len: usize) -> Result<Option<usize>, CompilerError> {
+    budget.work(1)?;
+    Ok((module as usize)
+        .checked_sub(STD_MODULES)
+        .filter(|slot| *slot < len))
+}
+
 fn emit(
     budget: &dyn Budget,
     diagnostics: &mut Vec<Diagnostic>,
@@ -192,21 +207,6 @@ fn emit(
         return diagnostic.finish_in(budget, Err(error));
     }
     prepared.publish(diagnostic)
-}
-
-fn blames_recursion(
-    budget: &dyn Budget,
-    truth: &Formula,
-    bottomed_out: &Formula,
-) -> Result<bool, CompilerError> {
-    Ok(truth.is_never(budget)? && !bottomed_out.is_never(budget)?)
-}
-
-fn slot(budget: &dyn Budget, module: u32, len: usize) -> Result<Option<usize>, CompilerError> {
-    budget.work(1)?;
-    Ok((module as usize)
-        .checked_sub(STD_MODULES)
-        .filter(|slot| *slot < len))
 }
 
 #[cfg(test)]

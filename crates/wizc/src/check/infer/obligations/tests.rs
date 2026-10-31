@@ -1,21 +1,15 @@
-use super::super::probes::ProbeViability;
-use super::super::resources::TableStorage;
-use super::super::{Checker, ExprId, ExprKind, ModuleTables};
 use super::*;
-use crate::compiler_control::materialize::Budget;
-use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};
-use crate::diagnostics::Applicability;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-fn module() -> ast::Module {
-    let mut module = ast::Module::default();
-    module.exprs.push(ast::Expr {
-        kind: ExprKind::Tuple(Vec::new()),
-        span: Span::new(0, 200),
-    });
-    module
-}
+use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};
+use crate::diagnostics::Applicability;
+
+use super::super::probes::ProbeViability;
+use super::super::resources::TableStorage;
+use super::super::{Checker, ExprId, ExprKind, ModuleTables};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AdmissionStop {
@@ -98,6 +92,15 @@ impl Budget for AdmissionBudget {
         let admission = self.admissions.borrow().len();
         self.stop_at(AdmissionBoundary::Admission(admission))
     }
+}
+
+fn module() -> ast::Module {
+    let mut module = ast::Module::default();
+    module.exprs.push(ast::Expr {
+        kind: ExprKind::Tuple(Vec::new()),
+        span: Span::new(0, 200),
+    });
+    module
 }
 
 #[test]

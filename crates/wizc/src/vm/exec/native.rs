@@ -16,21 +16,6 @@ use super::{
 
 impl Vm<'_> {
     #[cfg(not(target_family = "wasm"))]
-    fn native_site(
-        &self,
-        state: &crate::native::NativeState,
-    ) -> crate::runtime::observations::SourceSite {
-        let (body, pc) = state.current();
-        let info = self.program.body(body);
-        crate::runtime::observations::SourceSite {
-            module: info.module.0,
-            span: info.spans.get(pc as usize).copied().unwrap_or(info.span),
-            body: Some(body.0),
-            pc: info.spans.get(pc as usize).map(|_| pc),
-        }
-    }
-
-    #[cfg(not(target_family = "wasm"))]
     pub(super) fn step_native(&mut self, index: usize) -> Trap<Option<Value>> {
         use crate::native::NativeChunk;
 
@@ -310,17 +295,6 @@ impl Vm<'_> {
         frame.native_resident = true;
     }
 
-    /// Keeps a continuation that will resume natively on its frame, with its
-    /// nested calls, its permits and its tree arena, across the scheduler's
-    /// turn.
-    #[cfg(not(target_family = "wasm"))]
-    fn keep_native(&mut self, index: usize, state: crate::native::NativeState) {
-        let frame = &mut self.frames[index];
-        frame.pc = state.pc() as usize;
-        frame.native = Some(state);
-        frame.native_resident = true;
-    }
-
     /// Hands a resident native continuation on the top frame to VM frames, so
     /// an unwind or a failure site sees every frame it holds.
     #[cfg(not(target_family = "wasm"))]
@@ -330,33 +304,6 @@ impl Vm<'_> {
             && self.frames[index].native.is_some()
         {
             self.export_native(index);
-        }
-    }
-
-    /// Registers the tasks a native chunk started, in the order it started
-    /// them, before the VM acts on the chunk.
-    #[cfg(not(target_family = "wasm"))]
-    fn register_started_tasks(&mut self, state: &mut crate::native::NativeState) {
-        for task in state.take_started_tasks() {
-            let caller = self.program.body(task.caller_body);
-            let site = Site {
-                module: caller.module,
-                span: caller.spans[task.pc as usize],
-            };
-            let key = self.task_slot();
-            let linear = self.result_linear(task.caller_body, task.pc as usize);
-            self.register_native_task(
-                PreparedTask {
-                    key,
-                    depth: task.depth,
-                    ownership: task.ownership,
-                },
-                task.body,
-                task.captures,
-                task.handle,
-                linear,
-                site,
-            );
         }
     }
 
@@ -486,13 +433,6 @@ impl Vm<'_> {
         self.frames.len() - 1
     }
 
-    /// Pops the returning frame, copies inout parameters back, and hands the
-    /// value to the caller.
-    #[cfg(not(target_family = "wasm"))]
-    fn finish_frame(&mut self, value: Value) -> Trap<Value> {
-        self.finish_frame_slot(Slot::from_value(value))
-    }
-
     /// Starts a native closure task, running its first chunk before it has a
     /// frame. False when that chunk finished the task.
     #[cfg(not(target_family = "wasm"))]
@@ -580,6 +520,59 @@ impl Vm<'_> {
         true
     }
 
+    /// Registers the tasks a native chunk started, in the order it started
+    /// them, before the VM acts on the chunk.
+    #[cfg(not(target_family = "wasm"))]
+    fn register_started_tasks(&mut self, state: &mut crate::native::NativeState) {
+        for task in state.take_started_tasks() {
+            let caller = self.program.body(task.caller_body);
+            let site = Site {
+                module: caller.module,
+                span: caller.spans[task.pc as usize],
+            };
+            let key = self.task_slot();
+            let linear = self.result_linear(task.caller_body, task.pc as usize);
+            self.register_native_task(
+                PreparedTask {
+                    key,
+                    depth: task.depth,
+                    ownership: task.ownership,
+                },
+                task.body,
+                task.captures,
+                task.handle,
+                linear,
+                site,
+            );
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn native_site(
+        &self,
+        state: &crate::native::NativeState,
+    ) -> crate::runtime::observations::SourceSite {
+        let (body, pc) = state.current();
+        let info = self.program.body(body);
+        crate::runtime::observations::SourceSite {
+            module: info.module.0,
+            span: info.spans.get(pc as usize).copied().unwrap_or(info.span),
+            body: Some(body.0),
+            pc: info.spans.get(pc as usize).map(|_| pc),
+        }
+    }
+
+    /// Keeps a continuation that will resume natively on its frame, with its
+    /// nested calls, its permits and its tree arena, across the scheduler's
+    /// turn.
+    #[cfg(not(target_family = "wasm"))]
+    fn keep_native(&mut self, index: usize, state: crate::native::NativeState) {
+        let frame = &mut self.frames[index];
+        frame.pc = state.pc() as usize;
+        frame.native = Some(state);
+        frame.native_resident = true;
+    }
+
     #[cfg(not(target_family = "wasm"))]
     fn register_native_task(
         &mut self,
@@ -613,6 +606,13 @@ impl Vm<'_> {
             .expect("a native task requires a native program")
             .supports_closure(pending.body, &pending.captures);
         self.register_task_state(prepared, state, handle, linear, heap);
+    }
+
+    /// Pops the returning frame, copies inout parameters back, and hands the
+    /// value to the caller.
+    #[cfg(not(target_family = "wasm"))]
+    fn finish_frame(&mut self, value: Value) -> Trap<Value> {
+        self.finish_frame_slot(Slot::from_value(value))
     }
 }
 

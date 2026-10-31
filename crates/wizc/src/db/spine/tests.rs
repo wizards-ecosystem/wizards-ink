@@ -1,7 +1,8 @@
+use super::*;
+
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
     LOGICAL_SLOT_BYTES,
@@ -11,6 +12,41 @@ use crate::db::arena::tests::{Fault, ProbeBudget};
 use crate::db::operation::Request;
 use crate::db::root::RootHandle;
 use crate::db::{AnalysisPurpose, AnalysisRole, Database, ModuleFile, Program, frontend, queries};
+
+/// Two versions over one module each: two roots, two programs, two modules,
+/// two sources, and the texts "main.wzi", "main" and the two sources' own.
+const TWO_VERSIONS: (usize, usize, usize, usize, usize) = (2, 2, 2, 2, 4);
+
+/// A root's slot is free in an arena that holds three, so a stage pays the
+/// root's retirement and its record's (1 + 1), the program's retain and its
+/// release (1 + 1), and the adoption: one unit, the member lookup (8 + 1),
+/// the member's retirement, and the member set's first four slots.
+const STAGE: CompilerUsage = bill(1 + 1 + 1 + 1 + 1 + (8 + 1) + 1, 4 * LOGICAL_SLOT_BYTES);
+
+/// What a hit costs: the caller's result handle, its slot and retirement, and
+/// the program record's resolution.
+const HIT: CompilerUsage = bill(1 + 1, LOGICAL_SLOT_BYTES);
+
+/// What a miss admits before its work: a hit's bill, the producer's three
+/// shells and two handles with their six units of retirement, and the
+/// record's revalidation at publication.
+const MISS_ADMISSION: CompilerUsage = bill(
+    HIT.work + 6 + CHECK_PUBLICATION_WORK,
+    HIT.storage + 3 * LOGICAL_NODE_BYTES + 2 * LOGICAL_SLOT_BYTES,
+);
+
+/// The four phase cells of `main` and of the implicit prelude.
+const PHASE_CELLS: usize = 2 * 4;
+
+#[derive(Clone, Copy, Debug)]
+enum CellLease {
+    /// The read that finds the cell empty.
+    Miss,
+    /// The read that finds the cell published.
+    Hit,
+    /// The publication after the work.
+    Publication,
+}
 
 fn generous() -> CompilerControl {
     CompilerControl::new(CompilerProfile::default())
@@ -72,10 +108,6 @@ fn owned(counts: ArenaCounts) -> (usize, usize, usize, usize, usize) {
     )
 }
 
-/// Two versions over one module each: two roots, two programs, two modules,
-/// two sources, and the texts "main.wzi", "main" and the two sources' own.
-const TWO_VERSIONS: (usize, usize, usize, usize, usize) = (2, 2, 2, 2, 4);
-
 fn spare_root(versions: &Versions) -> Option<RootHandle> {
     versions.spare.as_ref().map(ScopedRoot::root)
 }
@@ -89,6 +121,92 @@ fn staged(db: &Database) -> (Versions, ScopedRoot, ProgramVersion) {
         .unwrap();
     let candidate = program(db, &maker, "c");
     (versions, maker, candidate)
+}
+
+const fn bill(work: u64, storage: u64) -> CompilerUsage {
+    CompilerUsage {
+        work,
+        storage,
+        operation_source_bytes: 0,
+        modules: 0,
+        import_edges: 0,
+        program_targets: 0,
+        diagnostics: 0,
+        answer_bytes: 0,
+    }
+}
+
+fn check_role() -> AnalysisRole {
+    AnalysisRole {
+        root: Arc::from("main.wzi"),
+        purpose: AnalysisPurpose::Check,
+    }
+}
+
+fn limited_request(usage: CompilerUsage) -> Request {
+    Request::new(
+        CompilerLimits {
+            work: usage.work,
+            storage: usage.storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+/// The one-module program over `fn main() {}` and its implicit prelude, which
+/// `request` makes and owns.
+fn main_program(request: &Request, db: &Database) -> Result<Program, CompilerError> {
+    let main = ModuleFile::new(request, db, "main.wzi", "fn main() {}\n", "main")?;
+    Program::new(request, db, &[main], 0)
+}
+
+/// `checked_program_in` for the program `main_program` makes, with `ask` run
+/// just before the program cell is asked, `during` as the first statement of
+/// the check's work, and `after` once that work is done.
+fn check_with(
+    request: &Request,
+    db: &Database,
+    ask: impl FnOnce(),
+    during: impl FnOnce(),
+    after: impl FnOnce(),
+) -> Result<Arc<CheckedProgram>, CompilerError> {
+    let program = main_program(request, db)?;
+    let inputs = request.admit_program_inputs(db, program)?;
+    operation::run(db, request, &check_role(), || {
+        for &(module, source) in &inputs.modules {
+            operation::seed_module(db, module, source)?;
+        }
+        for &(module, _) in &inputs.modules {
+            frontend::analyze(db, module)?;
+        }
+        ask();
+        checked(db, program.0, || {
+            during();
+            let work = queries::check_work(db, &inputs);
+            after();
+            work
+        })
+    })
+}
+
+fn check(request: &Request, db: &Database) -> Result<Arc<CheckedProgram>, CompilerError> {
+    check_with(request, db, || {}, || {}, || {})
+}
+
+/// The records, cells and buckets a store holds.
+fn held(counts: ArenaCounts) -> [usize; 8] {
+    [
+        counts.texts,
+        counts.sources,
+        counts.modules,
+        counts.programs,
+        counts.roles,
+        counts.roots,
+        counts.cache_cells,
+        counts.buckets,
+    ]
 }
 
 #[test]
@@ -191,113 +309,6 @@ fn cancellation_or_a_panic_at_any_boundary_of_a_stage_keeps_both_versions() {
         assert_eq!(owned(db.arena_store().counts()), TWO_VERSIONS);
     }
 }
-
-const fn bill(work: u64, storage: u64) -> CompilerUsage {
-    CompilerUsage {
-        work,
-        storage,
-        operation_source_bytes: 0,
-        modules: 0,
-        import_edges: 0,
-        program_targets: 0,
-        diagnostics: 0,
-        answer_bytes: 0,
-    }
-}
-
-/// A root's slot is free in an arena that holds three, so a stage pays the
-/// root's retirement and its record's (1 + 1), the program's retain and its
-/// release (1 + 1), and the adoption: one unit, the member lookup (8 + 1),
-/// the member's retirement, and the member set's first four slots.
-const STAGE: CompilerUsage = bill(1 + 1 + 1 + 1 + 1 + (8 + 1) + 1, 4 * LOGICAL_SLOT_BYTES);
-
-/// What a hit costs: the caller's result handle, its slot and retirement, and
-/// the program record's resolution.
-const HIT: CompilerUsage = bill(1 + 1, LOGICAL_SLOT_BYTES);
-
-/// What a miss admits before its work: a hit's bill, the producer's three
-/// shells and two handles with their six units of retirement, and the
-/// record's revalidation at publication.
-const MISS_ADMISSION: CompilerUsage = bill(
-    HIT.work + 6 + CHECK_PUBLICATION_WORK,
-    HIT.storage + 3 * LOGICAL_NODE_BYTES + 2 * LOGICAL_SLOT_BYTES,
-);
-
-fn check_role() -> AnalysisRole {
-    AnalysisRole {
-        root: Arc::from("main.wzi"),
-        purpose: AnalysisPurpose::Check,
-    }
-}
-
-fn limited_request(usage: CompilerUsage) -> Request {
-    Request::new(
-        CompilerLimits {
-            work: usage.work,
-            storage: usage.storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-/// The one-module program over `fn main() {}` and its implicit prelude, which
-/// `request` makes and owns.
-fn main_program(request: &Request, db: &Database) -> Result<Program, CompilerError> {
-    let main = ModuleFile::new(request, db, "main.wzi", "fn main() {}\n", "main")?;
-    Program::new(request, db, &[main], 0)
-}
-
-/// `checked_program_in` for the program `main_program` makes, with `ask` run
-/// just before the program cell is asked, `during` as the first statement of
-/// the check's work, and `after` once that work is done.
-fn check_with(
-    request: &Request,
-    db: &Database,
-    ask: impl FnOnce(),
-    during: impl FnOnce(),
-    after: impl FnOnce(),
-) -> Result<Arc<CheckedProgram>, CompilerError> {
-    let program = main_program(request, db)?;
-    let inputs = request.admit_program_inputs(db, program)?;
-    operation::run(db, request, &check_role(), || {
-        for &(module, source) in &inputs.modules {
-            operation::seed_module(db, module, source)?;
-        }
-        for &(module, _) in &inputs.modules {
-            frontend::analyze(db, module)?;
-        }
-        ask();
-        checked(db, program.0, || {
-            during();
-            let work = queries::check_work(db, &inputs);
-            after();
-            work
-        })
-    })
-}
-
-fn check(request: &Request, db: &Database) -> Result<Arc<CheckedProgram>, CompilerError> {
-    check_with(request, db, || {}, || {}, || {})
-}
-
-/// The records, cells and buckets a store holds.
-fn held(counts: ArenaCounts) -> [usize; 8] {
-    [
-        counts.texts,
-        counts.sources,
-        counts.modules,
-        counts.programs,
-        counts.roles,
-        counts.roots,
-        counts.cache_cells,
-        counts.buckets,
-    ]
-}
-
-/// The four phase cells of `main` and of the implicit prelude.
-const PHASE_CELLS: usize = 2 * 4;
 
 #[test]
 fn a_stage_and_a_first_version_charge_the_derived_bill() {
@@ -500,16 +511,6 @@ fn limits_inside_a_check_leave_the_cell_empty_and_nothing_once_the_request_drops
     let exact = limited_request(full);
     check(&exact, &db).unwrap();
     assert_eq!(exact.usage(), full);
-}
-
-#[derive(Clone, Copy, Debug)]
-enum CellLease {
-    /// The read that finds the cell empty.
-    Miss,
-    /// The read that finds the cell published.
-    Hit,
-    /// The publication after the work.
-    Publication,
 }
 
 #[test]

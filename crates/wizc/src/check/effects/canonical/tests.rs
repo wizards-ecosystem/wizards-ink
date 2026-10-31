@@ -1,7 +1,89 @@
 use super::*;
+
+use std::cell::Cell;
+
 use crate::check::types::ModuleId;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-use std::cell::Cell;
+
+struct CancelAtFinalRender {
+    control: CompilerControl,
+}
+
+impl Budget for CancelAtFinalRender {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().work == 39 {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct CancelAtScratchAllocation {
+    control: CompilerControl,
+}
+
+impl Budget for CancelAtScratchAllocation {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().storage != 0 {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct CancelAtAdmission {
+    control: CompilerControl,
+    at: usize,
+    admissions: Cell<usize>,
+}
+
+impl Budget for CancelAtAdmission {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let admissions = self.admissions.get() + 1;
+        self.admissions.set(admissions);
+        if admissions == self.at {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+}
 
 fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -144,52 +226,6 @@ fn rendering_bills_sorted_keys_each_row_and_shared_output_growth() {
     });
 }
 
-struct CancelAtFinalRender {
-    control: CompilerControl,
-}
-
-impl Budget for CancelAtFinalRender {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == 39 {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-struct CancelAtScratchAllocation {
-    control: CompilerControl,
-}
-
-impl Budget for CancelAtScratchAllocation {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().storage != 0 {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
 #[test]
 fn covered_scratch_prepays_its_shell_before_allocation() {
     let mut effects = Effects::default();
@@ -235,40 +271,6 @@ fn stopped_or_late_cancelled_rendering_never_returns_partial_success() {
     assert_eq!(set, EffectSet::of([root]));
     assert_eq!(effects.path(root), "a");
     assert_eq!(effects.render_in(&limited(39, 292), &set).unwrap(), "a");
-}
-
-struct CancelAtAdmission {
-    control: CompilerControl,
-    at: usize,
-    admissions: Cell<usize>,
-}
-
-impl Budget for CancelAtAdmission {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        let admissions = self.admissions.get() + 1;
-        self.admissions.set(admissions);
-        if admissions == self.at {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
 }
 
 #[test]

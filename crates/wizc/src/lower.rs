@@ -1,3 +1,18 @@
+mod build;
+mod derive;
+mod finish;
+mod items;
+mod patterns;
+mod public;
+mod text;
+mod types;
+mod walk;
+
+pub use public::{lower, lower_with_request};
+
+use NodeKind as N;
+use TokenKind as T;
+
 use crate::ast::*;
 use crate::compiler_control::CompilerError;
 use crate::db::phase::{PhaseMeter, scan};
@@ -9,47 +24,12 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::{Child, NodeId, SyntaxTree};
 
-mod build;
-mod derive;
-mod finish;
-mod items;
-mod patterns;
-mod public;
-pub use public::{lower, lower_with_request};
-mod text;
-mod types;
-mod walk;
-
-use NodeKind as N;
-use TokenKind as T;
 use build::{collect, push};
 
 #[derive(Debug)]
 pub struct Lowered {
     pub module: Module,
     pub diagnostics: Vec<Diagnostic>,
-}
-
-pub(crate) fn lower_with_meter(
-    source: &str,
-    lexed: &Lexed,
-    tree: &SyntaxTree,
-    meter: &PhaseMeter<'_>,
-) -> Result<Lowered, CompilerError> {
-    let mut lowerer = Lowerer::new(source, lexed, tree, meter)?;
-    let next_item = lowerer.module_from(tree.root, 0)?;
-    #[cfg(debug_assertions)]
-    assert!(
-        crate::ast::invariants::check(source, &lowerer.module, meter)?,
-        "arena AST invariant"
-    );
-    let (module, diagnostics) = derive::codecs(lowerer, next_item)?;
-    meter.nodes(1)?;
-    meter.poll()?;
-    Ok(Lowered {
-        module,
-        diagnostics,
-    })
 }
 
 struct Lowerer<'source, 'meter, 'db> {
@@ -381,6 +361,28 @@ impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
             &self.source[start..close.span.start as usize],
         )?))
     }
+}
+
+pub(crate) fn lower_with_meter(
+    source: &str,
+    lexed: &Lexed,
+    tree: &SyntaxTree,
+    meter: &PhaseMeter<'_>,
+) -> Result<Lowered, CompilerError> {
+    let mut lowerer = Lowerer::new(source, lexed, tree, meter)?;
+    let next_item = lowerer.module_from(tree.root, 0)?;
+    #[cfg(debug_assertions)]
+    assert!(
+        crate::ast::invariants::check(source, &lowerer.module, meter)?,
+        "arena AST invariant"
+    );
+    let (module, diagnostics) = derive::codecs(lowerer, next_item)?;
+    meter.nodes(1)?;
+    meter.poll()?;
+    Ok(Lowered {
+        module,
+        diagnostics,
+    })
 }
 
 fn is_expr_kind(kind: NodeKind) -> bool {

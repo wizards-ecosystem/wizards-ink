@@ -1,6 +1,7 @@
-use super::super::*;
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage};
 use crate::db::phase::with_test_meter;
+
+use super::super::*;
 
 fn budget(limits: CompilerLimits) -> CompilerError {
     CompilerError::BudgetExceeded {

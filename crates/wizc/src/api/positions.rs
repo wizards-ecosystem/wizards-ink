@@ -1,9 +1,11 @@
-use super::At;
+pub(super) use crate::diagnostics::PositionColumns as Columns;
+
 use crate::compiler_control::materialize::{Budget, admit_aggregate_owner, retire_aggregate_owner};
 use crate::compiler_control::{CompilerError, CompilerRequest};
-pub(super) use crate::diagnostics::PositionColumns as Columns;
 use crate::diagnostics::{SourceIndex, SourcePosition};
 use crate::span::Span;
+
+use super::At;
 
 /// Source coordinates prepared and projected under one compiler request.
 ///
@@ -103,6 +105,12 @@ impl Index {
             .map(|position| position.map(at))
     }
 
+    pub(super) fn retire(self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        self.0.charge_retirement_walk(budget)?;
+        drop(self);
+        Ok(())
+    }
+
     fn offset(
         &self,
         budget: &dyn Budget,
@@ -112,23 +120,7 @@ impl Index {
     ) -> Result<Option<u32>, CompilerError> {
         self.0.offset(budget, line, column, columns)
     }
-
-    pub(super) fn retire(self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        self.0.charge_retirement_walk(budget)?;
-        drop(self);
-        Ok(())
-    }
 }
-
-fn at(position: SourcePosition) -> At {
-    At {
-        line: position.line,
-        column: position.column,
-    }
-}
-
-#[cfg(test)]
-mod tests;
 
 #[derive(Clone, Copy, Debug)]
 struct RangeNode {
@@ -141,6 +133,46 @@ struct RangeNode {
 pub(super) struct Ranges(Vec<RangeNode>);
 
 impl Ranges {
+    pub(super) fn at(
+        &self,
+        budget: &dyn Budget,
+        offset: u32,
+    ) -> Result<Option<u32>, CompilerError> {
+        fn search(
+            budget: &dyn Budget,
+            values: &[RangeNode],
+            offset: u32,
+            best: &mut Option<(u32, u32)>,
+        ) -> Result<(), CompilerError> {
+            if values.is_empty() {
+                return Ok(());
+            }
+            budget.work(1)?;
+            let middle = values.len() / 2;
+            let node = values[middle];
+            if node.end < offset {
+                return Ok(());
+            }
+            search(budget, &values[..middle], offset, best)?;
+            if node.span.start <= offset {
+                if offset <= node.span.end {
+                    let width = node.span.end - node.span.start;
+                    if best.is_none_or(|(item, previous)| {
+                        width < previous || (width == previous && node.item > item)
+                    }) {
+                        *best = Some((node.item, width));
+                    }
+                }
+                search(budget, &values[middle + 1..], offset, best)?;
+            }
+            Ok(())
+        }
+        let mut best = None;
+        search(budget, &self.0, offset, &mut best)?;
+        budget.poll()?;
+        Ok(best.map(|(item, _)| item))
+    }
+
     fn new(
         budget: &dyn Budget,
         spans: impl ExactSizeIterator<Item = Span>,
@@ -190,46 +222,6 @@ impl Ranges {
         Ok(Self(values))
     }
 
-    pub(super) fn at(
-        &self,
-        budget: &dyn Budget,
-        offset: u32,
-    ) -> Result<Option<u32>, CompilerError> {
-        fn search(
-            budget: &dyn Budget,
-            values: &[RangeNode],
-            offset: u32,
-            best: &mut Option<(u32, u32)>,
-        ) -> Result<(), CompilerError> {
-            if values.is_empty() {
-                return Ok(());
-            }
-            budget.work(1)?;
-            let middle = values.len() / 2;
-            let node = values[middle];
-            if node.end < offset {
-                return Ok(());
-            }
-            search(budget, &values[..middle], offset, best)?;
-            if node.span.start <= offset {
-                if offset <= node.span.end {
-                    let width = node.span.end - node.span.start;
-                    if best.is_none_or(|(item, previous)| {
-                        width < previous || (width == previous && node.item > item)
-                    }) {
-                        *best = Some((node.item, width));
-                    }
-                }
-                search(budget, &values[middle + 1..], offset, best)?;
-            }
-            Ok(())
-        }
-        let mut best = None;
-        search(budget, &self.0, offset, &mut best)?;
-        budget.poll()?;
-        Ok(best.map(|(item, _)| item))
-    }
-
     fn retire(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
         use crate::compiler_control::materialize::retire_collection;
         retire_aggregate_owner(budget)?;
@@ -251,47 +243,7 @@ pub(super) struct ModuleIndex {
     pub(super) patterns: Ranges,
 }
 
-pub(super) fn snapshot_text_eq(
-    budget: &dyn Budget,
-    left: &str,
-    right: &str,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (left, right) in left.as_bytes().chunks(64).zip(right.as_bytes().chunks(64)) {
-        budget.work((left.len() as u64) * 2)?;
-        budget.poll()?;
-        let difference = left
-            .iter()
-            .zip(right)
-            .fold(0, |difference, (left, right)| difference | (left ^ right));
-        if difference != 0 {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
 impl ModuleIndex {
-    fn matches(
-        &self,
-        budget: &dyn Budget,
-        module: &crate::project::ModuleData,
-    ) -> Result<bool, CompilerError> {
-        use crate::compiler_control::materialize::text_eq;
-        use std::sync::Arc;
-        budget.work(4)?;
-        Ok(Arc::ptr_eq(&self.module.lowered, &module.lowered)
-            && Arc::ptr_eq(&self.module.lexed, &module.lexed)
-            && Arc::ptr_eq(&self.module.parsed, &module.parsed)
-            && snapshot_text_eq(budget, &self.module.source, &module.source)?
-            && text_eq(budget, &self.module.name, &module.name)?
-            && text_eq(budget, &self.module.path, &module.path)?
-            && self.module.is_standard() == module.is_standard())
-    }
-
     pub(super) fn validate_file(
         &self,
         budget: &dyn Budget,
@@ -328,6 +280,23 @@ impl ModuleIndex {
         self.positions.0.charge_retirement_walk(budget)?;
         self.expressions.retire(budget)?;
         self.patterns.retire(budget)
+    }
+
+    fn matches(
+        &self,
+        budget: &dyn Budget,
+        module: &crate::project::ModuleData,
+    ) -> Result<bool, CompilerError> {
+        use crate::compiler_control::materialize::text_eq;
+        use std::sync::Arc;
+        budget.work(4)?;
+        Ok(Arc::ptr_eq(&self.module.lowered, &module.lowered)
+            && Arc::ptr_eq(&self.module.lexed, &module.lexed)
+            && Arc::ptr_eq(&self.module.parsed, &module.parsed)
+            && snapshot_text_eq(budget, &self.module.source, &module.source)?
+            && text_eq(budget, &self.module.name, &module.name)?
+            && text_eq(budget, &self.module.path, &module.path)?
+            && self.module.is_standard() == module.is_standard())
     }
 }
 
@@ -385,6 +354,29 @@ impl ProgramIndices {
     pub(super) fn get(&self, index: usize) -> Option<&std::sync::Arc<ModuleIndex>> {
         self.values.get(index)
     }
+}
+
+pub(super) fn snapshot_text_eq(
+    budget: &dyn Budget,
+    left: &str,
+    right: &str,
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.as_bytes().chunks(64).zip(right.as_bytes().chunks(64)) {
+        budget.work((left.len() as u64) * 2)?;
+        budget.poll()?;
+        let difference = left
+            .iter()
+            .zip(right)
+            .fold(0, |difference, (left, right)| difference | (left ^ right));
+        if difference != 0 {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub(super) fn module_indices(
@@ -450,3 +442,13 @@ pub(super) fn module_indices(
         checked: std::sync::Arc::downgrade(checked),
     })
 }
+
+fn at(position: SourcePosition) -> At {
+    At {
+        line: position.line,
+        column: position.column,
+    }
+}
+
+#[cfg(test)]
+mod tests;

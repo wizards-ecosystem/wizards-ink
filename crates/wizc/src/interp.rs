@@ -1,10 +1,11 @@
 pub mod builtins;
 pub mod eval;
-pub mod value;
-
 mod failure;
 pub(crate) mod heap;
 mod key;
+pub mod value;
+
+pub(crate) use crate::execution::CallAdmission;
 
 use std::fmt;
 use std::io::Write;
@@ -13,13 +14,21 @@ use crate::ast;
 use crate::authority::Launch;
 use crate::check::types::ModuleId;
 use crate::check::{Checked, MainAbi, MainEntry};
-pub(crate) use crate::execution::CallAdmission;
 use crate::execution::{
     ConfigurationError, ExecutionProfile, FailureCause, FailureSite, ResourceLimit,
 };
 use crate::span::Span;
+
 use eval::{Interp, Signal};
 use value::{Value, WzList};
+
+/// What the tree-walker says when it meets something only the VM implements.
+/// The tree-walker is the v0.1 reference backend and is frozen there; green
+/// threads need frames that are data, which is the VM's whole design.
+pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM: drop `--tree-walk`";
+
+/// How many frames to print at each end of a long stack trace.
+const TRACE_ENDS: usize = 8;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ExecutionError {
@@ -45,6 +54,12 @@ pub enum ExecutionError {
         pc: Option<u32>,
         invariant: &'static str,
     },
+}
+
+impl From<ConfigurationError> for ExecutionError {
+    fn from(error: ConfigurationError) -> Self {
+        Self::Configuration(error)
+    }
 }
 
 impl fmt::Display for ExecutionError {
@@ -89,17 +104,6 @@ impl fmt::Display for ExecutionError {
 
 impl std::error::Error for ExecutionError {}
 
-impl From<ConfigurationError> for ExecutionError {
-    fn from(error: ConfigurationError) -> Self {
-        Self::Configuration(error)
-    }
-}
-
-/// What the tree-walker says when it meets something only the VM implements.
-/// The tree-walker is the v0.1 reference backend and is frozen there; green
-/// threads need frames that are data, which is the VM's whole design.
-pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM: drop `--tree-walk`";
-
 /// One loaded module: name, on-disk path, source, and lowered AST.
 #[derive(Debug)]
 pub struct ModuleUnit<'source> {
@@ -135,57 +139,6 @@ impl<'source> ModuleUnit<'source> {
             assembly: None,
         }
     }
-}
-
-pub(crate) fn validate_execution(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-) -> Result<(), ExecutionError> {
-    let Some(expected) = checked.execution_modules() else {
-        return Err(ExecutionError::NotAssembled);
-    };
-    if units.len() != expected.len() {
-        return Err(ExecutionError::UnitCount {
-            expected: expected.len(),
-            found: units.len(),
-        });
-    }
-    for (index, (unit, expected)) in units.iter().zip(expected).enumerate() {
-        let matches = unit.name == expected.name
-            && unit.path == expected.path
-            && unit.source == expected.source
-            && std::ptr::from_ref(unit.ast) as usize == expected.ast.0
-            && unit.assembly.is_some_and(|assembly| {
-                expected
-                    .assembly
-                    .upgrade()
-                    .is_some_and(|expected| std::sync::Arc::ptr_eq(assembly, &expected))
-            });
-        if !matches {
-            return Err(ExecutionError::UnitMismatch {
-                index,
-                expected: expected.name.clone(),
-            });
-        }
-    }
-    let Some(entry) = (checked.entry.0 as usize)
-        .checked_sub(crate::check::world::STD_MODULES)
-        .and_then(|index| expected.get(index))
-    else {
-        return Err(ExecutionError::InvalidEntry);
-    };
-    if entry.is_prelude {
-        return Err(ExecutionError::PreludeEntry);
-    }
-    if let Some(module) = expected.iter().find(|module| module.has_syntax_errors) {
-        return Err(ExecutionError::SyntaxErrors {
-            module: module.name.clone(),
-        });
-    }
-    if checked.has_errors() {
-        return Err(ExecutionError::CheckingErrors);
-    }
-    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -233,6 +186,16 @@ pub struct TestOutcome {
     pub tests: Vec<TestRun>,
 }
 
+impl TestOutcome {
+    pub fn passed(&self) -> usize {
+        self.tests.iter().filter(|t| t.failure.is_none()).count()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.tests.iter().filter(|t| t.failure.is_some()).count()
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RunOutcome {
     pub code: u8,
@@ -252,16 +215,6 @@ impl RunOutcome {
             failure_detail: None,
             configuration_error: Some(error),
         }
-    }
-}
-
-impl TestOutcome {
-    pub fn passed(&self) -> usize {
-        self.tests.iter().filter(|t| t.failure.is_none()).count()
-    }
-
-    pub fn failed(&self) -> usize {
-        self.tests.iter().filter(|t| t.failure.is_some()).count()
     }
 }
 
@@ -313,21 +266,6 @@ pub(crate) fn production_result(outcome: RunOutcome, stderr: &[u8]) -> Result<()
         (_, Some(error), None) => Err(error),
         (_, None, None) if !stderr.is_empty() => Err(String::from_utf8_lossy(stderr).into_owned()),
         (code, None, None) => Err(format!("process exited with code {code}")),
-    }
-}
-
-/// What the checked entry ABI takes. The language has no constructor for
-/// `Caps`; this is the only place one is made.
-pub(crate) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -> Vec<Value> {
-    match entry.abi {
-        MainAbi::Ambient => Vec::new(),
-        MainAbi::RootCaps => {
-            let granted = launch.root().effects().iter().cloned().map(Value::str);
-            vec![Value::Struct {
-                id: checked.world().caps,
-                fields: heap::Heap::new(vec![Value::List(WzList::from_values(granted))]),
-            }]
-        }
     }
 }
 
@@ -395,6 +333,21 @@ pub fn run_main_with_profile(
     main_outcome(result, checked, units, driver)
 }
 
+/// What the checked entry ABI takes. The language has no constructor for
+/// `Caps`; this is the only place one is made.
+pub(crate) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -> Vec<Value> {
+    match entry.abi {
+        MainAbi::Ambient => Vec::new(),
+        MainAbi::RootCaps => {
+            let granted = launch.root().effects().iter().cloned().map(Value::str);
+            vec![Value::Struct {
+                id: checked.world().caps,
+                fields: heap::Heap::new(vec![Value::List(WzList::from_values(granted))]),
+            }]
+        }
+    }
+}
+
 pub(crate) fn main_outcome(
     result: Result<value::Value, Box<Panic>>,
     checked: &Checked,
@@ -457,20 +410,6 @@ pub(crate) fn main_outcome(
     outcome
 }
 
-/// The test blocks a filter selects, in the order they were written. `None`
-/// selects every one, and a filter selects the tests whose name contains it.
-///
-/// One rule in one place, so the two backends cannot disagree about which
-/// tests a run covered.
-pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
-    (0..checked.world.tests.len())
-        .filter(|&index| match filter {
-            Some(text) => checked.world.tests[index].name.contains(text),
-            None => true,
-        })
-        .collect()
-}
-
 /// Runs the selected `test` blocks, each on its own output.
 pub fn run_tests(
     checked: &Checked,
@@ -522,16 +461,69 @@ pub fn run_tests_with_profile(
     Ok(TestOutcome { tests })
 }
 
-fn unit_of<'units>(
-    units: &'units [ModuleUnit<'units>],
-    module: ModuleId,
-) -> &'units ModuleUnit<'units> {
-    let index = module.0 as usize - crate::check::world::STD_MODULES;
-    units.get(index).unwrap_or_else(|| {
-        panic!(
-            "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
-        )
-    })
+pub(crate) fn validate_execution(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<(), ExecutionError> {
+    let Some(expected) = checked.execution_modules() else {
+        return Err(ExecutionError::NotAssembled);
+    };
+    if units.len() != expected.len() {
+        return Err(ExecutionError::UnitCount {
+            expected: expected.len(),
+            found: units.len(),
+        });
+    }
+    for (index, (unit, expected)) in units.iter().zip(expected).enumerate() {
+        let matches = unit.name == expected.name
+            && unit.path == expected.path
+            && unit.source == expected.source
+            && std::ptr::from_ref(unit.ast) as usize == expected.ast.0
+            && unit.assembly.is_some_and(|assembly| {
+                expected
+                    .assembly
+                    .upgrade()
+                    .is_some_and(|expected| std::sync::Arc::ptr_eq(assembly, &expected))
+            });
+        if !matches {
+            return Err(ExecutionError::UnitMismatch {
+                index,
+                expected: expected.name.clone(),
+            });
+        }
+    }
+    let Some(entry) = (checked.entry.0 as usize)
+        .checked_sub(crate::check::world::STD_MODULES)
+        .and_then(|index| expected.get(index))
+    else {
+        return Err(ExecutionError::InvalidEntry);
+    };
+    if entry.is_prelude {
+        return Err(ExecutionError::PreludeEntry);
+    }
+    if let Some(module) = expected.iter().find(|module| module.has_syntax_errors) {
+        return Err(ExecutionError::SyntaxErrors {
+            module: module.name.clone(),
+        });
+    }
+    if checked.has_errors() {
+        return Err(ExecutionError::CheckingErrors);
+    }
+    Ok(())
+}
+
+/// The test blocks a filter selects, in the order they were written. `None`
+/// selects every one, and a filter selects the tests whose name contains it.
+///
+/// One rule in one place, so the two backends cannot disagree about which
+/// tests a run covered.
+pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
+    (0..checked.world.tests.len())
+        .filter(|&index| match filter {
+            Some(text) => checked.world.tests[index].name.contains(text),
+            None => true,
+        })
+        .collect()
 }
 
 pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
@@ -573,6 +565,27 @@ pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     out
 }
 
+fn unit_of<'units>(
+    units: &'units [ModuleUnit<'units>],
+    module: ModuleId,
+) -> &'units ModuleUnit<'units> {
+    let index = module.0 as usize - crate::check::world::STD_MODULES;
+    units.get(index).unwrap_or_else(|| {
+        panic!(
+            "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
+        )
+    })
+}
+
+fn suppressed_causes(panic: &Panic) -> impl Iterator<Item = &Panic> {
+    let mut pending = panic.suppressed.iter().rev().collect::<Vec<_>>();
+    std::iter::from_fn(move || {
+        let failure = pending.pop()?;
+        pending.extend(failure.suppressed.iter().rev());
+        Some(failure)
+    })
+}
+
 fn render_suppressed(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     let mut out = String::new();
     for suppressed in suppressed_causes(panic) {
@@ -588,23 +601,6 @@ fn render_suppressed(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     out
 }
 
-fn suppressed_causes(panic: &Panic) -> impl Iterator<Item = &Panic> {
-    let mut pending = panic.suppressed.iter().rev().collect::<Vec<_>>();
-    std::iter::from_fn(move || {
-        let failure = pending.pop()?;
-        pending.extend(failure.suppressed.iter().rev());
-        Some(failure)
-    })
-}
-
-fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], out: &mut String) {
-    match &panic.cause {
-        FailureCause::ResourceLimit(limit) => out.push_str(&format!("suppressed {limit}\n")),
-        _ => out.push_str(&format!("suppressed panic: {}\n", panic.message)),
-    }
-    out.push_str(&format!("  --> {}\n", failure_location(panic, units)));
-}
-
 fn failure_location(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     match &panic.cause {
         FailureCause::ResourceLimit(limit) => match limit.site {
@@ -615,13 +611,18 @@ fn failure_location(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     }
 }
 
-/// How many frames to print at each end of a long stack trace.
-const TRACE_ENDS: usize = 8;
-
 fn locate(units: &[ModuleUnit<'_>], module: ModuleId, span: Span) -> String {
     let unit = unit_of(units, module);
     let span = unit.ast.shown_span(span);
     let index = line_index::LineIndex::new(unit.source);
     let pos = index.line_col(line_index::TextSize::new(span.start));
     format!("{}:{}:{}", unit.path, pos.line + 1, pos.col + 1)
+}
+
+fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], out: &mut String) {
+    match &panic.cause {
+        FailureCause::ResourceLimit(limit) => out.push_str(&format!("suppressed {limit}\n")),
+        _ => out.push_str(&format!("suppressed panic: {}\n", panic.message)),
+    }
+    out.push_str(&format!("  --> {}\n", failure_location(panic, units)));
 }

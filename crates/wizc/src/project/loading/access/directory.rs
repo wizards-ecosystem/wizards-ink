@@ -1,18 +1,7 @@
-use std::path::PathBuf;
-
-use crate::compiler_control::CompilerError;
-
 #[cfg(unix)]
 mod unix;
-#[cfg(unix)]
-use unix as platform;
 #[cfg(windows)]
 mod windows;
-#[cfg(windows)]
-use windows as platform;
-
-#[cfg(not(any(unix, windows)))]
-compile_error!("source directory access requires a Unix or Windows target");
 
 pub(super) use platform::for_each_path;
 pub(in crate::project) use platform::{
@@ -20,6 +9,15 @@ pub(in crate::project) use platform::{
     inspect_path_follow, open_directory_follow, open_directory_nofollow, open_file_follow,
     open_file_nofollow,
 };
+
+use std::path::PathBuf;
+
+use crate::compiler_control::CompilerError;
+
+#[cfg(unix)]
+use unix as platform;
+#[cfg(windows)]
+use windows as platform;
 
 #[derive(Debug)]
 pub(in crate::project) enum DiscoveryEntry {
@@ -52,3 +50,6 @@ impl From<std::io::Error> for EntryError {
         Self::Io(error)
     }
 }
+
+#[cfg(not(any(unix, windows)))]
+compile_error!("source directory access requires a Unix or Windows target");

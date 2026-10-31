@@ -1,8 +1,3 @@
-use super::texts::{append_temporary_text, dedup_sorted_texts};
-use super::{
-    Projection, admit_ty_container_owner, display_owned_type, push_node, retire_scalar_collection,
-    retire_ty,
-};
 use crate::api::{CallableFacts, Hover, Location, PatRes, ValueDef, module_id, narrower};
 use crate::check::effects::EffectSet;
 use crate::check::types::{EnumId, FnId, ModuleId, Ty, TypeNames, WithParams};
@@ -12,6 +7,12 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, append_owned_text, copy_owned_text, format_owned_text, text_eq,
     u64_len,
+};
+
+use super::texts::{append_temporary_text, dedup_sorted_texts};
+use super::{
+    Projection, admit_ty_container_owner, display_owned_type, push_node, retire_scalar_collection,
+    retire_ty,
 };
 
 pub(super) enum VariantMatch {

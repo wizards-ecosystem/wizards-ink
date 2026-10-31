@@ -15,6 +15,16 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{RuntimeDriver, ScheduleStrategy, ScriptedFault, SimulationDriver};
 
+/// One predictability snippet and its retained answer key.
+struct Key {
+    name: String,
+    source: String,
+    code: u8,
+    stdout: String,
+    stderr: String,
+    effects: String,
+}
+
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
@@ -84,6 +94,44 @@ fn diagnostics(source: &str) -> Vec<(&'static str, String)> {
                 .map(|diagnostic| (diagnostic.code, diagnostic.message.clone()))
         })
         .collect()
+}
+
+fn predictability_keys() -> Vec<Key> {
+    let study = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/predictability");
+    let mut paths: Vec<_> = std::fs::read_dir(study.join("snippets"))
+        .expect("snippets directory")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
+        .collect();
+    paths.sort();
+    assert_eq!(paths.len(), 16);
+    paths
+        .into_iter()
+        .map(|path| {
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let key = std::fs::read_to_string(study.join("expected").join(format!("{name}.txt")))
+                .expect("answer key");
+            let (status, rest) = key.split_once("\n--- stdout\n").expect("key layout");
+            let (stdout, rest) = rest.split_once("--- stderr\n").expect("key layout");
+            let (stderr, effects) = rest.split_once("--- effects\n").expect("key layout");
+            Key {
+                code: status.strip_prefix("exit ").unwrap().parse().unwrap(),
+                stdout: stdout.to_string(),
+                stderr: stderr.to_string(),
+                effects: effects.to_string(),
+                source: std::fs::read_to_string(&path).expect("snippet"),
+                name,
+            }
+        })
+        .collect()
+}
+
+fn snippet_modules(key: &Key) -> Vec<ModuleData> {
+    let file = format!("{}.wzi", key.name);
+    project::with_prelude(vec![
+        project::analyze_source(&key.name, &file, key.source.clone()).unwrap(),
+    ])
+    .unwrap()
 }
 
 #[test]
@@ -797,54 +845,6 @@ fn concurrency_is_reproducible_without_a_seed_at_all() {
             "scheduling must not depend on the seed"
         );
     }
-}
-
-/// One predictability snippet and its retained answer key.
-struct Key {
-    name: String,
-    source: String,
-    code: u8,
-    stdout: String,
-    stderr: String,
-    effects: String,
-}
-
-fn predictability_keys() -> Vec<Key> {
-    let study = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/predictability");
-    let mut paths: Vec<_> = std::fs::read_dir(study.join("snippets"))
-        .expect("snippets directory")
-        .map(|entry| entry.expect("entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
-        .collect();
-    paths.sort();
-    assert_eq!(paths.len(), 16);
-    paths
-        .into_iter()
-        .map(|path| {
-            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-            let key = std::fs::read_to_string(study.join("expected").join(format!("{name}.txt")))
-                .expect("answer key");
-            let (status, rest) = key.split_once("\n--- stdout\n").expect("key layout");
-            let (stdout, rest) = rest.split_once("--- stderr\n").expect("key layout");
-            let (stderr, effects) = rest.split_once("--- effects\n").expect("key layout");
-            Key {
-                code: status.strip_prefix("exit ").unwrap().parse().unwrap(),
-                stdout: stdout.to_string(),
-                stderr: stderr.to_string(),
-                effects: effects.to_string(),
-                source: std::fs::read_to_string(&path).expect("snippet"),
-                name,
-            }
-        })
-        .collect()
-}
-
-fn snippet_modules(key: &Key) -> Vec<ModuleData> {
-    let file = format!("{}.wzi", key.name);
-    project::with_prelude(vec![
-        project::analyze_source(&key.name, &file, key.source.clone()).unwrap(),
-    ])
-    .unwrap()
 }
 
 /// ADR-0166's acceptance: every key is what the VM and the native tier

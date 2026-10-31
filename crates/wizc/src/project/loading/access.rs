@@ -1,10 +1,3 @@
-use std::path::{Path, PathBuf};
-
-use crate::compiler_control::{CompilerError, CompilerRequest};
-
-use super::{LoadError, LoadFailure, load_error};
-use crate::project::read;
-
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 mod directory;
 
@@ -14,6 +7,13 @@ pub(in crate::project) use directory::{
     for_each_discovery_entry, inspect_path, inspect_path_follow, open_directory_follow,
     open_directory_nofollow, open_file_follow, open_file_nofollow,
 };
+
+use std::path::{Path, PathBuf};
+
+use crate::compiler_control::{CompilerError, CompilerRequest};
+use crate::project::read;
+
+use super::{LoadError, LoadFailure, load_error};
 
 #[derive(Clone, Copy)]
 pub(super) enum InvalidSource {
@@ -36,59 +36,6 @@ pub(super) trait SourceAccess {
         path: &Path,
         failure: LoadFailure,
     ) -> Result<String, CompilerError>;
-}
-
-pub(super) struct AmbientSourceAccess;
-
-impl SourceAccess for AmbientSourceAccess {
-    fn visit_source_paths(
-        &self,
-        request: &CompilerRequest,
-        directory: &Path,
-        failure: LoadFailure,
-        invalid: InvalidSource,
-        visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
-    ) -> Result<bool, CompilerError> {
-        request.control().poll()?;
-
-        #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-        {
-            request.control().charge_work(2)?;
-            let opened =
-                cap_std::fs::Dir::open_ambient_dir(directory, cap_std::ambient_authority());
-            request.control().poll()?;
-            let opened = match opened {
-                Ok(opened) => opened,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(entry_error(request, failure, directory, error)),
-            };
-            visit_opened(request, &opened, directory, failure, invalid, visit)?;
-            Ok(true)
-        }
-
-        #[cfg(not(all(not(target_family = "wasm"), any(unix, windows))))]
-        {
-            let _ = (invalid, visit);
-            Err(entry_error(
-                request,
-                failure,
-                directory,
-                std::io::ErrorKind::Unsupported.into(),
-            ))
-        }
-    }
-
-    fn read_source(
-        &self,
-        request: &CompilerRequest,
-        path: &Path,
-        failure: LoadFailure,
-    ) -> Result<String, CompilerError> {
-        match failure {
-            LoadFailure::Stop => read::read_source_with_request(request, path),
-            LoadFailure::Recover => read::read_source_in_batch_with_request(request, path),
-        }
-    }
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -150,6 +97,59 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         match failure {
             LoadFailure::Stop => read::source(request.control(), file, path),
             LoadFailure::Recover => read::source_in_batch(request.control(), file, path),
+        }
+    }
+}
+
+pub(super) struct AmbientSourceAccess;
+
+impl SourceAccess for AmbientSourceAccess {
+    fn visit_source_paths(
+        &self,
+        request: &CompilerRequest,
+        directory: &Path,
+        failure: LoadFailure,
+        invalid: InvalidSource,
+        visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
+    ) -> Result<bool, CompilerError> {
+        request.control().poll()?;
+
+        #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
+        {
+            request.control().charge_work(2)?;
+            let opened =
+                cap_std::fs::Dir::open_ambient_dir(directory, cap_std::ambient_authority());
+            request.control().poll()?;
+            let opened = match opened {
+                Ok(opened) => opened,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(entry_error(request, failure, directory, error)),
+            };
+            visit_opened(request, &opened, directory, failure, invalid, visit)?;
+            Ok(true)
+        }
+
+        #[cfg(not(all(not(target_family = "wasm"), any(unix, windows))))]
+        {
+            let _ = (invalid, visit);
+            Err(entry_error(
+                request,
+                failure,
+                directory,
+                std::io::ErrorKind::Unsupported.into(),
+            ))
+        }
+    }
+
+    fn read_source(
+        &self,
+        request: &CompilerRequest,
+        path: &Path,
+        failure: LoadFailure,
+    ) -> Result<String, CompilerError> {
+        match failure {
+            LoadFailure::Stop => read::read_source_with_request(request, path),
+            LoadFailure::Recover => read::read_source_in_batch_with_request(request, path),
         }
     }
 }

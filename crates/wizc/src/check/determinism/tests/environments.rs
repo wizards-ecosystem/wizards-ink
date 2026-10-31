@@ -1,75 +1,5 @@
 use super::*;
 
-#[test]
-fn persistent_environments_preserve_extreme_slots_nested_options_and_parent_snapshots() {
-    let budget = CompilerControl::new(CompilerProfile::default());
-    let mut workspace = Workspace::new(&budget).unwrap();
-    let module = ModuleId(world::STD_MODULES as u32);
-    let first = workspace
-        .value_created(&budget, Site::new(module, Span::new(1, 2)), None)
-        .unwrap();
-    let second = workspace
-        .value_created(&budget, Site::new(module, Span::new(2, 3)), None)
-        .unwrap();
-
-    let mut captures = workspace.begin_captures(&budget).unwrap();
-    workspace
-        .push_capture(&budget, &mut captures, None, None)
-        .unwrap();
-    workspace
-        .push_capture(&budget, &mut captures, first, None)
-        .unwrap();
-    let captured = workspace.env_from_capture_build(&budget, captures).unwrap();
-    assert_eq!(
-        workspace.env_capture(&budget, captured, 0).unwrap(),
-        Some(None)
-    );
-    assert_eq!(
-        workspace.env_capture(&budget, captured, 1).unwrap(),
-        Some(first)
-    );
-    assert_eq!(workspace.env_capture(&budget, captured, 2).unwrap(), None);
-
-    let parent = workspace
-        .env_bind_local(&budget, captured, 0, first, 11)
-        .unwrap();
-    let parent = workspace
-        .env_bind_local(&budget, parent, u32::MAX, second, 12)
-        .unwrap();
-    let child = workspace
-        .env_set_local_value(&budget, parent, 0, second)
-        .unwrap();
-    let child = workspace
-        .env_set_capture_value(&budget, child, 0, second)
-        .unwrap();
-
-    assert_eq!(
-        workspace.env_local(&budget, parent, 0).unwrap(),
-        Some(first)
-    );
-    assert_eq!(
-        workspace.env_local(&budget, parent, u32::MAX).unwrap(),
-        Some(second)
-    );
-    assert_eq!(
-        workspace.env_local(&budget, child, 0).unwrap(),
-        Some(second)
-    );
-    assert_eq!(
-        workspace.env_local_born(&budget, child, 0).unwrap(),
-        Some(11)
-    );
-    assert_eq!(
-        workspace.env_capture(&budget, parent, 0).unwrap(),
-        Some(None)
-    );
-    assert_eq!(
-        workspace.env_capture(&budget, child, 0).unwrap(),
-        Some(second)
-    );
-    retire::finish(&budget, workspace, Ok(())).unwrap();
-}
-
 struct EnvMergeCase {
     workspace: Workspace<'static>,
     left: EnvId,
@@ -167,6 +97,76 @@ fn assert_merged_environment(case: &EnvMergeCase, merged: EnvId) {
             .is_some()
     );
     assert_env_merge_parents(case);
+}
+
+#[test]
+fn persistent_environments_preserve_extreme_slots_nested_options_and_parent_snapshots() {
+    let budget = CompilerControl::new(CompilerProfile::default());
+    let mut workspace = Workspace::new(&budget).unwrap();
+    let module = ModuleId(world::STD_MODULES as u32);
+    let first = workspace
+        .value_created(&budget, Site::new(module, Span::new(1, 2)), None)
+        .unwrap();
+    let second = workspace
+        .value_created(&budget, Site::new(module, Span::new(2, 3)), None)
+        .unwrap();
+
+    let mut captures = workspace.begin_captures(&budget).unwrap();
+    workspace
+        .push_capture(&budget, &mut captures, None, None)
+        .unwrap();
+    workspace
+        .push_capture(&budget, &mut captures, first, None)
+        .unwrap();
+    let captured = workspace.env_from_capture_build(&budget, captures).unwrap();
+    assert_eq!(
+        workspace.env_capture(&budget, captured, 0).unwrap(),
+        Some(None)
+    );
+    assert_eq!(
+        workspace.env_capture(&budget, captured, 1).unwrap(),
+        Some(first)
+    );
+    assert_eq!(workspace.env_capture(&budget, captured, 2).unwrap(), None);
+
+    let parent = workspace
+        .env_bind_local(&budget, captured, 0, first, 11)
+        .unwrap();
+    let parent = workspace
+        .env_bind_local(&budget, parent, u32::MAX, second, 12)
+        .unwrap();
+    let child = workspace
+        .env_set_local_value(&budget, parent, 0, second)
+        .unwrap();
+    let child = workspace
+        .env_set_capture_value(&budget, child, 0, second)
+        .unwrap();
+
+    assert_eq!(
+        workspace.env_local(&budget, parent, 0).unwrap(),
+        Some(first)
+    );
+    assert_eq!(
+        workspace.env_local(&budget, parent, u32::MAX).unwrap(),
+        Some(second)
+    );
+    assert_eq!(
+        workspace.env_local(&budget, child, 0).unwrap(),
+        Some(second)
+    );
+    assert_eq!(
+        workspace.env_local_born(&budget, child, 0).unwrap(),
+        Some(11)
+    );
+    assert_eq!(
+        workspace.env_capture(&budget, parent, 0).unwrap(),
+        Some(None)
+    );
+    assert_eq!(
+        workspace.env_capture(&budget, child, 0).unwrap(),
+        Some(second)
+    );
+    retire::finish(&budget, workspace, Ok(())).unwrap();
 }
 
 #[test]

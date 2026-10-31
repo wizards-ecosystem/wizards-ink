@@ -8,6 +8,8 @@ use wizc::vm;
 const CHILD: &str = "WIZC_CONST_STACK_CHILD";
 const CHAIN_LEN: usize = 20_000;
 
+type Run = (Result<(), String>, Vec<u8>);
+
 fn chain(cycle: bool) -> String {
     let mut source = String::with_capacity(CHAIN_LEN * 70);
     for index in 0..CHAIN_LEN - 1 {
@@ -133,8 +135,6 @@ fn analyze(source: String) -> Vec<ModuleData> {
 fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|module| module.unit()).collect()
 }
-
-type Run = (Result<(), String>, Vec<u8>);
 
 fn run_both(source: &str) -> (Run, Run) {
     let modules = analyze(source.to_string());

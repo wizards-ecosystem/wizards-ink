@@ -8,29 +8,6 @@ pub(crate) struct CompilerControl {
     operation: Arc<Operation>,
 }
 
-struct Operation {
-    profile: CompilerProfile,
-    budget_error: Arc<CompilerError>,
-    state: Mutex<State>,
-    stopped: AtomicBool,
-}
-
-struct State {
-    progress: Progress,
-    usage: CompilerUsage,
-}
-
-enum Progress {
-    Running,
-    Stopped(Arc<CompilerError>),
-    Publishing,
-}
-
-#[derive(Clone, Debug)]
-pub struct CancellationHandle {
-    operation: Weak<Operation>,
-}
-
 impl CompilerControl {
     pub(crate) fn new(profile: CompilerProfile) -> Self {
         let budget_error = Arc::new(CompilerError::BudgetExceeded {
@@ -135,41 +112,6 @@ impl CompilerControl {
         super::materialize::format_text(self, arguments)
     }
 
-    fn precharge(
-        &self,
-        update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
-    ) -> Result<(), CompilerError> {
-        self.precharge_admitted(|current| update(current).filter(|usage| usage.fits(self.limits())))
-    }
-
-    fn precharge_admitted(
-        &self,
-        update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
-    ) -> Result<(), CompilerError> {
-        let error = {
-            let mut state = self
-                .operation
-                .state
-                .lock()
-                .expect("an unpoisoned operation state");
-            match &state.progress {
-                Progress::Stopped(error) => Arc::clone(error),
-                Progress::Publishing => return Err(CompilerError::Invalidated),
-                Progress::Running => {
-                    if let Some(next) = update(state.usage) {
-                        state.usage = next;
-                        return Ok(());
-                    }
-                    let error = Arc::clone(&self.operation.budget_error);
-                    state.progress = Progress::Stopped(Arc::clone(&error));
-                    self.operation.stopped.store(true, Ordering::Release);
-                    error
-                }
-            }
-        };
-        Err(error.as_ref().clone())
-    }
-
     pub(crate) fn check_source_bytes(&self, bytes: u64) -> Result<(), CompilerError> {
         self.precharge(|usage| (bytes <= self.limits().source_bytes).then_some(usage))
     }
@@ -232,6 +174,41 @@ impl CompilerControl {
         *logical_capacity = admitted;
         Ok(())
     }
+
+    fn precharge(
+        &self,
+        update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
+    ) -> Result<(), CompilerError> {
+        self.precharge_admitted(|current| update(current).filter(|usage| usage.fits(self.limits())))
+    }
+
+    fn precharge_admitted(
+        &self,
+        update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
+    ) -> Result<(), CompilerError> {
+        let error = {
+            let mut state = self
+                .operation
+                .state
+                .lock()
+                .expect("an unpoisoned operation state");
+            match &state.progress {
+                Progress::Stopped(error) => Arc::clone(error),
+                Progress::Publishing => return Err(CompilerError::Invalidated),
+                Progress::Running => {
+                    if let Some(next) = update(state.usage) {
+                        state.usage = next;
+                        return Ok(());
+                    }
+                    let error = Arc::clone(&self.operation.budget_error);
+                    state.progress = Progress::Stopped(Arc::clone(&error));
+                    self.operation.stopped.store(true, Ordering::Release);
+                    error
+                }
+            }
+        };
+        Err(error.as_ref().clone())
+    }
 }
 
 impl super::materialize::Budget for CompilerControl {
@@ -258,6 +235,13 @@ impl super::materialize::Budget for CompilerControl {
     fn overflow_error(&self) -> CompilerError {
         self.stop_error(self.budget_error())
     }
+}
+
+struct Operation {
+    profile: CompilerProfile,
+    budget_error: Arc<CompilerError>,
+    state: Mutex<State>,
+    stopped: AtomicBool,
 }
 
 impl Operation {
@@ -287,6 +271,22 @@ impl Operation {
         drop(state);
         true
     }
+}
+
+struct State {
+    progress: Progress,
+    usage: CompilerUsage,
+}
+
+enum Progress {
+    Running,
+    Stopped(Arc<CompilerError>),
+    Publishing,
+}
+
+#[derive(Clone, Debug)]
+pub struct CancellationHandle {
+    operation: Weak<Operation>,
 }
 
 impl CancellationHandle {

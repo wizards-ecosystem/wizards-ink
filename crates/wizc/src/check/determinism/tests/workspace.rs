@@ -29,97 +29,6 @@ fn empty_tables(count: usize) -> Vec<ModuleTables> {
     (0..count).map(|_| ModuleTables::default()).collect()
 }
 
-#[test]
-fn outputs_admit_the_shell_and_every_module_slot_before_construction() {
-    const ADMISSIONS: [u64; 7] = [2, 5, 1, 5, 1, 5, 1];
-
-    let success = AdmissionBudget::new(None);
-    let outputs = Outputs::new(&success, 3).unwrap();
-    assert_eq!(success.admitted.borrow().as_slice(), ADMISSIONS);
-    let error = outputs.reject(&success, CompilerError::Invalidated);
-    assert!(matches!(error, CompilerError::Invalidated));
-
-    for target in 1..=ADMISSIONS.len() {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = AdmissionBudget::new(Some((target, stop)));
-            assert_stop(stop, || Outputs::new(&budget, 3).map(|_| ()));
-            assert_eq!(budget.seen.get(), target);
-            assert_eq!(budget.admitted.borrow().as_slice(), &ADMISSIONS[..target]);
-        }
-    }
-}
-
-#[test]
-fn outputs_handle_every_fixed_construction_poll() {
-    const CONSTRUCTION_POLLS: usize = 8;
-
-    let success = PollBudget::new();
-    let outputs = Outputs::new(&success, 3).unwrap();
-    assert_eq!(success.polls.get(), CONSTRUCTION_POLLS);
-    let error = outputs.reject(&success, CompilerError::Invalidated);
-    assert!(matches!(error, CompilerError::Invalidated));
-
-    for target in 1..=CONSTRUCTION_POLLS {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = PollBudget::new();
-            budget.reset(Some((target, stop)));
-            assert_stop(stop, || Outputs::new(&budget, 3).map(|_| ()));
-            assert!(budget.triggered.get());
-            assert!(budget.polls.get() >= target);
-        }
-    }
-}
-
-#[test]
-fn every_two_module_publication_poll_is_atomic_on_abnormal_exit() {
-    const PUBLICATION_POLLS: usize = 3;
-
-    let success = PollBudget::new();
-    let outputs = staged_outputs(&success, 2).unwrap();
-    let mut tables = empty_tables(2);
-    let storage = table_storage(2);
-    success.reset(None);
-    outputs.publish(&success, &mut tables, &storage).unwrap();
-    assert_eq!(success.polls.get(), PUBLICATION_POLLS);
-    assert!(tables.iter().all(|table| table.diagnostics.len() == 1));
-    assert!(
-        storage
-            .iter()
-            .all(|storage| storage.diagnostic_capacity() == 4)
-    );
-
-    for target in 1..=PUBLICATION_POLLS {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            let budget = PollBudget::new();
-            let outputs = staged_outputs(&budget, 2).unwrap();
-            let mut tables = empty_tables(2);
-            let storage = table_storage(2);
-            budget.reset(Some((target, stop)));
-            assert_stop(stop, || outputs.publish(&budget, &mut tables, &storage));
-            assert!(budget.triggered.get());
-            assert!(budget.polls.get() >= target);
-            assert!(tables.iter().all(|table| table.diagnostics.is_empty()));
-            assert!(
-                storage
-                    .iter()
-                    .all(|storage| storage.diagnostic_capacity() == 0)
-            );
-        }
-    }
-}
-
 fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
     let int = Ty::Int;
     let boolean = Ty::Bool;
@@ -223,6 +132,97 @@ fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
         Ok(())
     })();
     retire::finish(budget, workspace, result)
+}
+
+#[test]
+fn outputs_admit_the_shell_and_every_module_slot_before_construction() {
+    const ADMISSIONS: [u64; 7] = [2, 5, 1, 5, 1, 5, 1];
+
+    let success = AdmissionBudget::new(None);
+    let outputs = Outputs::new(&success, 3).unwrap();
+    assert_eq!(success.admitted.borrow().as_slice(), ADMISSIONS);
+    let error = outputs.reject(&success, CompilerError::Invalidated);
+    assert!(matches!(error, CompilerError::Invalidated));
+
+    for target in 1..=ADMISSIONS.len() {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            assert_stop(stop, || Outputs::new(&budget, 3).map(|_| ()));
+            assert_eq!(budget.seen.get(), target);
+            assert_eq!(budget.admitted.borrow().as_slice(), &ADMISSIONS[..target]);
+        }
+    }
+}
+
+#[test]
+fn outputs_handle_every_fixed_construction_poll() {
+    const CONSTRUCTION_POLLS: usize = 8;
+
+    let success = PollBudget::new();
+    let outputs = Outputs::new(&success, 3).unwrap();
+    assert_eq!(success.polls.get(), CONSTRUCTION_POLLS);
+    let error = outputs.reject(&success, CompilerError::Invalidated);
+    assert!(matches!(error, CompilerError::Invalidated));
+
+    for target in 1..=CONSTRUCTION_POLLS {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            budget.reset(Some((target, stop)));
+            assert_stop(stop, || Outputs::new(&budget, 3).map(|_| ()));
+            assert!(budget.triggered.get());
+            assert!(budget.polls.get() >= target);
+        }
+    }
+}
+
+#[test]
+fn every_two_module_publication_poll_is_atomic_on_abnormal_exit() {
+    const PUBLICATION_POLLS: usize = 3;
+
+    let success = PollBudget::new();
+    let outputs = staged_outputs(&success, 2).unwrap();
+    let mut tables = empty_tables(2);
+    let storage = table_storage(2);
+    success.reset(None);
+    outputs.publish(&success, &mut tables, &storage).unwrap();
+    assert_eq!(success.polls.get(), PUBLICATION_POLLS);
+    assert!(tables.iter().all(|table| table.diagnostics.len() == 1));
+    assert!(
+        storage
+            .iter()
+            .all(|storage| storage.diagnostic_capacity() == 4)
+    );
+
+    for target in 1..=PUBLICATION_POLLS {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
+            let budget = PollBudget::new();
+            let outputs = staged_outputs(&budget, 2).unwrap();
+            let mut tables = empty_tables(2);
+            let storage = table_storage(2);
+            budget.reset(Some((target, stop)));
+            assert_stop(stop, || outputs.publish(&budget, &mut tables, &storage));
+            assert!(budget.triggered.get());
+            assert!(budget.polls.get() >= target);
+            assert!(tables.iter().all(|table| table.diagnostics.is_empty()));
+            assert!(
+                storage
+                    .iter()
+                    .all(|storage| storage.diagnostic_capacity() == 0)
+            );
+        }
+    }
 }
 
 #[test]

@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use super::{ALL, Table, Trait};
 use crate::check::types::ModuleId;
 use crate::check::types::materialize::Materializer;
 use crate::check::types::materialize::Producer;
 use crate::check::world::World;
+
+use super::{ALL, Table, Trait};
 
 /// Solved conformance tables, shared across every question asked of a world
 /// whose nominal shapes are settled. While shapes are still changing, every
@@ -22,21 +23,6 @@ pub(in crate::check) struct TableCache {
     settled: bool,
     opaque_owners: OpaqueOwners,
     memo: Mutex<Memo>,
-}
-
-struct Memo {
-    tables: HashMap<(Trait, Option<ModuleId>), Arc<Table>>,
-    capacity: u64,
-}
-
-pub(in crate::check) struct OpaqueOwners {
-    values: HashSet<ModuleId>,
-    capacity: u64,
-}
-
-pub(super) enum Solved {
-    Fresh(Table),
-    Shared(Arc<Table>),
 }
 
 impl TableCache {
@@ -235,19 +221,6 @@ impl TableCache {
     }
 }
 
-struct MemoEntry {
-    key: (Trait, Option<ModuleId>),
-    table: Arc<Table>,
-}
-
-enum Publish {
-    Won(Arc<Table>),
-    Lost {
-        published: Arc<Table>,
-        discarded: MemoEntry,
-    },
-}
-
 impl Default for TableCache {
     fn default() -> Self {
         use crate::check::types::materialize::{Ordinary, ordinary};
@@ -256,52 +229,9 @@ impl Default for TableCache {
     }
 }
 
-impl OpaqueOwners {
-    pub(in crate::check) fn new<M: Producer>(meter: &M) -> Result<Self, M::Error> {
-        meter.nodes(1)?;
-        meter.prepay_retirement(2)?;
-        let owners = Self {
-            values: HashSet::new(),
-            capacity: 0,
-        };
-        meter.poll()?;
-        Ok(owners)
-    }
-
-    pub(in crate::check) fn insert<M: Producer>(
-        &mut self,
-        module: ModuleId,
-        meter: &M,
-    ) -> Result<(), M::Error> {
-        meter.work(5)?;
-        if self.values.contains(&module) {
-            meter.poll()?;
-            return Ok(());
-        }
-        meter.nodes(1)?;
-        meter.grow_set(&mut self.values, &mut self.capacity, 1)?;
-        meter.prepay_retirement(1)?;
-        meter.poll()?;
-        assert!(self.values.insert(module), "a new opaque owner");
-        Ok(())
-    }
-
-    fn len(&self) -> usize {
-        self.values.len()
-    }
-
-    fn contains<M: Materializer>(&self, module: &ModuleId, meter: &M) -> Result<bool, M::Error> {
-        meter.work(5)?;
-        let contains = self.values.contains(module);
-        meter.poll()?;
-        Ok(contains)
-    }
-
-    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(2)?;
-        meter.work(self.values.len())?;
-        meter.poll()
-    }
+struct Memo {
+    tables: HashMap<(Trait, Option<ModuleId>), Arc<Table>>,
+    capacity: u64,
 }
 
 impl Memo {
@@ -343,21 +273,65 @@ impl Memo {
     }
 }
 
+pub(in crate::check) struct OpaqueOwners {
+    values: HashSet<ModuleId>,
+    capacity: u64,
+}
+
+impl OpaqueOwners {
+    pub(in crate::check) fn new<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        meter.nodes(1)?;
+        meter.prepay_retirement(2)?;
+        let owners = Self {
+            values: HashSet::new(),
+            capacity: 0,
+        };
+        meter.poll()?;
+        Ok(owners)
+    }
+
+    pub(in crate::check) fn insert<M: Producer>(
+        &mut self,
+        module: ModuleId,
+        meter: &M,
+    ) -> Result<(), M::Error> {
+        meter.work(5)?;
+        if self.values.contains(&module) {
+            meter.poll()?;
+            return Ok(());
+        }
+        meter.nodes(1)?;
+        meter.grow_set(&mut self.values, &mut self.capacity, 1)?;
+        meter.prepay_retirement(1)?;
+        meter.poll()?;
+        assert!(self.values.insert(module), "a new opaque owner");
+        Ok(())
+    }
+
+    fn contains<M: Materializer>(&self, module: &ModuleId, meter: &M) -> Result<bool, M::Error> {
+        meter.work(5)?;
+        let contains = self.values.contains(module);
+        meter.poll()?;
+        Ok(contains)
+    }
+
+    fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(2)?;
+        meter.work(self.values.len())?;
+        meter.poll()
+    }
+}
+
+pub(super) enum Solved {
+    Fresh(Table),
+    Shared(Arc<Table>),
+}
+
 impl Solved {
-    fn fresh<M: Producer>(table: Table, meter: &M) -> Result<Self, M::Error> {
-        meter.prepay_retirement(1)?;
-        let solved = Self::Fresh(table);
-        meter.poll()?;
-        Ok(solved)
-    }
-
-    fn shared<M: Producer>(table: Arc<Table>, meter: &M) -> Result<Self, M::Error> {
-        meter.prepay_retirement(1)?;
-        let solved = Self::Shared(table);
-        meter.poll()?;
-        Ok(solved)
-    }
-
     pub(super) fn table(&self) -> &Table {
         match self {
             Self::Fresh(table) => table,
@@ -378,6 +352,33 @@ impl Solved {
             }
         }
     }
+
+    fn fresh<M: Producer>(table: Table, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        let solved = Self::Fresh(table);
+        meter.poll()?;
+        Ok(solved)
+    }
+
+    fn shared<M: Producer>(table: Arc<Table>, meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
+        let solved = Self::Shared(table);
+        meter.poll()?;
+        Ok(solved)
+    }
+}
+
+struct MemoEntry {
+    key: (Trait, Option<ModuleId>),
+    table: Arc<Table>,
+}
+
+enum Publish {
+    Won(Arc<Table>),
+    Lost {
+        published: Arc<Table>,
+        discarded: MemoEntry,
+    },
 }
 
 #[cfg(test)]

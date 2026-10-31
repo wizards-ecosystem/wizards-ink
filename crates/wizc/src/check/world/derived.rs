@@ -232,23 +232,6 @@ impl World {
         })
     }
 
-    /// A derived codec's type: its parameters' names and bounds, and its
-    /// declaration, which a codec's identity and locations read since the
-    /// generated source has no text of the program's own.
-    fn declaration_of(&self, head: Head) -> (&[String], &[TraitSet], Span) {
-        match head {
-            Head::Struct(id) => {
-                let info = self.struct_info(id);
-                (&info.generic_names, &info.bounds, info.span)
-            }
-            Head::Enum(id) => {
-                let info = self.enum_info(id);
-                (&info.generic_names, &info.bounds, info.span)
-            }
-            _ => unreachable!("a derived codec is written for a struct or an enum"),
-        }
-    }
-
     /// Whether every field or payload of the conformance's type has a codec
     /// where the conformance's bounds hold.
     fn parts_have_codecs(
@@ -426,5 +409,22 @@ impl World {
             self.conformances[id.0 as usize].implementations[requirement] = Some(fn_id);
         }
         Ok(())
+    }
+
+    /// A derived codec's type: its parameters' names and bounds, and its
+    /// declaration, which a codec's identity and locations read since the
+    /// generated source has no text of the program's own.
+    fn declaration_of(&self, head: Head) -> (&[String], &[TraitSet], Span) {
+        match head {
+            Head::Struct(id) => {
+                let info = self.struct_info(id);
+                (&info.generic_names, &info.bounds, info.span)
+            }
+            Head::Enum(id) => {
+                let info = self.enum_info(id);
+                (&info.generic_names, &info.bounds, info.span)
+            }
+            _ => unreachable!("a derived codec is written for a struct or an enum"),
+        }
     }
 }

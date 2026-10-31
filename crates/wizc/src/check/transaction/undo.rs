@@ -1,6 +1,7 @@
-use super::restore_slots::RestoreCredit;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
+
+use super::restore_slots::RestoreCredit;
 
 pub(super) trait Restore<T> {
     fn restore(self: Box<Self>, value: &mut T);

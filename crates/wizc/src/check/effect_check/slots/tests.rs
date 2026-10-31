@@ -1,7 +1,8 @@
+use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::check::effect_check::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 use crate::check::effects::EffectId;
 use crate::check::types::materialize::Ordinary;
@@ -10,76 +11,6 @@ use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
 const KEY: SlotKey = (Some(ExprId(3)), 2);
 const NONE_KEY: SlotKey = (None, 2);
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-fn exact_boundary(
-    work: u64,
-    storage: u64,
-    operation: impl Fn(&dyn Budget) -> Result<(), CompilerError>,
-) {
-    let exact = limited(work, storage);
-    operation(&exact).unwrap();
-    assert_eq!(
-        exact.usage(),
-        CompilerUsage {
-            work,
-            storage,
-            ..CompilerUsage::default()
-        }
-    );
-
-    let work_one_under = limited(work - 1, storage);
-    assert!(matches!(
-        operation(&work_one_under),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-
-    let storage_one_under = limited(work, storage - 1);
-    assert!(matches!(
-        operation(&storage_one_under),
-        Err(CompilerError::BudgetExceeded { .. })
-    ));
-}
-
-fn full_summary() -> FnEffects {
-    let mut found = FnEffects::default();
-    found.ground.insert(EffectId(7));
-    found.origins.insert(CaptureOrigin {
-        effect: EffectId(7),
-        provenance: CaptureProvenance::Ambient,
-    });
-    found.params.insert(2);
-    found.cleanup_params.insert(3);
-    found.facets.insert(BehaviorFacet::State);
-    found
-}
-
-fn additional_param() -> FnEffects {
-    let mut found = FnEffects::default();
-    found.params.insert(4);
-    found
-}
-
-fn empty_slots() -> SlotEffects {
-    SlotEffects::new_for(&Ordinary).unwrap()
-}
-
-fn slots_with(key: SlotKey, found: &FnEffects) -> SlotEffects {
-    let mut slots = empty_slots();
-    slots.absorb_for(&Ordinary, key, found).unwrap();
-    slots
-}
 
 #[derive(Clone, Copy)]
 enum AdmissionStop {
@@ -203,6 +134,103 @@ impl Budget for PollStopBudget {
 
     fn overflow_error(&self) -> CompilerError {
         self.control.overflow_error()
+    }
+}
+
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn exact_boundary(
+    work: u64,
+    storage: u64,
+    operation: impl Fn(&dyn Budget) -> Result<(), CompilerError>,
+) {
+    let exact = limited(work, storage);
+    operation(&exact).unwrap();
+    assert_eq!(
+        exact.usage(),
+        CompilerUsage {
+            work,
+            storage,
+            ..CompilerUsage::default()
+        }
+    );
+
+    let work_one_under = limited(work - 1, storage);
+    assert!(matches!(
+        operation(&work_one_under),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+
+    let storage_one_under = limited(work, storage - 1);
+    assert!(matches!(
+        operation(&storage_one_under),
+        Err(CompilerError::BudgetExceeded { .. })
+    ));
+}
+
+fn full_summary() -> FnEffects {
+    let mut found = FnEffects::default();
+    found.ground.insert(EffectId(7));
+    found.origins.insert(CaptureOrigin {
+        effect: EffectId(7),
+        provenance: CaptureProvenance::Ambient,
+    });
+    found.params.insert(2);
+    found.cleanup_params.insert(3);
+    found.facets.insert(BehaviorFacet::State);
+    found
+}
+
+fn additional_param() -> FnEffects {
+    let mut found = FnEffects::default();
+    found.params.insert(4);
+    found
+}
+
+fn empty_slots() -> SlotEffects {
+    SlotEffects::new_for(&Ordinary).unwrap()
+}
+
+fn slots_with(key: SlotKey, found: &FnEffects) -> SlotEffects {
+    let mut slots = empty_slots();
+    slots.absorb_for(&Ordinary, key, found).unwrap();
+    slots
+}
+
+fn assert_new_entry_owner_boundaries(key: SlotKey, admissions: &[u64]) {
+    let found = full_summary();
+    let success = AdmissionBudget::new(None);
+    let mut slots = empty_slots();
+    assert!(slots.absorb_in(&success, key, &found).unwrap());
+    assert_eq!(success.admitted.borrow().as_slice(), admissions);
+
+    for target in 1..=admissions.len() {
+        for (stop, error) in [
+            (AdmissionStop::Error, CompilerError::Invalidated),
+            (AdmissionStop::Cancel, CompilerError::Cancelled),
+        ] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            let mut slots = empty_slots();
+            assert_eq!(slots.absorb_in(&budget, key, &found), Err(error));
+            assert!(slots.entries.is_empty());
+            budget.assert_stopped(target, admissions);
+        }
+
+        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let mut slots = empty_slots();
+        assert!(catch_unwind(AssertUnwindSafe(|| slots.absorb_in(&budget, key, &found))).is_err());
+        assert!(slots.entries.is_empty());
+        budget.assert_stopped(target, admissions);
     }
 }
 
@@ -385,33 +413,6 @@ fn every_slot_owner_is_admitted_before_construction() {
 fn every_new_entry_owner_is_admitted_before_publication() {
     assert_new_entry_owner_boundaries(KEY, &[2, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 5]);
     assert_new_entry_owner_boundaries(NONE_KEY, &[2, 2, 2, 2, 1, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 4]);
-}
-
-fn assert_new_entry_owner_boundaries(key: SlotKey, admissions: &[u64]) {
-    let found = full_summary();
-    let success = AdmissionBudget::new(None);
-    let mut slots = empty_slots();
-    assert!(slots.absorb_in(&success, key, &found).unwrap());
-    assert_eq!(success.admitted.borrow().as_slice(), admissions);
-
-    for target in 1..=admissions.len() {
-        for (stop, error) in [
-            (AdmissionStop::Error, CompilerError::Invalidated),
-            (AdmissionStop::Cancel, CompilerError::Cancelled),
-        ] {
-            let budget = AdmissionBudget::new(Some((target, stop)));
-            let mut slots = empty_slots();
-            assert_eq!(slots.absorb_in(&budget, key, &found), Err(error));
-            assert!(slots.entries.is_empty());
-            budget.assert_stopped(target, admissions);
-        }
-
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
-        let mut slots = empty_slots();
-        assert!(catch_unwind(AssertUnwindSafe(|| slots.absorb_in(&budget, key, &found))).is_err());
-        assert!(slots.entries.is_empty());
-        budget.assert_stopped(target, admissions);
-    }
 }
 
 #[test]

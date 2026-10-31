@@ -1,16 +1,16 @@
+mod bindings;
+
+pub(super) use bindings::Bindings;
+
 use std::collections::HashSet;
 
-use super::CheckResult;
 use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::types::ModuleId;
 use crate::check::world::World;
 use crate::compiler_control::materialize::{Budget, copy_text, reserve_set, reserve_vec};
 use crate::span::Span;
 
-mod bindings;
-pub(super) use bindings::Bindings;
-#[cfg(test)]
-mod tests;
+use super::CheckResult;
 
 pub(super) struct Recovered {
     pub(super) missing: bool,
@@ -25,30 +25,6 @@ pub(super) struct Recovery<'budget> {
     module_id: ModuleId,
     inputs: Vec<(ExprId, bool)>,
     input_capacity: u64,
-}
-
-fn push<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> CheckResult<()> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
-    values.push(value);
-    Ok(())
-}
-
-fn mark(budget: &dyn Budget, count: &mut usize, missing: bool) -> CheckResult<()> {
-    *count = count
-        .checked_add(usize::from(missing))
-        .ok_or_else(|| budget.overflow_error())?;
-    Ok(())
 }
 
 impl<'budget> Recovery<'budget> {
@@ -96,23 +72,6 @@ impl<'budget> Recovery<'budget> {
             uses,
         })
     }
-}
-
-#[derive(Clone, Copy)]
-enum PatternRole {
-    Let,
-    Mark,
-    Match,
-}
-
-enum Step<'stmt> {
-    Expr(ExprId),
-    Stmt(&'stmt ast::Stmt),
-    Scope,
-    ExitScope,
-    Bind(PatId, PatternRole),
-    MethodArgs(ExprId, &'stmt [ast::Arg]),
-    RecordMethod(ExprId, usize),
 }
 
 impl Recovery<'_> {
@@ -352,6 +311,40 @@ impl Recovery<'_> {
         Ok(missing != 0)
     }
 
+    fn recovery_pattern_missing(&self, pat: PatId) -> CheckResult<bool> {
+        let budget = self.budget;
+        let mut pending = Vec::new();
+        let mut capacity = 0;
+        push(budget, &mut pending, &mut capacity, pat)?;
+        while !pending.is_empty() {
+            budget.work(1)?;
+            let pat = pending.pop().expect("a pending inference step");
+            match &self.ast.pat(pat).kind {
+                ast::PatKind::Missing(_) => return Ok(true),
+                ast::PatKind::Wildcard(parts)
+                | ast::PatKind::Tuple(parts)
+                | ast::PatKind::Or(parts) => {
+                    for &pat in parts {
+                        push(budget, &mut pending, &mut capacity, pat)?;
+                    }
+                }
+                ast::PatKind::Path { args, .. } => {
+                    if let Some(args) = args {
+                        for arg in &args.args {
+                            push(budget, &mut pending, &mut capacity, arg.pat)?;
+                        }
+                    }
+                }
+                ast::PatKind::LitInt(_)
+                | ast::PatKind::LitBool(_)
+                | ast::PatKind::LitStr(_)
+                | ast::PatKind::Range { .. } => (),
+            }
+        }
+        budget.poll()?;
+        Ok(false)
+    }
+
     fn bind_recovery_pattern(
         &self,
         pat: PatId,
@@ -472,40 +465,6 @@ impl Recovery<'_> {
         Ok(inputs)
     }
 
-    fn recovery_pattern_missing(&self, pat: PatId) -> CheckResult<bool> {
-        let budget = self.budget;
-        let mut pending = Vec::new();
-        let mut capacity = 0;
-        push(budget, &mut pending, &mut capacity, pat)?;
-        while !pending.is_empty() {
-            budget.work(1)?;
-            let pat = pending.pop().expect("a pending inference step");
-            match &self.ast.pat(pat).kind {
-                ast::PatKind::Missing(_) => return Ok(true),
-                ast::PatKind::Wildcard(parts)
-                | ast::PatKind::Tuple(parts)
-                | ast::PatKind::Or(parts) => {
-                    for &pat in parts {
-                        push(budget, &mut pending, &mut capacity, pat)?;
-                    }
-                }
-                ast::PatKind::Path { args, .. } => {
-                    if let Some(args) = args {
-                        for arg in &args.args {
-                            push(budget, &mut pending, &mut capacity, arg.pat)?;
-                        }
-                    }
-                }
-                ast::PatKind::LitInt(_)
-                | ast::PatKind::LitBool(_)
-                | ast::PatKind::LitStr(_)
-                | ast::PatKind::Range { .. } => (),
-            }
-        }
-        budget.poll()?;
-        Ok(false)
-    }
-
     fn recovery_type_missing(&self, ty: ast::TypeId) -> CheckResult<bool> {
         let budget = self.budget;
         let mut pending = Vec::new();
@@ -537,6 +496,23 @@ impl Recovery<'_> {
         budget.poll()?;
         Ok(false)
     }
+}
+
+#[derive(Clone, Copy)]
+enum PatternRole {
+    Let,
+    Mark,
+    Match,
+}
+
+enum Step<'stmt> {
+    Expr(ExprId),
+    Stmt(&'stmt ast::Stmt),
+    Scope,
+    ExitScope,
+    Bind(PatId, PatternRole),
+    MethodArgs(ExprId, &'stmt [ast::Arg]),
+    RecordMethod(ExprId, usize),
 }
 
 pub(super) fn collect_recovery_marks(
@@ -579,3 +555,30 @@ pub(super) fn collect_recovery_marks(
     }
     budget.poll()
 }
+
+fn push<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> CheckResult<()> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, values, capacity, required)?;
+    values.push(value);
+    Ok(())
+}
+
+fn mark(budget: &dyn Budget, count: &mut usize, missing: bool) -> CheckResult<()> {
+    *count = count
+        .checked_add(usize::from(missing))
+        .ok_or_else(|| budget.overflow_error())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

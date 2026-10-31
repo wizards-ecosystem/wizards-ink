@@ -1,10 +1,61 @@
+use super::*;
+
 use std::hash::BuildHasherDefault;
 
-use super::*;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, LOGICAL_SLOT_BYTES,
 };
 use crate::db::intern::tests::Collision;
+
+/// A record: one unit of work and a node with two slots.
+pub(in crate::db::operation) const RECORD_STORAGE: u64 = 64 + 2 * LOGICAL_SLOT_BYTES;
+/// The first growth of any table or map, to four slots.
+pub(in crate::db::operation) const FOUR_SLOTS: u64 = 4 * LOGICAL_SLOT_BYTES;
+/// A bucket opened in a map with room: the lookup and the shell's retirement.
+pub(in crate::db::operation) const FRESH_BUCKET_WORK: u64 = (8 + 1) + 1;
+/// A one-byte version's visit and comparison, equal or differing at its byte.
+pub(in crate::db::operation) const ONE_BYTE_VERSION: u64 = 1 + (1 + 2);
+
+pub(in crate::db::operation) struct AliasBoundary<'control> {
+    pub(in crate::db::operation) control: &'control CompilerControl,
+    pub(in crate::db::operation) calls: std::cell::Cell<usize>,
+    pub(in crate::db::operation) stop: Option<(usize, u8)>,
+}
+
+impl AliasBoundary<'_> {
+    fn step(&self) -> Result<(), CompilerError> {
+        let at = self.calls.get() + 1;
+        self.calls.set(at);
+        if let Some((stop, mode)) = self.stop
+            && at == stop
+        {
+            match mode {
+                0 => return Err(self.control.stop_error(CompilerError::Invalidated)),
+                1 => {
+                    self.control.cancel_handle().cancel();
+                }
+                _ => panic!("alias admission boundary"),
+            }
+        }
+        self.control.poll()
+    }
+}
+
+impl Budget for AliasBoundary<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.step()?;
+        self.control.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.step()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
 
 fn request(work: u64, storage: u64) -> Request {
     Request::new(
@@ -40,15 +91,6 @@ pub(in crate::db::operation) fn copied(bytes: u64) -> CompilerUsage {
 pub(in crate::db::operation) fn folding(bytes: u64) -> u64 {
     if cfg!(windows) { bytes } else { 0 }
 }
-
-/// A record: one unit of work and a node with two slots.
-pub(in crate::db::operation) const RECORD_STORAGE: u64 = 64 + 2 * LOGICAL_SLOT_BYTES;
-/// The first growth of any table or map, to four slots.
-pub(in crate::db::operation) const FOUR_SLOTS: u64 = 4 * LOGICAL_SLOT_BYTES;
-/// A bucket opened in a map with room: the lookup and the shell's retirement.
-pub(in crate::db::operation) const FRESH_BUCKET_WORK: u64 = (8 + 1) + 1;
-/// A one-byte version's visit and comparison, equal or differing at its byte.
-pub(in crate::db::operation) const ONE_BYTE_VERSION: u64 = 1 + (1 + 2);
 
 /// "" as "p\0": two leading scans, the prefix's retirement and two bytes
 /// copied into four, and one empty component.
@@ -89,6 +131,35 @@ pub(in crate::db::operation) fn known_empty_spelling(version_walk: u64) -> Compi
             RECORD_STORAGE,
         ))
         .unwrap()
+}
+
+/// Admitting "aa" through "ee" with empty texts into one registry. Each
+/// spelling becomes a four-byte file: two scanned bytes, two leading scans,
+/// the prefix, three offsets, and the component's check, folding and two bytes
+/// copied beside the prefix. The first admission opens the file table and the
+/// bucket map, and the fifth moves both from four slots to eight.
+pub(in crate::db::operation) fn five_files() -> CompilerUsage {
+    let canonical = bill(2 + 2 + (1 + 2) + 3 + 1 + folding(2) + 2, 4);
+    let file = "p\0aa".len() as u64;
+    let mut total = fresh_file(canonical, file, true)
+        .checked_add(bill(2 * 4, 2 * FOUR_SLOTS))
+        .unwrap();
+    for _ in 1..5 {
+        total = total
+            .checked_add(fresh_file(canonical, file, false))
+            .unwrap();
+    }
+    total
+}
+
+/// A registry holding `main.wzi` and then `mail.wzi`, and the second admission's bill.
+fn two_files<S: BuildHasher + Default>() -> (SourceRegistry<S>, CompilerUsage) {
+    let mut sources = SourceRegistry::<S>::default();
+    let setup = CompilerControl::new(CompilerProfile::default());
+    sources.admit(&setup, "main.wzi", "").unwrap();
+    let budget = CompilerControl::new(CompilerProfile::default());
+    sources.admit(&budget, "mail.wzi", "").unwrap();
+    (sources, budget.usage())
 }
 
 #[test]
@@ -303,35 +374,6 @@ fn retained_versions_and_files_grow_in_metered_steps_without_partial_membership(
     assert_eq!(state.counts(), (5, 8));
 }
 
-/// Admitting "aa" through "ee" with empty texts into one registry. Each
-/// spelling becomes a four-byte file: two scanned bytes, two leading scans,
-/// the prefix, three offsets, and the component's check, folding and two bytes
-/// copied beside the prefix. The first admission opens the file table and the
-/// bucket map, and the fifth moves both from four slots to eight.
-pub(in crate::db::operation) fn five_files() -> CompilerUsage {
-    let canonical = bill(2 + 2 + (1 + 2) + 3 + 1 + folding(2) + 2, 4);
-    let file = "p\0aa".len() as u64;
-    let mut total = fresh_file(canonical, file, true)
-        .checked_add(bill(2 * 4, 2 * FOUR_SLOTS))
-        .unwrap();
-    for _ in 1..5 {
-        total = total
-            .checked_add(fresh_file(canonical, file, false))
-            .unwrap();
-    }
-    total
-}
-
-/// A registry holding `main.wzi` and then `mail.wzi`, and the second admission's bill.
-fn two_files<S: BuildHasher + Default>() -> (SourceRegistry<S>, CompilerUsage) {
-    let mut sources = SourceRegistry::<S>::default();
-    let setup = CompilerControl::new(CompilerProfile::default());
-    sources.admit(&setup, "main.wzi", "").unwrap();
-    let budget = CompilerControl::new(CompilerProfile::default());
-    sources.admit(&budget, "mail.wzi", "").unwrap();
-    (sources, budget.usage())
-}
-
 #[test]
 fn colliding_files_resolve_by_metered_byte_equality() {
     let (mut colliding, colliding_bill) = two_files::<BuildHasherDefault<Collision>>();
@@ -409,47 +451,6 @@ fn immutable_source_alias_owns_both_inputs_until_the_request_releases_them() {
     drop(request);
     assert!(weak_path.upgrade().is_none());
     assert!(weak_text.upgrade().is_none());
-}
-
-pub(in crate::db::operation) struct AliasBoundary<'control> {
-    pub(in crate::db::operation) control: &'control CompilerControl,
-    pub(in crate::db::operation) calls: std::cell::Cell<usize>,
-    pub(in crate::db::operation) stop: Option<(usize, u8)>,
-}
-
-impl AliasBoundary<'_> {
-    fn step(&self) -> Result<(), CompilerError> {
-        let at = self.calls.get() + 1;
-        self.calls.set(at);
-        if let Some((stop, mode)) = self.stop
-            && at == stop
-        {
-            match mode {
-                0 => return Err(self.control.stop_error(CompilerError::Invalidated)),
-                1 => {
-                    self.control.cancel_handle().cancel();
-                }
-                _ => panic!("alias admission boundary"),
-            }
-        }
-        self.control.poll()
-    }
-}
-
-impl Budget for AliasBoundary<'_> {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.step()?;
-        self.control.charge(usage)
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.step()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
-    }
 }
 
 #[test]

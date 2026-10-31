@@ -1,16 +1,16 @@
-use super::*;
 use crate::span::Span;
 use crate::vm::code::Writeback;
 use crate::vm::code::{FailureProbe, FailureProbePhase, ScalarType};
 
-#[cfg(test)]
-mod tests;
+use super::*;
 
-fn mode(before: Operand, after: Operand, borrow: bool) -> bool {
-    before.place == after.place
-        && (before.mode == after.mode
-            || before.mode == OperandMode::Copy
-                && (after.mode == OperandMode::Move || borrow && after.mode == OperandMode::Borrow))
+pub(super) struct BeforeInsertion<'code> {
+    pub code: &'code [Op],
+    pub spans: &'code [Span],
+    pub scalars: &'code [Option<ScalarType>],
+    pub ownership: &'code [OwnershipClass],
+    pub unwind: &'code [u32],
+    pub probes: Option<&'code [Vec<FailureProbe>]>,
 }
 
 pub(super) fn rewrite(before: Op, after: Op) -> bool {
@@ -29,13 +29,6 @@ pub(super) fn rewrite(before: Op, after: Op) -> bool {
     }
 }
 
-fn same(before: Op, after: Op) -> bool {
-    match (before, after) {
-        (Op::Float(a, old), Op::Float(b, new)) => a == b && old.to_bits() == new.to_bits(),
-        _ => before == after,
-    }
-}
-
 pub(super) fn seating(before: &[Writeback], after: &[Writeback]) -> bool {
     before.len() == after.len()
         && before.iter().zip(after).all(|(old, new)| {
@@ -45,55 +38,6 @@ pub(super) fn seating(before: &[Writeback], after: &[Writeback]) -> bool {
                 && old.return_plan == new.return_plan
                 && mode(old.source, new.source, false)
         })
-}
-
-pub(super) struct BeforeInsertion<'code> {
-    pub code: &'code [Op],
-    pub spans: &'code [Span],
-    pub scalars: &'code [Option<ScalarType>],
-    pub ownership: &'code [OwnershipClass],
-    pub unwind: &'code [u32],
-    pub probes: Option<&'code [Vec<FailureProbe>]>,
-}
-
-fn continuations(body: &Body, mapping: &[u32]) -> Option<Vec<usize>> {
-    let mut original = vec![usize::MAX; body.code.len() + 1];
-    original[body.code.len()] = mapping.len();
-    for (pc, &at) in mapping.iter().enumerate() {
-        if at as usize >= body.code.len() {
-            return None;
-        }
-        original[at as usize] = pc;
-    }
-    for at in (0..body.code.len()).rev() {
-        if original[at] != usize::MAX {
-            continue;
-        }
-        original[at] = match body.code[at] {
-            Op::Release(_) => original[at + 1],
-            Op::Jump(target) if target as usize == body.code.len() => mapping.len(),
-            Op::Jump(target) => mapping.binary_search(&target).ok()?,
-            _ => return None,
-        };
-    }
-    Some(original)
-}
-
-fn control(original: &[usize], op: Op) -> Option<Op> {
-    Some(match op {
-        Op::Jump(target) => Op::Jump(*original.get(target as usize)? as u32),
-        Op::IncrementInt(reg, target) => {
-            Op::IncrementInt(reg, *original.get(target as usize)? as u32)
-        }
-        Op::JumpIfFalse(reg, target) => {
-            Op::JumpIfFalse(reg, *original.get(target as usize)? as u32)
-        }
-        Op::JumpIfTrue(reg, target) => Op::JumpIfTrue(reg, *original.get(target as usize)? as u32),
-        Op::JumpIfIntGe(a, b, target) => {
-            Op::JumpIfIntGe(a, b, *original.get(target as usize)? as u32)
-        }
-        other => other,
-    })
 }
 
 pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32]) -> bool {
@@ -182,3 +126,60 @@ pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32
     }
     true
 }
+
+fn same(before: Op, after: Op) -> bool {
+    match (before, after) {
+        (Op::Float(a, old), Op::Float(b, new)) => a == b && old.to_bits() == new.to_bits(),
+        _ => before == after,
+    }
+}
+
+fn mode(before: Operand, after: Operand, borrow: bool) -> bool {
+    before.place == after.place
+        && (before.mode == after.mode
+            || before.mode == OperandMode::Copy
+                && (after.mode == OperandMode::Move || borrow && after.mode == OperandMode::Borrow))
+}
+
+fn continuations(body: &Body, mapping: &[u32]) -> Option<Vec<usize>> {
+    let mut original = vec![usize::MAX; body.code.len() + 1];
+    original[body.code.len()] = mapping.len();
+    for (pc, &at) in mapping.iter().enumerate() {
+        if at as usize >= body.code.len() {
+            return None;
+        }
+        original[at as usize] = pc;
+    }
+    for at in (0..body.code.len()).rev() {
+        if original[at] != usize::MAX {
+            continue;
+        }
+        original[at] = match body.code[at] {
+            Op::Release(_) => original[at + 1],
+            Op::Jump(target) if target as usize == body.code.len() => mapping.len(),
+            Op::Jump(target) => mapping.binary_search(&target).ok()?,
+            _ => return None,
+        };
+    }
+    Some(original)
+}
+
+fn control(original: &[usize], op: Op) -> Option<Op> {
+    Some(match op {
+        Op::Jump(target) => Op::Jump(*original.get(target as usize)? as u32),
+        Op::IncrementInt(reg, target) => {
+            Op::IncrementInt(reg, *original.get(target as usize)? as u32)
+        }
+        Op::JumpIfFalse(reg, target) => {
+            Op::JumpIfFalse(reg, *original.get(target as usize)? as u32)
+        }
+        Op::JumpIfTrue(reg, target) => Op::JumpIfTrue(reg, *original.get(target as usize)? as u32),
+        Op::JumpIfIntGe(a, b, target) => {
+            Op::JumpIfIntGe(a, b, *original.get(target as usize)? as u32)
+        }
+        other => other,
+    })
+}
+
+#[cfg(test)]
+mod tests;

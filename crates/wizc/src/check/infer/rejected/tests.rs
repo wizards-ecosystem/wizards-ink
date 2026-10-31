@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::check::infer::tests::with_pair;
 
 #[test]

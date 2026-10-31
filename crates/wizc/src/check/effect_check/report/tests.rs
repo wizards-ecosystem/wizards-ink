@@ -1,45 +1,14 @@
 use super::*;
+
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::ast::{self, ExprKind};
 use crate::check::ModuleTables;
 use crate::check::effect_check::{EffectAnalysis, SlotEffects};
 use crate::check::world::Builtin;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-use std::cell::{Cell, RefCell};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-fn world_with(kinds: &[Builtin]) -> World {
-    let mut world = World::new();
-    let mut available = std::mem::take(&mut world.builtins);
-    for kind in kinds {
-        let index = available
-            .iter()
-            .position(|signature| signature.kind == *kind)
-            .unwrap();
-        world.builtins.push(available.remove(index));
-    }
-    world
-}
-
-fn found_with(world: &World, paths: &[&str]) -> FnEffects {
-    let mut found = FnEffects::default();
-    for path in paths {
-        found.ground.insert(world.effects.lookup(path).unwrap());
-    }
-    found
-}
 
 struct Fixture {
     world: World,
@@ -176,6 +145,39 @@ impl Budget for FaultBudget {
         }
         Ok(())
     }
+}
+
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn world_with(kinds: &[Builtin]) -> World {
+    let mut world = World::new();
+    let mut available = std::mem::take(&mut world.builtins);
+    for kind in kinds {
+        let index = available
+            .iter()
+            .position(|signature| signature.kind == *kind)
+            .unwrap();
+        world.builtins.push(available.remove(index));
+    }
+    world
+}
+
+fn found_with(world: &World, paths: &[&str]) -> FnEffects {
+    let mut found = FnEffects::default();
+    for path in paths {
+        found.ground.insert(world.effects.lookup(path).unwrap());
+    }
+    found
 }
 
 fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: Stop) {

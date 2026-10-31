@@ -1,8 +1,181 @@
 use crate::vm::Program;
 use crate::vm::code::{Body, CaptureSrc, Mode as OperandMode, Op, Operand, Place, Reg, Root};
 
-#[cfg(test)]
-pub(super) mod tests;
+/// States are kept at block entries only; inside a block each state is the
+/// transfer of the one before it, which `replay` recomputes.
+pub(super) struct Fixpoint<D> {
+    pub(super) leader: Vec<bool>,
+    /// The state before each block's first instruction, `None` inside a block
+    /// and where pc 0 cannot reach.
+    pub(super) entries: Vec<Option<D>>,
+    #[cfg(test)]
+    pub(super) sweeps: usize,
+}
+
+impl<D: Clone> Fixpoint<D> {
+    /// Visits every instruction pc 0 reaches, in order, with the state before it.
+    pub(super) fn replay(
+        &self,
+        mut transfer: impl FnMut(usize, usize, &D) -> D,
+        mut visit: impl FnMut(usize, &D),
+    ) {
+        for (start, entry) in self.entries.iter().enumerate() {
+            let Some(entry) = entry else {
+                continue;
+            };
+            let mut state = entry.clone();
+            let mut pc = start;
+            loop {
+                visit(pc, &state);
+                if self.leader.get(pc + 1) != Some(&false) {
+                    break;
+                }
+                state = transfer(pc, pc + 1, &state);
+                pc += 1;
+            }
+        }
+    }
+
+    /// The state before every instruction; `None` where pc 0 cannot reach.
+    pub(super) fn states(&self, transfer: impl FnMut(usize, usize, &D) -> D) -> Vec<Option<D>> {
+        let mut states = vec![None; self.entries.len()];
+        self.replay(transfer, |pc, state| states[pc] = Some(state.clone()));
+        states
+    }
+}
+
+/// Every register whose value the instruction may change: destinations,
+/// writeback roots, place roots, consumed sources and cleanup slots. The VM
+/// only reads `Spawn`'s thunk and `Concat`'s window; they are killed anyway.
+pub(super) fn kills(op: Op, program: &Program) -> Vec<Reg> {
+    let mut killed = Vec::new();
+    each_kill(op, program, |reg| killed.push(reg));
+    killed
+}
+
+/// The one write reaching `before`, and only when it produces `reg`: the
+/// producer of the live value, which a consumed register no longer has.
+pub(super) fn unique_reaching_assignment(
+    body: &Body,
+    program: &Program,
+    before: usize,
+    reg: Reg,
+) -> Option<(usize, Op)> {
+    if entry_reaches_without_write(body, program, before, reg) {
+        return None;
+    }
+    let writes = reaching_writes(body, program, before, reg);
+    let [(at, op)] = writes.as_slice() else {
+        return None;
+    };
+    (op.assigned_reg() == Some(reg)).then_some((*at, *op))
+}
+
+pub(super) fn entry_reaches_without_write(
+    body: &Body,
+    program: &Program,
+    before: usize,
+    reg: Reg,
+) -> bool {
+    reaches_without(body, 0, before, &|op| writes(op, program, reg))
+}
+
+/// Every write of `reg`, producer or not, with a path to `before` that
+/// writes it no further.
+pub(super) fn reaching_writes(
+    body: &Body,
+    program: &Program,
+    before: usize,
+    reg: Reg,
+) -> Vec<(usize, Op)> {
+    reaching(body, before, &|op| writes(op, program, reg))
+}
+
+/// Every outgoing state of a block is computed before any is joined, so a
+/// block that is its own successor reads its own old state. `join` learns
+/// whether its edge is retreating: its target does not come after its source
+/// in reverse postorder. Every cycle has such an edge.
+pub(super) fn forward<D: Clone + PartialEq>(
+    body: &Body,
+    entry: D,
+    mut transfer: impl FnMut(usize, usize, &D) -> D,
+    mut join: impl FnMut(usize, bool, &mut D, &D) -> bool,
+) -> Fixpoint<D> {
+    let len = body.code.len();
+    let mut fixpoint = Fixpoint {
+        leader: leaders(body),
+        entries: vec![None; len],
+        #[cfg(test)]
+        sweeps: 0,
+    };
+    if len == 0 {
+        return fixpoint;
+    }
+    let order = reverse_postorder(body);
+    let mut position = vec![usize::MAX; len];
+    for (index, &pc) in order.iter().enumerate() {
+        position[pc] = index;
+    }
+    fixpoint.entries[0] = Some(entry);
+    let mut pending = vec![false; len];
+    pending[0] = true;
+    let mut again = true;
+    while again {
+        again = false;
+        #[cfg(test)]
+        {
+            fixpoint.sweeps += 1;
+        }
+        for &start in &order {
+            if !std::mem::replace(&mut pending[start], false) {
+                continue;
+            }
+            let mut state = fixpoint.entries[start]
+                .clone()
+                .expect("a pending block has an entry state");
+            let mut last = start;
+            while fixpoint.leader.get(last + 1) == Some(&false) {
+                state = transfer(last, last + 1, &state);
+                last += 1;
+            }
+            let outgoing: Vec<_> = op_successors(body, last)
+                .into_iter()
+                .filter(|successor| *successor < len)
+                .map(|successor| (successor, transfer(last, successor, &state)))
+                .collect();
+            for (successor, out) in outgoing {
+                let retreating = position[successor] <= position[last];
+                let changed = match &mut fixpoint.entries[successor] {
+                    Some(current) => {
+                        #[cfg(debug_assertions)]
+                        let before = current.clone();
+                        let changed = join(successor, retreating, current, &out);
+                        #[cfg(debug_assertions)]
+                        assert!(
+                            changed == (*current != before),
+                            "native join reports its actual change"
+                        );
+                        changed
+                    }
+                    slot @ None => {
+                        *slot = Some(out);
+                        true
+                    }
+                };
+                if changed {
+                    pending[successor] = true;
+                    again |= retreating;
+                }
+            }
+        }
+    }
+    #[cfg(debug_assertions)]
+    assert!(
+        super::invariants::dataflow(body, &fixpoint.leader, &fixpoint.entries),
+        "native dataflow block coverage"
+    );
+    fixpoint
+}
 
 /// No wildcard arm, so a new opcode must say where control goes.
 pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
@@ -78,13 +251,6 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
         | Op::Spawn(..)
         | Op::ScopeEnter
         | Op::ScopeExit => vec![pc + 1],
-    }
-}
-
-fn local(root: Root) -> Option<Reg> {
-    match root {
-        Root::Local(reg) => Some(reg),
-        Root::Capture(_) => None,
     }
 }
 
@@ -396,15 +562,6 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
     }
 }
 
-/// Every register whose value the instruction may change: destinations,
-/// writeback roots, place roots, consumed sources and cleanup slots. The VM
-/// only reads `Spawn`'s thunk and `Concat`'s window; they are killed anyway.
-pub(super) fn kills(op: Op, program: &Program) -> Vec<Reg> {
-    let mut killed = Vec::new();
-    each_kill(op, program, |reg| killed.push(reg));
-    killed
-}
-
 fn writes(op: Op, program: &Program, reg: Reg) -> bool {
     let mut hit = false;
     each_kill(op, program, |killed| hit |= killed == reg);
@@ -443,42 +600,25 @@ fn reaching(body: &Body, before: usize, blocks: &dyn Fn(Op) -> bool) -> Vec<(usi
         .collect()
 }
 
-pub(super) fn entry_reaches_without_write(
-    body: &Body,
-    program: &Program,
-    before: usize,
-    reg: Reg,
-) -> bool {
-    reaches_without(body, 0, before, &|op| writes(op, program, reg))
-}
-
-/// Every write of `reg`, producer or not, with a path to `before` that
-/// writes it no further.
-pub(super) fn reaching_writes(
-    body: &Body,
-    program: &Program,
-    before: usize,
-    reg: Reg,
-) -> Vec<(usize, Op)> {
-    reaching(body, before, &|op| writes(op, program, reg))
-}
-
-/// The one write reaching `before`, and only when it produces `reg`: the
-/// producer of the live value, which a consumed register no longer has.
-pub(super) fn unique_reaching_assignment(
-    body: &Body,
-    program: &Program,
-    before: usize,
-    reg: Reg,
-) -> Option<(usize, Op)> {
-    if entry_reaches_without_write(body, program, before, reg) {
-        return None;
+/// Whether each instruction starts a block: pc 0, every jump target, and
+/// every instruction after one that does more than fall through.
+fn leaders(body: &Body) -> Vec<bool> {
+    let len = body.code.len();
+    let mut leader = vec![false; len];
+    if let Some(first) = leader.first_mut() {
+        *first = true;
     }
-    let writes = reaching_writes(body, program, before, reg);
-    let [(at, op)] = writes.as_slice() else {
-        return None;
-    };
-    (op.assigned_reg() == Some(reg)).then_some((*at, *op))
+    for pc in 0..len {
+        let successors = op_successors(body, pc);
+        if successors != [pc + 1] {
+            for successor in successors.into_iter().chain([pc + 1]) {
+                if let Some(slot) = leader.get_mut(successor) {
+                    *slot = true;
+                }
+            }
+        }
+    }
+    leader
 }
 
 fn reverse_postorder(body: &Body) -> Vec<usize> {
@@ -505,152 +645,12 @@ fn reverse_postorder(body: &Body) -> Vec<usize> {
     order
 }
 
-/// Whether each instruction starts a block: pc 0, every jump target, and
-/// every instruction after one that does more than fall through.
-fn leaders(body: &Body) -> Vec<bool> {
-    let len = body.code.len();
-    let mut leader = vec![false; len];
-    if let Some(first) = leader.first_mut() {
-        *first = true;
-    }
-    for pc in 0..len {
-        let successors = op_successors(body, pc);
-        if successors != [pc + 1] {
-            for successor in successors.into_iter().chain([pc + 1]) {
-                if let Some(slot) = leader.get_mut(successor) {
-                    *slot = true;
-                }
-            }
-        }
-    }
-    leader
-}
-
-/// States are kept at block entries only; inside a block each state is the
-/// transfer of the one before it, which `replay` recomputes.
-pub(super) struct Fixpoint<D> {
-    pub(super) leader: Vec<bool>,
-    /// The state before each block's first instruction, `None` inside a block
-    /// and where pc 0 cannot reach.
-    pub(super) entries: Vec<Option<D>>,
-    #[cfg(test)]
-    pub(super) sweeps: usize,
-}
-
-impl<D: Clone> Fixpoint<D> {
-    /// Visits every instruction pc 0 reaches, in order, with the state before it.
-    pub(super) fn replay(
-        &self,
-        mut transfer: impl FnMut(usize, usize, &D) -> D,
-        mut visit: impl FnMut(usize, &D),
-    ) {
-        for (start, entry) in self.entries.iter().enumerate() {
-            let Some(entry) = entry else {
-                continue;
-            };
-            let mut state = entry.clone();
-            let mut pc = start;
-            loop {
-                visit(pc, &state);
-                if self.leader.get(pc + 1) != Some(&false) {
-                    break;
-                }
-                state = transfer(pc, pc + 1, &state);
-                pc += 1;
-            }
-        }
-    }
-
-    /// The state before every instruction; `None` where pc 0 cannot reach.
-    pub(super) fn states(&self, transfer: impl FnMut(usize, usize, &D) -> D) -> Vec<Option<D>> {
-        let mut states = vec![None; self.entries.len()];
-        self.replay(transfer, |pc, state| states[pc] = Some(state.clone()));
-        states
+fn local(root: Root) -> Option<Reg> {
+    match root {
+        Root::Local(reg) => Some(reg),
+        Root::Capture(_) => None,
     }
 }
 
-/// Every outgoing state of a block is computed before any is joined, so a
-/// block that is its own successor reads its own old state. `join` learns
-/// whether its edge is retreating: its target does not come after its source
-/// in reverse postorder. Every cycle has such an edge.
-pub(super) fn forward<D: Clone + PartialEq>(
-    body: &Body,
-    entry: D,
-    mut transfer: impl FnMut(usize, usize, &D) -> D,
-    mut join: impl FnMut(usize, bool, &mut D, &D) -> bool,
-) -> Fixpoint<D> {
-    let len = body.code.len();
-    let mut fixpoint = Fixpoint {
-        leader: leaders(body),
-        entries: vec![None; len],
-        #[cfg(test)]
-        sweeps: 0,
-    };
-    if len == 0 {
-        return fixpoint;
-    }
-    let order = reverse_postorder(body);
-    let mut position = vec![usize::MAX; len];
-    for (index, &pc) in order.iter().enumerate() {
-        position[pc] = index;
-    }
-    fixpoint.entries[0] = Some(entry);
-    let mut pending = vec![false; len];
-    pending[0] = true;
-    let mut again = true;
-    while again {
-        again = false;
-        #[cfg(test)]
-        {
-            fixpoint.sweeps += 1;
-        }
-        for &start in &order {
-            if !std::mem::replace(&mut pending[start], false) {
-                continue;
-            }
-            let mut state = fixpoint.entries[start]
-                .clone()
-                .expect("a pending block has an entry state");
-            let mut last = start;
-            while fixpoint.leader.get(last + 1) == Some(&false) {
-                state = transfer(last, last + 1, &state);
-                last += 1;
-            }
-            let outgoing: Vec<_> = op_successors(body, last)
-                .into_iter()
-                .filter(|successor| *successor < len)
-                .map(|successor| (successor, transfer(last, successor, &state)))
-                .collect();
-            for (successor, out) in outgoing {
-                let retreating = position[successor] <= position[last];
-                let changed = match &mut fixpoint.entries[successor] {
-                    Some(current) => {
-                        #[cfg(debug_assertions)]
-                        let before = current.clone();
-                        let changed = join(successor, retreating, current, &out);
-                        #[cfg(debug_assertions)]
-                        assert!(
-                            changed == (*current != before),
-                            "native join reports its actual change"
-                        );
-                        changed
-                    }
-                    slot @ None => {
-                        *slot = Some(out);
-                        true
-                    }
-                };
-                if changed {
-                    pending[successor] = true;
-                    again |= retreating;
-                }
-            }
-        }
-    }
-    #[cfg(debug_assertions)]
-    assert!(
-        super::invariants::dataflow(body, &fixpoint.leader, &fixpoint.entries),
-        "native dataflow block coverage"
-    );
-    fixpoint
-}
+#[cfg(test)]
+pub(super) mod tests;

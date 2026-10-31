@@ -7,6 +7,9 @@
 
 use super::loops::{self, Begin, Loop, Pass};
 
+/// The programs the oracle runs, one per seed.
+pub(crate) const PROGRAMS: u64 = 96;
+
 /// Functions that call only functions before them, and a `main` that calls
 /// them. Every value is an `Int` or a `Bool`.
 #[derive(Clone, Debug)]
@@ -453,41 +456,6 @@ impl Machine<'_> {
     }
 }
 
-fn reads(expr: &Expr, name: &str) -> bool {
-    match expr {
-        Expr::Int(_) => false,
-        Expr::Local(local) => local == name,
-        Expr::Add(left, right)
-        | Expr::Sub(left, right)
-        | Expr::Less(left, right)
-        | Expr::Equal(left, right) => reads(left, name) || reads(right, name),
-        Expr::Call(_, arguments) => arguments.iter().any(|argument| match argument {
-            Arg::Value(value) => reads(value, name),
-            Arg::Place(place) => place == name,
-        }),
-    }
-}
-
-/// What `main` prints, computed by the machine alone, and the transitions it
-/// took.
-pub(crate) fn evaluate(program: &Program) -> Observation {
-    let mut machine = Machine {
-        program,
-        work: Vec::new(),
-        values: Vec::new(),
-        frames: vec![Frame { locals: Vec::new() }],
-        output: String::new(),
-        taken: Taken::default(),
-    };
-    machine.statements(&program.main);
-    while machine.step() {}
-    assert!(machine.values.is_empty(), "every operand is consumed");
-    Observation {
-        output: machine.output,
-        taken: machine.taken,
-    }
-}
-
 /// splitmix64, so a case is its seed; the reference keeps its own.
 struct Draw(u64);
 
@@ -498,37 +466,6 @@ impl Draw {
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         (z ^ (z >> 31)) % n
-    }
-}
-
-fn local(name: &str) -> Expr {
-    Expr::Local(name.to_string())
-}
-
-fn equal(left: Expr, right: Expr) -> Expr {
-    Expr::Equal(Box::new(left), Box::new(right))
-}
-
-/// The programs the oracle runs, one per seed.
-pub(crate) const PROGRAMS: u64 = 96;
-
-/// The function every program declares first, `f0(event, value)`: it prints
-/// `e:event` and answers `value`, so when an operand is evaluated is part of
-/// what a program prints.
-fn note() -> Function {
-    Function {
-        params: vec![
-            Param {
-                name: "event".to_string(),
-                inout: false,
-            },
-            Param {
-                name: "value".to_string(),
-                inout: false,
-            },
-        ],
-        body: vec![Stmt::Print('e', local("event"))],
-        result: local("value"),
     }
 }
 
@@ -701,6 +638,69 @@ impl Writer {
             out.push(Stmt::Print('v', local(&y)));
         }
         out
+    }
+}
+
+fn reads(expr: &Expr, name: &str) -> bool {
+    match expr {
+        Expr::Int(_) => false,
+        Expr::Local(local) => local == name,
+        Expr::Add(left, right)
+        | Expr::Sub(left, right)
+        | Expr::Less(left, right)
+        | Expr::Equal(left, right) => reads(left, name) || reads(right, name),
+        Expr::Call(_, arguments) => arguments.iter().any(|argument| match argument {
+            Arg::Value(value) => reads(value, name),
+            Arg::Place(place) => place == name,
+        }),
+    }
+}
+
+/// What `main` prints, computed by the machine alone, and the transitions it
+/// took.
+pub(crate) fn evaluate(program: &Program) -> Observation {
+    let mut machine = Machine {
+        program,
+        work: Vec::new(),
+        values: Vec::new(),
+        frames: vec![Frame { locals: Vec::new() }],
+        output: String::new(),
+        taken: Taken::default(),
+    };
+    machine.statements(&program.main);
+    while machine.step() {}
+    assert!(machine.values.is_empty(), "every operand is consumed");
+    Observation {
+        output: machine.output,
+        taken: machine.taken,
+    }
+}
+
+fn local(name: &str) -> Expr {
+    Expr::Local(name.to_string())
+}
+
+fn equal(left: Expr, right: Expr) -> Expr {
+    Expr::Equal(Box::new(left), Box::new(right))
+}
+
+/// The function every program declares first, `f0(event, value)`: it prints
+/// `e:event` and answers `value`, so when an operand is evaluated is part of
+/// what a program prints.
+fn note() -> Function {
+    Function {
+        params: vec![
+            Param {
+                name: "event".to_string(),
+                inout: false,
+            },
+            Param {
+                name: "value".to_string(),
+                inout: false,
+            },
+        ],
+        body: vec![Stmt::Print('e', local("event"))],
+        result: local("value"),
     }
 }
 

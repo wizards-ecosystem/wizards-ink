@@ -1,9 +1,5 @@
 use std::collections::HashSet;
 
-use super::texts::{append_temporary_text, fit_name, insert_text, retire_string_set};
-use super::{
-    Projection, pop_slot, push_slot, retire_hash_set_structure, retire_scalar_collection, retire_ty,
-};
 use crate::api::positions::{Columns, Index};
 use crate::api::retirement::retire_definition;
 use crate::api::{Definition, HoleContext, Location, PatRes, module_id};
@@ -17,6 +13,11 @@ use crate::compiler_control::materialize::{
     retire_collection, text_eq, u64_len,
 };
 use crate::span::Span;
+
+use super::texts::{append_temporary_text, fit_name, insert_text, retire_string_set};
+use super::{
+    Projection, pop_slot, push_slot, retire_hash_set_structure, retire_scalar_collection, retire_ty,
+};
 
 impl Projection<'_, '_> {
     pub(crate) fn locate(&mut self, index: usize, span: Span) -> Result<Location, CompilerError> {
@@ -134,137 +135,6 @@ impl Projection<'_, '_> {
         }
         meter.poll()?;
         Ok(None)
-    }
-
-    fn fn_definition(&mut self, id: FnId) -> Result<Definition, CompilerError> {
-        let meter = self.request.control();
-        let info = self.session.checked.world.fn_info(id);
-        let names = WithParams {
-            names: &self.session.checked.world,
-            params: &info.generic_names,
-        };
-        let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
-        let signature = self.show_signature(
-            info.params.iter().map(|parameter| &parameter.ty),
-            &info.ret,
-            &names,
-        )?;
-        let docs = copy_owned_text(meter, &info.docs)?;
-        let at = self.openable(info.module, info.name_span)?;
-        admit_aggregate_owner(meter)?;
-        Ok(Definition {
-            what,
-            signature,
-            docs,
-            at,
-        })
-    }
-
-    fn named_definition(
-        &mut self,
-        index: usize,
-        name: &str,
-    ) -> Result<Option<Definition>, CompilerError> {
-        let meter = self.request.control();
-        let world = &self.session.checked.world;
-        let module = world.module(module_id(index));
-        meter.lookup(u64_len(meter, name.len())?)?;
-        let definition = match module.values.get(name) {
-            Some(definition) => definition,
-            None => {
-                meter.lookup(u64_len(meter, name.len())?)?;
-                let Some(definition) = world.prelude_values.get(name) else {
-                    return Ok(None);
-                };
-                definition
-            }
-        };
-        meter.work(1)?;
-        let Some(id) = definition
-            .sole_fn()
-            .or_else(|| definition.fns().first().copied())
-        else {
-            return Ok(None);
-        };
-        self.fn_definition(id).map(Some)
-    }
-
-    fn referenced_types(&self, ty: &Ty) -> Result<Vec<StructId>, CompilerError> {
-        let meter = self.meter();
-        let mut output = Vec::new();
-        let mut output_capacity = 0;
-        let mut pending = Vec::new();
-        let mut pending_capacity = 0;
-        let mut seen = HashSet::new();
-        let mut seen_capacity = 0;
-        push_slot(meter, &mut pending, &mut pending_capacity, ty)?;
-        while let Some(ty) = pop_slot(meter, &mut pending)? {
-            meter.work(1)?;
-            match ty {
-                Ty::Struct(id, args) => {
-                    meter.lookup(4)?;
-                    if !seen.contains(&id.0) {
-                        let required = seen
-                            .len()
-                            .checked_add(1)
-                            .ok_or_else(|| meter.overflow_error())?;
-                        admit_collection_growth(meter, seen_capacity, required)?;
-                        meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-                        reserve_set(meter, &mut seen, &mut seen_capacity, required)?;
-                        meter.nodes(1)?;
-                        meter.work(1)?;
-                        seen.insert(id.0);
-                        push_slot(meter, &mut output, &mut output_capacity, *id)?;
-                    }
-                    for argument in args.iter().rev() {
-                        push_slot(meter, &mut pending, &mut pending_capacity, argument)?;
-                    }
-                }
-                Ty::List(inner)
-                | Ty::Set(inner)
-                | Ty::Deque(inner)
-                | Ty::Heap(inner)
-                | Ty::Task(inner)
-                | Ty::Chan(inner) => {
-                    push_slot(meter, &mut pending, &mut pending_capacity, inner.as_ref())?;
-                }
-                Ty::Map(key, value) => {
-                    push_slot(meter, &mut pending, &mut pending_capacity, value.as_ref())?;
-                    push_slot(meter, &mut pending, &mut pending_capacity, key.as_ref())?;
-                }
-                Ty::Tuple(items) | Ty::Enum(_, items) => {
-                    for item in items.iter().rev() {
-                        push_slot(meter, &mut pending, &mut pending_capacity, item)?;
-                    }
-                }
-                Ty::Fn(params, ret, _) => {
-                    push_slot(meter, &mut pending, &mut pending_capacity, ret.as_ref())?;
-                    for parameter in params.iter().rev() {
-                        push_slot(meter, &mut pending, &mut pending_capacity, parameter)?;
-                    }
-                }
-                Ty::Error
-                | Ty::Never
-                | Ty::Int
-                | Ty::Float
-                | Ty::Fixed(_)
-                | Ty::Raw(_)
-                | Ty::Bool
-                | Ty::Str
-                | Ty::Bytes
-                | Ty::Param(_)
-                | Ty::Var(_) => {}
-            }
-        }
-        retire_collection(
-            meter,
-            std::iter::empty::<()>(),
-            pending_capacity != 0,
-            |_, _| Ok(()),
-        )?;
-        retire_hash_set_structure(meter, seen_capacity, seen.len())?;
-        meter.poll()?;
-        Ok(output)
     }
 
     pub(super) fn push_type_definitions(
@@ -564,5 +434,136 @@ impl Projection<'_, '_> {
         };
         meter.poll()?;
         Ok(result)
+    }
+
+    fn referenced_types(&self, ty: &Ty) -> Result<Vec<StructId>, CompilerError> {
+        let meter = self.meter();
+        let mut output = Vec::new();
+        let mut output_capacity = 0;
+        let mut pending = Vec::new();
+        let mut pending_capacity = 0;
+        let mut seen = HashSet::new();
+        let mut seen_capacity = 0;
+        push_slot(meter, &mut pending, &mut pending_capacity, ty)?;
+        while let Some(ty) = pop_slot(meter, &mut pending)? {
+            meter.work(1)?;
+            match ty {
+                Ty::Struct(id, args) => {
+                    meter.lookup(4)?;
+                    if !seen.contains(&id.0) {
+                        let required = seen
+                            .len()
+                            .checked_add(1)
+                            .ok_or_else(|| meter.overflow_error())?;
+                        admit_collection_growth(meter, seen_capacity, required)?;
+                        meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+                        reserve_set(meter, &mut seen, &mut seen_capacity, required)?;
+                        meter.nodes(1)?;
+                        meter.work(1)?;
+                        seen.insert(id.0);
+                        push_slot(meter, &mut output, &mut output_capacity, *id)?;
+                    }
+                    for argument in args.iter().rev() {
+                        push_slot(meter, &mut pending, &mut pending_capacity, argument)?;
+                    }
+                }
+                Ty::List(inner)
+                | Ty::Set(inner)
+                | Ty::Deque(inner)
+                | Ty::Heap(inner)
+                | Ty::Task(inner)
+                | Ty::Chan(inner) => {
+                    push_slot(meter, &mut pending, &mut pending_capacity, inner.as_ref())?;
+                }
+                Ty::Map(key, value) => {
+                    push_slot(meter, &mut pending, &mut pending_capacity, value.as_ref())?;
+                    push_slot(meter, &mut pending, &mut pending_capacity, key.as_ref())?;
+                }
+                Ty::Tuple(items) | Ty::Enum(_, items) => {
+                    for item in items.iter().rev() {
+                        push_slot(meter, &mut pending, &mut pending_capacity, item)?;
+                    }
+                }
+                Ty::Fn(params, ret, _) => {
+                    push_slot(meter, &mut pending, &mut pending_capacity, ret.as_ref())?;
+                    for parameter in params.iter().rev() {
+                        push_slot(meter, &mut pending, &mut pending_capacity, parameter)?;
+                    }
+                }
+                Ty::Error
+                | Ty::Never
+                | Ty::Int
+                | Ty::Float
+                | Ty::Fixed(_)
+                | Ty::Raw(_)
+                | Ty::Bool
+                | Ty::Str
+                | Ty::Bytes
+                | Ty::Param(_)
+                | Ty::Var(_) => {}
+            }
+        }
+        retire_collection(
+            meter,
+            std::iter::empty::<()>(),
+            pending_capacity != 0,
+            |_, _| Ok(()),
+        )?;
+        retire_hash_set_structure(meter, seen_capacity, seen.len())?;
+        meter.poll()?;
+        Ok(output)
+    }
+
+    fn fn_definition(&mut self, id: FnId) -> Result<Definition, CompilerError> {
+        let meter = self.request.control();
+        let info = self.session.checked.world.fn_info(id);
+        let names = WithParams {
+            names: &self.session.checked.world,
+            params: &info.generic_names,
+        };
+        let what = format_owned_text(meter, format_args!("fn {}", info.name))?;
+        let signature = self.show_signature(
+            info.params.iter().map(|parameter| &parameter.ty),
+            &info.ret,
+            &names,
+        )?;
+        let docs = copy_owned_text(meter, &info.docs)?;
+        let at = self.openable(info.module, info.name_span)?;
+        admit_aggregate_owner(meter)?;
+        Ok(Definition {
+            what,
+            signature,
+            docs,
+            at,
+        })
+    }
+
+    fn named_definition(
+        &mut self,
+        index: usize,
+        name: &str,
+    ) -> Result<Option<Definition>, CompilerError> {
+        let meter = self.request.control();
+        let world = &self.session.checked.world;
+        let module = world.module(module_id(index));
+        meter.lookup(u64_len(meter, name.len())?)?;
+        let definition = match module.values.get(name) {
+            Some(definition) => definition,
+            None => {
+                meter.lookup(u64_len(meter, name.len())?)?;
+                let Some(definition) = world.prelude_values.get(name) else {
+                    return Ok(None);
+                };
+                definition
+            }
+        };
+        meter.work(1)?;
+        let Some(id) = definition
+            .sole_fn()
+            .or_else(|| definition.fns().first().copied())
+        else {
+            return Ok(None);
+        };
+        self.fn_definition(id).map(Some)
     }
 }

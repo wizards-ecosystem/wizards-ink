@@ -148,44 +148,11 @@ impl Vm<'_> {
         self.scopes[id].as_mut().expect("an open scope")
     }
 
-    fn take_state(&mut self) -> Saved {
-        debug_assert_eq!(self.const_frames, 0);
-        heap::deactivate_frame();
-        heap::deactivate_task();
-        Saved {
-            frames: std::mem::take(&mut self.frames),
-            regs: std::mem::take(&mut self.regs),
-            stack: std::mem::take(&mut self.stack),
-            fuel: self.fuel,
-            unwind: self.unwind.take(),
-        }
-    }
-
-    fn install(&mut self, saved: Saved) {
-        if let Some(heap) = &self.task(self.current).heap {
-            heap.activate();
-        }
-        self.frames = saved.frames;
-        self.regs = saved.regs;
-        self.stack = saved.stack;
-        self.fuel = saved.fuel;
-        self.unwind = saved.unwind;
-        if let Some(frame) = self.frames.last() {
-            frame.heap.activate();
-        } else {
-            heap::deactivate_frame();
-        }
-    }
-
     /// Re-runs the current instruction when this thread wakes. Every blocking
     /// op is written to be restartable, so a wake-up needs no resume point and
     /// a spurious one costs nothing.
     pub(super) fn retry(&mut self) {
         self.frames.last_mut().expect("a frame").pc -= 1;
-    }
-
-    fn runnable(&self) -> bool {
-        !self.ready.is_empty()
     }
 
     /// No task is ready and the unwinding owner `schedule` would wake next is
@@ -443,42 +410,6 @@ impl Vm<'_> {
         Err(self.deadlock(site))
     }
 
-    /// An unwinding task parked in a wait for its own scope (or `joining`,
-    /// about to park in one), none of whose descendants is also one.
-    fn stuck_owner(&self, joining: Option<TaskKey>) -> Option<TaskKey> {
-        let owners: Vec<TaskKey> = self
-            .tasks
-            .iter()
-            .skip(1)
-            .flatten()
-            .filter(|task| {
-                Some(task.key) == joining
-                    || match &task.state {
-                        TaskState::Blocked(saved, WaitReason::Scope(_))
-                        | TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) => saved
-                            .unwind
-                            .as_ref()
-                            .is_some_and(|unwind| unwind.waiting.is_none()),
-                        _ => false,
-                    }
-            })
-            .map(|task| task.key)
-            .collect();
-        let mut ancestor = vec![false; self.tasks.len()];
-        for owner in &owners {
-            let mut at = *owner;
-            while let Some(scope) = self.task_by_key(at).and_then(|task| task.scope) {
-                at = self.scope(scope).owner;
-                if std::mem::replace(&mut ancestor[at.slot as usize], true) {
-                    break;
-                }
-            }
-        }
-        owners
-            .into_iter()
-            .find(|owner| !ancestor[owner.slot as usize])
-    }
-
     /// Records one cancellation checkpoint of the current task; `true` when
     /// it delivers the cancellation.
     pub(super) fn cancellation_checkpoint(
@@ -516,53 +447,6 @@ impl Vm<'_> {
             );
         }
         cancelling && !shielded
-    }
-
-    fn parked_in_handoff(&self) -> bool {
-        let Some(frame) = self.frames.last() else {
-            return false;
-        };
-        #[cfg(not(target_family = "wasm"))]
-        if frame.native_resident {
-            return false;
-        }
-        if frame.cleanup.is_some() {
-            return false;
-        }
-        let Some(Op::Call(_, Callee::Builtin(id), ..)) =
-            self.program.body(frame.body).code.get(frame.pc)
-        else {
-            return false;
-        };
-        use world::Builtin as B;
-        matches!(
-            self.checked.world.builtin(*id).kind,
-            B::TaskJoin | B::ChanSend | B::ChanReceive
-        )
-    }
-
-    /// Makes the chosen ready task the running one. False when a native task's
-    /// first chunk finished it without a frame, so the scheduler chooses again.
-    fn run_ready(&mut self, id: usize, task_state: TaskState) -> bool {
-        match task_state {
-            TaskState::Ready(saved) => self.install(saved),
-            TaskState::ReadyStart(pending) => {
-                self.task(id)
-                    .heap
-                    .as_ref()
-                    .expect("a VM task has a heap context")
-                    .activate();
-                self.stack = pending.stack;
-                self.fuel = FUEL;
-                self.enter_task(pending.body, pending.captures, pending.site);
-            }
-            #[cfg(not(target_family = "wasm"))]
-            TaskState::ReadyNative(pending) => {
-                return self.start_native_task(id, pending);
-            }
-            _ => unreachable!("the ready queue contains only ready tasks"),
-        }
-        true
     }
 
     pub(super) fn wake(&mut self, key: TaskKey, token: WaitToken) -> bool {
@@ -664,6 +548,122 @@ impl Vm<'_> {
         Site {
             module: body.module,
             span: body.spans.get(pc).copied().unwrap_or(body.span),
+        }
+    }
+
+    fn runnable(&self) -> bool {
+        !self.ready.is_empty()
+    }
+
+    /// An unwinding task parked in a wait for its own scope (or `joining`,
+    /// about to park in one), none of whose descendants is also one.
+    fn stuck_owner(&self, joining: Option<TaskKey>) -> Option<TaskKey> {
+        let owners: Vec<TaskKey> = self
+            .tasks
+            .iter()
+            .skip(1)
+            .flatten()
+            .filter(|task| {
+                Some(task.key) == joining
+                    || match &task.state {
+                        TaskState::Blocked(saved, WaitReason::Scope(_))
+                        | TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) => saved
+                            .unwind
+                            .as_ref()
+                            .is_some_and(|unwind| unwind.waiting.is_none()),
+                        _ => false,
+                    }
+            })
+            .map(|task| task.key)
+            .collect();
+        let mut ancestor = vec![false; self.tasks.len()];
+        for owner in &owners {
+            let mut at = *owner;
+            while let Some(scope) = self.task_by_key(at).and_then(|task| task.scope) {
+                at = self.scope(scope).owner;
+                if std::mem::replace(&mut ancestor[at.slot as usize], true) {
+                    break;
+                }
+            }
+        }
+        owners
+            .into_iter()
+            .find(|owner| !ancestor[owner.slot as usize])
+    }
+
+    fn take_state(&mut self) -> Saved {
+        debug_assert_eq!(self.const_frames, 0);
+        heap::deactivate_frame();
+        heap::deactivate_task();
+        Saved {
+            frames: std::mem::take(&mut self.frames),
+            regs: std::mem::take(&mut self.regs),
+            stack: std::mem::take(&mut self.stack),
+            fuel: self.fuel,
+            unwind: self.unwind.take(),
+        }
+    }
+
+    /// Makes the chosen ready task the running one. False when a native task's
+    /// first chunk finished it without a frame, so the scheduler chooses again.
+    fn run_ready(&mut self, id: usize, task_state: TaskState) -> bool {
+        match task_state {
+            TaskState::Ready(saved) => self.install(saved),
+            TaskState::ReadyStart(pending) => {
+                self.task(id)
+                    .heap
+                    .as_ref()
+                    .expect("a VM task has a heap context")
+                    .activate();
+                self.stack = pending.stack;
+                self.fuel = FUEL;
+                self.enter_task(pending.body, pending.captures, pending.site);
+            }
+            #[cfg(not(target_family = "wasm"))]
+            TaskState::ReadyNative(pending) => {
+                return self.start_native_task(id, pending);
+            }
+            _ => unreachable!("the ready queue contains only ready tasks"),
+        }
+        true
+    }
+
+    fn parked_in_handoff(&self) -> bool {
+        let Some(frame) = self.frames.last() else {
+            return false;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        if frame.native_resident {
+            return false;
+        }
+        if frame.cleanup.is_some() {
+            return false;
+        }
+        let Some(Op::Call(_, Callee::Builtin(id), ..)) =
+            self.program.body(frame.body).code.get(frame.pc)
+        else {
+            return false;
+        };
+        use world::Builtin as B;
+        matches!(
+            self.checked.world.builtin(*id).kind,
+            B::TaskJoin | B::ChanSend | B::ChanReceive
+        )
+    }
+
+    fn install(&mut self, saved: Saved) {
+        if let Some(heap) = &self.task(self.current).heap {
+            heap.activate();
+        }
+        self.frames = saved.frames;
+        self.regs = saved.regs;
+        self.stack = saved.stack;
+        self.fuel = saved.fuel;
+        self.unwind = saved.unwind;
+        if let Some(frame) = self.frames.last() {
+            frame.heap.activate();
+        } else {
+            heap::deactivate_frame();
         }
     }
 }

@@ -3,62 +3,12 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::{Deref, DerefMut};
 
-use super::*;
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement, add, admit};
 use crate::compiler_control::materialize::{reserve_map, reserve_vec};
 
+use super::*;
+
 pub(super) type Result<T> = std::result::Result<T, CompilerError>;
-
-fn empty_vec<T>(budget: &dyn Budget) -> Result<Vec<T>> {
-    budget.nodes(1)?;
-    admit(budget, 1, Vec::new)
-}
-
-fn reserve_one<T>(budget: &dyn Budget, values: &mut Vec<T>, capacity: &mut u64) -> Result<()> {
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)
-}
-
-fn copy_path(budget: &dyn Budget, path: &[u32]) -> Result<Vec<u32>> {
-    let mut copied = empty_vec(budget)?;
-    let mut capacity = 0;
-    reserve_vec(budget, &mut copied, &mut capacity, path.len())?;
-    for part in path {
-        budget.work(1)?;
-        budget.nodes(1)?;
-        copied.push(retire::admit_fixed(budget, || *part)?);
-    }
-    budget.poll()?;
-    Ok(copied)
-}
-
-fn compare_path(budget: &dyn Budget, left: &[u32], right: &[u32]) -> Result<Ordering> {
-    budget.work(1)?;
-    for (left, right) in left.iter().zip(right) {
-        budget.work(1)?;
-        match left.cmp(right) {
-            Ordering::Equal => {}
-            order => return Ok(order),
-        }
-    }
-    budget.work(1)?;
-    Ok(left.len().cmp(&right.len()))
-}
-
-pub(super) fn paths_overlap(budget: &dyn Budget, left: &[u32], right: &[u32]) -> Result<bool> {
-    budget.work(1)?;
-    let shared = left.len().min(right.len());
-    for index in 0..shared {
-        budget.work(1)?;
-        if left[index] != right[index] {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
 
 pub(super) struct Path {
     values: Vec<u32>,
@@ -360,6 +310,45 @@ pub(super) struct Status<'ty> {
     pub(super) ownership: Ownership,
 }
 
+impl<'ty> Status<'ty> {
+    pub(super) fn new(
+        budget: &dyn Budget,
+        name: Span,
+        ty: &'ty Ty,
+        ownership: Ownership,
+    ) -> Result<Self> {
+        admit(budget, 1, || Self {
+            name,
+            ty,
+            ownership,
+        })
+    }
+
+    pub(super) fn replace_ownership(&mut self, budget: &dyn Budget, next: Ownership) -> Result<()> {
+        let retirement = self.ownership.retirement_work_in(budget)?;
+        budget.work(retirement)?;
+        budget.poll()?;
+        let old = std::mem::replace(&mut self.ownership, next);
+        drop(old);
+        Ok(())
+    }
+
+    pub(super) fn replace_ownership_after_poll(&mut self, next: Ownership) {
+        let old = std::mem::replace(&mut self.ownership, next);
+        drop(old);
+    }
+
+    fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
+        Self::new(budget, self.name, self.ty, self.ownership.copy_in(budget)?)
+    }
+}
+
+impl Retirement for Status<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        add(budget, 1, self.ownership.retirement_work_in(budget)?)
+    }
+}
+
 pub(super) enum Ownership {
     Live {
         moved: MovedPaths,
@@ -420,45 +409,6 @@ impl Retirement for Ownership {
             Self::Moved { .. } | Self::Maybe { .. } => Ok(1),
             Self::Borrowed | Self::Read => Ok(1),
         }
-    }
-}
-
-impl<'ty> Status<'ty> {
-    pub(super) fn new(
-        budget: &dyn Budget,
-        name: Span,
-        ty: &'ty Ty,
-        ownership: Ownership,
-    ) -> Result<Self> {
-        admit(budget, 1, || Self {
-            name,
-            ty,
-            ownership,
-        })
-    }
-
-    fn copy_in(&self, budget: &dyn Budget) -> Result<Self> {
-        Self::new(budget, self.name, self.ty, self.ownership.copy_in(budget)?)
-    }
-
-    pub(super) fn replace_ownership(&mut self, budget: &dyn Budget, next: Ownership) -> Result<()> {
-        let retirement = self.ownership.retirement_work_in(budget)?;
-        budget.work(retirement)?;
-        budget.poll()?;
-        let old = std::mem::replace(&mut self.ownership, next);
-        drop(old);
-        Ok(())
-    }
-
-    pub(super) fn replace_ownership_after_poll(&mut self, next: Ownership) {
-        let old = std::mem::replace(&mut self.ownership, next);
-        drop(old);
-    }
-}
-
-impl Retirement for Status<'_> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
-        add(budget, 1, self.ownership.retirement_work_in(budget)?)
     }
 }
 
@@ -538,14 +488,6 @@ impl<'slots> State<'slots> {
         Ok(self.get_mut_raw(slot))
     }
 
-    fn get_raw(&self, slot: u32) -> Option<&Status<'slots>> {
-        self.slots.get(slot as usize).and_then(Option::as_ref)
-    }
-
-    fn get_mut_raw(&mut self, slot: u32) -> Option<&mut Status<'slots>> {
-        self.slots.get_mut(slot as usize).and_then(Option::as_mut)
-    }
-
     pub(super) fn insert(
         &mut self,
         budget: &dyn Budget,
@@ -596,6 +538,14 @@ impl<'slots> State<'slots> {
     pub(super) fn finish(self, budget: &dyn Budget) -> Result<()> {
         retire::finish(budget, self.slots, Ok(()))
     }
+
+    fn get_raw(&self, slot: u32) -> Option<&Status<'slots>> {
+        self.slots.get(slot as usize).and_then(Option::as_ref)
+    }
+
+    fn get_mut_raw(&mut self, slot: u32) -> Option<&mut Status<'slots>> {
+        self.slots.get_mut(slot as usize).and_then(Option::as_mut)
+    }
 }
 
 impl Retirement for State<'_> {
@@ -610,6 +560,10 @@ pub(super) struct DropList {
 }
 
 impl DropList {
+    pub(super) fn into_values(self) -> Vec<Drop> {
+        self.values
+    }
+
     fn new(budget: &dyn Budget) -> Result<Self> {
         Ok(Self {
             values: empty_vec(budget)?,
@@ -642,10 +596,6 @@ impl DropList {
     fn finish(self, budget: &dyn Budget) -> Result<()> {
         retire::finish(budget, self.values, Ok(()))
     }
-
-    pub(super) fn into_values(self) -> Vec<Drop> {
-        self.values
-    }
 }
 
 impl Deref for DropList {
@@ -673,77 +623,13 @@ pub(super) struct PlanMap<K> {
     capacity: u64,
 }
 
-pub(super) trait PlanKey: Copy + Eq + Hash + FixedRetirement + Retirement {
-    const BYTES: u64;
-}
-
-impl PlanKey for ExprId {
-    const BYTES: u64 = 4;
-}
-
-impl PlanKey for (ExprId, u32) {
-    const BYTES: u64 = 8;
-}
-
-impl PlanKey for Span {
-    const BYTES: u64 = 8;
-}
-
 impl<K: PlanKey> PlanMap<K> {
-    fn rebound(
-        &self,
-        rebinding: &crate::check::definitions::rebind::Rebinding<'_>,
-        key: impl Fn(K) -> Result<K>,
-    ) -> Result<Self> {
-        let mut output = Self::new(rebinding.budget)?;
-        for (old, drops) in &self.values {
-            rebinding.budget.work(1)?;
-            let key = key(*old)?;
-            let values = rebinding.drop_plan(drops)?;
-            let capacity = crate::compiler_control::logical_capacity_growth(0, values.len() as u64)
-                .ok_or_else(|| rebinding.budget.overflow_error())?;
-            output.set(rebinding.budget, key, DropList { values, capacity })?;
-        }
-        rebinding.budget.poll()?;
-        Ok(output)
-    }
-
-    fn merge(&mut self, budget: &dyn Budget, mut other: Self) -> Result<()> {
-        append_map(
-            budget,
-            &mut self.values,
-            &mut self.capacity,
-            &mut other.values,
-        )?;
-        retire::finish(budget, other, Ok(()))
-    }
-
     pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
         budget.nodes(1)?;
         Ok(Self {
             values: admit(budget, 1, HashMap::new)?,
             capacity: 0,
         })
-    }
-
-    fn list(&mut self, budget: &dyn Budget, key: K) -> Result<&mut DropList> {
-        budget.lookup(K::BYTES)?;
-        if !self.values.contains_key(&key) {
-            budget.nodes(1)?;
-            let required = self
-                .values
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_map(budget, &mut self.values, &mut self.capacity, required)?;
-            let drops = DropList::new(budget)?;
-            let (key, drops) = admit(budget, 1 + K::RETIREMENT_WORK, || (key, drops))?;
-            budget.lookup(K::BYTES)?;
-            budget.poll()?;
-            self.values.insert(key, drops);
-        }
-        budget.lookup(K::BYTES)?;
-        Ok(self.values.get_mut(&key).expect("prepared linear plan"))
     }
 
     pub(super) fn append(&mut self, budget: &dyn Budget, key: K, drops: DropList) -> Result<()> {
@@ -786,12 +672,76 @@ impl<K: PlanKey> PlanMap<K> {
         drop(self.values.remove(&key));
         Ok(())
     }
+
+    fn list(&mut self, budget: &dyn Budget, key: K) -> Result<&mut DropList> {
+        budget.lookup(K::BYTES)?;
+        if !self.values.contains_key(&key) {
+            budget.nodes(1)?;
+            let required = self
+                .values
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_map(budget, &mut self.values, &mut self.capacity, required)?;
+            let drops = DropList::new(budget)?;
+            let (key, drops) = admit(budget, 1 + K::RETIREMENT_WORK, || (key, drops))?;
+            budget.lookup(K::BYTES)?;
+            budget.poll()?;
+            self.values.insert(key, drops);
+        }
+        budget.lookup(K::BYTES)?;
+        Ok(self.values.get_mut(&key).expect("prepared linear plan"))
+    }
+
+    fn rebound(
+        &self,
+        rebinding: &crate::check::definitions::rebind::Rebinding<'_>,
+        key: impl Fn(K) -> Result<K>,
+    ) -> Result<Self> {
+        let mut output = Self::new(rebinding.budget)?;
+        for (old, drops) in &self.values {
+            rebinding.budget.work(1)?;
+            let key = key(*old)?;
+            let values = rebinding.drop_plan(drops)?;
+            let capacity = crate::compiler_control::logical_capacity_growth(0, values.len() as u64)
+                .ok_or_else(|| rebinding.budget.overflow_error())?;
+            output.set(rebinding.budget, key, DropList { values, capacity })?;
+        }
+        rebinding.budget.poll()?;
+        Ok(output)
+    }
+
+    fn merge(&mut self, budget: &dyn Budget, mut other: Self) -> Result<()> {
+        append_map(
+            budget,
+            &mut self.values,
+            &mut self.capacity,
+            &mut other.values,
+        )?;
+        retire::finish(budget, other, Ok(()))
+    }
 }
 
 impl<K: Eq + Hash + Retirement> Retirement for PlanMap<K> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
         self.values.retirement_work_in(budget)
     }
+}
+
+pub(super) trait PlanKey: Copy + Eq + Hash + FixedRetirement + Retirement {
+    const BYTES: u64;
+}
+
+impl PlanKey for ExprId {
+    const BYTES: u64 = 4;
+}
+
+impl PlanKey for (ExprId, u32) {
+    const BYTES: u64 = 8;
+}
+
+impl PlanKey for Span {
+    const BYTES: u64 = 8;
 }
 
 pub(super) struct BodyPatch {
@@ -854,66 +804,6 @@ pub(super) struct TempPlan {
 }
 
 impl TempPlan {
-    fn rebound(
-        &self,
-        rebinding: &crate::check::definitions::rebind::Rebinding<'_>,
-    ) -> Result<Self> {
-        let budget = rebinding.budget;
-        let mut output = Self::new(budget)?;
-        reserve_map(
-            budget,
-            &mut output.values,
-            &mut output.capacity,
-            self.values.len(),
-        )?;
-        for (expr, slot) in &self.values {
-            budget.work(1)?;
-            let expr = rebinding.expr(*expr)?;
-            let entry = RetirementPermit::new(budget, 3)?;
-            budget.nodes(1)?;
-            let pair = entry.create(|| (expr, *slot)).into_inner();
-            budget.lookup(4)?;
-            if output.values.contains_key(&expr) {
-                return Err(budget.stop_error(CompilerError::Invalidated));
-            }
-            budget.poll()?;
-            output.values.insert(pair.0, pair.1);
-        }
-        for patch in &self.bodies {
-            budget.work(1)?;
-            let key = rebinding.expr(patch.key)?;
-            let index = output.start_body(budget, key)?;
-            for ty in &patch.slots {
-                budget.work(1)?;
-                output.bodies[index].push(budget, rebinding.ty(ty)?)?;
-            }
-            for (capture, slot) in &patch.captures {
-                output.bodies[index].push_capture(budget, *capture, *slot)?;
-            }
-        }
-        budget.poll()?;
-        Ok(output)
-    }
-
-    fn append(&mut self, budget: &dyn Budget, mut other: Self) -> Result<()> {
-        append_map(
-            budget,
-            &mut self.values,
-            &mut self.capacity,
-            &mut other.values,
-        )?;
-        let required = self
-            .bodies
-            .len()
-            .checked_add(other.bodies.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut self.bodies, &mut self.body_capacity, required)?;
-        budget.work(other.bodies.len() as u64)?;
-        budget.poll()?;
-        self.bodies.append(&mut other.bodies);
-        retire::finish(budget, other, Ok(()))
-    }
-
     pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
         budget.nodes(2)?;
         let values = admit(budget, 1, HashMap::new)?;
@@ -1010,6 +900,66 @@ impl TempPlan {
         budget.poll()?;
         self.values.insert(expr, slot);
         Ok(())
+    }
+
+    fn rebound(
+        &self,
+        rebinding: &crate::check::definitions::rebind::Rebinding<'_>,
+    ) -> Result<Self> {
+        let budget = rebinding.budget;
+        let mut output = Self::new(budget)?;
+        reserve_map(
+            budget,
+            &mut output.values,
+            &mut output.capacity,
+            self.values.len(),
+        )?;
+        for (expr, slot) in &self.values {
+            budget.work(1)?;
+            let expr = rebinding.expr(*expr)?;
+            let entry = RetirementPermit::new(budget, 3)?;
+            budget.nodes(1)?;
+            let pair = entry.create(|| (expr, *slot)).into_inner();
+            budget.lookup(4)?;
+            if output.values.contains_key(&expr) {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            budget.poll()?;
+            output.values.insert(pair.0, pair.1);
+        }
+        for patch in &self.bodies {
+            budget.work(1)?;
+            let key = rebinding.expr(patch.key)?;
+            let index = output.start_body(budget, key)?;
+            for ty in &patch.slots {
+                budget.work(1)?;
+                output.bodies[index].push(budget, rebinding.ty(ty)?)?;
+            }
+            for (capture, slot) in &patch.captures {
+                output.bodies[index].push_capture(budget, *capture, *slot)?;
+            }
+        }
+        budget.poll()?;
+        Ok(output)
+    }
+
+    fn append(&mut self, budget: &dyn Budget, mut other: Self) -> Result<()> {
+        append_map(
+            budget,
+            &mut self.values,
+            &mut self.capacity,
+            &mut other.values,
+        )?;
+        let required = self
+            .bodies
+            .len()
+            .checked_add(other.bodies.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut self.bodies, &mut self.body_capacity, required)?;
+        budget.work(other.bodies.len() as u64)?;
+        budget.poll()?;
+        self.bodies.append(&mut other.bodies);
+        retire::finish(budget, other, Ok(()))
     }
 }
 
@@ -1150,28 +1100,16 @@ impl Retirement for ModuleOutput {
     }
 }
 
-fn append_map<K: PlanKey, V>(
-    budget: &dyn Budget,
-    target: &mut HashMap<K, V>,
-    capacity: &mut u64,
-    source: &mut HashMap<K, V>,
-) -> Result<()> {
-    for key in source.keys() {
+pub(super) fn paths_overlap(budget: &dyn Budget, left: &[u32], right: &[u32]) -> Result<bool> {
+    budget.work(1)?;
+    let shared = left.len().min(right.len());
+    for index in 0..shared {
         budget.work(1)?;
-        budget.lookup(K::BYTES)?;
-        if target.contains_key(key) {
-            return Err(budget.stop_error(CompilerError::Invalidated));
+        if left[index] != right[index] {
+            return Ok(false);
         }
     }
-    let required = target
-        .len()
-        .checked_add(source.len())
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_map(budget, target, capacity, required)?;
-    budget.work(source.len() as u64)?;
-    budget.poll()?;
-    target.extend(source.drain());
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn empty_drop_list(budget: &dyn Budget) -> Result<DropList> {
@@ -1199,5 +1137,68 @@ pub(super) fn reverse<T>(budget: &dyn Budget, values: &mut [T]) -> Result<()> {
     budget.work(u64::try_from(values.len()).map_err(|_| budget.overflow_error())?)?;
     budget.poll()?;
     values.reverse();
+    Ok(())
+}
+
+fn empty_vec<T>(budget: &dyn Budget) -> Result<Vec<T>> {
+    budget.nodes(1)?;
+    admit(budget, 1, Vec::new)
+}
+
+fn reserve_one<T>(budget: &dyn Budget, values: &mut Vec<T>, capacity: &mut u64) -> Result<()> {
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, values, capacity, required)
+}
+
+fn copy_path(budget: &dyn Budget, path: &[u32]) -> Result<Vec<u32>> {
+    let mut copied = empty_vec(budget)?;
+    let mut capacity = 0;
+    reserve_vec(budget, &mut copied, &mut capacity, path.len())?;
+    for part in path {
+        budget.work(1)?;
+        budget.nodes(1)?;
+        copied.push(retire::admit_fixed(budget, || *part)?);
+    }
+    budget.poll()?;
+    Ok(copied)
+}
+
+fn compare_path(budget: &dyn Budget, left: &[u32], right: &[u32]) -> Result<Ordering> {
+    budget.work(1)?;
+    for (left, right) in left.iter().zip(right) {
+        budget.work(1)?;
+        match left.cmp(right) {
+            Ordering::Equal => {}
+            order => return Ok(order),
+        }
+    }
+    budget.work(1)?;
+    Ok(left.len().cmp(&right.len()))
+}
+
+fn append_map<K: PlanKey, V>(
+    budget: &dyn Budget,
+    target: &mut HashMap<K, V>,
+    capacity: &mut u64,
+    source: &mut HashMap<K, V>,
+) -> Result<()> {
+    for key in source.keys() {
+        budget.work(1)?;
+        budget.lookup(K::BYTES)?;
+        if target.contains_key(key) {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+    }
+    let required = target
+        .len()
+        .checked_add(source.len())
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_map(budget, target, capacity, required)?;
+    budget.work(source.len() as u64)?;
+    budget.poll()?;
+    target.extend(source.drain());
     Ok(())
 }

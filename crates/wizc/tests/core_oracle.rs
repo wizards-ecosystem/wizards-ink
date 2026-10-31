@@ -8,19 +8,13 @@ mod observations;
 #[path = "core_oracle/suspension.rs"]
 mod suspension;
 
-#[test]
-fn literal_and_empty_block_unit_values_have_the_same_cross_backend_equality() {
-    for run in observations::sequential(include_str!("fixtures/g023/native-translation.wzi"), 32) {
-        assert_eq!(run.observation.stdout, "true\n", "{:?}", run.backend);
-        assert!(run.observation.failure.is_none());
-    }
-}
+use std::collections::BTreeSet;
+
+use wizc::{interp, project, vm};
 
 use core_reference::calls::{self, Arg, Expr, Program, Stmt, Taken};
 use core_reference::loops::Loop;
 use core_reference::{Case, ReturnKind};
-use std::collections::BTreeSet;
-use wizc::{interp, project, vm};
 
 const TEMPLATE: &str = include_str!("fixtures/embedded/templates/core_oracle/program-01.wzi");
 
@@ -117,87 +111,6 @@ fn retain(rows: &[serde_json::Value]) {
         )
         .expect("retain oracle evidence");
     }
-}
-
-#[test]
-fn ordinary_calls_match_an_independent_core_reference() {
-    let mut rows = Vec::new();
-    for case in core_reference::cases() {
-        let expected = core_reference::evaluate(&case);
-        let expected_output = expected.output();
-        for spelling in [Spelling::Operators, Spelling::Conditional] {
-            let source = render(&case, spelling);
-            let observed = execute(&source);
-            rows.push(serde_json::json!({
-                "seed": case.seed,
-                "booleans": case.booleans,
-                "returnKind": format!("{:?}", case.return_kind),
-                "indices": case.indices,
-                "arguments": case.arguments,
-                "initial": case.initial,
-                "spelling": format!("{spelling:?}"),
-                "source": source,
-                "expected": {"output": expected_output, "events": expected.events, "packed": expected.packed, "guard": expected.guard, "returned": expected.returned, "store": expected.store, "copy": expected.copy},
-                "tree": observed[0],
-                "vm": observed[1],
-            }));
-            if observed.iter().any(|output| output != &expected_output) {
-                retain(&rows);
-                panic!(
-                    "Core oracle mismatch: {case:?}, {spelling:?}\n{source}\nexpected: {expected_output:?}\ntree: {:?}\nVM: {:?}",
-                    observed[0], observed[1]
-                );
-            }
-        }
-    }
-    assert_eq!(rows.len(), 96);
-    retain(&rows);
-}
-
-#[test]
-fn the_case_population_covers_each_contract_boundary() {
-    let cases = core_reference::cases();
-    assert_eq!(cases.len(), 48);
-    let combinations: BTreeSet<_> = cases
-        .iter()
-        .map(|case| (case.booleans, case.return_kind, case.indices))
-        .collect();
-    assert_eq!(combinations.len(), 48);
-    assert_eq!(
-        cases
-            .iter()
-            .map(|case| case.booleans)
-            .collect::<BTreeSet<_>>()
-            .len(),
-        8
-    );
-    for kind in [ReturnKind::Tail, ReturnKind::EarlyOk, ReturnKind::EarlyErr] {
-        assert_eq!(
-            cases.iter().filter(|case| case.return_kind == kind).count(),
-            16
-        );
-    }
-    for indices in [[0, 1], [1, 0]] {
-        assert_eq!(
-            cases.iter().filter(|case| case.indices == indices).count(),
-            24
-        );
-    }
-    let expectations: Vec<_> = cases.iter().map(core_reference::evaluate).collect();
-    assert_eq!(
-        expectations
-            .iter()
-            .filter(|expected| expected.events.contains(&5))
-            .count(),
-        24
-    );
-    assert_eq!(
-        expectations
-            .iter()
-            .filter(|expected| expected.events.contains(&6))
-            .count(),
-        36
-    );
 }
 
 /// A generated program in Wizzy, the function at index `k` named `fk`.
@@ -317,53 +230,6 @@ fn operand(value: &Expr) -> String {
     }
 }
 
-#[test]
-fn loops_and_calls_between_generated_functions_match_an_independent_core_reference() {
-    for seed in 0..calls::PROGRAMS {
-        let program = calls::program(seed);
-        let expected = calls::evaluate(&program).output;
-        let source = render_program(&program);
-        let [tree, vm] = execute(&source);
-        assert!(
-            tree == expected && vm == expected,
-            "seed {seed}: a backend disagrees with the Core reference\n{source}\n\
-             expected: {expected:?}\ntree walker: {tree:?}\nVM: {vm:?}"
-        );
-    }
-}
-
-#[test]
-fn the_loop_and_call_population_reaches_each_transition() {
-    let taken: Vec<Taken> = (0..calls::PROGRAMS)
-        .map(|seed| calls::evaluate(&calls::program(seed)).taken)
-        .collect();
-    let total = |field: fn(&Taken) -> usize| taken.iter().map(field).sum::<usize>();
-    let calls = total(|taken| taken.calls);
-    let writebacks = total(|taken| taken.writebacks);
-    let place_reads = total(|taken| taken.place_reads);
-    let passes = total(|taken| taken.passes);
-    let empty = total(|taken| taken.empty_loops);
-    let breaks = total(|taken| taken.breaks);
-    let continues = total(|taken| taken.continues);
-    let returns = total(|taken| taken.loop_returns);
-    let deepest = taken.iter().map(|taken| taken.deepest).max().unwrap_or(0);
-    // Half of each count the 96 programs reached when this test was written.
-    assert!(
-        calls >= 849
-            && writebacks >= 68
-            && place_reads >= 9
-            && passes >= 190
-            && empty >= 36
-            && breaks >= 14
-            && continues >= 16
-            && returns >= 22
-            && deepest >= 4,
-        "{calls} calls, {writebacks} writebacks, {place_reads} place reads, {passes} passes, {empty} empty loops, \
-         {breaks} breaks, {continues} continues, {returns} returns from a loop, \
-         {deepest} calls deep"
-    );
-}
-
 /// What `main` prints with native regions, how many of the generated functions
 /// hold a region native code can enter, and how many regions the run started.
 #[cfg(not(target_family = "wasm"))]
@@ -424,6 +290,142 @@ fn execute_natively(source: &str) -> (String, usize, u64) {
         holding,
         starts,
     )
+}
+
+#[test]
+fn literal_and_empty_block_unit_values_have_the_same_cross_backend_equality() {
+    for run in observations::sequential(include_str!("fixtures/g023/native-translation.wzi"), 32) {
+        assert_eq!(run.observation.stdout, "true\n", "{:?}", run.backend);
+        assert!(run.observation.failure.is_none());
+    }
+}
+
+#[test]
+fn ordinary_calls_match_an_independent_core_reference() {
+    let mut rows = Vec::new();
+    for case in core_reference::cases() {
+        let expected = core_reference::evaluate(&case);
+        let expected_output = expected.output();
+        for spelling in [Spelling::Operators, Spelling::Conditional] {
+            let source = render(&case, spelling);
+            let observed = execute(&source);
+            rows.push(serde_json::json!({
+                "seed": case.seed,
+                "booleans": case.booleans,
+                "returnKind": format!("{:?}", case.return_kind),
+                "indices": case.indices,
+                "arguments": case.arguments,
+                "initial": case.initial,
+                "spelling": format!("{spelling:?}"),
+                "source": source,
+                "expected": {"output": expected_output, "events": expected.events, "packed": expected.packed, "guard": expected.guard, "returned": expected.returned, "store": expected.store, "copy": expected.copy},
+                "tree": observed[0],
+                "vm": observed[1],
+            }));
+            if observed.iter().any(|output| output != &expected_output) {
+                retain(&rows);
+                panic!(
+                    "Core oracle mismatch: {case:?}, {spelling:?}\n{source}\nexpected: {expected_output:?}\ntree: {:?}\nVM: {:?}",
+                    observed[0], observed[1]
+                );
+            }
+        }
+    }
+    assert_eq!(rows.len(), 96);
+    retain(&rows);
+}
+
+#[test]
+fn the_case_population_covers_each_contract_boundary() {
+    let cases = core_reference::cases();
+    assert_eq!(cases.len(), 48);
+    let combinations: BTreeSet<_> = cases
+        .iter()
+        .map(|case| (case.booleans, case.return_kind, case.indices))
+        .collect();
+    assert_eq!(combinations.len(), 48);
+    assert_eq!(
+        cases
+            .iter()
+            .map(|case| case.booleans)
+            .collect::<BTreeSet<_>>()
+            .len(),
+        8
+    );
+    for kind in [ReturnKind::Tail, ReturnKind::EarlyOk, ReturnKind::EarlyErr] {
+        assert_eq!(
+            cases.iter().filter(|case| case.return_kind == kind).count(),
+            16
+        );
+    }
+    for indices in [[0, 1], [1, 0]] {
+        assert_eq!(
+            cases.iter().filter(|case| case.indices == indices).count(),
+            24
+        );
+    }
+    let expectations: Vec<_> = cases.iter().map(core_reference::evaluate).collect();
+    assert_eq!(
+        expectations
+            .iter()
+            .filter(|expected| expected.events.contains(&5))
+            .count(),
+        24
+    );
+    assert_eq!(
+        expectations
+            .iter()
+            .filter(|expected| expected.events.contains(&6))
+            .count(),
+        36
+    );
+}
+
+#[test]
+fn loops_and_calls_between_generated_functions_match_an_independent_core_reference() {
+    for seed in 0..calls::PROGRAMS {
+        let program = calls::program(seed);
+        let expected = calls::evaluate(&program).output;
+        let source = render_program(&program);
+        let [tree, vm] = execute(&source);
+        assert!(
+            tree == expected && vm == expected,
+            "seed {seed}: a backend disagrees with the Core reference\n{source}\n\
+             expected: {expected:?}\ntree walker: {tree:?}\nVM: {vm:?}"
+        );
+    }
+}
+
+#[test]
+fn the_loop_and_call_population_reaches_each_transition() {
+    let taken: Vec<Taken> = (0..calls::PROGRAMS)
+        .map(|seed| calls::evaluate(&calls::program(seed)).taken)
+        .collect();
+    let total = |field: fn(&Taken) -> usize| taken.iter().map(field).sum::<usize>();
+    let calls = total(|taken| taken.calls);
+    let writebacks = total(|taken| taken.writebacks);
+    let place_reads = total(|taken| taken.place_reads);
+    let passes = total(|taken| taken.passes);
+    let empty = total(|taken| taken.empty_loops);
+    let breaks = total(|taken| taken.breaks);
+    let continues = total(|taken| taken.continues);
+    let returns = total(|taken| taken.loop_returns);
+    let deepest = taken.iter().map(|taken| taken.deepest).max().unwrap_or(0);
+    // Half of each count the 96 programs reached when this test was written.
+    assert!(
+        calls >= 849
+            && writebacks >= 68
+            && place_reads >= 9
+            && passes >= 190
+            && empty >= 36
+            && breaks >= 14
+            && continues >= 16
+            && returns >= 22
+            && deepest >= 4,
+        "{calls} calls, {writebacks} writebacks, {place_reads} place reads, {passes} passes, {empty} empty loops, \
+         {breaks} breaks, {continues} continues, {returns} returns from a loop, \
+         {deepest} calls deep"
+    );
 }
 
 #[cfg(not(target_family = "wasm"))]

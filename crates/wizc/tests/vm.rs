@@ -330,6 +330,19 @@ fn native_regions(source: &str, native_body: &str) -> (String, String) {
     native_run(source, native_body, false)
 }
 
+fn corpus(version: &str) -> Vec<PathBuf> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(version);
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
+        .expect("corpus directory")
+        .map(|entry| entry.expect("entry").path())
+        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
+        .collect();
+    paths.sort();
+    paths
+}
+
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn native_scalar_calls_agree_with_the_vm() {
@@ -1146,19 +1159,6 @@ fn jumps_in_expression_positions_never_lower_to_missing() {
         assert_eq!(walked.tests, compiled.tests);
         assert!(compiled.tests.iter().all(|test| test.failure.is_none()));
     }
-}
-
-fn corpus(version: &str) -> Vec<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(version);
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(dir)
-        .expect("corpus directory")
-        .map(|entry| entry.expect("entry").path())
-        .filter(|path| path.extension().is_some_and(|e| e == "wzi"))
-        .collect();
-    paths.sort();
-    paths
 }
 
 #[test]

@@ -23,122 +23,6 @@ use super::{
     store_reg, store_tagged,
 };
 
-fn tree_field_pointer(
-    builder: &mut FunctionBuilder<'_>,
-    state: Value,
-    cached_fields: Option<Value>,
-    handle: Value,
-    field: u32,
-) -> Value {
-    let pointer = builder.func.dfg.value_type(state);
-    let fields = cached_fields.unwrap_or_else(|| {
-        let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
-        builder
-            .ins()
-            .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS)
-    });
-    let start = builder.ins().ireduce(types::I32, handle);
-    let index = builder.ins().iadd_imm_s(start, field as i64);
-    let index = resize_integer(builder, index, pointer);
-    let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
-    builder.ins().iadd(fields, offset)
-}
-
-fn tree_schema_pointer(builder: &mut FunctionBuilder<'_>, state: Value, handle: Value) -> Value {
-    let pointer = builder.func.dfg.value_type(state);
-    let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
-    let schemas = builder
-        .ins()
-        .load(pointer, IMMUTABLE_MEMORY, view, TREE_SCHEMAS);
-    let schema = builder.ins().ushr_imm_u(handle, 32);
-    let schema = resize_integer(builder, schema, pointer);
-    let offset = builder
-        .ins()
-        .imul_imm_s(schema, size_of::<TreeSchema>() as i64);
-    builder.ins().iadd(schemas, offset)
-}
-
-pub(crate) fn direct_scalar_kind_at(
-    context: EmitContext<'_>,
-    mut before: usize,
-    mut reg: Reg,
-) -> Option<ScalarKind> {
-    for _ in 0..context.body.code.len().max(1) {
-        // A cell register holds the cell; the scalar kind is its content's.
-        if context.body.cells.contains(&reg) {
-            return None;
-        }
-        if let Some(kind) = context.kinds[reg as usize]
-            .or_else(|| scalar_kind_at(context.body, context.program, context.kinds, before, reg))
-        {
-            return Some(kind);
-        }
-        let (pc, op) = unique_reaching_assignment(context.body, context.program, before, reg)?;
-        if let Some(kind) = context.body.scalar_results.get(pc).copied().flatten() {
-            return Some(kind.into());
-        }
-        match op {
-            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
-                let body = context.program.call_body(context.body, pc, callee)?;
-                return context
-                    .program
-                    .body(body)
-                    .result_scalar
-                    .map(ScalarKind::from);
-            }
-            Op::Assign(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            ) => {
-                before = pc;
-                reg = src;
-            }
-            Op::Load(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(local),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            ) => {
-                let (store, op) =
-                    unique_reaching_assignment(context.body, context.program, pc, local)?;
-                let Op::Store(
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(source),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
-                ) = op
-                else {
-                    return None;
-                };
-                before = store;
-                reg = source;
-            }
-            _ => return None,
-        }
-    }
-    None
-}
-
 pub(crate) fn direct_static_tree_body(
     body: BodyId,
     parameters: &[Vec<DirectParameterKind>],
@@ -256,54 +140,6 @@ pub(super) fn emit_tree_project(
     store_tagged(builder, context.regs, dst, value, tag);
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(joined);
-}
-
-fn emit_tree_variant_match(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    handle: Value,
-    id: EnumId,
-    variant: u32,
-) -> Value {
-    let candidates = context
-        .tree_schemas
-        .iter()
-        .enumerate()
-        .filter_map(|(schema, candidate)| {
-            (candidate.kind() == PackedKind::Enum(id, variant)).then_some(schema)
-        })
-        .collect::<Vec<_>>();
-    if candidates.len() <= 4 {
-        let schema = builder.ins().ushr_imm_u(handle, 32);
-        let mut matches = builder.ins().iconst(types::I8, 0);
-        for candidate in candidates {
-            let same = builder
-                .ins()
-                .icmp_imm_s(IntCC::Equal, schema, candidate as i64);
-            matches = builder.ins().bor(matches, same);
-        }
-        return matches;
-    }
-    let schema = tree_schema_pointer(builder, context.state, handle);
-    let schema_tag = builder
-        .ins()
-        .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_TAG);
-    let schema_id = builder
-        .ins()
-        .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_ID);
-    let schema_variant =
-        builder
-            .ins()
-            .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_VARIANT);
-    let is_enum = builder.ins().icmp_imm_s(IntCC::Equal, schema_tag, 1);
-    let same_id = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, schema_id, i64::from(id.0));
-    let same_variant = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, schema_variant, i64::from(variant));
-    let matches = builder.ins().band(is_enum, same_id);
-    builder.ins().band(matches, same_variant)
 }
 
 pub(super) fn emit_tree_is_variant(
@@ -560,4 +396,168 @@ pub(crate) fn emit_direct_predicate(
             result
         }
     }
+}
+
+pub(crate) fn direct_scalar_kind_at(
+    context: EmitContext<'_>,
+    mut before: usize,
+    mut reg: Reg,
+) -> Option<ScalarKind> {
+    for _ in 0..context.body.code.len().max(1) {
+        // A cell register holds the cell; the scalar kind is its content's.
+        if context.body.cells.contains(&reg) {
+            return None;
+        }
+        if let Some(kind) = context.kinds[reg as usize]
+            .or_else(|| scalar_kind_at(context.body, context.program, context.kinds, before, reg))
+        {
+            return Some(kind);
+        }
+        let (pc, op) = unique_reaching_assignment(context.body, context.program, before, reg)?;
+        if let Some(kind) = context.body.scalar_results.get(pc).copied().flatten() {
+            return Some(kind.into());
+        }
+        match op {
+            Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
+                let body = context.program.call_body(context.body, pc, callee)?;
+                return context
+                    .program
+                    .body(body)
+                    .result_scalar
+                    .map(ScalarKind::from);
+            }
+            Op::Assign(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(src),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
+                before = pc;
+                reg = src;
+            }
+            Op::Load(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(local),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy | OperandMode::Move,
+                },
+            ) => {
+                let (store, op) =
+                    unique_reaching_assignment(context.body, context.program, pc, local)?;
+                let Op::Store(
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(source),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                ) = op
+                else {
+                    return None;
+                };
+                before = store;
+                reg = source;
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn tree_schema_pointer(builder: &mut FunctionBuilder<'_>, state: Value, handle: Value) -> Value {
+    let pointer = builder.func.dfg.value_type(state);
+    let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
+    let schemas = builder
+        .ins()
+        .load(pointer, IMMUTABLE_MEMORY, view, TREE_SCHEMAS);
+    let schema = builder.ins().ushr_imm_u(handle, 32);
+    let schema = resize_integer(builder, schema, pointer);
+    let offset = builder
+        .ins()
+        .imul_imm_s(schema, size_of::<TreeSchema>() as i64);
+    builder.ins().iadd(schemas, offset)
+}
+
+fn tree_field_pointer(
+    builder: &mut FunctionBuilder<'_>,
+    state: Value,
+    cached_fields: Option<Value>,
+    handle: Value,
+    field: u32,
+) -> Value {
+    let pointer = builder.func.dfg.value_type(state);
+    let fields = cached_fields.unwrap_or_else(|| {
+        let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
+        builder
+            .ins()
+            .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS)
+    });
+    let start = builder.ins().ireduce(types::I32, handle);
+    let index = builder.ins().iadd_imm_s(start, field as i64);
+    let index = resize_integer(builder, index, pointer);
+    let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
+    builder.ins().iadd(fields, offset)
+}
+
+fn emit_tree_variant_match(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    handle: Value,
+    id: EnumId,
+    variant: u32,
+) -> Value {
+    let candidates = context
+        .tree_schemas
+        .iter()
+        .enumerate()
+        .filter_map(|(schema, candidate)| {
+            (candidate.kind() == PackedKind::Enum(id, variant)).then_some(schema)
+        })
+        .collect::<Vec<_>>();
+    if candidates.len() <= 4 {
+        let schema = builder.ins().ushr_imm_u(handle, 32);
+        let mut matches = builder.ins().iconst(types::I8, 0);
+        for candidate in candidates {
+            let same = builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, schema, candidate as i64);
+            matches = builder.ins().bor(matches, same);
+        }
+        return matches;
+    }
+    let schema = tree_schema_pointer(builder, context.state, handle);
+    let schema_tag = builder
+        .ins()
+        .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_TAG);
+    let schema_id = builder
+        .ins()
+        .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_ID);
+    let schema_variant =
+        builder
+            .ins()
+            .load(types::I32, IMMUTABLE_MEMORY, schema, TREE_SCHEMA_VARIANT);
+    let is_enum = builder.ins().icmp_imm_s(IntCC::Equal, schema_tag, 1);
+    let same_id = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, schema_id, i64::from(id.0));
+    let same_variant = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, schema_variant, i64::from(variant));
+    let matches = builder.ins().band(is_enum, same_id);
+    builder.ins().band(matches, same_variant)
 }

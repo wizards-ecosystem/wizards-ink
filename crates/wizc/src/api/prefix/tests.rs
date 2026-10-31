@@ -1,5 +1,10 @@
 use super::*;
+
 use crate::compiler_control::CompilerLimits;
+
+/// A later function with a warning, so the published module is not clean and
+/// predicts nothing.
+const FLAGGED: &str = "\nfn spare() {\n    let idle = 1\n}\n";
 
 fn session(source: &str) -> Session {
     let request = CompilerRequest::new(CompilerProfile::default());
@@ -20,6 +25,74 @@ fn ask(session: &Session, offset: usize) -> PrefixTypability {
 
 fn after(source: &str, needle: &str) -> usize {
     source.find(needle).unwrap() + needle.len()
+}
+
+fn refusals_publish_no_verdict(source: &str, offset: u32) {
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let answer = session(source)
+        .prefix_typability_with_request(&measured, "main.wzi", offset, 0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(answer.verdict, PrefixVerdict::Possible);
+    answer.retire_with_request(&measured).unwrap();
+    let work = measured.usage().work;
+    measured.try_publish().unwrap();
+    for limit in [1, work / 3, work / 2, work - 1] {
+        let session = session(source);
+        let short = CompilerRequest::new(
+            CompilerLimits {
+                work: limit,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let refused = session.prefix_typability_with_request(&short, "main.wzi", offset, 0);
+        let refused = refused.and_then(|answer| {
+            if let Some(answer) = answer {
+                answer.retire_with_request(&short)?;
+            }
+            Ok(())
+        });
+        assert!(
+            matches!(refused, Err(CompilerError::BudgetExceeded { .. })),
+            "limit {limit}"
+        );
+        assert!(short.try_publish().is_err());
+        assert_eq!(
+            ask(&session, offset as usize).verdict,
+            PrefixVerdict::Possible
+        );
+    }
+    let session = session(source);
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    cancelled.cancel_handle().cancel();
+    assert_eq!(
+        session
+            .prefix_typability_with_request(&cancelled, "main.wzi", offset, 0)
+            .err(),
+        Some(CompilerError::Cancelled)
+    );
+    assert_eq!(
+        ask(&session, offset as usize).verdict,
+        PrefixVerdict::Possible
+    );
+}
+
+/// The answer, and how many definition bodies its candidates inferred.
+fn ask_counting(session: &Session, offset: usize) -> (PrefixTypability, u64) {
+    let before = session.semantic_query_counts().inference_executions;
+    let answer = ask(session, offset);
+    let after = session.semantic_query_counts().inference_executions;
+    (answer, after - before)
+}
+
+fn assert_witness_checks(source: &str, offset: usize, answer: &PrefixTypability) {
+    let witness = answer.witness.as_deref().expect("a witness");
+    let completed = format!("{}{witness}", &source[..offset]);
+    let checked = session(&completed);
+    assert!(checked.diagnostics().unwrap().is_empty(), "{completed}");
+    assert!(checked.holes().unwrap().is_empty(), "{completed}");
 }
 
 #[test]
@@ -122,58 +195,6 @@ fn budget_and_cancellation_refusals_publish_no_verdict() {
     refusals_publish_no_verdict(rejected, after(rejected, "let xs = ") as u32);
 }
 
-fn refusals_publish_no_verdict(source: &str, offset: u32) {
-    let measured = CompilerRequest::new(CompilerProfile::default());
-    let answer = session(source)
-        .prefix_typability_with_request(&measured, "main.wzi", offset, 0)
-        .unwrap()
-        .unwrap();
-    assert_eq!(answer.verdict, PrefixVerdict::Possible);
-    answer.retire_with_request(&measured).unwrap();
-    let work = measured.usage().work;
-    measured.try_publish().unwrap();
-    for limit in [1, work / 3, work / 2, work - 1] {
-        let session = session(source);
-        let short = CompilerRequest::new(
-            CompilerLimits {
-                work: limit,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        let refused = session.prefix_typability_with_request(&short, "main.wzi", offset, 0);
-        let refused = refused.and_then(|answer| {
-            if let Some(answer) = answer {
-                answer.retire_with_request(&short)?;
-            }
-            Ok(())
-        });
-        assert!(
-            matches!(refused, Err(CompilerError::BudgetExceeded { .. })),
-            "limit {limit}"
-        );
-        assert!(short.try_publish().is_err());
-        assert_eq!(
-            ask(&session, offset as usize).verdict,
-            PrefixVerdict::Possible
-        );
-    }
-    let session = session(source);
-    let cancelled = CompilerRequest::new(CompilerProfile::default());
-    cancelled.cancel_handle().cancel();
-    assert_eq!(
-        session
-            .prefix_typability_with_request(&cancelled, "main.wzi", offset, 0)
-            .err(),
-        Some(CompilerError::Cancelled)
-    );
-    assert_eq!(
-        ask(&session, offset as usize).verdict,
-        PrefixVerdict::Possible
-    );
-}
-
 #[test]
 fn a_buffer_cut_off_inside_a_body_is_inside_the_fragment() {
     let source = "fn answer() -> Int {\n    let base = 2\n    base +";
@@ -187,26 +208,6 @@ fn a_buffer_cut_off_inside_a_body_is_inside_the_fragment() {
     );
     assert_eq!(answer.witness.as_deref(), Some(" 0\n\n}"));
 }
-
-/// The answer, and how many definition bodies its candidates inferred.
-fn ask_counting(session: &Session, offset: usize) -> (PrefixTypability, u64) {
-    let before = session.semantic_query_counts().inference_executions;
-    let answer = ask(session, offset);
-    let after = session.semantic_query_counts().inference_executions;
-    (answer, after - before)
-}
-
-fn assert_witness_checks(source: &str, offset: usize, answer: &PrefixTypability) {
-    let witness = answer.witness.as_deref().expect("a witness");
-    let completed = format!("{}{witness}", &source[..offset]);
-    let checked = session(&completed);
-    assert!(checked.diagnostics().unwrap().is_empty(), "{completed}");
-    assert!(checked.holes().unwrap().is_empty(), "{completed}");
-}
-
-/// A later function with a warning, so the published module is not clean and
-/// predicts nothing.
-const FLAGGED: &str = "\nfn spare() {\n    let idle = 1\n}\n";
 
 #[test]
 fn a_clean_program_predicts_its_witness_and_checks_one_candidate() {

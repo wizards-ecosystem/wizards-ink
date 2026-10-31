@@ -35,29 +35,6 @@ impl<'checked> Compiler<'checked> {
         self.emit(Op::Load(dst, operand), span)
     }
 
-    fn projection_steps(&self, expr: ExprId) -> (ExprId, Vec<ExprId>) {
-        let module = self.module();
-        let mut steps = Vec::new();
-        let mut cursor = expr;
-        loop {
-            match &self.ast(module).expr(cursor).kind {
-                ExprKind::Field { base, .. }
-                    if !self.tables(module).name_res.contains_key(&cursor) =>
-                {
-                    steps.push(cursor);
-                    cursor = *base;
-                }
-                ExprKind::Index { base, .. } => {
-                    steps.push(cursor);
-                    cursor = *base;
-                }
-                _ => break,
-            }
-        }
-        steps.reverse();
-        (cursor, steps)
-    }
-
     /// A linear place a `read` parameter borrows: a binding and its fields,
     /// the places the ownership checker tracks.
     pub(super) fn read_place(&self, expr: ExprId) -> bool {
@@ -106,6 +83,51 @@ impl<'checked> Compiler<'checked> {
         );
     }
 
+    pub(super) fn flatten_tuple_targets(&self, targets: &[ExprId]) -> Vec<(ExprId, Vec<Proj>)> {
+        let module = self.module();
+        let mut frames = vec![targets.iter().enumerate()];
+        let mut path = Vec::new();
+        let mut out = Vec::new();
+        while let Some(frame) = frames.last_mut() {
+            if let Some((index, target)) = frame.next() {
+                path.push(Proj::Field(index as u32));
+                if let ExprKind::Tuple(nested) = &self.ast(module).expr(*target).kind {
+                    frames.push(nested.iter().enumerate());
+                } else {
+                    out.push((*target, path.clone()));
+                    path.pop();
+                }
+            } else {
+                frames.pop();
+                path.pop();
+            }
+        }
+        out
+    }
+
+    fn projection_steps(&self, expr: ExprId) -> (ExprId, Vec<ExprId>) {
+        let module = self.module();
+        let mut steps = Vec::new();
+        let mut cursor = expr;
+        loop {
+            match &self.ast(module).expr(cursor).kind {
+                ExprKind::Field { base, .. }
+                    if !self.tables(module).name_res.contains_key(&cursor) =>
+                {
+                    steps.push(cursor);
+                    cursor = *base;
+                }
+                ExprKind::Index { base, .. } => {
+                    steps.push(cursor);
+                    cursor = *base;
+                }
+                _ => break,
+            }
+        }
+        steps.reverse();
+        (cursor, steps)
+    }
+
     fn projections(
         &mut self,
         mut steps: std::vec::IntoIter<ExprId>,
@@ -134,27 +156,5 @@ impl<'checked> Compiler<'checked> {
             }
         }
         self.defer(move |this| next(this, projs));
-    }
-
-    pub(super) fn flatten_tuple_targets(&self, targets: &[ExprId]) -> Vec<(ExprId, Vec<Proj>)> {
-        let module = self.module();
-        let mut frames = vec![targets.iter().enumerate()];
-        let mut path = Vec::new();
-        let mut out = Vec::new();
-        while let Some(frame) = frames.last_mut() {
-            if let Some((index, target)) = frame.next() {
-                path.push(Proj::Field(index as u32));
-                if let ExprKind::Tuple(nested) = &self.ast(module).expr(*target).kind {
-                    frames.push(nested.iter().enumerate());
-                } else {
-                    out.push((*target, path.clone()));
-                    path.pop();
-                }
-            } else {
-                frames.pop();
-                path.pop();
-            }
-        }
-        out
     }
 }

@@ -1,5 +1,3 @@
-use super::policy::{Policy, with_diagnostic_batch};
-use super::{STD_MODULES, TypeDef, ValueDef, World, bootstrap, joined_text};
 use crate::check::infer::TableStorage;
 use crate::check::traits::Trait;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer, ordinary};
@@ -8,6 +6,9 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::{Applicability, Diagnostic};
 use crate::span::Span;
+
+use super::policy::{Policy, with_diagnostic_batch};
+use super::{STD_MODULES, TypeDef, ValueDef, World, bootstrap, joined_text};
 
 impl World {
     /// An ordinary opaque type publicly promises `Copy` without exposing its
@@ -38,6 +39,28 @@ impl World {
             diagnostics,
             storage,
         )
+    }
+
+    /// A `pub` item may not name a private type in its signature.
+    pub fn check_public_signatures(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
+        ordinary(self.check_public_signatures_with(&Ordinary, module_id, diagnostics, &()));
+    }
+
+    pub(crate) fn check_public_signatures_in(
+        &self,
+        budget: &dyn Budget,
+        module_id: ModuleId,
+        diagnostics: &mut Vec<Diagnostic>,
+        storage: &TableStorage,
+    ) -> Result<(), CompilerError> {
+        self.check_public_signatures_with(&Controlled(budget), module_id, diagnostics, storage)
+    }
+
+    #[cfg(test)]
+    pub(super) fn private_types_in(&self, module_id: ModuleId, ty: &Ty, out: &mut Vec<String>) {
+        out.extend(ordinary(
+            self.private_types_in_with(&Ordinary, module_id, ty),
+        ));
     }
 
     fn validate_opaque_copy_contracts_with<M: Policy>(
@@ -98,21 +121,6 @@ impl World {
             }
             meter.poll()
         })
-    }
-
-    /// A `pub` item may not name a private type in its signature.
-    pub fn check_public_signatures(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
-        ordinary(self.check_public_signatures_with(&Ordinary, module_id, diagnostics, &()));
-    }
-
-    pub(crate) fn check_public_signatures_in(
-        &self,
-        budget: &dyn Budget,
-        module_id: ModuleId,
-        diagnostics: &mut Vec<Diagnostic>,
-        storage: &TableStorage,
-    ) -> Result<(), CompilerError> {
-        self.check_public_signatures_with(&Controlled(budget), module_id, diagnostics, storage)
     }
 
     fn check_public_signatures_with<M: Policy>(
@@ -229,36 +237,6 @@ impl World {
         })
     }
 
-    #[cfg(test)]
-    pub(super) fn private_types_in(&self, module_id: ModuleId, ty: &Ty, out: &mut Vec<String>) {
-        out.extend(ordinary(
-            self.private_types_in_with(&Ordinary, module_id, ty),
-        ));
-    }
-
-    fn report_private_types_with<M: Policy>(
-        &self,
-        meter: &M,
-        diagnostics: &mut M::DiagnosticStaging,
-        module_id: ModuleId,
-        ty: &Ty,
-        span: Span,
-        what: &str,
-    ) -> Result<(), M::Error> {
-        for name in self.private_types_in_with(meter, module_id, ty)? {
-            meter.staged_diagnostic(
-                diagnostics,
-                "private-in-public",
-                span,
-                format_args!(
-                    "`{name}` is private to this module, so it cannot appear in {what}: \
-                     mark `{name}` `pub`, or keep this out of the module's surface"
-                ),
-            )?;
-        }
-        Ok(())
-    }
-
     fn private_types_in_with<M: Producer>(
         &self,
         meter: &M,
@@ -311,6 +289,29 @@ impl World {
         }
         meter.poll()?;
         Ok(out)
+    }
+
+    fn report_private_types_with<M: Policy>(
+        &self,
+        meter: &M,
+        diagnostics: &mut M::DiagnosticStaging,
+        module_id: ModuleId,
+        ty: &Ty,
+        span: Span,
+        what: &str,
+    ) -> Result<(), M::Error> {
+        for name in self.private_types_in_with(meter, module_id, ty)? {
+            meter.staged_diagnostic(
+                diagnostics,
+                "private-in-public",
+                span,
+                format_args!(
+                    "`{name}` is private to this module, so it cannot appear in {what}: \
+                     mark `{name}` `pub`, or keep this out of the module's surface"
+                ),
+            )?;
+        }
+        Ok(())
     }
 }
 

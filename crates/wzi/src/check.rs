@@ -37,94 +37,6 @@ pub(super) fn analyze_at(entry: Option<&Path>, format: Format) -> Result<Analyze
     })
 }
 
-/// Every diagnostic, rendered.
-///
-/// The caller picks the stream, because the answer differs: a command whose
-/// product *is* the report writes it to stdout, and one that produces something
-/// else (a tree, a page) keeps diagnostics off it so the product can be
-/// redirected. The rendering itself was written out three times.
-///
-/// One prepared source per file, not per diagnostic: preparing one is the
-/// length of the file, and a file that does not compile is exactly the file
-/// with many diagnostics in it. Diagnostics arrive grouped by file.
-pub(super) fn rendered_diagnostics(
-    modules: &[ModuleData],
-    found: &[wizc::api::FileDiagnostic],
-) -> Result<String, CompilerError> {
-    let mut out = String::new();
-    let mut current: Option<wizc::diagnostics::Source<'_>> = None;
-    let mut current_file = "";
-    for entry in found {
-        if current.is_none() || current_file != entry.file {
-            let source = modules
-                .iter()
-                .find(|m| m.path == entry.file)
-                .map(|m| m.source.as_str())
-                .unwrap_or_default();
-            current = Some(wizc::diagnostics::Source::new(&entry.file, source)?);
-            current_file = &entry.file;
-        }
-        let prepared = current.as_ref().expect("prepared just above");
-        let rendered = prepared.render(&entry.diagnostic)?;
-        let additional = rendered
-            .len()
-            .checked_add(2)
-            .ok_or(CompilerError::AllocationFailed)?;
-        out.try_reserve(additional)
-            .map_err(|_| CompilerError::AllocationFailed)?;
-        out.push_str(&rendered);
-        out.push_str("\n\n");
-    }
-    Ok(out)
-}
-
-pub(super) fn render_diagnostics_into_with_request<'request, 'source>(
-    request: &'request CompilerRequest,
-    session: &'source Session,
-    found: &'source [wizc::api::FileDiagnostic],
-    out: &mut wizc::compiler_control::CompilerAnswer<'request>,
-) -> Result<(), CompilerError> {
-    let mut current: Option<wizc::diagnostics::SourceWithRequest<'request, 'source>> = None;
-    let mut current_file = "";
-    for entry in found {
-        request.work(1)?;
-        let changed = current.is_none() || !request.text_eq(current_file, &entry.file)?;
-        if changed {
-            if let Some(prepared) = current.take() {
-                prepared.retire_with_request()?;
-            }
-            let source = session
-                .source_with_request(request, &entry.file)?
-                .unwrap_or_default();
-            current = Some(wizc::diagnostics::Source::new_with_request(
-                request,
-                &entry.file,
-                source,
-            )?);
-            current_file = &entry.file;
-        }
-        let prepared = current.as_ref().expect("prepared just above");
-        prepared.render_into_with_request(&entry.diagnostic, out)?;
-        out.push_str("\n\n")?;
-    }
-    if let Some(prepared) = current {
-        prepared.retire_with_request()?;
-    }
-    request.poll()
-}
-
-/// Prints every diagnostic to stderr; returns whether the program is clean.
-pub(super) fn report(analyzed: &Analyzed) -> Result<bool, CompilerError> {
-    let found = analyzed.session_diagnostics()?;
-    // `run` and `build` produce the program's output and an artifact, so a
-    // warning must not land in either stream a caller redirects.
-    eprint!("{}", rendered_diagnostics(&analyzed.modules, &found)?);
-    // A warning is worth printing and not worth stopping for.
-    Ok(found
-        .iter()
-        .all(|entry| entry.diagnostic.severity != wizc::diagnostics::Severity::Error))
-}
-
 pub(super) fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
@@ -185,4 +97,92 @@ pub(super) fn check(
     } else {
         ExitCode::FAILURE
     }
+}
+
+pub(super) fn render_diagnostics_into_with_request<'request, 'source>(
+    request: &'request CompilerRequest,
+    session: &'source Session,
+    found: &'source [wizc::api::FileDiagnostic],
+    out: &mut wizc::compiler_control::CompilerAnswer<'request>,
+) -> Result<(), CompilerError> {
+    let mut current: Option<wizc::diagnostics::SourceWithRequest<'request, 'source>> = None;
+    let mut current_file = "";
+    for entry in found {
+        request.work(1)?;
+        let changed = current.is_none() || !request.text_eq(current_file, &entry.file)?;
+        if changed {
+            if let Some(prepared) = current.take() {
+                prepared.retire_with_request()?;
+            }
+            let source = session
+                .source_with_request(request, &entry.file)?
+                .unwrap_or_default();
+            current = Some(wizc::diagnostics::Source::new_with_request(
+                request,
+                &entry.file,
+                source,
+            )?);
+            current_file = &entry.file;
+        }
+        let prepared = current.as_ref().expect("prepared just above");
+        prepared.render_into_with_request(&entry.diagnostic, out)?;
+        out.push_str("\n\n")?;
+    }
+    if let Some(prepared) = current {
+        prepared.retire_with_request()?;
+    }
+    request.poll()
+}
+
+/// Prints every diagnostic to stderr; returns whether the program is clean.
+pub(super) fn report(analyzed: &Analyzed) -> Result<bool, CompilerError> {
+    let found = analyzed.session_diagnostics()?;
+    // `run` and `build` produce the program's output and an artifact, so a
+    // warning must not land in either stream a caller redirects.
+    eprint!("{}", rendered_diagnostics(&analyzed.modules, &found)?);
+    // A warning is worth printing and not worth stopping for.
+    Ok(found
+        .iter()
+        .all(|entry| entry.diagnostic.severity != wizc::diagnostics::Severity::Error))
+}
+
+/// Every diagnostic, rendered.
+///
+/// The caller picks the stream, because the answer differs: a command whose
+/// product *is* the report writes it to stdout, and one that produces something
+/// else (a tree, a page) keeps diagnostics off it so the product can be
+/// redirected. The rendering itself was written out three times.
+///
+/// One prepared source per file, not per diagnostic: preparing one is the
+/// length of the file, and a file that does not compile is exactly the file
+/// with many diagnostics in it. Diagnostics arrive grouped by file.
+pub(super) fn rendered_diagnostics(
+    modules: &[ModuleData],
+    found: &[wizc::api::FileDiagnostic],
+) -> Result<String, CompilerError> {
+    let mut out = String::new();
+    let mut current: Option<wizc::diagnostics::Source<'_>> = None;
+    let mut current_file = "";
+    for entry in found {
+        if current.is_none() || current_file != entry.file {
+            let source = modules
+                .iter()
+                .find(|m| m.path == entry.file)
+                .map(|m| m.source.as_str())
+                .unwrap_or_default();
+            current = Some(wizc::diagnostics::Source::new(&entry.file, source)?);
+            current_file = &entry.file;
+        }
+        let prepared = current.as_ref().expect("prepared just above");
+        let rendered = prepared.render(&entry.diagnostic)?;
+        let additional = rendered
+            .len()
+            .checked_add(2)
+            .ok_or(CompilerError::AllocationFailed)?;
+        out.try_reserve(additional)
+            .map_err(|_| CompilerError::AllocationFailed)?;
+        out.push_str(&rendered);
+        out.push_str("\n\n");
+    }
+    Ok(out)
 }

@@ -12,56 +12,56 @@ const EDIT_LIST_RETIREMENT: u64 = 1;
 const TEXT_EDIT_RETIREMENT: u64 = 2;
 const FIXIT_RECORD_AND_MESSAGE_RETIREMENT: u64 = 2;
 
-pub(crate) fn new(
+pub(crate) fn copy(
     meter: &(impl Budget + ?Sized),
-    severity: Severity,
-    code: &'static str,
-    span: Span,
-    message: fmt::Arguments<'_>,
+    diagnostic: &Diagnostic,
 ) -> Result<Diagnostic, CompilerError> {
-    new_with(meter, severity, code, span, || format_text(meter, message))
-}
-
-pub(crate) fn new_with(
-    meter: &(impl Budget + ?Sized),
-    severity: Severity,
-    code: &'static str,
-    span: Span,
-    message: impl FnOnce() -> Result<String, CompilerError>,
-) -> Result<Diagnostic, CompilerError> {
-    meter.charge(CompilerUsage {
-        work: 1,
-        storage: LOGICAL_NODE_BYTES,
-        diagnostics: 1,
-        ..CompilerUsage::default()
-    })?;
-    let diagnostic =
-        match RetirementPermit::new(meter, EMPTY_DIAGNOSTIC_RETIREMENT)?.try_create(|| {
+    record(meter)?;
+    let mut copied =
+        RetirementPermit::new(meter, EMPTY_DIAGNOSTIC_RETIREMENT)?.try_create(|| {
             Ok::<_, CompilerError>(Diagnostic {
-                code,
-                severity,
-                span,
-                message: message()?,
+                code: diagnostic.code,
+                severity: diagnostic.severity,
+                span: diagnostic.span,
+                message: copy_text(meter, &diagnostic.message)?,
                 labels: Vec::new(),
                 fixits: Vec::new(),
             })
-        }) {
-            Ok(diagnostic) => diagnostic,
-            Err(error) => {
-                meter.poll()?;
-                return Err(error);
-            }
-        };
+        })?;
+    let mut label_capacity = 0;
+    for label in &diagnostic.labels {
+        push_label(
+            meter,
+            copied.as_mut(),
+            &mut label_capacity,
+            label.span,
+            format_args!("{}", label.message),
+        )?;
+    }
+    let mut fixit_capacity = 0;
+    for fixit in &diagnostic.fixits {
+        let mut edits = new_edits(meter)?;
+        let mut edit_capacity = 0;
+        for edit in &fixit.edits {
+            push_edit(
+                meter,
+                &mut edits,
+                &mut edit_capacity,
+                edit.span,
+                format_args!("{}", edit.replacement),
+            )?;
+        }
+        push_fixit(
+            meter,
+            copied.as_mut(),
+            &mut fixit_capacity,
+            format_args!("{}", fixit.message),
+            edits,
+            fixit.applicability,
+        )?;
+    }
     meter.poll()?;
-    Ok(diagnostic.into_inner())
-}
-
-fn record(meter: &(impl Budget + ?Sized)) -> Result<(), CompilerError> {
-    meter.charge(CompilerUsage {
-        work: 1,
-        storage: LOGICAL_NODE_BYTES,
-        ..CompilerUsage::default()
-    })
+    Ok(copied.into_inner())
 }
 
 pub(crate) fn new_edits(
@@ -172,56 +172,56 @@ pub(crate) fn push_fixit(
     Ok(())
 }
 
-pub(crate) fn copy(
+pub(crate) fn new(
     meter: &(impl Budget + ?Sized),
-    diagnostic: &Diagnostic,
+    severity: Severity,
+    code: &'static str,
+    span: Span,
+    message: fmt::Arguments<'_>,
 ) -> Result<Diagnostic, CompilerError> {
-    record(meter)?;
-    let mut copied =
-        RetirementPermit::new(meter, EMPTY_DIAGNOSTIC_RETIREMENT)?.try_create(|| {
+    new_with(meter, severity, code, span, || format_text(meter, message))
+}
+
+pub(crate) fn new_with(
+    meter: &(impl Budget + ?Sized),
+    severity: Severity,
+    code: &'static str,
+    span: Span,
+    message: impl FnOnce() -> Result<String, CompilerError>,
+) -> Result<Diagnostic, CompilerError> {
+    meter.charge(CompilerUsage {
+        work: 1,
+        storage: LOGICAL_NODE_BYTES,
+        diagnostics: 1,
+        ..CompilerUsage::default()
+    })?;
+    let diagnostic =
+        match RetirementPermit::new(meter, EMPTY_DIAGNOSTIC_RETIREMENT)?.try_create(|| {
             Ok::<_, CompilerError>(Diagnostic {
-                code: diagnostic.code,
-                severity: diagnostic.severity,
-                span: diagnostic.span,
-                message: copy_text(meter, &diagnostic.message)?,
+                code,
+                severity,
+                span,
+                message: message()?,
                 labels: Vec::new(),
                 fixits: Vec::new(),
             })
-        })?;
-    let mut label_capacity = 0;
-    for label in &diagnostic.labels {
-        push_label(
-            meter,
-            copied.as_mut(),
-            &mut label_capacity,
-            label.span,
-            format_args!("{}", label.message),
-        )?;
-    }
-    let mut fixit_capacity = 0;
-    for fixit in &diagnostic.fixits {
-        let mut edits = new_edits(meter)?;
-        let mut edit_capacity = 0;
-        for edit in &fixit.edits {
-            push_edit(
-                meter,
-                &mut edits,
-                &mut edit_capacity,
-                edit.span,
-                format_args!("{}", edit.replacement),
-            )?;
-        }
-        push_fixit(
-            meter,
-            copied.as_mut(),
-            &mut fixit_capacity,
-            format_args!("{}", fixit.message),
-            edits,
-            fixit.applicability,
-        )?;
-    }
+        }) {
+            Ok(diagnostic) => diagnostic,
+            Err(error) => {
+                meter.poll()?;
+                return Err(error);
+            }
+        };
     meter.poll()?;
-    Ok(copied.into_inner())
+    Ok(diagnostic.into_inner())
+}
+
+fn record(meter: &(impl Budget + ?Sized)) -> Result<(), CompilerError> {
+    meter.charge(CompilerUsage {
+        work: 1,
+        storage: LOGICAL_NODE_BYTES,
+        ..CompilerUsage::default()
+    })
 }
 
 #[cfg(test)]

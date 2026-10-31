@@ -166,40 +166,6 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.poll()
     }
 
-    fn loop_turn(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
-        LoopTurn {
-            entry: work.env,
-            number,
-            facts: work.state.facts,
-            diagnostics: self.workspace.diagnostic_log_len(),
-        }
-    }
-
-    /// Whether the loop head after `turn` adds nothing to its entry. When it
-    /// does, the turn is discarded and `work.env` becomes the next entry,
-    /// widened to unknown once the turns run out.
-    fn loop_settled(
-        &mut self,
-        turn: LoopTurn,
-        head: EnvId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<bool, CompilerError> {
-        if self.workspace.env_covers(self.budget, turn.entry, head)? {
-            return Ok(true);
-        }
-        if let (Some(mut facts), Some(mark)) = (work.state.facts, turn.facts) {
-            self.workspace.facts_rewind(self.budget, &mut facts, mark)?;
-            work.state.facts = Some(facts);
-        }
-        self.discard_diagnostics(turn.diagnostics)?;
-        work.env = if turn.number + 1 >= LOOP_TURNS {
-            self.workspace.env_widen(self.budget, turn.entry, head)?
-        } else {
-            head
-        };
-        Ok(false)
-    }
-
     pub(super) fn finish_iter_value(
         &mut self,
         pat: PatId,
@@ -210,41 +176,6 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<(), CompilerError> {
         let iterable_value = work.value;
         self.iter_turn(pat, iterable, body, inout, iterable_value, 0, work)
-    }
-
-    #[expect(clippy::too_many_arguments)]
-    fn iter_turn(
-        &mut self,
-        pat: PatId,
-        iterable: ExprId,
-        body: ExprId,
-        inout: bool,
-        iterable_value: ValueId,
-        number: u32,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let turn = self.loop_turn(number, work);
-        let element = self.workspace.value_projected(
-            self.budget,
-            iterable_value,
-            Projection::Element(IndexKey::Any),
-        )?;
-        work.env =
-            self.bind_pattern(work.module, pat, element, work.env, work.state.suspensions)?;
-        work.defer(
-            self.budget,
-            Frame::IterBodyDone {
-                pat,
-                iterable,
-                body,
-                inout,
-                iterable_value,
-                turn,
-            },
-        )?;
-        work.expr(self.budget, body)?;
-        let span = self.ast(work.module).pat(pat).span;
-        work.defer(self.budget, Frame::Cleanup(span))
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -353,5 +284,74 @@ impl<'budget> Checker<'budget, '_> {
         let turn = self.loop_turn(turn.number + 1, work);
         work.defer(self.budget, Frame::LoopBodyDone { body, turn })?;
         work.expr(self.budget, body)
+    }
+
+    fn loop_turn(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
+        LoopTurn {
+            entry: work.env,
+            number,
+            facts: work.state.facts,
+            diagnostics: self.workspace.diagnostic_log_len(),
+        }
+    }
+
+    #[expect(clippy::too_many_arguments)]
+    fn iter_turn(
+        &mut self,
+        pat: PatId,
+        iterable: ExprId,
+        body: ExprId,
+        inout: bool,
+        iterable_value: ValueId,
+        number: u32,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let turn = self.loop_turn(number, work);
+        let element = self.workspace.value_projected(
+            self.budget,
+            iterable_value,
+            Projection::Element(IndexKey::Any),
+        )?;
+        work.env =
+            self.bind_pattern(work.module, pat, element, work.env, work.state.suspensions)?;
+        work.defer(
+            self.budget,
+            Frame::IterBodyDone {
+                pat,
+                iterable,
+                body,
+                inout,
+                iterable_value,
+                turn,
+            },
+        )?;
+        work.expr(self.budget, body)?;
+        let span = self.ast(work.module).pat(pat).span;
+        work.defer(self.budget, Frame::Cleanup(span))
+    }
+
+    /// Whether the loop head after `turn` adds nothing to its entry. When it
+    /// does, the turn is discarded and `work.env` becomes the next entry,
+    /// widened to unknown once the turns run out.
+    fn loop_settled(
+        &mut self,
+        turn: LoopTurn,
+        head: EnvId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<bool, CompilerError> {
+        if self.workspace.env_covers(self.budget, turn.entry, head)? {
+            return Ok(true);
+        }
+        if let (Some(mut facts), Some(mark)) = (work.state.facts, turn.facts) {
+            self.workspace.facts_rewind(self.budget, &mut facts, mark)?;
+            work.state.facts = Some(facts);
+        }
+        self.discard_diagnostics(turn.diagnostics)?;
+        work.env = if turn.number + 1 >= LOOP_TURNS {
+            self.workspace.env_widen(self.budget, turn.entry, head)?
+        } else {
+            head
+        };
+        Ok(false)
     }
 }

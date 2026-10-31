@@ -5,9 +5,6 @@ use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
 
-#[cfg(test)]
-mod tests;
-
 const LEVELS: usize = u32::BITS as usize;
 const UPDATE_NODES: u64 = u32::BITS as u64 + 1;
 
@@ -38,6 +35,32 @@ impl<T: Copy> Default for TrieRoot<T> {
 struct Branch {
     zero: Option<usize>,
     one: Option<usize>,
+}
+
+impl Branch {
+    const EMPTY: Self = Self {
+        zero: None,
+        one: None,
+    };
+
+    fn child(self, one: bool) -> Option<usize> {
+        if one { self.one } else { self.zero }
+    }
+
+    #[must_use]
+    fn with_child(self, one: bool, child: usize) -> Self {
+        if one {
+            Self {
+                one: Some(child),
+                ..self
+            }
+        } else {
+            Self {
+                zero: Some(child),
+                ..self
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -574,32 +597,6 @@ where
     }
 }
 
-impl Branch {
-    const EMPTY: Self = Self {
-        zero: None,
-        one: None,
-    };
-
-    fn child(self, one: bool) -> Option<usize> {
-        if one { self.one } else { self.zero }
-    }
-
-    #[must_use]
-    fn with_child(self, one: bool, child: usize) -> Self {
-        if one {
-            Self {
-                one: Some(child),
-                ..self
-            }
-        } else {
-            Self {
-                zero: Some(child),
-                ..self
-            }
-        }
-    }
-}
-
 pub(super) struct Trie<T: Copy> {
     branches: Vec<Branch>,
     branch_capacity: u64,
@@ -804,15 +801,45 @@ impl<T: Copy> Trie<T> {
         self.complete_plan(budget, plan, built)
     }
 
-    #[cfg(test)]
-    fn complete_plan(
-        &mut self,
+    pub(super) fn for_each(
+        &self,
         budget: &dyn Budget,
-        plan: Plan<T>,
-        built: Result<PlanRoot, CompilerError>,
-    ) -> Result<TrieRoot<T>, CompilerError> {
-        self.complete_plan_many(budget, plan, built.map(|root| [root]), 0)
-            .map(|roots| roots[0])
+        root: TrieRoot<T>,
+        mut visit: impl FnMut(u32, T) -> Result<(), CompilerError>,
+    ) -> Result<(), CompilerError> {
+        let Some(root) = root.branch else {
+            budget.work(1)?;
+            return budget.poll();
+        };
+        self.walk_branch(budget, root, 0, 0, &mut visit)?;
+        budget.poll()
+    }
+
+    #[cfg(test)]
+    pub(super) fn logical_state(&self) -> (usize, u64, usize, u64) {
+        (
+            self.branches.len(),
+            self.branch_capacity,
+            self.leaves.len(),
+            self.leaf_capacity,
+        )
+    }
+
+    #[cfg(test)]
+    pub(super) fn leaf_count(&self) -> usize {
+        self.leaves.len()
+    }
+
+    #[cfg(test)]
+    pub(super) fn logical_capacities(&self) -> (u64, u64) {
+        (self.branch_capacity, self.leaf_capacity)
+    }
+
+    fn branch(&self, budget: &dyn Budget, index: usize) -> Result<Branch, CompilerError> {
+        self.branches
+            .get(index)
+            .copied()
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
     }
 
     fn complete_plan_many<const N: usize>(
@@ -837,6 +864,47 @@ impl<T: Copy> Trie<T> {
             }
             Err(error) => plan.finish(budget, Err(error)),
         }
+    }
+
+    #[cfg(test)]
+    fn complete_plan(
+        &mut self,
+        budget: &dyn Budget,
+        plan: Plan<T>,
+        built: Result<PlanRoot, CompilerError>,
+    ) -> Result<TrieRoot<T>, CompilerError> {
+        self.complete_plan_many(budget, plan, built.map(|root| [root]), 0)
+            .map(|roots| roots[0])
+    }
+
+    fn walk_branch(
+        &self,
+        budget: &dyn Budget,
+        branch_index: usize,
+        depth: usize,
+        key: u32,
+        visit: &mut impl FnMut(u32, T) -> Result<(), CompilerError>,
+    ) -> Result<(), CompilerError> {
+        budget.work(1)?;
+        let branch = self.branch(budget, branch_index)?;
+        if depth + 1 == LEVELS {
+            if let Some(leaf) = branch.zero {
+                self.visit_leaf(budget, leaf, key, visit)?;
+            }
+            if let Some(leaf) = branch.one {
+                self.visit_leaf(budget, leaf, key | 1, visit)?;
+            }
+            return Ok(());
+        }
+
+        if let Some(zero) = branch.zero {
+            self.walk_branch(budget, zero, depth + 1, key, visit)?;
+        }
+        if let Some(one) = branch.one {
+            let bit = 1u32 << (u32::BITS as usize - depth - 1);
+            self.walk_branch(budget, one, depth + 1, key | bit, visit)?;
+        }
+        Ok(())
     }
 
     fn publish_plan_many<const N: usize>(
@@ -910,48 +978,12 @@ impl<T: Copy> Trie<T> {
             .into_inner())
     }
 
-    pub(super) fn for_each(
-        &self,
-        budget: &dyn Budget,
-        root: TrieRoot<T>,
-        mut visit: impl FnMut(u32, T) -> Result<(), CompilerError>,
-    ) -> Result<(), CompilerError> {
-        let Some(root) = root.branch else {
-            budget.work(1)?;
-            return budget.poll();
-        };
-        self.walk_branch(budget, root, 0, 0, &mut visit)?;
-        budget.poll()
-    }
-
-    fn walk_branch(
-        &self,
-        budget: &dyn Budget,
-        branch_index: usize,
-        depth: usize,
-        key: u32,
-        visit: &mut impl FnMut(u32, T) -> Result<(), CompilerError>,
-    ) -> Result<(), CompilerError> {
-        budget.work(1)?;
-        let branch = self.branch(budget, branch_index)?;
-        if depth + 1 == LEVELS {
-            if let Some(leaf) = branch.zero {
-                self.visit_leaf(budget, leaf, key, visit)?;
-            }
-            if let Some(leaf) = branch.one {
-                self.visit_leaf(budget, leaf, key | 1, visit)?;
-            }
-            return Ok(());
-        }
-
-        if let Some(zero) = branch.zero {
-            self.walk_branch(budget, zero, depth + 1, key, visit)?;
-        }
-        if let Some(one) = branch.one {
-            let bit = 1u32 << (u32::BITS as usize - depth - 1);
-            self.walk_branch(budget, one, depth + 1, key | bit, visit)?;
-        }
-        Ok(())
+    #[cfg(test)]
+    fn leaf(&self, budget: &dyn Budget, index: usize) -> Result<T, CompilerError> {
+        self.leaves
+            .get(index)
+            .copied()
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
     }
 
     fn visit_leaf(
@@ -969,41 +1001,6 @@ impl<T: Copy> Trie<T> {
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         budget.poll()?;
         visit(key, value)
-    }
-
-    fn branch(&self, budget: &dyn Budget, index: usize) -> Result<Branch, CompilerError> {
-        self.branches
-            .get(index)
-            .copied()
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
-    }
-
-    #[cfg(test)]
-    fn leaf(&self, budget: &dyn Budget, index: usize) -> Result<T, CompilerError> {
-        self.leaves
-            .get(index)
-            .copied()
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
-    }
-
-    #[cfg(test)]
-    pub(super) fn logical_state(&self) -> (usize, u64, usize, u64) {
-        (
-            self.branches.len(),
-            self.branch_capacity,
-            self.leaves.len(),
-            self.leaf_capacity,
-        )
-    }
-
-    #[cfg(test)]
-    pub(super) fn leaf_count(&self) -> usize {
-        self.leaves.len()
-    }
-
-    #[cfg(test)]
-    pub(super) fn logical_capacities(&self) -> (u64, u64) {
-        (self.branch_capacity, self.leaf_capacity)
     }
 }
 
@@ -1027,11 +1024,6 @@ impl<T: Copy> Retirement for Trie<T> {
     }
 }
 
-fn key_bit(key: u32, depth: usize) -> bool {
-    let shift = u32::BITS as usize - depth - 1;
-    key & (1u32 << shift) != 0
-}
-
 fn partition_by_bit<T: Copy>(
     budget: &dyn Budget,
     updates: &[(u32, T)],
@@ -1051,6 +1043,11 @@ fn partition_by_bit<T: Copy>(
     Ok(start)
 }
 
+fn key_bit(key: u32, depth: usize) -> bool {
+    let shift = u32::BITS as usize - depth - 1;
+    key & (1u32 << shift) != 0
+}
+
 fn validate_sorted_unique<T: Copy>(
     budget: &dyn Budget,
     updates: &[(u32, T)],
@@ -1064,3 +1061,6 @@ fn validate_sorted_unique<T: Copy>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

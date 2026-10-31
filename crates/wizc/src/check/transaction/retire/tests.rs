@@ -1,8 +1,10 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 struct Owner {
     dropped: Rc<Cell<bool>>,
@@ -70,8 +72,96 @@ impl Budget for ProbeBudget {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PollStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtPollBudget {
+    control: CompilerControl,
+    stop_at: usize,
+    stop: PollStop,
+    polls: Cell<usize>,
+}
+
+impl StopAtPollBudget {
+    fn new(stop_at: usize, stop: PollStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            stop_at,
+            stop,
+            polls: Cell::new(0),
+        }
+    }
+}
+
+impl Budget for StopAtPollBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if poll == self.stop_at {
+            return match self.stop {
+                PollStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+                PollStop::Cancel => {
+                    self.control.cancel_handle().cancel();
+                    self.control.poll()
+                }
+                PollStop::Panic => panic!("injected publication panic"),
+            };
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
 fn admitted_owner(budget: &ProbeBudget, dropped: &Rc<Cell<bool>>) -> Owner {
     admit(budget, 3, || Owner::new(Rc::clone(dropped), 3)).unwrap()
+}
+
+fn publish_number_and_retire(budget: &dyn Budget, built: &Cell<bool>) -> Result<(), CompilerError> {
+    let mut values = TransferredVec::new(budget)?;
+    values.try_push_with(budget, || {
+        built.set(true);
+        prepare_transfer::<u32>(budget)?.create(|| 17)
+    })?;
+    assert_eq!(values.values.as_mut().as_slice(), &[17]);
+    assert_eq!(values.capacity, 4);
+    values.finish().retire_in(budget)
+}
+
+fn push_pop_and_retire(
+    budget: &dyn Budget,
+    built: &Cell<bool>,
+) -> Result<Option<u32>, CompilerError> {
+    let mut values = TransferredVec::new(budget)?;
+    values.try_push_with(budget, || {
+        prepare_transfer::<u32>(budget)?.create(|| {
+            built.set(true);
+            17
+        })
+    })?;
+    let value = values.pop_retired_scratch(budget)?.into_inner();
+    values.finish().retire_in(budget)?;
+    Ok(value)
+}
+
+fn create_optional_none(
+    budget: &dyn Budget,
+) -> Result<Transferred<Option<Diagnostic>>, CompilerError> {
+    prepare_optional_diagnostic(budget)?.try_create(|| Ok(None))
 }
 
 #[test]
@@ -339,72 +429,6 @@ fn transferred_continuation_owns_success_error_cancel_and_panic() {
     assert_eq!(budget.control.usage().work, 3);
 }
 
-#[derive(Clone, Copy)]
-enum PollStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct StopAtPollBudget {
-    control: CompilerControl,
-    stop_at: usize,
-    stop: PollStop,
-    polls: Cell<usize>,
-}
-
-impl StopAtPollBudget {
-    fn new(stop_at: usize, stop: PollStop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            stop_at,
-            stop,
-            polls: Cell::new(0),
-        }
-    }
-}
-
-impl Budget for StopAtPollBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if poll == self.stop_at {
-            return match self.stop {
-                PollStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-                PollStop::Cancel => {
-                    self.control.cancel_handle().cancel();
-                    self.control.poll()
-                }
-                PollStop::Panic => panic!("injected publication panic"),
-            };
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-fn publish_number_and_retire(budget: &dyn Budget, built: &Cell<bool>) -> Result<(), CompilerError> {
-    let mut values = TransferredVec::new(budget)?;
-    values.try_push_with(budget, || {
-        built.set(true);
-        prepare_transfer::<u32>(budget)?.create(|| 17)
-    })?;
-    assert_eq!(values.values.as_mut().as_slice(), &[17]);
-    assert_eq!(values.capacity, 4);
-    values.finish().retire_in(budget)
-}
-
 #[test]
 fn transferred_vec_try_push_with_has_exact_and_one_under_accounting() {
     let exact = CompilerControl::new(
@@ -464,22 +488,6 @@ fn transferred_vec_try_push_with_has_exact_and_one_under_accounting() {
         ));
         assert!(!built.get());
     }
-}
-
-fn push_pop_and_retire(
-    budget: &dyn Budget,
-    built: &Cell<bool>,
-) -> Result<Option<u32>, CompilerError> {
-    let mut values = TransferredVec::new(budget)?;
-    values.try_push_with(budget, || {
-        prepare_transfer::<u32>(budget)?.create(|| {
-            built.set(true);
-            17
-        })
-    })?;
-    let value = values.pop_retired_scratch(budget)?.into_inner();
-    values.finish().retire_in(budget)?;
-    Ok(value)
 }
 
 #[test]
@@ -723,12 +731,6 @@ fn diagnostic_producer_preserves_error_cancel_and_panic_from_the_message_builder
             }
         );
     }
-}
-
-fn create_optional_none(
-    budget: &dyn Budget,
-) -> Result<Transferred<Option<Diagnostic>>, CompilerError> {
-    prepare_optional_diagnostic(budget)?.try_create(|| Ok(None))
 }
 
 #[test]

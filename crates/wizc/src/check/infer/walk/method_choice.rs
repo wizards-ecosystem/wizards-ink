@@ -1,138 +1,10 @@
-use super::methods::Method;
-use super::*;
 use crate::compiler_control::diagnostics::{new_edits, push_edit, push_fixit};
 use crate::compiler_control::materialize::{append_format, append_text};
 
-#[cfg(test)]
-mod tests;
+use super::methods::Method;
+use super::*;
 
 impl<'budget> Walk<'budget> {
-    fn method_selected(
-        &mut self,
-        checker: &mut Checker<'budget>,
-        state: Method,
-        field: Option<(u32, Ty)>,
-    ) -> CheckResult<()> {
-        let input = state.input;
-        let expr = input.call.expr;
-        let optional = input.syntax.optional;
-        match state.candidates.as_slice() {
-            [] => {
-                if let Some((index, ty)) = field {
-                    self.next(move |checker, walk| {
-                        let ty = walk.take()?;
-                        walk.result(checker.finish_method_result(expr, optional, ty)?)?;
-
-                        Ok(())
-                    })?;
-                    self.method_field(input.call, index, ty)?;
-                } else {
-                    let shown = checker.show(&state.recv_ty)?;
-                    shown.retire_in(checker.budget, |shown| {
-                        let mut message = String::new();
-                        let mut capacity = 0;
-                        append_format(
-                            checker.budget,
-                            &mut message,
-                            &mut capacity,
-                            format_args!(
-                                "no in-scope function `{}` takes {shown} first",
-                                input.name.text
-                            ),
-                        )?;
-                        match &state.map_place {
-                            Some((place_ty, true)) => {
-                                let place = checker.show(place_ty)?;
-                                place.retire_in(checker.budget, |place| {
-                                    append_format(
-                                        checker.budget,
-                                        &mut message,
-                                        &mut capacity,
-                                        format_args!(
-                                            ". A map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
-                                        ),
-                                    )
-                                })?;
-                            }
-                            Some((_, false)) => {
-                                append_text(
-                                    checker.budget,
-                                    &mut message,
-                                    &mut capacity,
-                                    ". A nested map entry is a place, so it needs an `inout` first parameter",
-                                )?;
-                            }
-                            None => {
-                                if let Some(suggestion) =
-                                    checker.suggest_for(&input.name.text, &state.recv_ty)?
-                                {
-                                    append_format(
-                                        checker.budget,
-                                        &mut message,
-                                        &mut capacity,
-                                        format_args!(". Did you mean `{suggestion}`?"),
-                                    )?;
-                                }
-                            }
-                        }
-                        checker.error("unknown-method", input.name.span, &message)?;
-                        checker.budget.work(1)?;
-                        drop(message);
-                        Ok(())
-                    })?;
-                    self.result(materialize::error_type(self.budget)?)?;
-                    self.ignored_arguments(materialize::copy_args(
-                        checker.budget,
-                        &input.call.args,
-                    )?)?;
-                }
-            }
-            [target] => {
-                self.next(move |checker, walk| {
-                    let ty = walk.take()?;
-                    walk.result(checker.finish_method_result(expr, optional, ty)?)?;
-
-                    Ok(())
-                })?;
-                self.method_ufcs(
-                    expr,
-                    *target,
-                    materialize::copy_args(checker.budget, &input.call.args)?,
-                    MethodReceiver {
-                        expr: input.base,
-                        ty: state.recv_ty,
-                        optional,
-                    },
-                    input.call.span,
-                    input.expected,
-                )?;
-            }
-            [CallTarget::Requirement { .. }, ..] => {
-                checker.error(
-                    "ambiguous-call",
-                    input.name.span,
-                    format_args!(
-                        "`{}` is required by more than one interface bound on this type parameter",
-                        input.name.text
-                    ),
-                )?;
-                self.result(materialize::error_type(self.budget)?)?;
-            }
-            _ => {
-                checker.error(
-                    "ambiguous-call",
-                    input.name.span,
-                    format_args!(
-                        "`{}` matches more than one in-scope function: qualify the call",
-                        input.name.text
-                    ),
-                )?;
-                self.result(materialize::error_type(self.budget)?)?;
-            }
-        }
-
-        Ok(())
-    }
     pub(super) fn method_choice(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -332,4 +204,134 @@ impl<'budget> Walk<'budget> {
 
         Ok(())
     }
+
+    fn method_selected(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        state: Method,
+        field: Option<(u32, Ty)>,
+    ) -> CheckResult<()> {
+        let input = state.input;
+        let expr = input.call.expr;
+        let optional = input.syntax.optional;
+        match state.candidates.as_slice() {
+            [] => {
+                if let Some((index, ty)) = field {
+                    self.next(move |checker, walk| {
+                        let ty = walk.take()?;
+                        walk.result(checker.finish_method_result(expr, optional, ty)?)?;
+
+                        Ok(())
+                    })?;
+                    self.method_field(input.call, index, ty)?;
+                } else {
+                    let shown = checker.show(&state.recv_ty)?;
+                    shown.retire_in(checker.budget, |shown| {
+                        let mut message = String::new();
+                        let mut capacity = 0;
+                        append_format(
+                            checker.budget,
+                            &mut message,
+                            &mut capacity,
+                            format_args!(
+                                "no in-scope function `{}` takes {shown} first",
+                                input.name.text
+                            ),
+                        )?;
+                        match &state.map_place {
+                            Some((place_ty, true)) => {
+                                let place = checker.show(place_ty)?;
+                                place.retire_in(checker.budget, |place| {
+                                    append_format(
+                                        checker.budget,
+                                        &mut message,
+                                        &mut capacity,
+                                        format_args!(
+                                            ". A map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
+                                        ),
+                                    )
+                                })?;
+                            }
+                            Some((_, false)) => {
+                                append_text(
+                                    checker.budget,
+                                    &mut message,
+                                    &mut capacity,
+                                    ". A nested map entry is a place, so it needs an `inout` first parameter",
+                                )?;
+                            }
+                            None => {
+                                if let Some(suggestion) =
+                                    checker.suggest_for(&input.name.text, &state.recv_ty)?
+                                {
+                                    append_format(
+                                        checker.budget,
+                                        &mut message,
+                                        &mut capacity,
+                                        format_args!(". Did you mean `{suggestion}`?"),
+                                    )?;
+                                }
+                            }
+                        }
+                        checker.error("unknown-method", input.name.span, &message)?;
+                        checker.budget.work(1)?;
+                        drop(message);
+                        Ok(())
+                    })?;
+                    self.result(materialize::error_type(self.budget)?)?;
+                    self.ignored_arguments(materialize::copy_args(
+                        checker.budget,
+                        &input.call.args,
+                    )?)?;
+                }
+            }
+            [target] => {
+                self.next(move |checker, walk| {
+                    let ty = walk.take()?;
+                    walk.result(checker.finish_method_result(expr, optional, ty)?)?;
+
+                    Ok(())
+                })?;
+                self.method_ufcs(
+                    expr,
+                    *target,
+                    materialize::copy_args(checker.budget, &input.call.args)?,
+                    MethodReceiver {
+                        expr: input.base,
+                        ty: state.recv_ty,
+                        optional,
+                    },
+                    input.call.span,
+                    input.expected,
+                )?;
+            }
+            [CallTarget::Requirement { .. }, ..] => {
+                checker.error(
+                    "ambiguous-call",
+                    input.name.span,
+                    format_args!(
+                        "`{}` is required by more than one interface bound on this type parameter",
+                        input.name.text
+                    ),
+                )?;
+                self.result(materialize::error_type(self.budget)?)?;
+            }
+            _ => {
+                checker.error(
+                    "ambiguous-call",
+                    input.name.span,
+                    format_args!(
+                        "`{}` matches more than one in-scope function: qualify the call",
+                        input.name.text
+                    ),
+                )?;
+                self.result(materialize::error_type(self.budget)?)?;
+            }
+        }
+
+        Ok(())
+    }
 }
+
+#[cfg(test)]
+mod tests;

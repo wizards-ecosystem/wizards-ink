@@ -1,5 +1,6 @@
-use super::*;
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
+use super::*;
 
 impl Compiler<'_> {
     pub(super) fn stmt(&mut self, stmt: ast::Stmt) {
@@ -22,73 +23,6 @@ impl Compiler<'_> {
             }
             ast::StmtKind::Loop(loop_kind) => self.loop_stmt(loop_kind, span),
             ast::StmtKind::Assert { cond, message } => self.assertion(cond, message, span),
-        }
-    }
-
-    fn assertion(&mut self, cond: ExprId, message: Option<ExprId>, span: Span) {
-        let compared = match &self.ast(self.module()).expr(cond).kind {
-            ExprKind::Binary { op, lhs, rhs } if message.is_none() && op.is_comparison() => {
-                Some((*op, *lhs, *rhs))
-            }
-            _ => None,
-        };
-        if let Some((op, lhs, rhs)) = compared {
-            let start = self.temps(4);
-            let lead = self.program.intern_string("assertion failed: ");
-            self.emit(Op::Str(start, lead), span);
-            self.after_read_expr(lhs, start + 1, move |this| {
-                let middle = this.program.intern_string(&format!(" {} ", op.spelling()));
-                this.emit(Op::Str(start + 2, middle), span);
-                this.after_read_expr(rhs, start + 3, move |this| {
-                    let reg = this.temp();
-                    let compare = match op {
-                        BinOp::Eq => Op::Eq(reg, start + 1, start + 3),
-                        BinOp::Ne => Op::Ne(reg, start + 1, start + 3),
-                        BinOp::Lt => Op::Lt(reg, start + 1, start + 3),
-                        BinOp::Le => Op::Le(reg, start + 1, start + 3),
-                        BinOp::Gt => Op::Gt(reg, start + 1, start + 3),
-                        _ => Op::Ge(reg, start + 1, start + 3),
-                    };
-                    this.emit(compare, span);
-                    this.assert_test(reg, Some(start), message, span);
-                });
-            });
-        } else {
-            self.after_temp(cond, move |this, reg| {
-                this.assert_test(reg, None, message, span)
-            });
-        }
-    }
-
-    fn assert_test(&mut self, cond: Reg, sides: Option<Reg>, message: Option<ExprId>, span: Span) {
-        let pass = self.emit(Op::JumpIfTrue(cond, 0), span);
-        let site = self.failure_site(FailureSiteKind::Assertion, span);
-        self.failure_probe(
-            pass,
-            site,
-            FailureProbePhase::OutcomeBranch {
-                failure_when_taken: false,
-            },
-        );
-        let finish = move |this: &mut Self, message| {
-            let signal = this.emit(Op::Panic(message), span);
-            this.failure_probe(signal, site, FailureProbePhase::Signal);
-            let after = this.here();
-            this.patch(pass, after);
-        };
-        match (message, sides) {
-            (Some(message), _) => self.after_temp(message, finish),
-            (None, Some(start)) => {
-                let reg = self.temp();
-                self.emit(Op::Concat(reg, start, 4), span);
-                finish(self, reg);
-            }
-            (None, None) => {
-                let pool = self.program.intern_string("assertion failed");
-                let reg = self.temp();
-                self.emit(Op::Str(reg, pool), span);
-                finish(self, reg);
-            }
         }
     }
 
@@ -182,6 +116,79 @@ impl Compiler<'_> {
         );
     }
 
+    fn assertion(&mut self, cond: ExprId, message: Option<ExprId>, span: Span) {
+        let compared = match &self.ast(self.module()).expr(cond).kind {
+            ExprKind::Binary { op, lhs, rhs } if message.is_none() && op.is_comparison() => {
+                Some((*op, *lhs, *rhs))
+            }
+            _ => None,
+        };
+        if let Some((op, lhs, rhs)) = compared {
+            let start = self.temps(4);
+            let lead = self.program.intern_string("assertion failed: ");
+            self.emit(Op::Str(start, lead), span);
+            self.after_read_expr(lhs, start + 1, move |this| {
+                let middle = this.program.intern_string(&format!(" {} ", op.spelling()));
+                this.emit(Op::Str(start + 2, middle), span);
+                this.after_read_expr(rhs, start + 3, move |this| {
+                    let reg = this.temp();
+                    let compare = match op {
+                        BinOp::Eq => Op::Eq(reg, start + 1, start + 3),
+                        BinOp::Ne => Op::Ne(reg, start + 1, start + 3),
+                        BinOp::Lt => Op::Lt(reg, start + 1, start + 3),
+                        BinOp::Le => Op::Le(reg, start + 1, start + 3),
+                        BinOp::Gt => Op::Gt(reg, start + 1, start + 3),
+                        _ => Op::Ge(reg, start + 1, start + 3),
+                    };
+                    this.emit(compare, span);
+                    this.assert_test(reg, Some(start), message, span);
+                });
+            });
+        } else {
+            self.after_temp(cond, move |this, reg| {
+                this.assert_test(reg, None, message, span)
+            });
+        }
+    }
+
+    fn tuple_assign(
+        &mut self,
+        mut targets: std::vec::IntoIter<(ExprId, Vec<Proj>)>,
+        source: Reg,
+        value: ExprId,
+        completion: Span,
+    ) {
+        if let Some((target, source_path)) = targets.next() {
+            self.place_of(
+                target,
+                Box::new(move |this, (root, path)| {
+                    let mut ty = &this.tables(this.module()).expr_tys[&value];
+                    for projection in &source_path {
+                        let (Ty::Tuple(parts), Proj::Field(field)) = (ty, projection) else {
+                            unreachable!("checked tuple assignment source path")
+                        };
+                        ty = &parts[*field as usize];
+                    }
+                    let ownership = this.ownership_class(
+                        this.module(),
+                        ty,
+                        &this.frames.last().expect("assignment body").param_bounds,
+                    );
+                    let source_path = this.intern_path(source_path);
+                    let span = this.ast(this.module()).expr(target).span;
+                    this.abandon_residue(target, root, path);
+                    this.emit(
+                        Op::TupleWrite(root, path, source, source_path, ownership),
+                        span,
+                    );
+                    this.tuple_assign(targets, source, value, completion);
+                }),
+            );
+        } else {
+            self.abandon(completion);
+        }
+    }
+
     /// A replacement of a value whose linear parts were all moved abandons what
     /// is left of the old value first, as the checker planned at `target`.
     fn abandon_residue(&mut self, target: ExprId, root: Root, path: u32) {
@@ -230,41 +237,35 @@ impl Compiler<'_> {
         self.release(mark);
     }
 
-    fn tuple_assign(
-        &mut self,
-        mut targets: std::vec::IntoIter<(ExprId, Vec<Proj>)>,
-        source: Reg,
-        value: ExprId,
-        completion: Span,
-    ) {
-        if let Some((target, source_path)) = targets.next() {
-            self.place_of(
-                target,
-                Box::new(move |this, (root, path)| {
-                    let mut ty = &this.tables(this.module()).expr_tys[&value];
-                    for projection in &source_path {
-                        let (Ty::Tuple(parts), Proj::Field(field)) = (ty, projection) else {
-                            unreachable!("checked tuple assignment source path")
-                        };
-                        ty = &parts[*field as usize];
-                    }
-                    let ownership = this.ownership_class(
-                        this.module(),
-                        ty,
-                        &this.frames.last().expect("assignment body").param_bounds,
-                    );
-                    let source_path = this.intern_path(source_path);
-                    let span = this.ast(this.module()).expr(target).span;
-                    this.abandon_residue(target, root, path);
-                    this.emit(
-                        Op::TupleWrite(root, path, source, source_path, ownership),
-                        span,
-                    );
-                    this.tuple_assign(targets, source, value, completion);
-                }),
-            );
-        } else {
-            self.abandon(completion);
+    fn assert_test(&mut self, cond: Reg, sides: Option<Reg>, message: Option<ExprId>, span: Span) {
+        let pass = self.emit(Op::JumpIfTrue(cond, 0), span);
+        let site = self.failure_site(FailureSiteKind::Assertion, span);
+        self.failure_probe(
+            pass,
+            site,
+            FailureProbePhase::OutcomeBranch {
+                failure_when_taken: false,
+            },
+        );
+        let finish = move |this: &mut Self, message| {
+            let signal = this.emit(Op::Panic(message), span);
+            this.failure_probe(signal, site, FailureProbePhase::Signal);
+            let after = this.here();
+            this.patch(pass, after);
+        };
+        match (message, sides) {
+            (Some(message), _) => self.after_temp(message, finish),
+            (None, Some(start)) => {
+                let reg = self.temp();
+                self.emit(Op::Concat(reg, start, 4), span);
+                finish(self, reg);
+            }
+            (None, None) => {
+                let pool = self.program.intern_string("assertion failed");
+                let reg = self.temp();
+                self.emit(Op::Str(reg, pool), span);
+                finish(self, reg);
+            }
         }
     }
 }

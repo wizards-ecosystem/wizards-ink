@@ -42,31 +42,6 @@ impl Vm<'_> {
         self.program.body(body).result_ownership.get(pc) == Some(&OwnershipClass::Linear)
     }
 
-    fn register_task(
-        &mut self,
-        body: BodyId,
-        captures: Vec<Capture>,
-        handle: Heap<RefCell<TaskResult>>,
-        linear: bool,
-        site: Site,
-    ) -> Trap<()> {
-        let prepared = self.prepare_task(body, site)?;
-        let state = TaskState::ReadyStart(PendingTask {
-            body,
-            captures,
-            site,
-            stack: Rc::clone(&self.stack),
-        });
-        self.register_task_state(
-            prepared,
-            state,
-            SchedulerTaskHandle::Heap(handle),
-            linear,
-            true,
-        );
-        Ok(())
-    }
-
     pub(super) fn prepare_task(&mut self, body: BodyId, site: Site) -> Trap<PreparedTask> {
         let key = self.task_slot();
         let mut depth = CallDepth::new(self.task(self.current).depth.profile());
@@ -228,27 +203,6 @@ impl Vm<'_> {
         self.free_scopes.insert(id);
     }
 
-    fn free_task(&mut self, id: usize) {
-        debug_assert!(!self.ready_queued[id]);
-        self.observe_transition(
-            self.task(id).key,
-            crate::runtime::observations::Kind::Retired,
-            None,
-        );
-        let mut task = self.tasks[id].take().expect("a live task");
-        assert!(
-            task.entry.is_none(),
-            "a pending root is cleaned before task retirement"
-        );
-        assert_eq!(task.depth.active(), 0, "a retired task has no live calls");
-        if let Some(heap) = &mut task.heap {
-            heap.finish();
-        }
-        // Pay a budget here too, so the queue drains at the rate threads retire.
-        drain_deferred(DEFERRED_DROP_BUDGET);
-        self.free_tasks.insert(id);
-    }
-
     /// Leaves the innermost scope, once every task it started has finished.
     /// `false` means the thread parked and the op will run again.
     pub(super) fn close_scope(&mut self, site: Site) -> Trap<bool> {
@@ -280,19 +234,6 @@ impl Vm<'_> {
             || task.open[floor..]
                 .iter()
                 .any(|scope| self.scope(*scope).failure.is_some())
-    }
-
-    fn cleanup_floor(&self) -> usize {
-        self.unwind
-            .as_ref()
-            .map(|unwind| unwind.shield_depth)
-            .or_else(|| {
-                self.frames
-                    .iter()
-                    .rev()
-                    .find_map(|frame| frame.cleanup.as_ref().map(|cleanup| cleanup.shield_depth))
-            })
-            .unwrap_or(0)
     }
 
     /// Cancellation is level-triggered: a scope whose child failed raises in
@@ -367,45 +308,6 @@ impl Vm<'_> {
         })
     }
 
-    /// Takes a finished thread out of its scope's ledger and wakes whoever is
-    /// waiting on that scope.
-    fn retire_from_scope(&mut self, key: TaskKey) {
-        let Some((scope, slot)) = self
-            .task_by_key(key)
-            .and_then(|task| Some((task.scope?, task.child_slot)))
-        else {
-            return;
-        };
-        let entry = self.scope_mut(scope);
-        entry.live -= 1;
-        entry.children[slot] = None;
-        entry.retired += 1;
-        let empty = entry.live == 0;
-        if entry.retired > entry.live {
-            self.compact_children(scope);
-        }
-        let owner = self.scope(scope).owner;
-        if empty {
-            self.wake(owner, WaitToken::Scope(scope));
-            self.wake(owner, WaitToken::ScopeFailure(scope));
-        }
-    }
-
-    /// Closes the holes retired threads left, and tells the survivors where
-    /// they moved to.
-    fn compact_children(&mut self, scope: usize) {
-        let children = std::mem::take(&mut self.scope_mut(scope).children);
-        let kept: Vec<TaskKey> = children.into_iter().flatten().collect();
-        for (slot, key) in kept.iter().enumerate() {
-            if let Some(task) = self.task_by_key_mut(*key) {
-                task.child_slot = slot;
-            }
-        }
-        let entry = self.scope_mut(scope);
-        entry.children = kept.into_iter().map(Some).collect();
-        entry.retired = 0;
-    }
-
     pub(super) fn finish_task(&mut self, value: Value, site: Site) -> Trap<()> {
         self.complete_task(value);
         self.schedule(site)
@@ -453,61 +355,6 @@ impl Vm<'_> {
         self.wait_for_failure(owner, scope);
         self.start_exit(id, TaskExit::Child);
         self.schedule(site)
-    }
-
-    fn wait_for_failure(&mut self, key: TaskKey, scope: usize) {
-        let Some(task) = self.task_by_key_mut(key) else {
-            return;
-        };
-        let state = std::mem::replace(&mut task.state, TaskState::Running);
-        let was_ready = matches!(state, TaskState::Ready(_));
-        let (state, old_wait, parked) = match state {
-            TaskState::Ready(saved) => (
-                TaskState::Waiting(saved, WaitReason::ScopeFailure(scope)),
-                None,
-                true,
-            ),
-            TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => (
-                TaskState::Waiting(saved, WaitReason::ScopeFailure(scope)),
-                Some(reason),
-                true,
-            ),
-            other => (other, None, false),
-        };
-        // A resume already delivered stays with the owner: it wakes into the
-        // failure at the same operation, which hands the delivered value to
-        // its cleanup.
-        self.task_by_key_mut(key)
-            .expect("the owner stays live")
-            .state = state;
-        if let Some(reason) = old_wait {
-            self.unlink_wait(key, &reason);
-            self.observe_transition(
-                key,
-                crate::runtime::observations::Kind::WaitAbandoned {
-                    wait: reason.token().observation(),
-                    instance: self
-                        .task_by_key(key)
-                        .expect("the task stays live")
-                        .observation_wait,
-                },
-                None,
-            );
-        }
-        if was_ready {
-            self.remove_ready(key.slot as usize);
-        }
-        if parked {
-            let instance = self.begin_observed_wait(key);
-            self.observe_transition(
-                key,
-                crate::runtime::observations::Kind::Parked {
-                    wait: crate::runtime::observations::Wait::ScopeFailure { id: scope as u64 },
-                    instance,
-                },
-                None,
-            );
-        }
     }
 
     pub(super) fn cancel_task(&mut self, key: TaskKey) {
@@ -582,14 +429,6 @@ impl Vm<'_> {
         }
     }
 
-    fn suppress_global(&mut self, failure: Panic) {
-        if let Some(primary) = &mut self.global_exit {
-            attach_failure(primary, failure);
-        } else {
-            self.global_suppressed.push(failure);
-        }
-    }
-
     pub(super) fn absorb_global_signal(&mut self, panic: Panic) {
         if panic.cause.is_cancellation() {
             for failure in panic.suppressed {
@@ -651,11 +490,172 @@ impl Vm<'_> {
         }
     }
 
+    fn register_task(
+        &mut self,
+        body: BodyId,
+        captures: Vec<Capture>,
+        handle: Heap<RefCell<TaskResult>>,
+        linear: bool,
+        site: Site,
+    ) -> Trap<()> {
+        let prepared = self.prepare_task(body, site)?;
+        let state = TaskState::ReadyStart(PendingTask {
+            body,
+            captures,
+            site,
+            stack: Rc::clone(&self.stack),
+        });
+        self.register_task_state(
+            prepared,
+            state,
+            SchedulerTaskHandle::Heap(handle),
+            linear,
+            true,
+        );
+        Ok(())
+    }
+
+    fn cleanup_floor(&self) -> usize {
+        self.unwind
+            .as_ref()
+            .map(|unwind| unwind.shield_depth)
+            .or_else(|| {
+                self.frames
+                    .iter()
+                    .rev()
+                    .find_map(|frame| frame.cleanup.as_ref().map(|cleanup| cleanup.shield_depth))
+            })
+            .unwrap_or(0)
+    }
+
+    /// Takes a finished thread out of its scope's ledger and wakes whoever is
+    /// waiting on that scope.
+    fn retire_from_scope(&mut self, key: TaskKey) {
+        let Some((scope, slot)) = self
+            .task_by_key(key)
+            .and_then(|task| Some((task.scope?, task.child_slot)))
+        else {
+            return;
+        };
+        let entry = self.scope_mut(scope);
+        entry.live -= 1;
+        entry.children[slot] = None;
+        entry.retired += 1;
+        let empty = entry.live == 0;
+        if entry.retired > entry.live {
+            self.compact_children(scope);
+        }
+        let owner = self.scope(scope).owner;
+        if empty {
+            self.wake(owner, WaitToken::Scope(scope));
+            self.wake(owner, WaitToken::ScopeFailure(scope));
+        }
+    }
+
+    fn free_task(&mut self, id: usize) {
+        debug_assert!(!self.ready_queued[id]);
+        self.observe_transition(
+            self.task(id).key,
+            crate::runtime::observations::Kind::Retired,
+            None,
+        );
+        let mut task = self.tasks[id].take().expect("a live task");
+        assert!(
+            task.entry.is_none(),
+            "a pending root is cleaned before task retirement"
+        );
+        assert_eq!(task.depth.active(), 0, "a retired task has no live calls");
+        if let Some(heap) = &mut task.heap {
+            heap.finish();
+        }
+        // Pay a budget here too, so the queue drains at the rate threads retire.
+        drain_deferred(DEFERRED_DROP_BUDGET);
+        self.free_tasks.insert(id);
+    }
+
     fn append_failure(primary: &mut Option<Box<Panic>>, failure: Box<Panic>) {
         match primary {
             Some(primary) => attach_failure(primary, *failure),
             None => *primary = Some(failure),
         }
+    }
+
+    fn wait_for_failure(&mut self, key: TaskKey, scope: usize) {
+        let Some(task) = self.task_by_key_mut(key) else {
+            return;
+        };
+        let state = std::mem::replace(&mut task.state, TaskState::Running);
+        let was_ready = matches!(state, TaskState::Ready(_));
+        let (state, old_wait, parked) = match state {
+            TaskState::Ready(saved) => (
+                TaskState::Waiting(saved, WaitReason::ScopeFailure(scope)),
+                None,
+                true,
+            ),
+            TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason) => (
+                TaskState::Waiting(saved, WaitReason::ScopeFailure(scope)),
+                Some(reason),
+                true,
+            ),
+            other => (other, None, false),
+        };
+        // A resume already delivered stays with the owner: it wakes into the
+        // failure at the same operation, which hands the delivered value to
+        // its cleanup.
+        self.task_by_key_mut(key)
+            .expect("the owner stays live")
+            .state = state;
+        if let Some(reason) = old_wait {
+            self.unlink_wait(key, &reason);
+            self.observe_transition(
+                key,
+                crate::runtime::observations::Kind::WaitAbandoned {
+                    wait: reason.token().observation(),
+                    instance: self
+                        .task_by_key(key)
+                        .expect("the task stays live")
+                        .observation_wait,
+                },
+                None,
+            );
+        }
+        if was_ready {
+            self.remove_ready(key.slot as usize);
+        }
+        if parked {
+            let instance = self.begin_observed_wait(key);
+            self.observe_transition(
+                key,
+                crate::runtime::observations::Kind::Parked {
+                    wait: crate::runtime::observations::Wait::ScopeFailure { id: scope as u64 },
+                    instance,
+                },
+                None,
+            );
+        }
+    }
+
+    fn suppress_global(&mut self, failure: Panic) {
+        if let Some(primary) = &mut self.global_exit {
+            attach_failure(primary, failure);
+        } else {
+            self.global_suppressed.push(failure);
+        }
+    }
+
+    /// Closes the holes retired threads left, and tells the survivors where
+    /// they moved to.
+    fn compact_children(&mut self, scope: usize) {
+        let children = std::mem::take(&mut self.scope_mut(scope).children);
+        let kept: Vec<TaskKey> = children.into_iter().flatten().collect();
+        for (slot, key) in kept.iter().enumerate() {
+            if let Some(task) = self.task_by_key_mut(*key) {
+                task.child_slot = slot;
+            }
+        }
+        let entry = self.scope_mut(scope);
+        entry.children = kept.into_iter().map(Some).collect();
+        entry.retired = 0;
     }
 }
 

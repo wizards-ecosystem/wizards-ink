@@ -1,10 +1,11 @@
-use super::liveness::successors;
-use super::releases::{consumes, in_range};
-use super::{Acquisition, OwnershipFlow, block_starts};
 use crate::vm::code::{
     Body, CaptureSrc, CleanupPlan, Mode as OperandMode, Op, Operand, OwnershipClass, Place,
     PlanKind, Program, Proj, Reg, Root, Writeback,
 };
+
+use super::liveness::successors;
+use super::releases::{consumes, in_range};
+use super::{Acquisition, OwnershipFlow, block_starts};
 
 #[derive(Clone, PartialEq, Eq)]
 struct PhysicalOwner {
@@ -17,16 +18,6 @@ struct PhysicalState {
     owners: Vec<PhysicalOwner>,
     /// The register holding the argument a `close` retires, which no plan names.
     retiring: Option<Reg>,
-}
-
-struct PhysicalInput<'body> {
-    body: &'body Body,
-    paths: &'body [Vec<Proj>],
-    captures: &'body [Vec<CaptureSrc>],
-    writebacks: &'body [Vec<Writeback>],
-    cleanups: &'body [CleanupPlan],
-    acquisitions: &'body std::collections::HashMap<usize, Vec<Acquisition>>,
-    bindings: &'body std::collections::HashMap<Reg, usize>,
 }
 
 impl PhysicalState {
@@ -349,6 +340,16 @@ impl PhysicalState {
         self.sort();
         *self != previous
     }
+}
+
+struct PhysicalInput<'body> {
+    body: &'body Body,
+    paths: &'body [Vec<Proj>],
+    captures: &'body [Vec<CaptureSrc>],
+    writebacks: &'body [Vec<Writeback>],
+    cleanups: &'body [CleanupPlan],
+    acquisitions: &'body std::collections::HashMap<usize, Vec<Acquisition>>,
+    bindings: &'body std::collections::HashMap<Reg, usize>,
 }
 
 pub(crate) fn annotate_disposition(

@@ -1,6 +1,6 @@
-use super::{NameClass, canonicalize, is_canonical};
-
 mod metering;
+
+use super::{NameClass, canonicalize, is_canonical};
 
 #[test]
 fn exact_name_classes() {

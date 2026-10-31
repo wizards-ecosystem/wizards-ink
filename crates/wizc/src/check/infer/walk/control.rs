@@ -1,6 +1,7 @@
-use super::*;
 use crate::check::infer::obligations::Operator;
 use crate::check::transaction::retire;
+
+use super::*;
 
 impl<'budget> Walk<'budget> {
     pub(super) fn block(
@@ -16,35 +17,6 @@ impl<'budget> Walk<'budget> {
             Ok(())
         })?;
         self.statements(block.stmts.into_iter(), block.tail, expected, false)?;
-
-        Ok(())
-    }
-
-    fn statements(
-        &mut self,
-        mut stmts: std::vec::IntoIter<ast::Stmt>,
-        tail: Option<ExprId>,
-        expected: Option<Ty>,
-        diverged: bool,
-    ) -> CheckResult<()> {
-        if let Some(stmt) = stmts.next() {
-            self.next(move |checker, walk| {
-                let ty = walk.take()?;
-                let diverged = diverged || matches!(checker.shallow(&ty)?, Ty::Never);
-                walk.statements(stmts, tail, expected, diverged)?;
-
-                Ok(())
-            })?;
-            self.statement(stmt)?;
-        } else if let Some(tail) = tail {
-            self.infer(tail, expected)?;
-        } else {
-            self.result(if diverged {
-                materialize::never_type(self.budget)?
-            } else {
-                materialize::unit_type(self.budget)?
-            })?;
-        }
 
         Ok(())
     }
@@ -184,6 +156,182 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    pub(super) fn match_expr(
+        &mut self,
+        scrutinee: ExprId,
+        arms: Vec<ast::MatchArm>,
+        source: ast::MatchSource,
+        expected: Option<Ty>,
+        span: Span,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let scrut_ty = walk.take()?;
+            let resolved = checker.resolve(&scrut_ty)?;
+            let finished_arms = materialize::copy_arms(checker.budget, &arms)?;
+            walk.next(move |checker, walk| {
+                if finished_arms.is_empty() {
+                    walk.take()?;
+                    checker.error("empty-match", span, "match needs at least one arm")?;
+                    walk.result(materialize::error_type(walk.budget)?)?;
+                } else if !matches!(resolved, Ty::Error | Ty::Never) {
+                    let diagnostics = exhaust::check_match(
+                        checker.world,
+                        checker.module_id,
+                        checker.ast,
+                        &checker.tables.pat_res,
+                        exhaust::MatchInput {
+                            scrutinee: &resolved,
+                            arms: &finished_arms,
+                            span,
+                            source,
+                        },
+                        checker.budget,
+                    )?;
+                    checker.extend_diagnostics(diagnostics)?;
+                }
+
+                Ok(())
+            })?;
+            walk.match_arms(
+                arms.into_iter(),
+                source,
+                scrut_ty,
+                expected,
+                materialize::never_type(checker.budget)?,
+                None,
+            )?;
+
+            Ok(())
+        })?;
+        self.infer(scrutinee, None)?;
+
+        Ok(())
+    }
+
+    pub(super) fn closure(
+        &mut self,
+        expr: ExprId,
+        expected: Option<Ty>,
+        escaping: bool,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let ExprKind::Closure { params, ret, body } =
+                materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)?
+            else {
+                walk.result(materialize::error_type(walk.budget)?)?;
+                return Ok(());
+            };
+            let span = checker.ast.expr(expr).span;
+
+            let expected_sig = expected.as_ref().map(|e| checker.shallow(e)).transpose()?;
+            let (expected_params, expected_ret) = match &expected_sig {
+                Some(Ty::Fn(ps, r, _)) => (Some(checker.copy_tys(ps)?), Some(checker.copy_ty(r)?)),
+                _ => (None, None),
+            };
+            if let Some(ps) = &expected_params
+                && ps.len() != params.len()
+            {
+                checker.error_with("arity", span, |budget| {
+                    budget.work(2)?;
+                    format_text(
+                        budget,
+                        format_args!(
+                            "this closure takes {} parameter{}, but {} expected here",
+                            params.len(),
+                            if params.len() == 1 { "" } else { "s" },
+                            ps.len()
+                        ),
+                    )
+                })?;
+            }
+
+            let mut param_tys = Vec::new();
+            crate::compiler_control::materialize::reserve_vec(
+                checker.budget,
+                &mut param_tys,
+                &mut 0,
+                params.len(),
+            )?;
+            for (i, param) in params.iter().enumerate() {
+                checker.budget.work(1)?;
+                let ty = match param.ty {
+                    Some(ty) => checker.lower_type(ty)?,
+                    None => match expected_params.as_ref().and_then(|types| types.get(i)) {
+                        Some(ty) => checker.copy_ty(ty)?,
+                        None => checker.fresh()?,
+                    },
+                };
+                param_tys.push(ty);
+            }
+            let ret_ty = match ret {
+                Some(t) => checker.lower_type(t)?,
+                None => match expected_ret {
+                    Some(ty) => ty,
+                    None => checker.fresh()?,
+                },
+            };
+
+            checker.push_body(expr, checker.copy_ty(&ret_ty)?, escaping)?;
+            checker.capture_dictionaries()?;
+            let roots = materialize::sequence(checker.budget, &param_tys, |ty| {
+                checker.reserve_param(false, checker.copy_ty(ty)?)
+            })?;
+            for ((p, ty), root) in params.iter().zip(&param_tys).zip(roots) {
+                checker.bind_binder_pattern(p.pattern, ty, false, true, Some(root))?;
+            }
+            // A closure body is its own place to run: the scopes around where it
+            // was written say nothing about where it is called.
+            let outer_scopes = std::mem::take(&mut checker.scope_depth);
+            walk.next(move |checker, walk| {
+                let body_ty = walk.take()?;
+                checker.scope_depth = outer_scopes;
+                let body_span = checker.ast.expr(body).span;
+                let expected = checker.copy_ty(&ret_ty)?;
+                checker.flow_into(body, &body_ty, &expected, body_span, "this closure's body")?;
+                checker.pop_body()?;
+
+                let row = checker.fresh_row()?;
+                walk.result(checker.function_type(param_tys, ret_ty, row)?)?;
+
+                Ok(())
+            })?;
+            walk.infer(body, None)?;
+
+            Ok(())
+        })?;
+
+        Ok(())
+    }
+
+    fn statements(
+        &mut self,
+        mut stmts: std::vec::IntoIter<ast::Stmt>,
+        tail: Option<ExprId>,
+        expected: Option<Ty>,
+        diverged: bool,
+    ) -> CheckResult<()> {
+        if let Some(stmt) = stmts.next() {
+            self.next(move |checker, walk| {
+                let ty = walk.take()?;
+                let diverged = diverged || matches!(checker.shallow(&ty)?, Ty::Never);
+                walk.statements(stmts, tail, expected, diverged)?;
+
+                Ok(())
+            })?;
+            self.statement(stmt)?;
+        } else if let Some(tail) = tail {
+            self.infer(tail, expected)?;
+        } else {
+            self.result(if diverged {
+                materialize::never_type(self.budget)?
+            } else {
+                materialize::unit_type(self.budget)?
+            })?;
+        }
+
+        Ok(())
+    }
+
     fn loop_statement(&mut self, kind: ast::LoopKind) -> CheckResult<()> {
         match kind {
             ast::LoopKind::Iter {
@@ -237,82 +385,6 @@ impl<'budget> Walk<'budget> {
             }
             ast::LoopKind::Infinite { body } => self.loop_body(body)?,
         }
-
-        Ok(())
-    }
-
-    fn loop_body(&mut self, body: ExprId) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            let depth = checker
-                .body()
-                .loop_depth
-                .checked_add(1)
-                .ok_or_else(|| checker.budget.overflow_error())?;
-            checker.set_loop_depth(depth)?;
-            walk.next(move |checker, walk| {
-                let ty = walk.take()?;
-                checker.discard_loop_body(body, ty)?;
-                checker.set_loop_depth(checker.body().loop_depth - 1)?;
-                walk.result(materialize::unit_type(walk.budget)?)?;
-
-                Ok(())
-            })?;
-            walk.infer(body, None)?;
-
-            Ok(())
-        })?;
-
-        Ok(())
-    }
-
-    pub(super) fn match_expr(
-        &mut self,
-        scrutinee: ExprId,
-        arms: Vec<ast::MatchArm>,
-        source: ast::MatchSource,
-        expected: Option<Ty>,
-        span: Span,
-    ) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            let scrut_ty = walk.take()?;
-            let resolved = checker.resolve(&scrut_ty)?;
-            let finished_arms = materialize::copy_arms(checker.budget, &arms)?;
-            walk.next(move |checker, walk| {
-                if finished_arms.is_empty() {
-                    walk.take()?;
-                    checker.error("empty-match", span, "match needs at least one arm")?;
-                    walk.result(materialize::error_type(walk.budget)?)?;
-                } else if !matches!(resolved, Ty::Error | Ty::Never) {
-                    let diagnostics = exhaust::check_match(
-                        checker.world,
-                        checker.module_id,
-                        checker.ast,
-                        &checker.tables.pat_res,
-                        exhaust::MatchInput {
-                            scrutinee: &resolved,
-                            arms: &finished_arms,
-                            span,
-                            source,
-                        },
-                        checker.budget,
-                    )?;
-                    checker.extend_diagnostics(diagnostics)?;
-                }
-
-                Ok(())
-            })?;
-            walk.match_arms(
-                arms.into_iter(),
-                source,
-                scrut_ty,
-                expected,
-                materialize::never_type(checker.budget)?,
-                None,
-            )?;
-
-            Ok(())
-        })?;
-        self.infer(scrutinee, None)?;
 
         Ok(())
     }
@@ -400,90 +472,20 @@ impl<'budget> Walk<'budget> {
 
         Ok(())
     }
-    pub(super) fn closure(
-        &mut self,
-        expr: ExprId,
-        expected: Option<Ty>,
-        escaping: bool,
-    ) -> CheckResult<()> {
+
+    fn loop_body(&mut self, body: ExprId) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let ExprKind::Closure { params, ret, body } =
-                materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)?
-            else {
-                walk.result(materialize::error_type(walk.budget)?)?;
-                return Ok(());
-            };
-            let span = checker.ast.expr(expr).span;
-
-            let expected_sig = expected.as_ref().map(|e| checker.shallow(e)).transpose()?;
-            let (expected_params, expected_ret) = match &expected_sig {
-                Some(Ty::Fn(ps, r, _)) => (Some(checker.copy_tys(ps)?), Some(checker.copy_ty(r)?)),
-                _ => (None, None),
-            };
-            if let Some(ps) = &expected_params
-                && ps.len() != params.len()
-            {
-                checker.error_with("arity", span, |budget| {
-                    budget.work(2)?;
-                    format_text(
-                        budget,
-                        format_args!(
-                            "this closure takes {} parameter{}, but {} expected here",
-                            params.len(),
-                            if params.len() == 1 { "" } else { "s" },
-                            ps.len()
-                        ),
-                    )
-                })?;
-            }
-
-            let mut param_tys = Vec::new();
-            crate::compiler_control::materialize::reserve_vec(
-                checker.budget,
-                &mut param_tys,
-                &mut 0,
-                params.len(),
-            )?;
-            for (i, param) in params.iter().enumerate() {
-                checker.budget.work(1)?;
-                let ty = match param.ty {
-                    Some(ty) => checker.lower_type(ty)?,
-                    None => match expected_params.as_ref().and_then(|types| types.get(i)) {
-                        Some(ty) => checker.copy_ty(ty)?,
-                        None => checker.fresh()?,
-                    },
-                };
-                param_tys.push(ty);
-            }
-            let ret_ty = match ret {
-                Some(t) => checker.lower_type(t)?,
-                None => match expected_ret {
-                    Some(ty) => ty,
-                    None => checker.fresh()?,
-                },
-            };
-
-            checker.push_body(expr, checker.copy_ty(&ret_ty)?, escaping)?;
-            checker.capture_dictionaries()?;
-            let roots = materialize::sequence(checker.budget, &param_tys, |ty| {
-                checker.reserve_param(false, checker.copy_ty(ty)?)
-            })?;
-            for ((p, ty), root) in params.iter().zip(&param_tys).zip(roots) {
-                checker.bind_binder_pattern(p.pattern, ty, false, true, Some(root))?;
-            }
-            // A closure body is its own place to run: the scopes around where it
-            // was written say nothing about where it is called.
-            let outer_scopes = std::mem::take(&mut checker.scope_depth);
+            let depth = checker
+                .body()
+                .loop_depth
+                .checked_add(1)
+                .ok_or_else(|| checker.budget.overflow_error())?;
+            checker.set_loop_depth(depth)?;
             walk.next(move |checker, walk| {
-                let body_ty = walk.take()?;
-                checker.scope_depth = outer_scopes;
-                let body_span = checker.ast.expr(body).span;
-                let expected = checker.copy_ty(&ret_ty)?;
-                checker.flow_into(body, &body_ty, &expected, body_span, "this closure's body")?;
-                checker.pop_body()?;
-
-                let row = checker.fresh_row()?;
-                walk.result(checker.function_type(param_tys, ret_ty, row)?)?;
+                let ty = walk.take()?;
+                checker.discard_loop_body(body, ty)?;
+                checker.set_loop_depth(checker.body().loop_depth - 1)?;
+                walk.result(materialize::unit_type(walk.budget)?)?;
 
                 Ok(())
             })?;
@@ -585,20 +587,6 @@ impl Walk<'_> {
         })
     }
 
-    fn rejected_default(&mut self, expr: ExprId, ty: Ty) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            checker.push_body(expr, checker.copy_ty(&ty)?, false)?;
-            let outer = std::mem::replace(&mut checker.const_mode, true);
-            walk.next(move |checker, walk| {
-                let ty = walk.take()?;
-                retire::finish(checker.budget, ty, Ok(()))?;
-                checker.const_mode = outer;
-                checker.pop_body()
-            })?;
-            walk.infer(expr, Some(ty))
-        })
-    }
-
     pub(super) fn rejected_pattern_children(&mut self, pat: PatId) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let mut pending = Vec::new();
@@ -653,6 +641,20 @@ impl Walk<'_> {
                 })?;
             }
             Ok(())
+        })
+    }
+
+    fn rejected_default(&mut self, expr: ExprId, ty: Ty) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            checker.push_body(expr, checker.copy_ty(&ty)?, false)?;
+            let outer = std::mem::replace(&mut checker.const_mode, true);
+            walk.next(move |checker, walk| {
+                let ty = walk.take()?;
+                retire::finish(checker.budget, ty, Ok(()))?;
+                checker.const_mode = outer;
+                checker.pop_body()
+            })?;
+            walk.infer(expr, Some(ty))
         })
     }
 }

@@ -1,6 +1,75 @@
+use super::*;
+
 use std::sync::Weak;
 
-use super::*;
+/// The record's resolution, then the retained reference's retirement.
+const PUBLISHED_READ: u64 = 1 + 1;
+
+/// A one-module program's fingerprint: its length, its module, its entry and fallback.
+const PROGRAM_FINGERPRINT: u64 = 1 + 1 + 1;
+
+/// `same_program` over one-module lists that differ: entry, length, the module.
+const PROGRAM_MISMATCH: u64 = 1 + 1 + 1;
+
+/// `same_program` over equal one-module lists: entry, length, the module, the fallback.
+const PROGRAM_MATCH: u64 = 1 + 1 + 1 + 1;
+
+/// The program record's resolution: the whole bill of reading a check cell.
+const CHECK_READ: u64 = 1;
+
+type CollidingPrograms = Programs<BuildHasherDefault<Collision>>;
+
+/// Two modules over one source, from the arenas a program's handles index.
+fn two_modules() -> (Arenas, ModuleHandle, ModuleHandle) {
+    let budget = generous_control();
+    let mut arenas = Arenas::default();
+    let source = arenas
+        .intern_source(&budget, &text("main.wzi"), &text(""))
+        .unwrap();
+    let mut module = |name: &str| {
+        arenas
+            .intern_module(&budget, &text(name), &text(name), source, false)
+            .unwrap()
+    };
+    let a = module("a");
+    let b = module("b");
+    (arenas, a, b)
+}
+
+fn find_program<S: BuildHasher>(
+    programs: &Programs<S>,
+    budget: &dyn Budget,
+    modules: &[ModuleHandle],
+) -> Option<ProgramHandle> {
+    let fingerprint = programs.fingerprint(budget, modules, 0, None).unwrap();
+    programs
+        .find(budget, fingerprint, modules, 0, None)
+        .unwrap()
+}
+
+fn insert_program<S: BuildHasher>(
+    programs: &mut Programs<S>,
+    budget: &dyn Budget,
+    modules: &[ModuleHandle],
+) -> ProgramHandle {
+    let fingerprint = programs.fingerprint(budget, modules, 0, None).unwrap();
+    let found = programs
+        .find(budget, fingerprint, modules, 0, None)
+        .unwrap();
+    assert_eq!(found, None);
+    let prepared = programs.reserve(budget, fingerprint).unwrap();
+    programs.insert(
+        prepared,
+        ProgramRecord {
+            modules: modules.to_vec(),
+            entry: 0,
+            implicit_prelude: None,
+            fingerprint,
+            position: 0,
+            check: None,
+        },
+    )
+}
 
 #[test]
 fn published_cells_live_and_die_with_their_records_which_results_never_own() {
@@ -46,9 +115,6 @@ fn published_cells_live_and_die_with_their_records_which_results_never_own() {
     }
     drop((graph, control));
 }
-
-/// The record's resolution, then the retained reference's retirement.
-const PUBLISHED_READ: u64 = 1 + 1;
 
 #[test]
 fn reading_a_cell_charges_its_resolution_and_reference_and_refuses_one_under() {
@@ -152,69 +218,6 @@ fn cancellation_or_a_panic_reading_a_cell_leaves_it_published_and_the_store_whol
     }
 }
 
-type CollidingPrograms = Programs<BuildHasherDefault<Collision>>;
-
-/// Two modules over one source, from the arenas a program's handles index.
-fn two_modules() -> (Arenas, ModuleHandle, ModuleHandle) {
-    let budget = generous_control();
-    let mut arenas = Arenas::default();
-    let source = arenas
-        .intern_source(&budget, &text("main.wzi"), &text(""))
-        .unwrap();
-    let mut module = |name: &str| {
-        arenas
-            .intern_module(&budget, &text(name), &text(name), source, false)
-            .unwrap()
-    };
-    let a = module("a");
-    let b = module("b");
-    (arenas, a, b)
-}
-
-fn find_program<S: BuildHasher>(
-    programs: &Programs<S>,
-    budget: &dyn Budget,
-    modules: &[ModuleHandle],
-) -> Option<ProgramHandle> {
-    let fingerprint = programs.fingerprint(budget, modules, 0, None).unwrap();
-    programs
-        .find(budget, fingerprint, modules, 0, None)
-        .unwrap()
-}
-
-fn insert_program<S: BuildHasher>(
-    programs: &mut Programs<S>,
-    budget: &dyn Budget,
-    modules: &[ModuleHandle],
-) -> ProgramHandle {
-    let fingerprint = programs.fingerprint(budget, modules, 0, None).unwrap();
-    let found = programs
-        .find(budget, fingerprint, modules, 0, None)
-        .unwrap();
-    assert_eq!(found, None);
-    let prepared = programs.reserve(budget, fingerprint).unwrap();
-    programs.insert(
-        prepared,
-        ProgramRecord {
-            modules: modules.to_vec(),
-            entry: 0,
-            implicit_prelude: None,
-            fingerprint,
-            position: 0,
-            check: None,
-        },
-    )
-}
-
-/// A one-module program's fingerprint: its length, its module, its entry and fallback.
-const PROGRAM_FINGERPRINT: u64 = 1 + 1 + 1;
-
-/// `same_program` over one-module lists that differ: entry, length, the module.
-const PROGRAM_MISMATCH: u64 = 1 + 1 + 1;
-
-/// `same_program` over equal one-module lists: entry, length, the module, the fallback.
-const PROGRAM_MATCH: u64 = 1 + 1 + 1 + 1;
-
 #[test]
 fn colliding_programs_share_a_bucket_and_resolve_by_their_module_handles() {
     let (_arenas, a, b) = two_modules();
@@ -307,9 +310,6 @@ fn a_reused_slot_never_matches_a_key_from_before_its_release() {
         Some(CompilerError::Invalidated)
     );
 }
-
-/// The program record's resolution: the whole bill of reading a check cell.
-const CHECK_READ: u64 = 1;
 
 #[test]
 fn a_check_cell_reads_for_one_unit_and_publishes_once_into_a_live_program() {

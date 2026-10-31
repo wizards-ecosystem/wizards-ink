@@ -1,6 +1,8 @@
-use super::render::render_float;
 use super::*;
+
 use crate::ast::{Align, FmtKind, FormatSpec};
+
+use super::render::render_float;
 
 fn key(value: Value) -> MapKey {
     MapKey::of(&value).expect("a hashable key")

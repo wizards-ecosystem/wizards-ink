@@ -11,12 +11,9 @@ pub use diagnostics::diagnostics;
 pub(crate) use diagnostics::diagnostics_with_budget;
 pub(crate) use diagnostics::visit_with_budget;
 
-use crate::compiler_control::{CompilerError, CompilerRequest};
 use std::sync::Arc;
 
-pub fn lex(source: &str) -> Result<Arc<lexer::Lexed>, CompilerError> {
-    crate::db::single_source(source, |request, db, file| request.lex(db, file))
-}
+use crate::compiler_control::{CompilerError, CompilerRequest};
 
 pub fn lex_with_request(
     request: &CompilerRequest,
@@ -27,8 +24,8 @@ pub fn lex_with_request(
     })
 }
 
-pub fn parse(source: &str) -> Result<Arc<parser::Parsed>, CompilerError> {
-    crate::db::single_source(source, |request, db, file| request.parse(db, file))
+pub fn lex(source: &str) -> Result<Arc<lexer::Lexed>, CompilerError> {
+    crate::db::single_source(source, |request, db, file| request.lex(db, file))
 }
 
 pub fn parse_with_request(
@@ -38,4 +35,8 @@ pub fn parse_with_request(
     crate::db::single_source_with_request(request, source, |request, db, file| {
         request.parse(db, file)
     })
+}
+
+pub fn parse(source: &str) -> Result<Arc<parser::Parsed>, CompilerError> {
+    crate::db::single_source(source, |request, db, file| request.parse(db, file))
 }

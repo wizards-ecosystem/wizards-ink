@@ -1,11 +1,13 @@
-use super::*;
+use std::hash::Hash;
+
 use crate::check::transaction::{MapStorage, copy::BeforeImage};
 use crate::check::types::with_display_in;
 use crate::compiler_control::diagnostics as controlled_diagnostics;
 use crate::compiler_control::materialize::{
     Budget, copy_text, format_text, reserve_set, reserve_vec, text_eq,
 };
-use std::hash::Hash;
+
+use super::*;
 
 pub(super) const UNKNOWN_HERE: &str = "the type here isn't known yet: annotate it";
 pub(super) const UNKNOWN_ITERABLE: &str = "what this loop iterates isn't known yet: annotate it";
@@ -120,43 +122,6 @@ impl Checker<'_> {
         retire::finish(self.budget, known, result)
     }
 
-    fn nameable(&self) -> CheckResult<BorrowedCandidates<'_, bool>> {
-        BorrowedCandidates::collect(self.budget, |out| {
-            for body in self.bodies.iter() {
-                self.budget.work(1)?;
-                for scope in &body.scopes {
-                    self.budget.work(1)?;
-                    for (name, _) in scope {
-                        self.budget.work(1)?;
-                        out.push_candidate(self.budget, name, 0, true)?;
-                    }
-                }
-            }
-            for name in self.world.module(self.module_id).values.keys() {
-                self.budget.work(1)?;
-                out.push_candidate(
-                    self.budget,
-                    name,
-                    1,
-                    !crate::check::world::is_anonymous(name),
-                )?;
-            }
-            for name in self.world.module(self.module_id).variants.keys() {
-                self.budget.work(1)?;
-                out.push_candidate(self.budget, name, 2, true)?;
-            }
-            for name in self.world.prelude_values.keys() {
-                self.budget.work(1)?;
-                out.push_candidate(self.budget, name, 3, true)?;
-            }
-            for name in self.world.prelude_fns.keys() {
-                self.budget.work(1)?;
-                out.push_candidate(self.budget, name, 4, true)?;
-            }
-            Ok(())
-        })
-    }
-
     pub(super) fn variant_named<'checker>(
         &'checker self,
         name: &str,
@@ -190,95 +155,6 @@ impl Checker<'_> {
             }
             Ok(None)
         })
-    }
-
-    fn best_suggestion<'candidates>(
-        &self,
-        candidates: &[BorrowedCandidate<'candidates, bool>],
-        name: &str,
-    ) -> CheckResult<Option<&'candidates str>> {
-        let mut best: Option<(usize, u8, &'candidates str)> = None;
-        let mut index = 0;
-        while index < candidates.len() {
-            let candidate = candidates[index].name;
-            let mut nearest: Option<u8> = None;
-            let mut next = index;
-            while next < candidates.len() && text_eq(self.budget, candidate, candidates[next].name)?
-            {
-                self.budget.work(1)?;
-                if candidates[next].payload && nearest.is_none() {
-                    nearest = Some(candidates[next].rank);
-                }
-                next += 1;
-            }
-            self.budget.work(1)?;
-            let Some(rank) = nearest else {
-                index = next;
-                continue;
-            };
-            let Some(distance) = near_in(self.budget, candidate, name)? else {
-                index = next;
-                continue;
-            };
-            // At equal distance the nearer scope's name is the likelier intent.
-            if best.is_none_or(|(old, old_rank, _)| (distance, rank) < (old, old_rank)) {
-                best = Some((distance, rank, candidate));
-            }
-            index = next;
-        }
-        Ok(best.map(|(_, _, name)| name))
-    }
-
-    fn best_ufcs_suggestion<'candidates>(
-        &self,
-        candidates: &[BorrowedCandidate<'candidates, UfcsSuggestionSource<'candidates>>],
-        name: &str,
-        receiver: &Ty,
-    ) -> CheckResult<Option<&'candidates str>> {
-        let mut best: Option<(usize, &'candidates str)> = None;
-        let mut index = 0;
-        while index < candidates.len() {
-            let candidate = candidates[index].name;
-            let mut eligible = false;
-            let mut next = index;
-            while next < candidates.len() && text_eq(self.budget, candidate, candidates[next].name)?
-            {
-                self.budget.work(1)?;
-                eligible |= match candidates[next].payload {
-                    UfcsSuggestionSource::Local(definition) => !definition.fns().is_empty(),
-                    UfcsSuggestionSource::ReceiverHome(definition) => {
-                        let mut visible = false;
-                        for function in definition.fns() {
-                            self.budget.work(1)?;
-                            visible |= self.world.fn_info(*function).is_pub;
-                        }
-                        visible
-                    }
-                    UfcsSuggestionSource::PreludeFunction => true,
-                    UfcsSuggestionSource::PreludeValue(definition) => {
-                        matches!(definition, ValueDef::Builtins(set) if !set.is_empty())
-                    }
-                };
-                next += 1;
-            }
-            self.budget.work(1)?;
-            if eligible && let Some(distance) = near_in(self.budget, candidate, name)? {
-                let found = self.world.ufcs_candidates_in(
-                    self.module_id,
-                    candidate,
-                    receiver,
-                    &self.param_bounds,
-                    self.budget,
-                )?;
-                let fits = !found.is_empty();
-                found.retire_in(self.budget)?;
-                if fits && best.is_none_or(|(old, _)| distance < old) {
-                    best = Some((distance, candidate));
-                }
-            }
-            index = next;
-        }
-        Ok(best.map(|(_, name)| name))
     }
 
     pub(super) fn require(
@@ -502,108 +378,6 @@ impl Checker<'_> {
         format_text(
             self.budget,
             format_args!("{subject} isn't known yet, so `{name}` can't be resolved: annotate it"),
-        )
-    }
-
-    /// Works out how a call to a function with interface bounds meets each of
-    /// them, now that the call's types are final.
-    /// `written` are the call's type arguments as inference left them, and
-    /// `type_args` the same resolved, where nothing inferred is an error type.
-    fn settle_dictionaries(
-        &mut self,
-        expr: ExprId,
-        written: &[Ty],
-        type_args: &[Ty],
-    ) -> CheckResult<()> {
-        self.budget.lookup(0)?;
-        if !self
-            .tables
-            .dictionaries
-            .get(&expr)
-            .is_some_and(Vec::is_empty)
-        {
-            return Ok(());
-        }
-        self.budget.lookup(0)?;
-        let Some(CallTarget::Fn(id)) = self.tables.call_res.get(&expr).map(|res| res.target) else {
-            return Ok(());
-        };
-        let world = self.world;
-        let info = world.fn_info(id);
-        let mut found = Vec::new();
-        let mut capacity = 0;
-        for witness in &info.witnesses {
-            self.budget.work(1)?;
-            if let Some(lookups) = self.lookup_dependencies {
-                lookups.interface(self.budget, witness.interface)?;
-            }
-            let subject = &type_args[witness.param as usize];
-            let args = materialize::instantiate_tys(self.budget, &witness.args, type_args)?;
-            let answer = world.entails_in(
-                self.budget,
-                subject,
-                witness.interface,
-                &args,
-                BoundScope {
-                    traits: &self.param_bounds,
-                    interfaces: self.active_witnesses(),
-                },
-            )?;
-            retire_tys(self.budget, &args)?;
-            let steps = match answer {
-                Entailment::Holds(steps) => steps,
-                // The call's own obligation reports a missing conformance.
-                Entailment::Missing => return Ok(()),
-                Entailment::Unknown => {
-                    // An earlier error already explains an error type; an
-                    // inference variable nothing settled has no other report.
-                    let mut unresolved = !self.is_resolved(&written[witness.param as usize])?;
-                    let parts = materialize::instantiate_tys(self.budget, &witness.args, written)?;
-                    for part in &parts {
-                        self.budget.work(1)?;
-                        unresolved |= !self.is_resolved(part)?;
-                    }
-                    retire_tys(self.budget, &parts)?;
-                    if unresolved {
-                        let interface = &world.interface_info(witness.interface).name;
-                        self.error(
-                            "cannot-infer",
-                            self.ast.expr(expr).span,
-                            format_text(
-                                self.budget,
-                                format_args!(
-                                    "the type here can't be inferred, and `{}` needs it to \
-                                     choose a conformance to `{interface}`: annotate it",
-                                    info.name
-                                ),
-                            )?,
-                        )?;
-                    }
-                    return Ok(());
-                }
-            };
-            let required = found
-                .len()
-                .checked_add(steps.len())
-                .ok_or_else(|| self.budget.overflow_error())?;
-            reserve_vec(self.budget, &mut found, &mut capacity, required)?;
-            for step in &steps {
-                self.budget.work(1)?;
-                found.push(*step);
-            }
-            self.budget.work(1)?;
-            drop(steps);
-        }
-        insert_final(
-            self.budget,
-            &self.table_storage.dictionaries,
-            &mut self.tables.finalized().dictionaries,
-            expr,
-            found,
-            |old| {
-                let work = retire::Retirement::retirement_work_in(old, self.budget)?;
-                self.budget.work(work)
-            },
         )
     }
 
@@ -911,6 +685,234 @@ impl Checker<'_> {
         self.budget.poll()?;
         Ok(self.tables.into_inner())
     }
+
+    fn nameable(&self) -> CheckResult<BorrowedCandidates<'_, bool>> {
+        BorrowedCandidates::collect(self.budget, |out| {
+            for body in self.bodies.iter() {
+                self.budget.work(1)?;
+                for scope in &body.scopes {
+                    self.budget.work(1)?;
+                    for (name, _) in scope {
+                        self.budget.work(1)?;
+                        out.push_candidate(self.budget, name, 0, true)?;
+                    }
+                }
+            }
+            for name in self.world.module(self.module_id).values.keys() {
+                self.budget.work(1)?;
+                out.push_candidate(
+                    self.budget,
+                    name,
+                    1,
+                    !crate::check::world::is_anonymous(name),
+                )?;
+            }
+            for name in self.world.module(self.module_id).variants.keys() {
+                self.budget.work(1)?;
+                out.push_candidate(self.budget, name, 2, true)?;
+            }
+            for name in self.world.prelude_values.keys() {
+                self.budget.work(1)?;
+                out.push_candidate(self.budget, name, 3, true)?;
+            }
+            for name in self.world.prelude_fns.keys() {
+                self.budget.work(1)?;
+                out.push_candidate(self.budget, name, 4, true)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn best_suggestion<'candidates>(
+        &self,
+        candidates: &[BorrowedCandidate<'candidates, bool>],
+        name: &str,
+    ) -> CheckResult<Option<&'candidates str>> {
+        let mut best: Option<(usize, u8, &'candidates str)> = None;
+        let mut index = 0;
+        while index < candidates.len() {
+            let candidate = candidates[index].name;
+            let mut nearest: Option<u8> = None;
+            let mut next = index;
+            while next < candidates.len() && text_eq(self.budget, candidate, candidates[next].name)?
+            {
+                self.budget.work(1)?;
+                if candidates[next].payload && nearest.is_none() {
+                    nearest = Some(candidates[next].rank);
+                }
+                next += 1;
+            }
+            self.budget.work(1)?;
+            let Some(rank) = nearest else {
+                index = next;
+                continue;
+            };
+            let Some(distance) = near_in(self.budget, candidate, name)? else {
+                index = next;
+                continue;
+            };
+            // At equal distance the nearer scope's name is the likelier intent.
+            if best.is_none_or(|(old, old_rank, _)| (distance, rank) < (old, old_rank)) {
+                best = Some((distance, rank, candidate));
+            }
+            index = next;
+        }
+        Ok(best.map(|(_, _, name)| name))
+    }
+
+    fn best_ufcs_suggestion<'candidates>(
+        &self,
+        candidates: &[BorrowedCandidate<'candidates, UfcsSuggestionSource<'candidates>>],
+        name: &str,
+        receiver: &Ty,
+    ) -> CheckResult<Option<&'candidates str>> {
+        let mut best: Option<(usize, &'candidates str)> = None;
+        let mut index = 0;
+        while index < candidates.len() {
+            let candidate = candidates[index].name;
+            let mut eligible = false;
+            let mut next = index;
+            while next < candidates.len() && text_eq(self.budget, candidate, candidates[next].name)?
+            {
+                self.budget.work(1)?;
+                eligible |= match candidates[next].payload {
+                    UfcsSuggestionSource::Local(definition) => !definition.fns().is_empty(),
+                    UfcsSuggestionSource::ReceiverHome(definition) => {
+                        let mut visible = false;
+                        for function in definition.fns() {
+                            self.budget.work(1)?;
+                            visible |= self.world.fn_info(*function).is_pub;
+                        }
+                        visible
+                    }
+                    UfcsSuggestionSource::PreludeFunction => true,
+                    UfcsSuggestionSource::PreludeValue(definition) => {
+                        matches!(definition, ValueDef::Builtins(set) if !set.is_empty())
+                    }
+                };
+                next += 1;
+            }
+            self.budget.work(1)?;
+            if eligible && let Some(distance) = near_in(self.budget, candidate, name)? {
+                let found = self.world.ufcs_candidates_in(
+                    self.module_id,
+                    candidate,
+                    receiver,
+                    &self.param_bounds,
+                    self.budget,
+                )?;
+                let fits = !found.is_empty();
+                found.retire_in(self.budget)?;
+                if fits && best.is_none_or(|(old, _)| distance < old) {
+                    best = Some((distance, candidate));
+                }
+            }
+            index = next;
+        }
+        Ok(best.map(|(_, name)| name))
+    }
+
+    /// Works out how a call to a function with interface bounds meets each of
+    /// them, now that the call's types are final.
+    /// `written` are the call's type arguments as inference left them, and
+    /// `type_args` the same resolved, where nothing inferred is an error type.
+    fn settle_dictionaries(
+        &mut self,
+        expr: ExprId,
+        written: &[Ty],
+        type_args: &[Ty],
+    ) -> CheckResult<()> {
+        self.budget.lookup(0)?;
+        if !self
+            .tables
+            .dictionaries
+            .get(&expr)
+            .is_some_and(Vec::is_empty)
+        {
+            return Ok(());
+        }
+        self.budget.lookup(0)?;
+        let Some(CallTarget::Fn(id)) = self.tables.call_res.get(&expr).map(|res| res.target) else {
+            return Ok(());
+        };
+        let world = self.world;
+        let info = world.fn_info(id);
+        let mut found = Vec::new();
+        let mut capacity = 0;
+        for witness in &info.witnesses {
+            self.budget.work(1)?;
+            if let Some(lookups) = self.lookup_dependencies {
+                lookups.interface(self.budget, witness.interface)?;
+            }
+            let subject = &type_args[witness.param as usize];
+            let args = materialize::instantiate_tys(self.budget, &witness.args, type_args)?;
+            let answer = world.entails_in(
+                self.budget,
+                subject,
+                witness.interface,
+                &args,
+                BoundScope {
+                    traits: &self.param_bounds,
+                    interfaces: self.active_witnesses(),
+                },
+            )?;
+            retire_tys(self.budget, &args)?;
+            let steps = match answer {
+                Entailment::Holds(steps) => steps,
+                // The call's own obligation reports a missing conformance.
+                Entailment::Missing => return Ok(()),
+                Entailment::Unknown => {
+                    // An earlier error already explains an error type; an
+                    // inference variable nothing settled has no other report.
+                    let mut unresolved = !self.is_resolved(&written[witness.param as usize])?;
+                    let parts = materialize::instantiate_tys(self.budget, &witness.args, written)?;
+                    for part in &parts {
+                        self.budget.work(1)?;
+                        unresolved |= !self.is_resolved(part)?;
+                    }
+                    retire_tys(self.budget, &parts)?;
+                    if unresolved {
+                        let interface = &world.interface_info(witness.interface).name;
+                        self.error(
+                            "cannot-infer",
+                            self.ast.expr(expr).span,
+                            format_text(
+                                self.budget,
+                                format_args!(
+                                    "the type here can't be inferred, and `{}` needs it to \
+                                     choose a conformance to `{interface}`: annotate it",
+                                    info.name
+                                ),
+                            )?,
+                        )?;
+                    }
+                    return Ok(());
+                }
+            };
+            let required = found
+                .len()
+                .checked_add(steps.len())
+                .ok_or_else(|| self.budget.overflow_error())?;
+            reserve_vec(self.budget, &mut found, &mut capacity, required)?;
+            for step in &steps {
+                self.budget.work(1)?;
+                found.push(*step);
+            }
+            self.budget.work(1)?;
+            drop(steps);
+        }
+        insert_final(
+            self.budget,
+            &self.table_storage.dictionaries,
+            &mut self.tables.finalized().dictionaries,
+            expr,
+            found,
+            |old| {
+                let work = retire::Retirement::retirement_work_in(old, self.budget)?;
+                self.budget.work(work)
+            },
+        )
+    }
 }
 
 pub(super) fn insert_flow(checker: &mut Checker<'_>, expr: ExprId, row: Row) -> CheckResult<()> {
@@ -925,57 +927,6 @@ pub(super) fn insert_flow(checker: &mut Checker<'_>, expr: ExprId, row: Row) -> 
             checker.budget.work(work)
         },
     )
-}
-
-fn retire_ty(budget: &dyn Budget, ty: &Ty) -> CheckResult<()> {
-    let work = ty.retirement_work_in(budget)?;
-    budget.work(work)
-}
-
-fn retire_tys(budget: &dyn Budget, types: &[Ty]) -> CheckResult<()> {
-    for ty in types {
-        budget.work(1)?;
-        retire_ty(budget, ty)?;
-    }
-    Ok(())
-}
-
-fn insert_final<K: Eq + Hash, V>(
-    budget: &dyn Budget,
-    storage: &MapStorage,
-    values: &mut HashMap<K, V>,
-    key: K,
-    value: V,
-    retire: impl FnOnce(&V) -> CheckResult<()>,
-) -> CheckResult<()> {
-    budget.lookup(0)?;
-    let existing = values.get(&key);
-    let new_entry = existing.is_none();
-    if let Some(old) = existing {
-        retire(old)?;
-    } else {
-        budget.nodes(1)?;
-    }
-    storage.reserve_insert(budget, values, new_entry)?;
-    budget.lookup(0)?;
-    values.insert(key, value);
-    Ok(())
-}
-
-pub(super) fn push<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> CheckResult<()> {
-    budget.work(1)?;
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| budget.overflow_error())?;
-    reserve_vec(budget, values, capacity, required)?;
-    values.push(value);
-    Ok(())
 }
 
 pub(super) fn absent_value_in(
@@ -1032,6 +983,22 @@ pub(super) fn contains_nominal_in(
     Ok(false)
 }
 
+pub(super) fn push<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> CheckResult<()> {
+    budget.work(1)?;
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, values, capacity, required)?;
+    values.push(value);
+    Ok(())
+}
+
 pub(super) fn reserved_in(budget: &dyn Budget, name: &str) -> CheckResult<bool> {
     budget.lookup(name.len() as u64)?;
     Ok(matches!(
@@ -1080,4 +1047,39 @@ pub(super) fn ordinal_in(budget: &dyn Budget, n: usize) -> CheckResult<String> {
         _ => "th",
     };
     format_text(budget, format_args!("{n}{suffix}"))
+}
+
+fn retire_ty(budget: &dyn Budget, ty: &Ty) -> CheckResult<()> {
+    let work = ty.retirement_work_in(budget)?;
+    budget.work(work)
+}
+
+fn insert_final<K: Eq + Hash, V>(
+    budget: &dyn Budget,
+    storage: &MapStorage,
+    values: &mut HashMap<K, V>,
+    key: K,
+    value: V,
+    retire: impl FnOnce(&V) -> CheckResult<()>,
+) -> CheckResult<()> {
+    budget.lookup(0)?;
+    let existing = values.get(&key);
+    let new_entry = existing.is_none();
+    if let Some(old) = existing {
+        retire(old)?;
+    } else {
+        budget.nodes(1)?;
+    }
+    storage.reserve_insert(budget, values, new_entry)?;
+    budget.lookup(0)?;
+    values.insert(key, value);
+    Ok(())
+}
+
+fn retire_tys(budget: &dyn Budget, types: &[Ty]) -> CheckResult<()> {
+    for ty in types {
+        budget.work(1)?;
+        retire_ty(budget, ty)?;
+    }
+    Ok(())
 }

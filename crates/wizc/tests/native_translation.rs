@@ -1,11 +1,65 @@
 #![cfg(not(target_family = "wasm"))]
+
 mod native_reference;
 
-use native_reference::{Answer, Binary, Trap, Value};
 use wizc::execution::{ExecutionOptions, ExecutionProfile, FailureSite, TaskKey};
 use wizc::native::{NativeOutcome, NativeProgram, NativeTrapKind, NativeValue};
 use wizc::vm::code::{BodyId, Op, Program};
 use wizc::{project, vm};
+
+use native_reference::{Answer, Binary, Trap, Value};
+
+struct Domain {
+    program: Program,
+    native: NativeProgram,
+    cases: usize,
+}
+
+impl Domain {
+    fn new() -> Self {
+        let program = compile(include_str!("fixtures/g023/native-translation.wzi"));
+        let native = NativeProgram::compile(&program).unwrap();
+        Self {
+            program,
+            native,
+            cases: 0,
+        }
+    }
+
+    fn check(&mut self, name: &str, args: &[NativeValue], expected: Answer, failure_body: &str) {
+        self.cases += 1;
+        let id = body(&self.program, name);
+        assert!(
+            self.native.supports(id),
+            "{name} must have complete native lowering: {:?}",
+            self.program.body(id)
+        );
+        let actual = self
+            .native
+            .run_scalar_with_profile(id, args, ExecutionProfile::default())
+            .unwrap_or_else(|error| panic!("{name} {args:?}: incomplete native exit: {error}"));
+        match (actual, expected) {
+            (NativeOutcome::Returned(actual), Ok(expected)) => {
+                assert_eq!(value(actual), expected, "{name} {args:?}");
+            }
+            (NativeOutcome::Trapped(actual), Err(expected)) => {
+                assert_eq!(actual.kind, trap(expected), "{name} {args:?}");
+                assert_eq!(
+                    actual.body,
+                    body(&self.program, failure_body),
+                    "{name} {args:?}"
+                );
+                let failed = self.program.body(actual.body);
+                assert!(
+                    owns_trap(failed.code[actual.pc as usize], actual.kind),
+                    "{name} {args:?}"
+                );
+                assert!(!failed.spans[actual.pc as usize].is_empty());
+            }
+            (actual, expected) => panic!("{name} {args:?}: {actual:?} != {expected:?}"),
+        }
+    }
+}
 
 fn compile(source: &str) -> Program {
     let modules = project::with_prelude(vec![
@@ -85,58 +139,6 @@ fn owns_trap(op: Op, kind: NativeTrapKind) -> bool {
         FloatSubOverflow => matches!(op, Op::SubFloat(..)),
         FloatMulOverflow => matches!(op, Op::MulFloat(..)),
         FloatDivOverflow => matches!(op, Op::DivFloat(..)),
-    }
-}
-
-struct Domain {
-    program: Program,
-    native: NativeProgram,
-    cases: usize,
-}
-
-impl Domain {
-    fn new() -> Self {
-        let program = compile(include_str!("fixtures/g023/native-translation.wzi"));
-        let native = NativeProgram::compile(&program).unwrap();
-        Self {
-            program,
-            native,
-            cases: 0,
-        }
-    }
-
-    fn check(&mut self, name: &str, args: &[NativeValue], expected: Answer, failure_body: &str) {
-        self.cases += 1;
-        let id = body(&self.program, name);
-        assert!(
-            self.native.supports(id),
-            "{name} must have complete native lowering: {:?}",
-            self.program.body(id)
-        );
-        let actual = self
-            .native
-            .run_scalar_with_profile(id, args, ExecutionProfile::default())
-            .unwrap_or_else(|error| panic!("{name} {args:?}: incomplete native exit: {error}"));
-        match (actual, expected) {
-            (NativeOutcome::Returned(actual), Ok(expected)) => {
-                assert_eq!(value(actual), expected, "{name} {args:?}");
-            }
-            (NativeOutcome::Trapped(actual), Err(expected)) => {
-                assert_eq!(actual.kind, trap(expected), "{name} {args:?}");
-                assert_eq!(
-                    actual.body,
-                    body(&self.program, failure_body),
-                    "{name} {args:?}"
-                );
-                let failed = self.program.body(actual.body);
-                assert!(
-                    owns_trap(failed.code[actual.pc as usize], actual.kind),
-                    "{name} {args:?}"
-                );
-                assert!(!failed.spans[actual.pc as usize].is_empty());
-            }
-            (actual, expected) => panic!("{name} {args:?}: {actual:?} != {expected:?}"),
-        }
     }
 }
 

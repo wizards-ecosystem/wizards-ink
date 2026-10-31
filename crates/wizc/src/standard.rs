@@ -7,16 +7,6 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::project::PRELUDE;
 
-#[derive(Debug)]
-pub(crate) struct StandardSource {
-    /// The module's name, which an import writes after `std.` for a standard
-    /// module: `std.json`.
-    pub(crate) name: &'static str,
-    /// The path its diagnostics name.
-    pub(crate) path: &'static str,
-    pub(crate) text: &'static str,
-}
-
 pub(crate) static PRELUDE_SOURCE: StandardSource = StandardSource {
     name: PRELUDE,
     path: PRELUDE,
@@ -30,6 +20,16 @@ pub(crate) static JSON: StandardSource = StandardSource {
 };
 
 static SOURCES: [&StandardSource; 2] = [&PRELUDE_SOURCE, &JSON];
+
+#[derive(Debug)]
+pub(crate) struct StandardSource {
+    /// The module's name, which an import writes after `std.` for a standard
+    /// module: `std.json`.
+    pub(crate) name: &'static str,
+    /// The path its diagnostics name.
+    pub(crate) path: &'static str,
+    pub(crate) text: &'static str,
+}
 
 /// The standard source named `name`.
 pub(crate) fn named(

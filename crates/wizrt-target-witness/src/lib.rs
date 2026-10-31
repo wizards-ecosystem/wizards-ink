@@ -2,8 +2,6 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::unwrap_used)]
 
-extern crate alloc;
-
 use alloc::string::String;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -46,3 +44,5 @@ impl wizrt::Platform for BufferPlatform {
         Self::append(&mut self.stderr, text)
     }
 }
+
+extern crate alloc;

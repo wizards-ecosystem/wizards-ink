@@ -1,6 +1,12 @@
+mod metering;
+
 use super::*;
 
-mod metering;
+const EXPLICIT_OPTION_FORMS: &str = include_str!(
+    "../../tests/fixtures/embedded/layout-inputs/type-syntax/explicit_option_forms-01.wzi"
+);
+const CANONICAL_OPTION_FORMS: &str =
+    include_str!("../../tests/fixtures/embedded/programs/fmt/canonical_optional_forms-01.wzi");
 
 fn fmt(source: &str) -> String {
     format(source).expect("formats cleanly")
@@ -224,12 +230,6 @@ fn legal_nesting_formats_on_an_ordinary_stack() {
     .join()
     .expect("formatter construction fits the ordinary thread stack");
 }
-
-const EXPLICIT_OPTION_FORMS: &str = include_str!(
-    "../../tests/fixtures/embedded/layout-inputs/type-syntax/explicit_option_forms-01.wzi"
-);
-const CANONICAL_OPTION_FORMS: &str =
-    include_str!("../../tests/fixtures/embedded/programs/fmt/canonical_optional_forms-01.wzi");
 
 #[test]
 fn canonical_spacing() {

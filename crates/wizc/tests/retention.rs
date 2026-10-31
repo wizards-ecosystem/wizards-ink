@@ -19,12 +19,95 @@ use wizc::compiler_control::{
     CancellationHandle, CompilerLimits, CompilerProfile, CompilerRequest,
 };
 
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+const OUTSIDE_FILE: &str = include_str!(
+    "fixtures/embedded/programs/retention/an_outside_file_anchors_a_buffer_session-01.wzi"
+);
+
+const OUTSIDE_BUFFERS: [&str; 8] = [
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-01.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-02.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-03.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-04.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-05.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-06.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-07.wzi"
+    ),
+    include_str!(
+        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-08.wzi"
+    ),
+];
+
+/// A warmed session at every arena bound, so one more of anything trips it.
+const WARMED: RetainedCounts = RetainedCounts {
+    module_inputs: 10,
+    trait_tables: 5,
+    semantic: RetainedSemanticOwners {
+        archives: 2,
+        inference_bodies: 10,
+        inference_retirement_bills: 10,
+        frozen_bodies: 10,
+        linearity_results: 10,
+        linearity_retirement_bills: 10,
+        effect_results: 10,
+        effect_retirement_bills: 10,
+        reach_results: 10,
+        reach_retirement_bills: 10,
+        determinism_results: 10,
+        determinism_retirement_bills: 10,
+        shape_results: 10,
+        assembly_inputs: 2,
+        coordinate_data: 2,
+        identity_bindings: 2,
+        projections: 10,
+        assembly_world_anchors: 2,
+        namespace_anchors: 10,
+        projection_world_anchors: 10,
+        projection_coordinate_anchors: 10,
+        initial_catalogs: 2,
+        catalog_facts: 2,
+        initial_catalog_versions: 10,
+        catalog_world_anchors: 2,
+        catalog_coordinate_anchors: 2,
+    },
+    arenas: ArenaCounts {
+        texts: 3 * 10 + 11,
+        sources: 11,
+        modules: 11,
+        programs: 2,
+        roles: 0,
+        roots: 2,
+        cache_cells: 4 * 11 + 2,
+        buckets: 41 + 2,
+        free_slots: 3,
+        // Every live text, source, module, program and root, and the three free slots.
+        logical_capacity: 41 + 11 + 11 + 2 + 2 + 3,
+    },
+};
+
+type Grow = fn(&mut RetainedCounts);
+
 /// Live allocated bytes, which is the quantity the plateau is about. Resident
 /// set size answers a different question and answers it with the operating
 /// system's noise in it.
 struct Counting;
-
-static LIVE: AtomicUsize = AtomicUsize::new(0);
 
 // SAFETY: atomic accounting cannot unwind; calls preserve `System`'s contract.
 unsafe impl GlobalAlloc for Counting {
@@ -61,50 +144,6 @@ unsafe impl GlobalAlloc for Counting {
         }
         pointer
     }
-}
-
-#[global_allocator]
-static ALLOCATOR: Counting = Counting;
-
-fn live_bytes() -> usize {
-    LIVE.load(Ordering::Relaxed)
-}
-
-/// Small modules on purpose: this measures what a session retains per
-/// operation, not how long one check takes. A one-token edit re-checks the
-/// whole program today, so every function here is one the gate pays for.
-fn library(index: usize, functions: usize) -> String {
-    let mut source = String::new();
-    let _ = writeln!(source, "struct StepValue{index} {{ value: Int }}");
-    let _ = writeln!(source);
-    for step in 0..functions {
-        let _ = writeln!(source, "pub fn step{step}(x: Int) -> Int {{");
-        let _ = writeln!(
-            source,
-            "    let y = StepValue{index}(value: x).value + {step}"
-        );
-        let _ = writeln!(source, "    if y > 0 {{ y * 2 }} else {{ y - 1 }}");
-        let _ = writeln!(source, "}}");
-        let _ = writeln!(source);
-    }
-    source.pop();
-    source
-}
-
-fn entry(modules: usize) -> String {
-    let mut source = String::new();
-    for module in 0..modules {
-        let _ = writeln!(source, "import lib{module}");
-    }
-    let _ = writeln!(source);
-    let _ = writeln!(source, "fn main() uses io {{");
-    let _ = writeln!(source, "    var total = 0");
-    for module in 0..modules {
-        let _ = writeln!(source, "    total += lib{module}.step0({module})");
-    }
-    let _ = writeln!(source, "    print(\"{{total}}\")");
-    let _ = writeln!(source, "}}");
-    source
 }
 
 struct Project {
@@ -161,12 +200,6 @@ impl Project {
     }
 }
 
-impl Drop for Project {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
 impl Project {
     /// A same-size body for a module, so the live project never grows. The
     /// digits start at 2 because `1` is what the file already says, and an edit
@@ -179,6 +212,12 @@ impl Project {
             .expect("the generated body has a constant to vary");
         source.replace_range(last + 4..last + 5, &digit.to_string());
         source
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -196,6 +235,178 @@ struct Measurement {
     outcomes: Option<Withdrawals>,
 }
 
+impl Measurement {
+    /// The floor growth the byte rule tolerates over the window, which is also
+    /// the smallest sustained growth it can detect: the rule bounds growth per
+    /// window, and a leak below the allowance divided by the second half's
+    /// operations is invisible to it.
+    fn allowance(early_floor: usize) -> usize {
+        early_floor / 64 + 65_536
+    }
+
+    fn second_half_operations(&self) -> usize {
+        let (early, late) = self.samples.split_at(self.samples.len() / 2);
+        let at = |samples: &[Sample]| samples.last().map_or(0, |sample| sample.operations);
+        at(late).saturating_sub(at(early))
+    }
+
+    /// The plateau rule: doubling the operations behind a sample must not
+    /// materially raise what is retained, which needs no absolute ceiling.
+    ///
+    /// It compares floors, not individual samples. Retained bytes are bimodal
+    /// in the workloads whose operations sometimes leave a warm candidate
+    /// behind and sometimes refuse before making one, so any single sample says
+    /// as much about which kind of operation it followed as about retention. A
+    /// leak raises the floor of that distribution; a warm candidate does not.
+    fn floors(&self) -> (usize, usize) {
+        let (early, late) = self.samples.split_at(self.samples.len() / 2);
+        let floor = |samples: &[Sample]| {
+            samples
+                .iter()
+                .map(|sample| sample.live_bytes)
+                .min()
+                .expect("a non-empty half")
+        };
+        (floor(early), floor(late))
+    }
+
+    /// The same rule for every owner count and the logical capacity, with no
+    /// allowance: one record more on the second half's floor is growth. A leak
+    /// that stops growing before the first sample leaves both floors equal, so
+    /// the structural bounds below stay beside this rule; they are what catches
+    /// such a leak.
+    fn owner_floors_hold(&self) -> Result<(), String> {
+        let (early, late) = self.samples.split_at(self.samples.len() / 2);
+        let floors = |samples: &[Sample]| {
+            let mut floors = owner_dimensions(samples[0].retained);
+            for sample in samples {
+                for (floor, (_, value)) in floors.iter_mut().zip(owner_dimensions(sample.retained))
+                {
+                    floor.1 = floor.1.min(value);
+                }
+            }
+            floors
+        };
+        for ((owner, first), (_, second)) in floors(early).into_iter().zip(floors(late)) {
+            if second > first {
+                return Err(format!(
+                    "{}: retained {owner} grew with operation count: a floor of {first} over the \
+                     first half, {second} over the second",
+                    self.name
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn plateaus(&self) -> Result<(), String> {
+        let (early, late) = self.floors();
+        let allowed = Self::allowance(early);
+        if late > early + allowed {
+            let per_operation = allowed.div_ceil(self.second_half_operations().max(1));
+            return Err(format!(
+                "{}: the retained floor grew with operation count: {early} over the first half, \
+                 {late} over the second, {allowed} allowed, which is {per_operation} bytes per \
+                 operation of the second half",
+                self.name
+            ));
+        }
+        self.owner_floors_hold()?;
+        let first = self.samples[0].retained;
+        for sample in &self.samples {
+            if let Some(owner) = grown_owner(first, sample.retained) {
+                return Err(format!(
+                    "{}: retained {owner} left their warmed bound at {} operations: {:?} after {:?}",
+                    self.name, sample.operations, sample.retained, first
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn json(&self) -> String {
+        let mut out = String::new();
+        let _ = write!(
+            out,
+            "{{\"workload\":\"{}\",\"elapsedMs\":{},",
+            self.name, self.elapsed_ms
+        );
+        if let Some(outcomes) = &self.outcomes {
+            let _ = write!(
+                out,
+                "\"outcomes\":{{\"completed\":{},\"withdrawnDuringCheck\":{},\
+                 \"withdrawnBeforePublication\":{}}},",
+                outcomes.completed,
+                outcomes.withdrawn_during_check,
+                outcomes.withdrawn_before_publication
+            );
+        }
+        out.push_str("\"samples\":[");
+        for (index, sample) in self.samples.iter().enumerate() {
+            let separator = if index == 0 { "" } else { "," };
+            let arenas = sample.retained.arenas;
+            let _ = write!(
+                out,
+                "{separator}{{\"operations\":{},\"liveBytes\":{},\"moduleInputs\":{},\
+                 \"traitTables\":{},\"arenaTexts\":{},\"arenaSources\":{},\"arenaModules\":{},\
+                 \"arenaPrograms\":{},\"arenaRoles\":{},\"arenaRoots\":{},\"arenaCacheCells\":{},\
+                 \"arenaBuckets\":{},\"arenaFreeSlots\":{},\"arenaLogicalCapacity\":{}",
+                sample.operations,
+                sample.live_bytes,
+                sample.retained.module_inputs,
+                sample.retained.trait_tables,
+                arenas.texts,
+                arenas.sources,
+                arenas.modules,
+                arenas.programs,
+                arenas.roles,
+                arenas.roots,
+                arenas.cache_cells,
+                arenas.buckets,
+                arenas.free_slots,
+                arenas.logical_capacity,
+            );
+            let json_names: [&str; 26] = [
+                "semanticArchives",
+                "inferenceBodies",
+                "inferenceRetirementBills",
+                "frozenBodies",
+                "linearityResults",
+                "linearityRetirementBills",
+                "effectResults",
+                "effectRetirementBills",
+                "reachResults",
+                "reachRetirementBills",
+                "determinismResults",
+                "determinismRetirementBills",
+                "shapeResults",
+                "assemblyInputs",
+                "coordinateData",
+                "identityBindings",
+                "projections",
+                "assemblyWorldAnchors",
+                "namespaceAnchors",
+                "projectionWorldAnchors",
+                "projectionCoordinateAnchors",
+                "initialCatalogs",
+                "catalogFacts",
+                "initialCatalogVersions",
+                "catalogWorldAnchors",
+                "catalogCoordinateAnchors",
+            ];
+            for (owner, (_, count)) in json_names
+                .into_iter()
+                .zip(semantic_dimensions(sample.retained.semantic))
+            {
+                let _ = write!(out, ",\"{owner}\":{count}");
+            }
+            out.push('}');
+        }
+        out.push_str("]}");
+        out
+    }
+}
+
 /// What the withdrawn edits came to, classified from each exact result and
 /// from whether the withdrawal reached a running operation, never from the
 /// fact of an error.
@@ -204,6 +415,47 @@ struct Withdrawals {
     completed: usize,
     withdrawn_during_check: usize,
     withdrawn_before_publication: usize,
+}
+
+fn live_bytes() -> usize {
+    LIVE.load(Ordering::Relaxed)
+}
+
+/// Small modules on purpose: this measures what a session retains per
+/// operation, not how long one check takes. A one-token edit re-checks the
+/// whole program today, so every function here is one the gate pays for.
+fn library(index: usize, functions: usize) -> String {
+    let mut source = String::new();
+    let _ = writeln!(source, "struct StepValue{index} {{ value: Int }}");
+    let _ = writeln!(source);
+    for step in 0..functions {
+        let _ = writeln!(source, "pub fn step{step}(x: Int) -> Int {{");
+        let _ = writeln!(
+            source,
+            "    let y = StepValue{index}(value: x).value + {step}"
+        );
+        let _ = writeln!(source, "    if y > 0 {{ y * 2 }} else {{ y - 1 }}");
+        let _ = writeln!(source, "}}");
+        let _ = writeln!(source);
+    }
+    source.pop();
+    source
+}
+
+fn entry(modules: usize) -> String {
+    let mut source = String::new();
+    for module in 0..modules {
+        let _ = writeln!(source, "import lib{module}");
+    }
+    let _ = writeln!(source);
+    let _ = writeln!(source, "fn main() uses io {{");
+    let _ = writeln!(source, "    var total = 0");
+    for module in 0..modules {
+        let _ = writeln!(source, "    total += lib{module}.step0({module})");
+    }
+    let _ = writeln!(source, "    print(\"{{total}}\")");
+    let _ = writeln!(source, "}}");
+    source
 }
 
 /// The owner dimension that left its warmed bound, if any. With the live
@@ -503,178 +755,6 @@ fn owner_dimensions(retained: RetainedCounts) -> [(&'static str, u64); 38] {
     ]
 }
 
-impl Measurement {
-    /// The floor growth the byte rule tolerates over the window, which is also
-    /// the smallest sustained growth it can detect: the rule bounds growth per
-    /// window, and a leak below the allowance divided by the second half's
-    /// operations is invisible to it.
-    fn allowance(early_floor: usize) -> usize {
-        early_floor / 64 + 65_536
-    }
-
-    fn second_half_operations(&self) -> usize {
-        let (early, late) = self.samples.split_at(self.samples.len() / 2);
-        let at = |samples: &[Sample]| samples.last().map_or(0, |sample| sample.operations);
-        at(late).saturating_sub(at(early))
-    }
-
-    /// The plateau rule: doubling the operations behind a sample must not
-    /// materially raise what is retained, which needs no absolute ceiling.
-    ///
-    /// It compares floors, not individual samples. Retained bytes are bimodal
-    /// in the workloads whose operations sometimes leave a warm candidate
-    /// behind and sometimes refuse before making one, so any single sample says
-    /// as much about which kind of operation it followed as about retention. A
-    /// leak raises the floor of that distribution; a warm candidate does not.
-    fn floors(&self) -> (usize, usize) {
-        let (early, late) = self.samples.split_at(self.samples.len() / 2);
-        let floor = |samples: &[Sample]| {
-            samples
-                .iter()
-                .map(|sample| sample.live_bytes)
-                .min()
-                .expect("a non-empty half")
-        };
-        (floor(early), floor(late))
-    }
-
-    /// The same rule for every owner count and the logical capacity, with no
-    /// allowance: one record more on the second half's floor is growth. A leak
-    /// that stops growing before the first sample leaves both floors equal, so
-    /// the structural bounds below stay beside this rule; they are what catches
-    /// such a leak.
-    fn owner_floors_hold(&self) -> Result<(), String> {
-        let (early, late) = self.samples.split_at(self.samples.len() / 2);
-        let floors = |samples: &[Sample]| {
-            let mut floors = owner_dimensions(samples[0].retained);
-            for sample in samples {
-                for (floor, (_, value)) in floors.iter_mut().zip(owner_dimensions(sample.retained))
-                {
-                    floor.1 = floor.1.min(value);
-                }
-            }
-            floors
-        };
-        for ((owner, first), (_, second)) in floors(early).into_iter().zip(floors(late)) {
-            if second > first {
-                return Err(format!(
-                    "{}: retained {owner} grew with operation count: a floor of {first} over the \
-                     first half, {second} over the second",
-                    self.name
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn plateaus(&self) -> Result<(), String> {
-        let (early, late) = self.floors();
-        let allowed = Self::allowance(early);
-        if late > early + allowed {
-            let per_operation = allowed.div_ceil(self.second_half_operations().max(1));
-            return Err(format!(
-                "{}: the retained floor grew with operation count: {early} over the first half, \
-                 {late} over the second, {allowed} allowed, which is {per_operation} bytes per \
-                 operation of the second half",
-                self.name
-            ));
-        }
-        self.owner_floors_hold()?;
-        let first = self.samples[0].retained;
-        for sample in &self.samples {
-            if let Some(owner) = grown_owner(first, sample.retained) {
-                return Err(format!(
-                    "{}: retained {owner} left their warmed bound at {} operations: {:?} after {:?}",
-                    self.name, sample.operations, sample.retained, first
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn json(&self) -> String {
-        let mut out = String::new();
-        let _ = write!(
-            out,
-            "{{\"workload\":\"{}\",\"elapsedMs\":{},",
-            self.name, self.elapsed_ms
-        );
-        if let Some(outcomes) = &self.outcomes {
-            let _ = write!(
-                out,
-                "\"outcomes\":{{\"completed\":{},\"withdrawnDuringCheck\":{},\
-                 \"withdrawnBeforePublication\":{}}},",
-                outcomes.completed,
-                outcomes.withdrawn_during_check,
-                outcomes.withdrawn_before_publication
-            );
-        }
-        out.push_str("\"samples\":[");
-        for (index, sample) in self.samples.iter().enumerate() {
-            let separator = if index == 0 { "" } else { "," };
-            let arenas = sample.retained.arenas;
-            let _ = write!(
-                out,
-                "{separator}{{\"operations\":{},\"liveBytes\":{},\"moduleInputs\":{},\
-                 \"traitTables\":{},\"arenaTexts\":{},\"arenaSources\":{},\"arenaModules\":{},\
-                 \"arenaPrograms\":{},\"arenaRoles\":{},\"arenaRoots\":{},\"arenaCacheCells\":{},\
-                 \"arenaBuckets\":{},\"arenaFreeSlots\":{},\"arenaLogicalCapacity\":{}",
-                sample.operations,
-                sample.live_bytes,
-                sample.retained.module_inputs,
-                sample.retained.trait_tables,
-                arenas.texts,
-                arenas.sources,
-                arenas.modules,
-                arenas.programs,
-                arenas.roles,
-                arenas.roots,
-                arenas.cache_cells,
-                arenas.buckets,
-                arenas.free_slots,
-                arenas.logical_capacity,
-            );
-            let json_names: [&str; 26] = [
-                "semanticArchives",
-                "inferenceBodies",
-                "inferenceRetirementBills",
-                "frozenBodies",
-                "linearityResults",
-                "linearityRetirementBills",
-                "effectResults",
-                "effectRetirementBills",
-                "reachResults",
-                "reachRetirementBills",
-                "determinismResults",
-                "determinismRetirementBills",
-                "shapeResults",
-                "assemblyInputs",
-                "coordinateData",
-                "identityBindings",
-                "projections",
-                "assemblyWorldAnchors",
-                "namespaceAnchors",
-                "projectionWorldAnchors",
-                "projectionCoordinateAnchors",
-                "initialCatalogs",
-                "catalogFacts",
-                "initialCatalogVersions",
-                "catalogWorldAnchors",
-                "catalogCoordinateAnchors",
-            ];
-            for (owner, (_, count)) in json_names
-                .into_iter()
-                .zip(semantic_dimensions(sample.retained.semantic))
-            {
-                let _ = write!(out, ",\"{owner}\":{count}");
-            }
-            out.push('}');
-        }
-        out.push_str("]}");
-        out
-    }
-}
-
 /// Runs `step` `cycles` times, recording what the session retains at thirty-two
 /// intervals over what follows the warmup.
 ///
@@ -937,37 +1017,6 @@ fn file_cycling(project: &Project, cycles: usize) -> Measurement {
     )
 }
 
-const OUTSIDE_FILE: &str = include_str!(
-    "fixtures/embedded/programs/retention/an_outside_file_anchors_a_buffer_session-01.wzi"
-);
-
-const OUTSIDE_BUFFERS: [&str; 8] = [
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-01.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-02.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-03.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-04.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-05.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-06.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-07.wzi"
-    ),
-    include_str!(
-        "fixtures/embedded/programs/retention/a_buffer_outside_the_project_has_its_own_session-08.wzi"
-    ),
-];
-
 /// Editor buffers opened and closed as the language service handles them. A
 /// buffer over a file the program already holds is committed as an edit when
 /// it opens, and closing it reloads the project from disk and refreshes the
@@ -1026,6 +1075,24 @@ fn counts() -> [usize; 7] {
         [100_000, 100_000, 25_000, 25_000, 50_000, 25_000, 50_000]
     } else {
         [2_000, 500, 1_000, 300, 600, 200, 200]
+    }
+}
+
+fn synthetic(
+    bytes: impl Fn(usize) -> usize,
+    retained: impl Fn(usize) -> RetainedCounts,
+) -> Measurement {
+    Measurement {
+        name: "synthetic",
+        elapsed_ms: 0,
+        outcomes: None,
+        samples: (1..=16)
+            .map(|step| Sample {
+                operations: step * 1_000,
+                live_bytes: bytes(step),
+                retained: retained(step),
+            })
+            .collect(),
     }
 }
 
@@ -1146,71 +1213,6 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
     assert_eq!(session.revision(&file).unwrap(), Some(before + 2));
 }
 
-/// A warmed session at every arena bound, so one more of anything trips it.
-const WARMED: RetainedCounts = RetainedCounts {
-    module_inputs: 10,
-    trait_tables: 5,
-    semantic: RetainedSemanticOwners {
-        archives: 2,
-        inference_bodies: 10,
-        inference_retirement_bills: 10,
-        frozen_bodies: 10,
-        linearity_results: 10,
-        linearity_retirement_bills: 10,
-        effect_results: 10,
-        effect_retirement_bills: 10,
-        reach_results: 10,
-        reach_retirement_bills: 10,
-        determinism_results: 10,
-        determinism_retirement_bills: 10,
-        shape_results: 10,
-        assembly_inputs: 2,
-        coordinate_data: 2,
-        identity_bindings: 2,
-        projections: 10,
-        assembly_world_anchors: 2,
-        namespace_anchors: 10,
-        projection_world_anchors: 10,
-        projection_coordinate_anchors: 10,
-        initial_catalogs: 2,
-        catalog_facts: 2,
-        initial_catalog_versions: 10,
-        catalog_world_anchors: 2,
-        catalog_coordinate_anchors: 2,
-    },
-    arenas: ArenaCounts {
-        texts: 3 * 10 + 11,
-        sources: 11,
-        modules: 11,
-        programs: 2,
-        roles: 0,
-        roots: 2,
-        cache_cells: 4 * 11 + 2,
-        buckets: 41 + 2,
-        free_slots: 3,
-        // Every live text, source, module, program and root, and the three free slots.
-        logical_capacity: 41 + 11 + 11 + 2 + 2 + 3,
-    },
-};
-
-fn synthetic(
-    bytes: impl Fn(usize) -> usize,
-    retained: impl Fn(usize) -> RetainedCounts,
-) -> Measurement {
-    Measurement {
-        name: "synthetic",
-        elapsed_ms: 0,
-        outcomes: None,
-        samples: (1..=16)
-            .map(|step| Sample {
-                operations: step * 1_000,
-                live_bytes: bytes(step),
-                retained: retained(step),
-            })
-            .collect(),
-    }
-}
-
 /// The plateau rule has to be able to fail, or it measures nothing.
 #[test]
 fn the_plateau_rule_rejects_linear_growth() {
@@ -1247,8 +1249,6 @@ fn the_byte_rule_detects_growth_past_its_allowance_and_nothing_below_it() {
         "{error}"
     );
 }
-
-type Grow = fn(&mut RetainedCounts);
 
 /// Every owner dimension the session reports is gated, and the failure names it.
 #[test]

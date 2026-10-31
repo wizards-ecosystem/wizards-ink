@@ -1,13 +1,14 @@
 mod call_depth_reference;
 
-use call_depth_reference::{
-    Adapter, Cause, Event, Failure, Kind, Observation, Origin, Role, Variant, scenarios, simulate,
-};
 use wizc::authority::Launch;
 use wizc::execution::{ExecutionOptions, ExecutionProfile, FailureCause, FailureSite, TaskKey};
 use wizc::interp::{self, Panic};
 use wizc::project;
 use wizc::runtime::{ProductionDriver, RuntimeDriver, SimulationDriver};
+
+use call_depth_reference::{
+    Adapter, Cause, Event, Failure, Kind, Observation, Origin, Role, Variant, scenarios, simulate,
+};
 
 const IDS: [&str; 14] = [
     "entry_zero_and_one",

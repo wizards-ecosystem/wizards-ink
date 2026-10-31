@@ -1,5 +1,6 @@
-use super::*;
 use crate::vm::code::{Mode as OperandMode, Operand, Root};
+
+use super::*;
 
 impl Compiler<'_> {
     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {

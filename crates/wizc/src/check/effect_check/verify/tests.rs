@@ -1,72 +1,13 @@
 use super::*;
+
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::ast::{ExprId, ItemId};
 use crate::check::effect_check::FnEffects;
 use crate::check::types::{ModuleId, Ty};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-use std::cell::{Cell, RefCell};
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-fn effects(world: &World, paths: &[&str]) -> EffectSet {
-    EffectSet::of(paths.iter().map(|path| world.effects.lookup(path).unwrap()))
-}
-
-fn function_info(is_pub: bool, declared_effects: EffectSet) -> world::FnInfo {
-    world::FnInfo {
-        module: ModuleId(world::STD_MODULES as u32),
-        site: ItemId::Item(0),
-        name: "sample".to_owned(),
-        name_span: Span::new(0, 6),
-        docs: String::new(),
-        generics: 0,
-        generic_names: Vec::new(),
-        bounds: Vec::new(),
-        witnesses: Vec::new(),
-        conformance: None,
-        params: Vec::new(),
-        ret: Ty::unit(),
-        declared_effects,
-        uses_span: Some(Span::new(10, 17)),
-        sig_end: 10,
-        effect_params: Vec::new(),
-        body: ExprId(0),
-        is_pub,
-        span: Span::new(0, 20),
-    }
-}
-
-fn clause_fixture(
-    exercised: &[&str],
-) -> (World, EffectAnalysis, Vec<ModuleTables>, Vec<TableStorage>) {
-    let mut world = World::new();
-    world.builtins.clear();
-    let ground = effects(&world, exercised);
-    world.fns.push(function_info(false, EffectSet::new()));
-    let summary = FnEffects {
-        ground,
-        ..FnEffects::default()
-    };
-    let mut analysis = EffectAnalysis::default();
-    analysis.fns.push(summary);
-    (
-        world,
-        analysis,
-        vec![ModuleTables::default()],
-        vec![TableStorage::default()],
-    )
-}
 
 #[derive(Clone, Copy)]
 enum Stop {
@@ -167,6 +108,67 @@ impl Budget for FaultBudget {
         }
         Ok(())
     }
+}
+
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn effects(world: &World, paths: &[&str]) -> EffectSet {
+    EffectSet::of(paths.iter().map(|path| world.effects.lookup(path).unwrap()))
+}
+
+fn function_info(is_pub: bool, declared_effects: EffectSet) -> world::FnInfo {
+    world::FnInfo {
+        module: ModuleId(world::STD_MODULES as u32),
+        site: ItemId::Item(0),
+        name: "sample".to_owned(),
+        name_span: Span::new(0, 6),
+        docs: String::new(),
+        generics: 0,
+        generic_names: Vec::new(),
+        bounds: Vec::new(),
+        witnesses: Vec::new(),
+        conformance: None,
+        params: Vec::new(),
+        ret: Ty::unit(),
+        declared_effects,
+        uses_span: Some(Span::new(10, 17)),
+        sig_end: 10,
+        effect_params: Vec::new(),
+        body: ExprId(0),
+        is_pub,
+        span: Span::new(0, 20),
+    }
+}
+
+fn clause_fixture(
+    exercised: &[&str],
+) -> (World, EffectAnalysis, Vec<ModuleTables>, Vec<TableStorage>) {
+    let mut world = World::new();
+    world.builtins.clear();
+    let ground = effects(&world, exercised);
+    world.fns.push(function_info(false, EffectSet::new()));
+    let summary = FnEffects {
+        ground,
+        ..FnEffects::default()
+    };
+    let mut analysis = EffectAnalysis::default();
+    analysis.fns.push(summary);
+    (
+        world,
+        analysis,
+        vec![ModuleTables::default()],
+        vec![TableStorage::default()],
+    )
 }
 
 fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: Stop) {

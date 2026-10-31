@@ -1,8 +1,3 @@
-use serde_json::json;
-use wizc::compiler_control::CompilerProfile;
-
-use super::*;
-
 #[path = "tests/answers.rs"]
 mod answers;
 #[path = "tests/catalogue.rs"]
@@ -11,6 +6,11 @@ mod catalogue;
 mod limits;
 #[path = "tests/service.rs"]
 mod service;
+
+use super::*;
+
+use serde_json::json;
+use wizc::compiler_control::CompilerProfile;
 
 pub(super) fn open(service: &mut Service, file: &Path) {
     service

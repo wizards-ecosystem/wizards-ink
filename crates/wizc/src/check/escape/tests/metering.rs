@@ -1,9 +1,166 @@
-use super::super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-use crate::span::Span;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+use crate::span::Span;
+
+use super::super::*;
+
+#[derive(Clone, Copy)]
+enum ProducerStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtElementAdmission {
+    control: CompilerControl,
+    admissions: Cell<usize>,
+    stop: ProducerStop,
+}
+
+impl Budget for StopAtElementAdmission {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        let admission = self.admissions.get() + 1;
+        self.admissions.set(admission);
+        if admission == 2 {
+            match self.stop {
+                ProducerStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::Invalidated));
+                }
+                ProducerStop::Cancel => {
+                    assert!(self.control.cancel_handle().cancel());
+                }
+                ProducerStop::Panic => panic!("escape result element admission"),
+            }
+        }
+        self.control.charge(CompilerUsage {
+            work,
+            ..CompilerUsage::default()
+        })
+    }
+}
+
+struct PendingProbe {
+    dropped: Rc<Cell<usize>>,
+}
+
+impl Drop for PendingProbe {
+    fn drop(&mut self) {
+        self.dropped.set(self.dropped.get() + 1);
+    }
+}
+
+impl FixedRetirement for PendingProbe {
+    const RETIREMENT_WORK: u64 = 2;
+}
+
+impl Retirement for PendingProbe {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(Self::RETIREMENT_WORK)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PendingStopTarget {
+    Admission(usize),
+    Poll(usize),
+}
+
+struct PendingStopBudget {
+    control: CompilerControl,
+    target: Option<PendingStopTarget>,
+    stop: ProducerStop,
+    admissions: Cell<usize>,
+    polls: Cell<usize>,
+}
+
+impl PendingStopBudget {
+    fn success() -> Self {
+        Self {
+            control: CompilerControl::new(Default::default()),
+            target: None,
+            stop: ProducerStop::Error,
+            admissions: Cell::new(0),
+            polls: Cell::new(0),
+        }
+    }
+
+    fn stopping(target: PendingStopTarget, stop: ProducerStop) -> Self {
+        Self {
+            target: Some(target),
+            stop,
+            ..Self::success()
+        }
+    }
+
+    fn inject(&self) -> Result<(), CompilerError> {
+        match self.stop {
+            ProducerStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            ProducerStop::Cancel => {
+                assert!(self.control.cancel_handle().cancel());
+                self.control.poll()
+            }
+            ProducerStop::Panic => panic!("injected escape pending stop"),
+        }
+    }
+}
+
+impl Budget for PendingStopBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if matches!(self.target, Some(PendingStopTarget::Poll(target)) if target == poll) {
+            return self.inject();
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        let admission = self.admissions.get() + 1;
+        self.admissions.set(admission);
+        if matches!(
+            self.target,
+            Some(PendingStopTarget::Admission(target)) if target == admission
+        ) {
+            if matches!(self.stop, ProducerStop::Cancel) {
+                self.control.admit_retirement(work)?;
+            }
+            return self.inject();
+        }
+        self.control.admit_retirement(work)
+    }
+}
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -35,6 +192,41 @@ fn walk(budget: &dyn Budget, module: &ast::Module, body: ExprId) -> Result<bool,
     };
     walk.expr(body)?;
     Ok(walk.escapes)
+}
+
+fn pending_probe_run(
+    budget: &PendingStopBudget,
+    created: &Cell<usize>,
+    dropped: &Rc<Cell<usize>>,
+    creation_admissions: &RefCell<Vec<usize>>,
+) -> Result<(), CompilerError> {
+    let mut pending = Pending::new(budget)?;
+    for _ in 0..2 {
+        pending.push(|| {
+            creation_admissions
+                .borrow_mut()
+                .push(budget.admissions.get());
+            created.set(created.get() + 1);
+            PendingProbe {
+                dropped: Rc::clone(dropped),
+            }
+        })?;
+    }
+    drop(pending.pop()?);
+    pending.finish()
+}
+
+fn assert_pending_stop(stop: ProducerStop, result: std::thread::Result<Result<(), CompilerError>>) {
+    match (stop, result) {
+        (ProducerStop::Error, Ok(result)) => {
+            assert_eq!(result, Err(CompilerError::Invalidated));
+        }
+        (ProducerStop::Cancel, Ok(result)) => {
+            assert_eq!(result, Err(CompilerError::Cancelled));
+        }
+        (ProducerStop::Panic, Err(_)) => {}
+        _ => panic!("unexpected escape pending outcome"),
+    }
 }
 
 #[test]
@@ -227,57 +419,6 @@ fn empty_and_nonplain_parameters_do_not_visit_an_unused_body() {
     assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
 }
 
-#[derive(Clone, Copy)]
-enum ProducerStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct StopAtElementAdmission {
-    control: CompilerControl,
-    admissions: Cell<usize>,
-    stop: ProducerStop,
-}
-
-impl Budget for StopAtElementAdmission {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        let admission = self.admissions.get() + 1;
-        self.admissions.set(admission);
-        if admission == 2 {
-            match self.stop {
-                ProducerStop::Error => {
-                    return Err(self.control.stop_error(CompilerError::Invalidated));
-                }
-                ProducerStop::Cancel => {
-                    assert!(self.control.cancel_handle().cancel());
-                }
-                ProducerStop::Panic => panic!("escape result element admission"),
-            }
-        }
-        self.control.charge(CompilerUsage {
-            work,
-            ..CompilerUsage::default()
-        })
-    }
-}
-
 #[test]
 fn nonescaping_result_elements_are_admitted_before_their_analysis() {
     let mut module = ast::Module::default();
@@ -331,145 +472,6 @@ fn nonescaping_result_elements_are_admitted_before_their_analysis() {
             }
         }
         assert_eq!(budget.admissions.get(), 2);
-    }
-}
-
-struct PendingProbe {
-    dropped: Rc<Cell<usize>>,
-}
-
-impl Drop for PendingProbe {
-    fn drop(&mut self) {
-        self.dropped.set(self.dropped.get() + 1);
-    }
-}
-
-impl FixedRetirement for PendingProbe {
-    const RETIREMENT_WORK: u64 = 2;
-}
-
-impl Retirement for PendingProbe {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(Self::RETIREMENT_WORK)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum PendingStopTarget {
-    Admission(usize),
-    Poll(usize),
-}
-
-struct PendingStopBudget {
-    control: CompilerControl,
-    target: Option<PendingStopTarget>,
-    stop: ProducerStop,
-    admissions: Cell<usize>,
-    polls: Cell<usize>,
-}
-
-impl PendingStopBudget {
-    fn success() -> Self {
-        Self {
-            control: CompilerControl::new(Default::default()),
-            target: None,
-            stop: ProducerStop::Error,
-            admissions: Cell::new(0),
-            polls: Cell::new(0),
-        }
-    }
-
-    fn stopping(target: PendingStopTarget, stop: ProducerStop) -> Self {
-        Self {
-            target: Some(target),
-            stop,
-            ..Self::success()
-        }
-    }
-
-    fn inject(&self) -> Result<(), CompilerError> {
-        match self.stop {
-            ProducerStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            ProducerStop::Cancel => {
-                assert!(self.control.cancel_handle().cancel());
-                self.control.poll()
-            }
-            ProducerStop::Panic => panic!("injected escape pending stop"),
-        }
-    }
-}
-
-impl Budget for PendingStopBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if matches!(self.target, Some(PendingStopTarget::Poll(target)) if target == poll) {
-            return self.inject();
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        let admission = self.admissions.get() + 1;
-        self.admissions.set(admission);
-        if matches!(
-            self.target,
-            Some(PendingStopTarget::Admission(target)) if target == admission
-        ) {
-            if matches!(self.stop, ProducerStop::Cancel) {
-                self.control.admit_retirement(work)?;
-            }
-            return self.inject();
-        }
-        self.control.admit_retirement(work)
-    }
-}
-
-fn pending_probe_run(
-    budget: &PendingStopBudget,
-    created: &Cell<usize>,
-    dropped: &Rc<Cell<usize>>,
-    creation_admissions: &RefCell<Vec<usize>>,
-) -> Result<(), CompilerError> {
-    let mut pending = Pending::new(budget)?;
-    for _ in 0..2 {
-        pending.push(|| {
-            creation_admissions
-                .borrow_mut()
-                .push(budget.admissions.get());
-            created.set(created.get() + 1);
-            PendingProbe {
-                dropped: Rc::clone(dropped),
-            }
-        })?;
-    }
-    drop(pending.pop()?);
-    pending.finish()
-}
-
-fn assert_pending_stop(stop: ProducerStop, result: std::thread::Result<Result<(), CompilerError>>) {
-    match (stop, result) {
-        (ProducerStop::Error, Ok(result)) => {
-            assert_eq!(result, Err(CompilerError::Invalidated));
-        }
-        (ProducerStop::Cancel, Ok(result)) => {
-            assert_eq!(result, Err(CompilerError::Cancelled));
-        }
-        (ProducerStop::Panic, Err(_)) => {}
-        _ => panic!("unexpected escape pending outcome"),
     }
 }
 

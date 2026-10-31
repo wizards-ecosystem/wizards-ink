@@ -6,16 +6,21 @@ mod unifier;
 mod unify;
 mod walk;
 
+pub(in crate::check) use materialize::PrepaidText;
+pub(crate) use unifier::UnifierStorage;
+pub(in crate::check) use walk::PrepaidTy;
+
 use std::fmt;
 
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::numeric::{FloatKind, IntKind};
 
-pub(in crate::check) use materialize::PrepaidText;
 use materialize::{Controlled, Ordinary, Producer, ordinary};
-pub(crate) use unifier::UnifierStorage;
-pub(in crate::check) use walk::PrepaidTy;
+
+/// How many nodes an inferred type may have ([ADR-0121]): far above anything a
+/// program writes, well below what makes the checker crawl.
+pub const MAX_TYPE_NODES: usize = 512;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StructId(pub u32);
@@ -75,71 +80,6 @@ pub enum Ty {
     Enum(EnumId, Vec<Self>),
     Param(u32),
     Var(u32),
-}
-
-/// What a call of a function type may exercise
-/// ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) section 4): a row of
-/// nominal effects. Rows are ordered by inclusion, and that is the only
-/// subtyping; two types equal only when their rows are equal.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub enum Row {
-    /// Bare at the top of a declared parameter's type: whatever the argument does.
-    Forwarded,
-    /// At most these effects. Bare anywhere else is the empty row.
-    Uses(EffectRow),
-    /// Not yet known: unified like a type variable, and solved from the
-    /// function values that reach it.
-    Var(u32),
-}
-
-/// A canonical set of nominal effects, in identity order. Empty is authority-free.
-#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
-pub struct EffectRow(Option<std::sync::Arc<[crate::check::effects::EffectId]>>);
-
-impl EffectRow {
-    pub fn free() -> Self {
-        Self(None)
-    }
-
-    /// The row of `effects`, which are canonical and in identity order.
-    pub fn of(effects: &[crate::check::effects::EffectId]) -> Self {
-        if effects.is_empty() {
-            return Self(None);
-        }
-        Self(Some(effects.into()))
-    }
-
-    pub fn effects(&self) -> &[crate::check::effects::EffectId] {
-        self.0.as_deref().unwrap_or(&[])
-    }
-
-    pub fn is_free(&self) -> bool {
-        self.0.is_none()
-    }
-
-    /// Whether the row owns an allocation, which its type retires with it.
-    pub(in crate::check) fn is_owned(&self) -> bool {
-        self.0.is_some()
-    }
-}
-
-impl Row {
-    pub fn free() -> Self {
-        Self::Uses(EffectRow::free())
-    }
-
-    /// The units a type retires for this row beyond its function node.
-    pub(crate) fn retirement_work(&self) -> usize {
-        usize::from(matches!(self, Self::Uses(row) if row.is_owned()))
-    }
-
-    /// The work to compare or hash this row.
-    pub(crate) fn work(&self) -> usize {
-        match self {
-            Self::Uses(row) => row.effects().len(),
-            Self::Forwarded | Self::Var(_) => 0,
-        }
-    }
 }
 
 impl Ty {
@@ -291,41 +231,70 @@ impl Ty {
     }
 }
 
-/// Renames the effects of a row, keeping it in identity order.
-pub(in crate::check) fn rebind_row(
-    budget: &dyn Budget,
-    mut effects: impl FnMut(
-        crate::check::effects::EffectId,
-    ) -> Result<crate::check::effects::EffectId, CompilerError>,
-) -> impl FnMut(&Row) -> Result<Row, CompilerError> {
-    move |row| {
-        let Row::Uses(row) = row else {
-            return Ok(row.clone());
-        };
-        if row.is_free() {
-            return Ok(Row::free());
+/// What a call of a function type may exercise
+/// ([ADR-0037](../../../../docs/decisions/0037-surface-forks.md) section 4): a row of
+/// nominal effects. Rows are ordered by inclusion, and that is the only
+/// subtyping; two types equal only when their rows are equal.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Row {
+    /// Bare at the top of a declared parameter's type: whatever the argument does.
+    Forwarded,
+    /// At most these effects. Bare anywhere else is the empty row.
+    Uses(EffectRow),
+    /// Not yet known: unified like a type variable, and solved from the
+    /// function values that reach it.
+    Var(u32),
+}
+
+impl Row {
+    pub fn free() -> Self {
+        Self::Uses(EffectRow::free())
+    }
+
+    /// The units a type retires for this row beyond its function node.
+    pub(crate) fn retirement_work(&self) -> usize {
+        usize::from(matches!(self, Self::Uses(row) if row.is_owned()))
+    }
+
+    /// The work to compare or hash this row.
+    pub(crate) fn work(&self) -> usize {
+        match self {
+            Self::Uses(row) => row.effects().len(),
+            Self::Forwarded | Self::Var(_) => 0,
         }
-        budget.nodes(1)?;
-        let mut renamed = Vec::new();
-        crate::compiler_control::materialize::reserve_vec(
-            budget,
-            &mut renamed,
-            &mut 0,
-            row.effects().len(),
-        )?;
-        for &effect in row.effects() {
-            budget.work(1)?;
-            renamed.push(effects(effect)?);
-        }
-        budget.sort(renamed.len() as u64, 4)?;
-        renamed.sort_unstable();
-        Ok(Row::Uses(EffectRow::of(&renamed)))
     }
 }
 
-/// How many nodes an inferred type may have ([ADR-0121]): far above anything a
-/// program writes, well below what makes the checker crawl.
-pub const MAX_TYPE_NODES: usize = 512;
+/// A canonical set of nominal effects, in identity order. Empty is authority-free.
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
+pub struct EffectRow(Option<std::sync::Arc<[crate::check::effects::EffectId]>>);
+
+impl EffectRow {
+    pub fn free() -> Self {
+        Self(None)
+    }
+
+    /// The row of `effects`, which are canonical and in identity order.
+    pub fn of(effects: &[crate::check::effects::EffectId]) -> Self {
+        if effects.is_empty() {
+            return Self(None);
+        }
+        Self(Some(effects.into()))
+    }
+
+    pub fn effects(&self) -> &[crate::check::effects::EffectId] {
+        self.0.as_deref().unwrap_or(&[])
+    }
+
+    pub fn is_free(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Whether the row owns an allocation, which its type retires with it.
+    pub(in crate::check) fn is_owned(&self) -> bool {
+        self.0.is_some()
+    }
+}
 
 /// Unification over inference variables. `Never` and `Error` unify with anything
 /// without binding: divergence and prior errors never cascade.
@@ -342,13 +311,6 @@ pub struct Unifier {
     row_trail: Vec<(u32, Option<Row>)>,
     transactions: u32,
     term_heads: std::collections::HashMap<u64, u32>,
-}
-
-pub(super) struct UnifierCheckpoint {
-    bindings: usize,
-    trail: usize,
-    row_trail: usize,
-    depth: u32,
 }
 
 impl Unifier {
@@ -707,11 +669,6 @@ impl Unifier {
             .into_compatibility(&materializer)
     }
 
-    #[cfg(test)]
-    fn set(&mut self, var: u32, binding: Option<Ty>) {
-        ordinary(self.set_with(var, binding, &Ordinary, &UnifierStorage::empty()));
-    }
-
     /// Whether `a` and `b` could unify, without committing any bindings.
     pub fn probe(&self, a: &Ty, b: &Ty) -> bool {
         ordinary(self.probe_with(a, b, &Ordinary))
@@ -730,42 +687,18 @@ impl Unifier {
     ) -> Result<Ty, CompilerError> {
         self.join_with(left, right, &Controlled(budget))
     }
+
+    #[cfg(test)]
+    fn set(&mut self, var: u32, binding: Option<Ty>) {
+        ordinary(self.set_with(var, binding, &Ordinary, &UnifierStorage::empty()));
+    }
 }
 
-pub fn display(ty: &Ty, names: &dyn TypeNames) -> String {
-    ordinary(walk::write(ty, names, &Ordinary)).into_inner()
-}
-
-pub(crate) fn with_display_in<R>(
-    ty: &Ty,
-    names: &dyn TypeNames,
-    budget: &dyn Budget,
-    use_text: impl FnOnce(&str) -> Result<R, CompilerError>,
-) -> Result<R, CompilerError> {
-    walk::write(ty, names, &Controlled(budget))?.retire_with(&Controlled(budget), use_text)
-}
-
-pub(crate) fn display_for_parent_in(
-    ty: &Ty,
-    names: &dyn TypeNames,
-    budget: &dyn Budget,
-    permit: RetirementPermit,
-) -> Result<String, CompilerError> {
-    walk::write_to(
-        ty,
-        names,
-        &Controlled(budget),
-        PrepaidText::from_permit(permit),
-    )
-    .map(PrepaidText::into_inner)
-}
-
-pub(in crate::check) fn display_prepaid_in(
-    ty: &Ty,
-    names: &dyn TypeNames,
-    budget: &dyn Budget,
-) -> Result<materialize::PrepaidText, CompilerError> {
-    walk::write(ty, names, &Controlled(budget))
+pub(super) struct UnifierCheckpoint {
+    bindings: usize,
+    trail: usize,
+    row_trail: usize,
+    depth: u32,
 }
 
 pub trait TypeNames {
@@ -811,6 +744,74 @@ impl TypeNames for WithParams<'_> {
     fn effect_path(&self, id: crate::check::effects::EffectId) -> &str {
         self.names.effect_path(id)
     }
+}
+
+/// Renames the effects of a row, keeping it in identity order.
+pub(in crate::check) fn rebind_row(
+    budget: &dyn Budget,
+    mut effects: impl FnMut(
+        crate::check::effects::EffectId,
+    ) -> Result<crate::check::effects::EffectId, CompilerError>,
+) -> impl FnMut(&Row) -> Result<Row, CompilerError> {
+    move |row| {
+        let Row::Uses(row) = row else {
+            return Ok(row.clone());
+        };
+        if row.is_free() {
+            return Ok(Row::free());
+        }
+        budget.nodes(1)?;
+        let mut renamed = Vec::new();
+        crate::compiler_control::materialize::reserve_vec(
+            budget,
+            &mut renamed,
+            &mut 0,
+            row.effects().len(),
+        )?;
+        for &effect in row.effects() {
+            budget.work(1)?;
+            renamed.push(effects(effect)?);
+        }
+        budget.sort(renamed.len() as u64, 4)?;
+        renamed.sort_unstable();
+        Ok(Row::Uses(EffectRow::of(&renamed)))
+    }
+}
+
+pub fn display(ty: &Ty, names: &dyn TypeNames) -> String {
+    ordinary(walk::write(ty, names, &Ordinary)).into_inner()
+}
+
+pub(crate) fn with_display_in<R>(
+    ty: &Ty,
+    names: &dyn TypeNames,
+    budget: &dyn Budget,
+    use_text: impl FnOnce(&str) -> Result<R, CompilerError>,
+) -> Result<R, CompilerError> {
+    walk::write(ty, names, &Controlled(budget))?.retire_with(&Controlled(budget), use_text)
+}
+
+pub(crate) fn display_for_parent_in(
+    ty: &Ty,
+    names: &dyn TypeNames,
+    budget: &dyn Budget,
+    permit: RetirementPermit,
+) -> Result<String, CompilerError> {
+    walk::write_to(
+        ty,
+        names,
+        &Controlled(budget),
+        PrepaidText::from_permit(permit),
+    )
+    .map(PrepaidText::into_inner)
+}
+
+pub(in crate::check) fn display_prepaid_in(
+    ty: &Ty,
+    names: &dyn TypeNames,
+    budget: &dyn Budget,
+) -> Result<materialize::PrepaidText, CompilerError> {
+    walk::write(ty, names, &Controlled(budget))
 }
 
 #[cfg(test)]

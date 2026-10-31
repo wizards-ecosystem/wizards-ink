@@ -1,6 +1,55 @@
 use super::*;
+
 use crate::check::types::materialize::Controlled;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+
+struct CancelAt {
+    control: CompilerControl,
+    work: u64,
+}
+
+impl Budget for CancelAt {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().work == self.work {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct CancelAtStorage {
+    control: CompilerControl,
+    storage: u64,
+}
+
+impl Budget for CancelAtStorage {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().storage == self.storage {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
 
 fn limited(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -193,35 +242,6 @@ fn union_prepares_the_selected_replacement_before_mutation() {
     }
 }
 
-struct CancelAt {
-    control: CompilerControl,
-    work: u64,
-}
-
-struct CancelAtStorage {
-    control: CompilerControl,
-    storage: u64,
-}
-
-impl Budget for CancelAtStorage {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().storage == self.storage {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
 #[test]
 fn construction_and_first_growth_prepay_cancelled_retirement() {
     let construction = CancelAtStorage {
@@ -250,25 +270,6 @@ fn construction_and_first_growth_prepay_cancelled_retirement() {
         Err(CompilerError::Cancelled)
     ));
     assert_eq!(growth.control.usage().storage, 160);
-}
-
-impl Budget for CancelAt {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
 }
 
 #[test]

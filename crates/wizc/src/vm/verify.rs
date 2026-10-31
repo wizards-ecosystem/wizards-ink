@@ -6,9 +6,8 @@ mod ownership;
 mod places;
 mod representations;
 
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
 use crate::interp::ExecutionError;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use super::code::{
     Body, BodyId, Callee, CaptureSrc, CaptureStorage, CleanupPlan, Op, ParamMode, PlanKind,
@@ -43,276 +42,6 @@ impl Site {
         self.require((index as usize) < entries.len(), invariant)?;
         Ok(&entries[index as usize])
     }
-}
-
-pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
-    verify_enum_variant_arities(program)?;
-    let site = Site::default();
-    site.require(
-        u32::try_from(program.bodies.len()).is_ok(),
-        "body indices fit the bytecode representation",
-    )?;
-    site.require(
-        program.writebacks.first().is_some_and(Vec::is_empty),
-        "writeback entry zero is empty",
-    )?;
-    site.require(
-        program.cleanups.first() == Some(&CleanupPlan::EMPTY_SCOPE),
-        "plan entry zero is the empty scope plan",
-    )?;
-    site.require(
-        program.paths.first().is_some_and(Vec::is_empty),
-        "path entry zero is empty",
-    )?;
-    site.require(
-        u32::try_from(program.dictionary_calls.len()).is_ok(),
-        "dictionary declaration indices fit the bytecode representation",
-    )?;
-    for declaration in &program.dictionary_calls {
-        let &body = site.get(
-            &program.fns,
-            declaration.function.0,
-            "a dictionary declaration names an existing function",
-        )?;
-        let target = site.get(
-            &program.bodies,
-            body.0,
-            "a dictionary target names an existing body",
-        )?;
-        site.require(
-            declaration.params.len() == target.params.len(),
-            "a dictionary declaration supplies its target's total arity",
-        )?;
-        site.require(
-            declaration
-                .params
-                .iter()
-                .zip(&target.params)
-                .all(|(erased, concrete)| erased.mode == concrete.mode),
-            "dictionary parameter modes match the target",
-        )?;
-    }
-    for builtin in &program.builtins {
-        site.require(
-            builtin.first_inout == crate::check::world::builtin_first_inout(builtin.kind)
-                && builtin.first_read == crate::check::world::builtin_first_read(builtin.kind),
-            "a builtin declaration matches its canonical parameter mode",
-        )?;
-    }
-    for body in program
-        .fns
-        .iter()
-        .chain(&program.tests)
-        .chain(&program.consts)
-    {
-        site.get(&program.bodies, body.0, "a body map names an existing body")?;
-    }
-    site.require(
-        program.copy_fns.len() <= program.fns.len(),
-        "a function has at most one Copy body",
-    )?;
-    for (function, copy) in program.copy_fns.iter().enumerate() {
-        if let Some(copy) = copy {
-            site.require(
-                program.copy_of.get(copy) == Some(&program.fns[function]),
-                "a function's Copy body is planned from its general body",
-            )?;
-        }
-    }
-    for (default, &function) in &program.default_fns {
-        let general = site.get(
-            &program.fns,
-            function.0,
-            "a default body names an existing function",
-        )?;
-        let owner = site.get(
-            &program.bodies,
-            default.0,
-            "a default map names an existing body",
-        )?;
-        site.require(
-            owner.module == program.bodies[general.0 as usize].module
-                && program
-                    .copy_of
-                    .get(default)
-                    .is_none_or(|planned| program.default_fns.get(planned) == Some(&function)),
-            "a default body belongs to its function's module and plan pair",
-        )?;
-    }
-    for (&(module, closure), body) in &program.copy_closure_bodies {
-        let copy = site.get(
-            &program.bodies,
-            body.0,
-            "a Copy closure map names an existing body",
-        )?;
-        site.require(
-            copy.site == Some((crate::check::types::ModuleId(module), closure)),
-            "a Copy closure map agrees with its body's site",
-        )?;
-        site.require(
-            program.copy_of.contains_key(body)
-                && program.copy_of.get(body) == program.closure_bodies.get(&(module, closure)),
-            "a Copy closure body is planned from its site's general body",
-        )?;
-    }
-    for (copy, general) in &program.copy_of {
-        site.require(
-            !program.copy_of.contains_key(general),
-            "a Copy body is planned from a general body",
-        )?;
-        let copy = site.get(
-            &program.bodies,
-            copy.0,
-            "a Copy body names an existing body",
-        )?;
-        let general = site.get(
-            &program.bodies,
-            general.0,
-            "a Copy body's general body exists",
-        )?;
-        let shape = |body: &Body| {
-            (
-                body.params
-                    .iter()
-                    .map(|param| param.mode)
-                    .collect::<Vec<_>>(),
-                body.scalar_types
-                    .get(..body.params.len())
-                    .map(<[_]>::to_vec),
-                body.result_scalar,
-                body.cells
-                    .iter()
-                    .filter(|cell| (**cell as usize) < body.params.len())
-                    .copied()
-                    .collect::<Vec<_>>(),
-            )
-        };
-        site.require(
-            shape(copy) == shape(general),
-            "a Copy body is entered exactly as its general body is",
-        )?;
-    }
-    for (index, body) in program.bodies.iter().enumerate() {
-        let site = Site {
-            body: Some(index as u32),
-            pc: None,
-        };
-        site.require(
-            body.copy_calls.windows(2).all(|pair| pair[0] < pair[1]),
-            "Copy call sites are recorded once, in order",
-        )?;
-        for &pc in &body.copy_calls {
-            site.require(
-                matches!(
-                    body.code.get(pc as usize),
-                    Some(Op::Call(_, Callee::Fn(function), ..))
-                        if program.copy_fns.get(function.0 as usize).copied().flatten().is_some()
-                ),
-                "a Copy call site names a function with a Copy body",
-            )?;
-        }
-    }
-    for body in program.tests.iter().chain(&program.consts) {
-        Site {
-            body: Some(body.0),
-            pc: None,
-        }
-        .require(
-            program.bodies[body.0 as usize].params.is_empty(),
-            "a constant or test body takes no arguments",
-        )?;
-    }
-    for (&(module, closure), body) in &program.closure_bodies {
-        let body = site.get(
-            &program.bodies,
-            body.0,
-            "a closure map names an existing body",
-        )?;
-        site.require(
-            body.site == Some((crate::check::types::ModuleId(module), closure)),
-            "a closure map agrees with its body's site",
-        )?;
-    }
-    for (index, body) in program.bodies.iter().enumerate() {
-        let mut verifier = BodyVerifier {
-            program,
-            body,
-            site: Site {
-                body: Some(index as u32),
-                pc: None,
-            },
-        };
-        verifier.metadata()?;
-        for (pc, &op) in body.code.iter().enumerate() {
-            verifier.site.pc = Some(pc as u32);
-            verifier.instruction_plan(body.unwind[pc], op)?;
-            verifier.op(op)?;
-        }
-    }
-    initialization::verify(program)?;
-    representations::verify(program)?;
-    ownership::verify(program)?;
-    for (index, body) in program.bodies.iter().enumerate() {
-        BodyVerifier {
-            program,
-            body,
-            site: Site {
-                body: Some(index as u32),
-                pc: None,
-            },
-        }
-        .failure_metadata()?;
-    }
-    Ok(())
-}
-
-pub(crate) fn verify_enum_variant_arities(program: &Program) -> Result<(), ExecutionError> {
-    let site = Site::default();
-    site.require(
-        u32::try_from(program.enum_variant_arities.len()).is_ok()
-            && program
-                .enum_variant_arities
-                .iter()
-                .all(|variants| u32::try_from(variants.len()).is_ok()),
-        "enum and variant indices fit the bytecode representation",
-    )?;
-    if program.enum_variant_arities.is_empty() && program.checked_identity.is_none() {
-        return Ok(());
-    }
-    for (body, code) in program.bodies.iter().enumerate() {
-        for (pc, op) in code.code.iter().enumerate() {
-            let (id, variant, count) = match *op {
-                Op::VariantRef(_, id, variant) | Op::IsVariant(_, _, id, variant) => {
-                    (id, variant, None)
-                }
-                Op::Call(_, Callee::Variant(id, variant), _, count, _) => {
-                    (id, variant, Some(count))
-                }
-                _ => continue,
-            };
-            let site = Site {
-                body: Some(body as u32),
-                pc: Some(pc as u32),
-            };
-            let variants = site.get(
-                &program.enum_variant_arities,
-                id.0,
-                "an enum reference names a declared enum",
-            )?;
-            let &arity = site.get(
-                variants,
-                variant,
-                "an enum reference names a declared variant",
-            )?;
-            if let Some(count) = count {
-                site.require(
-                    count == arity,
-                    "a variant call supplies its declared payload arity",
-                )?;
-            }
-        }
-    }
-    Ok(())
 }
 
 struct BodyVerifier<'program> {
@@ -382,6 +111,21 @@ impl BodyVerifier<'_> {
             )?;
         }
         Ok(())
+    }
+
+    fn body(&self, body: BodyId) -> Result<&Body, ExecutionError> {
+        self.site.get(
+            &self.program.bodies,
+            body.0,
+            "an instruction names an existing body",
+        )
+    }
+
+    fn reg(&self, reg: Reg) -> Result<(), ExecutionError> {
+        self.site.require(
+            reg < self.body.registers,
+            "a register lies within its frame",
+        )
     }
 
     fn failure_metadata(&self) -> Result<(), ExecutionError> {
@@ -573,13 +317,6 @@ impl BodyVerifier<'_> {
         Ok(())
     }
 
-    fn reg(&self, reg: Reg) -> Result<(), ExecutionError> {
-        self.site.require(
-            reg < self.body.registers,
-            "a register lies within its frame",
-        )
-    }
-
     fn regs(&self, regs: &[Reg]) -> Result<(), ExecutionError> {
         for &reg in regs {
             self.reg(reg)?;
@@ -725,14 +462,6 @@ impl BodyVerifier<'_> {
             }
         }
         false
-    }
-
-    fn body(&self, body: BodyId) -> Result<&Body, ExecutionError> {
-        self.site.get(
-            &self.program.bodies,
-            body.0,
-            "an instruction names an existing body",
-        )
     }
 
     fn op(&self, op: Op) -> Result<(), ExecutionError> {
@@ -1252,6 +981,276 @@ impl BodyVerifier<'_> {
         }
         Ok(())
     }
+}
+
+pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
+    verify_enum_variant_arities(program)?;
+    let site = Site::default();
+    site.require(
+        u32::try_from(program.bodies.len()).is_ok(),
+        "body indices fit the bytecode representation",
+    )?;
+    site.require(
+        program.writebacks.first().is_some_and(Vec::is_empty),
+        "writeback entry zero is empty",
+    )?;
+    site.require(
+        program.cleanups.first() == Some(&CleanupPlan::EMPTY_SCOPE),
+        "plan entry zero is the empty scope plan",
+    )?;
+    site.require(
+        program.paths.first().is_some_and(Vec::is_empty),
+        "path entry zero is empty",
+    )?;
+    site.require(
+        u32::try_from(program.dictionary_calls.len()).is_ok(),
+        "dictionary declaration indices fit the bytecode representation",
+    )?;
+    for declaration in &program.dictionary_calls {
+        let &body = site.get(
+            &program.fns,
+            declaration.function.0,
+            "a dictionary declaration names an existing function",
+        )?;
+        let target = site.get(
+            &program.bodies,
+            body.0,
+            "a dictionary target names an existing body",
+        )?;
+        site.require(
+            declaration.params.len() == target.params.len(),
+            "a dictionary declaration supplies its target's total arity",
+        )?;
+        site.require(
+            declaration
+                .params
+                .iter()
+                .zip(&target.params)
+                .all(|(erased, concrete)| erased.mode == concrete.mode),
+            "dictionary parameter modes match the target",
+        )?;
+    }
+    for builtin in &program.builtins {
+        site.require(
+            builtin.first_inout == crate::check::world::builtin_first_inout(builtin.kind)
+                && builtin.first_read == crate::check::world::builtin_first_read(builtin.kind),
+            "a builtin declaration matches its canonical parameter mode",
+        )?;
+    }
+    for body in program
+        .fns
+        .iter()
+        .chain(&program.tests)
+        .chain(&program.consts)
+    {
+        site.get(&program.bodies, body.0, "a body map names an existing body")?;
+    }
+    site.require(
+        program.copy_fns.len() <= program.fns.len(),
+        "a function has at most one Copy body",
+    )?;
+    for (function, copy) in program.copy_fns.iter().enumerate() {
+        if let Some(copy) = copy {
+            site.require(
+                program.copy_of.get(copy) == Some(&program.fns[function]),
+                "a function's Copy body is planned from its general body",
+            )?;
+        }
+    }
+    for (default, &function) in &program.default_fns {
+        let general = site.get(
+            &program.fns,
+            function.0,
+            "a default body names an existing function",
+        )?;
+        let owner = site.get(
+            &program.bodies,
+            default.0,
+            "a default map names an existing body",
+        )?;
+        site.require(
+            owner.module == program.bodies[general.0 as usize].module
+                && program
+                    .copy_of
+                    .get(default)
+                    .is_none_or(|planned| program.default_fns.get(planned) == Some(&function)),
+            "a default body belongs to its function's module and plan pair",
+        )?;
+    }
+    for (&(module, closure), body) in &program.copy_closure_bodies {
+        let copy = site.get(
+            &program.bodies,
+            body.0,
+            "a Copy closure map names an existing body",
+        )?;
+        site.require(
+            copy.site == Some((crate::check::types::ModuleId(module), closure)),
+            "a Copy closure map agrees with its body's site",
+        )?;
+        site.require(
+            program.copy_of.contains_key(body)
+                && program.copy_of.get(body) == program.closure_bodies.get(&(module, closure)),
+            "a Copy closure body is planned from its site's general body",
+        )?;
+    }
+    for (copy, general) in &program.copy_of {
+        site.require(
+            !program.copy_of.contains_key(general),
+            "a Copy body is planned from a general body",
+        )?;
+        let copy = site.get(
+            &program.bodies,
+            copy.0,
+            "a Copy body names an existing body",
+        )?;
+        let general = site.get(
+            &program.bodies,
+            general.0,
+            "a Copy body's general body exists",
+        )?;
+        let shape = |body: &Body| {
+            (
+                body.params
+                    .iter()
+                    .map(|param| param.mode)
+                    .collect::<Vec<_>>(),
+                body.scalar_types
+                    .get(..body.params.len())
+                    .map(<[_]>::to_vec),
+                body.result_scalar,
+                body.cells
+                    .iter()
+                    .filter(|cell| (**cell as usize) < body.params.len())
+                    .copied()
+                    .collect::<Vec<_>>(),
+            )
+        };
+        site.require(
+            shape(copy) == shape(general),
+            "a Copy body is entered exactly as its general body is",
+        )?;
+    }
+    for (index, body) in program.bodies.iter().enumerate() {
+        let site = Site {
+            body: Some(index as u32),
+            pc: None,
+        };
+        site.require(
+            body.copy_calls.windows(2).all(|pair| pair[0] < pair[1]),
+            "Copy call sites are recorded once, in order",
+        )?;
+        for &pc in &body.copy_calls {
+            site.require(
+                matches!(
+                    body.code.get(pc as usize),
+                    Some(Op::Call(_, Callee::Fn(function), ..))
+                        if program.copy_fns.get(function.0 as usize).copied().flatten().is_some()
+                ),
+                "a Copy call site names a function with a Copy body",
+            )?;
+        }
+    }
+    for body in program.tests.iter().chain(&program.consts) {
+        Site {
+            body: Some(body.0),
+            pc: None,
+        }
+        .require(
+            program.bodies[body.0 as usize].params.is_empty(),
+            "a constant or test body takes no arguments",
+        )?;
+    }
+    for (&(module, closure), body) in &program.closure_bodies {
+        let body = site.get(
+            &program.bodies,
+            body.0,
+            "a closure map names an existing body",
+        )?;
+        site.require(
+            body.site == Some((crate::check::types::ModuleId(module), closure)),
+            "a closure map agrees with its body's site",
+        )?;
+    }
+    for (index, body) in program.bodies.iter().enumerate() {
+        let mut verifier = BodyVerifier {
+            program,
+            body,
+            site: Site {
+                body: Some(index as u32),
+                pc: None,
+            },
+        };
+        verifier.metadata()?;
+        for (pc, &op) in body.code.iter().enumerate() {
+            verifier.site.pc = Some(pc as u32);
+            verifier.instruction_plan(body.unwind[pc], op)?;
+            verifier.op(op)?;
+        }
+    }
+    initialization::verify(program)?;
+    representations::verify(program)?;
+    ownership::verify(program)?;
+    for (index, body) in program.bodies.iter().enumerate() {
+        BodyVerifier {
+            program,
+            body,
+            site: Site {
+                body: Some(index as u32),
+                pc: None,
+            },
+        }
+        .failure_metadata()?;
+    }
+    Ok(())
+}
+
+pub(crate) fn verify_enum_variant_arities(program: &Program) -> Result<(), ExecutionError> {
+    let site = Site::default();
+    site.require(
+        u32::try_from(program.enum_variant_arities.len()).is_ok()
+            && program
+                .enum_variant_arities
+                .iter()
+                .all(|variants| u32::try_from(variants.len()).is_ok()),
+        "enum and variant indices fit the bytecode representation",
+    )?;
+    if program.enum_variant_arities.is_empty() && program.checked_identity.is_none() {
+        return Ok(());
+    }
+    for (body, code) in program.bodies.iter().enumerate() {
+        for (pc, op) in code.code.iter().enumerate() {
+            let (id, variant, count) = match *op {
+                Op::VariantRef(_, id, variant) | Op::IsVariant(_, _, id, variant) => {
+                    (id, variant, None)
+                }
+                Op::Call(_, Callee::Variant(id, variant), _, count, _) => {
+                    (id, variant, Some(count))
+                }
+                _ => continue,
+            };
+            let site = Site {
+                body: Some(body as u32),
+                pc: Some(pc as u32),
+            };
+            let variants = site.get(
+                &program.enum_variant_arities,
+                id.0,
+                "an enum reference names a declared enum",
+            )?;
+            let &arity = site.get(
+                variants,
+                variant,
+                "an enum reference names a declared variant",
+            )?;
+            if let Some(count) = count {
+                site.require(
+                    count == arity,
+                    "a variant call supplies its declared payload arity",
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

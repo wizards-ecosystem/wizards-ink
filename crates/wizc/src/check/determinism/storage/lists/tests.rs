@@ -1,3 +1,6 @@
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::determinism::Site;
 use crate::check::determinism::storage::{
     AggregateKind, CallableListId, ChannelId, Projection, ValueListId, Workspace,
@@ -7,12 +10,123 @@ use crate::check::types::ModuleId;
 use crate::check::world;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
-use crate::span::Span;
-use std::cell::Cell;
-
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use crate::span::Span;
+
+#[derive(Clone, Copy)]
+enum InjectedStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct PollBudget {
+    control: CompilerControl,
+    target: Option<(usize, InjectedStop)>,
+    polls: Cell<usize>,
+    triggered: Cell<bool>,
+}
+
+impl PollBudget {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
+        Self {
+            control: unlimited(),
+            target,
+            polls: Cell::new(0),
+            triggered: Cell::new(false),
+        }
+    }
+}
+
+impl Budget for PollBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        let Some((target, stop)) = self.target else {
+            return self.control.poll();
+        };
+        if poll != target {
+            return self.control.poll();
+        }
+        self.triggered.set(true);
+        match stop {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            InjectedStop::Panic => panic!("injected list poll {target}"),
+        }
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: usize,
+    stop: InjectedStop,
+    seen: Cell<usize>,
+    triggered: Cell<bool>,
+}
+
+impl AdmissionBudget {
+    fn new(target: usize, stop: InjectedStop) -> Self {
+        Self {
+            control: unlimited(),
+            target,
+            stop,
+            seen: Cell::new(0),
+            triggered: Cell::new(false),
+        }
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.work(work)?;
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        if seen != self.target {
+            return Ok(());
+        }
+        self.triggered.set(true);
+        match self.stop {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            InjectedStop::Panic => panic!("injected list retirement admission"),
+        }
+    }
+}
 
 fn unlimited() -> CompilerControl {
     CompilerControl::new(CompilerProfile::default())
@@ -28,6 +142,116 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
         .validate()
         .unwrap(),
     )
+}
+
+fn stopped_value_list_poll(stop: InjectedStop, target: usize) {
+    let seed = unlimited();
+    let mut workspace = Workspace::new(&seed).unwrap();
+    let first = workspace
+        .value_list_push(&seed, ValueListId::EMPTY, Some(1))
+        .unwrap();
+    let before = workspace.value_list_entry_count();
+    let budget = PollBudget::new(Some((target, stop)));
+    let mut run = || workspace.value_list_push(&budget, first, Some(2));
+    match stop {
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+    assert!(budget.triggered.get());
+    assert_eq!(workspace.value_list_entry_count(), before);
+    assert_eq!(workspace.value_list_get(&seed, first, 0), Ok(Some(Some(1))));
+    assert_eq!(workspace.value_list_get(&seed, first, 1), Ok(None));
+    let retried = workspace.value_list_push(&seed, first, Some(2)).unwrap();
+    assert_eq!(
+        workspace.value_list_get(&seed, retried, 1),
+        Ok(Some(Some(2)))
+    );
+    retire::finish(&seed, workspace, Ok(())).unwrap();
+}
+
+fn stopped_callable_list_poll(stop: InjectedStop, target: usize) {
+    let seed = unlimited();
+    let mut workspace = Workspace::new(&seed).unwrap();
+    let first = workspace
+        .callable_list_push(&seed, CallableListId::EMPTY, Some(1))
+        .unwrap();
+    let before = workspace.callable_list_entry_count();
+    let budget = PollBudget::new(Some((target, stop)));
+    let mut run = || workspace.callable_list_push(&budget, first, Some(2));
+    match stop {
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+    assert!(budget.triggered.get());
+    assert_eq!(workspace.callable_list_entry_count(), before);
+    assert_eq!(
+        workspace.callable_list_get(&seed, first, 0),
+        Ok(Some(Some(1)))
+    );
+    assert_eq!(workspace.callable_list_get(&seed, first, 1), Ok(None));
+    let retried = workspace.callable_list_push(&seed, first, Some(2)).unwrap();
+    assert_eq!(
+        workspace.callable_list_get(&seed, retried, 1),
+        Ok(Some(Some(2)))
+    );
+    retire::finish(&seed, workspace, Ok(())).unwrap();
+}
+
+fn stopped_callable_list_admission(stop: InjectedStop, target: usize) {
+    let seed = unlimited();
+    let mut workspace = Workspace::new(&seed).unwrap();
+    let first = workspace
+        .callable_list_push(&seed, CallableListId::EMPTY, Some(1))
+        .unwrap();
+    let before = workspace.callable_list_entry_count();
+    let budget = AdmissionBudget::new(target, stop);
+    let mut run = || workspace.callable_list_push(&budget, first, Some(2));
+    match stop {
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+    assert!(budget.triggered.get());
+    assert_eq!(workspace.callable_list_entry_count(), before);
+    assert_eq!(
+        workspace.callable_list_get(&seed, first, 0),
+        Ok(Some(Some(1)))
+    );
+    assert_eq!(workspace.callable_list_get(&seed, first, 1), Ok(None));
+    let retried = workspace.callable_list_push(&seed, first, Some(2)).unwrap();
+    assert_eq!(
+        workspace.callable_list_get(&seed, retried, 1),
+        Ok(Some(Some(2)))
+    );
+    retire::finish(&seed, workspace, Ok(())).unwrap();
+}
+
+fn stopped_value_list_admission(stop: InjectedStop, target: usize) {
+    let seed = unlimited();
+    let mut workspace = Workspace::new(&seed).unwrap();
+    let first = workspace
+        .value_list_push(&seed, ValueListId::EMPTY, Some(1))
+        .unwrap();
+    let before = workspace.value_list_entry_count();
+    let budget = AdmissionBudget::new(target, stop);
+    let mut run = || workspace.value_list_push(&budget, first, Some(2));
+    match stop {
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+    assert!(budget.triggered.get());
+    assert_eq!(workspace.value_list_entry_count(), before);
+    assert_eq!(workspace.value_list_get(&seed, first, 0), Ok(Some(Some(1))));
+    assert_eq!(workspace.value_list_get(&seed, first, 1), Ok(None));
+    let retried = workspace.value_list_push(&seed, first, Some(2)).unwrap();
+    assert_eq!(
+        workspace.value_list_get(&seed, retried, 1),
+        Ok(Some(Some(2)))
+    );
+    retire::finish(&seed, workspace, Ok(())).unwrap();
 }
 
 #[test]
@@ -258,120 +482,6 @@ fn callable_list_push_has_exact_and_one_under_resource_boundaries() {
     }
 }
 
-#[derive(Clone, Copy)]
-enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct PollBudget {
-    control: CompilerControl,
-    target: Option<(usize, InjectedStop)>,
-    polls: Cell<usize>,
-    triggered: Cell<bool>,
-}
-
-impl PollBudget {
-    fn new(target: Option<(usize, InjectedStop)>) -> Self {
-        Self {
-            control: unlimited(),
-            target,
-            polls: Cell::new(0),
-            triggered: Cell::new(false),
-        }
-    }
-}
-
-impl Budget for PollBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        let Some((target, stop)) = self.target else {
-            return self.control.poll();
-        };
-        if poll != target {
-            return self.control.poll();
-        }
-        self.triggered.set(true);
-        match stop {
-            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            InjectedStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            InjectedStop::Panic => panic!("injected list poll {target}"),
-        }
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-fn stopped_value_list_poll(stop: InjectedStop, target: usize) {
-    let seed = unlimited();
-    let mut workspace = Workspace::new(&seed).unwrap();
-    let first = workspace
-        .value_list_push(&seed, ValueListId::EMPTY, Some(1))
-        .unwrap();
-    let before = workspace.value_list_entry_count();
-    let budget = PollBudget::new(Some((target, stop)));
-    let mut run = || workspace.value_list_push(&budget, first, Some(2));
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
-    assert!(budget.triggered.get());
-    assert_eq!(workspace.value_list_entry_count(), before);
-    assert_eq!(workspace.value_list_get(&seed, first, 0), Ok(Some(Some(1))));
-    assert_eq!(workspace.value_list_get(&seed, first, 1), Ok(None));
-    let retried = workspace.value_list_push(&seed, first, Some(2)).unwrap();
-    assert_eq!(
-        workspace.value_list_get(&seed, retried, 1),
-        Ok(Some(Some(2)))
-    );
-    retire::finish(&seed, workspace, Ok(())).unwrap();
-}
-
-fn stopped_callable_list_poll(stop: InjectedStop, target: usize) {
-    let seed = unlimited();
-    let mut workspace = Workspace::new(&seed).unwrap();
-    let first = workspace
-        .callable_list_push(&seed, CallableListId::EMPTY, Some(1))
-        .unwrap();
-    let before = workspace.callable_list_entry_count();
-    let budget = PollBudget::new(Some((target, stop)));
-    let mut run = || workspace.callable_list_push(&budget, first, Some(2));
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
-    assert!(budget.triggered.get());
-    assert_eq!(workspace.callable_list_entry_count(), before);
-    assert_eq!(
-        workspace.callable_list_get(&seed, first, 0),
-        Ok(Some(Some(1)))
-    );
-    assert_eq!(workspace.callable_list_get(&seed, first, 1), Ok(None));
-    let retried = workspace.callable_list_push(&seed, first, Some(2)).unwrap();
-    assert_eq!(
-        workspace.callable_list_get(&seed, retried, 1),
-        Ok(Some(Some(2)))
-    );
-    retire::finish(&seed, workspace, Ok(())).unwrap();
-}
-
 #[test]
 fn value_list_updates_are_retryable_after_every_abnormal_poll() {
     let seed = unlimited();
@@ -420,117 +530,6 @@ fn callable_list_updates_are_retryable_after_every_abnormal_poll() {
             stopped_callable_list_poll(stop, target);
         }
     }
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: usize,
-    stop: InjectedStop,
-    seen: Cell<usize>,
-    triggered: Cell<bool>,
-}
-
-impl AdmissionBudget {
-    fn new(target: usize, stop: InjectedStop) -> Self {
-        Self {
-            control: unlimited(),
-            target,
-            stop,
-            seen: Cell::new(0),
-            triggered: Cell::new(false),
-        }
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.work(work)?;
-        let seen = self.seen.get() + 1;
-        self.seen.set(seen);
-        if seen != self.target {
-            return Ok(());
-        }
-        self.triggered.set(true);
-        match self.stop {
-            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            InjectedStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            InjectedStop::Panic => panic!("injected list retirement admission"),
-        }
-    }
-}
-
-fn stopped_callable_list_admission(stop: InjectedStop, target: usize) {
-    let seed = unlimited();
-    let mut workspace = Workspace::new(&seed).unwrap();
-    let first = workspace
-        .callable_list_push(&seed, CallableListId::EMPTY, Some(1))
-        .unwrap();
-    let before = workspace.callable_list_entry_count();
-    let budget = AdmissionBudget::new(target, stop);
-    let mut run = || workspace.callable_list_push(&budget, first, Some(2));
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
-    assert!(budget.triggered.get());
-    assert_eq!(workspace.callable_list_entry_count(), before);
-    assert_eq!(
-        workspace.callable_list_get(&seed, first, 0),
-        Ok(Some(Some(1)))
-    );
-    assert_eq!(workspace.callable_list_get(&seed, first, 1), Ok(None));
-    let retried = workspace.callable_list_push(&seed, first, Some(2)).unwrap();
-    assert_eq!(
-        workspace.callable_list_get(&seed, retried, 1),
-        Ok(Some(Some(2)))
-    );
-    retire::finish(&seed, workspace, Ok(())).unwrap();
-}
-
-fn stopped_value_list_admission(stop: InjectedStop, target: usize) {
-    let seed = unlimited();
-    let mut workspace = Workspace::new(&seed).unwrap();
-    let first = workspace
-        .value_list_push(&seed, ValueListId::EMPTY, Some(1))
-        .unwrap();
-    let before = workspace.value_list_entry_count();
-    let budget = AdmissionBudget::new(target, stop);
-    let mut run = || workspace.value_list_push(&budget, first, Some(2));
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
-    assert!(budget.triggered.get());
-    assert_eq!(workspace.value_list_entry_count(), before);
-    assert_eq!(workspace.value_list_get(&seed, first, 0), Ok(Some(Some(1))));
-    assert_eq!(workspace.value_list_get(&seed, first, 1), Ok(None));
-    let retried = workspace.value_list_push(&seed, first, Some(2)).unwrap();
-    assert_eq!(
-        workspace.value_list_get(&seed, retried, 1),
-        Ok(Some(Some(2)))
-    );
-    retire::finish(&seed, workspace, Ok(())).unwrap();
 }
 
 #[test]

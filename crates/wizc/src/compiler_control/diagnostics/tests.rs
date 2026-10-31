@@ -1,9 +1,166 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits};
-use crate::diagnostics::Applicability;
+
 use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::compiler_control::{CompilerControl, CompilerLimits};
+use crate::diagnostics::Applicability;
+
+const CHILD_PUBLICATION_POLL: usize = 6;
+
+#[derive(Clone, Copy)]
+enum AdmissionStop {
+    Cancel,
+    Error,
+    Panic,
+}
+
+struct FinalPollBudget {
+    control: CompilerControl,
+    stop: Cell<Option<AdmissionStop>>,
+    polls: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+}
+
+impl FinalPollBudget {
+    fn new() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
+            stop: Cell::new(None),
+            polls: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn stop_at_publication(&self, stop: AdmissionStop) {
+        self.polls.set(0);
+        self.stop.set(Some(stop));
+    }
+}
+
+impl Budget for FinalPollBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let polls = self.polls.get() + 1;
+        self.polls.set(polls);
+        if polls != CHILD_PUBLICATION_POLL {
+            return self.control.poll();
+        }
+        match self.stop.get() {
+            None => self.control.poll(),
+            Some(AdmissionStop::Cancel) => {
+                assert!(self.control.cancel_handle().cancel());
+                self.control.poll()
+            }
+            Some(AdmissionStop::Error) => Err(self.control.stop_error(CompilerError::Invalidated)),
+            Some(AdmissionStop::Panic) => panic!("child publication poll"),
+        }
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.work(work)?;
+        self.admitted.borrow_mut().push(work);
+        Ok(())
+    }
+}
+
+struct AdmissionBudget {
+    control: CompilerControl,
+    target: Option<(usize, AdmissionStop)>,
+    seen: Cell<usize>,
+    admitted: RefCell<Vec<u64>>,
+}
+
+impl AdmissionBudget {
+    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
+            target,
+            seen: Cell::new(0),
+            admitted: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.work(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        match stop {
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            AdmissionStop::Panic => panic!("retirement admission {target}"),
+        }
+    }
+}
+
+fn assert_injected_stop(stop: AdmissionStop, run: impl FnOnce() -> Result<(), CompilerError>) {
+    match stop {
+        AdmissionStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        AdmissionStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        AdmissionStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+}
+
+fn nested_diagnostic() -> Diagnostic {
+    Diagnostic {
+        code: "fixture",
+        severity: Severity::Warning,
+        span: Span::new(0, 1),
+        message: "bad".into(),
+        labels: vec![Label {
+            span: Span::new(2, 3),
+            message: "here".into(),
+        }],
+        fixits: vec![FixIt {
+            message: "fix".into(),
+            applicability: Applicability::MaybeIncorrect,
+            edits: vec![TextEdit {
+                span: Span::new(0, 1),
+                replacement: "ok".into(),
+            }],
+        }],
+    }
+}
 
 #[test]
 fn copies_preserve_every_field_without_producing_another_source_diagnostic() {
@@ -417,161 +574,6 @@ fn fixit_growth_preserves_owned_edits_and_leaves_no_partial_fixit_on_refusal() {
         }
         assert_eq!(capacity, 4);
         assert_eq!(meter.usage().diagnostics, 0);
-    }
-}
-
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Cancel,
-    Error,
-    Panic,
-}
-
-const CHILD_PUBLICATION_POLL: usize = 6;
-
-struct FinalPollBudget {
-    control: CompilerControl,
-    stop: Cell<Option<AdmissionStop>>,
-    polls: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-}
-
-impl FinalPollBudget {
-    fn new() -> Self {
-        Self {
-            control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
-            stop: Cell::new(None),
-            polls: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-        }
-    }
-
-    fn stop_at_publication(&self, stop: AdmissionStop) {
-        self.polls.set(0);
-        self.stop.set(Some(stop));
-    }
-}
-
-impl Budget for FinalPollBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let polls = self.polls.get() + 1;
-        self.polls.set(polls);
-        if polls != CHILD_PUBLICATION_POLL {
-            return self.control.poll();
-        }
-        match self.stop.get() {
-            None => self.control.poll(),
-            Some(AdmissionStop::Cancel) => {
-                assert!(self.control.cancel_handle().cancel());
-                self.control.poll()
-            }
-            Some(AdmissionStop::Error) => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Some(AdmissionStop::Panic) => panic!("child publication poll"),
-        }
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.work(work)?;
-        self.admitted.borrow_mut().push(work);
-        Ok(())
-    }
-}
-
-fn assert_injected_stop(stop: AdmissionStop, run: impl FnOnce() -> Result<(), CompilerError>) {
-    match stop {
-        AdmissionStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        AdmissionStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        AdmissionStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
-    seen: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-}
-
-impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
-            target,
-            seen: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-        }
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.work(work)?;
-        self.admitted.borrow_mut().push(work);
-        let seen = self.seen.get() + 1;
-        self.seen.set(seen);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if seen != target {
-            return Ok(());
-        }
-        match stop {
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Panic => panic!("retirement admission {target}"),
-        }
-    }
-}
-
-fn nested_diagnostic() -> Diagnostic {
-    Diagnostic {
-        code: "fixture",
-        severity: Severity::Warning,
-        span: Span::new(0, 1),
-        message: "bad".into(),
-        labels: vec![Label {
-            span: Span::new(2, 3),
-            message: "here".into(),
-        }],
-        fixits: vec![FixIt {
-            message: "fix".into(),
-            applicability: Applicability::MaybeIncorrect,
-            edits: vec![TextEdit {
-                span: Span::new(0, 1),
-                replacement: "ok".into(),
-            }],
-        }],
     }
 }
 

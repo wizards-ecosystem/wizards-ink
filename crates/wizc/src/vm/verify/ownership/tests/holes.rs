@@ -1,5 +1,45 @@
 use super::*;
 
+fn sliced_owner_fixture() -> Program {
+    let mut program = fixture(
+        vec![
+            Op::Load(
+                2,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 1,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Release(1),
+            Op::Cleanup(3, 0),
+            Op::Return(2),
+        ],
+        vec![Class::Linear, Class::None, Class::None, Class::None],
+        vec![
+            ParamDecl {
+                mode: ParamMode::ByValue,
+                ownership: Class::Linear,
+            },
+            ParamDecl {
+                mode: ParamMode::ByValue,
+                ownership: Class::Counted,
+            },
+        ],
+        4,
+    );
+    program.paths.push(vec![Proj::Slice(1)]);
+    let root = owner_plan(&mut program, &[(0, vec![])]);
+    let both = owner_plan(&mut program, &[(0, vec![]), (2, vec![])]);
+    let result = owner_plan(&mut program, &[(2, vec![])]);
+    let handoff = pending_plan(&mut program, both, result);
+    program.bodies[0].code[2] = Op::Cleanup(3, root);
+    program.bodies[0].unwind = vec![root, both, handoff, result];
+    program
+}
+
 #[test]
 fn selected_dynamic_transfer_requires_an_exact_stable_vacancy() {
     let mut program = fixture(
@@ -329,46 +369,6 @@ fn exact_dynamic_refill_removes_the_vacancy_and_consumes_the_selected_owner() {
     program.cleanups[handoff as usize].vacancies.clear();
     program.bodies[0].code[5] = Op::Return(2);
     refusal(&program, 5, "ownership reads an available place");
-}
-
-fn sliced_owner_fixture() -> Program {
-    let mut program = fixture(
-        vec![
-            Op::Load(
-                2,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 1,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
-            Op::Release(1),
-            Op::Cleanup(3, 0),
-            Op::Return(2),
-        ],
-        vec![Class::Linear, Class::None, Class::None, Class::None],
-        vec![
-            ParamDecl {
-                mode: ParamMode::ByValue,
-                ownership: Class::Linear,
-            },
-            ParamDecl {
-                mode: ParamMode::ByValue,
-                ownership: Class::Counted,
-            },
-        ],
-        4,
-    );
-    program.paths.push(vec![Proj::Slice(1)]);
-    let root = owner_plan(&mut program, &[(0, vec![])]);
-    let both = owner_plan(&mut program, &[(0, vec![]), (2, vec![])]);
-    let result = owner_plan(&mut program, &[(2, vec![])]);
-    let handoff = pending_plan(&mut program, both, result);
-    program.bodies[0].code[2] = Op::Cleanup(3, root);
-    program.bodies[0].unwind = vec![root, both, handoff, result];
-    program
 }
 
 #[test]

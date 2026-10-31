@@ -1,6 +1,6 @@
-use super::*;
-
 mod metering;
+
+use super::*;
 
 fn world() -> World {
     World::new()

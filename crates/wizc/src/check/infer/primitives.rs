@@ -1,35 +1,44 @@
-use super::*;
 use crate::check::transaction::retire::{Transferred, finish, reject_owner};
+
+use super::*;
 
 impl Checker<'_> {
     pub(super) fn fresh(&mut self) -> CheckResult<Ty> {
         self.u.fresh_in(self.budget, &self.resources.unifier)
     }
+
     pub(super) fn fresh_row(&mut self) -> CheckResult<Row> {
         self.u.fresh_row_in(self.budget, &self.resources.unifier)
     }
+
     pub(super) fn fresh_many(&mut self, count: usize) -> CheckResult<Vec<Ty>> {
         self.u
             .fresh_many_in(count, self.budget, &self.resources.unifier)
     }
+
     pub(super) fn mark(&mut self, ty: &Ty) -> CheckResult<()> {
         self.u.mark_in(ty, self.budget, &self.resources.unifier)
     }
+
     pub(super) fn settle_uninhabited(&mut self, ty: &Ty) -> CheckResult<()> {
         self.u
             .settle_uninhabited_in(ty, self.budget, &self.resources.unifier)
     }
+
     pub(super) fn unify(&mut self, left: &Ty, right: &Ty) -> CheckResult<Result<(), (Ty, Ty)>> {
         self.u
             .unify_in(left, right, self.budget, &self.resources.unifier)
     }
+
     pub(super) fn unify_compatible(&mut self, left: &Ty, right: &Ty) -> CheckResult<bool> {
         self.u
             .is_compatible_in(left, right, self.budget, &self.resources.unifier)
     }
+
     pub(super) fn shallow(&self, ty: &Ty) -> CheckResult<Ty> {
         self.u.shallow_in(ty, self.budget)
     }
+
     pub(super) fn resolve(&self, ty: &Ty) -> CheckResult<Ty> {
         self.u.resolve_in(ty, self.budget)
     }
@@ -37,21 +46,27 @@ impl Checker<'_> {
     pub(super) fn resolve_settled_prepaid(&self, ty: &Ty) -> CheckResult<PrepaidTy> {
         self.u.resolve_settled_prepaid_in(ty, self.budget)
     }
+
     pub(super) fn known(&self, ty: &Ty) -> CheckResult<Ty> {
         self.u.known_in(ty, self.budget)
     }
+
     pub(super) fn is_resolved(&self, ty: &Ty) -> CheckResult<bool> {
         self.u.is_resolved_in(ty, self.budget)
     }
+
     pub(super) fn size_exceeds(&self, ty: &Ty, limit: usize) -> CheckResult<bool> {
         self.u.size_exceeds_in(ty, limit, self.budget)
     }
+
     pub(super) fn join(&self, left: &Ty, right: &Ty) -> CheckResult<Ty> {
         self.u.join_in(left, right, self.budget)
     }
+
     pub(super) fn copy_ty(&self, ty: &Ty) -> CheckResult<Ty> {
         ty.copy_in(self.budget)
     }
+
     pub(super) fn share_type(&mut self, ty: Ty) -> CheckResult<Ty> {
         if matches!(
             ty,
@@ -80,28 +95,35 @@ impl Checker<'_> {
         retirement?;
         Ok(result)
     }
+
     pub(super) fn copy_tys(&self, values: &[Ty]) -> CheckResult<Vec<Ty>> {
         materialize::copy_tys(self.budget, values)
     }
+
     pub(super) fn copy_optional_ty(&self, value: Option<&Ty>) -> CheckResult<Option<Ty>> {
         materialize::copy_optional_ty(self.budget, value)
     }
+
     pub(super) fn instantiate_ty(&mut self, ty: &Ty, args: &[Ty]) -> CheckResult<Ty> {
         let ty = ty.instantiate_in(args, self.budget)?;
         self.share_type(ty)
     }
+
     pub(super) fn list_of(&mut self, value: Ty) -> CheckResult<Ty> {
         let ty = materialize::list_of(self.budget, value)?;
         self.share_type(ty)
     }
+
     pub(super) fn map_of(&mut self, key: Ty, value: Ty) -> CheckResult<Ty> {
         let ty = materialize::map_of(self.budget, key, value)?;
         self.share_type(ty)
     }
+
     pub(super) fn task_of(&mut self, value: Ty) -> CheckResult<Ty> {
         let ty = materialize::task_of(self.budget, value)?;
         self.share_type(ty)
     }
+
     pub(super) fn function_type(
         &mut self,
         params: Vec<Ty>,
@@ -111,22 +133,27 @@ impl Checker<'_> {
         let ty = materialize::function_type(self.budget, params, result, row)?;
         self.share_type(ty)
     }
+
     pub(super) fn tuple_type(&mut self, values: Vec<Ty>) -> CheckResult<Ty> {
         let ty = materialize::tuple_type(self.budget, values)?;
         self.share_type(ty)
     }
+
     pub(super) fn unit_type(&mut self) -> CheckResult<Ty> {
         let ty = materialize::unit_type(self.budget)?;
         self.share_type(ty)
     }
+
     pub(super) fn option_of(&mut self, value: Ty) -> CheckResult<Ty> {
         let ty = materialize::option_of(self.budget, self.world.option, value)?;
         self.share_type(ty)
     }
+
     pub(super) fn result_of(&mut self, ok: Ty, err: Ty) -> CheckResult<Ty> {
         let ty = materialize::result_of(self.budget, self.world.result, ok, err)?;
         self.share_type(ty)
     }
+
     pub(super) fn push_audit(&mut self, span: Span, ty: Ty) -> CheckResult<usize> {
         let prepared = match self
             .audit
@@ -141,6 +168,7 @@ impl Checker<'_> {
         };
         producer.publish(|| (span, ty))
     }
+
     pub(super) fn push_expr_ty(&mut self, expr: ExprId, ty: Ty) -> CheckResult<usize> {
         let prepared = match self
             .expr_tys
@@ -155,6 +183,7 @@ impl Checker<'_> {
         };
         producer.publish(|| (expr, ty))
     }
+
     /// A fresh variable that is open through a hole and settles with it.
     pub(super) fn hole_root(&mut self) -> CheckResult<Ty> {
         let ty = self.fresh()?;
@@ -167,21 +196,7 @@ impl Checker<'_> {
             Err(error) => Err(reject_owner(self.budget, ty, error)),
         }
     }
-    fn push_hole_root(&mut self, root: Ty) -> CheckResult<()> {
-        let prepared = match self
-            .hole_roots
-            .prepare_push_in(self.budget, &mut self.resources.hole_roots)
-        {
-            Ok(prepared) => prepared,
-            Err(error) => return finish(self.budget, root, Err(error)),
-        };
-        let producer = match prepared.producer() {
-            Ok(producer) => producer,
-            Err(error) => return finish(self.budget, root, Err(error)),
-        };
-        producer.publish(|| root)?;
-        Ok(())
-    }
+
     pub(super) fn push_hole(&mut self, expr: ExprId, ty: Ty) -> CheckResult<()> {
         let prepared = match self
             .holes_found
@@ -197,6 +212,7 @@ impl Checker<'_> {
         producer.publish(|| (expr, ty))?;
         Ok(())
     }
+
     pub(super) fn push_pat_ty(&mut self, pat: PatId, ty: Ty) -> CheckResult<usize> {
         let prepared = match self
             .pat_tys
@@ -211,6 +227,7 @@ impl Checker<'_> {
         };
         producer.publish(|| (pat, ty))
     }
+
     pub(super) fn empty_inout_sources(&self) -> CheckResult<Vec<InoutSource>> {
         self.budget.nodes(1)?;
         crate::check::transaction::retire::admit(self.budget, 1, Vec::new)
@@ -265,10 +282,12 @@ impl Checker<'_> {
         producer.publish(|| (expr, args))?;
         Ok(())
     }
+
     pub(super) fn push_discarded_obligation(&mut self, ty: Ty, span: Span) -> CheckResult<()> {
         self.obligations
             .push_discarded(ty, span, self.budget, &mut self.resources.obligations)
     }
+
     pub(super) fn push_interpolation_obligation(
         &mut self,
         ty: Ty,
@@ -283,14 +302,17 @@ impl Checker<'_> {
             &mut self.resources.obligations,
         )
     }
+
     pub(super) fn push_map_key_obligation(&mut self, ty: Ty, span: Span) -> CheckResult<()> {
         self.obligations
             .push_map_key(ty, span, self.budget, &mut self.resources.obligations)
     }
+
     pub(super) fn push_set_element_obligation(&mut self, ty: Ty, span: Span) -> CheckResult<()> {
         self.obligations
             .push_set_element(ty, span, self.budget, &mut self.resources.obligations)
     }
+
     pub(super) fn push_operator_obligation(
         &mut self,
         ty: Ty,
@@ -410,6 +432,7 @@ impl Checker<'_> {
             ),
         }
     }
+
     pub(super) fn push_diagnostic(
         &mut self,
         diagnostic: Transferred<Diagnostic>,
@@ -425,6 +448,7 @@ impl Checker<'_> {
                 .publish_transferred(diagnostic)
         })
     }
+
     pub(super) fn push_diagnostic_with(
         &mut self,
         make: impl FnOnce() -> CheckResult<Transferred<Diagnostic>>,
@@ -441,6 +465,7 @@ impl Checker<'_> {
             Ok(())
         })
     }
+
     pub(super) fn extend_diagnostics(
         &mut self,
         diagnostics: Transferred<Vec<Diagnostic>>,
@@ -458,6 +483,7 @@ impl Checker<'_> {
                 .publish_transferred(diagnostics)
         })
     }
+
     pub(super) fn set_loop_depth(&mut self, depth: u32) -> CheckResult<()> {
         let budget = self.budget;
         self.bodies.update_in(
@@ -471,6 +497,7 @@ impl Checker<'_> {
             &mut self.resources.bodies,
         )
     }
+
     pub(super) fn insert_call_res(&mut self, key: ExprId, value: CallRes) -> CheckResult<()> {
         if self.recovery_boundary().is_some() {
             return finish(self.budget, value, Ok(()));
@@ -484,6 +511,7 @@ impl Checker<'_> {
             &self.table_storage.call_res,
         )
     }
+
     pub(super) fn insert_field_res(&mut self, key: ExprId, value: u32) -> CheckResult<()> {
         self.tables.insert_in(
             |tables| &mut tables.field_res,
@@ -494,6 +522,7 @@ impl Checker<'_> {
             &self.table_storage.field_res,
         )
     }
+
     pub(super) fn insert_index_kind(&mut self, key: ExprId, value: IndexKind) -> CheckResult<()> {
         self.tables.insert_in(
             |tables| &mut tables.index_kind,
@@ -504,6 +533,7 @@ impl Checker<'_> {
             &self.table_storage.index_kind,
         )
     }
+
     pub(super) fn insert_pat_res(&mut self, key: PatId, value: PatRes) -> CheckResult<()> {
         self.tables.insert_in(
             |tables| &mut tables.pat_res,
@@ -514,6 +544,7 @@ impl Checker<'_> {
             &self.table_storage.pat_res,
         )
     }
+
     pub(super) fn insert_body_info(&mut self, key: ExprId, value: BodyInfo) -> CheckResult<()> {
         self.tables.insert_in(
             |tables| &mut tables.bodies,
@@ -524,6 +555,7 @@ impl Checker<'_> {
             &self.table_storage.bodies,
         )
     }
+
     pub(super) fn insert_closure_info(
         &mut self,
         key: ExprId,
@@ -538,6 +570,7 @@ impl Checker<'_> {
             &self.table_storage.closures,
         )
     }
+
     pub(super) fn insert_dictionaries(
         &mut self,
         key: ExprId,
@@ -555,6 +588,7 @@ impl Checker<'_> {
             &self.table_storage.dictionaries,
         )
     }
+
     pub(super) fn insert_opt_flatten(&mut self, key: ExprId, value: bool) -> CheckResult<()> {
         self.tables.insert_in(
             |tables| &mut tables.opt_flatten,
@@ -564,5 +598,21 @@ impl Checker<'_> {
             &mut self.resources.tables,
             &self.table_storage.opt_flatten,
         )
+    }
+
+    fn push_hole_root(&mut self, root: Ty) -> CheckResult<()> {
+        let prepared = match self
+            .hole_roots
+            .prepare_push_in(self.budget, &mut self.resources.hole_roots)
+        {
+            Ok(prepared) => prepared,
+            Err(error) => return finish(self.budget, root, Err(error)),
+        };
+        let producer = match prepared.producer() {
+            Ok(producer) => producer,
+            Err(error) => return finish(self.budget, root, Err(error)),
+        };
+        producer.publish(|| root)?;
+        Ok(())
     }
 }

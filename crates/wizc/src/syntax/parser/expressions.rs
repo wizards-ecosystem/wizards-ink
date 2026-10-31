@@ -53,11 +53,167 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
-    fn finish_chain(&mut self, chain: Chain, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
-        work.emit(match chain.refused {
-            Some(mark) => self.close(mark, ErrorTree)?,
-            None => chain.lhs,
-        })?;
+    fn expression_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+        match self.nth(0)? {
+            T::Ident
+                if self.text_is(self.cur_text()?, "not")? && starts_word_operand(self.nth(1)?) =>
+            {
+                let mark = self.open()?;
+                let span = self.cur_span()?;
+                self.advance()?;
+                let operand = self.cur_span()?;
+                self.word_operator(span, "!", Span::new(span.start, operand.start))?;
+                work.schedule([
+                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Close(mark, UnaryExpr),
+                ])?;
+            }
+            T::Amp if self.raw_pointer_ahead()? => {
+                let mark = self.open()?;
+                self.err_here(
+                    "no-pointers",
+                    format_args!("{}", "Wizzy has no raw pointer expressions: pass a value itself, or pass `&name` to a parameter declared `inout`"),
+                )?;
+                self.advance()?;
+                self.advance()?;
+                self.advance()?;
+                work.schedule([
+                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Close(mark, UnaryExpr),
+                ])?;
+            }
+            T::Star => {
+                let mark = self.open()?;
+                self.err_here(
+                    "no-pointers",
+                    format_args!(
+                        "{}",
+                        "Wizzy has no pointers to dereference: a name holds its value, and a function that changes its caller's value takes it `inout`"
+                    ),
+                )?;
+                self.advance()?;
+                work.schedule([
+                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Close(mark, UnaryExpr),
+                ])?;
+            }
+            T::Loop | T::While | T::For => {
+                let mark = self.open()?;
+                self.err_here(
+                    "no-loop-values",
+                    format_args!(
+                        "{}",
+                        "a loop is a statement and has no value: assign a `var` declared before the loop, or `return` the value from a function that holds the loop"
+                    ),
+                )?;
+                work.schedule([Step::Parse(Rule::Statement), Step::Close(mark, ErrorTree)])?;
+            }
+            T::Int | T::Float | T::True | T::False | T::Ident | T::Hole => {
+                let kind = match self.nth(0)? {
+                    T::Ident => NameExpr,
+                    T::Hole => HoleExpr,
+                    _ => LiteralExpr,
+                };
+                let mark = self.open()?;
+                self.advance()?;
+                work.emit(self.close(mark, kind)?)?;
+            }
+            T::Question => work.emit(self.advance_with_error(
+                "bare-question",
+                format_args!(
+                    "{}",
+                    "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`"
+                ),
+            )?)?,
+            T::StringOpen => work.push(Step::Parse(Rule::String))?,
+            T::LParen => work.push(Step::Literal(literals::Frame::Parenthesized))?,
+            T::LBracket => work.push(Step::Literal(literals::Frame::Collection))?,
+            T::LBrace => work.push(Step::Parse(Rule::Block))?,
+            T::If => work.push(Step::Control(controls::Frame::If))?,
+            T::Match => work.push(Step::Control(controls::Frame::Match))?,
+            T::Fn => work.push(Step::Control(controls::Frame::Closure))?,
+            T::Try | T::Spawn => {
+                let kind = if self.at(T::Try)? { TryExpr } else { SpawnExpr };
+                let mark = self.open()?;
+                self.advance()?;
+                work.push(Step::Close(mark, kind))?;
+                if self.at(T::Newline)? || self.at_eof()? {
+                    if kind == TryExpr {
+                        self.err_here(
+                            "try-newline",
+                            format_args!("{}", "`try` needs its operand on the same line"),
+                        )?;
+                    } else {
+                        self.err_here(
+                            "spawn-newline",
+                            format_args!("{}", "`spawn` needs its expression on the same line"),
+                        )?;
+                    }
+                } else {
+                    work.push(Step::Parse(Rule::Expression(if kind == TryExpr {
+                        PREFIX_BP
+                    } else {
+                        0
+                    })))?;
+                }
+            }
+            T::Scope => {
+                let mark = self.open()?;
+                self.advance()?;
+                if self.at(T::Reserved)? && self.text_is(self.cur_text()?, "deterministic")? {
+                    self.advance()?;
+                }
+                work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ScopeExpr)])?;
+            }
+            T::Minus | T::Bang | T::Tilde => {
+                let mark = self.open()?;
+                if !self.flush_right()? {
+                    let op = self.cur_text()?;
+                    self.err_here(
+                        "prefix-spacing",
+                        format_args!("prefix `{op}` must be flush against its operand"),
+                    )?;
+                }
+                self.advance()?;
+                work.schedule([
+                    Step::Parse(Rule::Expression(PREFIX_BP)),
+                    Step::Close(mark, UnaryExpr),
+                ])?;
+            }
+            T::Reserved | T::Opaque | T::Interface | T::Conform => {
+                let text = self.cur_text()?;
+                let diagnostic = self.reserved_diagnostic()?;
+                self.push_diagnostic(diagnostic)?;
+                let mark = self.open()?;
+                self.advance()?;
+                if (self.text_is(text, "defer")? || self.text_is(text, "unsafe")?)
+                    && !self.at(T::Newline)?
+                    && !self.at(T::RBrace)?
+                    && !self.at_eof()?
+                {
+                    work.schedule([
+                        Step::Parse(Rule::Expression(PREFIX_BP)),
+                        Step::Close(mark, ErrorTree),
+                    ])?;
+                } else {
+                    work.emit(self.close(
+                        mark,
+                        if self.text_is(text, "do")? {
+                            ErrorTree
+                        } else {
+                            NameExpr
+                        },
+                    )?)?;
+                }
+            }
+            T::Return | T::Break | T::Continue => {
+                work.push(Step::Statement(statements::Frame::Jump))?
+            }
+            _ => work.emit(self.advance_with_error(
+                "expected-expression",
+                format_args!("{}", "expected an expression"),
+            )?)?,
+        }
         Ok(())
     }
 
@@ -276,6 +432,14 @@ impl Parser<'_, '_, '_> {
         Ok(())
     }
 
+    fn finish_chain(&mut self, chain: Chain, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
+        work.emit(match chain.refused {
+            Some(mark) => self.close(mark, ErrorTree)?,
+            None => chain.lhs,
+        })?;
+        Ok(())
+    }
+
     fn chain_mark(
         &mut self,
         chain: &Chain,
@@ -286,169 +450,5 @@ impl Parser<'_, '_, '_> {
         }
         self.depth += u32::from(count);
         Ok(Some(self.open_before(chain.lhs)?))
-    }
-
-    fn expression_atom(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
-        match self.nth(0)? {
-            T::Ident
-                if self.text_is(self.cur_text()?, "not")? && starts_word_operand(self.nth(1)?) =>
-            {
-                let mark = self.open()?;
-                let span = self.cur_span()?;
-                self.advance()?;
-                let operand = self.cur_span()?;
-                self.word_operator(span, "!", Span::new(span.start, operand.start))?;
-                work.schedule([
-                    Step::Parse(Rule::Expression(PREFIX_BP)),
-                    Step::Close(mark, UnaryExpr),
-                ])?;
-            }
-            T::Amp if self.raw_pointer_ahead()? => {
-                let mark = self.open()?;
-                self.err_here(
-                    "no-pointers",
-                    format_args!("{}", "Wizzy has no raw pointer expressions: pass a value itself, or pass `&name` to a parameter declared `inout`"),
-                )?;
-                self.advance()?;
-                self.advance()?;
-                self.advance()?;
-                work.schedule([
-                    Step::Parse(Rule::Expression(PREFIX_BP)),
-                    Step::Close(mark, UnaryExpr),
-                ])?;
-            }
-            T::Star => {
-                let mark = self.open()?;
-                self.err_here(
-                    "no-pointers",
-                    format_args!(
-                        "{}",
-                        "Wizzy has no pointers to dereference: a name holds its value, and a function that changes its caller's value takes it `inout`"
-                    ),
-                )?;
-                self.advance()?;
-                work.schedule([
-                    Step::Parse(Rule::Expression(PREFIX_BP)),
-                    Step::Close(mark, UnaryExpr),
-                ])?;
-            }
-            T::Loop | T::While | T::For => {
-                let mark = self.open()?;
-                self.err_here(
-                    "no-loop-values",
-                    format_args!(
-                        "{}",
-                        "a loop is a statement and has no value: assign a `var` declared before the loop, or `return` the value from a function that holds the loop"
-                    ),
-                )?;
-                work.schedule([Step::Parse(Rule::Statement), Step::Close(mark, ErrorTree)])?;
-            }
-            T::Int | T::Float | T::True | T::False | T::Ident | T::Hole => {
-                let kind = match self.nth(0)? {
-                    T::Ident => NameExpr,
-                    T::Hole => HoleExpr,
-                    _ => LiteralExpr,
-                };
-                let mark = self.open()?;
-                self.advance()?;
-                work.emit(self.close(mark, kind)?)?;
-            }
-            T::Question => work.emit(self.advance_with_error(
-                "bare-question",
-                format_args!(
-                    "{}",
-                    "`?` marks an optional type; in an expression use `??`, `?.`, or prefix `try`"
-                ),
-            )?)?,
-            T::StringOpen => work.push(Step::Parse(Rule::String))?,
-            T::LParen => work.push(Step::Literal(literals::Frame::Parenthesized))?,
-            T::LBracket => work.push(Step::Literal(literals::Frame::Collection))?,
-            T::LBrace => work.push(Step::Parse(Rule::Block))?,
-            T::If => work.push(Step::Control(controls::Frame::If))?,
-            T::Match => work.push(Step::Control(controls::Frame::Match))?,
-            T::Fn => work.push(Step::Control(controls::Frame::Closure))?,
-            T::Try | T::Spawn => {
-                let kind = if self.at(T::Try)? { TryExpr } else { SpawnExpr };
-                let mark = self.open()?;
-                self.advance()?;
-                work.push(Step::Close(mark, kind))?;
-                if self.at(T::Newline)? || self.at_eof()? {
-                    if kind == TryExpr {
-                        self.err_here(
-                            "try-newline",
-                            format_args!("{}", "`try` needs its operand on the same line"),
-                        )?;
-                    } else {
-                        self.err_here(
-                            "spawn-newline",
-                            format_args!("{}", "`spawn` needs its expression on the same line"),
-                        )?;
-                    }
-                } else {
-                    work.push(Step::Parse(Rule::Expression(if kind == TryExpr {
-                        PREFIX_BP
-                    } else {
-                        0
-                    })))?;
-                }
-            }
-            T::Scope => {
-                let mark = self.open()?;
-                self.advance()?;
-                if self.at(T::Reserved)? && self.text_is(self.cur_text()?, "deterministic")? {
-                    self.advance()?;
-                }
-                work.schedule([Step::Parse(Rule::Block), Step::Close(mark, ScopeExpr)])?;
-            }
-            T::Minus | T::Bang | T::Tilde => {
-                let mark = self.open()?;
-                if !self.flush_right()? {
-                    let op = self.cur_text()?;
-                    self.err_here(
-                        "prefix-spacing",
-                        format_args!("prefix `{op}` must be flush against its operand"),
-                    )?;
-                }
-                self.advance()?;
-                work.schedule([
-                    Step::Parse(Rule::Expression(PREFIX_BP)),
-                    Step::Close(mark, UnaryExpr),
-                ])?;
-            }
-            T::Reserved | T::Opaque | T::Interface | T::Conform => {
-                let text = self.cur_text()?;
-                let diagnostic = self.reserved_diagnostic()?;
-                self.push_diagnostic(diagnostic)?;
-                let mark = self.open()?;
-                self.advance()?;
-                if (self.text_is(text, "defer")? || self.text_is(text, "unsafe")?)
-                    && !self.at(T::Newline)?
-                    && !self.at(T::RBrace)?
-                    && !self.at_eof()?
-                {
-                    work.schedule([
-                        Step::Parse(Rule::Expression(PREFIX_BP)),
-                        Step::Close(mark, ErrorTree),
-                    ])?;
-                } else {
-                    work.emit(self.close(
-                        mark,
-                        if self.text_is(text, "do")? {
-                            ErrorTree
-                        } else {
-                            NameExpr
-                        },
-                    )?)?;
-                }
-            }
-            T::Return | T::Break | T::Continue => {
-                work.push(Step::Statement(statements::Frame::Jump))?
-            }
-            _ => work.emit(self.advance_with_error(
-                "expected-expression",
-                format_args!("{}", "expected an expression"),
-            )?)?,
-        }
-        Ok(())
     }
 }

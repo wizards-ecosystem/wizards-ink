@@ -158,6 +158,23 @@ fn semantic_rename_budget_boundary(work: bool, warm: bool) {
     }
 }
 
+fn has_line(source: &str, line: &str) -> bool {
+    source.lines().any(|candidate| candidate == line)
+}
+
+fn implicit_project(main: &str) -> PathBuf {
+    scratch(
+        "implicit",
+        &[
+            (
+                "geometry.wzi",
+                include_str!("fixtures/embedded/projects/rename/implicit_import/geometry.wzi"),
+            ),
+            ("main.wzi", main),
+        ],
+    )
+}
+
 #[test]
 fn semantic_rename_has_an_exact_work_boundary_and_sticky_refusal() {
     semantic_rename_budget_boundary(true, false);
@@ -488,23 +505,6 @@ fn import_binding_and_module_renames_are_distinct_transactions() {
     assert!(main.contains("records.make"), "{main}");
     assert_eq!(module_change.renames.len(), 1);
     assert!(module_change.renames[0].new_file.ends_with("entities.wzi"));
-}
-
-fn has_line(source: &str, line: &str) -> bool {
-    source.lines().any(|candidate| candidate == line)
-}
-
-fn implicit_project(main: &str) -> PathBuf {
-    scratch(
-        "implicit",
-        &[
-            (
-                "geometry.wzi",
-                include_str!("fixtures/embedded/projects/rename/implicit_import/geometry.wzi"),
-            ),
-            ("main.wzi", main),
-        ],
-    )
 }
 
 /// An implicit binding renames like a written one: renaming it writes the

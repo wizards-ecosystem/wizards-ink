@@ -20,8 +20,6 @@ mod statements;
 mod values;
 mod walk;
 
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
 use std::collections::HashMap;
 
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
@@ -33,203 +31,7 @@ use crate::interp::ModuleUnit;
 use crate::numeric::{Exact, FixedInt, FloatKind, IntKind, NumKind, NumOp, RawFloat};
 use crate::span::Span;
 use crate::vm::code::*;
-
-fn is_scalar_ty(ty: &Ty) -> bool {
-    scalar_type(ty).is_some()
-}
-
-fn scalar_type(ty: &Ty) -> Option<ScalarType> {
-    match ty {
-        Ty::Int => Some(ScalarType::Int),
-        Ty::Float => Some(ScalarType::Float),
-        Ty::Fixed(kind) => ScalarType::of(NumKind::Int(*kind)),
-        Ty::Raw(kind) => Some(ScalarType::Raw(*kind)),
-        Ty::Bool => Some(ScalarType::Bool),
-        ty if ty.is_unit() => Some(ScalarType::Unit),
-        _ => None,
-    }
-}
-
-/// Compiles a whole checked program.
-pub fn compile(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-) -> Result<Program, crate::interp::ExecutionError> {
-    crate::interp::validate_execution(checked, units)?;
-    compile_validated(checked, units)
-}
-
-fn compile_validated(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-) -> Result<Program, crate::interp::ExecutionError> {
-    let mut program = lower(checked, units)?;
-    validate_enum_variant_arities(checked, &program)?;
-    crate::vm::verify::verify(&program)?;
-    crate::vm::memory::optimize(&mut program);
-    validate_enum_variant_arities(checked, &program)?;
-    crate::vm::verify::verify(&program)?;
-    Ok(program)
-}
-
-fn validate_enum_variant_arities(
-    checked: &Checked,
-    program: &Program,
-) -> Result<(), crate::interp::ExecutionError> {
-    let valid = program.enum_variant_arities.len() == checked.world.enums.len()
-        && program
-            .enum_variant_arities
-            .iter()
-            .zip(&checked.world.enums)
-            .all(|(arities, info)| {
-                arities.len() == info.variants.len()
-                    && arities
-                        .iter()
-                        .zip(&info.variants)
-                        .all(|(&arity, (_, payload))| arity as usize == payload.len())
-            });
-    if valid {
-        Ok(())
-    } else {
-        Err(crate::interp::ExecutionError::InvalidBytecode {
-            body: None,
-            pc: None,
-            invariant: "enum variant arities match every checked declaration",
-        })
-    }
-}
-
-fn lower(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-) -> Result<Program, crate::interp::ExecutionError> {
-    // The checker adds the prelude to what it checks whether or not a caller
-    // did, so a caller that then runs the program is one module short of the
-    // code it compiled: a silent index off the end, once.
-    assert_eq!(
-        units.len(),
-        checked.module_tables.len(),
-        "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
-    );
-    let mut compiler = Compiler {
-        checked,
-        units,
-        program: Program {
-            paths: vec![Vec::new()],
-            enum_variant_arities: checked
-                .world
-                .enums
-                .iter()
-                .map(|info| {
-                    info.variants
-                        .iter()
-                        .map(|(_, payload)| {
-                            u32::try_from(payload.len()).map_err(|_| {
-                    crate::interp::ExecutionError::InvalidBytecode {
-                        body: None, pc: None,
-                        invariant: "enum payload arities fit the bytecode representation",
-                    }
-                })
-                        })
-                        .collect()
-                })
-                .collect::<Result<_, _>>()?,
-            builtins: checked
-                .world
-                .builtins
-                .iter()
-                .map(|builtin| BuiltinDecl {
-                    kind: builtin.kind,
-                    first_inout: builtin.first_inout,
-                    first_read: builtin.first_read,
-                })
-                .collect(),
-            checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
-            ..Program::default()
-        },
-        plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),
-        paths: HashMap::from([(Vec::new(), 0)]),
-        frames: Vec::new(),
-        work: Vec::new(),
-        pending: Vec::new(),
-        closures: HashMap::new(),
-        defaults: HashMap::new(),
-        lexical_fns: HashMap::new(),
-    };
-
-    for index in 0..checked.world.fns.len() {
-        let info = &checked.world.fns[index];
-        compiler
-            .lexical_fns
-            .insert((info.module, info.body), FnId(index as u32));
-        let id = compiler.reserve(info.name.clone(), info.module, info.span);
-        compiler.program.fns.push(id);
-        compiler.pending.push(Pending::Fn {
-            id,
-            fn_id: FnId(index as u32),
-            copy: false,
-        });
-    }
-    for index in 0..checked.world.tests.len() {
-        let info = &checked.world.tests[index];
-        let id = compiler.reserve(format!("test \"{}\"", info.name), info.module, info.span);
-        compiler.program.tests.push(id);
-        compiler.pending.push(Pending::Body {
-            id,
-            module: info.module,
-            body: info.body,
-            bounds_key: info.body,
-            params: 0,
-            lexical_fn: None,
-            copy_variant: None,
-        });
-    }
-    for index in 0..checked.world.consts.len() {
-        let info = &checked.world.consts[index];
-        let id = compiler.reserve(info.name.clone(), info.module, info.span);
-        compiler.program.consts.push(id);
-        compiler.pending.push(Pending::Body {
-            id,
-            module: info.module,
-            body: info.value,
-            bounds_key: info.value,
-            params: 0,
-            lexical_fn: None,
-            copy_variant: None,
-        });
-        let _ = ConstId(index as u32);
-    }
-    while let Some(job) = compiler.pending.pop() {
-        compiler.compile_pending(job);
-    }
-    // Copy function bodies come after every body the first pass reserved; a Copy
-    // default body was reserved there when a Copy call first filled it.
-    for index in 0..checked.world.fns.len() {
-        let fn_id = FnId(index as u32);
-        let copy = checked.copy_bounds(fn_id).map(|_| {
-            let info = &checked.world.fns[index];
-            let id = compiler.reserve(info.name.clone(), info.module, info.span);
-            compiler
-                .program
-                .copy_of
-                .insert(id, compiler.program.fns[index]);
-            compiler.pending.push(Pending::Fn {
-                id,
-                fn_id,
-                copy: true,
-            });
-            id
-        });
-        compiler.program.copy_fns.push(copy);
-    }
-    while let Some(job) = compiler.pending.pop() {
-        compiler.compile_pending(job);
-    }
-    compiler.program.finish_places();
-    crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
-    compiler.program.complete_failure_metadata();
-    Ok(compiler.program)
-}
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 /// Everything one body needs to be compiled. `info_key` is the checker's key
 /// for the frame layout: a closure's is its expression, not its block.
@@ -392,6 +194,10 @@ impl<'checked> Compiler<'checked> {
         BodyId(self.program.bodies.len() as u32 - 1)
     }
 
+    fn module(&self) -> ModuleId {
+        self.frames.last().expect("a body").module
+    }
+
     fn ast(&self, module: ModuleId) -> &'checked ast::Module {
         self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
     }
@@ -422,10 +228,6 @@ impl<'checked> Compiler<'checked> {
             Some((_, slot)) => Root::Local(*slot),
             None => Root::Capture(index),
         }
-    }
-
-    fn module(&self) -> ModuleId {
-        self.frames.last().expect("a body").module
     }
 
     fn ownership_class(&self, module: ModuleId, ty: &Ty, bounds: &[TraitSet]) -> OwnershipClass {
@@ -1686,6 +1488,203 @@ impl<'checked> Compiler<'checked> {
         for commit in commits {
             self.emit_inout_commit(commit, span);
         }
+    }
+}
+
+/// Compiles a whole checked program.
+pub fn compile(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Program, crate::interp::ExecutionError> {
+    crate::interp::validate_execution(checked, units)?;
+    compile_validated(checked, units)
+}
+
+fn is_scalar_ty(ty: &Ty) -> bool {
+    scalar_type(ty).is_some()
+}
+
+fn scalar_type(ty: &Ty) -> Option<ScalarType> {
+    match ty {
+        Ty::Int => Some(ScalarType::Int),
+        Ty::Float => Some(ScalarType::Float),
+        Ty::Fixed(kind) => ScalarType::of(NumKind::Int(*kind)),
+        Ty::Raw(kind) => Some(ScalarType::Raw(*kind)),
+        Ty::Bool => Some(ScalarType::Bool),
+        ty if ty.is_unit() => Some(ScalarType::Unit),
+        _ => None,
+    }
+}
+
+fn compile_validated(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Program, crate::interp::ExecutionError> {
+    let mut program = lower(checked, units)?;
+    validate_enum_variant_arities(checked, &program)?;
+    crate::vm::verify::verify(&program)?;
+    crate::vm::memory::optimize(&mut program);
+    validate_enum_variant_arities(checked, &program)?;
+    crate::vm::verify::verify(&program)?;
+    Ok(program)
+}
+
+fn lower(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+) -> Result<Program, crate::interp::ExecutionError> {
+    // The checker adds the prelude to what it checks whether or not a caller
+    // did, so a caller that then runs the program is one module short of the
+    // code it compiled: a silent index off the end, once.
+    assert_eq!(
+        units.len(),
+        checked.module_tables.len(),
+        "every module the checker saw needs a unit to run: assemble the program with `project::with_prelude`"
+    );
+    let mut compiler = Compiler {
+        checked,
+        units,
+        program: Program {
+            paths: vec![Vec::new()],
+            enum_variant_arities: checked
+                .world
+                .enums
+                .iter()
+                .map(|info| {
+                    info.variants
+                        .iter()
+                        .map(|(_, payload)| {
+                            u32::try_from(payload.len()).map_err(|_| {
+                    crate::interp::ExecutionError::InvalidBytecode {
+                        body: None, pc: None,
+                        invariant: "enum payload arities fit the bytecode representation",
+                    }
+                })
+                        })
+                        .collect()
+                })
+                .collect::<Result<_, _>>()?,
+            builtins: checked
+                .world
+                .builtins
+                .iter()
+                .map(|builtin| BuiltinDecl {
+                    kind: builtin.kind,
+                    first_inout: builtin.first_inout,
+                    first_read: builtin.first_read,
+                })
+                .collect(),
+            checked_identity: Some(std::sync::Arc::clone(checked.execution_identity())),
+            ..Program::default()
+        },
+        plans: HashMap::from([(CleanupPlan::EMPTY_SCOPE, 0)]),
+        paths: HashMap::from([(Vec::new(), 0)]),
+        frames: Vec::new(),
+        work: Vec::new(),
+        pending: Vec::new(),
+        closures: HashMap::new(),
+        defaults: HashMap::new(),
+        lexical_fns: HashMap::new(),
+    };
+
+    for index in 0..checked.world.fns.len() {
+        let info = &checked.world.fns[index];
+        compiler
+            .lexical_fns
+            .insert((info.module, info.body), FnId(index as u32));
+        let id = compiler.reserve(info.name.clone(), info.module, info.span);
+        compiler.program.fns.push(id);
+        compiler.pending.push(Pending::Fn {
+            id,
+            fn_id: FnId(index as u32),
+            copy: false,
+        });
+    }
+    for index in 0..checked.world.tests.len() {
+        let info = &checked.world.tests[index];
+        let id = compiler.reserve(format!("test \"{}\"", info.name), info.module, info.span);
+        compiler.program.tests.push(id);
+        compiler.pending.push(Pending::Body {
+            id,
+            module: info.module,
+            body: info.body,
+            bounds_key: info.body,
+            params: 0,
+            lexical_fn: None,
+            copy_variant: None,
+        });
+    }
+    for index in 0..checked.world.consts.len() {
+        let info = &checked.world.consts[index];
+        let id = compiler.reserve(info.name.clone(), info.module, info.span);
+        compiler.program.consts.push(id);
+        compiler.pending.push(Pending::Body {
+            id,
+            module: info.module,
+            body: info.value,
+            bounds_key: info.value,
+            params: 0,
+            lexical_fn: None,
+            copy_variant: None,
+        });
+        let _ = ConstId(index as u32);
+    }
+    while let Some(job) = compiler.pending.pop() {
+        compiler.compile_pending(job);
+    }
+    // Copy function bodies come after every body the first pass reserved; a Copy
+    // default body was reserved there when a Copy call first filled it.
+    for index in 0..checked.world.fns.len() {
+        let fn_id = FnId(index as u32);
+        let copy = checked.copy_bounds(fn_id).map(|_| {
+            let info = &checked.world.fns[index];
+            let id = compiler.reserve(info.name.clone(), info.module, info.span);
+            compiler
+                .program
+                .copy_of
+                .insert(id, compiler.program.fns[index]);
+            compiler.pending.push(Pending::Fn {
+                id,
+                fn_id,
+                copy: true,
+            });
+            id
+        });
+        compiler.program.copy_fns.push(copy);
+    }
+    while let Some(job) = compiler.pending.pop() {
+        compiler.compile_pending(job);
+    }
+    compiler.program.finish_places();
+    crate::vm::memory::annotate_vacancies(&mut compiler.program, &mut compiler.plans);
+    compiler.program.complete_failure_metadata();
+    Ok(compiler.program)
+}
+
+fn validate_enum_variant_arities(
+    checked: &Checked,
+    program: &Program,
+) -> Result<(), crate::interp::ExecutionError> {
+    let valid = program.enum_variant_arities.len() == checked.world.enums.len()
+        && program
+            .enum_variant_arities
+            .iter()
+            .zip(&checked.world.enums)
+            .all(|(arities, info)| {
+                arities.len() == info.variants.len()
+                    && arities
+                        .iter()
+                        .zip(&info.variants)
+                        .all(|(&arity, (_, payload))| arity as usize == payload.len())
+            });
+    if valid {
+        Ok(())
+    } else {
+        Err(crate::interp::ExecutionError::InvalidBytecode {
+            body: None,
+            pc: None,
+            invariant: "enum variant arities match every checked declaration",
+        })
     }
 }
 

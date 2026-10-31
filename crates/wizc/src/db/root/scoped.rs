@@ -18,14 +18,6 @@ pub(crate) struct Uses {
     current: RefCell<Option<Bindings>>,
 }
 
-/// A use, opened or joined. Dropping the one that opened the bindings releases
-/// its requests' roots and ledgers; dropping a joined one leaves them.
-#[must_use]
-pub(crate) struct Use<'uses> {
-    uses: &'uses Uses,
-    opened: bool,
-}
-
 impl Uses {
     pub(crate) fn open(&self) -> Use<'_> {
         let mut current = self.current.borrow_mut();
@@ -49,6 +41,14 @@ impl Uses {
         };
         bindings.bind(request, store).map(Some)
     }
+}
+
+/// A use, opened or joined. Dropping the one that opened the bindings releases
+/// its requests' roots and ledgers; dropping a joined one leaves them.
+#[must_use]
+pub(crate) struct Use<'uses> {
+    uses: &'uses Uses,
+    opened: bool,
 }
 
 impl Drop for Use<'_> {

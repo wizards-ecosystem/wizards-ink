@@ -1,5 +1,6 @@
-use super::*;
 use crate::compiler_control::materialize::append_format;
+
+use super::*;
 
 impl Patterns<'_, '_> {
     pub(super) fn bind_path_pattern(
@@ -373,253 +374,6 @@ impl Patterns<'_, '_> {
         Ok(())
     }
 
-    fn type_name_pattern(&self, enm: EnumId, name: &str) -> CheckResult<String> {
-        let budget = self.checker.budget;
-        let variants = &self.checker.world.enum_info(enm).variants;
-        if variants.is_empty() {
-            return format_text(
-                budget,
-                format_args!("`{name}` is a type with no variants: match it with `_`"),
-            );
-        }
-        let mut message = String::new();
-        let mut capacity = 0;
-        append_format(
-            budget,
-            &mut message,
-            &mut capacity,
-            format_args!("`{name}` is a type: match one of its variants, "),
-        )?;
-        let listed = if variants.len() > 5 {
-            4
-        } else {
-            variants.len()
-        };
-        for (index, (variant, payload)) in variants.iter().take(listed).enumerate() {
-            budget.work(1)?;
-            let separator = match index {
-                0 => "",
-                index if index + 1 == variants.len() => " or ",
-                _ => ", ",
-            };
-            let qualified = self.variant_qualification(enm, variant)?;
-            let call = if payload.is_empty() { "" } else { "(...)" };
-            append_format(
-                budget,
-                &mut message,
-                &mut capacity,
-                format_args!("{separator}`{qualified}{call}`"),
-            )?;
-        }
-        if listed < variants.len() {
-            append_format(
-                budget,
-                &mut message,
-                &mut capacity,
-                format_args!(" and {} more", variants.len() - listed),
-            )?;
-        }
-        Ok(message)
-    }
-
-    fn variant_qualification(&self, enm: EnumId, variant: &str) -> CheckResult<String> {
-        let budget = self.checker.budget;
-        let info = self.checker.world.enum_info(enm);
-        let mut type_bindings = Vec::new();
-        let mut capacity = 0;
-        let mut key_bytes = 0u64;
-        for (binding, definition) in &self.checker.world.module(self.checker.module_id).types {
-            budget.work(1)?;
-            if matches!(definition, TypeDef::Enum(id) if *id == enm) {
-                key_bytes = key_bytes
-                    .checked_add(binding.len() as u64)
-                    .ok_or_else(|| budget.overflow_error())?;
-                push(budget, &mut type_bindings, &mut capacity, binding.as_str())?;
-            }
-        }
-        budget.sort(type_bindings.len() as u64, key_bytes)?;
-        type_bindings.sort_unstable();
-        if let Some(binding) = type_bindings.first() {
-            return format_text(budget, format_args!("{binding}.{variant}"));
-        }
-        if info.module == self.checker.module_id
-            || Some(info.module) == self.checker.world.prelude_module
-        {
-            return format_text(budget, format_args!("{}.{variant}", info.name));
-        }
-        let mut bindings = Vec::new();
-        let mut capacity = 0;
-        let mut key_bytes = 0u64;
-        for (binding, module) in &self.checker.world.module(self.checker.module_id).imports {
-            budget.work(1)?;
-            if *module == info.module {
-                key_bytes = key_bytes
-                    .checked_add(binding.len() as u64)
-                    .ok_or_else(|| budget.overflow_error())?;
-                push(budget, &mut bindings, &mut capacity, binding.as_str())?;
-            }
-        }
-        budget.sort(bindings.len() as u64, key_bytes)?;
-        bindings.sort_unstable();
-        match bindings.first() {
-            Some(binding) => format_text(budget, format_args!("{binding}.{}.{variant}", info.name)),
-            None => format_text(budget, format_args!("{}.{variant}", info.name)),
-        }
-    }
-
-    fn bind_variant_pattern(
-        &mut self,
-        input: PatternInput,
-        enm: EnumId,
-        enum_args: &[Ty],
-        variant_name: &ast::Name,
-        args: Option<&ast::PatArgs>,
-    ) -> CheckResult<()> {
-        let PatternInput { pat, shared } = input;
-        let span = variant_name.span;
-        let info = self.checker.world.enum_info(enm);
-        let Some(idx) = named(self.checker.budget, &info.variants, &variant_name.text)? else {
-            let enum_name = copy_text(self.checker.budget, &info.name)?;
-            self.checker.error(
-                "unknown-variant",
-                variant_name.span,
-                format_text(
-                    self.checker.budget,
-                    format_args!("`{enum_name}` has no variant `{}`", variant_name.text),
-                )?,
-            )?;
-            return Ok(());
-        };
-        let payload =
-            materialize::instantiate_tys(self.checker.budget, &info.variants[idx].1, enum_args)?;
-        let idx = u32::try_from(idx).map_err(|_| self.checker.budget.overflow_error())?;
-        let labels = info.variant_labels(idx);
-        if let Some(pat_args) = args
-            && !labels.is_empty()
-        {
-            let name = copy_text(self.checker.budget, &variant_name.text)?;
-            let mut fields = Vec::new();
-            let mut capacity = 0;
-            for (label, ty) in labels.iter().zip(payload) {
-                let label = copy_text(self.checker.budget, label)?;
-                push(self.checker.budget, &mut fields, &mut capacity, (label, ty))?;
-            }
-            self.checker.budget.nodes(1)?;
-            self.struct_pattern(StructPattern {
-                pat,
-                owner: FieldOwner::Variant(enm, idx),
-                name,
-                fields,
-                args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
-                shared,
-                span,
-            })?;
-            return Ok(());
-        }
-        let mut fields = Vec::new();
-        let mut capacity = 0;
-        if let Some(pat_args) = args {
-            for (index, arg) in pat_args.args.iter().take(payload.len()).enumerate() {
-                let index =
-                    u32::try_from(index).map_err(|_| self.checker.budget.overflow_error())?;
-                push(
-                    self.checker.budget,
-                    &mut fields,
-                    &mut capacity,
-                    (index, arg.pat),
-                )?;
-            }
-        }
-        self.checker.insert_pat_res(
-            pat,
-            PatRes::Variant {
-                enm,
-                variant: idx,
-                fields,
-            },
-        )?;
-
-        let Some(pat_args) = args else {
-            if !payload.is_empty() {
-                self.checker.budget.work(1)?;
-                self.checker.error(
-                    "variant-arity",
-                    span,
-                    format_text(
-                        self.checker.budget,
-                        format_args!("`{}` carries {} value(s)", variant_name.text, payload.len()),
-                    )?,
-                )?;
-            }
-            return Ok(());
-        };
-        if payload.is_empty() {
-            self.checker.error(
-                "variant-arity",
-                span,
-                format_text(
-                    self.checker.budget,
-                    format_args!(
-                        "`{}` carries no values; match it as `{}` without `()`",
-                        variant_name.text, variant_name.text
-                    ),
-                )?,
-            )?;
-            for arg in pat_args.args.iter().rev() {
-                let error = materialize::error_type(self.checker.budget)?;
-                self.pattern(arg.pat, error, shared.clone())?;
-            }
-            return Ok(());
-        }
-        if pat_args.has_rest {
-            self.checker.error(
-                "rest-in-variant",
-                span,
-                "`..` is for struct patterns and labeled variants: this variant's payload is positional",
-            )?;
-        }
-        let mut labeled = false;
-        for arg in &pat_args.args {
-            self.checker.budget.work(1)?;
-            if arg.label.is_some() {
-                labeled = true;
-                break;
-            }
-        }
-        if labeled {
-            self.checker.error(
-                "label-in-variant",
-                span,
-                "this variant's payload is positional: labels are for struct patterns and labeled variants",
-            )?;
-        }
-        if pat_args.args.len() != payload.len() {
-            self.checker.budget.work(40)?;
-            self.checker.error(
-                "variant-arity",
-                span,
-                format_text(
-                    self.checker.budget,
-                    format_args!(
-                        "`{}` carries {} value{}, this pattern has {}",
-                        variant_name.text,
-                        payload.len(),
-                        if payload.len() == 1 { "" } else { "s" },
-                        pat_args.args.len()
-                    ),
-                )?,
-            )?;
-        }
-        for arg in pat_args.args.iter().skip(payload.len()).rev() {
-            let error = materialize::error_type(self.checker.budget)?;
-            self.pattern(arg.pat, error, shared.clone())?;
-        }
-        for (arg, ty) in pat_args.args.iter().zip(&payload).rev() {
-            self.pattern(arg.pat, self.checker.copy_ty(ty)?, shared.clone())?;
-        }
-        Ok(())
-    }
-
     fn bind_selected_variant_pattern(
         &mut self,
         input: PatternInput,
@@ -804,13 +558,6 @@ impl Patterns<'_, '_> {
         Ok(())
     }
 
-    fn nevers(&self, count: usize) -> CheckResult<Vec<Ty>> {
-        let budget = self.checker.budget;
-        materialize::sequence(budget, &vec![(); count], |()| {
-            materialize::never_type(budget)
-        })
-    }
-
     fn struct_pattern_shape(&self, structure: StructId, args: &ast::PatArgs) -> CheckResult<bool> {
         let fields = &self.checker.world.struct_info(structure).fields;
         self.checker.budget.work(1)?;
@@ -833,6 +580,100 @@ impl Patterns<'_, '_> {
             }
         }
         Ok(false)
+    }
+
+    fn variant_qualification(&self, enm: EnumId, variant: &str) -> CheckResult<String> {
+        let budget = self.checker.budget;
+        let info = self.checker.world.enum_info(enm);
+        let mut type_bindings = Vec::new();
+        let mut capacity = 0;
+        let mut key_bytes = 0u64;
+        for (binding, definition) in &self.checker.world.module(self.checker.module_id).types {
+            budget.work(1)?;
+            if matches!(definition, TypeDef::Enum(id) if *id == enm) {
+                key_bytes = key_bytes
+                    .checked_add(binding.len() as u64)
+                    .ok_or_else(|| budget.overflow_error())?;
+                push(budget, &mut type_bindings, &mut capacity, binding.as_str())?;
+            }
+        }
+        budget.sort(type_bindings.len() as u64, key_bytes)?;
+        type_bindings.sort_unstable();
+        if let Some(binding) = type_bindings.first() {
+            return format_text(budget, format_args!("{binding}.{variant}"));
+        }
+        if info.module == self.checker.module_id
+            || Some(info.module) == self.checker.world.prelude_module
+        {
+            return format_text(budget, format_args!("{}.{variant}", info.name));
+        }
+        let mut bindings = Vec::new();
+        let mut capacity = 0;
+        let mut key_bytes = 0u64;
+        for (binding, module) in &self.checker.world.module(self.checker.module_id).imports {
+            budget.work(1)?;
+            if *module == info.module {
+                key_bytes = key_bytes
+                    .checked_add(binding.len() as u64)
+                    .ok_or_else(|| budget.overflow_error())?;
+                push(budget, &mut bindings, &mut capacity, binding.as_str())?;
+            }
+        }
+        budget.sort(bindings.len() as u64, key_bytes)?;
+        bindings.sort_unstable();
+        match bindings.first() {
+            Some(binding) => format_text(budget, format_args!("{binding}.{}.{variant}", info.name)),
+            None => format_text(budget, format_args!("{}.{variant}", info.name)),
+        }
+    }
+
+    fn type_name_pattern(&self, enm: EnumId, name: &str) -> CheckResult<String> {
+        let budget = self.checker.budget;
+        let variants = &self.checker.world.enum_info(enm).variants;
+        if variants.is_empty() {
+            return format_text(
+                budget,
+                format_args!("`{name}` is a type with no variants: match it with `_`"),
+            );
+        }
+        let mut message = String::new();
+        let mut capacity = 0;
+        append_format(
+            budget,
+            &mut message,
+            &mut capacity,
+            format_args!("`{name}` is a type: match one of its variants, "),
+        )?;
+        let listed = if variants.len() > 5 {
+            4
+        } else {
+            variants.len()
+        };
+        for (index, (variant, payload)) in variants.iter().take(listed).enumerate() {
+            budget.work(1)?;
+            let separator = match index {
+                0 => "",
+                index if index + 1 == variants.len() => " or ",
+                _ => ", ",
+            };
+            let qualified = self.variant_qualification(enm, variant)?;
+            let call = if payload.is_empty() { "" } else { "(...)" };
+            append_format(
+                budget,
+                &mut message,
+                &mut capacity,
+                format_args!("{separator}`{qualified}{call}`"),
+            )?;
+        }
+        if listed < variants.len() {
+            append_format(
+                budget,
+                &mut message,
+                &mut capacity,
+                format_args!(" and {} more", variants.len() - listed),
+            )?;
+        }
+        Ok(message)
     }
 
     fn bind_struct_pattern(
@@ -869,6 +710,166 @@ impl Patterns<'_, '_> {
             span,
         })?;
         Ok(())
+    }
+
+    fn bind_variant_pattern(
+        &mut self,
+        input: PatternInput,
+        enm: EnumId,
+        enum_args: &[Ty],
+        variant_name: &ast::Name,
+        args: Option<&ast::PatArgs>,
+    ) -> CheckResult<()> {
+        let PatternInput { pat, shared } = input;
+        let span = variant_name.span;
+        let info = self.checker.world.enum_info(enm);
+        let Some(idx) = named(self.checker.budget, &info.variants, &variant_name.text)? else {
+            let enum_name = copy_text(self.checker.budget, &info.name)?;
+            self.checker.error(
+                "unknown-variant",
+                variant_name.span,
+                format_text(
+                    self.checker.budget,
+                    format_args!("`{enum_name}` has no variant `{}`", variant_name.text),
+                )?,
+            )?;
+            return Ok(());
+        };
+        let payload =
+            materialize::instantiate_tys(self.checker.budget, &info.variants[idx].1, enum_args)?;
+        let idx = u32::try_from(idx).map_err(|_| self.checker.budget.overflow_error())?;
+        let labels = info.variant_labels(idx);
+        if let Some(pat_args) = args
+            && !labels.is_empty()
+        {
+            let name = copy_text(self.checker.budget, &variant_name.text)?;
+            let mut fields = Vec::new();
+            let mut capacity = 0;
+            for (label, ty) in labels.iter().zip(payload) {
+                let label = copy_text(self.checker.budget, label)?;
+                push(self.checker.budget, &mut fields, &mut capacity, (label, ty))?;
+            }
+            self.checker.budget.nodes(1)?;
+            self.struct_pattern(StructPattern {
+                pat,
+                owner: FieldOwner::Variant(enm, idx),
+                name,
+                fields,
+                args: materialize::copy_pat_args(self.checker.budget, pat_args)?,
+                shared,
+                span,
+            })?;
+            return Ok(());
+        }
+        let mut fields = Vec::new();
+        let mut capacity = 0;
+        if let Some(pat_args) = args {
+            for (index, arg) in pat_args.args.iter().take(payload.len()).enumerate() {
+                let index =
+                    u32::try_from(index).map_err(|_| self.checker.budget.overflow_error())?;
+                push(
+                    self.checker.budget,
+                    &mut fields,
+                    &mut capacity,
+                    (index, arg.pat),
+                )?;
+            }
+        }
+        self.checker.insert_pat_res(
+            pat,
+            PatRes::Variant {
+                enm,
+                variant: idx,
+                fields,
+            },
+        )?;
+
+        let Some(pat_args) = args else {
+            if !payload.is_empty() {
+                self.checker.budget.work(1)?;
+                self.checker.error(
+                    "variant-arity",
+                    span,
+                    format_text(
+                        self.checker.budget,
+                        format_args!("`{}` carries {} value(s)", variant_name.text, payload.len()),
+                    )?,
+                )?;
+            }
+            return Ok(());
+        };
+        if payload.is_empty() {
+            self.checker.error(
+                "variant-arity",
+                span,
+                format_text(
+                    self.checker.budget,
+                    format_args!(
+                        "`{}` carries no values; match it as `{}` without `()`",
+                        variant_name.text, variant_name.text
+                    ),
+                )?,
+            )?;
+            for arg in pat_args.args.iter().rev() {
+                let error = materialize::error_type(self.checker.budget)?;
+                self.pattern(arg.pat, error, shared.clone())?;
+            }
+            return Ok(());
+        }
+        if pat_args.has_rest {
+            self.checker.error(
+                "rest-in-variant",
+                span,
+                "`..` is for struct patterns and labeled variants: this variant's payload is positional",
+            )?;
+        }
+        let mut labeled = false;
+        for arg in &pat_args.args {
+            self.checker.budget.work(1)?;
+            if arg.label.is_some() {
+                labeled = true;
+                break;
+            }
+        }
+        if labeled {
+            self.checker.error(
+                "label-in-variant",
+                span,
+                "this variant's payload is positional: labels are for struct patterns and labeled variants",
+            )?;
+        }
+        if pat_args.args.len() != payload.len() {
+            self.checker.budget.work(40)?;
+            self.checker.error(
+                "variant-arity",
+                span,
+                format_text(
+                    self.checker.budget,
+                    format_args!(
+                        "`{}` carries {} value{}, this pattern has {}",
+                        variant_name.text,
+                        payload.len(),
+                        if payload.len() == 1 { "" } else { "s" },
+                        pat_args.args.len()
+                    ),
+                )?,
+            )?;
+        }
+        for arg in pat_args.args.iter().skip(payload.len()).rev() {
+            let error = materialize::error_type(self.checker.budget)?;
+            self.pattern(arg.pat, error, shared.clone())?;
+        }
+        for (arg, ty) in pat_args.args.iter().zip(&payload).rev() {
+            self.pattern(arg.pat, self.checker.copy_ty(ty)?, shared.clone())?;
+        }
+        Ok(())
+    }
+
+    fn nevers(&self, count: usize) -> CheckResult<Vec<Ty>> {
+        let budget = self.checker.budget;
+        materialize::sequence(budget, &vec![(); count], |()| {
+            materialize::never_type(budget)
+        })
     }
 }
 

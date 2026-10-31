@@ -1,6 +1,7 @@
+use super::*;
+
 use std::sync::Arc;
 
-use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_SLOT_BYTES};
 use crate::db::Database;
 use crate::db::operation::source::AdmittedSource;
@@ -18,6 +19,29 @@ fn request(modules: u64, program_targets: u64) -> Request {
         .validate()
         .unwrap(),
     )
+}
+
+fn module(owner: &Request, db: &Database, name: &str) -> ModuleFile {
+    ModuleFile::new(owner, db, &format!("{name}.wzi"), "", name).unwrap()
+}
+
+fn program(owner: &Request, db: &Database, files: &[ModuleFile], entry: usize) -> Program {
+    Program::new(owner, db, files, entry).unwrap()
+}
+
+/// Hashing a module into a target's fingerprint: the length and bytes of each
+/// of its four texts, and its origin.
+fn hashed(module: &AdmittedModule) -> u64 {
+    [
+        &module.name,
+        &module.original_path,
+        &module.source.file,
+        &module.source.text,
+    ]
+    .iter()
+    .map(|text| 1 + text.len() as u64)
+    .sum::<u64>()
+        + 1
 }
 
 #[test]
@@ -237,14 +261,6 @@ fn concurrent_admission_registry_leases_invalidate_the_request() {
     }
 }
 
-fn module(owner: &Request, db: &Database, name: &str) -> ModuleFile {
-    ModuleFile::new(owner, db, &format!("{name}.wzi"), "", name).unwrap()
-}
-
-fn program(owner: &Request, db: &Database, files: &[ModuleFile], entry: usize) -> Program {
-    Program::new(owner, db, files, entry).unwrap()
-}
-
 #[test]
 fn target_identity_keeps_order_multiplicity_entry_and_prelude() {
     let db = Database::default();
@@ -292,21 +308,6 @@ fn target_identity_keeps_order_multiplicity_entry_and_prelude() {
     assert_eq!(counts(), (7, 3, 3, 1));
     drop(owner);
     assert_eq!(counts(), (0, 0, 0, 0));
-}
-
-/// Hashing a module into a target's fingerprint: the length and bytes of each
-/// of its four texts, and its origin.
-fn hashed(module: &AdmittedModule) -> u64 {
-    [
-        &module.name,
-        &module.original_path,
-        &module.source.file,
-        &module.source.text,
-    ]
-    .iter()
-    .map(|text| 1 + text.len() as u64)
-    .sum::<u64>()
-        + 1
 }
 
 #[test]

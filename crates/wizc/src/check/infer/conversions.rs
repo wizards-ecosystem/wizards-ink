@@ -2,9 +2,10 @@
 //! one conformance to the prelude's `ConvertsTo`, called on the `Err` path
 //! only ([ADR-0158](../../../../../docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md)).
 
-use super::*;
 use crate::check::transaction::copy::{BeforeImage, record};
 use crate::check::types::materialize::Controlled;
+
+use super::*;
 
 /// A `try` whose error and enclosing error were not one type where it was
 /// written, settled once the body's types are final.

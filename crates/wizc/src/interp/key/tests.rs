@@ -1,6 +1,6 @@
-use std::collections::hash_map::DefaultHasher;
-
 use super::*;
+
+use std::collections::hash_map::DefaultHasher;
 
 fn hash(key: &MapKey) -> u64 {
     let mut state = DefaultHasher::new();

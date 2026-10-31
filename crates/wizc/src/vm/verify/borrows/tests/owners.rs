@@ -1,5 +1,49 @@
 use super::*;
 
+fn program_with_iteration_and_later_snapshot() -> Program {
+    program(vec![body(
+        6,
+        0,
+        vec![
+            Op::Unit(1),
+            Op::List(0, 1, 1),
+            Op::Int(2, 0),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::IterElem(
+                4,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+                2,
+            ),
+            Op::Assign(
+                5,
+                Operand {
+                    place: Place {
+                        root: Root::Local(3),
+                        path: 0,
+                    },
+                    mode: OperandMode::Copy,
+                },
+            ),
+            Op::Return(5),
+        ],
+    )])
+}
+
 #[test]
 fn a_resolved_dynamic_place_borrow_keeps_its_original_owner() {
     let mut candidate = program(vec![body(
@@ -374,48 +418,4 @@ fn consuming_iteration_requires_an_owner_and_invalidates_existing_borrows() {
         },
     );
     refuses(&program, 0, 5, STALE);
-}
-
-fn program_with_iteration_and_later_snapshot() -> Program {
-    program(vec![body(
-        6,
-        0,
-        vec![
-            Op::Unit(1),
-            Op::List(0, 1, 1),
-            Op::Int(2, 0),
-            Op::Assign(
-                3,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            Op::IterElem(
-                4,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-                2,
-            ),
-            Op::Assign(
-                5,
-                Operand {
-                    place: Place {
-                        root: Root::Local(3),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            Op::Return(5),
-        ],
-    )])
 }

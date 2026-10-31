@@ -27,43 +27,6 @@ pub(super) struct ListGuards {
     pub(super) borrows: Vec<bool>,
 }
 
-/// Whether `op` may leave `owner` other than the unique integer list its guard
-/// checked. A borrow, a place check and an element store through a list index
-/// keep the guard; any other instruction naming the owner ends it.
-pub(super) fn invalidates_list_root(op: Op, owner: Reg, program: &Program) -> bool {
-    match op {
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Borrow,
-            },
-        ) if src == owner => dst == owner,
-        Op::CheckPlace(..) => false,
-        Op::WritePath(
-            Place {
-                root: Root::Local(root),
-                path,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(value),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) if root == owner => {
-            value == owner || list_index(program, path).is_none_or(|index| index == owner)
-        }
-        _ => kills(op, program).contains(&owner) || native_regs(op, program).contains(&owner),
-    }
-}
-
 /// An access skips its checks only inside a loop region where no native
 /// instruction invalidates its owner; instructions the VM runs leave native
 /// code, which comes back only through a guarded entry.
@@ -153,6 +116,43 @@ pub(super) fn native_list_guards(
         guards,
         lists,
         borrows,
+    }
+}
+
+/// Whether `op` may leave `owner` other than the unique integer list its guard
+/// checked. A borrow, a place check and an element store through a list index
+/// keep the guard; any other instruction naming the owner ends it.
+pub(super) fn invalidates_list_root(op: Op, owner: Reg, program: &Program) -> bool {
+    match op {
+        Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) if src == owner => dst == owner,
+        Op::CheckPlace(..) => false,
+        Op::WritePath(
+            Place {
+                root: Root::Local(root),
+                path,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(value),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) if root == owner => {
+            value == owner || list_index(program, path).is_none_or(|index| index == owner)
+        }
+        _ => kills(op, program).contains(&owner) || native_regs(op, program).contains(&owner),
     }
 }
 

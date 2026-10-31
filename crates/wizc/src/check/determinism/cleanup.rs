@@ -68,43 +68,6 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.poll()
     }
 
-    fn enter_drop_cleanup(
-        &mut self,
-        module: ModuleId,
-        at: Span,
-        unwind: bool,
-        index: usize,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        self.budget.lookup(8)?;
-        let drop = if unwind {
-            self.tables(module)
-                .unwind_drops
-                .get(&at)
-                .and_then(|drops| drops.get(index))
-        } else {
-            self.tables(module)
-                .drops
-                .get(&at)
-                .and_then(|drops| drops.get(index))
-        }
-        .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-        let slot = drop.slot;
-        let args = self.workspace.type_stack_top(work.state.type_args);
-        let ty = if args.len == 0 {
-            drop.ty.copy_in(self.budget)?
-        } else {
-            drop.ty
-                .instantiate_in(self.workspace.type_slice(args), self.budget)?
-        };
-        let value = match self.workspace.env_local(self.budget, work.env, slot)? {
-            Some(value) => value,
-            None if self.ty_may_hold_channel(&ty)? => self.workspace.value_unknown(self.budget)?,
-            None => None,
-        };
-        self.enter_value_cleanup(Site::new(module, at), ty, value, &drop.moved, work)
-    }
-
     pub(super) fn enter_value_cleanup(
         &mut self,
         site: Site,
@@ -157,6 +120,43 @@ impl<'budget> Checker<'budget, '_> {
             )?;
         }
         Ok(())
+    }
+
+    fn enter_drop_cleanup(
+        &mut self,
+        module: ModuleId,
+        at: Span,
+        unwind: bool,
+        index: usize,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(8)?;
+        let drop = if unwind {
+            self.tables(module)
+                .unwind_drops
+                .get(&at)
+                .and_then(|drops| drops.get(index))
+        } else {
+            self.tables(module)
+                .drops
+                .get(&at)
+                .and_then(|drops| drops.get(index))
+        }
+        .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        let slot = drop.slot;
+        let args = self.workspace.type_stack_top(work.state.type_args);
+        let ty = if args.len == 0 {
+            drop.ty.copy_in(self.budget)?
+        } else {
+            drop.ty
+                .instantiate_in(self.workspace.type_slice(args), self.budget)?
+        };
+        let value = match self.workspace.env_local(self.budget, work.env, slot)? {
+            Some(value) => value,
+            None if self.ty_may_hold_channel(&ty)? => self.workspace.value_unknown(self.budget)?,
+            None => None,
+        };
+        self.enter_value_cleanup(Site::new(module, at), ty, value, &drop.moved, work)
     }
 
     fn cleanup_type_args(

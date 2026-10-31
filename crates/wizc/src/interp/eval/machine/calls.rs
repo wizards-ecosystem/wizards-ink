@@ -1,7 +1,3 @@
-use super::{
-    Abandon, Action, AfterCleanup, CallBoundary, Cont, Machine, OwnedDrop, ResolvedCall, Resume,
-    ValueCall,
-};
 use crate::ast::{self, ExprId};
 use crate::check::types::{FnId, ModuleId};
 use crate::check::{ArgSource, CallTarget};
@@ -11,73 +7,12 @@ use crate::interp::value::{ClosureValue, Heap, Value, cleanup_plan, cleanup_valu
 use crate::interp::{CallAdmission, Panic, StackEntry};
 use crate::span::Span;
 
+use super::{
+    Abandon, Action, AfterCleanup, CallBoundary, Cont, Machine, OwnedDrop, ResolvedCall, Resume,
+    ValueCall,
+};
+
 impl Machine<'_, '_> {
-    fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
-        let sig = self.interp.world().builtin(id);
-        let copy = self
-            .frame()
-            .copy_variant
-            .and_then(|function| self.interp.checked.copy_bounds(function));
-        let bounds = copy.unwrap_or_else(|| {
-            self.frame().bounds_key.map_or(&[][..], |key| {
-                self.interp.tables(self.module()).bodies[&key]
-                    .param_bounds
-                    .as_slice()
-            })
-        });
-        let actual = self
-            .interp
-            .tables(self.module())
-            .call_type_args
-            .get(&expr)
-            .cloned()
-            .unwrap_or_default();
-        let mut retain = crate::interp::builtins::RetainMask::default();
-        for (index, ty) in sig.params.iter().enumerate() {
-            let kept = (index == 0 && sig.first_inout)
-                || !(index == 0 && sig.first_read)
-                    && self
-                        .interp
-                        .world()
-                        .holds_resource_with_bounds(&ty.instantiate(&actual), bounds);
-            retain.push(kept);
-        }
-        retain
-    }
-
-    /// Whether a call borrows the linear argument it gives `param`, so the
-    /// caller keeps it.
-    fn borrows_arg(&self, state: &ResolvedCall, param: usize, arg: ExprId) -> bool {
-        self.interp.world().param_is_read(&state.res.target, param)
-            && self.ownership().linear_expr(arg)
-    }
-
-    /// A binding or a field path through one: the linear places the ownership
-    /// checker tracks, which a `read` parameter borrows where they stand.
-    fn read_place_expr(&self, mut expr: ExprId) -> bool {
-        let module = self.module();
-        loop {
-            match &self.interp.ast(module).expr(expr).kind {
-                ast::ExprKind::Field {
-                    base,
-                    optional: false,
-                    ..
-                } if !self.interp.tables(module).name_res.contains_key(&expr) => expr = *base,
-                ast::ExprKind::Name(_) | ast::ExprKind::Field { .. } => {
-                    return matches!(
-                        self.interp.tables(module).name_res.get(&expr),
-                        Some(crate::check::NameRes::Local(_) | crate::check::NameRes::Capture(_))
-                    );
-                }
-                _ => return false,
-            }
-        }
-    }
-
-    fn param_of(&self, state: &ResolvedCall, wanted: ArgSource) -> Option<usize> {
-        state.res.args.iter().position(|source| *source == wanted)
-    }
-
     pub(super) fn start_resolved(&mut self, state: ResolvedCall) -> Action {
         let takes_receiver = state
             .res
@@ -420,51 +355,6 @@ impl Machine<'_, '_> {
         }
     }
 
-    /// The current function's dictionary for its bound `bound`.
-    fn held_dictionary(&self, bound: u32) -> Value {
-        let frame = self.frame();
-        match frame.dictionaries {
-            Some(first) => self.interp.read_slot(frame, first + bound),
-            None => frame.captures[bound as usize].read(),
-        }
-    }
-
-    /// The dictionaries a call passes, built from how its types meet its
-    /// callee's bounds: each is its conformance's index, then the
-    /// dictionaries for that conformance's own bounds.
-    fn dictionaries(&self, steps: &[Evidence]) -> Vec<Value> {
-        let mut built = Vec::new();
-        let mut open: Vec<(Vec<Value>, usize)> = Vec::new();
-        for step in steps {
-            let mut value = match *step {
-                Evidence::Bound(bound) => self.held_dictionary(bound),
-                Evidence::Conformance(id) => {
-                    let nested = self.interp.world().conformance_info(id).witnesses.len();
-                    let parts = vec![Value::Int(i64::from(id.0))];
-                    if nested > 0 {
-                        open.push((parts, nested));
-                        continue;
-                    }
-                    Value::Tuple(Heap::new(parts))
-                }
-            };
-            loop {
-                let Some((parts, remaining)) = open.last_mut() else {
-                    built.push(value);
-                    break;
-                };
-                parts.push(value);
-                *remaining -= 1;
-                if *remaining > 0 {
-                    break;
-                }
-                let (parts, _) = open.pop().expect("an open dictionary");
-                value = Value::Tuple(Heap::new(parts));
-            }
-        }
-        built
-    }
-
     pub(super) fn next_value_arg(&mut self, mut state: ValueCall) -> Action {
         if state.next == state.args.len() {
             for arg in &state.args {
@@ -479,60 +369,6 @@ impl Machine<'_, '_> {
         state.next += 1;
         self.conts.push(Cont::ValueArg(state));
         Action::Eval(expr)
-    }
-
-    fn enter_value(
-        &mut self,
-        callee: Value,
-        args: Vec<Value>,
-        module: ModuleId,
-        span: Span,
-    ) -> Action {
-        match callee {
-            Value::Closure(closure) => self.enter_closure(&closure, args, module, span),
-            Value::Fn(value) => {
-                let id = self.interp.world().fn_id(value.module, value.site);
-                self.enter_named(
-                    id,
-                    args,
-                    (Vec::new(), None),
-                    module,
-                    span,
-                    CallAdmission::Guest,
-                    false,
-                )
-            }
-            Value::Builtin(id) => {
-                let kind = self.interp.world().builtin(id).kind;
-                match self.interp.run_builtin(kind, args, &[], module, span) {
-                    Ok(success) => {
-                        debug_assert!(success.writeback.is_none(), "inout builtins are not values");
-                        self.start_owned_values(
-                            success.owned.into_iter().map(|owned| owned.value).collect(),
-                            module,
-                            span,
-                            AfterCleanup::Value(success.value),
-                        )
-                    }
-                    Err(failure) => self.start_owned_values(
-                        failure.owned.into_iter().map(|owned| owned.value).collect(),
-                        module,
-                        span,
-                        AfterCleanup::Signal(Signal::Panic(*failure.panic)),
-                    ),
-                }
-            }
-            Value::StructCtor(id) => Action::Value(Value::Struct {
-                id,
-                fields: Heap::new(args),
-            }),
-            Value::VariantCtor(id, variant) => Action::Value(Value::Enum {
-                id,
-                variant,
-                payload: Heap::new(args),
-            }),
-            _ => unreachable!("non-callable value survived checking"),
-        }
     }
 
     #[expect(
@@ -639,6 +475,221 @@ impl Machine<'_, '_> {
         self.after_bindings(bound, Resume::Scoped(body))
     }
 
+    pub(super) fn finish_call(&mut self, call: CallBoundary, value: Value) -> Action {
+        let finals = {
+            let frame = self.frames.last_mut().expect("callee frame");
+            call.writebacks
+                .iter()
+                .map(|(param, place)| (place.clone(), self.interp.take_slot(frame, *param as u32)))
+                .collect::<Vec<_>>()
+        };
+        self.frames.pop().expect("callee frame");
+        self.interp.stack.pop().expect("callee stack entry");
+        let mut finals = finals.into_iter().enumerate();
+        while let Some((ordinal, (place, final_value))) = finals.next() {
+            if let Err((signal, final_value)) = self.write_place(&place, final_value) {
+                let mut owned = vec![final_value];
+                owned.extend(finals.map(|(_, (_, value))| value));
+                self.delivery_drops(
+                    call.expr.expect("named writeback has its checked call"),
+                    ordinal as u32,
+                );
+                return self.next_abandon(Abandon {
+                    drops: Vec::new(),
+                    next: 0,
+                    leaves: cleanup_values(owned, self.interp.world()),
+                    tail: cleanup_plan(value, self.interp.world(), &[]),
+                    module: call.module,
+                    span: call.span,
+                    after: AfterCleanup::Signal(*signal),
+                    retire: Some(call.ownership),
+                });
+            }
+        }
+        call.ownership.retire(&mut self.interp.depth);
+        Action::Value(value)
+    }
+
+    fn param_of(&self, state: &ResolvedCall, wanted: ArgSource) -> Option<usize> {
+        state.res.args.iter().position(|source| *source == wanted)
+    }
+
+    /// Whether a call borrows the linear argument it gives `param`, so the
+    /// caller keeps it.
+    fn borrows_arg(&self, state: &ResolvedCall, param: usize, arg: ExprId) -> bool {
+        self.interp.world().param_is_read(&state.res.target, param)
+            && self.ownership().linear_expr(arg)
+    }
+
+    /// A binding or a field path through one: the linear places the ownership
+    /// checker tracks, which a `read` parameter borrows where they stand.
+    fn read_place_expr(&self, mut expr: ExprId) -> bool {
+        let module = self.module();
+        loop {
+            match &self.interp.ast(module).expr(expr).kind {
+                ast::ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                } if !self.interp.tables(module).name_res.contains_key(&expr) => expr = *base,
+                ast::ExprKind::Name(_) | ast::ExprKind::Field { .. } => {
+                    return matches!(
+                        self.interp.tables(module).name_res.get(&expr),
+                        Some(crate::check::NameRes::Local(_) | crate::check::NameRes::Capture(_))
+                    );
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// The dictionaries a call passes, built from how its types meet its
+    /// callee's bounds: each is its conformance's index, then the
+    /// dictionaries for that conformance's own bounds.
+    fn dictionaries(&self, steps: &[Evidence]) -> Vec<Value> {
+        let mut built = Vec::new();
+        let mut open: Vec<(Vec<Value>, usize)> = Vec::new();
+        for step in steps {
+            let mut value = match *step {
+                Evidence::Bound(bound) => self.held_dictionary(bound),
+                Evidence::Conformance(id) => {
+                    let nested = self.interp.world().conformance_info(id).witnesses.len();
+                    let parts = vec![Value::Int(i64::from(id.0))];
+                    if nested > 0 {
+                        open.push((parts, nested));
+                        continue;
+                    }
+                    Value::Tuple(Heap::new(parts))
+                }
+            };
+            loop {
+                let Some((parts, remaining)) = open.last_mut() else {
+                    built.push(value);
+                    break;
+                };
+                parts.push(value);
+                *remaining -= 1;
+                if *remaining > 0 {
+                    break;
+                }
+                let (parts, _) = open.pop().expect("an open dictionary");
+                value = Value::Tuple(Heap::new(parts));
+            }
+        }
+        built
+    }
+
+    fn builtin_retain(&self, id: BuiltinId, expr: ExprId) -> crate::interp::builtins::RetainMask {
+        let sig = self.interp.world().builtin(id);
+        let copy = self
+            .frame()
+            .copy_variant
+            .and_then(|function| self.interp.checked.copy_bounds(function));
+        let bounds = copy.unwrap_or_else(|| {
+            self.frame().bounds_key.map_or(&[][..], |key| {
+                self.interp.tables(self.module()).bodies[&key]
+                    .param_bounds
+                    .as_slice()
+            })
+        });
+        let actual = self
+            .interp
+            .tables(self.module())
+            .call_type_args
+            .get(&expr)
+            .cloned()
+            .unwrap_or_default();
+        let mut retain = crate::interp::builtins::RetainMask::default();
+        for (index, ty) in sig.params.iter().enumerate() {
+            let kept = (index == 0 && sig.first_inout)
+                || !(index == 0 && sig.first_read)
+                    && self
+                        .interp
+                        .world()
+                        .holds_resource_with_bounds(&ty.instantiate(&actual), bounds);
+            retain.push(kept);
+        }
+        retain
+    }
+
+    fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
+        let drops = self
+            .ownership()
+            .writeback_drops(call, ordinal)
+            .expect("checked failed-delivery ordinal has a caller plan")
+            .iter()
+            .cloned()
+            .map(OwnedDrop::from)
+            .collect();
+        self.frames
+            .last_mut()
+            .expect("delivery caller frame")
+            .entry_drops = Some(drops);
+    }
+
+    /// The current function's dictionary for its bound `bound`.
+    fn held_dictionary(&self, bound: u32) -> Value {
+        let frame = self.frame();
+        match frame.dictionaries {
+            Some(first) => self.interp.read_slot(frame, first + bound),
+            None => frame.captures[bound as usize].read(),
+        }
+    }
+
+    fn enter_value(
+        &mut self,
+        callee: Value,
+        args: Vec<Value>,
+        module: ModuleId,
+        span: Span,
+    ) -> Action {
+        match callee {
+            Value::Closure(closure) => self.enter_closure(&closure, args, module, span),
+            Value::Fn(value) => {
+                let id = self.interp.world().fn_id(value.module, value.site);
+                self.enter_named(
+                    id,
+                    args,
+                    (Vec::new(), None),
+                    module,
+                    span,
+                    CallAdmission::Guest,
+                    false,
+                )
+            }
+            Value::Builtin(id) => {
+                let kind = self.interp.world().builtin(id).kind;
+                match self.interp.run_builtin(kind, args, &[], module, span) {
+                    Ok(success) => {
+                        debug_assert!(success.writeback.is_none(), "inout builtins are not values");
+                        self.start_owned_values(
+                            success.owned.into_iter().map(|owned| owned.value).collect(),
+                            module,
+                            span,
+                            AfterCleanup::Value(success.value),
+                        )
+                    }
+                    Err(failure) => self.start_owned_values(
+                        failure.owned.into_iter().map(|owned| owned.value).collect(),
+                        module,
+                        span,
+                        AfterCleanup::Signal(Signal::Panic(*failure.panic)),
+                    ),
+                }
+            }
+            Value::StructCtor(id) => Action::Value(Value::Struct {
+                id,
+                fields: Heap::new(args),
+            }),
+            Value::VariantCtor(id, variant) => Action::Value(Value::Enum {
+                id,
+                variant,
+                payload: Heap::new(args),
+            }),
+            _ => unreachable!("non-callable value survived checking"),
+        }
+    }
+
     fn enter_closure(
         &mut self,
         closure: &ClosureValue,
@@ -722,55 +773,5 @@ impl Machine<'_, '_> {
             return Action::Signal(Signal::Panic(panic));
         }
         self.after_bindings(bound, Resume::Scoped(body))
-    }
-
-    fn delivery_drops(&mut self, call: ExprId, ordinal: u32) {
-        let drops = self
-            .ownership()
-            .writeback_drops(call, ordinal)
-            .expect("checked failed-delivery ordinal has a caller plan")
-            .iter()
-            .cloned()
-            .map(OwnedDrop::from)
-            .collect();
-        self.frames
-            .last_mut()
-            .expect("delivery caller frame")
-            .entry_drops = Some(drops);
-    }
-
-    pub(super) fn finish_call(&mut self, call: CallBoundary, value: Value) -> Action {
-        let finals = {
-            let frame = self.frames.last_mut().expect("callee frame");
-            call.writebacks
-                .iter()
-                .map(|(param, place)| (place.clone(), self.interp.take_slot(frame, *param as u32)))
-                .collect::<Vec<_>>()
-        };
-        self.frames.pop().expect("callee frame");
-        self.interp.stack.pop().expect("callee stack entry");
-        let mut finals = finals.into_iter().enumerate();
-        while let Some((ordinal, (place, final_value))) = finals.next() {
-            if let Err((signal, final_value)) = self.write_place(&place, final_value) {
-                let mut owned = vec![final_value];
-                owned.extend(finals.map(|(_, (_, value))| value));
-                self.delivery_drops(
-                    call.expr.expect("named writeback has its checked call"),
-                    ordinal as u32,
-                );
-                return self.next_abandon(Abandon {
-                    drops: Vec::new(),
-                    next: 0,
-                    leaves: cleanup_values(owned, self.interp.world()),
-                    tail: cleanup_plan(value, self.interp.world(), &[]),
-                    module: call.module,
-                    span: call.span,
-                    after: AfterCleanup::Signal(*signal),
-                    retire: Some(call.ownership),
-                });
-            }
-        }
-        call.ownership.retire(&mut self.interp.depth);
-        Action::Value(value)
     }
 }

@@ -1,5 +1,6 @@
-use super::*;
 use crate::compiler_control::materialize::{append_format, append_text};
+
+use super::*;
 
 struct ParamView {
     name: Option<String>,
@@ -67,162 +68,7 @@ impl Walk<'_> {
 
         Ok(())
     }
-    fn function_arguments(&mut self, mut state: FunctionCall) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            let Some(arg) = state.args.get(state.next) else {
-                walk.finish_function(state)?;
-                return Ok(());
-            };
-            let index = state.next;
-            state.next += 1;
-            let value = arg.value;
-            let span = checker.ast.expr(value).span;
-            let offset = usize::from(state.receiver.is_some());
-            let mut mark_extra = false;
-            let parameter = match &arg.label {
-                None => {
-                    if state.seen_label {
-                        checker.error(
-                            "positional-after-label",
-                            span,
-                            "positional arguments go before labeled ones",
-                        )?;
-                    }
-                    let selected = index + offset;
-                    if selected >= state.params.len() {
-                        let takes = state.params.len();
-                        checker.error_with("arity", span, |budget| {
-                            budget.work(2)?;
-                            format_text(
-                                budget,
-                                format_args!(
-                                    "this takes {takes} argument{}, and there {} {}",
-                                    if takes == 1 { "" } else { "s" },
-                                    if state.args.len() + offset == 1 {
-                                        "is"
-                                    } else {
-                                        "are"
-                                    },
-                                    state.args.len() + offset
-                                ),
-                            )
-                        })?;
-                        mark_extra = true;
-                        None
-                    } else {
-                        Some(selected)
-                    }
-                }
-                Some(label) => {
-                    state.seen_label = true;
-                    let mut selected = None;
-                    for (index, param) in state.params.iter().enumerate() {
-                        checker.budget.work(1)?;
-                        if let Some(name) = &param.name
-                            && crate::compiler_control::materialize::text_eq(
-                                checker.budget,
-                                name,
-                                &label.text,
-                            )?
-                        {
-                            selected = Some(index);
-                            break;
-                        }
-                    }
-                    if selected.is_none() {
-                        let mut message = String::new();
-                        let mut capacity = 0;
-                        for param in &state.params {
-                            checker.budget.work(1)?;
-                            if let Some(name) = &param.name {
-                                if message.is_empty() {
-                                    append_format(
-                                        checker.budget,
-                                        &mut message,
-                                        &mut capacity,
-                                        format_args!(
-                                            "no parameter named `{}`. Parameters are: ",
-                                            label.text
-                                        ),
-                                    )?;
-                                } else {
-                                    append_text(checker.budget, &mut message, &mut capacity, ", ")?;
-                                }
-                                append_text(checker.budget, &mut message, &mut capacity, name)?;
-                            }
-                        }
-                        if message.is_empty() {
-                            append_text(
-                                checker.budget,
-                                &mut message,
-                                &mut capacity,
-                                "built-in functions take positional arguments",
-                            )?;
-                        }
-                        checker.error("unknown-label", label.span, &message)?;
-                        checker.budget.work(1)?;
-                        drop(message);
-                    }
-                    selected
-                }
-            };
-            let parameter = match parameter {
-                Some(index) if state.filled[index].is_some() => {
-                    checker.error("duplicate-arg", span, "this parameter is already given")?;
-                    None
-                }
-                selected => selected,
-            };
-            if let Some(parameter) = parameter {
-                let param = &state.params[parameter];
-                if param.inout && !arg.is_ref {
-                    checker.error(
-                        "inout-needs-ref",
-                        span,
-                        "this parameter is inout: pass it as `&name` so the mutation is visible",
-                    )?;
-                }
-                if !param.inout && arg.is_ref {
-                    checker.error("ref-not-inout", span, "`&` is only for inout parameters")?;
-                }
-                let expected = checker.copy_ty(&param.ty)?;
-                if !arg.is_ref {
-                    checker.literal_from_hints(&state.hints, &expected, value)?;
-                }
-                let nonescaping = param.nonescaping;
-                let is_ref = arg.is_ref;
-                state.filled[parameter] = Some(ArgSource::Given(index as u32));
-                walk.function_arguments(state)?;
-                if is_ref {
-                    walk.next(move |checker, walk| {
-                        let ty = walk.take()?;
-                        checker.unify_at(&ty, &expected, span, "this inout argument")?;
 
-                        Ok(())
-                    })?;
-                    walk.place(value, true)?;
-                } else {
-                    walk.discard()?;
-                    walk.argument(value, Some(expected), nonescaping)?;
-                }
-            } else {
-                walk.function_arguments(state)?;
-                walk.next(move |checker, walk| {
-                    let ty = walk.take()?;
-                    if mark_extra {
-                        checker.mark(&ty)?;
-                    }
-
-                    Ok(())
-                })?;
-                walk.argument(value, None, false)?;
-            }
-
-            Ok(())
-        })?;
-
-        Ok(())
-    }
     pub(in super::super) fn function_call(
         &mut self,
         expr: ExprId,
@@ -439,6 +285,163 @@ impl Walk<'_> {
                     walk.discard()?;
                     walk.argument(expr, Some(expected), nonescaping)?;
                 }
+            }
+
+            Ok(())
+        })?;
+
+        Ok(())
+    }
+
+    fn function_arguments(&mut self, mut state: FunctionCall) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let Some(arg) = state.args.get(state.next) else {
+                walk.finish_function(state)?;
+                return Ok(());
+            };
+            let index = state.next;
+            state.next += 1;
+            let value = arg.value;
+            let span = checker.ast.expr(value).span;
+            let offset = usize::from(state.receiver.is_some());
+            let mut mark_extra = false;
+            let parameter = match &arg.label {
+                None => {
+                    if state.seen_label {
+                        checker.error(
+                            "positional-after-label",
+                            span,
+                            "positional arguments go before labeled ones",
+                        )?;
+                    }
+                    let selected = index + offset;
+                    if selected >= state.params.len() {
+                        let takes = state.params.len();
+                        checker.error_with("arity", span, |budget| {
+                            budget.work(2)?;
+                            format_text(
+                                budget,
+                                format_args!(
+                                    "this takes {takes} argument{}, and there {} {}",
+                                    if takes == 1 { "" } else { "s" },
+                                    if state.args.len() + offset == 1 {
+                                        "is"
+                                    } else {
+                                        "are"
+                                    },
+                                    state.args.len() + offset
+                                ),
+                            )
+                        })?;
+                        mark_extra = true;
+                        None
+                    } else {
+                        Some(selected)
+                    }
+                }
+                Some(label) => {
+                    state.seen_label = true;
+                    let mut selected = None;
+                    for (index, param) in state.params.iter().enumerate() {
+                        checker.budget.work(1)?;
+                        if let Some(name) = &param.name
+                            && crate::compiler_control::materialize::text_eq(
+                                checker.budget,
+                                name,
+                                &label.text,
+                            )?
+                        {
+                            selected = Some(index);
+                            break;
+                        }
+                    }
+                    if selected.is_none() {
+                        let mut message = String::new();
+                        let mut capacity = 0;
+                        for param in &state.params {
+                            checker.budget.work(1)?;
+                            if let Some(name) = &param.name {
+                                if message.is_empty() {
+                                    append_format(
+                                        checker.budget,
+                                        &mut message,
+                                        &mut capacity,
+                                        format_args!(
+                                            "no parameter named `{}`. Parameters are: ",
+                                            label.text
+                                        ),
+                                    )?;
+                                } else {
+                                    append_text(checker.budget, &mut message, &mut capacity, ", ")?;
+                                }
+                                append_text(checker.budget, &mut message, &mut capacity, name)?;
+                            }
+                        }
+                        if message.is_empty() {
+                            append_text(
+                                checker.budget,
+                                &mut message,
+                                &mut capacity,
+                                "built-in functions take positional arguments",
+                            )?;
+                        }
+                        checker.error("unknown-label", label.span, &message)?;
+                        checker.budget.work(1)?;
+                        drop(message);
+                    }
+                    selected
+                }
+            };
+            let parameter = match parameter {
+                Some(index) if state.filled[index].is_some() => {
+                    checker.error("duplicate-arg", span, "this parameter is already given")?;
+                    None
+                }
+                selected => selected,
+            };
+            if let Some(parameter) = parameter {
+                let param = &state.params[parameter];
+                if param.inout && !arg.is_ref {
+                    checker.error(
+                        "inout-needs-ref",
+                        span,
+                        "this parameter is inout: pass it as `&name` so the mutation is visible",
+                    )?;
+                }
+                if !param.inout && arg.is_ref {
+                    checker.error("ref-not-inout", span, "`&` is only for inout parameters")?;
+                }
+                let expected = checker.copy_ty(&param.ty)?;
+                if !arg.is_ref {
+                    checker.literal_from_hints(&state.hints, &expected, value)?;
+                }
+                let nonescaping = param.nonescaping;
+                let is_ref = arg.is_ref;
+                state.filled[parameter] = Some(ArgSource::Given(index as u32));
+                walk.function_arguments(state)?;
+                if is_ref {
+                    walk.next(move |checker, walk| {
+                        let ty = walk.take()?;
+                        checker.unify_at(&ty, &expected, span, "this inout argument")?;
+
+                        Ok(())
+                    })?;
+                    walk.place(value, true)?;
+                } else {
+                    walk.discard()?;
+                    walk.argument(value, Some(expected), nonescaping)?;
+                }
+            } else {
+                walk.function_arguments(state)?;
+                walk.next(move |checker, walk| {
+                    let ty = walk.take()?;
+                    if mark_extra {
+                        checker.mark(&ty)?;
+                    }
+
+                    Ok(())
+                })?;
+                walk.argument(value, None, false)?;
             }
 
             Ok(())

@@ -1,5 +1,24 @@
 use super::Ty;
 
+impl Drop for Ty {
+    fn drop(&mut self) {
+        if empty(self) {
+            return;
+        }
+        let mut current = self.take();
+        let mut ancestors = Self::Error;
+        loop {
+            if descend(&mut current, &mut ancestors) {
+                continue;
+            }
+            current = Self::Error;
+            if !resume(&mut current, &mut ancestors) {
+                break;
+            }
+        }
+    }
+}
+
 fn empty(ty: &Ty) -> bool {
     match ty {
         Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => items.is_empty(),
@@ -86,25 +105,6 @@ fn resume(current: &mut Ty, ancestors: &mut Ty) -> bool {
         };
         // The finished frame contains only empty containers and Error leaves.
         *ancestors = older;
-    }
-}
-
-impl Drop for Ty {
-    fn drop(&mut self) {
-        if empty(self) {
-            return;
-        }
-        let mut current = self.take();
-        let mut ancestors = Self::Error;
-        loop {
-            if descend(&mut current, &mut ancestors) {
-                continue;
-            }
-            current = Self::Error;
-            if !resume(&mut current, &mut ancestors) {
-                break;
-            }
-        }
     }
 }
 

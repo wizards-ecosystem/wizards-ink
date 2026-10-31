@@ -1,6 +1,6 @@
-use crate::compiler_control::{CompilerLimits, CompilerProfile};
-
 use super::*;
+
+use crate::compiler_control::{CompilerLimits, CompilerProfile};
 
 fn request(work: u64, storage: u64) -> CompilerRequest {
     CompilerRequest::new(

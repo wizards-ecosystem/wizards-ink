@@ -1,25 +1,15 @@
-use super::types::Ty;
-use super::types::materialize::{Controlled, Materializer, Producer};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, COLLECTION_SHELL_RETIREMENT_WORK,
     TEXT_RETIREMENT_WORK, append_owned_text, retire_admitted_collection, retire_collection,
 };
 
-#[cfg(test)]
-mod tests;
+use super::types::Ty;
+use super::types::materialize::{Controlled, Materializer, Producer};
 
 const CHOICE_RETIREMENT_WORK: u64 = 1;
 const SHAPE_FRAME_RETIREMENT_WORK: usize = 1;
 const HOLE_FITS_RETIREMENT_WORK: usize = 1;
-
-fn materializer_work(work: u64) -> usize {
-    usize::try_from(work).expect("shared retirement work fits the materializer count")
-}
-
-fn text_retirement_work(text: &str) -> usize {
-    materializer_work(u64::from(!text.is_empty()) * TEXT_RETIREMENT_WORK)
-}
 
 trait ChoiceProducer: Producer {
     fn append_choice_text(
@@ -51,23 +41,6 @@ impl ChoiceProducer for super::types::materialize::Ordinary {
     ) -> Result<(), Self::Error> {
         self.append(output, capacity, text)
     }
-}
-
-fn retire_materialized_collection<M, I>(
-    meter: &M,
-    values: I,
-    mut retire: impl FnMut(&M, I::Item) -> Result<(), M::Error>,
-) -> Result<(), M::Error>
-where
-    M: Materializer,
-    I: ExactSizeIterator,
-{
-    retire_admitted_collection(
-        values,
-        |work| meter.work(materializer_work(work)),
-        |value| retire(meter, value),
-        || meter.poll(),
-    )
 }
 
 pub(crate) struct Candidate<'name> {
@@ -129,6 +102,14 @@ impl PrepaidChoice {
         }))
     }
 
+    fn text(&self) -> &str {
+        &self.0.text
+    }
+
+    fn into_inner(self) -> Choice {
+        self.0
+    }
+
     fn refine<M: ChoiceProducer>(
         meter: &M,
         candidate: usize,
@@ -153,14 +134,6 @@ impl PrepaidChoice {
             text: text.into_inner(),
             kind: Kind::Refine,
         }))
-    }
-
-    fn text(&self) -> &str {
-        &self.0.text
-    }
-
-    fn into_inner(self) -> Choice {
-        self.0
     }
 
     fn retire<M: Materializer>(self, meter: &M) -> Result<(), M::Error> {
@@ -297,24 +270,6 @@ impl<'expected> HoleFits<'expected> {
         Self::new_for(&Controlled(budget), expected, allowed, enclosing)
     }
 
-    fn new_for<M: Producer>(
-        meter: &M,
-        expected: &'expected Ty,
-        allowed: &'expected [String],
-        enclosing: Option<&'expected str>,
-    ) -> Result<Self, M::Error> {
-        let exact = ExactChoices::new_for(meter)?;
-        let refine = RefinedChoices::new_for(meter)?;
-        meter.prepay_retirement(HOLE_FITS_RETIREMENT_WORK)?;
-        Ok(Self {
-            expected,
-            allowed,
-            enclosing,
-            exact,
-            refine,
-        })
-    }
-
     #[cfg(test)]
     pub(crate) fn accepts(&self, name: &str, effects: &[String]) -> bool {
         super::types::materialize::ordinary(self.accepts_for(
@@ -331,6 +286,48 @@ impl<'expected> HoleFits<'expected> {
         effects: &[String],
     ) -> Result<bool, CompilerError> {
         self.accepts_for(&Controlled(budget), name, effects)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn consider(&mut self, candidate: Candidate<'_>) {
+        super::types::materialize::ordinary(
+            self.consider_for(&super::types::materialize::Ordinary, candidate),
+        )
+    }
+
+    pub(crate) fn consider_in(
+        &mut self,
+        budget: &dyn Budget,
+        candidate: Candidate<'_>,
+    ) -> Result<(), CompilerError> {
+        self.consider_for(&Controlled(budget), candidate)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish(self) -> Vec<Choice> {
+        super::types::materialize::ordinary(self.finish_for(&super::types::materialize::Ordinary))
+    }
+
+    pub(crate) fn finish_in(self, budget: &dyn Budget) -> Result<Vec<Choice>, CompilerError> {
+        self.finish_for(&Controlled(budget))
+    }
+
+    fn new_for<M: Producer>(
+        meter: &M,
+        expected: &'expected Ty,
+        allowed: &'expected [String],
+        enclosing: Option<&'expected str>,
+    ) -> Result<Self, M::Error> {
+        let exact = ExactChoices::new_for(meter)?;
+        let refine = RefinedChoices::new_for(meter)?;
+        meter.prepay_retirement(HOLE_FITS_RETIREMENT_WORK)?;
+        Ok(Self {
+            expected,
+            allowed,
+            enclosing,
+            exact,
+            refine,
+        })
     }
 
     fn accepts_for<M: Materializer>(
@@ -363,21 +360,6 @@ impl<'expected> HoleFits<'expected> {
         Ok(true)
     }
 
-    #[cfg(test)]
-    pub(crate) fn consider(&mut self, candidate: Candidate<'_>) {
-        super::types::materialize::ordinary(
-            self.consider_for(&super::types::materialize::Ordinary, candidate),
-        )
-    }
-
-    pub(crate) fn consider_in(
-        &mut self,
-        budget: &dyn Budget,
-        candidate: Candidate<'_>,
-    ) -> Result<(), CompilerError> {
-        self.consider_for(&Controlled(budget), candidate)
-    }
-
     fn consider_for<M: ChoiceProducer>(
         &mut self,
         meter: &M,
@@ -403,15 +385,6 @@ impl<'expected> HoleFits<'expected> {
         }
         meter.poll()?;
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn finish(self) -> Vec<Choice> {
-        super::types::materialize::ordinary(self.finish_for(&super::types::materialize::Ordinary))
-    }
-
-    pub(crate) fn finish_in(self, budget: &dyn Budget) -> Result<Vec<Choice>, CompilerError> {
-        self.finish_for(&Controlled(budget))
     }
 
     fn finish_for<M: Producer>(mut self, meter: &M) -> Result<Vec<Choice>, M::Error> {
@@ -451,44 +424,6 @@ impl<'expected> HoleFits<'expected> {
         retire_materialized_collection(meter, refine.into_values(), &mut transfer)?;
         Ok(output.into_inner())
     }
-}
-
-fn charge_choice_collection_retirement_walk(
-    budget: &dyn Budget,
-    choices: &[Choice],
-    mut finish_text: impl FnMut(&dyn Budget, &Choice) -> Result<(), CompilerError>,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, choices.iter(), true, |budget, choice| {
-        budget.work(CHOICE_RETIREMENT_WORK)?;
-        finish_text(budget, choice)
-    })
-}
-
-pub(crate) fn prepare_choice_text_transfer(
-    budget: &dyn Budget,
-    choices: Vec<Choice>,
-) -> Result<std::vec::IntoIter<Choice>, CompilerError> {
-    let retirement = charge_choice_collection_retirement_walk(budget, &choices, |_, _| Ok(()));
-    match retirement {
-        Ok(()) => Ok(choices.into_iter()),
-        Err(error) => {
-            drop(choices);
-            Err(error)
-        }
-    }
-}
-
-#[cfg(test)]
-pub(crate) fn retire_choice_collection(
-    budget: &dyn Budget,
-    choices: Vec<Choice>,
-) -> Result<(), CompilerError> {
-    let retirement =
-        charge_choice_collection_retirement_walk(budget, &choices, |budget, choice| {
-            crate::compiler_control::materialize::retire_text(budget, &choice.text)
-        });
-    drop(choices);
-    retirement
 }
 
 #[must_use]
@@ -551,13 +486,39 @@ impl<'values> ShapeFrames<'values> {
     }
 }
 
+pub(crate) fn prepare_choice_text_transfer(
+    budget: &dyn Budget,
+    choices: Vec<Choice>,
+) -> Result<std::vec::IntoIter<Choice>, CompilerError> {
+    let retirement = charge_choice_collection_retirement_walk(budget, &choices, |_, _| Ok(()));
+    match retirement {
+        Ok(()) => Ok(choices.into_iter()),
+        Err(error) => {
+            drop(choices);
+            Err(error)
+        }
+    }
+}
+
 #[cfg(test)]
-fn shape_matches(candidate: &Ty, expected: &Ty) -> bool {
-    super::types::materialize::ordinary(shape_matches_for(
-        &super::types::materialize::Ordinary,
-        candidate,
-        expected,
-    ))
+pub(crate) fn retire_choice_collection(
+    budget: &dyn Budget,
+    choices: Vec<Choice>,
+) -> Result<(), CompilerError> {
+    let retirement =
+        charge_choice_collection_retirement_walk(budget, &choices, |budget, choice| {
+            crate::compiler_control::materialize::retire_text(budget, &choice.text)
+        });
+    drop(choices);
+    retirement
+}
+
+fn materializer_work(work: u64) -> usize {
+    usize::try_from(work).expect("shared retirement work fits the materializer count")
+}
+
+fn text_retirement_work(text: &str) -> usize {
+    materializer_work(u64::from(!text.is_empty()) * TEXT_RETIREMENT_WORK)
 }
 
 fn shape_matches_for<'candidate, M: Producer>(
@@ -626,3 +587,43 @@ fn shape_matches_for<'candidate, M: Producer>(
     })();
     pending.finish_bool(meter, result)
 }
+
+fn retire_materialized_collection<M, I>(
+    meter: &M,
+    values: I,
+    mut retire: impl FnMut(&M, I::Item) -> Result<(), M::Error>,
+) -> Result<(), M::Error>
+where
+    M: Materializer,
+    I: ExactSizeIterator,
+{
+    retire_admitted_collection(
+        values,
+        |work| meter.work(materializer_work(work)),
+        |value| retire(meter, value),
+        || meter.poll(),
+    )
+}
+
+fn charge_choice_collection_retirement_walk(
+    budget: &dyn Budget,
+    choices: &[Choice],
+    mut finish_text: impl FnMut(&dyn Budget, &Choice) -> Result<(), CompilerError>,
+) -> Result<(), CompilerError> {
+    retire_collection(budget, choices.iter(), true, |budget, choice| {
+        budget.work(CHOICE_RETIREMENT_WORK)?;
+        finish_text(budget, choice)
+    })
+}
+
+#[cfg(test)]
+fn shape_matches(candidate: &Ty, expected: &Ty) -> bool {
+    super::types::materialize::ordinary(shape_matches_for(
+        &super::types::materialize::Ordinary,
+        candidate,
+        expected,
+    ))
+}
+
+#[cfg(test)]
+mod tests;

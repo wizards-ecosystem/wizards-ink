@@ -12,6 +12,9 @@ use crate::span::Span;
 use super::calls::blocking;
 use super::{DeliveryTarget, Site, TaskResume, Trap, Vm, WaitReason, WaitToken};
 
+const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
+const TASK_SCOPE_EXITED: &str = "joined a task after the scope that started it exited";
+
 impl Vm<'_> {
     /// `Some` when the builtin is a scheduling primitive: the machine runs
     /// those itself, because only the machine can park the caller. `Ok(None)`
@@ -54,6 +57,31 @@ impl Vm<'_> {
             Some(TaskResume::ChannelReceived(_, None)) | None => {}
         }
         self.finish_delivery(target, owned, None, Some(panic), CallOwnership::Synthetic)
+    }
+
+    pub(super) fn raise_boxed(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
+        Box::new(Panic {
+            message,
+            module,
+            span,
+            stack: self.stack.as_ref().clone(),
+            suppressed: Vec::new(),
+            unwind_module: module,
+            unwind_span: span,
+            cause: FailureCause::Panic,
+        })
+    }
+
+    pub(super) fn deadlock(&self, site: Site) -> Box<Panic> {
+        let mut panic = self.raise_boxed(site.module, site.span, DEADLOCK.to_string());
+        panic.cause = FailureCause::Deadlock;
+        panic
+    }
+
+    pub(super) fn cancellation(&self, site: Site) -> Box<Panic> {
+        let mut panic = self.raise_boxed(site.module, site.span, "task cancelled".to_string());
+        panic.cause = FailureCause::Cancellation;
+        panic
     }
 
     fn join_task(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
@@ -310,14 +338,6 @@ impl Vm<'_> {
         Ok(Some(Value::unit()))
     }
 
-    fn some(&self, value: Value) -> Value {
-        Value::Enum {
-            id: self.checked.world.option,
-            variant: 0,
-            payload: Heap::new(vec![value]),
-        }
-    }
-
     fn none(&self) -> Value {
         Value::Enum {
             id: self.checked.world.option,
@@ -326,34 +346,14 @@ impl Vm<'_> {
         }
     }
 
-    pub(super) fn raise_boxed(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
-        Box::new(Panic {
-            message,
-            module,
-            span,
-            stack: self.stack.as_ref().clone(),
-            suppressed: Vec::new(),
-            unwind_module: module,
-            unwind_span: span,
-            cause: FailureCause::Panic,
-        })
-    }
-
-    pub(super) fn deadlock(&self, site: Site) -> Box<Panic> {
-        let mut panic = self.raise_boxed(site.module, site.span, DEADLOCK.to_string());
-        panic.cause = FailureCause::Deadlock;
-        panic
-    }
-
-    pub(super) fn cancellation(&self, site: Site) -> Box<Panic> {
-        let mut panic = self.raise_boxed(site.module, site.span, "task cancelled".to_string());
-        panic.cause = FailureCause::Cancellation;
-        panic
+    fn some(&self, value: Value) -> Value {
+        Value::Enum {
+            id: self.checked.world.option,
+            variant: 0,
+            payload: Heap::new(vec![value]),
+        }
     }
 }
-
-const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
-const TASK_SCOPE_EXITED: &str = "joined a task after the scope that started it exited";
 
 fn chan_of(handle: &Value) -> Heap<RefCell<ChanState>> {
     match handle {

@@ -5,26 +5,6 @@ pub(crate) enum Case {
     ArgumentSnapshot(i64),
 }
 
-pub(crate) fn cases() -> Vec<Case> {
-    let mut cases = Vec::new();
-    for initial in -2..=2 {
-        for later in -2..=2 {
-            cases.push(Case::Snapshot { initial, later });
-        }
-    }
-    for a in -1..=1 {
-        for b in -1..=1 {
-            for c in -1..=1 {
-                cases.push(Case::Shared(vec![a, b, c]));
-            }
-        }
-    }
-    for initial in -2..=2 {
-        cases.push(Case::ArgumentSnapshot(initial));
-    }
-    cases
-}
-
 #[derive(Clone, Copy)]
 enum Capture {
     Snapshot(i64),
@@ -54,6 +34,26 @@ impl Store {
         };
         self.0[id] += delta;
     }
+}
+
+pub(crate) fn cases() -> Vec<Case> {
+    let mut cases = Vec::new();
+    for initial in -2..=2 {
+        for later in -2..=2 {
+            cases.push(Case::Snapshot { initial, later });
+        }
+    }
+    for a in -1..=1 {
+        for b in -1..=1 {
+            for c in -1..=1 {
+                cases.push(Case::Shared(vec![a, b, c]));
+            }
+        }
+    }
+    for initial in -2..=2 {
+        cases.push(Case::ArgumentSnapshot(initial));
+    }
+    cases
 }
 
 pub(crate) fn evaluate(case: &Case) -> String {

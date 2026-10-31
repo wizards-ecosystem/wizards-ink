@@ -1,8 +1,5 @@
 use std::collections::HashMap;
 
-use super::edits::insert_change;
-use super::occurrences::{module_id, nest};
-use super::{IDENTITY_KEY_BYTES, Identity, Occurrence, Role, module_index};
 use crate::api::Session;
 use crate::ast::{self, ExprId};
 use crate::check::effects::EffectId;
@@ -16,6 +13,10 @@ use crate::compiler_control::materialize::{
 };
 use crate::naming::{NameClass, is_canonical_in};
 use crate::span::Span;
+
+use super::edits::insert_change;
+use super::occurrences::{module_id, nest};
+use super::{IDENTITY_KEY_BYTES, Identity, Occurrence, Role, module_index};
 
 impl Session {
     pub(super) fn identity_name<'session>(
@@ -453,36 +454,6 @@ impl Session {
         .map(|definition| definition.copied())
     }
 
-    fn import_binding_class(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        span: Span,
-    ) -> Result<NameClass, CompilerError> {
-        for item in self.modules[index].lowered.module.written_items() {
-            budget.work(1)?;
-            let ast::Item::Import(import) = item else {
-                continue;
-            };
-            if !import
-                .bound_name()
-                .is_some_and(|binding| binding.span == span)
-            {
-                continue;
-            }
-            let Some(segment) = import.path.last() else {
-                break;
-            };
-            return if is_canonical_in(budget, &segment.text, NameClass::UpperCamel)? {
-                Ok(NameClass::UpperCamel)
-            } else {
-                Ok(NameClass::Snake)
-            };
-        }
-        budget.poll()?;
-        Ok(NameClass::Snake)
-    }
-
     pub(super) fn import_target(
         &self,
         budget: &dyn Budget,
@@ -550,6 +521,36 @@ impl Session {
         Ok(result)
     }
 
+    fn import_binding_class(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        span: Span,
+    ) -> Result<NameClass, CompilerError> {
+        for item in self.modules[index].lowered.module.written_items() {
+            budget.work(1)?;
+            let ast::Item::Import(import) = item else {
+                continue;
+            };
+            if !import
+                .bound_name()
+                .is_some_and(|binding| binding.span == span)
+            {
+                continue;
+            }
+            let Some(segment) = import.path.last() else {
+                break;
+            };
+            return if is_canonical_in(budget, &segment.text, NameClass::UpperCamel)? {
+                Ok(NameClass::UpperCamel)
+            } else {
+                Ok(NameClass::Snake)
+            };
+        }
+        budget.poll()?;
+        Ok(NameClass::Snake)
+    }
+
     fn rename_expr_at(
         &self,
         budget: &dyn Budget,
@@ -609,22 +610,6 @@ pub(super) fn type_identity(definition: TypeDef) -> Identity {
     }
 }
 
-pub(super) fn effect_lookup(
-    budget: &dyn Budget,
-    effects: &crate::check::effects::Effects,
-    owner: Option<ModuleId>,
-    path: &str,
-) -> Result<Option<EffectId>, CompilerError> {
-    for id in effects.all() {
-        budget.work(1)?;
-        if effects.owner(id) == owner && text_eq(budget, effects.path(id), path)? {
-            return Ok(Some(id));
-        }
-    }
-    budget.poll()?;
-    Ok(None)
-}
-
 pub(super) fn resolve_effect(
     budget: &dyn Budget,
     world: &crate::check::world::World,
@@ -670,6 +655,22 @@ pub(super) fn resolve_effect(
         }
     }
     effect_lookup(budget, &world.effects, None, path)
+}
+
+pub(super) fn effect_lookup(
+    budget: &dyn Budget,
+    effects: &crate::check::effects::Effects,
+    owner: Option<ModuleId>,
+    path: &str,
+) -> Result<Option<EffectId>, CompilerError> {
+    for id in effects.all() {
+        budget.work(1)?;
+        if effects.owner(id) == owner && text_eq(budget, effects.path(id), path)? {
+            return Ok(Some(id));
+        }
+    }
+    budget.poll()?;
+    Ok(None)
 }
 
 pub(super) fn map_get<'values, V>(

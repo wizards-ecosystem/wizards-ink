@@ -1,5 +1,7 @@
 use super::*;
 
+const BASE: &str = "fn work() {\n    let x = 1\n}\n";
+
 fn merged(base: &str, ours: &str, theirs: &str) -> String {
     match merge(base, ours, theirs).unwrap() {
         Outcome::Merged(text) => text,
@@ -13,8 +15,6 @@ fn conflicted(base: &str, ours: &str, theirs: &str) -> &'static str {
         Outcome::Conflict(why) => why,
     }
 }
-
-const BASE: &str = "fn work() {\n    let x = 1\n}\n";
 
 #[test]
 fn one_side_gained_an_effect() {

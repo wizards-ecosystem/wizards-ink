@@ -1,12 +1,14 @@
-use super::{
-    CanonicalCandidates, ChannelId, ContextId, IndexKey, KnownChannel, PathId, Projection, Segment,
-    ValueBuild, ValueId, ValueListId, ValueRecord, Workspace,
-};
+use std::cmp::Ordering;
+
 use crate::check::determinism::Site;
 use crate::check::transaction::retire::{self, Retirement};
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::compiler_control::{CompilerError, materialize};
-use std::cmp::Ordering;
+
+use super::{
+    CanonicalCandidates, ChannelId, ContextId, IndexKey, KnownChannel, PathId, Projection, Segment,
+    ValueBuild, ValueId, ValueListId, ValueRecord, Workspace,
+};
 
 impl<'paths> Workspace<'paths> {
     pub(crate) fn channel_cmp(
@@ -48,18 +50,6 @@ impl<'paths> Workspace<'paths> {
         }
     }
 
-    fn known_cmp(
-        &self,
-        budget: &dyn Budget,
-        left: KnownChannel,
-        right: KnownChannel,
-    ) -> Result<Ordering, CompilerError> {
-        match self.path_cmp(budget, left.path, right.path)? {
-            Ordering::Equal => self.channel_cmp(budget, left.id, right.id),
-            ordering => Ok(ordering),
-        }
-    }
-
     pub(crate) fn begin_value(&self) -> ValueBuild {
         ValueBuild {
             known: Segment {
@@ -91,32 +81,6 @@ impl<'paths> Workspace<'paths> {
     ) -> Result<(), CompilerError> {
         self.unknown_paths
             .push_tail_segment(budget, &mut value.unknown, || path)
-    }
-
-    fn push_built_known(
-        &mut self,
-        budget: &dyn Budget,
-        value: &mut ValueBuild,
-        channel: KnownChannel,
-    ) -> Result<(), CompilerError> {
-        let end = value.known.end(budget)?;
-        if end != self.known_channels.values.len() {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        if value.known.len != 0 {
-            let previous = self.known_channels.values[end - 1];
-            match self.known_cmp(budget, previous, channel)? {
-                Ordering::Less => {}
-                Ordering::Equal => {
-                    budget.poll()?;
-                    return Ok(());
-                }
-                Ordering::Greater => {
-                    return Err(budget.stop_error(CompilerError::Invalidated));
-                }
-            }
-        }
-        self.append_built_known(budget, value, channel)
     }
 
     pub(crate) fn value_push_external(
@@ -170,35 +134,8 @@ impl<'paths> Workspace<'paths> {
         self.finish_value(budget, value.known, value.unknown)
     }
 
-    fn finish_value(
-        &mut self,
-        budget: &dyn Budget,
-        known: Segment,
-        unknown: Segment,
-    ) -> Result<ValueId, CompilerError> {
-        if known.end(budget)? != self.known_channels.values.len()
-            || unknown.end(budget)? != self.unknown_paths.values.len()
-        {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        if known.len == 0 && unknown.len == 0 {
-            return Ok(None);
-        }
-        self.values
-            .push_shallow(budget, || ValueRecord { known, unknown })
-            .map(Some)
-    }
-
     pub(super) fn value_record(&self, value: ValueId) -> Option<ValueRecord> {
         value.map(|id| self.values.values[id])
-    }
-
-    fn known_slice(&self, segment: Segment) -> &[KnownChannel] {
-        &self.known_channels.values[segment.start..segment.start + segment.len]
-    }
-
-    fn unknown_slice(&self, segment: Segment) -> &[PathId] {
-        &self.unknown_paths.values[segment.start..segment.start + segment.len]
     }
 
     pub(crate) fn value_created(
@@ -368,118 +305,6 @@ impl<'paths> Workspace<'paths> {
         self.finish_value_build(budget, prefixed)
     }
 
-    fn projections_overlap(
-        &self,
-        budget: &dyn Budget,
-        left: Projection<'paths>,
-        right: Projection<'paths>,
-    ) -> Result<bool, CompilerError> {
-        budget.work(1)?;
-        match (left, right) {
-            (Projection::Field(left), Projection::Field(right))
-            | (Projection::Variant(left), Projection::Variant(right)) => Ok(left == right),
-            (Projection::Element(left), Projection::Element(right))
-            | (Projection::MapKey(left), Projection::MapKey(right)) => {
-                if matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) {
-                    Ok(true)
-                } else {
-                    Ok(self.index_cmp(budget, left, right)? == Ordering::Equal)
-                }
-            }
-            (Projection::TaskResult, Projection::TaskResult) => Ok(true),
-            _ => Ok(false),
-        }
-    }
-
-    fn known_projection_bound(
-        &self,
-        budget: &dyn Budget,
-        segment: Segment,
-        projection: Projection<'paths>,
-        upper: bool,
-    ) -> Result<usize, CompilerError> {
-        let mut low = 0usize;
-        let mut high = segment.len;
-        while low < high {
-            budget.work(1)?;
-            let middle = low + (high - low) / 2;
-            let entry = self.known_channels.values[segment.start + middle];
-            let ordering = match self.path_first(entry.path) {
-                Some(first) => self.projection_cmp(budget, first, projection)?,
-                None => Ordering::Less,
-            };
-            if ordering == Ordering::Less || (upper && ordering == Ordering::Equal) {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        budget.poll()?;
-        Ok(low)
-    }
-
-    fn unknown_projection_bound(
-        &self,
-        budget: &dyn Budget,
-        segment: Segment,
-        projection: Projection<'paths>,
-        upper: bool,
-    ) -> Result<usize, CompilerError> {
-        let mut low = 0usize;
-        let mut high = segment.len;
-        while low < high {
-            budget.work(1)?;
-            let middle = low + (high - low) / 2;
-            let path = self.unknown_paths.values[segment.start + middle];
-            let ordering = match self.path_first(path) {
-                Some(first) => self.projection_cmp(budget, first, projection)?,
-                None => Ordering::Less,
-            };
-            if ordering == Ordering::Less || (upper && ordering == Ordering::Equal) {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        budget.poll()?;
-        Ok(low)
-    }
-
-    fn value_projected_exact(
-        &mut self,
-        budget: &dyn Budget,
-        record: ValueRecord,
-        projection: Projection<'paths>,
-    ) -> Result<ValueId, CompilerError> {
-        let known_start = self.known_projection_bound(budget, record.known, projection, false)?;
-        let known_end = self.known_projection_bound(budget, record.known, projection, true)?;
-        let unknown_start =
-            self.unknown_projection_bound(budget, record.unknown, projection, false)?;
-        let unknown_end =
-            self.unknown_projection_bound(budget, record.unknown, projection, true)?;
-        let mut projected = self.begin_value();
-        for index in known_start..known_end {
-            budget.work(1)?;
-            let mut entry = self.known_channels.values[record.known.start + index];
-            entry.path = self.path_tail(entry.path);
-            self.append_built_known(budget, &mut projected, entry)?;
-        }
-        let direct_unknown =
-            record.unknown.len != 0 && self.unknown_paths.values[record.unknown.start].is_none();
-        if direct_unknown {
-            self.append_built_unknown(budget, &mut projected, None)?;
-        }
-        for index in unknown_start..unknown_end {
-            budget.work(1)?;
-            let path = self.path_tail(self.unknown_paths.values[record.unknown.start + index]);
-            if direct_unknown && path.is_none() {
-                continue;
-            }
-            self.append_built_unknown(budget, &mut projected, path)?;
-        }
-        self.finish_value_build(budget, projected)
-    }
-
     pub(crate) fn value_projected(
         &mut self,
         budget: &dyn Budget,
@@ -538,115 +363,6 @@ impl<'paths> Workspace<'paths> {
                 known.finish(budget, result)
             }
         }
-    }
-
-    fn publish_value_candidates(
-        &mut self,
-        budget: &dyn Budget,
-        known: &mut CanonicalCandidates<KnownChannel>,
-        unknown: &mut CanonicalCandidates<PathId>,
-    ) -> Result<ValueId, CompilerError> {
-        known.sort_by(budget, |left, right| self.known_cmp(budget, left, right))?;
-        unknown.sort_by(budget, |left, right| self.path_cmp(budget, left, right))?;
-        known.dedup_by(budget, |left, right| {
-            Ok(self.known_cmp(budget, left, right)? == Ordering::Equal)
-        })?;
-        unknown.dedup_by(budget, |left, right| {
-            Ok(self.path_cmp(budget, left, right)? == Ordering::Equal)
-        })?;
-
-        let retirement = retire::add(
-            budget,
-            known.retirement_work_in(budget)?,
-            unknown.retirement_work_in(budget)?,
-        )?;
-        let count = known
-            .len()
-            .checked_add(unknown.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        if count == 0 {
-            budget.work(retirement)?;
-            budget.poll()?;
-            return Ok(None);
-        }
-
-        let known_start = self.known_channels.values.len();
-        let known_required = known_start
-            .checked_add(known.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut known_capacity = self.known_channels.capacity;
-        if known.len() != 0 {
-            materialize::reserve_vec(
-                budget,
-                &mut self.known_channels.values,
-                &mut known_capacity,
-                known_required,
-            )?;
-        }
-        let unknown_start = self.unknown_paths.values.len();
-        let unknown_required = unknown_start
-            .checked_add(unknown.len())
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut unknown_capacity = self.unknown_paths.capacity;
-        if unknown.len() != 0 {
-            materialize::reserve_vec(
-                budget,
-                &mut self.unknown_paths.values,
-                &mut unknown_capacity,
-                unknown_required,
-            )?;
-        }
-        let value_index = self.values.values.len();
-        let value_required = value_index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let mut value_capacity = self.values.capacity;
-        materialize::reserve_vec(
-            budget,
-            &mut self.values.values,
-            &mut value_capacity,
-            value_required,
-        )?;
-
-        let nodes = count
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let nodes = u64::try_from(nodes).map_err(|_| budget.overflow_error())?;
-        budget.nodes(nodes)?;
-        let permit = RetirementPermit::new(budget, nodes)?;
-        budget.work(nodes)?;
-        budget.work(retirement)?;
-        budget.poll()?;
-
-        let record = ValueRecord {
-            known: Segment {
-                start: known_start,
-                len: known.len(),
-            },
-            unknown: Segment {
-                start: unknown_start,
-                len: unknown.len(),
-            },
-        };
-        permit
-            .create(|| {
-                for index in 0..known.len() {
-                    self.known_channels
-                        .values
-                        .push(known.get(index).expect("prepared known candidate"));
-                }
-                for index in 0..unknown.len() {
-                    self.unknown_paths
-                        .values
-                        .push(unknown.get(index).expect("prepared unknown candidate"));
-                }
-                self.known_channels.capacity = known_capacity;
-                self.unknown_paths.capacity = unknown_capacity;
-                self.values.capacity = value_capacity;
-                self.values.values.push(record);
-            })
-            .into_inner();
-        Ok(Some(value_index))
     }
 
     pub(crate) fn value_join_list(
@@ -711,21 +427,6 @@ impl<'paths> Workspace<'paths> {
         }
         budget.poll()?;
         Ok(value)
-    }
-
-    fn path_precise(&self, budget: &dyn Budget, mut path: PathId) -> Result<bool, CompilerError> {
-        while let Some(id) = path {
-            budget.work(1)?;
-            let node = self.paths.values[id];
-            if matches!(
-                node.head,
-                Projection::Element(IndexKey::Any) | Projection::MapKey(IndexKey::Any)
-            ) {
-                return Ok(false);
-            }
-            path = node.tail;
-        }
-        Ok(true)
     }
 
     pub(crate) fn value_replace(
@@ -882,5 +583,306 @@ impl<'paths> Workspace<'paths> {
             }
         }
         Ok(true)
+    }
+
+    fn push_built_known(
+        &mut self,
+        budget: &dyn Budget,
+        value: &mut ValueBuild,
+        channel: KnownChannel,
+    ) -> Result<(), CompilerError> {
+        let end = value.known.end(budget)?;
+        if end != self.known_channels.values.len() {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        if value.known.len != 0 {
+            let previous = self.known_channels.values[end - 1];
+            match self.known_cmp(budget, previous, channel)? {
+                Ordering::Less => {}
+                Ordering::Equal => {
+                    budget.poll()?;
+                    return Ok(());
+                }
+                Ordering::Greater => {
+                    return Err(budget.stop_error(CompilerError::Invalidated));
+                }
+            }
+        }
+        self.append_built_known(budget, value, channel)
+    }
+
+    fn finish_value(
+        &mut self,
+        budget: &dyn Budget,
+        known: Segment,
+        unknown: Segment,
+    ) -> Result<ValueId, CompilerError> {
+        if known.end(budget)? != self.known_channels.values.len()
+            || unknown.end(budget)? != self.unknown_paths.values.len()
+        {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        if known.len == 0 && unknown.len == 0 {
+            return Ok(None);
+        }
+        self.values
+            .push_shallow(budget, || ValueRecord { known, unknown })
+            .map(Some)
+    }
+
+    fn known_cmp(
+        &self,
+        budget: &dyn Budget,
+        left: KnownChannel,
+        right: KnownChannel,
+    ) -> Result<Ordering, CompilerError> {
+        match self.path_cmp(budget, left.path, right.path)? {
+            Ordering::Equal => self.channel_cmp(budget, left.id, right.id),
+            ordering => Ok(ordering),
+        }
+    }
+
+    fn value_projected_exact(
+        &mut self,
+        budget: &dyn Budget,
+        record: ValueRecord,
+        projection: Projection<'paths>,
+    ) -> Result<ValueId, CompilerError> {
+        let known_start = self.known_projection_bound(budget, record.known, projection, false)?;
+        let known_end = self.known_projection_bound(budget, record.known, projection, true)?;
+        let unknown_start =
+            self.unknown_projection_bound(budget, record.unknown, projection, false)?;
+        let unknown_end =
+            self.unknown_projection_bound(budget, record.unknown, projection, true)?;
+        let mut projected = self.begin_value();
+        for index in known_start..known_end {
+            budget.work(1)?;
+            let mut entry = self.known_channels.values[record.known.start + index];
+            entry.path = self.path_tail(entry.path);
+            self.append_built_known(budget, &mut projected, entry)?;
+        }
+        let direct_unknown =
+            record.unknown.len != 0 && self.unknown_paths.values[record.unknown.start].is_none();
+        if direct_unknown {
+            self.append_built_unknown(budget, &mut projected, None)?;
+        }
+        for index in unknown_start..unknown_end {
+            budget.work(1)?;
+            let path = self.path_tail(self.unknown_paths.values[record.unknown.start + index]);
+            if direct_unknown && path.is_none() {
+                continue;
+            }
+            self.append_built_unknown(budget, &mut projected, path)?;
+        }
+        self.finish_value_build(budget, projected)
+    }
+
+    fn projections_overlap(
+        &self,
+        budget: &dyn Budget,
+        left: Projection<'paths>,
+        right: Projection<'paths>,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        match (left, right) {
+            (Projection::Field(left), Projection::Field(right))
+            | (Projection::Variant(left), Projection::Variant(right)) => Ok(left == right),
+            (Projection::Element(left), Projection::Element(right))
+            | (Projection::MapKey(left), Projection::MapKey(right)) => {
+                if matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) {
+                    Ok(true)
+                } else {
+                    Ok(self.index_cmp(budget, left, right)? == Ordering::Equal)
+                }
+            }
+            (Projection::TaskResult, Projection::TaskResult) => Ok(true),
+            _ => Ok(false),
+        }
+    }
+
+    fn publish_value_candidates(
+        &mut self,
+        budget: &dyn Budget,
+        known: &mut CanonicalCandidates<KnownChannel>,
+        unknown: &mut CanonicalCandidates<PathId>,
+    ) -> Result<ValueId, CompilerError> {
+        known.sort_by(budget, |left, right| self.known_cmp(budget, left, right))?;
+        unknown.sort_by(budget, |left, right| self.path_cmp(budget, left, right))?;
+        known.dedup_by(budget, |left, right| {
+            Ok(self.known_cmp(budget, left, right)? == Ordering::Equal)
+        })?;
+        unknown.dedup_by(budget, |left, right| {
+            Ok(self.path_cmp(budget, left, right)? == Ordering::Equal)
+        })?;
+
+        let retirement = retire::add(
+            budget,
+            known.retirement_work_in(budget)?,
+            unknown.retirement_work_in(budget)?,
+        )?;
+        let count = known
+            .len()
+            .checked_add(unknown.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        if count == 0 {
+            budget.work(retirement)?;
+            budget.poll()?;
+            return Ok(None);
+        }
+
+        let known_start = self.known_channels.values.len();
+        let known_required = known_start
+            .checked_add(known.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        let mut known_capacity = self.known_channels.capacity;
+        if known.len() != 0 {
+            materialize::reserve_vec(
+                budget,
+                &mut self.known_channels.values,
+                &mut known_capacity,
+                known_required,
+            )?;
+        }
+        let unknown_start = self.unknown_paths.values.len();
+        let unknown_required = unknown_start
+            .checked_add(unknown.len())
+            .ok_or_else(|| budget.overflow_error())?;
+        let mut unknown_capacity = self.unknown_paths.capacity;
+        if unknown.len() != 0 {
+            materialize::reserve_vec(
+                budget,
+                &mut self.unknown_paths.values,
+                &mut unknown_capacity,
+                unknown_required,
+            )?;
+        }
+        let value_index = self.values.values.len();
+        let value_required = value_index
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        let mut value_capacity = self.values.capacity;
+        materialize::reserve_vec(
+            budget,
+            &mut self.values.values,
+            &mut value_capacity,
+            value_required,
+        )?;
+
+        let nodes = count
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        let nodes = u64::try_from(nodes).map_err(|_| budget.overflow_error())?;
+        budget.nodes(nodes)?;
+        let permit = RetirementPermit::new(budget, nodes)?;
+        budget.work(nodes)?;
+        budget.work(retirement)?;
+        budget.poll()?;
+
+        let record = ValueRecord {
+            known: Segment {
+                start: known_start,
+                len: known.len(),
+            },
+            unknown: Segment {
+                start: unknown_start,
+                len: unknown.len(),
+            },
+        };
+        permit
+            .create(|| {
+                for index in 0..known.len() {
+                    self.known_channels
+                        .values
+                        .push(known.get(index).expect("prepared known candidate"));
+                }
+                for index in 0..unknown.len() {
+                    self.unknown_paths
+                        .values
+                        .push(unknown.get(index).expect("prepared unknown candidate"));
+                }
+                self.known_channels.capacity = known_capacity;
+                self.unknown_paths.capacity = unknown_capacity;
+                self.values.capacity = value_capacity;
+                self.values.values.push(record);
+            })
+            .into_inner();
+        Ok(Some(value_index))
+    }
+
+    fn path_precise(&self, budget: &dyn Budget, mut path: PathId) -> Result<bool, CompilerError> {
+        while let Some(id) = path {
+            budget.work(1)?;
+            let node = self.paths.values[id];
+            if matches!(
+                node.head,
+                Projection::Element(IndexKey::Any) | Projection::MapKey(IndexKey::Any)
+            ) {
+                return Ok(false);
+            }
+            path = node.tail;
+        }
+        Ok(true)
+    }
+
+    fn known_slice(&self, segment: Segment) -> &[KnownChannel] {
+        &self.known_channels.values[segment.start..segment.start + segment.len]
+    }
+
+    fn unknown_slice(&self, segment: Segment) -> &[PathId] {
+        &self.unknown_paths.values[segment.start..segment.start + segment.len]
+    }
+
+    fn known_projection_bound(
+        &self,
+        budget: &dyn Budget,
+        segment: Segment,
+        projection: Projection<'paths>,
+        upper: bool,
+    ) -> Result<usize, CompilerError> {
+        let mut low = 0usize;
+        let mut high = segment.len;
+        while low < high {
+            budget.work(1)?;
+            let middle = low + (high - low) / 2;
+            let entry = self.known_channels.values[segment.start + middle];
+            let ordering = match self.path_first(entry.path) {
+                Some(first) => self.projection_cmp(budget, first, projection)?,
+                None => Ordering::Less,
+            };
+            if ordering == Ordering::Less || (upper && ordering == Ordering::Equal) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        budget.poll()?;
+        Ok(low)
+    }
+
+    fn unknown_projection_bound(
+        &self,
+        budget: &dyn Budget,
+        segment: Segment,
+        projection: Projection<'paths>,
+        upper: bool,
+    ) -> Result<usize, CompilerError> {
+        let mut low = 0usize;
+        let mut high = segment.len;
+        while low < high {
+            budget.work(1)?;
+            let middle = low + (high - low) / 2;
+            let path = self.unknown_paths.values[segment.start + middle];
+            let ordering = match self.path_first(path) {
+                Some(first) => self.projection_cmp(budget, first, projection)?,
+                None => Ordering::Less,
+            };
+            if ordering == Ordering::Less || (upper && ordering == Ordering::Equal) {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        budget.poll()?;
+        Ok(low)
     }
 }

@@ -8,6 +8,14 @@ use wizc::execution::{ExecutionOptions, ExecutionProfile};
 use wizc::native::{NativeProgram, NativeTransitions};
 use wizc::project;
 
+const DEEP: &str = include_str!(
+    "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
+);
+
+/// The 256 register windows alone make at most one call exit per 256 calls:
+/// three for 600. More exits than that are the stack floor's.
+const WINDOWS_ALONE: u64 = 600_u64.div_ceil(256);
+
 #[derive(PartialEq, Eq, Debug)]
 struct Observed {
     stdout: String,
@@ -121,6 +129,44 @@ fn agreed_on(
 
 fn failure(observed: &Observed) -> &str {
     observed.failure.as_deref().expect("the run fails")
+}
+
+/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
+/// calls `run` there.
+#[inline(never)]
+fn below(stop: usize, run: &mut dyn FnMut()) {
+    let pad = [0_u8; 4096];
+    let here = std::hint::black_box(&raw const pad) as usize;
+    if here <= stop {
+        run();
+    } else {
+        below(stop, run);
+    }
+    std::hint::black_box(&pad);
+}
+
+/// Runs `source` on a fresh 1 MiB thread, after compiling it there, with
+/// `left` bytes of that stack remaining when the program starts, if given.
+fn on_one_mib_thread(source: &'static str, left: Option<usize>) -> (Observed, Transitions) {
+    const THREAD: usize = 1024 * 1024;
+    std::thread::Builder::new()
+        .stack_size(THREAD)
+        .spawn(move || {
+            let top = 0_u8;
+            let top = std::hint::black_box(&raw const top) as usize;
+            agreed_on(
+                source,
+                ExecutionProfile::default(),
+                &["deep"],
+                &mut |runs| match left {
+                    Some(left) => below(top - (THREAD - left), runs),
+                    None => runs(),
+                },
+            )
+        })
+        .expect("a 1 MiB thread")
+        .join()
+        .expect("the run stays on its host stack")
 }
 
 #[test]
@@ -461,52 +507,6 @@ fn a_guest_panic_inside_a_nested_direct_call_matches_the_vm() {
         failure(&observed).starts_with("panic: ratio 30 is below its depth\n"),
         "{observed:?}"
     );
-}
-
-/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
-/// calls `run` there.
-#[inline(never)]
-fn below(stop: usize, run: &mut dyn FnMut()) {
-    let pad = [0_u8; 4096];
-    let here = std::hint::black_box(&raw const pad) as usize;
-    if here <= stop {
-        run();
-    } else {
-        below(stop, run);
-    }
-    std::hint::black_box(&pad);
-}
-
-const DEEP: &str = include_str!(
-    "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
-);
-
-/// The 256 register windows alone make at most one call exit per 256 calls:
-/// three for 600. More exits than that are the stack floor's.
-const WINDOWS_ALONE: u64 = 600_u64.div_ceil(256);
-
-/// Runs `source` on a fresh 1 MiB thread, after compiling it there, with
-/// `left` bytes of that stack remaining when the program starts, if given.
-fn on_one_mib_thread(source: &'static str, left: Option<usize>) -> (Observed, Transitions) {
-    const THREAD: usize = 1024 * 1024;
-    std::thread::Builder::new()
-        .stack_size(THREAD)
-        .spawn(move || {
-            let top = 0_u8;
-            let top = std::hint::black_box(&raw const top) as usize;
-            agreed_on(
-                source,
-                ExecutionProfile::default(),
-                &["deep"],
-                &mut |runs| match left {
-                    Some(left) => below(top - (THREAD - left), runs),
-                    None => runs(),
-                },
-            )
-        })
-        .expect("a 1 MiB thread")
-        .join()
-        .expect("the run stays on its host stack")
 }
 
 /// A recursion 600 deep with 1,000 values live across each call finishes as on

@@ -1,34 +1,9 @@
+use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage, LOGICAL_SLOT_BYTES};
-
-fn control(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-fn generous() -> CompilerControl {
-    control(1_000_000, 1_000_000)
-}
-
-fn push<T>(arena: &mut Arena<T>, budget: &dyn Budget, value: T) -> Handle<T> {
-    let reserved = arena.reserve(budget).unwrap();
-    arena.insert(reserved, value)
-}
-
-/// Live records, free slots, and the record and free-list slots reserved alike.
-fn snapshot<T>(arena: &Arena<T>) -> (usize, usize, u64) {
-    (arena.live(), arena.free_slots(), arena.logical_capacity())
-}
 
 #[derive(Clone, Copy)]
 pub(in crate::db) enum Fault {
@@ -75,6 +50,13 @@ impl ProbeBudget {
         }
     }
 
+    /// Every fault that lands on one of the boundaries a probe run crossed.
+    pub(in crate::db) fn faults(charges: usize, polls: usize) -> impl Iterator<Item = Fault> {
+        (1..=charges)
+            .map(Fault::CancelAfterCharge)
+            .chain((1..=polls).map(Fault::CancelBeforePoll))
+    }
+
     fn watch(&self) {
         if let Some(available) = &self.lock {
             self.watched.set(self.watched.get() + 1);
@@ -82,13 +64,6 @@ impl ProbeBudget {
                 self.held.set(self.held.get() + 1);
             }
         }
-    }
-
-    /// Every fault that lands on one of the boundaries a probe run crossed.
-    pub(in crate::db) fn faults(charges: usize, polls: usize) -> impl Iterator<Item = Fault> {
-        (1..=charges)
-            .map(Fault::CancelAfterCharge)
-            .chain((1..=polls).map(Fault::CancelBeforePoll))
     }
 }
 
@@ -133,6 +108,55 @@ impl Budget for ProbeBudget {
         self.watch();
         self.control.stop_error(self.control.budget_error())
     }
+}
+
+fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn generous() -> CompilerControl {
+    control(1_000_000, 1_000_000)
+}
+
+fn push<T>(arena: &mut Arena<T>, budget: &dyn Budget, value: T) -> Handle<T> {
+    let reserved = arena.reserve(budget).unwrap();
+    arena.insert(reserved, value)
+}
+
+/// Live records, free slots, and the record and free-list slots reserved alike.
+fn snapshot<T>(arena: &Arena<T>) -> (usize, usize, u64) {
+    (arena.live(), arena.free_slots(), arena.logical_capacity())
+}
+
+fn insertion_usage() -> CompilerUsage {
+    let budget = generous();
+    let mut arena = Arena::default();
+    push(&mut arena, &budget, 1);
+    budget.usage()
+}
+
+fn retain_usage() -> CompilerUsage {
+    let setup = generous();
+    let mut arena = Arena::default();
+    let handle = push(&mut arena, &setup, 1);
+    let budget = generous();
+    arena.retain(&budget, handle).unwrap();
+    budget.usage()
+}
+
+fn insertion_boundaries() -> (usize, usize) {
+    let probe = ProbeBudget::new(generous(), Fault::None);
+    let mut arena = Arena::default();
+    push(&mut arena, &probe, 1);
+    (probe.charges.get(), probe.polls.get())
 }
 
 #[test]
@@ -213,13 +237,6 @@ fn every_owner_releases_once_and_the_last_release_returns_the_value() {
     assert_eq!(snapshot(&arena), (0, 1, 8));
 }
 
-fn insertion_usage() -> CompilerUsage {
-    let budget = generous();
-    let mut arena = Arena::default();
-    push(&mut arena, &budget, 1);
-    budget.usage()
-}
-
 #[test]
 fn insertion_charges_records_and_the_free_list_before_reserving() {
     let usage = insertion_usage();
@@ -259,15 +276,6 @@ fn growth_charges_relocation_work_for_the_records_that_move() {
     assert_eq!(arena.logical_capacity(), 2 * 8);
 }
 
-fn retain_usage() -> CompilerUsage {
-    let setup = generous();
-    let mut arena = Arena::default();
-    let handle = push(&mut arena, &setup, 1);
-    let budget = generous();
-    arena.retain(&budget, handle).unwrap();
-    budget.usage()
-}
-
 #[test]
 fn retention_is_constant_scalar_work_with_an_exact_boundary() {
     let usage = retain_usage();
@@ -287,13 +295,6 @@ fn retention_is_constant_scalar_work_with_an_exact_boundary() {
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(arena.release(handle), Some(1));
-}
-
-fn insertion_boundaries() -> (usize, usize) {
-    let probe = ProbeBudget::new(generous(), Fault::None);
-    let mut arena = Arena::default();
-    push(&mut arena, &probe, 1);
-    (probe.charges.get(), probe.polls.get())
 }
 
 #[test]

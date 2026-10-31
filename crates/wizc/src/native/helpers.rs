@@ -20,194 +20,10 @@ use super::{
     SLOT_UNINIT, ScalarKind,
 };
 
-pub(super) fn take_materialized_slot(state: &mut NativeState, reg: Reg) -> Option<GuestValue> {
-    let at = reg as usize * 2;
-    let value = state.registers[at];
-    let tag = state.registers[at + 1];
-    if let Some(kind) = ScalarKind::from_tag(tag) {
-        state.registers[at + 1] = SLOT_UNINIT;
-        return Some(native_value(kind.decode(value)));
-    }
-    if tag == SLOT_TREE_OBJECT {
-        state.registers[at + 1] = SLOT_UNINIT;
-        state.sync_tree_storage();
-        return Some(
-            TreeAggregate {
-                storage: Rc::clone(&state.tree_storage),
-                schemas: Rc::clone(&state.tree_schemas),
-                schema_tags: Rc::clone(&state.tree_schema_tags),
-                handle: value,
-            }
-            .into_value(),
-        );
-    }
-    let handle = materialized_slot_handle(state, value, tag)?;
-    let object = state.objects.get_mut(handle)?.take()?;
-    let view = std::mem::take(state.views[handle].as_mut());
-    state.free_objects.push(handle);
-    state.registers[at + 1] = SLOT_UNINIT;
-    Some(object.into_value_with_view(view))
-}
-
-fn materialized_slot_handle(state: &NativeState, value: i64, tag: i64) -> Option<usize> {
-    let handle = if matches!(
-        tag,
-        SLOT_INT_LIST_OBJECT
-            | SLOT_SHARED_INT_LIST_OBJECT
-            | SLOT_INT_MAP_OBJECT
-            | SLOT_SHARED_INT_MAP_OBJECT
-            | SLOT_PACKED_OBJECT
-            | SLOT_SHARED_PACKED_OBJECT
-    ) {
-        let address = value as usize;
-        state
-            .views
-            .iter()
-            .position(|view| std::ptr::from_ref(view.as_ref()).addr() == address)?
-    } else if tag == SLOT_OBJECT {
-        usize::try_from(value).ok()?
-    } else {
-        return None;
-    };
-    state.objects.get(handle)?.as_ref()?;
-    state.views.get(handle)?;
-    Some(handle)
-}
-
-fn materialized_borrowed_tag(tag: i64) -> bool {
-    matches!(
-        tag,
-        SLOT_BORROWED
-            | SLOT_INT_LIST_BORROWED
-            | SLOT_SHARED_INT_LIST_BORROWED
-            | SLOT_INT_MAP_BORROWED
-            | SLOT_SHARED_INT_MAP_BORROWED
-            | SLOT_PACKED_BORROWED
-            | SLOT_SHARED_PACKED_BORROWED
-            | SLOT_TREE_BORROWED
-    )
-}
-
-fn can_take_materialized_slot(state: &NativeState, reg: Reg) -> bool {
-    let at = reg as usize * 2;
-    let value = state.registers[at];
-    let tag = state.registers[at + 1];
-    ScalarKind::from_tag(tag).is_some()
-        || tag == SLOT_TREE_OBJECT
-        || materialized_slot_handle(state, value, tag).is_some()
-}
-
-fn can_discard_materialized_slot(state: &NativeState, reg: Reg) -> bool {
-    let at = reg as usize * 2;
-    let value = state.registers[at];
-    let tag = state.registers[at + 1];
-    ScalarKind::from_tag(tag).is_some()
-        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
-        || materialized_borrowed_tag(tag)
-        || materialized_slot_handle(state, value, tag).is_some()
-}
-
-fn discard_materialized_slot(state: &mut NativeState, reg: Reg) -> bool {
-    let at = reg as usize * 2;
-    let value = state.registers[at];
-    let tag = state.registers[at + 1];
-    if materialized_slot_handle(state, value, tag).is_some() {
-        return take_materialized_slot(state, reg).is_some();
-    }
-    if ScalarKind::from_tag(tag).is_some()
-        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
-        || materialized_borrowed_tag(tag)
-    {
-        state.registers[at + 1] = SLOT_UNINIT;
-        return true;
-    }
-    false
-}
-
-pub(super) fn materialize_tree_construction(
-    state: &mut NativeState,
-    dst: Reg,
-    start: Reg,
-    count: u32,
-    schema: u32,
-) -> bool {
-    let mut chain = Vec::new();
-    let mut at = schema;
-    loop {
-        let Some(value) = state.tree_schemas.get(at as usize).copied() else {
-            return false;
-        };
-        chain.push(value);
-        if value.nested == u32::MAX {
-            break;
-        }
-        at = value.nested;
-    }
-    let Some(storage) = chain.last().copied() else {
-        return false;
-    };
-    if storage.fields != count {
-        return false;
-    }
-    let Some(end) = start.checked_add(count) else {
-        return false;
-    };
-    if !(start..end).all(|reg| can_take_materialized_slot(state, reg))
-        || !can_discard_materialized_slot(state, dst)
-    {
-        return false;
-    }
-    let destination_handle = (!(start..end).contains(&dst))
-        .then(|| {
-            materialized_slot_handle(
-                state,
-                state.registers[dst as usize * 2],
-                state.registers[dst as usize * 2 + 1],
-            )
-        })
-        .flatten();
-    let mut handles = HashSet::new();
-    for reg in start..end {
-        let at = reg as usize * 2;
-        let Some(handle) =
-            materialized_slot_handle(state, state.registers[at], state.registers[at + 1])
-        else {
-            continue;
-        };
-        if !handles.insert(handle) || destination_handle == Some(handle) {
-            return false;
-        }
-    }
-    let Some(fields) = (start..end)
-        .map(|reg| take_materialized_slot(state, reg))
-        .collect::<Option<Vec<_>>>()
-    else {
-        return false;
-    };
-    let construct = |schema: TreeSchema, fields: Vec<GuestValue>| {
-        let fields = Heap::from_values(fields.into_iter());
-        match schema.kind() {
-            PackedKind::Struct(id) => GuestValue::Struct { id, fields },
-            PackedKind::Enum(id, variant) => GuestValue::Enum {
-                id,
-                variant,
-                payload: fields,
-            },
-        }
-    };
-    let mut value = construct(storage, fields);
-    for wrapper in chain[..chain.len() - 1].iter().copied().rev() {
-        value = construct(wrapper, vec![value]);
-    }
-    let dst_at = dst as usize * 2;
-    assert!(
-        discard_materialized_slot(state, dst),
-        "prevalidated materialized destination stays discardable"
-    );
-    let (value, tag) = state.insert_native_object(NativeObject::from_value(value));
-    state.registers[dst_at] = value;
-    state.registers[dst_at + 1] = tag;
-    true
+#[cfg(test)]
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    pub(super) static RELEASE_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) unsafe extern "C" fn construct_tree_at(
@@ -303,6 +119,121 @@ pub(super) unsafe extern "C" fn construct_tree_at(
     window[at] = TreeAggregate::encode_handle(root, schema);
     window[at + 1] = SLOT_TREE_OBJECT;
     HELPER_SUCCESS
+}
+
+pub(super) fn materialize_tree_construction(
+    state: &mut NativeState,
+    dst: Reg,
+    start: Reg,
+    count: u32,
+    schema: u32,
+) -> bool {
+    let mut chain = Vec::new();
+    let mut at = schema;
+    loop {
+        let Some(value) = state.tree_schemas.get(at as usize).copied() else {
+            return false;
+        };
+        chain.push(value);
+        if value.nested == u32::MAX {
+            break;
+        }
+        at = value.nested;
+    }
+    let Some(storage) = chain.last().copied() else {
+        return false;
+    };
+    if storage.fields != count {
+        return false;
+    }
+    let Some(end) = start.checked_add(count) else {
+        return false;
+    };
+    if !(start..end).all(|reg| can_take_materialized_slot(state, reg))
+        || !can_discard_materialized_slot(state, dst)
+    {
+        return false;
+    }
+    let destination_handle = (!(start..end).contains(&dst))
+        .then(|| {
+            materialized_slot_handle(
+                state,
+                state.registers[dst as usize * 2],
+                state.registers[dst as usize * 2 + 1],
+            )
+        })
+        .flatten();
+    let mut handles = HashSet::new();
+    for reg in start..end {
+        let at = reg as usize * 2;
+        let Some(handle) =
+            materialized_slot_handle(state, state.registers[at], state.registers[at + 1])
+        else {
+            continue;
+        };
+        if !handles.insert(handle) || destination_handle == Some(handle) {
+            return false;
+        }
+    }
+    let Some(fields) = (start..end)
+        .map(|reg| take_materialized_slot(state, reg))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return false;
+    };
+    let construct = |schema: TreeSchema, fields: Vec<GuestValue>| {
+        let fields = Heap::from_values(fields.into_iter());
+        match schema.kind() {
+            PackedKind::Struct(id) => GuestValue::Struct { id, fields },
+            PackedKind::Enum(id, variant) => GuestValue::Enum {
+                id,
+                variant,
+                payload: fields,
+            },
+        }
+    };
+    let mut value = construct(storage, fields);
+    for wrapper in chain[..chain.len() - 1].iter().copied().rev() {
+        value = construct(wrapper, vec![value]);
+    }
+    let dst_at = dst as usize * 2;
+    assert!(
+        discard_materialized_slot(state, dst),
+        "prevalidated materialized destination stays discardable"
+    );
+    let (value, tag) = state.insert_native_object(NativeObject::from_value(value));
+    state.registers[dst_at] = value;
+    state.registers[dst_at + 1] = tag;
+    true
+}
+
+pub(super) fn take_materialized_slot(state: &mut NativeState, reg: Reg) -> Option<GuestValue> {
+    let at = reg as usize * 2;
+    let value = state.registers[at];
+    let tag = state.registers[at + 1];
+    if let Some(kind) = ScalarKind::from_tag(tag) {
+        state.registers[at + 1] = SLOT_UNINIT;
+        return Some(native_value(kind.decode(value)));
+    }
+    if tag == SLOT_TREE_OBJECT {
+        state.registers[at + 1] = SLOT_UNINIT;
+        state.sync_tree_storage();
+        return Some(
+            TreeAggregate {
+                storage: Rc::clone(&state.tree_storage),
+                schemas: Rc::clone(&state.tree_schemas),
+                schema_tags: Rc::clone(&state.tree_schema_tags),
+                handle: value,
+            }
+            .into_value(),
+        );
+    }
+    let handle = materialized_slot_handle(state, value, tag)?;
+    let object = state.objects.get_mut(handle)?.take()?;
+    let view = std::mem::take(state.views[handle].as_mut());
+    state.free_objects.push(handle);
+    state.registers[at + 1] = SLOT_UNINIT;
+    Some(object.into_value_with_view(view))
 }
 
 pub(super) unsafe extern "C" fn construct_struct(
@@ -459,26 +390,6 @@ pub(super) unsafe extern "C" fn construct_enum(
         },
     );
     HELPER_SUCCESS
-}
-
-fn packed_kind(tag: u32, id: u32, variant: u32) -> Option<PackedKind> {
-    match tag {
-        0 => Some(PackedKind::Struct(StructId(id))),
-        1 => Some(PackedKind::Enum(EnumId(id), variant)),
-        _ => None,
-    }
-}
-
-fn wrap_guest(kind: PackedKind, value: GuestValue) -> GuestValue {
-    let fields = Heap::from_values(std::iter::once(value));
-    match kind {
-        PackedKind::Struct(id) => GuestValue::Struct { id, fields },
-        PackedKind::Enum(id, variant) => GuestValue::Enum {
-            id,
-            variant,
-            payload: fields,
-        },
-    }
 }
 
 pub(super) unsafe extern "C" fn construct_aggregate_pair(
@@ -1064,12 +975,6 @@ pub(super) unsafe extern "C" fn is_variant(
     HELPER_SUCCESS
 }
 
-#[cfg(test)]
-thread_local! {
-    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    pub(super) static RELEASE_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
 pub(super) unsafe extern "C" fn release_object(state: *mut NativeState, reg: u32) -> i32 {
     #[cfg(test)]
     RELEASE_CALLS.set(RELEASE_CALLS.get() + 1);
@@ -1260,19 +1165,6 @@ pub(super) unsafe extern "C" fn task_join(state: *mut NativeState, dst: u32, src
     HELPER_SUCCESS
 }
 
-/// The native scalar a guest value is, if it is one.
-pub(crate) fn scalar_ref(value: &GuestValue) -> Option<NativeValue> {
-    Some(match value {
-        GuestValue::Int(value) => NativeValue::Int(*value),
-        GuestValue::Float(value) => NativeValue::Float(*value),
-        GuestValue::Fixed(value) if value.kind().bits() <= 64 => NativeValue::Fixed(*value),
-        GuestValue::Raw(value) => NativeValue::Raw(*value),
-        GuestValue::Bool(value) => NativeValue::Bool(*value),
-        GuestValue::Unit => NativeValue::Unit,
-        _ => return None,
-    })
-}
-
 /// The tree field tag a guest value would be stored under.
 pub(super) fn guest_field_tag(value: &GuestValue) -> u8 {
     scalar_ref(value).map_or(SLOT_TREE_OBJECT, |value| value.kind().tag()) as u8
@@ -1306,6 +1198,19 @@ pub(super) fn guest_scalar(value: &GuestValue) -> bool {
     scalar_ref(value).is_some()
 }
 
+/// The native scalar a guest value is, if it is one.
+pub(crate) fn scalar_ref(value: &GuestValue) -> Option<NativeValue> {
+    Some(match value {
+        GuestValue::Int(value) => NativeValue::Int(*value),
+        GuestValue::Float(value) => NativeValue::Float(*value),
+        GuestValue::Fixed(value) if value.kind().bits() <= 64 => NativeValue::Fixed(*value),
+        GuestValue::Raw(value) => NativeValue::Raw(*value),
+        GuestValue::Bool(value) => NativeValue::Bool(*value),
+        GuestValue::Unit => NativeValue::Unit,
+        _ => return None,
+    })
+}
+
 pub(crate) fn native_value(value: NativeValue) -> GuestValue {
     match value {
         NativeValue::Int(value) => GuestValue::Int(value),
@@ -1315,6 +1220,101 @@ pub(crate) fn native_value(value: NativeValue) -> GuestValue {
         NativeValue::Bool(value) => GuestValue::Bool(value),
         NativeValue::Unit => GuestValue::Unit,
     }
+}
+
+fn can_take_materialized_slot(state: &NativeState, reg: Reg) -> bool {
+    let at = reg as usize * 2;
+    let value = state.registers[at];
+    let tag = state.registers[at + 1];
+    ScalarKind::from_tag(tag).is_some()
+        || tag == SLOT_TREE_OBJECT
+        || materialized_slot_handle(state, value, tag).is_some()
+}
+
+fn can_discard_materialized_slot(state: &NativeState, reg: Reg) -> bool {
+    let at = reg as usize * 2;
+    let value = state.registers[at];
+    let tag = state.registers[at + 1];
+    ScalarKind::from_tag(tag).is_some()
+        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
+        || materialized_borrowed_tag(tag)
+        || materialized_slot_handle(state, value, tag).is_some()
+}
+
+fn materialized_slot_handle(state: &NativeState, value: i64, tag: i64) -> Option<usize> {
+    let handle = if matches!(
+        tag,
+        SLOT_INT_LIST_OBJECT
+            | SLOT_SHARED_INT_LIST_OBJECT
+            | SLOT_INT_MAP_OBJECT
+            | SLOT_SHARED_INT_MAP_OBJECT
+            | SLOT_PACKED_OBJECT
+            | SLOT_SHARED_PACKED_OBJECT
+    ) {
+        let address = value as usize;
+        state
+            .views
+            .iter()
+            .position(|view| std::ptr::from_ref(view.as_ref()).addr() == address)?
+    } else if tag == SLOT_OBJECT {
+        usize::try_from(value).ok()?
+    } else {
+        return None;
+    };
+    state.objects.get(handle)?.as_ref()?;
+    state.views.get(handle)?;
+    Some(handle)
+}
+
+fn discard_materialized_slot(state: &mut NativeState, reg: Reg) -> bool {
+    let at = reg as usize * 2;
+    let value = state.registers[at];
+    let tag = state.registers[at + 1];
+    if materialized_slot_handle(state, value, tag).is_some() {
+        return take_materialized_slot(state, reg).is_some();
+    }
+    if ScalarKind::from_tag(tag).is_some()
+        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
+        || materialized_borrowed_tag(tag)
+    {
+        state.registers[at + 1] = SLOT_UNINIT;
+        return true;
+    }
+    false
+}
+
+fn packed_kind(tag: u32, id: u32, variant: u32) -> Option<PackedKind> {
+    match tag {
+        0 => Some(PackedKind::Struct(StructId(id))),
+        1 => Some(PackedKind::Enum(EnumId(id), variant)),
+        _ => None,
+    }
+}
+
+fn wrap_guest(kind: PackedKind, value: GuestValue) -> GuestValue {
+    let fields = Heap::from_values(std::iter::once(value));
+    match kind {
+        PackedKind::Struct(id) => GuestValue::Struct { id, fields },
+        PackedKind::Enum(id, variant) => GuestValue::Enum {
+            id,
+            variant,
+            payload: fields,
+        },
+    }
+}
+
+fn materialized_borrowed_tag(tag: i64) -> bool {
+    matches!(
+        tag,
+        SLOT_BORROWED
+            | SLOT_INT_LIST_BORROWED
+            | SLOT_SHARED_INT_LIST_BORROWED
+            | SLOT_INT_MAP_BORROWED
+            | SLOT_SHARED_INT_MAP_BORROWED
+            | SLOT_PACKED_BORROWED
+            | SLOT_SHARED_PACKED_BORROWED
+            | SLOT_TREE_BORROWED
+    )
 }
 
 #[cfg(test)]

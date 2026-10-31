@@ -1,10 +1,13 @@
+use super::*;
+
 use std::sync::Arc;
 
-use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
 use crate::db::{ArenaCounts, Database};
 use crate::project;
 use crate::project::PRELUDE;
+
+type Make = fn(&CompilerRequest, &Database) -> Result<(), CompilerError>;
 
 fn request() -> CompilerRequest {
     CompilerRequest::new(Default::default())
@@ -46,8 +49,6 @@ fn live(db: &Database) -> [usize; 5] {
         counts.roots,
     ]
 }
-
-type Make = fn(&CompilerRequest, &Database) -> Result<(), CompilerError>;
 
 /// Each constructor admits its input to the request and retains the record
 /// under the request's root: the exact bill succeeds, one unit short of it

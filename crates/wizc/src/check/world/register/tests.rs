@@ -1,8 +1,125 @@
 use super::*;
-use crate::check::effects::EffectId;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use crate::check::effects::EffectId;
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
+#[derive(PartialEq, Eq, Debug)]
+struct EffectSnapshot {
+    path: String,
+    parent: Option<EffectId>,
+    children: Vec<EffectId>,
+    declared: bool,
+    owner: Option<ModuleId>,
+}
+
+#[derive(PartialEq, Eq, Debug)]
+struct RegistrationSnapshot {
+    lengths: [usize; 9],
+    fn_sites: std::collections::HashMap<(ModuleId, ast::ItemId), FnId>,
+    effects: Vec<EffectSnapshot>,
+    trait_tables: (bool, usize),
+    storage: ([u64; 8], (u64, usize), (u64, u64, usize)),
+    diagnostics: Vec<Diagnostic>,
+    diagnostic_capacity: u64,
+}
+
+struct AdmissionBoundary {
+    control: CompilerControl,
+    at: usize,
+    calls: Cell<usize>,
+    panic: bool,
+}
+
+impl Budget for AdmissionBoundary {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let calls = self.calls.get() + 1;
+        self.calls.set(calls);
+        if calls == self.at {
+            if self.panic {
+                panic!("panic after the last retirement admission");
+            }
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PublicationStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct PublicationBoundary {
+    control: CompilerControl,
+    target: Option<(usize, PublicationStop)>,
+    polls: Cell<usize>,
+    usage_at_stop: Cell<Option<CompilerUsage>>,
+}
+
+impl PublicationBoundary {
+    fn new(target: Option<(usize, PublicationStop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            polls: Cell::new(0),
+            usage_at_stop: Cell::new(None),
+        }
+    }
+}
+
+impl Budget for PublicationBoundary {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if let Some((target, stop)) = self.target
+            && poll == target
+        {
+            self.usage_at_stop.set(Some(self.control.usage()));
+            match stop {
+                PublicationStop::Error => return Err(CompilerError::Invalidated),
+                PublicationStop::Cancel => {
+                    self.control.cancel_handle().cancel();
+                }
+                PublicationStop::Panic => panic!("module publication poll {target}"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -172,26 +289,6 @@ fn interface_module() -> ast::Module {
     module
 }
 
-#[derive(PartialEq, Eq, Debug)]
-struct EffectSnapshot {
-    path: String,
-    parent: Option<EffectId>,
-    children: Vec<EffectId>,
-    declared: bool,
-    owner: Option<ModuleId>,
-}
-
-#[derive(PartialEq, Eq, Debug)]
-struct RegistrationSnapshot {
-    lengths: [usize; 9],
-    fn_sites: std::collections::HashMap<(ModuleId, ast::ItemId), FnId>,
-    effects: Vec<EffectSnapshot>,
-    trait_tables: (bool, usize),
-    storage: ([u64; 8], (u64, usize), (u64, u64, usize)),
-    diagnostics: Vec<Diagnostic>,
-    diagnostic_capacity: u64,
-}
-
 fn snapshot(
     world: &World,
     diagnostics: &[Diagnostic],
@@ -242,6 +339,17 @@ fn snapshot(
         diagnostics: diagnostics.to_vec(),
         diagnostic_capacity: storage.diagnostic_capacity(),
     }
+}
+
+fn register_after_naming(
+    world: &mut World,
+    budget: &dyn Budget,
+    module: &ast::Module,
+    diagnostics: &mut Vec<Diagnostic>,
+    storage: &TableStorage,
+) -> Result<ModuleId, CompilerError> {
+    let staged = crate::check::naming::check_module(budget, module)?;
+    world.register_module_after_naming_in(budget, "m", module, diagnostics, storage, staged)
 }
 
 #[test]
@@ -359,112 +467,6 @@ fn interleaved_overload_groups_keep_independent_growth_and_source_order() {
             assert_eq!(world.modules.len(), initial);
             assert_eq!(snapshot(&world, &diagnostics, &table_storage), before);
         }
-    }
-}
-
-struct AdmissionBoundary {
-    control: CompilerControl,
-    at: usize,
-    calls: Cell<usize>,
-    panic: bool,
-}
-
-#[derive(Clone, Copy)]
-enum PublicationStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct PublicationBoundary {
-    control: CompilerControl,
-    target: Option<(usize, PublicationStop)>,
-    polls: Cell<usize>,
-    usage_at_stop: Cell<Option<CompilerUsage>>,
-}
-
-impl PublicationBoundary {
-    fn new(target: Option<(usize, PublicationStop)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            polls: Cell::new(0),
-            usage_at_stop: Cell::new(None),
-        }
-    }
-}
-
-impl Budget for PublicationBoundary {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if let Some((target, stop)) = self.target
-            && poll == target
-        {
-            self.usage_at_stop.set(Some(self.control.usage()));
-            match stop {
-                PublicationStop::Error => return Err(CompilerError::Invalidated),
-                PublicationStop::Cancel => {
-                    self.control.cancel_handle().cancel();
-                }
-                PublicationStop::Panic => panic!("module publication poll {target}"),
-            }
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-fn register_after_naming(
-    world: &mut World,
-    budget: &dyn Budget,
-    module: &ast::Module,
-    diagnostics: &mut Vec<Diagnostic>,
-    storage: &TableStorage,
-) -> Result<ModuleId, CompilerError> {
-    let staged = crate::check::naming::check_module(budget, module)?;
-    world.register_module_after_naming_in(budget, "m", module, diagnostics, storage, staged)
-}
-
-impl Budget for AdmissionBoundary {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        let calls = self.calls.get() + 1;
-        self.calls.set(calls);
-        if calls == self.at {
-            if self.panic {
-                panic!("panic after the last retirement admission");
-            }
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
     }
 }
 

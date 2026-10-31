@@ -50,6 +50,86 @@ pub(super) fn verify(
     Ok(())
 }
 
+pub(super) fn semantic_optional_inner(
+    budget: &dyn Budget,
+    tree: &SyntaxTree,
+    lexed: &Lexed,
+    source: &str,
+    node: NodeId,
+) -> FResult<Option<NodeId>> {
+    budget.work(1)?;
+    match tree.kind(node) {
+        K::OptionalType => find_node(budget, tree, node, is_type),
+        K::PathType => option_path_inner(budget, tree, lexed, source, node),
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn option_path_inner(
+    budget: &dyn Budget,
+    tree: &SyntaxTree,
+    lexed: &Lexed,
+    source: &str,
+    node: NodeId,
+) -> FResult<Option<NodeId>> {
+    budget.work(1)?;
+    if tree.kind(node) != K::PathType {
+        return Ok(None);
+    }
+    let mut head = None;
+    for child in &tree.node(node).children {
+        budget.work(1)?;
+        let Child::Token(index) = child else { continue };
+        let token = lexed.tokens[*index as usize];
+        if is_trivia(token.kind) || matches!(token.kind, T::Newline | T::Eof) {
+            continue;
+        }
+        if head.is_some() {
+            return Ok(None);
+        }
+        if token.kind != T::Ident || !text_eq(budget, token.span.text(source), "Option")? {
+            return Ok(None);
+        }
+        head = Some(*index);
+    }
+    if head.is_none() {
+        return Ok(None);
+    }
+    let Some(args) = find_node(budget, tree, node, |kind| kind == K::TypeArgList)? else {
+        return Ok(None);
+    };
+    let mut inner = None;
+    for child in &tree.node(args).children {
+        budget.work(1)?;
+        let Child::Node(child) = child else { continue };
+        if !is_type(tree.kind(*child)) {
+            continue;
+        }
+        if inner.is_some() {
+            return Ok(None);
+        }
+        inner = Some(*child);
+    }
+    Ok(inner)
+}
+
+pub(super) fn find_node(
+    budget: &dyn Budget,
+    tree: &SyntaxTree,
+    node: NodeId,
+    keep: impl Fn(K) -> bool,
+) -> FResult<Option<NodeId>> {
+    for child in &tree.node(node).children {
+        budget.work(1)?;
+        if let Child::Node(child) = child
+            && keep(tree.kind(*child))
+        {
+            return Ok(Some(*child));
+        }
+    }
+    Ok(None)
+}
+
 fn shapes_equal(budget: &dyn Budget, left: &[(K, String)], right: &[(K, String)]) -> FResult<bool> {
     budget.work(1)?;
     if left.len() != right.len() {
@@ -58,20 +138,6 @@ fn shapes_equal(budget: &dyn Budget, left: &[(K, String)], right: &[(K, String)]
     for ((lk, lt), (rk, rt)) in left.iter().zip(right) {
         budget.work(1)?;
         if lk != rk || !text_eq(budget, lt, rt)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-fn texts_equal(budget: &dyn Budget, left: &[String], right: &[String]) -> FResult<bool> {
-    budget.work(1)?;
-    if left.len() != right.len() {
-        return Ok(false);
-    }
-    for (left, right) in left.iter().zip(right) {
-        budget.work(1)?;
-        if !text_eq(budget, left, right)? {
             return Ok(false);
         }
     }
@@ -156,86 +222,6 @@ fn shape(
     Ok(out)
 }
 
-pub(super) fn semantic_optional_inner(
-    budget: &dyn Budget,
-    tree: &SyntaxTree,
-    lexed: &Lexed,
-    source: &str,
-    node: NodeId,
-) -> FResult<Option<NodeId>> {
-    budget.work(1)?;
-    match tree.kind(node) {
-        K::OptionalType => find_node(budget, tree, node, is_type),
-        K::PathType => option_path_inner(budget, tree, lexed, source, node),
-        _ => Ok(None),
-    }
-}
-
-pub(super) fn find_node(
-    budget: &dyn Budget,
-    tree: &SyntaxTree,
-    node: NodeId,
-    keep: impl Fn(K) -> bool,
-) -> FResult<Option<NodeId>> {
-    for child in &tree.node(node).children {
-        budget.work(1)?;
-        if let Child::Node(child) = child
-            && keep(tree.kind(*child))
-        {
-            return Ok(Some(*child));
-        }
-    }
-    Ok(None)
-}
-
-pub(super) fn option_path_inner(
-    budget: &dyn Budget,
-    tree: &SyntaxTree,
-    lexed: &Lexed,
-    source: &str,
-    node: NodeId,
-) -> FResult<Option<NodeId>> {
-    budget.work(1)?;
-    if tree.kind(node) != K::PathType {
-        return Ok(None);
-    }
-    let mut head = None;
-    for child in &tree.node(node).children {
-        budget.work(1)?;
-        let Child::Token(index) = child else { continue };
-        let token = lexed.tokens[*index as usize];
-        if is_trivia(token.kind) || matches!(token.kind, T::Newline | T::Eof) {
-            continue;
-        }
-        if head.is_some() {
-            return Ok(None);
-        }
-        if token.kind != T::Ident || !text_eq(budget, token.span.text(source), "Option")? {
-            return Ok(None);
-        }
-        head = Some(*index);
-    }
-    if head.is_none() {
-        return Ok(None);
-    }
-    let Some(args) = find_node(budget, tree, node, |kind| kind == K::TypeArgList)? else {
-        return Ok(None);
-    };
-    let mut inner = None;
-    for child in &tree.node(args).children {
-        budget.work(1)?;
-        let Child::Node(child) = child else { continue };
-        if !is_type(tree.kind(*child)) {
-            continue;
-        }
-        if inner.is_some() {
-            return Ok(None);
-        }
-        inner = Some(*child);
-    }
-    Ok(inner)
-}
-
 fn comments(budget: &dyn Budget, source: &str, lexed: &Lexed) -> FResult<Buffer<String>> {
     let mut comments = Buffer::new();
     for token in &lexed.tokens {
@@ -246,6 +232,20 @@ fn comments(budget: &dyn Budget, source: &str, lexed: &Lexed) -> FResult<Buffer<
         }
     }
     Ok(comments)
+}
+
+fn texts_equal(budget: &dyn Budget, left: &[String], right: &[String]) -> FResult<bool> {
+    budget.work(1)?;
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.iter().zip(right) {
+        budget.work(1)?;
+        if !text_eq(budget, left, right)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]

@@ -3,27 +3,10 @@ use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 
-use super::{Heap, HeapPayload, Value};
 use crate::interp::heap::{record_byte_slice, record_bytes_copied, record_cow_clone};
 use crate::numeric::{FixedInt, IntKind};
 
-impl Value {
-    pub(crate) fn byte(byte: u8) -> Self {
-        Self::Fixed(FixedInt::wrap(IntKind::U8, u128::from(byte)))
-    }
-
-    /// The byte a `Byte` value holds.
-    pub(crate) fn as_byte(&self) -> u8 {
-        let Self::Fixed(byte) = self else {
-            unreachable!("a Byte survived checking")
-        };
-        byte.bits() as u8
-    }
-}
-
-impl HeapPayload for Vec<u8> {
-    fn drain_into(&mut self, _work: &mut Vec<Value>) {}
-}
+use super::{Heap, HeapPayload, Value};
 
 /// Contiguous binary data: shared storage plus the window this value sees.
 /// A slice shares the storage in O(1); a write to shared storage first
@@ -70,6 +53,24 @@ impl WzBytes {
         }
     }
 
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [u8] {
+        self.separate();
+        let (start, end) = (self.start, self.start + self.len);
+        &mut self.storage.make_mut()[start..end]
+    }
+
+    pub(crate) fn extend(&mut self, bytes: &[u8]) {
+        self.own_exactly().extend_from_slice(bytes);
+        self.len += bytes.len();
+    }
+
+    pub(crate) fn replace_range(&mut self, range: Range<usize>, bytes: &[u8]) {
+        debug_assert!(range.start <= range.end && range.end <= self.len);
+        let storage = self.own_exactly();
+        storage.splice(range, bytes.iter().copied());
+        self.len = storage.len();
+    }
+
     /// The window as storage of its own when the storage is shared, so a
     /// write never reaches another value.
     fn separate(&mut self) {
@@ -95,23 +96,19 @@ impl WzBytes {
         }
         self.storage.make_mut()
     }
+}
 
-    pub(crate) fn as_mut_slice(&mut self) -> &mut [u8] {
-        self.separate();
-        let (start, end) = (self.start, self.start + self.len);
-        &mut self.storage.make_mut()[start..end]
-    }
-
-    pub(crate) fn extend(&mut self, bytes: &[u8]) {
-        self.own_exactly().extend_from_slice(bytes);
-        self.len += bytes.len();
-    }
-
-    pub(crate) fn replace_range(&mut self, range: Range<usize>, bytes: &[u8]) {
-        debug_assert!(range.start <= range.end && range.end <= self.len);
-        let storage = self.own_exactly();
-        storage.splice(range, bytes.iter().copied());
-        self.len = storage.len();
+/// `Bytes[01 ff 7a]`: every byte in two hex digits.
+impl fmt::Display for WzBytes {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Bytes[")?;
+        for (at, byte) in self.as_slice().iter().enumerate() {
+            if at > 0 {
+                formatter.write_str(" ")?;
+            }
+            write!(formatter, "{byte:02x}")?;
+        }
+        formatter.write_str("]")
     }
 }
 
@@ -141,24 +138,28 @@ impl Hash for WzBytes {
     }
 }
 
-/// `Bytes[01 ff 7a]`: every byte in two hex digits.
-impl fmt::Display for WzBytes {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("Bytes[")?;
-        for (at, byte) in self.as_slice().iter().enumerate() {
-            if at > 0 {
-                formatter.write_str(" ")?;
-            }
-            write!(formatter, "{byte:02x}")?;
-        }
-        formatter.write_str("]")
-    }
-}
-
 impl fmt::Debug for WzBytes {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, formatter)
     }
+}
+
+impl Value {
+    pub(crate) fn byte(byte: u8) -> Self {
+        Self::Fixed(FixedInt::wrap(IntKind::U8, u128::from(byte)))
+    }
+
+    /// The byte a `Byte` value holds.
+    pub(crate) fn as_byte(&self) -> u8 {
+        let Self::Fixed(byte) = self else {
+            unreachable!("a Byte survived checking")
+        };
+        byte.bits() as u8
+    }
+}
+
+impl HeapPayload for Vec<u8> {
+    fn drain_into(&mut self, _work: &mut Vec<Value>) {}
 }
 
 #[cfg(test)]

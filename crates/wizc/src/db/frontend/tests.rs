@@ -1,4 +1,7 @@
+mod analyze;
+
 use super::*;
+
 use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerRequest, CompilerUsage,
     LOGICAL_NODE_BYTES,
@@ -6,7 +9,64 @@ use crate::compiler_control::{
 use crate::db::Database;
 use crate::db::{AnalysisPurpose, AnalysisRole};
 
-mod analyze;
+/// What a source phase pays beyond its own work: its publication, admitted
+/// before the work (the result's shell and its retirement, the cell's
+/// reference, record and account revalidation), and the two resolutions that read
+/// its text.
+pub(in crate::db) const SOURCE_PHASE_OVERHEAD: CompilerUsage = CompilerUsage {
+    work: (1 + 1 + 1 + 1) + 2,
+    storage: LOGICAL_NODE_BYTES,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
+/// The lexer and parser bills of an empty source, each with its overhead.
+const PARSE_DAG: CompilerUsage = CompilerUsage {
+    work: 14 + EMPTY_PARSE_INSPECTION_WORK + 2 * SOURCE_PHASE_OVERHEAD.work,
+    storage: 960 + EMPTY_PARSE_INSPECTION_STORAGE + 2 * SOURCE_PHASE_OVERHEAD.storage,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
+const EMPTY_PARSE_INSPECTION_WORK: u64 = if cfg!(debug_assertions) {
+    1 + (1 + 1 + 2 + 1)
+} else {
+    0
+};
+const EMPTY_PARSE_INSPECTION_STORAGE: u64 = if cfg!(debug_assertions) {
+    3 * LOGICAL_NODE_BYTES + 2 * 4 * 8
+} else {
+    0
+};
+const EMPTY_LOWER_WORK: u64 = 2 + cfg!(debug_assertions) as u64;
+
+/// The lexer, parser and lowering bills of an empty source, each with its overhead.
+pub(in crate::db) const LOWER_DAG: CompilerUsage = CompilerUsage {
+    work: PARSE_DAG.work + EMPTY_LOWER_WORK + SOURCE_PHASE_OVERHEAD.work,
+    storage: PARSE_DAG.storage + 128 + SOURCE_PHASE_OVERHEAD.storage,
+    operation_source_bytes: 0,
+    modules: 0,
+    import_edges: 0,
+    program_targets: 0,
+    diagnostics: 0,
+    answer_bytes: 0,
+};
+
+/// A phase call on an input the operation was seeded with: the seed's lookup,
+/// then the ledger's role and phase lookups, its entry visit and the retained
+/// result.
+pub(in crate::db) const KNOWN_PHASE_WORK: u64 = (8 + 1) + (8 + 1) + (8 + 1) + 1 + 1;
+
+/// A request entry point over one source input.
+type SourceCall = fn(&CompilerRequest, &Database, SourceFile) -> Result<(), CompilerError>;
 
 fn request() -> CompilerRequest {
     CompilerRequest::new(CompilerLimits::default().validate().unwrap())
@@ -64,57 +124,6 @@ fn parse_dag_usage(node: &CompletedPhase) -> CompilerUsage {
     lex.exclusive.checked_add(node.exclusive).unwrap()
 }
 
-/// What a source phase pays beyond its own work: its publication, admitted
-/// before the work (the result's shell and its retirement, the cell's
-/// reference, record and account revalidation), and the two resolutions that read
-/// its text.
-pub(in crate::db) const SOURCE_PHASE_OVERHEAD: CompilerUsage = CompilerUsage {
-    work: (1 + 1 + 1 + 1) + 2,
-    storage: LOGICAL_NODE_BYTES,
-    operation_source_bytes: 0,
-    modules: 0,
-    import_edges: 0,
-    program_targets: 0,
-    diagnostics: 0,
-    answer_bytes: 0,
-};
-
-/// The lexer and parser bills of an empty source, each with its overhead.
-const PARSE_DAG: CompilerUsage = CompilerUsage {
-    work: 14 + EMPTY_PARSE_INSPECTION_WORK + 2 * SOURCE_PHASE_OVERHEAD.work,
-    storage: 960 + EMPTY_PARSE_INSPECTION_STORAGE + 2 * SOURCE_PHASE_OVERHEAD.storage,
-    operation_source_bytes: 0,
-    modules: 0,
-    import_edges: 0,
-    program_targets: 0,
-    diagnostics: 0,
-    answer_bytes: 0,
-};
-
-const EMPTY_PARSE_INSPECTION_WORK: u64 = if cfg!(debug_assertions) {
-    1 + (1 + 1 + 2 + 1)
-} else {
-    0
-};
-const EMPTY_PARSE_INSPECTION_STORAGE: u64 = if cfg!(debug_assertions) {
-    3 * LOGICAL_NODE_BYTES + 2 * 4 * 8
-} else {
-    0
-};
-const EMPTY_LOWER_WORK: u64 = 2 + cfg!(debug_assertions) as u64;
-
-/// The lexer, parser and lowering bills of an empty source, each with its overhead.
-pub(in crate::db) const LOWER_DAG: CompilerUsage = CompilerUsage {
-    work: PARSE_DAG.work + EMPTY_LOWER_WORK + SOURCE_PHASE_OVERHEAD.work,
-    storage: PARSE_DAG.storage + 128 + SOURCE_PHASE_OVERHEAD.storage,
-    operation_source_bytes: 0,
-    modules: 0,
-    import_edges: 0,
-    program_targets: 0,
-    diagnostics: 0,
-    answer_bytes: 0,
-};
-
 fn assert_parse_dag(node: &CompletedPhase) {
     assert_eq!(parse_dag_usage(node), PARSE_DAG);
 }
@@ -143,6 +152,14 @@ fn budget_error(request: &CompilerRequest) -> CompilerError {
         accounting_version: ACCOUNTING_VERSION,
         limits: request.control().limits(),
     }
+}
+
+/// A role's warm retention over a root of `root` bytes that the arena already
+/// holds: the fingerprint, bucket lookup, candidate visit, resolution and byte
+/// comparison, the purpose, the role lookup and retention, then the request
+/// root's membership visit and lookup.
+pub(in crate::db) fn warm_role_work(root: u64) -> u64 {
+    (root + 2) + 9 + 1 + 1 + (1 + 2 * root) + 1 + 9 + 2 + (1 + 9)
 }
 
 /// While an owner keeps the source, a warm request finds the published cells
@@ -300,22 +317,6 @@ fn nonempty_lowering_replays_its_bill_and_refusal_preserves_published_owners() {
     retry.try_publish().unwrap();
     assert_eq!(db.query_counts(), counts);
 }
-
-/// A phase call on an input the operation was seeded with: the seed's lookup,
-/// then the ledger's role and phase lookups, its entry visit and the retained
-/// result.
-pub(in crate::db) const KNOWN_PHASE_WORK: u64 = (8 + 1) + (8 + 1) + (8 + 1) + 1 + 1;
-
-/// A role's warm retention over a root of `root` bytes that the arena already
-/// holds: the fingerprint, bucket lookup, candidate visit, resolution and byte
-/// comparison, the purpose, the role lookup and retention, then the request
-/// root's membership visit and lookup.
-pub(in crate::db) fn warm_role_work(root: u64) -> u64 {
-    (root + 2) + 9 + 1 + 1 + (1 + 2 * root) + 1 + 9 + 2 + (1 + 9)
-}
-
-/// A request entry point over one source input.
-type SourceCall = fn(&CompilerRequest, &Database, SourceFile) -> Result<(), CompilerError>;
 
 #[test]
 fn warm_phase_calls_cost_the_same_work_for_any_source_length() {

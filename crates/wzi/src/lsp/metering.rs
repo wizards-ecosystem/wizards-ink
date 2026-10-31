@@ -20,10 +20,6 @@ pub(super) fn retire_source_positions(
     Ok(())
 }
 
-pub(super) fn request_size(request: &CompilerRequest, value: usize) -> Result<u64, CompilerError> {
-    u64::try_from(value).map_err(|_| request.fail(CompilerError::AllocationFailed))
-}
-
 pub(super) fn request_capacity(
     request: &CompilerRequest,
     current: usize,
@@ -86,16 +82,6 @@ pub(super) fn charge_owned_text_retirement_walk(
     }
 }
 
-pub(super) fn json_field_with_request<'value>(
-    request: &CompilerRequest,
-    value: &'value Value,
-    name: &str,
-) -> Result<Option<&'value Value>, CompilerError> {
-    request.work(1)?;
-    request.lookup(request_size(request, name.len())?)?;
-    Ok(value.as_object().and_then(|object| object.get(name)))
-}
-
 pub(super) fn json_path_with_request<'value>(
     request: &CompilerRequest,
     value: &'value Value,
@@ -110,4 +96,18 @@ pub(super) fn json_path_with_request<'value>(
     }
     request.poll()?;
     Ok(value)
+}
+
+pub(super) fn json_field_with_request<'value>(
+    request: &CompilerRequest,
+    value: &'value Value,
+    name: &str,
+) -> Result<Option<&'value Value>, CompilerError> {
+    request.work(1)?;
+    request.lookup(request_size(request, name.len())?)?;
+    Ok(value.as_object().and_then(|object| object.get(name)))
+}
+
+pub(super) fn request_size(request: &CompilerRequest, value: usize) -> Result<u64, CompilerError> {
+    u64::try_from(value).map_err(|_| request.fail(CompilerError::AllocationFailed))
 }

@@ -182,10 +182,6 @@ impl Vm<'_> {
         failure
     }
 
-    fn write_slot(&mut self, base: usize, slot: u32, value: Value) {
-        self.write_slot_slot(base, slot, Slot::from_value(value));
-    }
-
     pub(super) fn write_slot_slot(&mut self, base: usize, slot: u32, held: Slot) {
         let is_cell = self
             .frames
@@ -605,5 +601,9 @@ impl Vm<'_> {
             Rc::make_mut(&mut self.stack).pop();
         }
         frame
+    }
+
+    fn write_slot(&mut self, base: usize, slot: u32, value: Value) {
+        self.write_slot_slot(base, slot, Slot::from_value(value));
     }
 }

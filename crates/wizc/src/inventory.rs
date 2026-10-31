@@ -48,6 +48,18 @@ pub struct InventoryEntry {
     pub deterministic_scope: &'static str,
 }
 
+#[derive(Default)]
+struct OwnedVec<T> {
+    values: Vec<T>,
+    capacity: u64,
+}
+
+impl<T> OwnedVec<T> {
+    fn push(&mut self, budget: &dyn Budget, value: T) -> Result<(), CompilerError> {
+        push_prepaid_value(budget, &mut self.values, &mut self.capacity, value)
+    }
+}
+
 pub fn standard_inventory() -> Result<Vec<InventoryEntry>, CompilerError> {
     let request = CompilerRequest::new(CompilerProfile::default());
     let entries = standard_inventory_with_request(&request)?;
@@ -61,6 +73,19 @@ pub fn standard_inventory_with_request(
     standard_inventory_with_hook(request, &mut |_| Ok(()))
 }
 
+pub fn standard_inventory_markdown() -> Result<String, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let markdown = standard_inventory_markdown_with_request(&request)?;
+    request.try_publish()?;
+    Ok(markdown)
+}
+
+pub fn standard_inventory_markdown_with_request(
+    request: &CompilerRequest,
+) -> Result<String, CompilerError> {
+    standard_inventory_markdown_with_hook(request, &mut |_| Ok(()))
+}
+
 fn standard_inventory_with_hook(
     request: &CompilerRequest,
     after_entry: &mut dyn FnMut(usize) -> Result<(), CompilerError>,
@@ -68,6 +93,63 @@ fn standard_inventory_with_hook(
     request.poll()?;
     let db = crate::RootDatabase::default();
     db.with_database(|_| standard_inventory_in_use(request, &db, after_entry))
+}
+
+fn standard_inventory_markdown_with_hook(
+    request: &CompilerRequest,
+    after_row: &mut dyn FnMut(usize) -> Result<(), CompilerError>,
+) -> Result<String, CompilerError> {
+    let meter = request.control();
+    let mut out = OwnedText::default();
+    out.append(meter, MARKDOWN_HEADER)?;
+    let entries = match standard_inventory_with_request(request) {
+        Ok(entries) => entries,
+        Err(error) => {
+            let out = out.into_inner();
+            if request.poll().is_ok() {
+                retire_owned_text(meter, out)?;
+            } else {
+                drop(out);
+            }
+            return Err(error);
+        }
+    };
+    let entries_capacity = u64::try_from(entries.capacity()).map_err(|_| meter.overflow_error())?;
+    let rows = (|| {
+        for (index, entry) in entries.iter().enumerate() {
+            meter.work(1)?;
+            out.append_format(
+                meter,
+                format_args!(
+                    "| `{}` | `{}` | `{}` | {} | {} | {} | {} |\n",
+                    entry.scope,
+                    entry.name,
+                    entry.signature,
+                    entry.implementation,
+                    entry.authority,
+                    entry.behavior,
+                    entry.deterministic_scope,
+                ),
+            )?;
+            after_row(index + 1)?;
+        }
+        out.append(meter, MARKDOWN_FOOTER)
+    })();
+    if let Err(error) = rows {
+        let out = out.into_inner();
+        if request.poll().is_ok() {
+            charge_inventory_retirement_walk(meter, &entries, entries_capacity)?;
+            retire_owned_text(meter, out)?;
+        } else {
+            drop(out);
+        }
+        drop(entries);
+        return Err(error);
+    }
+    charge_inventory_retirement_walk(meter, &entries, entries_capacity)?;
+    drop(entries);
+    request.poll()?;
+    Ok(out.into_inner())
 }
 
 fn standard_inventory_in_use(
@@ -93,6 +175,31 @@ fn standard_inventory_in_use(
     let checked = checked.prepare_temporary(request.control())?;
     let entries = collect_inventory(request, checked.checked(), after_entry);
     checked.finish(entries)
+}
+
+fn charge_inventory_retirement_walk(
+    budget: &dyn Budget,
+    entries: &[InventoryEntry],
+    capacity: u64,
+) -> Result<(), CompilerError> {
+    retire_collection(budget, entries.iter(), capacity != 0, |budget, entry| {
+        budget.work(INVENTORY_ENTRY_RETIREMENT_WORK)?;
+        retire_text(budget, &entry.scope)?;
+        retire_text(budget, &entry.name)?;
+        retire_text(budget, &entry.signature)?;
+        retire_text(budget, &entry.authority)?;
+        retire_text(budget, &entry.behavior)
+    })
+}
+
+fn finish_temporary_modules<T>(
+    request: &CompilerRequest,
+    modules: Vec<crate::project::ModuleData>,
+    result: Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    finish_owned(request.control(), modules, result, |_, modules| {
+        crate::project::charge_module_data_collection_retirement_walk(request, modules)
+    })
 }
 
 fn collect_inventory(
@@ -401,74 +508,81 @@ fn collect_inventory(
     Ok(entries)
 }
 
-pub fn standard_inventory_markdown() -> Result<String, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let markdown = standard_inventory_markdown_with_request(&request)?;
-    request.try_publish()?;
-    Ok(markdown)
-}
-
-pub fn standard_inventory_markdown_with_request(
-    request: &CompilerRequest,
-) -> Result<String, CompilerError> {
-    standard_inventory_markdown_with_hook(request, &mut |_| Ok(()))
-}
-
-fn standard_inventory_markdown_with_hook(
-    request: &CompilerRequest,
-    after_row: &mut dyn FnMut(usize) -> Result<(), CompilerError>,
-) -> Result<String, CompilerError> {
-    let meter = request.control();
-    let mut out = OwnedText::default();
-    out.append(meter, MARKDOWN_HEADER)?;
-    let entries = match standard_inventory_with_request(request) {
-        Ok(entries) => entries,
-        Err(error) => {
-            let out = out.into_inner();
-            if request.poll().is_ok() {
-                retire_owned_text(meter, out)?;
-            } else {
-                drop(out);
-            }
-            return Err(error);
-        }
-    };
-    let entries_capacity = u64::try_from(entries.capacity()).map_err(|_| meter.overflow_error())?;
-    let rows = (|| {
-        for (index, entry) in entries.iter().enumerate() {
-            meter.work(1)?;
-            out.append_format(
-                meter,
-                format_args!(
-                    "| `{}` | `{}` | `{}` | {} | {} | {} | {} |\n",
-                    entry.scope,
-                    entry.name,
-                    entry.signature,
-                    entry.implementation,
-                    entry.authority,
-                    entry.behavior,
-                    entry.deterministic_scope,
-                ),
-            )?;
-            after_row(index + 1)?;
-        }
-        out.append(meter, MARKDOWN_FOOTER)
-    })();
-    if let Err(error) = rows {
-        let out = out.into_inner();
-        if request.poll().is_ok() {
-            charge_inventory_retirement_walk(meter, &entries, entries_capacity)?;
-            retire_owned_text(meter, out)?;
-        } else {
-            drop(out);
-        }
-        drop(entries);
-        return Err(error);
+fn insert_builtin_scope(
+    budget: &dyn Budget,
+    values: &mut HashMap<BuiltinId, String>,
+    capacity: &mut u64,
+    key: BuiltinId,
+    value: String,
+) -> Result<(), CompilerError> {
+    budget.lookup(BUILTIN_ID_KEY_BYTES)?;
+    let vacant = !values.contains_key(&key);
+    if vacant {
+        let required = next_len(budget, values.len())?;
+        admit_collection_growth(budget, *capacity, required)?;
+        budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        reserve_map(budget, values, capacity, required)?;
+        budget.nodes(1)?;
     }
-    charge_inventory_retirement_walk(meter, &entries, entries_capacity)?;
-    drop(entries);
-    request.poll()?;
-    Ok(out.into_inner())
+    budget.work(1)?;
+    let replaced = values.insert(key, value);
+    budget.poll()?;
+    if let Some(replaced) = replaced {
+        retire_owned_text(budget, replaced)?;
+    }
+    Ok(())
+}
+
+fn admit_inventory_entry(budget: &dyn Budget) -> Result<(), CompilerError> {
+    budget.work(INVENTORY_ENTRY_RETIREMENT_WORK)?;
+    budget.nodes(1)
+}
+
+fn type_signature(name: &str) -> &'static str {
+    match name {
+        "Int" => "type Int",
+        "Float" => "type Float",
+        "Int8" => "type Int8",
+        "Int16" => "type Int16",
+        "Int32" => "type Int32",
+        "Int64" => "type Int64 = Int",
+        "Int128" => "type Int128",
+        "Uint8" => "type Uint8",
+        "Uint16" => "type Uint16",
+        "Uint32" => "type Uint32",
+        "Uint64" => "type Uint64",
+        "Uint128" => "type Uint128",
+        "Byte" => "type Byte = Uint8",
+        "Float32" => "type Float32",
+        "Float64" => "type Float64",
+        "Bool" => "type Bool",
+        "String" => "type String",
+        "Bytes" => "type Bytes",
+        "Range" => "type Range",
+        "List" => "type List<T>",
+        "Map" => "type Map<K: Hash + Copy, V>",
+        "Set" => "type Set<T: Hash + Copy>",
+        "Deque" => "type Deque<T>",
+        "Heap" => "type Heap<T: Ord>",
+        "Option" => "type Option<T>",
+        "Result" => "type Result<T, E>",
+        "ParseError" => "type ParseError",
+        "Utf8Error" => "type Utf8Error",
+        "Desc" => "type Desc<T>",
+        "Task" => "type Task<T: Transfer>",
+        "Channel" => "type Channel<T: Transfer>",
+        "Caps" => "pub opaque type Caps",
+        _ => unreachable!("the prelude type inventory is closed"),
+    }
+}
+
+fn push_inventory_entry(
+    budget: &dyn Budget,
+    entries: &mut Vec<InventoryEntry>,
+    capacity: &mut u64,
+    entry: InventoryEntry,
+) -> Result<(), CompilerError> {
+    push_prepaid_value(budget, entries, capacity, entry)
 }
 
 fn builtin_signature(
@@ -521,148 +635,20 @@ fn builtin_signature(
     result
 }
 
-fn function_signature<'params>(
+fn list_with_request<'values>(
     budget: &dyn Budget,
-    name: &str,
-    generic_names: &[String],
-    bounds: &[TraitSet],
-    params: impl IntoIterator<Item = (&'static str, &'params crate::check::types::Ty)>,
-    ret: &crate::check::types::Ty,
-    type_names: &dyn TypeNames,
+    values: impl IntoIterator<Item = &'values str>,
 ) -> Result<String, CompilerError> {
-    let mut signature = OwnedText::default();
-    signature.append_format(budget, format_args!("fn {name}"))?;
-    append_generics(budget, &mut signature, generic_names, bounds)?;
-    signature.append(budget, "(")?;
-    for (index, (mode, ty)) in params.into_iter().enumerate() {
+    let mut output = OwnedText::default();
+    let mut any = false;
+    for value in values {
         budget.work(1)?;
-        if index != 0 {
-            signature.append(budget, ", ")?;
-        }
-        signature.append(budget, mode)?;
-        append_displayed_type(budget, &mut signature, ty, type_names)?;
+        append_delimited(budget, &mut output, &mut any, value)?;
     }
-    signature.append(budget, ") -> ")?;
-    append_displayed_type(budget, &mut signature, ret, type_names)?;
-    Ok(signature.into_inner())
-}
-
-fn append_generics(
-    budget: &dyn Budget,
-    output: &mut OwnedText,
-    names: &[String],
-    bounds: &[TraitSet],
-) -> Result<(), CompilerError> {
-    if names.is_empty() {
-        return budget.poll();
-    }
-    output.append(budget, "<")?;
-    for (index, name) in names.iter().enumerate() {
-        budget.work(1)?;
-        if index != 0 {
-            output.append(budget, ", ")?;
-        }
-        output.append(budget, name)?;
-        let Some(written) = bounds.get(index) else {
-            continue;
-        };
-        let mut wrote_bound = false;
-        for bound in written {
-            budget.work(1)?;
-            let mut implied = false;
-            for source in written {
-                budget.work(1)?;
-                if source.implied().contains(bound) {
-                    implied = true;
-                    break;
-                }
-            }
-            if implied {
-                continue;
-            }
-            output.append(budget, if wrote_bound { " + " } else { ": " })?;
-            output.append(budget, bound.name())?;
-            wrote_bound = true;
-        }
-    }
-    output.append(budget, ">")
-}
-
-fn append_generic_names(
-    budget: &dyn Budget,
-    output: &mut OwnedText,
-    names: &[String],
-) -> Result<(), CompilerError> {
-    if names.is_empty() {
-        return budget.poll();
-    }
-    output.append(budget, "<")?;
-    for (index, name) in names.iter().enumerate() {
-        budget.work(1)?;
-        if index != 0 {
-            output.append(budget, ", ")?;
-        }
-        output.append(budget, name)?;
-    }
-    output.append(budget, ">")
-}
-
-fn type_signature(name: &str) -> &'static str {
-    match name {
-        "Int" => "type Int",
-        "Float" => "type Float",
-        "Int8" => "type Int8",
-        "Int16" => "type Int16",
-        "Int32" => "type Int32",
-        "Int64" => "type Int64 = Int",
-        "Int128" => "type Int128",
-        "Uint8" => "type Uint8",
-        "Uint16" => "type Uint16",
-        "Uint32" => "type Uint32",
-        "Uint64" => "type Uint64",
-        "Uint128" => "type Uint128",
-        "Byte" => "type Byte = Uint8",
-        "Float32" => "type Float32",
-        "Float64" => "type Float64",
-        "Bool" => "type Bool",
-        "String" => "type String",
-        "Bytes" => "type Bytes",
-        "Range" => "type Range",
-        "List" => "type List<T>",
-        "Map" => "type Map<K: Hash + Copy, V>",
-        "Set" => "type Set<T: Hash + Copy>",
-        "Deque" => "type Deque<T>",
-        "Heap" => "type Heap<T: Ord>",
-        "Option" => "type Option<T>",
-        "Result" => "type Result<T, E>",
-        "ParseError" => "type ParseError",
-        "Utf8Error" => "type Utf8Error",
-        "Desc" => "type Desc<T>",
-        "Task" => "type Task<T: Transfer>",
-        "Channel" => "type Channel<T: Transfer>",
-        "Caps" => "pub opaque type Caps",
-        _ => unreachable!("the prelude type inventory is closed"),
-    }
-}
-
-fn type_parameter_names(
-    budget: &dyn Budget,
-    count: u32,
-) -> Result<OwnedVec<String>, CompilerError> {
-    let mut names = OwnedVec::default();
-    for index in 0..count {
-        budget.work(1)?;
-        let name = type_parameter(budget, index)?;
-        names.push(budget, name)?;
-    }
-    Ok(names)
-}
-
-fn type_parameter(budget: &dyn Budget, index: u32) -> Result<String, CompilerError> {
-    const NAMES: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
-    match NAMES.get(index as usize) {
-        Some(name) => copy_owned_text(budget, name),
-        None => format_owned_text(budget, format_args!("T{index}")),
+    if any {
+        Ok(output.into_inner())
+    } else {
+        copy_owned_text(budget, "none")
     }
 }
 
@@ -718,6 +704,104 @@ fn builtin_behavior_description(
     }
 }
 
+fn determinism(requirement: DeterminismRequirement) -> &'static str {
+    match requirement {
+        DeterminismRequirement::Allowed => "allowed",
+        DeterminismRequirement::OneDriverOwner => "one runtime-driver owner",
+        DeterminismRequirement::OneChannelSender => "one sender/close owner per channel",
+        DeterminismRequirement::OneChannelReceiver => "one receiver owner per channel",
+        DeterminismRequirement::Forbidden => "forbidden",
+    }
+}
+
+fn type_parameter_names(
+    budget: &dyn Budget,
+    count: u32,
+) -> Result<OwnedVec<String>, CompilerError> {
+    let mut names = OwnedVec::default();
+    for index in 0..count {
+        budget.work(1)?;
+        let name = type_parameter(budget, index)?;
+        names.push(budget, name)?;
+    }
+    Ok(names)
+}
+
+fn append_generic_names(
+    budget: &dyn Budget,
+    output: &mut OwnedText,
+    names: &[String],
+) -> Result<(), CompilerError> {
+    if names.is_empty() {
+        return budget.poll();
+    }
+    output.append(budget, "<")?;
+    for (index, name) in names.iter().enumerate() {
+        budget.work(1)?;
+        if index != 0 {
+            output.append(budget, ", ")?;
+        }
+        output.append(budget, name)?;
+    }
+    output.append(budget, ">")
+}
+
+fn append_displayed_type(
+    budget: &dyn Budget,
+    output: &mut OwnedText,
+    ty: &crate::check::types::Ty,
+    names: &dyn TypeNames,
+) -> Result<(), CompilerError> {
+    with_display_in(ty, names, budget, |shown| output.append(budget, shown))
+}
+
+fn charge_string_collection_retirement_walk(
+    budget: &dyn Budget,
+    values: &OwnedVec<String>,
+) -> Result<(), CompilerError> {
+    retire_collection(
+        budget,
+        values.values.iter(),
+        values.capacity != 0,
+        |budget, value| retire_text(budget, value),
+    )
+}
+
+fn function_signature<'params>(
+    budget: &dyn Budget,
+    name: &str,
+    generic_names: &[String],
+    bounds: &[TraitSet],
+    params: impl IntoIterator<Item = (&'static str, &'params crate::check::types::Ty)>,
+    ret: &crate::check::types::Ty,
+    type_names: &dyn TypeNames,
+) -> Result<String, CompilerError> {
+    let mut signature = OwnedText::default();
+    signature.append_format(budget, format_args!("fn {name}"))?;
+    append_generics(budget, &mut signature, generic_names, bounds)?;
+    signature.append(budget, "(")?;
+    for (index, (mode, ty)) in params.into_iter().enumerate() {
+        budget.work(1)?;
+        if index != 0 {
+            signature.append(budget, ", ")?;
+        }
+        signature.append(budget, mode)?;
+        append_displayed_type(budget, &mut signature, ty, type_names)?;
+    }
+    signature.append(budget, ") -> ")?;
+    append_displayed_type(budget, &mut signature, ret, type_names)?;
+    Ok(signature.into_inner())
+}
+
+fn shown_owned_text(budget: &dyn Budget, value: String) -> Result<String, CompilerError> {
+    if value.is_empty() {
+        drop(value);
+        copy_owned_text(budget, "none")
+    } else {
+        Ok(value)
+    }
+}
+
 fn cleanup_fact(
     budget: &dyn Budget,
     params: impl IntoIterator<Item = u32>,
@@ -746,45 +830,20 @@ fn cleanup_fact(
     Ok(any.then(|| output.into_inner()))
 }
 
-fn determinism(requirement: DeterminismRequirement) -> &'static str {
-    match requirement {
-        DeterminismRequirement::Allowed => "allowed",
-        DeterminismRequirement::OneDriverOwner => "one runtime-driver owner",
-        DeterminismRequirement::OneChannelSender => "one sender/close owner per channel",
-        DeterminismRequirement::OneChannelReceiver => "one receiver owner per channel",
-        DeterminismRequirement::Forbidden => "forbidden",
-    }
-}
-
-fn list_with_request<'values>(
-    budget: &dyn Budget,
-    values: impl IntoIterator<Item = &'values str>,
-) -> Result<String, CompilerError> {
-    let mut output = OwnedText::default();
-    let mut any = false;
-    for value in values {
+fn sort_strings(budget: &dyn Budget, values: &mut [String]) -> Result<(), CompilerError> {
+    let mut key_bytes = 0_u64;
+    for value in values.iter() {
         budget.work(1)?;
-        append_delimited(budget, &mut output, &mut any, value)?;
+        key_bytes = key_bytes
+            .checked_add(u64::try_from(value.len()).map_err(|_| budget.overflow_error())?)
+            .ok_or_else(|| budget.overflow_error())?;
     }
-    if any {
-        Ok(output.into_inner())
-    } else {
-        copy_owned_text(budget, "none")
-    }
-}
-
-fn append_delimited(
-    budget: &dyn Budget,
-    output: &mut OwnedText,
-    any: &mut bool,
-    value: &str,
-) -> Result<(), CompilerError> {
-    if *any {
-        output.append(budget, ", ")?;
-    }
-    output.append(budget, value)?;
-    *any = true;
-    Ok(())
+    budget.sort(
+        u64::try_from(values.len()).map_err(|_| budget.overflow_error())?,
+        key_bytes,
+    )?;
+    values.sort_unstable();
+    budget.poll()
 }
 
 fn shown_joined_strings(budget: &dyn Budget, values: &[String]) -> Result<String, CompilerError> {
@@ -802,102 +861,45 @@ fn shown_joined_strings(budget: &dyn Budget, values: &[String]) -> Result<String
     Ok(output.into_inner())
 }
 
-fn shown_owned_text(budget: &dyn Budget, value: String) -> Result<String, CompilerError> {
-    if value.is_empty() {
-        drop(value);
-        copy_owned_text(budget, "none")
-    } else {
-        Ok(value)
-    }
-}
-
-fn append_displayed_type(
+fn append_generics(
     budget: &dyn Budget,
     output: &mut OwnedText,
-    ty: &crate::check::types::Ty,
-    names: &dyn TypeNames,
+    names: &[String],
+    bounds: &[TraitSet],
 ) -> Result<(), CompilerError> {
-    with_display_in(ty, names, budget, |shown| output.append(budget, shown))
-}
-
-#[derive(Default)]
-struct OwnedVec<T> {
-    values: Vec<T>,
-    capacity: u64,
-}
-
-impl<T> OwnedVec<T> {
-    fn push(&mut self, budget: &dyn Budget, value: T) -> Result<(), CompilerError> {
-        push_prepaid_value(budget, &mut self.values, &mut self.capacity, value)
+    if names.is_empty() {
+        return budget.poll();
     }
-}
-
-fn push_inventory_entry(
-    budget: &dyn Budget,
-    entries: &mut Vec<InventoryEntry>,
-    capacity: &mut u64,
-    entry: InventoryEntry,
-) -> Result<(), CompilerError> {
-    push_prepaid_value(budget, entries, capacity, entry)
-}
-
-fn admit_inventory_entry(budget: &dyn Budget) -> Result<(), CompilerError> {
-    budget.work(INVENTORY_ENTRY_RETIREMENT_WORK)?;
-    budget.nodes(1)
-}
-
-fn insert_builtin_scope(
-    budget: &dyn Budget,
-    values: &mut HashMap<BuiltinId, String>,
-    capacity: &mut u64,
-    key: BuiltinId,
-    value: String,
-) -> Result<(), CompilerError> {
-    budget.lookup(BUILTIN_ID_KEY_BYTES)?;
-    let vacant = !values.contains_key(&key);
-    if vacant {
-        let required = next_len(budget, values.len())?;
-        admit_collection_growth(budget, *capacity, required)?;
-        budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-        reserve_map(budget, values, capacity, required)?;
-        budget.nodes(1)?;
-    }
-    budget.work(1)?;
-    let replaced = values.insert(key, value);
-    budget.poll()?;
-    if let Some(replaced) = replaced {
-        retire_owned_text(budget, replaced)?;
-    }
-    Ok(())
-}
-
-fn charge_string_collection_retirement_walk(
-    budget: &dyn Budget,
-    values: &OwnedVec<String>,
-) -> Result<(), CompilerError> {
-    retire_collection(
-        budget,
-        values.values.iter(),
-        values.capacity != 0,
-        |budget, value| retire_text(budget, value),
-    )
-}
-
-fn charge_trait_set_collection_retirement_walk(
-    budget: &dyn Budget,
-    values: &OwnedVec<TraitSet>,
-) -> Result<(), CompilerError> {
-    retire_collection(
-        budget,
-        values.values.iter(),
-        values.capacity != 0,
-        |budget, value| {
-            for _ in value {
+    output.append(budget, "<")?;
+    for (index, name) in names.iter().enumerate() {
+        budget.work(1)?;
+        if index != 0 {
+            output.append(budget, ", ")?;
+        }
+        output.append(budget, name)?;
+        let Some(written) = bounds.get(index) else {
+            continue;
+        };
+        let mut wrote_bound = false;
+        for bound in written {
+            budget.work(1)?;
+            let mut implied = false;
+            for source in written {
                 budget.work(1)?;
+                if source.implied().contains(bound) {
+                    implied = true;
+                    break;
+                }
             }
-            Ok(())
-        },
-    )
+            if implied {
+                continue;
+            }
+            output.append(budget, if wrote_bound { " + " } else { ": " })?;
+            output.append(budget, bound.name())?;
+            wrote_bound = true;
+        }
+    }
+    output.append(budget, ">")
 }
 
 fn charge_builtin_scope_retirement_walk(
@@ -908,47 +910,6 @@ fn charge_builtin_scope_retirement_walk(
     retire_collection(budget, values.values(), capacity != 0, |budget, value| {
         retire_text(budget, value)
     })
-}
-
-fn charge_inventory_retirement_walk(
-    budget: &dyn Budget,
-    entries: &[InventoryEntry],
-    capacity: u64,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, entries.iter(), capacity != 0, |budget, entry| {
-        budget.work(INVENTORY_ENTRY_RETIREMENT_WORK)?;
-        retire_text(budget, &entry.scope)?;
-        retire_text(budget, &entry.name)?;
-        retire_text(budget, &entry.signature)?;
-        retire_text(budget, &entry.authority)?;
-        retire_text(budget, &entry.behavior)
-    })
-}
-
-fn finish_temporary_modules<T>(
-    request: &CompilerRequest,
-    modules: Vec<crate::project::ModuleData>,
-    result: Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    finish_owned(request.control(), modules, result, |_, modules| {
-        crate::project::charge_module_data_collection_retirement_walk(request, modules)
-    })
-}
-
-fn sort_strings(budget: &dyn Budget, values: &mut [String]) -> Result<(), CompilerError> {
-    let mut key_bytes = 0_u64;
-    for value in values.iter() {
-        budget.work(1)?;
-        key_bytes = key_bytes
-            .checked_add(u64::try_from(value.len()).map_err(|_| budget.overflow_error())?)
-            .ok_or_else(|| budget.overflow_error())?;
-    }
-    budget.sort(
-        u64::try_from(values.len()).map_err(|_| budget.overflow_error())?,
-        key_bytes,
-    )?;
-    values.sort_unstable();
-    budget.poll()
 }
 
 fn sort_inventory(
@@ -977,6 +938,45 @@ fn sort_inventory(
         ))
     });
     budget.poll()
+}
+
+fn charge_trait_set_collection_retirement_walk(
+    budget: &dyn Budget,
+    values: &OwnedVec<TraitSet>,
+) -> Result<(), CompilerError> {
+    retire_collection(
+        budget,
+        values.values.iter(),
+        values.capacity != 0,
+        |budget, value| {
+            for _ in value {
+                budget.work(1)?;
+            }
+            Ok(())
+        },
+    )
+}
+
+fn append_delimited(
+    budget: &dyn Budget,
+    output: &mut OwnedText,
+    any: &mut bool,
+    value: &str,
+) -> Result<(), CompilerError> {
+    if *any {
+        output.append(budget, ", ")?;
+    }
+    output.append(budget, value)?;
+    *any = true;
+    Ok(())
+}
+
+fn type_parameter(budget: &dyn Budget, index: u32) -> Result<String, CompilerError> {
+    const NAMES: [&str; 7] = ["T", "U", "V", "W", "X", "Y", "Z"];
+    match NAMES.get(index as usize) {
+        Some(name) => copy_owned_text(budget, name),
+        None => format_owned_text(budget, format_args!("T{index}")),
+    }
 }
 
 #[cfg(test)]

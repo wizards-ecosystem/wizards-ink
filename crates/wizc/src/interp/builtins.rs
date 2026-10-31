@@ -4,6 +4,8 @@
 //! so the tree-walker and the bytecode VM run byte-for-byte the same `print`,
 //! the same `parse_int`, and the same collection operations.
 
+mod bytes;
+
 use crate::ast::BinOp;
 use crate::check::types::ModuleId;
 use crate::check::world::{Builtin, World};
@@ -17,7 +19,8 @@ use crate::numeric::{
 };
 use crate::span::Span;
 
-mod bytes;
+pub type Outcome = Result<BuiltinSuccess, BuiltinFailure>;
+type RawOutcome = Result<(Value, Option<Value>), Box<Panic>>;
 
 /// What a builtin needs from whichever machine is running it.
 pub trait Host {
@@ -67,9 +70,6 @@ impl RetainMask {
         &self.values
     }
 }
-
-pub type Outcome = Result<BuiltinSuccess, BuiltinFailure>;
-type RawOutcome = Result<(Value, Option<Value>), Box<Panic>>;
 
 struct BuiltinArgs {
     values: Vec<Value>,
@@ -135,10 +135,6 @@ impl std::ops::IndexMut<usize> for BuiltinArgs {
 }
 
 impl dyn Host + '_ {
-    fn panic_at(&self, module: ModuleId, span: Span, message: impl Into<String>) -> Box<Panic> {
-        self.raise(module, span, message.into())
-    }
-
     /// Runs one builtin. Returns the result plus, for inout builtins, the new
     /// value of the first argument (written back to the caller's place).
     pub fn builtin(
@@ -170,6 +166,22 @@ impl dyn Host + '_ {
         };
         self.driver().observation_site(None);
         outcome
+    }
+
+    pub fn some_value(&self, inner: Value) -> Value {
+        Value::Enum {
+            id: self.world().option,
+            variant: 0,
+            payload: Heap::new(vec![inner]),
+        }
+    }
+
+    pub fn builtin_none(&self) -> Value {
+        Value::Enum {
+            id: self.world().option,
+            variant: 1,
+            payload: Heap::new(Vec::new()),
+        }
     }
 
     fn builtin_inner(
@@ -1194,19 +1206,8 @@ impl dyn Host + '_ {
         }
     }
 
-    pub fn some_value(&self, inner: Value) -> Value {
-        Value::Enum {
-            id: self.world().option,
-            variant: 0,
-            payload: Heap::new(vec![inner]),
-        }
-    }
-
-    fn checked_int(&self, answer: Option<i64>) -> Value {
-        match answer {
-            Some(v) => self.some_value(Value::Int(v)),
-            None => self.builtin_none(),
-        }
+    fn panic_at(&self, module: ModuleId, span: Span, message: impl Into<String>) -> Box<Panic> {
+        self.raise(module, span, message.into())
     }
 
     fn checked_float_value(&self, answer: Option<f64>) -> Value {
@@ -1216,11 +1217,10 @@ impl dyn Host + '_ {
         }
     }
 
-    pub fn builtin_none(&self) -> Value {
-        Value::Enum {
-            id: self.world().option,
-            variant: 1,
-            payload: Heap::new(Vec::new()),
+    fn checked_int(&self, answer: Option<i64>) -> Value {
+        match answer {
+            Some(v) => self.some_value(Value::Int(v)),
+            None => self.builtin_none(),
         }
     }
 

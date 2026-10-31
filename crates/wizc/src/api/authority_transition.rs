@@ -1,9 +1,10 @@
-use super::*;
 use crate::check::effects::{EffectId, EffectSet};
 use crate::compiler_control::materialize::{
     admit_collection_growth, copy_owned_text, push_prepaid, reserve_vec,
 };
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits};
+
+use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,6 +162,7 @@ pub struct AuthorityTransition {
 }
 
 struct Candidate<'edit>(Option<PreparedSessionEdit<'edit>>);
+
 impl Drop for Candidate<'_> {
     fn drop(&mut self) {
         if let Some(edit) = self.0.take() {
@@ -284,6 +286,16 @@ impl Session {
     }
 }
 
+fn push_owner<T>(
+    request: &CompilerRequest,
+    output: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    request.control().admit_retirement(1)?;
+    push_prepaid(request.control(), output, capacity, value)
+}
+
 fn snapshot(
     view: ProgramView<'_>,
     request: &CompilerRequest,
@@ -373,153 +385,6 @@ fn snapshot(
     ))
 }
 
-fn copy_positions(
-    request: &CompilerRequest,
-    values: impl Iterator<Item = u32>,
-) -> Result<Vec<u32>, CompilerError> {
-    let meter = request.control();
-    let mut output = Vec::new();
-    let mut capacity = 0;
-    for value in values {
-        meter.work(1)?;
-        push_value(request, &mut output, &mut capacity, value)?;
-    }
-    meter.sort(u64_len(meter, output.len())?, 0)?;
-    output.sort_unstable();
-    Ok(output)
-}
-
-fn push_value<T>(
-    request: &CompilerRequest,
-    output: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    let meter = request.control();
-    let needed = output
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| meter.overflow_error())?;
-    admit_collection_growth(meter, *capacity, needed)?;
-    reserve_vec(meter, output, capacity, needed)?;
-    meter.admit_retirement(1)?;
-    meter.work(1)?;
-    output.push(value);
-    Ok(())
-}
-
-fn push_owner<T>(
-    request: &CompilerRequest,
-    output: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    request.control().admit_retirement(1)?;
-    push_prepaid(request.control(), output, capacity, value)
-}
-
-fn atoms(
-    request: &CompilerRequest,
-    view: ProgramView<'_>,
-    set: &EffectSet,
-) -> Result<Vec<NominalAuthority>, CompilerError> {
-    let meter = request.control();
-    let effects = &view.checked.world.effects;
-    let mut pending = Vec::<EffectId>::new();
-    let mut pending_capacity = 0;
-    let mut output = Vec::<NominalAuthority>::new();
-    let mut capacity = 0;
-    for id in set.iter() {
-        push_value(request, &mut pending, &mut pending_capacity, id)?;
-    }
-    while let Some(id) = pending.pop() {
-        meter.work(2)?;
-        if !effects.is_declared(id) {
-            for child in effects.children(id) {
-                meter.work(1)?;
-                push_value(request, &mut pending, &mut pending_capacity, *child)?;
-            }
-            continue;
-        }
-        let owner = effects.declaration_owner(id).map(|(module, _)| module);
-        let owner_index = owner
-            .and_then(|module| (module.0 as usize).checked_sub(crate::check::world::STD_MODULES));
-        let module = owner.map_or("std", |module| {
-            view.checked.world.module(module).name.as_str()
-        });
-        let file = owner_index
-            .and_then(|index| view.modules.get(index))
-            .map(|module| module.path.as_str());
-        let effect = effects.path(id);
-        let mut duplicate = false;
-        for row in &output {
-            meter.work(1)?;
-            if text_eq(meter, &row.module, module)?
-                && optional_text_eq(meter, row.file.as_deref(), file)?
-                && text_eq(meter, &row.effect, effect)?
-            {
-                duplicate = true;
-                break;
-            }
-        }
-        if !duplicate {
-            admit_aggregate_owner(meter)?;
-            let row = NominalAuthority {
-                module: copy_owned_text(meter, module)?,
-                file: file.map(|file| copy_owned_text(meter, file)).transpose()?,
-                effect: copy_owned_text(meter, effect)?,
-            };
-            push_owner(request, &mut output, &mut capacity, row)?;
-        }
-    }
-    crate::compiler_control::materialize::retire_collection(
-        meter,
-        pending.iter(),
-        pending_capacity != 0,
-        |meter, _| meter.work(1),
-    )?;
-    Ok(output)
-}
-
-fn optional_text_eq(
-    budget: &dyn Budget,
-    left: Option<&str>,
-    right: Option<&str>,
-) -> Result<bool, CompilerError> {
-    match (left, right) {
-        (Some(left), Some(right)) => text_eq(budget, left, right),
-        (None, None) => Ok(true),
-        _ => Ok(false),
-    }
-}
-
-fn nominal_eq(
-    budget: &dyn Budget,
-    left: &NominalAuthority,
-    right: &NominalAuthority,
-) -> Result<bool, CompilerError> {
-    Ok(text_eq(budget, &left.module, &right.module)?
-        && optional_text_eq(budget, left.file.as_deref(), right.file.as_deref())?
-        && text_eq(budget, &left.effect, &right.effect)?)
-}
-
-fn copy_atom(
-    request: &CompilerRequest,
-    row: &NominalAuthority,
-) -> Result<NominalAuthority, CompilerError> {
-    let meter = request.control();
-    admit_aggregate_owner(meter)?;
-    Ok(NominalAuthority {
-        module: copy_owned_text(meter, &row.module)?,
-        file: row
-            .file
-            .as_deref()
-            .map(|file| copy_owned_text(meter, file))
-            .transpose()?,
-        effect: copy_owned_text(meter, &row.effect)?,
-    })
-}
-
 fn difference<T>(
     request: &CompilerRequest,
     left: &[T],
@@ -546,64 +411,6 @@ fn difference<T>(
         }
     }
     Ok(output)
-}
-
-fn authority_delta(
-    request: &CompilerRequest,
-    before: &[NominalAuthority],
-    after: &[NominalAuthority],
-    complete: bool,
-) -> Result<AuthorityDelta, CompilerError> {
-    let meter = request.control();
-    let added = difference(
-        request,
-        after,
-        before,
-        |a, b| nominal_eq(meter, a, b),
-        |row| copy_atom(request, row),
-    )?;
-    let removed = difference(
-        request,
-        before,
-        after,
-        |a, b| nominal_eq(meter, a, b),
-        |row| copy_atom(request, row),
-    )?;
-    let change = if !complete {
-        AuthorityChange::Incomplete
-    } else {
-        match (added.is_empty(), removed.is_empty()) {
-            (true, true) => AuthorityChange::Unchanged,
-            (false, true) => AuthorityChange::Increased,
-            (true, false) => AuthorityChange::Decreased,
-            (false, false) => AuthorityChange::Mixed,
-        }
-    };
-    admit_aggregate_owner(meter)?;
-    Ok(AuthorityDelta {
-        complete,
-        change,
-        added,
-        removed,
-    })
-}
-
-fn position_delta(
-    request: &CompilerRequest,
-    before: &[u32],
-    after: &[u32],
-    complete: bool,
-) -> Result<PositionDelta, CompilerError> {
-    let equal = |a: &u32, b: &u32| Ok(a == b);
-    let copy = |row: &u32| Ok(*row);
-    let added = difference(request, after, before, equal, copy)?;
-    let removed = difference(request, before, after, equal, copy)?;
-    admit_aggregate_owner(request.control())?;
-    Ok(PositionDelta {
-        complete,
-        added,
-        removed,
-    })
 }
 
 fn classify(
@@ -803,6 +610,201 @@ fn classify(
         public_compatibility,
         overall,
     }))
+}
+
+fn atoms(
+    request: &CompilerRequest,
+    view: ProgramView<'_>,
+    set: &EffectSet,
+) -> Result<Vec<NominalAuthority>, CompilerError> {
+    let meter = request.control();
+    let effects = &view.checked.world.effects;
+    let mut pending = Vec::<EffectId>::new();
+    let mut pending_capacity = 0;
+    let mut output = Vec::<NominalAuthority>::new();
+    let mut capacity = 0;
+    for id in set.iter() {
+        push_value(request, &mut pending, &mut pending_capacity, id)?;
+    }
+    while let Some(id) = pending.pop() {
+        meter.work(2)?;
+        if !effects.is_declared(id) {
+            for child in effects.children(id) {
+                meter.work(1)?;
+                push_value(request, &mut pending, &mut pending_capacity, *child)?;
+            }
+            continue;
+        }
+        let owner = effects.declaration_owner(id).map(|(module, _)| module);
+        let owner_index = owner
+            .and_then(|module| (module.0 as usize).checked_sub(crate::check::world::STD_MODULES));
+        let module = owner.map_or("std", |module| {
+            view.checked.world.module(module).name.as_str()
+        });
+        let file = owner_index
+            .and_then(|index| view.modules.get(index))
+            .map(|module| module.path.as_str());
+        let effect = effects.path(id);
+        let mut duplicate = false;
+        for row in &output {
+            meter.work(1)?;
+            if text_eq(meter, &row.module, module)?
+                && optional_text_eq(meter, row.file.as_deref(), file)?
+                && text_eq(meter, &row.effect, effect)?
+            {
+                duplicate = true;
+                break;
+            }
+        }
+        if !duplicate {
+            admit_aggregate_owner(meter)?;
+            let row = NominalAuthority {
+                module: copy_owned_text(meter, module)?,
+                file: file.map(|file| copy_owned_text(meter, file)).transpose()?,
+                effect: copy_owned_text(meter, effect)?,
+            };
+            push_owner(request, &mut output, &mut capacity, row)?;
+        }
+    }
+    crate::compiler_control::materialize::retire_collection(
+        meter,
+        pending.iter(),
+        pending_capacity != 0,
+        |meter, _| meter.work(1),
+    )?;
+    Ok(output)
+}
+
+fn copy_positions(
+    request: &CompilerRequest,
+    values: impl Iterator<Item = u32>,
+) -> Result<Vec<u32>, CompilerError> {
+    let meter = request.control();
+    let mut output = Vec::new();
+    let mut capacity = 0;
+    for value in values {
+        meter.work(1)?;
+        push_value(request, &mut output, &mut capacity, value)?;
+    }
+    meter.sort(u64_len(meter, output.len())?, 0)?;
+    output.sort_unstable();
+    Ok(output)
+}
+
+fn authority_delta(
+    request: &CompilerRequest,
+    before: &[NominalAuthority],
+    after: &[NominalAuthority],
+    complete: bool,
+) -> Result<AuthorityDelta, CompilerError> {
+    let meter = request.control();
+    let added = difference(
+        request,
+        after,
+        before,
+        |a, b| nominal_eq(meter, a, b),
+        |row| copy_atom(request, row),
+    )?;
+    let removed = difference(
+        request,
+        before,
+        after,
+        |a, b| nominal_eq(meter, a, b),
+        |row| copy_atom(request, row),
+    )?;
+    let change = if !complete {
+        AuthorityChange::Incomplete
+    } else {
+        match (added.is_empty(), removed.is_empty()) {
+            (true, true) => AuthorityChange::Unchanged,
+            (false, true) => AuthorityChange::Increased,
+            (true, false) => AuthorityChange::Decreased,
+            (false, false) => AuthorityChange::Mixed,
+        }
+    };
+    admit_aggregate_owner(meter)?;
+    Ok(AuthorityDelta {
+        complete,
+        change,
+        added,
+        removed,
+    })
+}
+
+fn position_delta(
+    request: &CompilerRequest,
+    before: &[u32],
+    after: &[u32],
+    complete: bool,
+) -> Result<PositionDelta, CompilerError> {
+    let equal = |a: &u32, b: &u32| Ok(a == b);
+    let copy = |row: &u32| Ok(*row);
+    let added = difference(request, after, before, equal, copy)?;
+    let removed = difference(request, before, after, equal, copy)?;
+    admit_aggregate_owner(request.control())?;
+    Ok(PositionDelta {
+        complete,
+        added,
+        removed,
+    })
+}
+
+fn push_value<T>(
+    request: &CompilerRequest,
+    output: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    let meter = request.control();
+    let needed = output
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| meter.overflow_error())?;
+    admit_collection_growth(meter, *capacity, needed)?;
+    reserve_vec(meter, output, capacity, needed)?;
+    meter.admit_retirement(1)?;
+    meter.work(1)?;
+    output.push(value);
+    Ok(())
+}
+
+fn optional_text_eq(
+    budget: &dyn Budget,
+    left: Option<&str>,
+    right: Option<&str>,
+) -> Result<bool, CompilerError> {
+    match (left, right) {
+        (Some(left), Some(right)) => text_eq(budget, left, right),
+        (None, None) => Ok(true),
+        _ => Ok(false),
+    }
+}
+
+fn nominal_eq(
+    budget: &dyn Budget,
+    left: &NominalAuthority,
+    right: &NominalAuthority,
+) -> Result<bool, CompilerError> {
+    Ok(text_eq(budget, &left.module, &right.module)?
+        && optional_text_eq(budget, left.file.as_deref(), right.file.as_deref())?
+        && text_eq(budget, &left.effect, &right.effect)?)
+}
+
+fn copy_atom(
+    request: &CompilerRequest,
+    row: &NominalAuthority,
+) -> Result<NominalAuthority, CompilerError> {
+    let meter = request.control();
+    admit_aggregate_owner(meter)?;
+    Ok(NominalAuthority {
+        module: copy_owned_text(meter, &row.module)?,
+        file: row
+            .file
+            .as_deref()
+            .map(|file| copy_owned_text(meter, file))
+            .transpose()?,
+        effect: copy_owned_text(meter, &row.effect)?,
+    })
 }
 
 #[cfg(test)]

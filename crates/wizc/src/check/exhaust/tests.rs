@@ -1,8 +1,74 @@
+use super::*;
+
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
+#[derive(Clone, Copy)]
+enum PollStop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct StopAtPoll {
+    control: CompilerControl,
+    polls: Cell<usize>,
+    stop_at: Option<usize>,
+    stop: PollStop,
+}
+
+impl StopAtPoll {
+    fn counting() -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            polls: Cell::new(0),
+            stop_at: None,
+            stop: PollStop::Error,
+        }
+    }
+
+    fn stopping(stop_at: usize, stop: PollStop) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            polls: Cell::new(0),
+            stop_at: Some(stop_at),
+            stop,
+        }
+    }
+}
+
+impl Budget for StopAtPoll {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        let poll = self.polls.get() + 1;
+        self.polls.set(poll);
+        if self.stop_at == Some(poll) {
+            match self.stop {
+                PollStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::Invalidated));
+                }
+                PollStop::Cancel => {
+                    self.control.cancel_handle().cancel();
+                }
+                PollStop::Panic => panic!("injected exhaustiveness poll panic"),
+            }
+        }
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
 
 fn empty_bool_match(
     budget: &dyn Budget,
@@ -287,71 +353,6 @@ fn initial_cancellation_refuses_match_ownership_without_a_partial_bill() {
         Err(CompilerError::Cancelled)
     ));
     assert_eq!(budget.usage(), CompilerUsage::default());
-}
-
-#[derive(Clone, Copy)]
-enum PollStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct StopAtPoll {
-    control: CompilerControl,
-    polls: Cell<usize>,
-    stop_at: Option<usize>,
-    stop: PollStop,
-}
-
-impl StopAtPoll {
-    fn counting() -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            polls: Cell::new(0),
-            stop_at: None,
-            stop: PollStop::Error,
-        }
-    }
-
-    fn stopping(stop_at: usize, stop: PollStop) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            polls: Cell::new(0),
-            stop_at: Some(stop_at),
-            stop,
-        }
-    }
-}
-
-impl Budget for StopAtPoll {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        let poll = self.polls.get() + 1;
-        self.polls.set(poll);
-        if self.stop_at == Some(poll) {
-            match self.stop {
-                PollStop::Error => {
-                    return Err(self.control.stop_error(CompilerError::Invalidated));
-                }
-                PollStop::Cancel => {
-                    self.control.cancel_handle().cancel();
-                }
-                PollStop::Panic => panic!("injected exhaustiveness poll panic"),
-            }
-        }
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
 }
 
 #[test]

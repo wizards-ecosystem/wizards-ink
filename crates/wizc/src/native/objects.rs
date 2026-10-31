@@ -32,79 +32,6 @@ pub(crate) enum NativeObject {
     TaskList(NativeTaskList),
 }
 
-pub(crate) enum NativeOwned {
-    Scalar(NativeValue),
-    Object(NativeObject),
-}
-
-pub(crate) struct NativeContinuation {
-    pub frames: Vec<NativeContinuationFrame>,
-}
-
-pub(crate) struct NativeContinuationFrame {
-    pub body: BodyId,
-    pub pc: u32,
-    pub ownership: Option<CallOwnership>,
-    pub caller: Option<NativeCaller>,
-    pub slots: Vec<NativeSlot>,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct NativeCaller {
-    pub body: BodyId,
-    pub call_pc: u32,
-    pub pc: u32,
-    pub dst: Reg,
-    pub arg_start: Reg,
-    pub arg_count: u32,
-}
-
-pub(crate) enum NativeSlot {
-    Uninit,
-    Opaque,
-    Scalar(NativeValue),
-    Owned(NativeObject),
-    Borrowed { frame: usize, reg: Reg },
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct NativeSpawnDestination {
-    pub(super) register: Reg,
-    pub(super) result_scalar: Option<ScalarType>,
-}
-
-pub(crate) struct NativeSpawn {
-    pub body: BodyId,
-    pub captures: Vec<NativeValue>,
-    pub caller_body: BodyId,
-    pub pc: u32,
-    pub dst: NativeSpawnDestination,
-}
-
-/// A task compiled code started: its thunk, its handle in the parent, and the
-/// root permit reserved in its own call depth. The VM registers it before it
-/// acts on the chunk that started it.
-pub(crate) struct NativeStartedTask {
-    pub body: BodyId,
-    pub captures: Vec<NativeValue>,
-    pub caller_body: BodyId,
-    pub pc: u32,
-    pub handle: NativePendingHandle,
-    pub depth: CallDepth,
-    pub ownership: CallOwnership,
-}
-
-pub(super) struct NativeCallFrame {
-    pub(super) body: BodyId,
-    pub(super) registers: Vec<i64>,
-    pub(super) call_pc: u32,
-    pub(super) pc: u32,
-    pub(super) dst: Reg,
-    pub(super) arg_start: Reg,
-    pub(super) arg_count: u32,
-    pub(super) ownership: Option<CallOwnership>,
-}
-
 impl NativeObject {
     pub(super) fn from_value(value: GuestValue) -> Self {
         let GuestValue::List(list) = value else {
@@ -333,4 +260,77 @@ impl NativeObject {
             Self::IntList(_) => SLOT_SHARED_INT_LIST_OBJECT,
         }
     }
+}
+
+pub(crate) enum NativeOwned {
+    Scalar(NativeValue),
+    Object(NativeObject),
+}
+
+pub(crate) struct NativeContinuation {
+    pub frames: Vec<NativeContinuationFrame>,
+}
+
+pub(crate) struct NativeContinuationFrame {
+    pub body: BodyId,
+    pub pc: u32,
+    pub ownership: Option<CallOwnership>,
+    pub caller: Option<NativeCaller>,
+    pub slots: Vec<NativeSlot>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct NativeCaller {
+    pub body: BodyId,
+    pub call_pc: u32,
+    pub pc: u32,
+    pub dst: Reg,
+    pub arg_start: Reg,
+    pub arg_count: u32,
+}
+
+pub(crate) enum NativeSlot {
+    Uninit,
+    Opaque,
+    Scalar(NativeValue),
+    Owned(NativeObject),
+    Borrowed { frame: usize, reg: Reg },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct NativeSpawnDestination {
+    pub(super) register: Reg,
+    pub(super) result_scalar: Option<ScalarType>,
+}
+
+pub(crate) struct NativeSpawn {
+    pub body: BodyId,
+    pub captures: Vec<NativeValue>,
+    pub caller_body: BodyId,
+    pub pc: u32,
+    pub dst: NativeSpawnDestination,
+}
+
+/// A task compiled code started: its thunk, its handle in the parent, and the
+/// root permit reserved in its own call depth. The VM registers it before it
+/// acts on the chunk that started it.
+pub(crate) struct NativeStartedTask {
+    pub body: BodyId,
+    pub captures: Vec<NativeValue>,
+    pub caller_body: BodyId,
+    pub pc: u32,
+    pub handle: NativePendingHandle,
+    pub depth: CallDepth,
+    pub ownership: CallOwnership,
+}
+
+pub(super) struct NativeCallFrame {
+    pub(super) body: BodyId,
+    pub(super) registers: Vec<i64>,
+    pub(super) call_pc: u32,
+    pub(super) pc: u32,
+    pub(super) dst: Reg,
+    pub(super) arg_start: Reg,
+    pub(super) arg_count: u32,
+    pub(super) ownership: Option<CallOwnership>,
 }

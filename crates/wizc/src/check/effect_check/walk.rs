@@ -1,5 +1,3 @@
-use super::walker::{Position, Walker};
-use super::*;
 use crate::ast::{ExprId, ExprKind, StmtKind};
 use crate::check::types::FnId;
 use crate::check::types::materialize::{Controlled, Producer};
@@ -9,6 +7,9 @@ use crate::compiler_control::{
     materialize::{Budget, reserve_vec},
 };
 use crate::span::Span;
+
+use super::walker::{Position, Walker};
+use super::*;
 
 enum Step<'stmt> {
     Expr(ExprId, Position),
@@ -103,39 +104,6 @@ impl<'budget> Pending<'budget> {
     }
 }
 
-fn poly_args(
-    budget: &dyn Budget,
-    resolved: Option<&CallRes>,
-    poly: Option<&[u32]>,
-) -> Result<Vec<usize>, CompilerError> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    Controlled(budget).prepay_retirement(1)?;
-    let mut result = Vec::new();
-    let mut capacity = 0;
-    budget.poll()?;
-    if let (Some(resolved), Some(poly)) = (resolved, poly) {
-        for &param in poly {
-            budget.work(2)?;
-            if let Some(crate::check::ArgSource::Given(index)) = resolved.args.get(param as usize) {
-                budget.work(1)?;
-                budget.nodes(1)?;
-                let required = result
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, &mut result, &mut capacity, required)?;
-                Controlled(budget).prepay_retirement(1)?;
-                let index = *index as usize;
-                budget.poll()?;
-                result.push(index);
-            }
-        }
-    }
-    budget.poll()?;
-    Ok(result)
-}
-
 impl<'budget> Walker<'budget> {
     pub(super) fn expr(&mut self, expr: ExprId, position: Position) -> Result<(), CompilerError> {
         let mut pending = Pending::new(self.budget)?;
@@ -184,38 +152,6 @@ impl<'budget> Walker<'budget> {
         }
         pending.finish()?;
         self.budget.poll()
-    }
-
-    fn schedule_closure(
-        &mut self,
-        expr: ExprId,
-        body: ExprId,
-        position: Option<Position>,
-        pending: &mut Pending<'budget>,
-    ) -> Result<(), CompilerError> {
-        self.budget.lookup(4)?;
-        let captures = self
-            .tables
-            .closures
-            .get(&expr)
-            .map_or(&[][..], |info| info.captures.as_slice());
-        let inner = FnEffects::new_in(self.budget)?;
-        self.push_scope(Some(expr), captures, None)?;
-        let outer = std::mem::replace(&mut self.effects, inner);
-        pending.push(|| Step::Closure {
-            expr,
-            position,
-            outer,
-        })?;
-        pending.push(|| Step::Expr(body, Position::Value))?;
-        if let ExprKind::Closure { params, .. } = &self.ast().expr(expr).kind {
-            for param in params {
-                self.budget.work(1)?;
-                let span = self.ast().pat(param.pattern).span;
-                pending.push(|| Step::Abandon(span))?;
-            }
-        }
-        Ok(())
     }
 
     fn schedule_expr(
@@ -480,6 +416,91 @@ impl<'budget> Walker<'budget> {
         Ok(())
     }
 
+    fn call_target(
+        &mut self,
+        expr: ExprId,
+        callee: Option<ExprId>,
+        target: Option<CallTarget>,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        match target {
+            Some(CallTarget::Fn(id)) => {
+                self.calls.insert_in(self.budget, id)?;
+                self.budget.work(1)?;
+                self.apply_call_summary(expr, &self.analysis.fns[id.0 as usize])?;
+            }
+            Some(CallTarget::Builtin(id)) => {
+                self.budget.work(1)?;
+                let found = self.primitive_summary(self.world.builtin(id).kind)?;
+                self.apply_call_summary(expr, &found)?;
+                self.retire_effects(found)?;
+            }
+            Some(CallTarget::Requirement {
+                interface,
+                requirement,
+                ..
+            }) => {
+                self.budget.work(1)?;
+                let found = self.requirement_summary(interface, requirement)?;
+                self.apply_call_summary(expr, &found)?;
+                self.retire_effects(found)?;
+            }
+            Some(CallTarget::Value) | None => {
+                if let Some(callee) = callee {
+                    pending.push(|| Step::Expr(callee, Position::Callee))?;
+                } else if let Some(row) = self.method_field_row(expr, target)? {
+                    let found = self.row_summary(&row)?;
+                    self.effects.absorb_in(self.budget, &found)?;
+                    self.retire_effects(found)?;
+                } else {
+                    self.effects.unknown = true;
+                }
+            }
+            _ => {}
+        }
+        if !matches!(target, Some(CallTarget::Value) | None)
+            && let Some(callee) = callee
+        {
+            self.budget.work(1)?;
+            if let ExprKind::Field { base, .. } = self.ast().expr(callee).kind {
+                pending.push(|| Step::Expr(base, Position::Value))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn schedule_closure(
+        &mut self,
+        expr: ExprId,
+        body: ExprId,
+        position: Option<Position>,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        let captures = self
+            .tables
+            .closures
+            .get(&expr)
+            .map_or(&[][..], |info| info.captures.as_slice());
+        let inner = FnEffects::new_in(self.budget)?;
+        self.push_scope(Some(expr), captures, None)?;
+        let outer = std::mem::replace(&mut self.effects, inner);
+        pending.push(|| Step::Closure {
+            expr,
+            position,
+            outer,
+        })?;
+        pending.push(|| Step::Expr(body, Position::Value))?;
+        if let ExprKind::Closure { params, .. } = &self.ast().expr(expr).kind {
+            for param in params {
+                self.budget.work(1)?;
+                let span = self.ast().pat(param.pattern).span;
+                pending.push(|| Step::Abandon(span))?;
+            }
+        }
+        Ok(())
+    }
+
     fn schedule_call(
         &mut self,
         expr: ExprId,
@@ -573,108 +594,6 @@ impl<'budget> Walker<'budget> {
         Ok(())
     }
 
-    fn call_target(
-        &mut self,
-        expr: ExprId,
-        callee: Option<ExprId>,
-        target: Option<CallTarget>,
-        pending: &mut Pending<'budget>,
-    ) -> Result<(), CompilerError> {
-        match target {
-            Some(CallTarget::Fn(id)) => {
-                self.calls.insert_in(self.budget, id)?;
-                self.budget.work(1)?;
-                self.apply_call_summary(expr, &self.analysis.fns[id.0 as usize])?;
-            }
-            Some(CallTarget::Builtin(id)) => {
-                self.budget.work(1)?;
-                let found = self.primitive_summary(self.world.builtin(id).kind)?;
-                self.apply_call_summary(expr, &found)?;
-                self.retire_effects(found)?;
-            }
-            Some(CallTarget::Requirement {
-                interface,
-                requirement,
-                ..
-            }) => {
-                self.budget.work(1)?;
-                let found = self.requirement_summary(interface, requirement)?;
-                self.apply_call_summary(expr, &found)?;
-                self.retire_effects(found)?;
-            }
-            Some(CallTarget::Value) | None => {
-                if let Some(callee) = callee {
-                    pending.push(|| Step::Expr(callee, Position::Callee))?;
-                } else if let Some(row) = self.method_field_row(expr, target)? {
-                    let found = self.row_summary(&row)?;
-                    self.effects.absorb_in(self.budget, &found)?;
-                    self.retire_effects(found)?;
-                } else {
-                    self.effects.unknown = true;
-                }
-            }
-            _ => {}
-        }
-        if !matches!(target, Some(CallTarget::Value) | None)
-            && let Some(callee) = callee
-        {
-            self.budget.work(1)?;
-            if let ExprKind::Field { base, .. } = self.ast().expr(callee).kind {
-                pending.push(|| Step::Expr(base, Position::Value))?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Whether a call passes its receiver to an `inout` parameter.
-    fn receiver_is_inout(&self, resolved: Option<&CallRes>) -> Result<bool, CompilerError> {
-        let Some(res) = resolved else {
-            return Ok(false);
-        };
-        for source in &res.inout_sources {
-            self.budget.work(1)?;
-            if matches!(
-                res.args.get(source.param as usize),
-                Some(crate::check::ArgSource::Receiver)
-            ) {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    /// The row of the field a call by dot calls, `base.field(...)`.
-    fn method_field_row(
-        &self,
-        expr: ExprId,
-        target: Option<CallTarget>,
-    ) -> Result<Option<crate::check::types::Row>, CompilerError> {
-        if target != Some(CallTarget::Value) {
-            return Ok(None);
-        }
-        let ExprKind::MethodCall { base, .. } = self.ast().expr(expr).kind else {
-            return Ok(None);
-        };
-        self.budget.lookup(8)?;
-        let (Some(&field), Some(crate::check::types::Ty::Struct(id, args))) = (
-            self.tables.field_res.get(&expr),
-            self.tables.expr_tys.get(&base),
-        ) else {
-            return Ok(None);
-        };
-        self.budget.work(1)?;
-        let Some((_, ty)) = self.world.struct_info(*id).fields.get(field as usize) else {
-            return Ok(None);
-        };
-        let ty = ty.instantiate_in(args, self.budget)?;
-        let row = match &ty {
-            crate::check::types::Ty::Fn(_, _, row) => Some(row.clone()),
-            _ => None,
-        };
-        self.retire_ty(ty)?;
-        Ok(row)
-    }
-
     fn apply_call_summary(&mut self, expr: ExprId, found: &FnEffects) -> Result<(), CompilerError> {
         self.absorb_direct(found)?;
         self.budget.lookup(4)?;
@@ -710,6 +629,88 @@ impl<'budget> Walker<'budget> {
         }
         Ok(())
     }
+
+    /// The row of the field a call by dot calls, `base.field(...)`.
+    fn method_field_row(
+        &self,
+        expr: ExprId,
+        target: Option<CallTarget>,
+    ) -> Result<Option<crate::check::types::Row>, CompilerError> {
+        if target != Some(CallTarget::Value) {
+            return Ok(None);
+        }
+        let ExprKind::MethodCall { base, .. } = self.ast().expr(expr).kind else {
+            return Ok(None);
+        };
+        self.budget.lookup(8)?;
+        let (Some(&field), Some(crate::check::types::Ty::Struct(id, args))) = (
+            self.tables.field_res.get(&expr),
+            self.tables.expr_tys.get(&base),
+        ) else {
+            return Ok(None);
+        };
+        self.budget.work(1)?;
+        let Some((_, ty)) = self.world.struct_info(*id).fields.get(field as usize) else {
+            return Ok(None);
+        };
+        let ty = ty.instantiate_in(args, self.budget)?;
+        let row = match &ty {
+            crate::check::types::Ty::Fn(_, _, row) => Some(row.clone()),
+            _ => None,
+        };
+        self.retire_ty(ty)?;
+        Ok(row)
+    }
+
+    /// Whether a call passes its receiver to an `inout` parameter.
+    fn receiver_is_inout(&self, resolved: Option<&CallRes>) -> Result<bool, CompilerError> {
+        let Some(res) = resolved else {
+            return Ok(false);
+        };
+        for source in &res.inout_sources {
+            self.budget.work(1)?;
+            if matches!(
+                res.args.get(source.param as usize),
+                Some(crate::check::ArgSource::Receiver)
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+fn poly_args(
+    budget: &dyn Budget,
+    resolved: Option<&CallRes>,
+    poly: Option<&[u32]>,
+) -> Result<Vec<usize>, CompilerError> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    Controlled(budget).prepay_retirement(1)?;
+    let mut result = Vec::new();
+    let mut capacity = 0;
+    budget.poll()?;
+    if let (Some(resolved), Some(poly)) = (resolved, poly) {
+        for &param in poly {
+            budget.work(2)?;
+            if let Some(crate::check::ArgSource::Given(index)) = resolved.args.get(param as usize) {
+                budget.work(1)?;
+                budget.nodes(1)?;
+                let required = result
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| budget.overflow_error())?;
+                reserve_vec(budget, &mut result, &mut capacity, required)?;
+                Controlled(budget).prepay_retirement(1)?;
+                let index = *index as usize;
+                budget.poll()?;
+                result.push(index);
+            }
+        }
+    }
+    budget.poll()?;
+    Ok(result)
 }
 
 #[cfg(test)]

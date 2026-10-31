@@ -2,18 +2,6 @@ use std::path::{Path, PathBuf};
 
 use super::Failure;
 
-pub(super) fn publish(
-    path: &Path,
-    contents: &[u8],
-    expected: Option<&[u8]>,
-) -> Result<Publication, Failure> {
-    publish_with(path, contents, expected, |_| {})
-}
-
-pub(super) fn publish_new(path: &Path, contents: &[u8]) -> Result<Publication, Failure> {
-    publish_new_with(path, contents, |_| {})
-}
-
 #[derive(Debug)]
 pub(super) struct Publication {
     warnings: Vec<String>,
@@ -35,65 +23,6 @@ enum Point {
     BeforeMove,
     Withdrawn,
     Installed,
-}
-
-fn publish_with(
-    path: &Path,
-    contents: &[u8],
-    expected: Option<&[u8]>,
-    mut at: impl FnMut(Point),
-) -> Result<Publication, Failure> {
-    let parent = Parent::open(path)?;
-    let original = Original::open(path, expected)?;
-    if original.is_some() {
-        at(Point::OriginalClaimed);
-    }
-    if let Some(original) = &original {
-        match exact_contents(original.file.identity.as_file(), contents) {
-            Ok(true) => {
-                if let Err(error) = original.file.verify() {
-                    return Err(io_failure(path, error, Vec::new()));
-                }
-                match exact_contents(original.file.identity.as_file(), contents) {
-                    Ok(true) => {
-                        return Ok(Publication {
-                            warnings: Vec::new(),
-                        });
-                    }
-                    Ok(false) => {}
-                    Err(error) => return Err(io_failure(path, error, Vec::new())),
-                }
-            }
-            Ok(false) => {}
-            Err(error) => return Err(io_failure(path, error, Vec::new())),
-        }
-    }
-    let permissions = original
-        .as_ref()
-        .map(|original| original.permissions.clone());
-    let stage = prepare_stage(path, contents, permissions)?;
-    at(Point::Staged);
-
-    match original {
-        Some(original) => replace(path, expected, &parent, original, stage, &mut at),
-        None => install_new(path, &parent, stage, &mut at),
-    }
-}
-
-fn publish_new_with(
-    path: &Path,
-    contents: &[u8],
-    mut at: impl FnMut(Point),
-) -> Result<Publication, Failure> {
-    let parent = Parent::open(path)?;
-    match std::fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Ok(_) => return Err(cannot_write(path, "the output path already exists")),
-        Err(error) => return Err(io_failure(path, error, Vec::new())),
-    }
-    let stage = prepare_stage(path, contents, None)?;
-    at(Point::Staged);
-    install_new(path, &parent, stage, &mut at)
 }
 
 struct Parent {
@@ -226,6 +155,143 @@ impl Original {
     }
 }
 
+pub(super) fn publish(
+    path: &Path,
+    contents: &[u8],
+    expected: Option<&[u8]>,
+) -> Result<Publication, Failure> {
+    publish_with(path, contents, expected, |_| {})
+}
+
+pub(super) fn publish_new(path: &Path, contents: &[u8]) -> Result<Publication, Failure> {
+    publish_new_with(path, contents, |_| {})
+}
+
+fn cannot_write(path: &Path, message: &str) -> Failure {
+    Failure::Message {
+        code: "cannot-write",
+        message: format!("cannot write {}: {message}", path.display()),
+    }
+}
+
+fn io_failure(path: &Path, error: std::io::Error, cleanup: Vec<String>) -> Failure {
+    let cleanup = if cleanup.is_empty() {
+        String::new()
+    } else {
+        format!("; cleanup retained: {}", cleanup.join("; "))
+    };
+    Failure::Message {
+        code: "cannot-write",
+        message: format!("cannot write {}: {error}{cleanup}", path.display()),
+    }
+}
+
+fn verify_original(file: &ClaimedFile, expected: Option<&[u8]>) -> Result<(), Failure> {
+    match verify_original_io(file, expected) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(Failure::Message {
+            code: "stale-output",
+            message: format!("{} changed after it was read", file.path.display()),
+        }),
+        Err(error) => Err(io_failure(&file.path, error, Vec::new())),
+    }
+}
+
+fn publish_with(
+    path: &Path,
+    contents: &[u8],
+    expected: Option<&[u8]>,
+    mut at: impl FnMut(Point),
+) -> Result<Publication, Failure> {
+    let parent = Parent::open(path)?;
+    let original = Original::open(path, expected)?;
+    if original.is_some() {
+        at(Point::OriginalClaimed);
+    }
+    if let Some(original) = &original {
+        match exact_contents(original.file.identity.as_file(), contents) {
+            Ok(true) => {
+                if let Err(error) = original.file.verify() {
+                    return Err(io_failure(path, error, Vec::new()));
+                }
+                match exact_contents(original.file.identity.as_file(), contents) {
+                    Ok(true) => {
+                        return Ok(Publication {
+                            warnings: Vec::new(),
+                        });
+                    }
+                    Ok(false) => {}
+                    Err(error) => return Err(io_failure(path, error, Vec::new())),
+                }
+            }
+            Ok(false) => {}
+            Err(error) => return Err(io_failure(path, error, Vec::new())),
+        }
+    }
+    let permissions = original
+        .as_ref()
+        .map(|original| original.permissions.clone());
+    let stage = prepare_stage(path, contents, permissions)?;
+    at(Point::Staged);
+
+    match original {
+        Some(original) => replace(path, expected, &parent, original, stage, &mut at),
+        None => install_new(path, &parent, stage, &mut at),
+    }
+}
+
+fn publish_new_with(
+    path: &Path,
+    contents: &[u8],
+    mut at: impl FnMut(Point),
+) -> Result<Publication, Failure> {
+    let parent = Parent::open(path)?;
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Ok(_) => return Err(cannot_write(path, "the output path already exists")),
+        Err(error) => return Err(io_failure(path, error, Vec::new())),
+    }
+    let stage = prepare_stage(path, contents, None)?;
+    at(Point::Staged);
+    install_new(path, &parent, stage, &mut at)
+}
+
+fn verify_original_io(file: &ClaimedFile, expected: Option<&[u8]>) -> std::io::Result<()> {
+    file.verify()?;
+    if let Some(expected) = expected
+        && !exact_contents(file.identity.as_file(), expected)?
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "output changed after it was read",
+        ));
+    }
+    Ok(())
+}
+
+fn exact_contents(file: &std::fs::File, expected: &[u8]) -> std::io::Result<bool> {
+    use std::io::{Read, Seek};
+
+    let mut file = file;
+    file.seek(std::io::SeekFrom::Start(0))?;
+    let mut actual = [0; 64 * 1024];
+    let mut matches = true;
+    for expected in expected.chunks(actual.len()) {
+        match file.read_exact(&mut actual[..expected.len()]) {
+            Ok(()) => matches &= actual[..expected.len()] == *expected,
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
+                matches = false;
+                break;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let mut extra = [0];
+    let trailing = if matches { file.read(&mut extra)? } else { 0 };
+    file.seek(std::io::SeekFrom::Start(0))?;
+    Ok(matches && trailing == 0)
+}
+
 fn prepare_stage(
     path: &Path,
     contents: &[u8],
@@ -256,40 +322,6 @@ fn prepare_stage(
         return Err(io_failure(path, error, cleanup_files([stage])));
     }
     Ok(stage)
-}
-
-fn install_new(
-    path: &Path,
-    parent: &Parent,
-    stage: ClaimedFile,
-    at: &mut impl FnMut(Point),
-) -> Result<Publication, Failure> {
-    if let Err(error) = parent.verify().and_then(|()| stage.verify()) {
-        return Err(io_failure(path, error, cleanup_files([stage])));
-    }
-    if let Err(error) = std::fs::hard_link(&stage.path, path) {
-        return Err(io_failure(path, error, cleanup_files([stage])));
-    }
-    at(Point::Installed);
-    if let Err(error) = verify_installed(path, &stage) {
-        return Err(io_failure(path, error, cleanup_files([stage])));
-    }
-
-    let mut warnings = Vec::new();
-    if let Err(error) = parent.sync() {
-        warnings.push(format!(
-            "{} was installed, but its directory metadata could not be synchronized: {error}",
-            path.display()
-        ));
-    }
-    warnings.extend(cleanup_files([stage]));
-    if let Err(error) = parent.sync() {
-        warnings.push(format!(
-            "{} was installed, but cleanup metadata could not be synchronized: {error}",
-            path.display()
-        ));
-    }
-    Ok(Publication { warnings })
 }
 
 fn replace(
@@ -409,114 +441,38 @@ fn replace(
     Ok(Publication { warnings })
 }
 
-fn restore(path: &Path, parent: &Parent, rollback: ClaimedFile) -> Vec<String> {
-    let mut detail = Vec::new();
-    let restored = rollback
-        .verify()
-        .and_then(|()| std::fs::hard_link(&rollback.path, path));
-    match restored {
-        Ok(()) => {
-            if let Err(error) = verify_installed(path, &rollback) {
-                detail.push(format!(
-                    "original output retained at {} after restoration could not be verified: {error}",
-                    rollback.path.display()
-                ));
-                return detail;
-            }
-            detail.extend(cleanup_files([rollback]));
-            if let Err(error) = parent.sync() {
-                detail.push(format!(
-                    "restoration metadata was not synchronized: {error}"
-                ));
-            }
-        }
-        Err(error) => detail.push(format!(
-            "original output retained at {} after restoration failed: {error}",
-            rollback.path.display()
-        )),
+fn install_new(
+    path: &Path,
+    parent: &Parent,
+    stage: ClaimedFile,
+    at: &mut impl FnMut(Point),
+) -> Result<Publication, Failure> {
+    if let Err(error) = parent.verify().and_then(|()| stage.verify()) {
+        return Err(io_failure(path, error, cleanup_files([stage])));
     }
-    detail
-}
-
-fn verify_original(file: &ClaimedFile, expected: Option<&[u8]>) -> Result<(), Failure> {
-    match verify_original_io(file, expected) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::InvalidData => Err(Failure::Message {
-            code: "stale-output",
-            message: format!("{} changed after it was read", file.path.display()),
-        }),
-        Err(error) => Err(io_failure(&file.path, error, Vec::new())),
+    if let Err(error) = std::fs::hard_link(&stage.path, path) {
+        return Err(io_failure(path, error, cleanup_files([stage])));
     }
-}
+    at(Point::Installed);
+    if let Err(error) = verify_installed(path, &stage) {
+        return Err(io_failure(path, error, cleanup_files([stage])));
+    }
 
-fn verify_original_io(file: &ClaimedFile, expected: Option<&[u8]>) -> std::io::Result<()> {
-    file.verify()?;
-    if let Some(expected) = expected
-        && !exact_contents(file.identity.as_file(), expected)?
-    {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "output changed after it was read",
+    let mut warnings = Vec::new();
+    if let Err(error) = parent.sync() {
+        warnings.push(format!(
+            "{} was installed, but its directory metadata could not be synchronized: {error}",
+            path.display()
         ));
     }
-    Ok(())
-}
-
-fn verify_installed(path: &Path, installed: &ClaimedFile) -> std::io::Result<()> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "installed output changed kind",
+    warnings.extend(cleanup_files([stage]));
+    if let Err(error) = parent.sync() {
+        warnings.push(format!(
+            "{} was installed, but cleanup metadata could not be synchronized: {error}",
+            path.display()
         ));
     }
-    let current = same_file::Handle::from_path(path)?;
-    if current == installed.identity {
-        Ok(())
-    } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "installed output changed identity",
-        ))
-    }
-}
-
-fn exact_contents(file: &std::fs::File, expected: &[u8]) -> std::io::Result<bool> {
-    use std::io::{Read, Seek};
-
-    let mut file = file;
-    file.seek(std::io::SeekFrom::Start(0))?;
-    let mut actual = [0; 64 * 1024];
-    let mut matches = true;
-    for expected in expected.chunks(actual.len()) {
-        match file.read_exact(&mut actual[..expected.len()]) {
-            Ok(()) => matches &= actual[..expected.len()] == *expected,
-            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => {
-                matches = false;
-                break;
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    let mut extra = [0];
-    let trailing = if matches { file.read(&mut extra)? } else { 0 };
-    file.seek(std::io::SeekFrom::Start(0))?;
-    Ok(matches && trailing == 0)
-}
-
-fn claim_existing(path: &Path) -> std::io::Result<ClaimedFile> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            format!("{} changed kind", path.display()),
-        ));
-    }
-    let identity = same_file::Handle::from_path(path)?;
-    Ok(ClaimedFile {
-        path: path.to_path_buf(),
-        identity,
-    })
+    Ok(Publication { warnings })
 }
 
 fn claim_sibling(path: &Path, purpose: &str) -> std::io::Result<ClaimedFile> {
@@ -554,6 +510,15 @@ fn claim_sibling(path: &Path, purpose: &str) -> std::io::Result<ClaimedFile> {
     ))
 }
 
+fn lock_error(error: std::fs::TryLockError) -> std::io::Error {
+    match error {
+        std::fs::TryLockError::WouldBlock => {
+            std::io::Error::new(std::io::ErrorKind::WouldBlock, "the output file is busy")
+        }
+        std::fs::TryLockError::Error(error) => error,
+    }
+}
+
 fn cleanup_files(files: impl IntoIterator<Item = ClaimedFile>) -> Vec<String> {
     let mut failures = Vec::new();
     for file in files {
@@ -568,36 +533,71 @@ fn cleanup_files(files: impl IntoIterator<Item = ClaimedFile>) -> Vec<String> {
     failures
 }
 
+fn claim_existing(path: &Path) -> std::io::Result<ClaimedFile> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("{} changed kind", path.display()),
+        ));
+    }
+    let identity = same_file::Handle::from_path(path)?;
+    Ok(ClaimedFile {
+        path: path.to_path_buf(),
+        identity,
+    })
+}
+
+fn restore(path: &Path, parent: &Parent, rollback: ClaimedFile) -> Vec<String> {
+    let mut detail = Vec::new();
+    let restored = rollback
+        .verify()
+        .and_then(|()| std::fs::hard_link(&rollback.path, path));
+    match restored {
+        Ok(()) => {
+            if let Err(error) = verify_installed(path, &rollback) {
+                detail.push(format!(
+                    "original output retained at {} after restoration could not be verified: {error}",
+                    rollback.path.display()
+                ));
+                return detail;
+            }
+            detail.extend(cleanup_files([rollback]));
+            if let Err(error) = parent.sync() {
+                detail.push(format!(
+                    "restoration metadata was not synchronized: {error}"
+                ));
+            }
+        }
+        Err(error) => detail.push(format!(
+            "original output retained at {} after restoration failed: {error}",
+            rollback.path.display()
+        )),
+    }
+    detail
+}
+
 fn with_cleanup(mut detail: Vec<String>, stage: ClaimedFile) -> Vec<String> {
     detail.extend(cleanup_files([stage]));
     detail
 }
 
-fn lock_error(error: std::fs::TryLockError) -> std::io::Error {
-    match error {
-        std::fs::TryLockError::WouldBlock => {
-            std::io::Error::new(std::io::ErrorKind::WouldBlock, "the output file is busy")
-        }
-        std::fs::TryLockError::Error(error) => error,
+fn verify_installed(path: &Path, installed: &ClaimedFile) -> std::io::Result<()> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "installed output changed kind",
+        ));
     }
-}
-
-fn cannot_write(path: &Path, message: &str) -> Failure {
-    Failure::Message {
-        code: "cannot-write",
-        message: format!("cannot write {}: {message}", path.display()),
-    }
-}
-
-fn io_failure(path: &Path, error: std::io::Error, cleanup: Vec<String>) -> Failure {
-    let cleanup = if cleanup.is_empty() {
-        String::new()
+    let current = same_file::Handle::from_path(path)?;
+    if current == installed.identity {
+        Ok(())
     } else {
-        format!("; cleanup retained: {}", cleanup.join("; "))
-    };
-    Failure::Message {
-        code: "cannot-write",
-        message: format!("cannot write {}: {error}{cleanup}", path.display()),
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "installed output changed identity",
+        ))
     }
 }
 

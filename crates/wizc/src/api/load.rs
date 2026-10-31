@@ -1,5 +1,6 @@
-use super::*;
 use crate::compiler_control::{LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES};
+
+use super::*;
 
 struct DatabaseModules {
     db: RootDatabase,
@@ -41,82 +42,6 @@ impl DatabaseModules {
             .analyze_in(db, module, &self.role)?
             .copy_with_meter(control)
     }
-}
-
-fn analyze_temporary_modules(
-    request: &CompilerRequest,
-    modules: Vec<ModuleData>,
-    analyze: &mut impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
-) -> Result<Vec<ModuleData>, CompilerError> {
-    project::admit_module_data_collection_owner(request)?;
-    let mut analyzed = Vec::new();
-    let mut capacity = 0;
-    let prepared = (|| -> Result<(), CompilerError> {
-        request.reserve_vec(&mut analyzed, &mut capacity, modules.len())?;
-        for mut module in modules {
-            request.control().charge_work(1)?;
-            let is_standard = module.is_standard();
-            project::admit_module_data_owner(request)?;
-            let source = std::mem::take(&mut module.source);
-            let module = analyze(module.input_name(), &module.path, source, is_standard)?;
-            request.control().charge_work(1)?;
-            analyzed.push(module);
-        }
-        project::append_prelude_with_analyzer_capacity(
-            request,
-            &mut analyzed,
-            &mut capacity,
-            analyze,
-        )
-    })();
-    if let Err(error) = prepared {
-        if request.poll().is_ok() {
-            project::charge_module_data_collection_retirement_walk(request, &analyzed)?;
-        }
-        drop(analyzed);
-        return Err(error);
-    }
-    Ok(analyzed)
-}
-
-fn assemble_buffer_with_analyzer(
-    request: &CompilerRequest,
-    file: &str,
-    source: &str,
-    analyze: impl FnOnce(
-        &CompilerRequest,
-        &RootDatabase,
-        &str,
-        &str,
-        String,
-    ) -> Result<ModuleData, CompilerError>,
-) -> Result<Session, CompilerError> {
-    request.poll()?;
-    let name = buffer_module_name_with_request(request, file)?;
-    let name = copy_temporary_text(request.control(), name)?;
-    let source = copy_temporary_text(request.control(), source)?;
-    let db = RootDatabase::default();
-    project::admit_module_data_owner(request)?;
-    let module = analyze(request, &db, &name, file, source)?;
-    project::admit_module_data_collection_owner(request)?;
-    let mut modules = Vec::new();
-    let mut capacity = 0;
-    request.push_vec(&mut modules, &mut capacity, module)?;
-    request.poll()?;
-    project::charge_module_data_collection_retirement_walk(request, &modules)?;
-    Session::from_modules_with_request(request, modules, 0)
-}
-
-fn buffer_module_name_with_request<'file>(
-    request: &CompilerRequest,
-    file: &'file str,
-) -> Result<&'file str, CompilerError> {
-    let name = if project::is_virtual_uri_with_request(request, file)? {
-        "buffer"
-    } else {
-        project::module_stem_text_with_request(request, Path::new(file))?.unwrap_or("buffer")
-    };
-    Ok(name)
 }
 
 impl Session {
@@ -230,42 +155,6 @@ impl Session {
         sources: &[(String, String)],
     ) -> Result<Self, CompilerError> {
         Self::open_project_with_sources_policy(request, root, sources, true)
-    }
-
-    fn open_project_with_sources_policy(
-        request: &CompilerRequest,
-        root: &Path,
-        sources: &[(String, String)],
-        recover_load: bool,
-    ) -> Result<Self, CompilerError> {
-        request.poll()?;
-        let role = project::check_path_role_with_request(request, root)?;
-        let mut inputs = DatabaseModules::new(role);
-        let loaded = {
-            let mut analyze = |name: &str, path: &str, source: String, is_prelude: bool| {
-                inputs.analyze(request, name, path, source, is_prelude)
-            };
-            if recover_load {
-                project::load_project_recoverable_with_analyzer(
-                    request,
-                    root,
-                    sources,
-                    &mut analyze,
-                )
-            } else {
-                project::load_project_with_analyzer(request, root, sources, &mut analyze)
-            }
-        };
-        match loaded {
-            Ok((modules, entry)) => {
-                Self::assemble_loaded_database(request, inputs, modules, entry, true)
-            }
-            Err(error) if recover_load && matches!(error, CompilerError::Load(_)) => {
-                drop(inputs);
-                Err(error)
-            }
-            Err(error) => Err(error),
-        }
     }
 
     /// Opens a project through a retained source-directory capability.
@@ -436,6 +325,55 @@ impl Session {
         Self::assemble_database(request, inputs, entry, complete_project)
     }
 
+    fn assemble_loaded_database(
+        request: &CompilerRequest,
+        inputs: DatabaseModules,
+        modules: Vec<ModuleData>,
+        entry: usize,
+        complete_project: bool,
+    ) -> Result<Self, CompilerError> {
+        request.poll()?;
+        project::charge_module_data_collection_retirement_walk(request, &modules)?;
+        drop(modules);
+        Self::assemble_database(request, inputs, entry, complete_project)
+    }
+
+    fn open_project_with_sources_policy(
+        request: &CompilerRequest,
+        root: &Path,
+        sources: &[(String, String)],
+        recover_load: bool,
+    ) -> Result<Self, CompilerError> {
+        request.poll()?;
+        let role = project::check_path_role_with_request(request, root)?;
+        let mut inputs = DatabaseModules::new(role);
+        let loaded = {
+            let mut analyze = |name: &str, path: &str, source: String, is_prelude: bool| {
+                inputs.analyze(request, name, path, source, is_prelude)
+            };
+            if recover_load {
+                project::load_project_recoverable_with_analyzer(
+                    request,
+                    root,
+                    sources,
+                    &mut analyze,
+                )
+            } else {
+                project::load_project_with_analyzer(request, root, sources, &mut analyze)
+            }
+        };
+        match loaded {
+            Ok((modules, entry)) => {
+                Self::assemble_loaded_database(request, inputs, modules, entry, true)
+            }
+            Err(error) if recover_load && matches!(error, CompilerError::Load(_)) => {
+                drop(inputs);
+                Err(error)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     fn assemble_database(
         request: &CompilerRequest,
         inputs: DatabaseModules,
@@ -484,19 +422,82 @@ impl Session {
             role,
         })
     }
+}
 
-    fn assemble_loaded_database(
-        request: &CompilerRequest,
-        inputs: DatabaseModules,
-        modules: Vec<ModuleData>,
-        entry: usize,
-        complete_project: bool,
-    ) -> Result<Self, CompilerError> {
-        request.poll()?;
-        project::charge_module_data_collection_retirement_walk(request, &modules)?;
-        drop(modules);
-        Self::assemble_database(request, inputs, entry, complete_project)
+fn assemble_buffer_with_analyzer(
+    request: &CompilerRequest,
+    file: &str,
+    source: &str,
+    analyze: impl FnOnce(
+        &CompilerRequest,
+        &RootDatabase,
+        &str,
+        &str,
+        String,
+    ) -> Result<ModuleData, CompilerError>,
+) -> Result<Session, CompilerError> {
+    request.poll()?;
+    let name = buffer_module_name_with_request(request, file)?;
+    let name = copy_temporary_text(request.control(), name)?;
+    let source = copy_temporary_text(request.control(), source)?;
+    let db = RootDatabase::default();
+    project::admit_module_data_owner(request)?;
+    let module = analyze(request, &db, &name, file, source)?;
+    project::admit_module_data_collection_owner(request)?;
+    let mut modules = Vec::new();
+    let mut capacity = 0;
+    request.push_vec(&mut modules, &mut capacity, module)?;
+    request.poll()?;
+    project::charge_module_data_collection_retirement_walk(request, &modules)?;
+    Session::from_modules_with_request(request, modules, 0)
+}
+
+fn analyze_temporary_modules(
+    request: &CompilerRequest,
+    modules: Vec<ModuleData>,
+    analyze: &mut impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    project::admit_module_data_collection_owner(request)?;
+    let mut analyzed = Vec::new();
+    let mut capacity = 0;
+    let prepared = (|| -> Result<(), CompilerError> {
+        request.reserve_vec(&mut analyzed, &mut capacity, modules.len())?;
+        for mut module in modules {
+            request.control().charge_work(1)?;
+            let is_standard = module.is_standard();
+            project::admit_module_data_owner(request)?;
+            let source = std::mem::take(&mut module.source);
+            let module = analyze(module.input_name(), &module.path, source, is_standard)?;
+            request.control().charge_work(1)?;
+            analyzed.push(module);
+        }
+        project::append_prelude_with_analyzer_capacity(
+            request,
+            &mut analyzed,
+            &mut capacity,
+            analyze,
+        )
+    })();
+    if let Err(error) = prepared {
+        if request.poll().is_ok() {
+            project::charge_module_data_collection_retirement_walk(request, &analyzed)?;
+        }
+        drop(analyzed);
+        return Err(error);
     }
+    Ok(analyzed)
+}
+
+fn buffer_module_name_with_request<'file>(
+    request: &CompilerRequest,
+    file: &'file str,
+) -> Result<&'file str, CompilerError> {
+    let name = if project::is_virtual_uri_with_request(request, file)? {
+        "buffer"
+    } else {
+        project::module_stem_text_with_request(request, Path::new(file))?.unwrap_or("buffer")
+    };
+    Ok(name)
 }
 
 #[cfg(test)]

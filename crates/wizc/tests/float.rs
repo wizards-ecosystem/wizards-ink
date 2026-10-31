@@ -1,9 +1,24 @@
+#[path = "support/backends.rs"]
+mod backends;
+
 use wizc::interp;
 use wizc::project;
 use wizc::vm;
 
-#[path = "support/backends.rs"]
-mod backends;
+/// Bit patterns a format can carry: quiet and signalling NaNs with payloads
+/// and either sign, both infinities and zeros, a subnormal, and plain numbers.
+const SINGLES: [u32; 10] = [
+    0x7fc0_0001,
+    0xffc0_1234,
+    0x7f80_0001,
+    0x7f80_0000,
+    0xff80_0000,
+    0x8000_0000,
+    0x0000_0000,
+    0x0000_0001,
+    0x3f80_0000,
+    0xc049_0fdb,
+];
 
 type Run = (String, String);
 
@@ -70,6 +85,27 @@ fn traps(source: &str, message: &str, line: usize) {
         "{}",
         walked.1
     );
+}
+
+fn singles_literal() -> String {
+    let values: Vec<_> = SINGLES.iter().map(|bits| format!("0x{bits:08x}")).collect();
+    values.join(", ")
+}
+
+fn canonical32(value: f32) -> u32 {
+    if value.is_nan() {
+        0x7fc0_0000
+    } else {
+        value.to_bits()
+    }
+}
+
+fn canonical64(value: f64) -> u64 {
+    if value.is_nan() {
+        0x7ff8_0000_0000_0000
+    } else {
+        value.to_bits()
+    }
 }
 
 #[test]
@@ -147,26 +183,6 @@ fn sqrt_of_a_negative_float_traps_on_both_backends() {
     );
 }
 
-/// Bit patterns a format can carry: quiet and signalling NaNs with payloads
-/// and either sign, both infinities and zeros, a subnormal, and plain numbers.
-const SINGLES: [u32; 10] = [
-    0x7fc0_0001,
-    0xffc0_1234,
-    0x7f80_0001,
-    0x7f80_0000,
-    0xff80_0000,
-    0x8000_0000,
-    0x0000_0000,
-    0x0000_0001,
-    0x3f80_0000,
-    0xc049_0fdb,
-];
-
-fn singles_literal() -> String {
-    let values: Vec<_> = SINGLES.iter().map(|bits| format!("0x{bits:08x}")).collect();
-    values.join(", ")
-}
-
 /// Transport is not arithmetic: assignment, a list, a struct field, a map
 /// value, a parameter and a result keep every bit, NaN payloads included.
 #[test]
@@ -178,22 +194,6 @@ fn raw_float_transport_keeps_every_bit_on_every_backend() {
         .map(|bits| format!("{bits:x} {:x}\n", u64::from(*bits) << 32))
         .collect();
     backends::assert_everywhere(&source, &expected, None);
-}
-
-fn canonical32(value: f32) -> u32 {
-    if value.is_nan() {
-        0x7fc0_0000
-    } else {
-        value.to_bits()
-    }
-}
-
-fn canonical64(value: f64) -> u64 {
-    if value.is_nan() {
-        0x7ff8_0000_0000_0000
-    } else {
-        value.to_bits()
-    }
 }
 
 /// Arithmetic is IEEE 754 in the value's own width, and a NaN result is the

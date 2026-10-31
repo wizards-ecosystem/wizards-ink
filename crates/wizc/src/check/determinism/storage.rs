@@ -8,13 +8,18 @@ mod stacks;
 mod trie;
 mod values;
 
-use canonical::CanonicalCandidates;
-use trie::{Trie, TrieRoot};
-
-use super::*;
 use crate::check::transaction::retire;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
+
+use super::*;
+use canonical::CanonicalCandidates;
+use trie::{Trie, TrieRoot};
+
+const WORKSPACE_ARENAS: u64 = 28;
+const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
+const TRIE_CARRIERS: u64 = 8;
+pub(super) const EMPTY_WORKSPACE_RETIREMENT: u64 = WORKSPACE_SHELL_RETIREMENT + 16;
 
 pub(super) type PathId = Option<usize>;
 pub(super) type ContextId = Option<usize>;
@@ -93,21 +98,79 @@ pub(super) struct Arena<T> {
     capacity: u64,
 }
 
+impl<T> Arena<T> {
+    pub(super) fn new() -> Self {
+        Self {
+            values: Vec::new(),
+            capacity: 0,
+        }
+    }
+
+    pub(super) fn prepare_slot(&mut self, budget: &dyn Budget) -> Result<usize, CompilerError> {
+        budget.work(1)?;
+        let index = self.values.len();
+        let required = index
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        materialize::reserve_vec(budget, &mut self.values, &mut self.capacity, required)?;
+        Ok(index)
+    }
+
+    pub(super) fn push_shallow(
+        &mut self,
+        budget: &dyn Budget,
+        make: impl FnOnce() -> T,
+    ) -> Result<usize, CompilerError> {
+        let index = self.prepare_slot(budget)?;
+        budget.nodes(1)?;
+        let value = retire::admit(budget, 1, make)?;
+        debug_assert_eq!(self.values.len(), index);
+        self.values.push(value);
+        Ok(index)
+    }
+
+    pub(super) fn push_tail_segment(
+        &mut self,
+        budget: &dyn Budget,
+        segment: &mut Segment,
+        make: impl FnOnce() -> T,
+    ) -> Result<(), CompilerError> {
+        let end = segment.end(budget)?;
+        if end != self.values.len() {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        let next_len = segment
+            .len
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        let index = self.push_shallow(budget, make)?;
+        debug_assert_eq!(index, end);
+        segment.len = next_len;
+        Ok(())
+    }
+
+    pub(super) fn pop_shallow(&mut self, budget: &dyn Budget) -> Result<Option<T>, CompilerError> {
+        budget.work(1)?;
+        budget.poll()?;
+        Ok(self.values.pop())
+    }
+
+    pub(super) fn segment_from(
+        &self,
+        budget: &dyn Budget,
+        start: usize,
+    ) -> Result<Segment, CompilerError> {
+        let len = self
+            .values
+            .len()
+            .checked_sub(start)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        Ok(Segment { start, len })
+    }
+}
+
 pub(super) struct Stack<T: Copy> {
     values: Vec<T>,
-    capacity: u64,
-}
-
-#[derive(Clone, Copy)]
-struct LocalUpdate {
-    slot: u32,
-    value: ValueId,
-    born: u64,
-    order: u64,
-}
-
-pub(super) struct LocalUpdates {
-    values: Vec<LocalUpdate>,
     capacity: u64,
 }
 
@@ -162,6 +225,19 @@ impl<T: Copy> retire::Retirement for Stack<T> {
             .checked_add(2)
             .ok_or_else(|| budget.overflow_error())
     }
+}
+
+#[derive(Clone, Copy)]
+struct LocalUpdate {
+    slot: u32,
+    value: ValueId,
+    born: u64,
+    order: u64,
+}
+
+pub(super) struct LocalUpdates {
+    values: Vec<LocalUpdate>,
+    capacity: u64,
 }
 
 impl LocalUpdates {
@@ -252,189 +328,6 @@ impl retire::Retirement for LocalUpdates {
         entries
             .checked_add(2)
             .ok_or_else(|| budget.overflow_error())
-    }
-}
-
-impl BindingBatch {
-    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.nodes(1)?;
-        retire::admit(budget, 2, || Self {
-            values: Vec::new(),
-            capacity: 0,
-        })
-    }
-
-    fn push(
-        &mut self,
-        budget: &dyn Budget,
-        key: u32,
-        binding: Binding,
-    ) -> Result<(), CompilerError> {
-        let required = self
-            .values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        materialize::reserve_vec(budget, &mut self.values, &mut self.capacity, required)?;
-        budget.nodes(1)?;
-        let entry = retire::admit(budget, 1, || (key, binding))?;
-        self.values.push(entry);
-        Ok(())
-    }
-
-    pub(super) fn finish<R: Copy>(
-        self,
-        budget: &dyn Budget,
-        result: Result<R, CompilerError>,
-    ) -> Result<R, CompilerError> {
-        retire::finish(budget, self, result)
-    }
-}
-
-impl retire::Retirement for BindingBatch {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(2)?;
-        let entries = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
-        budget.work(entries)?;
-        retire::add(budget, 2, entries)
-    }
-}
-
-impl EnvMergeBuild {
-    const LEFT_LOCALS: usize = 0;
-    const RIGHT_LOCALS: usize = 1;
-    const LEFT_CAPTURES: usize = 2;
-    const RIGHT_CAPTURES: usize = 3;
-    const LOCALS: usize = 4;
-    const CAPTURES: usize = 5;
-    const SHELL_RETIREMENT: u64 = 13;
-
-    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
-        budget.nodes(7)?;
-        retire::admit(budget, Self::SHELL_RETIREMENT, || Self {
-            values: std::array::from_fn(|_| Vec::new()),
-            capacities: [0; 6],
-        })
-    }
-
-    fn push(
-        &mut self,
-        budget: &dyn Budget,
-        lane: usize,
-        key: u32,
-        binding: Binding,
-    ) -> Result<(), CompilerError> {
-        let required = self.values[lane]
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        materialize::reserve_vec(
-            budget,
-            &mut self.values[lane],
-            &mut self.capacities[lane],
-            required,
-        )?;
-        budget.nodes(1)?;
-        let entry = retire::admit(budget, 1, || (key, binding))?;
-        self.values[lane].push(entry);
-        Ok(())
-    }
-
-    fn lane(&self, lane: usize) -> &[(u32, Binding)] {
-        &self.values[lane]
-    }
-
-    fn finish<R: Copy>(
-        self,
-        budget: &dyn Budget,
-        result: Result<R, CompilerError>,
-    ) -> Result<R, CompilerError> {
-        retire::finish(budget, self, result)
-    }
-}
-
-impl retire::Retirement for EnvMergeBuild {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(Self::SHELL_RETIREMENT)?;
-        let entries = self.values.iter().try_fold(0usize, |total, values| {
-            total
-                .checked_add(values.len())
-                .ok_or_else(|| budget.overflow_error())
-        })?;
-        let entries = u64::try_from(entries).map_err(|_| budget.overflow_error())?;
-        budget.work(entries)?;
-        retire::add(budget, Self::SHELL_RETIREMENT, entries)
-    }
-}
-
-impl<T> Arena<T> {
-    pub(super) fn new() -> Self {
-        Self {
-            values: Vec::new(),
-            capacity: 0,
-        }
-    }
-
-    pub(super) fn prepare_slot(&mut self, budget: &dyn Budget) -> Result<usize, CompilerError> {
-        budget.work(1)?;
-        let index = self.values.len();
-        let required = index
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        materialize::reserve_vec(budget, &mut self.values, &mut self.capacity, required)?;
-        Ok(index)
-    }
-
-    pub(super) fn push_shallow(
-        &mut self,
-        budget: &dyn Budget,
-        make: impl FnOnce() -> T,
-    ) -> Result<usize, CompilerError> {
-        let index = self.prepare_slot(budget)?;
-        budget.nodes(1)?;
-        let value = retire::admit(budget, 1, make)?;
-        debug_assert_eq!(self.values.len(), index);
-        self.values.push(value);
-        Ok(index)
-    }
-
-    pub(super) fn push_tail_segment(
-        &mut self,
-        budget: &dyn Budget,
-        segment: &mut Segment,
-        make: impl FnOnce() -> T,
-    ) -> Result<(), CompilerError> {
-        let end = segment.end(budget)?;
-        if end != self.values.len() {
-            return Err(budget.stop_error(CompilerError::Invalidated));
-        }
-        let next_len = segment
-            .len
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        let index = self.push_shallow(budget, make)?;
-        debug_assert_eq!(index, end);
-        segment.len = next_len;
-        Ok(())
-    }
-
-    pub(super) fn pop_shallow(&mut self, budget: &dyn Budget) -> Result<Option<T>, CompilerError> {
-        budget.work(1)?;
-        budget.poll()?;
-        Ok(self.values.pop())
-    }
-
-    pub(super) fn segment_from(
-        &self,
-        budget: &dyn Budget,
-        start: usize,
-    ) -> Result<Segment, CompilerError> {
-        let len = self
-            .values
-            .len()
-            .checked_sub(start)
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        Ok(Segment { start, len })
     }
 }
 
@@ -554,9 +447,121 @@ pub(super) struct BindingBatch {
     capacity: u64,
 }
 
+impl BindingBatch {
+    pub(super) fn finish<R: Copy>(
+        self,
+        budget: &dyn Budget,
+        result: Result<R, CompilerError>,
+    ) -> Result<R, CompilerError> {
+        retire::finish(budget, self, result)
+    }
+
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(1)?;
+        retire::admit(budget, 2, || Self {
+            values: Vec::new(),
+            capacity: 0,
+        })
+    }
+
+    fn push(
+        &mut self,
+        budget: &dyn Budget,
+        key: u32,
+        binding: Binding,
+    ) -> Result<(), CompilerError> {
+        let required = self
+            .values
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        materialize::reserve_vec(budget, &mut self.values, &mut self.capacity, required)?;
+        budget.nodes(1)?;
+        let entry = retire::admit(budget, 1, || (key, binding))?;
+        self.values.push(entry);
+        Ok(())
+    }
+}
+
+impl retire::Retirement for BindingBatch {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(2)?;
+        let entries = u64::try_from(self.values.len()).map_err(|_| budget.overflow_error())?;
+        budget.work(entries)?;
+        retire::add(budget, 2, entries)
+    }
+}
+
 struct EnvMergeBuild {
     values: [Vec<(u32, Binding)>; 6],
     capacities: [u64; 6],
+}
+
+impl EnvMergeBuild {
+    const LEFT_LOCALS: usize = 0;
+    const RIGHT_LOCALS: usize = 1;
+    const LEFT_CAPTURES: usize = 2;
+    const RIGHT_CAPTURES: usize = 3;
+    const LOCALS: usize = 4;
+    const CAPTURES: usize = 5;
+    const SHELL_RETIREMENT: u64 = 13;
+
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        budget.nodes(7)?;
+        retire::admit(budget, Self::SHELL_RETIREMENT, || Self {
+            values: std::array::from_fn(|_| Vec::new()),
+            capacities: [0; 6],
+        })
+    }
+
+    fn push(
+        &mut self,
+        budget: &dyn Budget,
+        lane: usize,
+        key: u32,
+        binding: Binding,
+    ) -> Result<(), CompilerError> {
+        let required = self.values[lane]
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        materialize::reserve_vec(
+            budget,
+            &mut self.values[lane],
+            &mut self.capacities[lane],
+            required,
+        )?;
+        budget.nodes(1)?;
+        let entry = retire::admit(budget, 1, || (key, binding))?;
+        self.values[lane].push(entry);
+        Ok(())
+    }
+
+    fn lane(&self, lane: usize) -> &[(u32, Binding)] {
+        &self.values[lane]
+    }
+
+    fn finish<R: Copy>(
+        self,
+        budget: &dyn Budget,
+        result: Result<R, CompilerError>,
+    ) -> Result<R, CompilerError> {
+        retire::finish(budget, self, result)
+    }
+}
+
+impl retire::Retirement for EnvMergeBuild {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(Self::SHELL_RETIREMENT)?;
+        let entries = self.values.iter().try_fold(0usize, |total, values| {
+            total
+                .checked_add(values.len())
+                .ok_or_else(|| budget.overflow_error())
+        })?;
+        let entries = u64::try_from(entries).map_err(|_| budget.overflow_error())?;
+        budget.work(entries)?;
+        retire::add(budget, Self::SHELL_RETIREMENT, entries)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -711,11 +716,6 @@ pub(super) struct Workspace<'paths> {
     unknown_callable: CallableValueId,
 }
 
-const WORKSPACE_ARENAS: u64 = 28;
-const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
-const TRIE_CARRIERS: u64 = 8;
-pub(super) const EMPTY_WORKSPACE_RETIREMENT: u64 = WORKSPACE_SHELL_RETIREMENT + 16;
-
 impl Workspace<'_> {
     #[cfg(test)]
     pub(super) fn local_binding_count(&self) -> usize {
@@ -730,16 +730,6 @@ impl Workspace<'_> {
     #[cfg(test)]
     pub(super) fn value_count(&self) -> usize {
         self.values.values.len()
-    }
-
-    #[cfg(test)]
-    fn value_list_entry_count(&self) -> usize {
-        self.value_lists.leaf_count()
-    }
-
-    #[cfg(test)]
-    fn callable_list_entry_count(&self) -> usize {
-        self.callable_lists.leaf_count()
     }
 
     #[cfg(test)]
@@ -787,6 +777,16 @@ impl Workspace<'_> {
             unknown_value: None,
             unknown_callable: None,
         })
+    }
+
+    #[cfg(test)]
+    fn value_list_entry_count(&self) -> usize {
+        self.value_lists.leaf_count()
+    }
+
+    #[cfg(test)]
+    fn callable_list_entry_count(&self) -> usize {
+        self.callable_lists.leaf_count()
     }
 }
 

@@ -18,6 +18,30 @@ fn materialized_tree_state() -> NativeState {
     state
 }
 
+fn call_tree_helper(
+    state: &mut NativeState,
+    registers: *mut i64,
+    register_count: u32,
+    dst: u32,
+    start: u32,
+    count: u32,
+    schema: u32,
+) -> i32 {
+    // SAFETY: the state reference supplies the live exclusive state required
+    // by the helper; it validates the opaque register pointer before use.
+    unsafe {
+        construct_tree_at(
+            std::ptr::from_mut(state),
+            registers,
+            register_count,
+            dst,
+            start,
+            count,
+            schema,
+        )
+    }
+}
+
 #[test]
 fn borrow_owner_does_not_confuse_object_and_tree_handles() {
     let mut state = materialized_tree_state();
@@ -128,30 +152,6 @@ fn materialized_tree_fallback_does_not_consume_a_source() {
     assert!(!materialize_tree_construction(&mut state, 1, 0, 1, 0,));
     assert_eq!(state.registers, before);
     assert!(state.objects.is_empty());
-}
-
-fn call_tree_helper(
-    state: &mut NativeState,
-    registers: *mut i64,
-    register_count: u32,
-    dst: u32,
-    start: u32,
-    count: u32,
-    schema: u32,
-) -> i32 {
-    // SAFETY: the state reference supplies the live exclusive state required
-    // by the helper; it validates the opaque register pointer before use.
-    unsafe {
-        construct_tree_at(
-            std::ptr::from_mut(state),
-            registers,
-            register_count,
-            dst,
-            start,
-            count,
-            schema,
-        )
-    }
 }
 
 #[test]

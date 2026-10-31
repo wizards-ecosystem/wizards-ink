@@ -79,46 +79,6 @@ impl<'budget> Checker<'budget, '_> {
         }
     }
 
-    fn call_arg_count(&self, module: ModuleId, call: ExprId) -> usize {
-        match &self.ast(module).expr(call).kind {
-            ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => args.len(),
-            _ => 0,
-        }
-    }
-
-    fn call_arg(&self, module: ModuleId, call: ExprId, index: usize) -> Option<ExprId> {
-        match &self.ast(module).expr(call).kind {
-            ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => {
-                args.get(index).map(|arg| arg.value)
-            }
-            _ => None,
-        }
-    }
-
-    fn resolved_arg(
-        &self,
-        module: ModuleId,
-        call: ExprId,
-        index: usize,
-    ) -> Result<Option<ArgSource>, CompilerError> {
-        self.budget.lookup(4)?;
-        Ok(self
-            .tables(module)
-            .call_res
-            .get(&call)
-            .and_then(|resolved| resolved.args.get(index))
-            .copied())
-    }
-
-    fn resolved_arg_count(&self, module: ModuleId, call: ExprId) -> Result<usize, CompilerError> {
-        self.budget.lookup(4)?;
-        Ok(self
-            .tables(module)
-            .call_res
-            .get(&call)
-            .map_or(0, |resolved| resolved.args.len()))
-    }
-
     pub(super) fn resolved_arg_expr(
         &self,
         module: ModuleId,
@@ -184,6 +144,259 @@ impl<'budget> Checker<'budget, '_> {
                 optional,
             },
         )
+    }
+
+    /// Whether a call of `id` may suspend or end the task, so what follows it
+    /// in a scope crosses a suspension.
+    pub(super) fn call_crosses(&mut self, id: FnId) -> Result<bool, CompilerError> {
+        self.read_summary(id)?;
+        let found = &self.effects.fns[id.0 as usize];
+        Ok(if found.unknown {
+            true
+        } else {
+            self.budget.lookup(1)?;
+            if found
+                .facets
+                .contains(&crate::check::effect_check::BehaviorFacet::Suspend)
+            {
+                true
+            } else {
+                self.budget.lookup(1)?;
+                found
+                    .facets
+                    .contains(&crate::check::effect_check::BehaviorFacet::Terminate)
+            }
+        })
+    }
+
+    pub(super) fn finish_optional_call(
+        &mut self,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.value =
+            self.workspace
+                .value_prefixed(self.budget, work.value, Projection::Field(0))?;
+        work.value =
+            self.workspace
+                .value_prefixed(self.budget, work.value, self.option_variant("Some")?)?;
+        Ok(())
+    }
+
+    pub(super) fn finish_builtin_mutation(
+        &mut self,
+        call: ExprId,
+        actuals: ValueListId,
+        kind: world::Builtin,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let (_, receiver) = self.call_ends(work.module, call);
+        self.budget.lookup(4)?;
+        if self.tables(work.module).call_res.contains_key(&call) {
+            self.apply_builtin_mutation(work.module, kind, call, receiver, actuals, &mut work.env)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_named_mutations(
+        &mut self,
+        call: ExprId,
+        actuals: ValueListId,
+        function: FnId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let (_, receiver) = self.call_ends(work.module, call);
+        self.budget.lookup(4)?;
+        if self.tables(work.module).call_res.contains_key(&call) {
+            self.apply_named_mutations(
+                work.module,
+                function,
+                call,
+                receiver,
+                actuals,
+                &mut work.env,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_unknown_call(
+        &mut self,
+        call: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.value = self.channel_result_or_default(work.module, call)?;
+        Ok(())
+    }
+
+    pub(super) fn enter_named(
+        &mut self,
+        id: FnId,
+        actuals: ValueListId,
+        callable_actuals: CallableListId,
+        type_args: Segment,
+        call_site: Site,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        self.read_body(id)?;
+        let info = self.world.fn_info(id);
+        if self
+            .workspace
+            .fn_stack_contains(self.budget, work.state.active_calls, id)?
+        {
+            let mut post_actuals = ValueListId::EMPTY;
+            for (index, param) in info.params.iter().enumerate() {
+                self.budget.work(1)?;
+                let mut value = self
+                    .workspace
+                    .value_list_get(self.budget, actuals, index)?
+                    .flatten();
+                if param.inout && self.ty_may_hold_channel(&param.ty)? {
+                    value = self.workspace.value_unknown(self.budget)?;
+                }
+                post_actuals = self
+                    .workspace
+                    .value_list_push(self.budget, post_actuals, value)?;
+            }
+            work.actuals = post_actuals;
+            work.value = self.workspace.value_unknown(self.budget)?;
+            return Ok(());
+        }
+
+        work.state.active_calls =
+            self.workspace
+                .fn_stack_push(self.budget, work.state.active_calls, id)?;
+        let mut env = None;
+        for (index, param) in info.params.iter().enumerate() {
+            self.budget.work(1)?;
+            let value = match self.workspace.value_list_get(self.budget, actuals, index)? {
+                Some(value) => value,
+                None => self.workspace.value_unknown(self.budget)?,
+            };
+            env = self.bind_pattern(
+                info.module,
+                param.pattern,
+                value,
+                env,
+                work.state.suspensions,
+            )?;
+            if matches!(param.ty, Ty::Fn(..)) {
+                let callable =
+                    match self
+                        .workspace
+                        .callable_list_get(self.budget, callable_actuals, index)?
+                    {
+                        Some(callable) => callable,
+                        None => self.workspace.callable_unknown(self.budget)?,
+                    };
+                env = self.bind_callable_pattern(info.module, param.pattern, callable, env)?;
+            }
+        }
+        work.state.returns = self
+            .workspace
+            .return_frame_push(self.budget, work.state.returns)?;
+        work.state.type_args =
+            self.workspace
+                .type_stack_push(self.budget, work.state.type_args, type_args)?;
+        work.state.call_context =
+            self.workspace
+                .context_push(self.budget, work.state.call_context, call_site)?;
+        let discover = std::mem::replace(&mut work.state.discover_scopes, false);
+        let caller = work.enter(info.module, work.owner, env);
+        work.defer(
+            self.budget,
+            Frame::NamedDone {
+                function: id,
+                actuals,
+                discover,
+                caller,
+            },
+        )?;
+        work.expr(self.budget, info.body)?;
+        for param in info.params.iter().rev() {
+            self.budget.work(1)?;
+            let span = self.ast(info.module).pat(param.pattern).span;
+            work.defer(self.budget, Frame::Cleanup(span))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_named(
+        &mut self,
+        id: FnId,
+        actuals: ValueListId,
+        discover: bool,
+        caller: Caller,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.state.discover_scopes = discover;
+        let (returned, parent) = self
+            .workspace
+            .return_frame_pop(self.budget, work.state.returns)?;
+        work.state.returns = parent;
+        work.value = self
+            .workspace
+            .value_merge(self.budget, work.value, returned)?;
+
+        let info = self.world.fn_info(id);
+        let mut post_actuals = ValueListId::EMPTY;
+        for (index, param) in info.params.iter().enumerate() {
+            self.budget.work(1)?;
+            let value = if param.inout {
+                self.budget.lookup(4)?;
+                let bound = match self.tables(info.module).pat_res.get(&param.pattern) {
+                    Some(PatRes::Binding(slot)) => self
+                        .workspace
+                        .env_local(self.budget, work.env, *slot)?
+                        .flatten(),
+                    _ => None,
+                };
+                match bound {
+                    Some(_) => bound,
+                    None if self.ty_may_hold_channel(&param.ty)? => {
+                        self.workspace.value_unknown(self.budget)?
+                    }
+                    None => None,
+                }
+            } else {
+                self.workspace
+                    .value_list_get(self.budget, actuals, index)?
+                    .flatten()
+            };
+            post_actuals = self
+                .workspace
+                .value_list_push(self.budget, post_actuals, value)?;
+        }
+
+        work.state.call_context = self.workspace.context_parent(work.state.call_context);
+        work.state.type_args = self.workspace.type_stack_pop(work.state.type_args);
+        work.state.active_calls = self.workspace.fn_stack_pop(work.state.active_calls);
+        work.actuals = post_actuals;
+        work.restore(caller);
+        Ok(())
+    }
+
+    fn resolved_arg(
+        &self,
+        module: ModuleId,
+        call: ExprId,
+        index: usize,
+    ) -> Result<Option<ArgSource>, CompilerError> {
+        self.budget.lookup(4)?;
+        Ok(self
+            .tables(module)
+            .call_res
+            .get(&call)
+            .and_then(|resolved| resolved.args.get(index))
+            .copied())
+    }
+
+    fn call_arg(&self, module: ModuleId, call: ExprId, index: usize) -> Option<ExprId> {
+        match &self.ast(module).expr(call).kind {
+            ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => {
+                args.get(index).map(|arg| arg.value)
+            }
+            _ => None,
+        }
     }
 
     fn resolve_call(
@@ -439,232 +652,19 @@ impl<'budget> Checker<'budget, '_> {
         }
     }
 
-    /// Whether a call of `id` may suspend or end the task, so what follows it
-    /// in a scope crosses a suspension.
-    pub(super) fn call_crosses(&mut self, id: FnId) -> Result<bool, CompilerError> {
-        self.read_summary(id)?;
-        let found = &self.effects.fns[id.0 as usize];
-        Ok(if found.unknown {
-            true
-        } else {
-            self.budget.lookup(1)?;
-            if found
-                .facets
-                .contains(&crate::check::effect_check::BehaviorFacet::Suspend)
-            {
-                true
-            } else {
-                self.budget.lookup(1)?;
-                found
-                    .facets
-                    .contains(&crate::check::effect_check::BehaviorFacet::Terminate)
-            }
-        })
+    fn call_arg_count(&self, module: ModuleId, call: ExprId) -> usize {
+        match &self.ast(module).expr(call).kind {
+            ExprKind::Call { args, .. } | ExprKind::MethodCall { args, .. } => args.len(),
+            _ => 0,
+        }
     }
 
-    pub(super) fn finish_optional_call(
-        &mut self,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.value =
-            self.workspace
-                .value_prefixed(self.budget, work.value, Projection::Field(0))?;
-        work.value =
-            self.workspace
-                .value_prefixed(self.budget, work.value, self.option_variant("Some")?)?;
-        Ok(())
-    }
-
-    pub(super) fn finish_builtin_mutation(
-        &mut self,
-        call: ExprId,
-        actuals: ValueListId,
-        kind: world::Builtin,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let (_, receiver) = self.call_ends(work.module, call);
+    fn resolved_arg_count(&self, module: ModuleId, call: ExprId) -> Result<usize, CompilerError> {
         self.budget.lookup(4)?;
-        if self.tables(work.module).call_res.contains_key(&call) {
-            self.apply_builtin_mutation(work.module, kind, call, receiver, actuals, &mut work.env)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn finish_named_mutations(
-        &mut self,
-        call: ExprId,
-        actuals: ValueListId,
-        function: FnId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let (_, receiver) = self.call_ends(work.module, call);
-        self.budget.lookup(4)?;
-        if self.tables(work.module).call_res.contains_key(&call) {
-            self.apply_named_mutations(
-                work.module,
-                function,
-                call,
-                receiver,
-                actuals,
-                &mut work.env,
-            )?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn finish_unknown_call(
-        &mut self,
-        call: ExprId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.value = self.channel_result_or_default(work.module, call)?;
-        Ok(())
-    }
-
-    pub(super) fn enter_named(
-        &mut self,
-        id: FnId,
-        actuals: ValueListId,
-        callable_actuals: CallableListId,
-        type_args: Segment,
-        call_site: Site,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        self.read_body(id)?;
-        let info = self.world.fn_info(id);
-        if self
-            .workspace
-            .fn_stack_contains(self.budget, work.state.active_calls, id)?
-        {
-            let mut post_actuals = ValueListId::EMPTY;
-            for (index, param) in info.params.iter().enumerate() {
-                self.budget.work(1)?;
-                let mut value = self
-                    .workspace
-                    .value_list_get(self.budget, actuals, index)?
-                    .flatten();
-                if param.inout && self.ty_may_hold_channel(&param.ty)? {
-                    value = self.workspace.value_unknown(self.budget)?;
-                }
-                post_actuals = self
-                    .workspace
-                    .value_list_push(self.budget, post_actuals, value)?;
-            }
-            work.actuals = post_actuals;
-            work.value = self.workspace.value_unknown(self.budget)?;
-            return Ok(());
-        }
-
-        work.state.active_calls =
-            self.workspace
-                .fn_stack_push(self.budget, work.state.active_calls, id)?;
-        let mut env = None;
-        for (index, param) in info.params.iter().enumerate() {
-            self.budget.work(1)?;
-            let value = match self.workspace.value_list_get(self.budget, actuals, index)? {
-                Some(value) => value,
-                None => self.workspace.value_unknown(self.budget)?,
-            };
-            env = self.bind_pattern(
-                info.module,
-                param.pattern,
-                value,
-                env,
-                work.state.suspensions,
-            )?;
-            if matches!(param.ty, Ty::Fn(..)) {
-                let callable =
-                    match self
-                        .workspace
-                        .callable_list_get(self.budget, callable_actuals, index)?
-                    {
-                        Some(callable) => callable,
-                        None => self.workspace.callable_unknown(self.budget)?,
-                    };
-                env = self.bind_callable_pattern(info.module, param.pattern, callable, env)?;
-            }
-        }
-        work.state.returns = self
-            .workspace
-            .return_frame_push(self.budget, work.state.returns)?;
-        work.state.type_args =
-            self.workspace
-                .type_stack_push(self.budget, work.state.type_args, type_args)?;
-        work.state.call_context =
-            self.workspace
-                .context_push(self.budget, work.state.call_context, call_site)?;
-        let discover = std::mem::replace(&mut work.state.discover_scopes, false);
-        let caller = work.enter(info.module, work.owner, env);
-        work.defer(
-            self.budget,
-            Frame::NamedDone {
-                function: id,
-                actuals,
-                discover,
-                caller,
-            },
-        )?;
-        work.expr(self.budget, info.body)?;
-        for param in info.params.iter().rev() {
-            self.budget.work(1)?;
-            let span = self.ast(info.module).pat(param.pattern).span;
-            work.defer(self.budget, Frame::Cleanup(span))?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn finish_named(
-        &mut self,
-        id: FnId,
-        actuals: ValueListId,
-        discover: bool,
-        caller: Caller,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.state.discover_scopes = discover;
-        let (returned, parent) = self
-            .workspace
-            .return_frame_pop(self.budget, work.state.returns)?;
-        work.state.returns = parent;
-        work.value = self
-            .workspace
-            .value_merge(self.budget, work.value, returned)?;
-
-        let info = self.world.fn_info(id);
-        let mut post_actuals = ValueListId::EMPTY;
-        for (index, param) in info.params.iter().enumerate() {
-            self.budget.work(1)?;
-            let value = if param.inout {
-                self.budget.lookup(4)?;
-                let bound = match self.tables(info.module).pat_res.get(&param.pattern) {
-                    Some(PatRes::Binding(slot)) => self
-                        .workspace
-                        .env_local(self.budget, work.env, *slot)?
-                        .flatten(),
-                    _ => None,
-                };
-                match bound {
-                    Some(_) => bound,
-                    None if self.ty_may_hold_channel(&param.ty)? => {
-                        self.workspace.value_unknown(self.budget)?
-                    }
-                    None => None,
-                }
-            } else {
-                self.workspace
-                    .value_list_get(self.budget, actuals, index)?
-                    .flatten()
-            };
-            post_actuals = self
-                .workspace
-                .value_list_push(self.budget, post_actuals, value)?;
-        }
-
-        work.state.call_context = self.workspace.context_parent(work.state.call_context);
-        work.state.type_args = self.workspace.type_stack_pop(work.state.type_args);
-        work.state.active_calls = self.workspace.fn_stack_pop(work.state.active_calls);
-        work.actuals = post_actuals;
-        work.restore(caller);
-        Ok(())
+        Ok(self
+            .tables(module)
+            .call_res
+            .get(&call)
+            .map_or(0, |resolved| resolved.args.len()))
     }
 }

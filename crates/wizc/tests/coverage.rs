@@ -17,6 +17,77 @@ fn declared(program: &vm::Program) -> impl Iterator<Item = &vm::code::Body> {
         .map(|(_, body)| body)
 }
 
+fn observed_fixture(
+    source: &str,
+    test: usize,
+    profile: ExecutionProfile,
+) -> (bool, vm::coverage::Report, String) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).unwrap();
+    let mut plain = SimulationDriver::with_profile(47, profile);
+    let plain_failure = Vm::new_with_profile(&program, &checked, &mut plain, profile)
+        .unwrap()
+        .call_test(test)
+        .err();
+    let mut driver = SimulationDriver::with_profile(47, profile);
+    let (failure, report) = {
+        let mut machine = Vm::new_with_profile(&program, &checked, &mut driver, profile).unwrap();
+        machine.enable_coverage().unwrap();
+        let failure = machine.call_test(test).err();
+        (failure, machine.take_coverage(&units).unwrap().unwrap())
+    };
+    plain.finish();
+    driver.finish();
+    assert_eq!(plain.recording(), driver.recording());
+    assert_eq!(plain.stdout, driver.stdout);
+    assert_eq!(
+        plain_failure.as_ref().map(|p| p.to_json()),
+        failure.as_ref().map(|p| p.to_json())
+    );
+    assert!(
+        report.origin_errors.is_empty(),
+        "{:?}",
+        report.origin_errors
+    );
+    assert!(report.cleanup_complete, "{:?}", report.cleanups);
+    (failure.is_some(), report, driver.stdout)
+}
+
+/// Runs `fn main` under coverage: the program, its failure message, the
+/// report and the printed output.
+fn covered_main(source: &str) -> (vm::Program, Option<String>, vm::coverage::Report, String) {
+    let modules = project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = vm::compile(&checked, &units).unwrap();
+    let profile = ExecutionProfile::default();
+    let mut driver = SimulationDriver::with_profile(47, profile);
+    let (failure, report) = {
+        let mut machine = Vm::new_with_profile(&program, &checked, &mut driver, profile).unwrap();
+        machine.enable_coverage().unwrap();
+        let failure = machine.call_named_fn(checked.main_fn().unwrap()).err();
+        (failure, machine.take_coverage(&units).unwrap().unwrap())
+    };
+    driver.finish();
+    let stdout = driver.stdout.clone();
+    (
+        program,
+        failure.map(|failure| failure.message),
+        report,
+        stdout,
+    )
+}
+
 #[test]
 fn coverage_preserves_execution_and_counts_actual_branch_edges() {
     let source = include_str!("fixtures/embedded/programs/coverage/branch_sites.wzi");
@@ -249,48 +320,6 @@ fn coverage_refuses_foreign_stale_and_reordered_units_without_losing_counts() {
     );
 }
 
-fn observed_fixture(
-    source: &str,
-    test: usize,
-    profile: ExecutionProfile,
-) -> (bool, vm::coverage::Report, String) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = vm::compile(&checked, &units).unwrap();
-    let mut plain = SimulationDriver::with_profile(47, profile);
-    let plain_failure = Vm::new_with_profile(&program, &checked, &mut plain, profile)
-        .unwrap()
-        .call_test(test)
-        .err();
-    let mut driver = SimulationDriver::with_profile(47, profile);
-    let (failure, report) = {
-        let mut machine = Vm::new_with_profile(&program, &checked, &mut driver, profile).unwrap();
-        machine.enable_coverage().unwrap();
-        let failure = machine.call_test(test).err();
-        (failure, machine.take_coverage(&units).unwrap().unwrap())
-    };
-    plain.finish();
-    driver.finish();
-    assert_eq!(plain.recording(), driver.recording());
-    assert_eq!(plain.stdout, driver.stdout);
-    assert_eq!(
-        plain_failure.as_ref().map(|p| p.to_json()),
-        failure.as_ref().map(|p| p.to_json())
-    );
-    assert!(
-        report.origin_errors.is_empty(),
-        "{:?}",
-        report.origin_errors
-    );
-    assert!(report.cleanup_complete, "{:?}", report.cleanups);
-    (failure.is_some(), report, driver.stdout)
-}
-
 #[test]
 fn compiler_try_and_assertion_origins_distinguish_attempts_from_signals() {
     let (_, report, _) = observed_fixture(
@@ -347,35 +376,6 @@ fn cleanup_reports_actual_normal_unwind_and_delivery_lifecycle() {
         assert!(cleanup.anchor.pc.is_some());
         assert!(output.starts_with("closed "));
     }
-}
-
-/// Runs `fn main` under coverage: the program, its failure message, the
-/// report and the printed output.
-fn covered_main(source: &str) -> (vm::Program, Option<String>, vm::coverage::Report, String) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(!checked.has_errors(), "{:?}", checked.module_tables());
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = vm::compile(&checked, &units).unwrap();
-    let profile = ExecutionProfile::default();
-    let mut driver = SimulationDriver::with_profile(47, profile);
-    let (failure, report) = {
-        let mut machine = Vm::new_with_profile(&program, &checked, &mut driver, profile).unwrap();
-        machine.enable_coverage().unwrap();
-        let failure = machine.call_named_fn(checked.main_fn().unwrap()).err();
-        (failure, machine.take_coverage(&units).unwrap().unwrap())
-    };
-    driver.finish();
-    let stdout = driver.stdout.clone();
-    (
-        program,
-        failure.map(|failure| failure.message),
-        report,
-        stdout,
-    )
 }
 
 /// A `close` that fails before taking its argument apart queues the

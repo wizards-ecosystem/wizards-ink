@@ -8,27 +8,6 @@ use super::{
     Analyzed, ExecutionArgs, Format, analyze_at, fail, observations, output, report, units,
 };
 
-/// Launch-time attenuation: `--allow` shrinks what the program may do before it
-/// starts, and what it permits becomes the root capability `main` receives
-/// ([docs/design/authority.md]).
-fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<Launch, String> {
-    use wizc::authority::{Allowance, LaunchRefusal};
-    let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)
-        .map_err(|error| allowance_error(&error))?;
-    match Launch::authorize(&analyzed.checked, &allowance) {
-        Ok(launch) => Ok(launch),
-        Err(LaunchRefusal::Withheld(missing)) => Err(format!(
-            "error: this program uses {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything it declares",
-            missing.join(", "),
-            missing
-                .iter()
-                .map(|effect| format!("--allow {effect}"))
-                .collect::<Vec<_>>()
-                .join(" ")
-        )),
-    }
-}
-
 pub(super) struct RunSettings<'directory> {
     pub(super) tree_walk: bool,
     pub(super) seed: Option<u64>,
@@ -211,22 +190,6 @@ pub(super) fn open_parent_directory(_parent: &Path) -> std::io::Result<Option<st
     Ok(None)
 }
 
-/// Whether anything this program can reach draws from `std.random`.
-///
-/// The seed only matters to a program that uses it, and a line about seeds on
-/// a program that does not is noise.
-fn uses_random(analyzed: &Analyzed) -> bool {
-    let world = analyzed.checked.world();
-    let Some(random) = world.effects.lookup("random") else {
-        return false;
-    };
-    analyzed.checked.main_fn().is_some_and(|id| {
-        analyzed.checked.effects().fns[id.0 as usize]
-            .ground
-            .contains(random)
-    })
-}
-
 /// Why a `--allow` flag could not be read, in the words every frontend uses.
 pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String {
     use wizc::authority::AllowanceError;
@@ -244,4 +207,41 @@ pub(super) fn allowance_error(error: &wizc::authority::AllowanceError) -> String
             "error: no effect named `{grant}`: `wzi effects` lists what this program declares"
         ),
     }
+}
+
+/// Launch-time attenuation: `--allow` shrinks what the program may do before it
+/// starts, and what it permits becomes the root capability `main` receives
+/// ([docs/design/authority.md]).
+fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<Launch, String> {
+    use wizc::authority::{Allowance, LaunchRefusal};
+    let allowance = Allowance::parse(analyzed.checked.world(), allow, deny_all)
+        .map_err(|error| allowance_error(&error))?;
+    match Launch::authorize(&analyzed.checked, &allowance) {
+        Ok(launch) => Ok(launch),
+        Err(LaunchRefusal::Withheld(missing)) => Err(format!(
+            "error: this program uses {}, which you did not allow\n  = help: add {}, or drop the flags to grant everything it declares",
+            missing.join(", "),
+            missing
+                .iter()
+                .map(|effect| format!("--allow {effect}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        )),
+    }
+}
+
+/// Whether anything this program can reach draws from `std.random`.
+///
+/// The seed only matters to a program that uses it, and a line about seeds on
+/// a program that does not is noise.
+fn uses_random(analyzed: &Analyzed) -> bool {
+    let world = analyzed.checked.world();
+    let Some(random) = world.effects.lookup("random") else {
+        return false;
+    };
+    analyzed.checked.main_fn().is_some_and(|id| {
+        analyzed.checked.effects().fns[id.0 as usize]
+            .ground
+            .contains(random)
+    })
 }

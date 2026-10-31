@@ -49,12 +49,6 @@ impl Retirement for EffectAnalysis {
     }
 }
 
-impl Retirement for FnEffects {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        Self::retirement_work_in(self, budget)
-    }
-}
-
 pub(in crate::check) struct BodyEffects {
     pub(in crate::check) summary: FnEffects,
     pub(in crate::check) slots: SlotEffects,
@@ -98,6 +92,26 @@ impl BodyEffects {
     }
 }
 
+impl Retirement for BodyEffects {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        record(
+            budget,
+            [
+                &self.summary as &dyn Retirement,
+                &self.slots,
+                &self.calls,
+                &self.diagnostics,
+            ],
+        )
+    }
+}
+
+impl Retirement for FnEffects {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        Self::retirement_work_in(self, budget)
+    }
+}
+
 impl Retirement for SlotEffects {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         Self::retirement_work_in(self, budget)
@@ -113,20 +127,6 @@ impl Retirement for summary::OrderedSet<crate::check::types::FnId> {
 impl Retirement for summary::OrderedSet<u32> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         Self::retirement_work_in(self, budget)
-    }
-}
-
-impl Retirement for BodyEffects {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        record(
-            budget,
-            [
-                &self.summary as &dyn Retirement,
-                &self.slots,
-                &self.calls,
-                &self.diagnostics,
-            ],
-        )
     }
 }
 

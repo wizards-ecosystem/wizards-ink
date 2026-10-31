@@ -24,51 +24,6 @@ const CHECK_PUBLICATION_WORK: u64 = 1;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct ProgramVersion(pub(super) ProgramHandle);
 
-/// `version`'s check: the one its cell holds, or the one `work` computes and
-/// publishes there. Either way the caller gets the handle it prepaid. A miss
-/// admits the cell's owners and their revalidation before `work` runs.
-#[cfg(test)]
-pub(super) fn checked(
-    db: &dyn Db,
-    version: ProgramHandle,
-    work: impl FnOnce() -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError>,
-) -> Result<Arc<CheckedProgram>, CompilerError> {
-    checked_recording(db, version, || {
-        work().map(|(modules, ready)| (modules, ready, None))
-    })
-}
-
-pub(super) fn checked_recording(
-    db: &dyn Db,
-    version: ProgramHandle,
-    work: impl FnOnce() -> Result<
-        (
-            Vec<ModuleData>,
-            ReadyChecked,
-            Option<crate::check::InferenceArchive>,
-        ),
-        CompilerError,
-    >,
-) -> Result<Arc<CheckedProgram>, CompilerError> {
-    let active = operation::context(db);
-    let control = active.request.control();
-    let store = active.bound.store();
-    let output = ResultHandleProducer::prepare(control)?;
-    if let Some(published) = store.published_check(control, version)? {
-        return Ok(output.create(&published));
-    }
-    if !active.speculative {
-        db.query_counters().check.fetch_add(1, Ordering::Relaxed);
-    }
-    let producer = CheckedProgramProducer::prepare(control)?;
-    control.charge_work(CHECK_PUBLICATION_WORK)?;
-    let (modules, ready, inference) = work()?;
-    let checked = producer.publish_recording(modules, ready, inference);
-    let result = output.create(&checked);
-    store.prepare_check(control, version)?.publish(checked);
-    Ok(result)
-}
-
 /// A session's roots in its database. The active one owns the published
 /// version; the spare one owns the version an edit prepared or the one a
 /// commit displaced.
@@ -154,6 +109,51 @@ impl Versions {
     pub(crate) fn has_spare(&self) -> bool {
         self.spare.is_some()
     }
+}
+
+/// `version`'s check: the one its cell holds, or the one `work` computes and
+/// publishes there. Either way the caller gets the handle it prepaid. A miss
+/// admits the cell's owners and their revalidation before `work` runs.
+#[cfg(test)]
+pub(super) fn checked(
+    db: &dyn Db,
+    version: ProgramHandle,
+    work: impl FnOnce() -> Result<(Vec<ModuleData>, ReadyChecked), CompilerError>,
+) -> Result<Arc<CheckedProgram>, CompilerError> {
+    checked_recording(db, version, || {
+        work().map(|(modules, ready)| (modules, ready, None))
+    })
+}
+
+pub(super) fn checked_recording(
+    db: &dyn Db,
+    version: ProgramHandle,
+    work: impl FnOnce() -> Result<
+        (
+            Vec<ModuleData>,
+            ReadyChecked,
+            Option<crate::check::InferenceArchive>,
+        ),
+        CompilerError,
+    >,
+) -> Result<Arc<CheckedProgram>, CompilerError> {
+    let active = operation::context(db);
+    let control = active.request.control();
+    let store = active.bound.store();
+    let output = ResultHandleProducer::prepare(control)?;
+    if let Some(published) = store.published_check(control, version)? {
+        return Ok(output.create(&published));
+    }
+    if !active.speculative {
+        db.query_counters().check.fetch_add(1, Ordering::Relaxed);
+    }
+    let producer = CheckedProgramProducer::prepare(control)?;
+    control.charge_work(CHECK_PUBLICATION_WORK)?;
+    let (modules, ready, inference) = work()?;
+    let checked = producer.publish_recording(modules, ready, inference);
+    let result = output.create(&checked);
+    store.prepare_check(control, version)?.publish(checked);
+    Ok(result)
 }
 
 fn own(

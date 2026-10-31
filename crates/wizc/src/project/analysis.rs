@@ -8,16 +8,6 @@ use super::{
     ModuleData, PRELUDE, check_modules_inner, file_key_arc_with_request, path_text_with_request,
 };
 
-pub(crate) fn check_role_with_request(
-    request: &CompilerRequest,
-    path: &str,
-) -> Result<AnalysisRole, CompilerError> {
-    Ok(AnalysisRole {
-        root: file_key_arc_with_request(request, path)?,
-        purpose: AnalysisPurpose::Check,
-    })
-}
-
 pub(crate) fn check_path_role_with_request(
     request: &CompilerRequest,
     path: &Path,
@@ -65,56 +55,6 @@ pub(crate) fn reanalyze_source(
     })
 }
 
-pub(crate) fn input(
-    request: &CompilerRequest,
-    db: &dyn Db,
-    name: &str,
-    path: &str,
-    source: String,
-    is_standard: bool,
-) -> Result<ModuleFile, CompilerError> {
-    crate::db::operation::require_detached(request)?;
-    if is_standard {
-        let Some(source) = crate::standard::named(request.control(), name)? else {
-            return Err(request.control().stop_error(CompilerError::Invalidated));
-        };
-        return ModuleFile::standard(request, db, source);
-    }
-    ModuleFile::new(request, db, path, &source, name)
-}
-
-pub(super) fn analyze(
-    request: &CompilerRequest,
-    db: &dyn Db,
-    role: &AnalysisRole,
-    name: &str,
-    path: &str,
-    source: String,
-    is_standard: bool,
-) -> Result<ModuleData, CompilerError> {
-    let input = input(request, db, name, path, source, is_standard)?;
-    analyze_input(request, db, role, input)
-}
-
-fn analyze_input(
-    request: &CompilerRequest,
-    db: &dyn Db,
-    role: &AnalysisRole,
-    input: ModuleFile,
-) -> Result<ModuleData, CompilerError> {
-    let value = request.analyze_in(db, input, role)?;
-    value.copy_with_meter(request.control())
-}
-
-pub(crate) fn prelude(
-    request: &CompilerRequest,
-    db: &dyn Db,
-    role: &AnalysisRole,
-) -> Result<ModuleData, CompilerError> {
-    let input = ModuleFile::prelude(request, db)?;
-    analyze_input(request, db, role, input)
-}
-
 pub fn with_prelude(modules: Vec<ModuleData>) -> Result<Vec<ModuleData>, CompilerError> {
     let request = CompilerRequest::new(CompilerProfile::default());
     let value = with_prelude_with_request(&request, &RootDatabase::default(), modules)?;
@@ -144,6 +84,46 @@ pub fn with_prelude_with_request(
     Ok(modules)
 }
 
+pub(super) fn analyze(
+    request: &CompilerRequest,
+    db: &dyn Db,
+    role: &AnalysisRole,
+    name: &str,
+    path: &str,
+    source: String,
+    is_standard: bool,
+) -> Result<ModuleData, CompilerError> {
+    let input = input(request, db, name, path, source, is_standard)?;
+    analyze_input(request, db, role, input)
+}
+
+pub(crate) fn prelude(
+    request: &CompilerRequest,
+    db: &dyn Db,
+    role: &AnalysisRole,
+) -> Result<ModuleData, CompilerError> {
+    let input = ModuleFile::prelude(request, db)?;
+    analyze_input(request, db, role, input)
+}
+
+pub(crate) fn input(
+    request: &CompilerRequest,
+    db: &dyn Db,
+    name: &str,
+    path: &str,
+    source: String,
+    is_standard: bool,
+) -> Result<ModuleFile, CompilerError> {
+    crate::db::operation::require_detached(request)?;
+    if is_standard {
+        let Some(source) = crate::standard::named(request.control(), name)? else {
+            return Err(request.control().stop_error(CompilerError::Invalidated));
+        };
+        return ModuleFile::standard(request, db, source);
+    }
+    ModuleFile::new(request, db, path, &source, name)
+}
+
 pub fn check_modules(
     modules: &[ModuleData],
     entry: usize,
@@ -168,18 +148,14 @@ pub fn check_modules_with_request(
     check_modules_in(request, db, &role, modules, entry)
 }
 
-fn has_prelude_with_request(
+pub(crate) fn check_role_with_request(
     request: &CompilerRequest,
-    modules: &[ModuleData],
-) -> Result<bool, CompilerError> {
-    for module in modules {
-        request.control().charge_work(1)?;
-        if module.is_prelude() {
-            return Ok(true);
-        }
-    }
-    request.poll()?;
-    Ok(false)
+    path: &str,
+) -> Result<AnalysisRole, CompilerError> {
+    Ok(AnalysisRole {
+        root: file_key_arc_with_request(request, path)?,
+        purpose: AnalysisPurpose::Check,
+    })
 }
 
 pub(crate) fn check_modules_in(
@@ -190,6 +166,16 @@ pub(crate) fn check_modules_in(
     entry: usize,
 ) -> Result<crate::check::Checked, CompilerError> {
     db.with_database(|db| check_modules_in_database(request, db, role, modules, entry))
+}
+
+fn analyze_input(
+    request: &CompilerRequest,
+    db: &dyn Db,
+    role: &AnalysisRole,
+    input: ModuleFile,
+) -> Result<ModuleData, CompilerError> {
+    let value = request.analyze_in(db, input, role)?;
+    value.copy_with_meter(request.control())
 }
 
 fn check_modules_in_database(
@@ -227,6 +213,20 @@ fn check_modules_in_database(
     checked
         .prepare_publish(request.control(), request.control().poll())
         .map(|ready| ready.publish())
+}
+
+fn has_prelude_with_request(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+) -> Result<bool, CompilerError> {
+    for module in modules {
+        request.control().charge_work(1)?;
+        if module.is_prelude() {
+            return Ok(true);
+        }
+    }
+    request.poll()?;
+    Ok(false)
 }
 
 #[cfg(test)]

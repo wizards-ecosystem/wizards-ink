@@ -1,28 +1,16 @@
 use crate::check::types::materialize::Materializer;
+use crate::check::types::materialize::Producer;
 use crate::check::types::{ModuleId, Ty};
 use crate::check::world::World;
 
 use super::formula::Formula;
 use super::{Trait, TraitSet};
-use crate::check::types::materialize::Producer;
 
 pub(super) struct Table {
     pub(super) wanted: Trait,
     pub(super) from: ModuleId,
     structs: Vec<Formula>,
     enums: Vec<Formula>,
-}
-
-enum Step<'ty> {
-    Visit(&'ty Ty),
-    Merge(usize),
-}
-
-struct Walk<'steps> {
-    steps: Vec<Step<'steps>>,
-    step_capacity: u64,
-    values: Vec<Formula>,
-    value_capacity: u64,
 }
 
 impl Table {
@@ -106,6 +94,18 @@ impl Table {
         let result = formula.holds(self.wanted, bounds, meter)?;
         formula.prepare_drop(meter)?;
         Ok(result)
+    }
+
+    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
+        meter.work(4)?;
+        for formula in &self.structs {
+            formula.prepare_drop(meter)?;
+        }
+        meter.work(1)?;
+        for formula in &self.enums {
+            formula.prepare_drop(meter)?;
+        }
+        meter.poll()
     }
 
     fn of<M: Producer>(&self, ty: &Ty, meter: &M) -> Result<Formula, M::Error> {
@@ -210,18 +210,27 @@ impl Table {
         walk.prepare_drop(meter)?;
         Ok(formula)
     }
+}
 
-    pub(super) fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
-        meter.work(4)?;
-        for formula in &self.structs {
-            formula.prepare_drop(meter)?;
+enum Step<'ty> {
+    Visit(&'ty Ty),
+    Merge(usize),
+}
+
+impl Step<'_> {
+    fn retirement_work(&self) -> usize {
+        match self {
+            Self::Visit(_) => 1,
+            Self::Merge(_) => 2,
         }
-        meter.work(1)?;
-        for formula in &self.enums {
-            formula.prepare_drop(meter)?;
-        }
-        meter.poll()
     }
+}
+
+struct Walk<'steps> {
+    steps: Vec<Step<'steps>>,
+    step_capacity: u64,
+    values: Vec<Formula>,
+    value_capacity: u64,
 }
 
 impl<'steps> Walk<'steps> {
@@ -282,15 +291,6 @@ impl<'steps> Walk<'steps> {
             formula.prepare_drop(meter)?;
         }
         meter.poll()
-    }
-}
-
-impl Step<'_> {
-    fn retirement_work(&self) -> usize {
-        match self {
-            Self::Visit(_) => 1,
-            Self::Merge(_) => 2,
-        }
     }
 }
 

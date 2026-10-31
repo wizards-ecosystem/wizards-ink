@@ -12,37 +12,7 @@ pub(in crate::check) struct MapStorage {
     credits: OnceCell<Rc<Cell<usize>>>,
 }
 
-#[must_use]
-pub(in crate::check) struct PreparedMapCapacity<'storage> {
-    storage: &'storage MapStorage,
-    initial: u64,
-    next: u64,
-}
-
-impl PreparedMapCapacity<'_> {
-    pub(in crate::check) fn commit(self) {
-        assert_eq!(
-            self.storage.capacity.get(),
-            self.initial,
-            "changed prepared map capacity"
-        );
-        self.storage.capacity.set(self.next);
-    }
-}
-
-pub(in crate::check) struct RestoreCredit(Rc<Cell<usize>>);
-
-impl Drop for RestoreCredit {
-    fn drop(&mut self) {
-        self.0.set(self.0.get() - 1);
-    }
-}
-
 impl MapStorage {
-    fn issued(&self) -> usize {
-        self.credits.get().map_or(0, |credits| credits.get())
-    }
-
     pub(in crate::check) fn settled(&self) -> bool {
         self.issued() == 0
     }
@@ -56,16 +26,6 @@ impl MapStorage {
             return Err(budget.stop_error(CompilerError::Invalidated));
         }
         Ok(u64::from(self.credits.get().is_some()))
-    }
-
-    fn reserve<K: Eq + Hash, V>(
-        &self,
-        budget: &dyn Budget,
-        values: &mut HashMap<K, V>,
-        additional: usize,
-    ) -> Result<(), CompilerError> {
-        self.prepare_reserve_insertions(budget, values, additional)
-            .map(PreparedMapCapacity::commit)
     }
 
     pub(in crate::check) fn prepare_reserve_insertions<K: Eq + Hash, V>(
@@ -135,6 +95,46 @@ impl MapStorage {
         credits.set(next);
         budget.poll()?;
         Ok(credit)
+    }
+
+    fn issued(&self) -> usize {
+        self.credits.get().map_or(0, |credits| credits.get())
+    }
+
+    fn reserve<K: Eq + Hash, V>(
+        &self,
+        budget: &dyn Budget,
+        values: &mut HashMap<K, V>,
+        additional: usize,
+    ) -> Result<(), CompilerError> {
+        self.prepare_reserve_insertions(budget, values, additional)
+            .map(PreparedMapCapacity::commit)
+    }
+}
+
+#[must_use]
+pub(in crate::check) struct PreparedMapCapacity<'storage> {
+    storage: &'storage MapStorage,
+    initial: u64,
+    next: u64,
+}
+
+impl PreparedMapCapacity<'_> {
+    pub(in crate::check) fn commit(self) {
+        assert_eq!(
+            self.storage.capacity.get(),
+            self.initial,
+            "changed prepared map capacity"
+        );
+        self.storage.capacity.set(self.next);
+    }
+}
+
+pub(in crate::check) struct RestoreCredit(Rc<Cell<usize>>);
+
+impl Drop for RestoreCredit {
+    fn drop(&mut self) {
+        self.0.set(self.0.get() - 1);
     }
 }
 

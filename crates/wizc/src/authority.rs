@@ -73,56 +73,11 @@ pub struct ManifestDeclaration {
     pub callable: CallableFacts,
 }
 
-pub(crate) fn leaves_inference_complete(code: &str) -> bool {
-    matches!(
-        code,
-        "missing-effect" | "dead-effect" | "wrong-effects" | "uncanonical-effects"
-    )
-}
-
-pub fn unsoundness(session: &Session) -> Result<Option<String>, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let result = session.authority_unsoundness_with_request(&request)?;
-    request.try_publish()?;
-    Ok(result)
-}
-
-pub fn manifest(session: &Session) -> Result<Manifest, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let result = manifest_with_request(session, &request)?;
-    request.try_publish()?;
-    Ok(result)
-}
-
-pub fn manifest_with_request(
-    session: &Session,
-    request: &CompilerRequest,
-) -> Result<Manifest, CompilerError> {
-    session.authority_manifest_with_request(request)
-}
-
-pub(crate) fn is_full_authority(path: &str) -> bool {
-    FULL_AUTHORITY.iter().any(|top| {
-        path == *top
-            || path
-                .strip_prefix(top)
-                .is_some_and(|tail| tail.starts_with('.'))
-    })
-}
-
 /// What a launch was allowed to do. `None` means every effect the program
 /// declares: no flag, no attenuation.
 #[derive(Clone, Default, Debug)]
 pub struct Allowance {
     pub effects: Option<BTreeSet<String>>,
-}
-
-#[derive(Debug)]
-pub enum AllowanceError {
-    /// A scoped grant like `net:api.example.com`, which needs capability
-    /// values to mean anything.
-    Scoped(String),
-    Unknown(String),
 }
 
 impl Allowance {
@@ -180,6 +135,14 @@ impl Allowance {
     }
 }
 
+#[derive(Debug)]
+pub enum AllowanceError {
+    /// A scoped grant like `net:api.example.com`, which needs capability
+    /// values to mean anything.
+    Scoped(String),
+    Unknown(String),
+}
+
 /// The ground effects the checked entry needs and the allowance covered,
 /// canonical: least authority, not the command line's spelling ([ADR-0123]).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -197,13 +160,6 @@ impl RootGrant {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Launch {
     root: RootGrant,
-}
-
-/// Why a launch was refused, before anything ran.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum LaunchRefusal {
-    /// Effects the entry needs that the allowance withheld, sorted.
-    Withheld(Vec<String>),
 }
 
 impl Launch {
@@ -235,13 +191,48 @@ impl Launch {
     }
 }
 
-fn required(checked: &Checked) -> EffectSet {
-    match checked.main_entry() {
-        Some(entry) => checked.effects().fns[entry.function.0 as usize]
-            .ground
-            .clone(),
-        None => EffectSet::new(),
-    }
+/// Why a launch was refused, before anything ran.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum LaunchRefusal {
+    /// Effects the entry needs that the allowance withheld, sorted.
+    Withheld(Vec<String>),
+}
+
+pub(crate) fn leaves_inference_complete(code: &str) -> bool {
+    matches!(
+        code,
+        "missing-effect" | "dead-effect" | "wrong-effects" | "uncanonical-effects"
+    )
+}
+
+pub fn unsoundness(session: &Session) -> Result<Option<String>, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let result = session.authority_unsoundness_with_request(&request)?;
+    request.try_publish()?;
+    Ok(result)
+}
+
+pub fn manifest(session: &Session) -> Result<Manifest, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let result = manifest_with_request(session, &request)?;
+    request.try_publish()?;
+    Ok(result)
+}
+
+pub fn manifest_with_request(
+    session: &Session,
+    request: &CompilerRequest,
+) -> Result<Manifest, CompilerError> {
+    session.authority_manifest_with_request(request)
+}
+
+pub(crate) fn is_full_authority(path: &str) -> bool {
+    FULL_AUTHORITY.iter().any(|top| {
+        path == *top
+            || path
+                .strip_prefix(top)
+                .is_some_and(|tail| tail.starts_with('.'))
+    })
 }
 
 fn granted(checked: &Checked) -> Vec<String> {
@@ -253,4 +244,13 @@ fn granted(checked: &Checked) -> Vec<String> {
     effects.sort();
     effects.dedup();
     effects
+}
+
+fn required(checked: &Checked) -> EffectSet {
+    match checked.main_entry() {
+        Some(entry) => checked.effects().fns[entry.function.0 as usize]
+            .ground
+            .clone(),
+        None => EffectSet::new(),
+    }
 }

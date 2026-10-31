@@ -1,11 +1,115 @@
 use super::*;
+
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
+
+const CANDIDATE_ORIGINAL: &str =
+    "fn unrelated() -> Int { 41 }\nfn main() { let _: Int = unrelated() }\n";
+const CANDIDATE_CHANGED: &str =
+    "fn unrelated() -> Int { 42 }\nfn main() { let _: Int = unrelated() }\n";
 
 fn check_role(root: &str) -> AnalysisRole {
     let request = CompilerRequest::new(CompilerProfile::default());
     let role = project::check_role_with_request(&request, root).unwrap();
     request.try_publish().unwrap();
     role
+}
+
+fn temporary_modules() -> Vec<ModuleData> {
+    vec![
+        project::analyze_source("a", "a.wzi", "fn a() {}\n".to_string()).unwrap(),
+        project::analyze_source("b", "b.wzi", "fn b() {}\n".to_string()).unwrap(),
+    ]
+}
+
+fn cancel_second_temporary_analysis(
+    request: &CompilerRequest,
+    calls: &std::cell::Cell<usize>,
+    second_entry_work: &std::cell::Cell<u64>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    analyze_temporary_modules(
+        request,
+        temporary_modules(),
+        &mut |name, path, source, _prelude| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                second_entry_work.set(request.usage().work);
+                assert!(request.cancel_handle().cancel());
+                return Err(CompilerError::Cancelled);
+            }
+            project::analyze_source(name, path, source)
+        },
+    )
+}
+
+fn duplicate_project_sources() -> (std::path::PathBuf, Vec<(String, String)>) {
+    let root = std::path::PathBuf::from("recoverable-load-retirement-fixture");
+    let source = "fn source_value() {}\n".to_string();
+    (
+        root.clone(),
+        vec![
+            (
+                root.join("src").join("shared.wzi").display().to_string(),
+                source.clone(),
+            ),
+            (
+                root.join("tests").join("shared.wzi").display().to_string(),
+                source,
+            ),
+        ],
+    )
+}
+
+fn exact_limits(usage: CompilerUsage) -> CompilerLimits {
+    CompilerLimits {
+        source_bytes: usage.operation_source_bytes,
+        operation_source_bytes: usage.operation_source_bytes,
+        modules: usage.modules,
+        import_edges: usage.import_edges,
+        program_targets: usage.program_targets,
+        work: usage.work,
+        storage: usage.storage,
+        diagnostics: usage.diagnostics,
+        answer_bytes: usage.answer_bytes,
+    }
+}
+
+fn recoverable_duplicate(
+    request: &CompilerRequest,
+    root: &std::path::Path,
+    sources: &[(String, String)],
+) -> CompilerError {
+    Session::open_project_recoverable_with_sources_with_request(request, root, sources)
+        .expect_err("duplicate project is refused")
+}
+
+fn prepare_load_warning(
+    request: &CompilerRequest,
+    error: &CompilerError,
+) -> Result<String, CompilerError> {
+    let warning = request.format_text(format_args!("workspace was not loaded: {error}"))?;
+    request.prepare_text(&warning)
+}
+
+fn candidate_session(source: &str) -> Session {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let session = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
+    request.try_publish().unwrap();
+    session
+}
+
+fn candidate_input(
+    request: &CompilerRequest,
+    index: usize,
+    module: &ModuleData,
+) -> Result<Option<(String, String, String)>, CompilerError> {
+    if index != 0 {
+        return Ok(None);
+    }
+    Ok(Some((
+        copy_temporary_text(request.control(), &module.name)?,
+        copy_temporary_text(request.control(), &module.path)?,
+        copy_temporary_text(request.control(), CANDIDATE_CHANGED)?,
+    )))
 }
 
 #[test]
@@ -93,33 +197,6 @@ fn exact_loader_source_admission_allows_empty_and_one_byte_sources() {
     }
 }
 
-fn temporary_modules() -> Vec<ModuleData> {
-    vec![
-        project::analyze_source("a", "a.wzi", "fn a() {}\n".to_string()).unwrap(),
-        project::analyze_source("b", "b.wzi", "fn b() {}\n".to_string()).unwrap(),
-    ]
-}
-
-fn cancel_second_temporary_analysis(
-    request: &CompilerRequest,
-    calls: &std::cell::Cell<usize>,
-    second_entry_work: &std::cell::Cell<u64>,
-) -> Result<Vec<ModuleData>, CompilerError> {
-    analyze_temporary_modules(
-        request,
-        temporary_modules(),
-        &mut |name, path, source, _prelude| {
-            calls.set(calls.get() + 1);
-            if calls.get() == 2 {
-                second_entry_work.set(request.usage().work);
-                assert!(request.cancel_handle().cancel());
-                return Err(CompilerError::Cancelled);
-            }
-            project::analyze_source(name, path, source)
-        },
-    )
-}
-
 #[test]
 fn temporary_session_modules_precharge_partial_owner_retirement() {
     let measured = CompilerRequest::new(CompilerProfile::default());
@@ -194,38 +271,6 @@ fn temporary_session_modules_precharge_partial_owner_retirement() {
     assert_eq!(boundary.get(), 0);
     assert_eq!(no_shell.usage(), CompilerUsage::default());
     assert_eq!(no_shell.try_publish(), Err(error));
-}
-
-fn duplicate_project_sources() -> (std::path::PathBuf, Vec<(String, String)>) {
-    let root = std::path::PathBuf::from("recoverable-load-retirement-fixture");
-    let source = "fn source_value() {}\n".to_string();
-    (
-        root.clone(),
-        vec![
-            (
-                root.join("src").join("shared.wzi").display().to_string(),
-                source.clone(),
-            ),
-            (
-                root.join("tests").join("shared.wzi").display().to_string(),
-                source,
-            ),
-        ],
-    )
-}
-
-fn exact_limits(usage: CompilerUsage) -> CompilerLimits {
-    CompilerLimits {
-        source_bytes: usage.operation_source_bytes,
-        operation_source_bytes: usage.operation_source_bytes,
-        modules: usage.modules,
-        import_edges: usage.import_edges,
-        program_targets: usage.program_targets,
-        work: usage.work,
-        storage: usage.storage,
-        diagnostics: usage.diagnostics,
-        answer_bytes: usage.answer_bytes,
-    }
 }
 
 #[test]
@@ -360,23 +405,6 @@ fn standalone_buffer_cancellation_after_analysis_uses_prepaid_owner_retirement()
     assert_eq!(request.usage(), boundary.get());
     assert_eq!(request.poll(), Err(CompilerError::Cancelled));
     assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
-}
-
-fn recoverable_duplicate(
-    request: &CompilerRequest,
-    root: &std::path::Path,
-    sources: &[(String, String)],
-) -> CompilerError {
-    Session::open_project_recoverable_with_sources_with_request(request, root, sources)
-        .expect_err("duplicate project is refused")
-}
-
-fn prepare_load_warning(
-    request: &CompilerRequest,
-    error: &CompilerError,
-) -> Result<String, CompilerError> {
-    let warning = request.format_text(format_args!("workspace was not loaded: {error}"))?;
-    request.prepare_text(&warning)
 }
 
 #[test]
@@ -522,33 +550,6 @@ fn assembly_preserves_order_entry_prelude_and_bound_queries() {
     );
     assert_eq!(session.query_counts(), counts);
     assert!(session.revisions.iter().all(|revision| *revision == 0));
-}
-
-const CANDIDATE_ORIGINAL: &str =
-    "fn unrelated() -> Int { 41 }\nfn main() { let _: Int = unrelated() }\n";
-const CANDIDATE_CHANGED: &str =
-    "fn unrelated() -> Int { 42 }\nfn main() { let _: Int = unrelated() }\n";
-
-fn candidate_session(source: &str) -> Session {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let session = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
-    request.try_publish().unwrap();
-    session
-}
-
-fn candidate_input(
-    request: &CompilerRequest,
-    index: usize,
-    module: &ModuleData,
-) -> Result<Option<(String, String, String)>, CompilerError> {
-    if index != 0 {
-        return Ok(None);
-    }
-    Ok(Some((
-        copy_temporary_text(request.control(), &module.name)?,
-        copy_temporary_text(request.control(), &module.path)?,
-        copy_temporary_text(request.control(), CANDIDATE_CHANGED)?,
-    )))
 }
 
 #[test]

@@ -1,5 +1,6 @@
-use super::*;
 use crate::db::phase::scan;
+
+use super::*;
 
 struct Cursor<'text, 'meter, 'db> {
     text: &'text str,
@@ -19,16 +20,6 @@ impl Cursor<'_, '_, '_> {
         }
         Ok(value)
     }
-}
-
-fn append_char(
-    meter: &PhaseMeter<'_>,
-    output: &mut String,
-    capacity: &mut u64,
-    c: char,
-) -> Result<(), CompilerError> {
-    meter.work(1)?;
-    meter.append_text(output, capacity, c.encode_utf8(&mut [0; 4]))
 }
 
 pub(super) fn digits(
@@ -190,23 +181,6 @@ pub(super) fn unescape(meter: &PhaseMeter<'_>, text: &str) -> Result<String, Com
     Ok(output)
 }
 
-fn bad_format(
-    meter: &PhaseMeter<'_>,
-    message: std::fmt::Arguments<'_>,
-) -> Result<Result<FormatSpec, String>, CompilerError> {
-    Ok(Err(meter.format_text(message)?))
-}
-
-fn count(chars: &mut Cursor<'_, '_, '_>) -> Result<String, CompilerError> {
-    let mut output = String::new();
-    let mut capacity = 0;
-    while chars.peek()?.is_some_and(|c| c.is_ascii_digit()) {
-        let c = chars.next()?.expect("a format count digit");
-        append_char(chars.meter, &mut output, &mut capacity, c)?;
-    }
-    Ok(output)
-}
-
 pub(super) fn parse_format_spec(
     meter: &PhaseMeter<'_>,
     spec: &str,
@@ -314,4 +288,31 @@ pub(super) fn parse_format_spec(
         );
     }
     Ok(Ok(output))
+}
+
+fn append_char(
+    meter: &PhaseMeter<'_>,
+    output: &mut String,
+    capacity: &mut u64,
+    c: char,
+) -> Result<(), CompilerError> {
+    meter.work(1)?;
+    meter.append_text(output, capacity, c.encode_utf8(&mut [0; 4]))
+}
+
+fn count(chars: &mut Cursor<'_, '_, '_>) -> Result<String, CompilerError> {
+    let mut output = String::new();
+    let mut capacity = 0;
+    while chars.peek()?.is_some_and(|c| c.is_ascii_digit()) {
+        let c = chars.next()?.expect("a format count digit");
+        append_char(chars.meter, &mut output, &mut capacity, c)?;
+    }
+    Ok(output)
+}
+
+fn bad_format(
+    meter: &PhaseMeter<'_>,
+    message: std::fmt::Arguments<'_>,
+) -> Result<Result<FormatSpec, String>, CompilerError> {
+    Ok(Err(meter.format_text(message)?))
 }

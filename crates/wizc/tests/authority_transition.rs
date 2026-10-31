@@ -19,9 +19,11 @@ fn session(source: &str) -> Session {
     request.try_publish().unwrap();
     session
 }
+
 fn name(source: &str) -> u32 {
     source.find("fn answer").unwrap() as u32 + 3
 }
+
 fn compare(session: &mut Session, before: &str, after: &str) -> Box<AuthorityTransition> {
     let request = CompilerRequest::new(CompilerProfile::default());
     let revision = session.revision("main.wzi").unwrap().unwrap();

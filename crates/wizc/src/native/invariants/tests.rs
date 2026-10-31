@@ -1,7 +1,7 @@
+use super::*;
+
 use crate::native::tests::program;
 use crate::vm::code::ScalarType;
-
-use super::*;
 
 #[test]
 fn preparation_can_drop_a_kind_without_inventing_or_changing_it() {

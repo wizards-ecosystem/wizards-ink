@@ -1,10 +1,96 @@
 //! `wzi explain-memory`: the engine says what it decided, and nothing more.
 
+#[path = "memory/ownership.rs"]
+mod ownership;
+
 use wizc::api::Session;
 use wizc::project;
 
-#[path = "memory/ownership.rs"]
-mod ownership;
+const PROGRAM: &str = include_str!("fixtures/embedded/programs/memory/session-01.wzi");
+
+/// What one run of a program shows its host.
+#[cfg(not(target_family = "wasm"))]
+#[derive(PartialEq, Eq, Debug)]
+struct Observed {
+    stdout: String,
+    stderr: String,
+    failure: Option<String>,
+}
+
+/// A host whose scheduler panics at one scheduling event, so the machine is
+/// dropped mid-run with whatever its tasks hold.
+#[cfg(not(target_family = "wasm"))]
+struct StopAt<'inner> {
+    inner: wizc::runtime::ProductionDriver<'inner>,
+    event: u64,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl wizc::runtime::RuntimeDriver for StopAt<'_> {
+    fn stdout(&mut self, text: &str) -> std::io::Result<()> {
+        self.inner.stdout(text)
+    }
+    fn stderr(&mut self, text: &str) -> std::io::Result<()> {
+        self.inner.stderr(text)
+    }
+    fn read_line(&mut self) -> std::io::Result<Option<String>> {
+        self.inner.read_line()
+    }
+    fn args(&mut self) -> &[String] {
+        self.inner.args()
+    }
+    fn env_var(&mut self, name: &str) -> Option<String> {
+        self.inner.env_var(name)
+    }
+    fn fs_read_text(&mut self, path: &str) -> std::io::Result<String> {
+        self.inner.fs_read_text(path)
+    }
+    fn fs_write_text(&mut self, path: &str, text: &str) -> std::io::Result<()> {
+        self.inner.fs_write_text(path, text)
+    }
+    fn fs_read_bytes(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
+        self.inner.fs_read_bytes(path)
+    }
+    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.fs_write_bytes(path, bytes)
+    }
+    fn fs_exists(&mut self, path: &str) -> bool {
+        self.inner.fs_exists(path)
+    }
+    fn fs_list_dir(&mut self, path: &str) -> std::io::Result<Vec<String>> {
+        self.inner.fs_list_dir(path)
+    }
+    fn now_ms(&mut self) -> i64 {
+        self.inner.now_ms()
+    }
+    fn sleep_ms(&mut self, ms: u64) {
+        self.inner.sleep_ms(ms);
+    }
+    fn entropy(&mut self) -> u64 {
+        self.inner.entropy()
+    }
+    fn request_exit(&mut self, code: u8) {
+        self.inner.request_exit(code);
+    }
+    fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
+        assert_ne!(event, self.event, "the host stops");
+        self.inner.choose_task(runnable, event)
+    }
+    fn choose_queued_task(
+        &mut self,
+        runnable: &std::collections::VecDeque<usize>,
+        event: u64,
+    ) -> usize {
+        assert_ne!(event, self.event, "the host stops");
+        self.inner.choose_queued_task(runnable, event)
+    }
+    fn effect_trace(&self) -> &[wizc::runtime::EffectEvent] {
+        self.inner.effect_trace()
+    }
+    fn requested_exits(&self) -> &[u8] {
+        self.inner.requested_exits()
+    }
+}
 
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
@@ -13,8 +99,6 @@ fn session(source: &str) -> Session {
     assert!(found.is_empty(), "{:?}", found);
     session
 }
-
-const PROGRAM: &str = include_str!("fixtures/embedded/programs/memory/session-01.wzi");
 
 fn execute_vm(source: &str) -> (Result<(), String>, wizc::memory::RuntimeCounters) {
     let session = session(source);
@@ -38,6 +122,184 @@ fn execute_vm(source: &str) -> (Result<(), String>, wizc::memory::RuntimeCounter
 fn run_vm(source: &str) -> wizc::memory::RuntimeCounters {
     let (result, counters) = execute_vm(source);
     result.expect("memory probe runs");
+    counters
+}
+
+fn assert_teardown_was_bounded(counters: &wizc::memory::RuntimeCounters) {
+    assert!(counters.deferred_enqueued > 0, "{counters:?}");
+    assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+    assert_eq!(counters.deferred, 0, "{counters:?}");
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees);
+    assert_eq!(counters.system_allocations, counters.system_frees);
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn observe(
+    session: &Session,
+    program: &wizc::vm::Program,
+    native: Option<&wizc::native::NativeProgram>,
+) -> Observed {
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let main = session.checked.main_fn().expect("program main");
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let failure = {
+        let mut driver = wizc::runtime::ProductionDriver::new(
+            Vec::new(),
+            wizc::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let mut machine = match native {
+            Some(native) => {
+                wizc::vm::Vm::new_native(program, &session.checked, &mut driver, native)
+            }
+            None => wizc::vm::Vm::new(program, &session.checked, &mut driver),
+        }
+        .expect("program matches its check");
+        machine
+            .call_named_fn(main)
+            .err()
+            .map(|panic| wizc::interp::render_panic(&panic, &units))
+    };
+    Observed {
+        stdout: String::from_utf8(stdout).expect("utf-8 output"),
+        stderr: String::from_utf8(stderr).expect("utf-8 errors"),
+        failure,
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn compiled(source: &str) -> (Session, wizc::vm::Program, wizc::native::NativeProgram) {
+    let session = session(source);
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = wizc::vm::compile(&session.checked, &units).expect("program compiles");
+    let native = wizc::native::NativeProgram::compile(&program).expect("program lowers natively");
+    let main = session.checked.main_fn().expect("program main");
+    native
+        .require_native_hot_paths(&program, program.fn_body(main).expect("main body"))
+        .expect("the hot path is native");
+    (session, program, native)
+}
+
+/// Runs a program on the VM, natively, and natively with counters, which turn
+/// the tree arena tier off, at the scheduler's own quantum.
+#[cfg(not(target_family = "wasm"))]
+fn agreed(source: &str, label: &str) -> Observed {
+    let (session, program, native) = compiled(source);
+    let vm = observe(&session, &program, None);
+    let arena = observe(&session, &program, Some(&native));
+    wizc::memory::reset_runtime_counters();
+    let counted = observe(&session, &program, Some(&native));
+    wizc::memory::stop_runtime_counters();
+    assert_eq!(arena, vm, "{label}");
+    assert_eq!(counted, vm, "{label}");
+    vm
+}
+
+/// Runs a program on the VM and natively at the scheduler's own quantum, which
+/// must agree, and returns the native run with the transitions it made.
+#[cfg(not(target_family = "wasm"))]
+fn transitions_of(source: &str, label: &str) -> (Observed, wizc::native::NativeTransitions) {
+    let (observed, transitions, _) = transitions_and_counters_of(source, label);
+    (observed, transitions)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn transitions_and_counters_of(
+    source: &str,
+    label: &str,
+) -> (
+    Observed,
+    wizc::native::NativeTransitions,
+    wizc::memory::RuntimeCounters,
+) {
+    let (session, program, native) = compiled(source);
+    let vm = observe(&session, &program, None);
+    wizc::native::reset_transitions();
+    let observed = observe(&session, &program, Some(&native));
+    let transitions = wizc::native::transitions();
+    assert_eq!(observed, vm, "{label}");
+    wizc::memory::reset_runtime_counters();
+    let counted = observe(&session, &program, Some(&native));
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    assert_eq!(counted, vm, "{label}");
+    (observed, transitions, counters)
+}
+
+/// Runs a program to completion natively, then again under a host that stops
+/// at scheduling event 4, while its child is resident at a yield, and drops the
+/// machine from that panic. `exports_after_stop` counts the exports the
+/// finished run makes after that point. Returns the counters teardown left.
+#[cfg(not(target_family = "wasm"))]
+fn torn_down_while_resident(
+    source: &str,
+    expected: &str,
+    exports_after_stop: u64,
+) -> wizc::memory::RuntimeCounters {
+    let (session, program, native) = compiled(source);
+    let vm = observe(&session, &program, None);
+    let (observed, _) = transitions_of(source, "a resident task that finishes");
+    assert_eq!(observed, vm);
+    if !expected.is_empty() {
+        assert_eq!(observed.stdout, expected);
+    }
+    // Counters turn the tree arena tier off, so the stopped run is compared
+    // with a finished run on the same tier.
+    wizc::memory::reset_runtime_counters();
+    wizc::native::reset_transitions();
+    assert_eq!(observe(&session, &program, Some(&native)), vm);
+    let finished = wizc::native::transitions();
+    wizc::memory::stop_runtime_counters();
+
+    let main = session.checked.main_fn().expect("program main");
+    wizc::memory::reset_runtime_counters();
+    wizc::native::reset_transitions();
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut driver = StopAt {
+            inner: wizc::runtime::ProductionDriver::new(
+                Vec::new(),
+                wizc::interp::eval::TEST_SEED,
+                &mut stdout,
+                &mut stderr,
+            ),
+            event: 4,
+        };
+        let mut machine =
+            wizc::vm::Vm::new_native(&program, &session.checked, &mut driver, &native)
+                .expect("program matches its check");
+        let _ = machine.call_named_fn(main);
+    }));
+    let transitions = wizc::native::transitions();
+    let counters = wizc::memory::runtime_counters();
+    wizc::memory::stop_runtime_counters();
+    let payload = stopped.expect_err("the host stops mid-run");
+    let message = payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .unwrap_or_default();
+    assert!(message.contains("the host stops"), "{message}");
+    // Stopped between yields of the child, whose state is not exported.
+    assert!(transitions.yields >= 2, "{transitions:?}");
+    assert!(transitions.yields < finished.yields, "{transitions:?}");
+    assert_eq!(transitions.region_starts, finished.region_starts);
+    assert_eq!(
+        transitions.exports + exports_after_stop,
+        finished.exports,
+        "{transitions:?} {finished:?}"
+    );
+    assert_eq!(counters.live, 0, "{counters:?}");
+    assert_eq!(counters.deferred, 0, "{counters:?}");
+    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
+    assert!(counters.max_deferred_batch <= 256, "{counters:?}");
+    assert_eq!(counters.allocations, counters.logical_frees);
+
+    assert_eq!(observe(&session, &program, Some(&native)), vm);
     counters
 }
 
@@ -304,16 +566,6 @@ fn teardown_retires_wide_and_deep_structures_through_bounded_turns() {
     assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
 }
 
-fn assert_teardown_was_bounded(counters: &wizc::memory::RuntimeCounters) {
-    assert!(counters.deferred_enqueued > 0, "{counters:?}");
-    assert!(counters.max_deferred_batch <= 256, "{counters:?}");
-    assert_eq!(counters.deferred, 0, "{counters:?}");
-    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
-    assert_eq!(counters.live, 0, "{counters:?}");
-    assert_eq!(counters.allocations, counters.logical_frees);
-    assert_eq!(counters.system_allocations, counters.system_frees);
-}
-
 /// A module-level value the machine itself holds drops after the scheduler is
 /// gone. It has to retire through the same bounded turns as orphaned task
 /// work, never through the one drain no turn budgets ([ADR-0140]).
@@ -334,79 +586,6 @@ fn a_panicking_program_retires_its_survivors_through_bounded_turns() {
     ));
     assert!(result.is_err(), "the panic must escape");
     assert_teardown_was_bounded(&counters);
-}
-
-/// What one run of a program shows its host.
-#[cfg(not(target_family = "wasm"))]
-#[derive(PartialEq, Eq, Debug)]
-struct Observed {
-    stdout: String,
-    stderr: String,
-    failure: Option<String>,
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn observe(
-    session: &Session,
-    program: &wizc::vm::Program,
-    native: Option<&wizc::native::NativeProgram>,
-) -> Observed {
-    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-    let main = session.checked.main_fn().expect("program main");
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let failure = {
-        let mut driver = wizc::runtime::ProductionDriver::new(
-            Vec::new(),
-            wizc::interp::eval::TEST_SEED,
-            &mut stdout,
-            &mut stderr,
-        );
-        let mut machine = match native {
-            Some(native) => {
-                wizc::vm::Vm::new_native(program, &session.checked, &mut driver, native)
-            }
-            None => wizc::vm::Vm::new(program, &session.checked, &mut driver),
-        }
-        .expect("program matches its check");
-        machine
-            .call_named_fn(main)
-            .err()
-            .map(|panic| wizc::interp::render_panic(&panic, &units))
-    };
-    Observed {
-        stdout: String::from_utf8(stdout).expect("utf-8 output"),
-        stderr: String::from_utf8(stderr).expect("utf-8 errors"),
-        failure,
-    }
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn compiled(source: &str) -> (Session, wizc::vm::Program, wizc::native::NativeProgram) {
-    let session = session(source);
-    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-    let program = wizc::vm::compile(&session.checked, &units).expect("program compiles");
-    let native = wizc::native::NativeProgram::compile(&program).expect("program lowers natively");
-    let main = session.checked.main_fn().expect("program main");
-    native
-        .require_native_hot_paths(&program, program.fn_body(main).expect("main body"))
-        .expect("the hot path is native");
-    (session, program, native)
-}
-
-/// Runs a program on the VM, natively, and natively with counters, which turn
-/// the tree arena tier off, at the scheduler's own quantum.
-#[cfg(not(target_family = "wasm"))]
-fn agreed(source: &str, label: &str) -> Observed {
-    let (session, program, native) = compiled(source);
-    let vm = observe(&session, &program, None);
-    let arena = observe(&session, &program, Some(&native));
-    wizc::memory::reset_runtime_counters();
-    let counted = observe(&session, &program, Some(&native));
-    wizc::memory::stop_runtime_counters();
-    assert_eq!(arena, vm, "{label}");
-    assert_eq!(counted, vm, "{label}");
-    vm
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -507,37 +686,6 @@ fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
             "{links}: {transitions:?}"
         );
     }
-}
-
-/// Runs a program on the VM and natively at the scheduler's own quantum, which
-/// must agree, and returns the native run with the transitions it made.
-#[cfg(not(target_family = "wasm"))]
-fn transitions_of(source: &str, label: &str) -> (Observed, wizc::native::NativeTransitions) {
-    let (observed, transitions, _) = transitions_and_counters_of(source, label);
-    (observed, transitions)
-}
-
-#[cfg(not(target_family = "wasm"))]
-fn transitions_and_counters_of(
-    source: &str,
-    label: &str,
-) -> (
-    Observed,
-    wizc::native::NativeTransitions,
-    wizc::memory::RuntimeCounters,
-) {
-    let (session, program, native) = compiled(source);
-    let vm = observe(&session, &program, None);
-    wizc::native::reset_transitions();
-    let observed = observe(&session, &program, Some(&native));
-    let transitions = wizc::native::transitions();
-    assert_eq!(observed, vm, "{label}");
-    wizc::memory::reset_runtime_counters();
-    let counted = observe(&session, &program, Some(&native));
-    let counters = wizc::memory::runtime_counters();
-    wizc::memory::stop_runtime_counters();
-    assert_eq!(counted, vm, "{label}");
-    (observed, transitions, counters)
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -768,154 +916,6 @@ fn a_hot_native_loop_carries_only_what_it_uses() {
         failure.starts_with("panic: Int overflow in `+`\n"),
         "{failure}"
     );
-}
-
-/// A host whose scheduler panics at one scheduling event, so the machine is
-/// dropped mid-run with whatever its tasks hold.
-#[cfg(not(target_family = "wasm"))]
-struct StopAt<'inner> {
-    inner: wizc::runtime::ProductionDriver<'inner>,
-    event: u64,
-}
-
-#[cfg(not(target_family = "wasm"))]
-impl wizc::runtime::RuntimeDriver for StopAt<'_> {
-    fn stdout(&mut self, text: &str) -> std::io::Result<()> {
-        self.inner.stdout(text)
-    }
-    fn stderr(&mut self, text: &str) -> std::io::Result<()> {
-        self.inner.stderr(text)
-    }
-    fn read_line(&mut self) -> std::io::Result<Option<String>> {
-        self.inner.read_line()
-    }
-    fn args(&mut self) -> &[String] {
-        self.inner.args()
-    }
-    fn env_var(&mut self, name: &str) -> Option<String> {
-        self.inner.env_var(name)
-    }
-    fn fs_read_text(&mut self, path: &str) -> std::io::Result<String> {
-        self.inner.fs_read_text(path)
-    }
-    fn fs_write_text(&mut self, path: &str, text: &str) -> std::io::Result<()> {
-        self.inner.fs_write_text(path, text)
-    }
-    fn fs_read_bytes(&mut self, path: &str) -> std::io::Result<Vec<u8>> {
-        self.inner.fs_read_bytes(path)
-    }
-    fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
-        self.inner.fs_write_bytes(path, bytes)
-    }
-    fn fs_exists(&mut self, path: &str) -> bool {
-        self.inner.fs_exists(path)
-    }
-    fn fs_list_dir(&mut self, path: &str) -> std::io::Result<Vec<String>> {
-        self.inner.fs_list_dir(path)
-    }
-    fn now_ms(&mut self) -> i64 {
-        self.inner.now_ms()
-    }
-    fn sleep_ms(&mut self, ms: u64) {
-        self.inner.sleep_ms(ms);
-    }
-    fn entropy(&mut self) -> u64 {
-        self.inner.entropy()
-    }
-    fn request_exit(&mut self, code: u8) {
-        self.inner.request_exit(code);
-    }
-    fn choose_task(&mut self, runnable: &[usize], event: u64) -> usize {
-        assert_ne!(event, self.event, "the host stops");
-        self.inner.choose_task(runnable, event)
-    }
-    fn choose_queued_task(
-        &mut self,
-        runnable: &std::collections::VecDeque<usize>,
-        event: u64,
-    ) -> usize {
-        assert_ne!(event, self.event, "the host stops");
-        self.inner.choose_queued_task(runnable, event)
-    }
-    fn effect_trace(&self) -> &[wizc::runtime::EffectEvent] {
-        self.inner.effect_trace()
-    }
-    fn requested_exits(&self) -> &[u8] {
-        self.inner.requested_exits()
-    }
-}
-
-/// Runs a program to completion natively, then again under a host that stops
-/// at scheduling event 4, while its child is resident at a yield, and drops the
-/// machine from that panic. `exports_after_stop` counts the exports the
-/// finished run makes after that point. Returns the counters teardown left.
-#[cfg(not(target_family = "wasm"))]
-fn torn_down_while_resident(
-    source: &str,
-    expected: &str,
-    exports_after_stop: u64,
-) -> wizc::memory::RuntimeCounters {
-    let (session, program, native) = compiled(source);
-    let vm = observe(&session, &program, None);
-    let (observed, _) = transitions_of(source, "a resident task that finishes");
-    assert_eq!(observed, vm);
-    if !expected.is_empty() {
-        assert_eq!(observed.stdout, expected);
-    }
-    // Counters turn the tree arena tier off, so the stopped run is compared
-    // with a finished run on the same tier.
-    wizc::memory::reset_runtime_counters();
-    wizc::native::reset_transitions();
-    assert_eq!(observe(&session, &program, Some(&native)), vm);
-    let finished = wizc::native::transitions();
-    wizc::memory::stop_runtime_counters();
-
-    let main = session.checked.main_fn().expect("program main");
-    wizc::memory::reset_runtime_counters();
-    wizc::native::reset_transitions();
-    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut stdout = Vec::new();
-        let mut stderr = Vec::new();
-        let mut driver = StopAt {
-            inner: wizc::runtime::ProductionDriver::new(
-                Vec::new(),
-                wizc::interp::eval::TEST_SEED,
-                &mut stdout,
-                &mut stderr,
-            ),
-            event: 4,
-        };
-        let mut machine =
-            wizc::vm::Vm::new_native(&program, &session.checked, &mut driver, &native)
-                .expect("program matches its check");
-        let _ = machine.call_named_fn(main);
-    }));
-    let transitions = wizc::native::transitions();
-    let counters = wizc::memory::runtime_counters();
-    wizc::memory::stop_runtime_counters();
-    let payload = stopped.expect_err("the host stops mid-run");
-    let message = payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .unwrap_or_default();
-    assert!(message.contains("the host stops"), "{message}");
-    // Stopped between yields of the child, whose state is not exported.
-    assert!(transitions.yields >= 2, "{transitions:?}");
-    assert!(transitions.yields < finished.yields, "{transitions:?}");
-    assert_eq!(transitions.region_starts, finished.region_starts);
-    assert_eq!(
-        transitions.exports + exports_after_stop,
-        finished.exports,
-        "{transitions:?} {finished:?}"
-    );
-    assert_eq!(counters.live, 0, "{counters:?}");
-    assert_eq!(counters.deferred, 0, "{counters:?}");
-    assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
-    assert!(counters.max_deferred_batch <= 256, "{counters:?}");
-    assert_eq!(counters.allocations, counters.logical_frees);
-
-    assert_eq!(observe(&session, &program, Some(&native)), vm);
-    counters
 }
 
 /// A machine dropped while a task's native state is resident at a yield, with

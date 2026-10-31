@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 
-use super::{Bucket, FileRename, Identity, Occurrence, Occurrences, Role, WorkspaceChange};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, next_len, reserve_vec,
     retire_aggregate_owner, retire_collection, retire_text,
 };
 use crate::diagnostics::TextEdit;
+
+use super::{Bucket, FileRename, Identity, Occurrence, Occurrences, Role, WorkspaceChange};
 
 pub(super) fn retire_selected_bucket(
     budget: &dyn Budget,
@@ -18,6 +19,16 @@ pub(super) fn retire_selected_bucket(
         bucket.capacity != 0,
         |_, _| Ok(()),
     )
+}
+
+pub(super) fn push_node<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    budget.nodes(1)?;
+    push_slot(budget, values, capacity, value)
 }
 
 pub(super) fn push_slot<T>(
@@ -35,24 +46,6 @@ pub(super) fn push_slot<T>(
     budget.poll()
 }
 
-pub(super) fn push_node<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    budget.nodes(1)?;
-    push_slot(budget, values, capacity, value)
-}
-
-pub(super) fn charge_collection_retirement_walk(
-    budget: &dyn Budget,
-    capacity: u64,
-    length: usize,
-) -> Result<(), CompilerError> {
-    retire_collection(budget, 0..length, capacity != 0, |_, _| Ok(()))
-}
-
 #[cfg(test)]
 pub(super) fn charge_bucket_map_retirement_walk<K, V>(
     budget: &dyn Budget,
@@ -64,15 +57,12 @@ pub(super) fn charge_bucket_map_retirement_walk<K, V>(
     })
 }
 
-pub(super) fn retire_role(budget: &dyn Budget, role: &Role) -> Result<(), CompilerError> {
-    match role {
-        Role::Token => Ok(()),
-        Role::ShorthandExplicit { field } => retire_text(budget, field),
-        Role::ShorthandField { explicit } => retire_text(budget, explicit),
-        Role::ImplicitImport { segment } | Role::Alias { segment, .. } => {
-            retire_text(budget, segment)
-        }
-    }
+pub(super) fn charge_collection_retirement_walk(
+    budget: &dyn Budget,
+    capacity: u64,
+    length: usize,
+) -> Result<(), CompilerError> {
+    retire_collection(budget, 0..length, capacity != 0, |_, _| Ok(()))
 }
 
 pub(super) fn retire_occurrences(
@@ -85,6 +75,17 @@ pub(super) fn retire_occurrences(
         occurrences.capacity != 0,
         |budget, occurrence| retire_role(budget, &occurrence.role),
     )
+}
+
+pub(super) fn retire_role(budget: &dyn Budget, role: &Role) -> Result<(), CompilerError> {
+    match role {
+        Role::Token => Ok(()),
+        Role::ShorthandExplicit { field } => retire_text(budget, field),
+        Role::ShorthandField { explicit } => retire_text(budget, explicit),
+        Role::ImplicitImport { segment } | Role::Alias { segment, .. } => {
+            retire_text(budget, segment)
+        }
+    }
 }
 
 pub(super) fn retire_change_map(

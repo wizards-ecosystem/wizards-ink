@@ -21,18 +21,6 @@ pub(super) struct CheckedProgramProducer {
     program_arc: RetirementPermit,
 }
 
-#[must_use = "finish or reject the analyzed-module handles"]
-pub(super) struct ModuleSources {
-    values: Prepaid<Vec<Arc<ModuleData>>>,
-    program_len: usize,
-    expected_len: usize,
-}
-
-#[must_use]
-pub(super) struct ResultHandleProducer {
-    permit: RetirementPermit,
-}
-
 impl CheckedProgramProducer {
     pub(super) fn prepare(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(CHECKED_PROGRAM_NODES)?;
@@ -68,6 +56,13 @@ impl CheckedProgramProducer {
             .into_inner();
         self.program_arc.create(|| Arc::new(program)).into_inner()
     }
+}
+
+#[must_use = "finish or reject the analyzed-module handles"]
+pub(super) struct ModuleSources {
+    values: Prepaid<Vec<Arc<ModuleData>>>,
+    program_len: usize,
+    expected_len: usize,
 }
 
 impl ModuleSources {
@@ -137,6 +132,11 @@ impl ModuleSources {
             (Err(_), Err(error)) => Err(error),
         }
     }
+}
+
+#[must_use]
+pub(super) struct ResultHandleProducer {
+    permit: RetirementPermit,
 }
 
 impl ResultHandleProducer {

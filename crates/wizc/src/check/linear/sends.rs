@@ -1,11 +1,12 @@
 //! The `large-send` lint ([ADR-0132]): a channel send of a bound value whose
 //! type has no size bound may copy it, because the sender can keep using it.
 
-use super::storage::Result;
-use super::*;
 use crate::check::ArgSource;
 use crate::check::types::with_display_in;
 use crate::check::world::Builtin;
+
+use super::storage::Result;
+use super::*;
 
 impl<'budget> Walk<'budget> {
     pub(super) fn lint_send(&mut self, call: ExprId) -> Result<()> {

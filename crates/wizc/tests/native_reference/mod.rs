@@ -13,6 +13,8 @@ pub(crate) const FLOATS: [f64; 11] = [
     f64::MAX,
 ];
 
+pub(crate) type Answer = Result<Value, Trap>;
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Binary {
     Add,
@@ -82,8 +84,6 @@ pub(crate) enum Trap {
     FloatMul,
     FloatDiv,
 }
-
-pub(crate) type Answer = Result<Value, Trap>;
 
 fn compare(op: Binary, order: std::cmp::Ordering) -> Value {
     use std::cmp::Ordering::*;

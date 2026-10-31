@@ -1,9 +1,11 @@
 use super::*;
+
+use std::sync::Arc;
+
 use crate::api::{Session, diagnostics_of_with_request};
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::diagnostics::{Applicability, Label, Severity, TextEdit};
 use crate::span::Span;
-use std::sync::Arc;
 
 fn program() -> (Vec<ModuleData>, Checked) {
     let mut modules = vec![

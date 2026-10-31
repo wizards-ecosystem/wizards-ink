@@ -26,67 +26,24 @@
 //! body where a mention might not be the parameter, and the analysis answers
 //! for the whole name rather than reasoning about which binding won.
 
-use super::transaction::TransferredVec;
-use super::transaction::retire::{
-    FixedRetirement, Publication, Retirement, Transferred, prepare_transfer,
-};
+mod tasks;
+
+pub(in crate::check) use tasks::check_body as check_task_handles;
+
 use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
 use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-/// Which of `params` no closure can outlive, by index.
-///
-/// Names that are not `fn`-typed are answered `false` and never consulted,
-/// only a closure argument asks.
-pub fn nonescaping_params(
-    request: &CompilerRequest,
-    module: &ast::Module,
-    def: &ast::FnDef,
-) -> Result<Vec<bool>, CompilerError> {
-    Ok(nonescaping_params_in(request.control(), module, def)?.into_inner())
-}
-
-pub(in crate::check) fn nonescaping_params_in(
-    budget: &dyn Budget,
-    module: &ast::Module,
-    def: &ast::FnDef,
-) -> Result<Transferred<Vec<bool>>, CompilerError> {
-    budget.work(1)?;
-    let mut found = TransferredVec::new(budget)?;
-    for param in &def.params {
-        budget.work(1)?;
-        found.try_push_with(budget, || {
-            let producer = prepare_transfer::<bool>(budget)?;
-            let value = match plain_binder_name(budget, module, param.pattern)? {
-                None => false,
-                Some(name) => {
-                    let mut walk = Walk {
-                        budget,
-                        module,
-                        name,
-                        escapes: false,
-                    };
-                    walk.expr(def.body)?;
-                    !walk.escapes
-                }
-            };
-            producer.create(|| value)
-        })?;
-    }
-    budget.poll()?;
-    Ok(found.finish())
-}
+use super::transaction::TransferredVec;
+use super::transaction::retire::{
+    FixedRetirement, Publication, Retirement, Transferred, prepare_transfer,
+};
 
 struct Walk<'budget> {
     budget: &'budget dyn Budget,
     module: &'budget ast::Module,
     name: &'budget str,
     escapes: bool,
-}
-
-enum Step {
-    Expr(ExprId, bool),
-    Bind(PatId),
 }
 
 impl Walk<'_> {
@@ -308,19 +265,20 @@ impl Walk<'_> {
     }
 }
 
-fn plain_binder_name<'module>(
-    budget: &dyn Budget,
-    module: &'module ast::Module,
-    pat: PatId,
-) -> Result<Option<&'module str>, CompilerError> {
-    budget.work(1)?;
-    Ok(match &module.pat(pat).kind {
-        PatKind::Path {
-            segments,
-            args: None,
-        } if segments.len() == 1 => Some(&segments[0].text),
-        _ => None,
-    })
+enum Step {
+    Expr(ExprId, bool),
+    Bind(PatId),
+}
+
+impl FixedRetirement for Step {
+    const RETIREMENT_WORK: u64 = 1;
+}
+
+impl Retirement for Step {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        Ok(1)
+    }
 }
 
 struct Pending<'budget, T> {
@@ -364,20 +322,63 @@ impl<'budget, T: Publication> Pending<'budget, T> {
     }
 }
 
-impl FixedRetirement for Step {
-    const RETIREMENT_WORK: u64 = 1;
+/// Which of `params` no closure can outlive, by index.
+///
+/// Names that are not `fn`-typed are answered `false` and never consulted,
+/// only a closure argument asks.
+pub fn nonescaping_params(
+    request: &CompilerRequest,
+    module: &ast::Module,
+    def: &ast::FnDef,
+) -> Result<Vec<bool>, CompilerError> {
+    Ok(nonescaping_params_in(request.control(), module, def)?.into_inner())
 }
 
-impl Retirement for Step {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+pub(in crate::check) fn nonescaping_params_in(
+    budget: &dyn Budget,
+    module: &ast::Module,
+    def: &ast::FnDef,
+) -> Result<Transferred<Vec<bool>>, CompilerError> {
+    budget.work(1)?;
+    let mut found = TransferredVec::new(budget)?;
+    for param in &def.params {
         budget.work(1)?;
-        Ok(1)
+        found.try_push_with(budget, || {
+            let producer = prepare_transfer::<bool>(budget)?;
+            let value = match plain_binder_name(budget, module, param.pattern)? {
+                None => false,
+                Some(name) => {
+                    let mut walk = Walk {
+                        budget,
+                        module,
+                        name,
+                        escapes: false,
+                    };
+                    walk.expr(def.body)?;
+                    !walk.escapes
+                }
+            };
+            producer.create(|| value)
+        })?;
     }
+    budget.poll()?;
+    Ok(found.finish())
 }
 
-mod tasks;
-
-pub(in crate::check) use tasks::check_body as check_task_handles;
+fn plain_binder_name<'module>(
+    budget: &dyn Budget,
+    module: &'module ast::Module,
+    pat: PatId,
+) -> Result<Option<&'module str>, CompilerError> {
+    budget.work(1)?;
+    Ok(match &module.pat(pat).kind {
+        PatKind::Path {
+            segments,
+            args: None,
+        } if segments.len() == 1 => Some(&segments[0].text),
+        _ => None,
+    })
+}
 
 #[cfg(test)]
 mod tests;

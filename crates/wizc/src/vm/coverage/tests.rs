@@ -1,5 +1,68 @@
 use super::*;
 
+fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {
+    let source = include_str!("../../../tests/fixtures/embedded/programs/coverage/copy_calls.wzi");
+    let modules = crate::project::with_prelude(vec![
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
+    ])
+    .unwrap();
+    let mut checked = crate::project::check_modules(&modules, 0).unwrap();
+    if !copy {
+        checked.drop_copy_plan();
+    }
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let program = super::super::compile(&checked, &units).unwrap();
+    let pick = checked
+        .world
+        .fns
+        .iter()
+        .position(|info| info.name == "pick")
+        .unwrap();
+    let general = program.fns[pick];
+    assert_eq!(program.copy_fns[pick].is_some(), copy);
+    let mut driver = crate::runtime::SimulationDriver::new(1);
+    let report = {
+        let mut vm = super::super::Vm::new(&program, &checked, &mut driver).unwrap();
+        vm.enable_coverage().unwrap();
+        vm.call_test(0).unwrap();
+        assert!(vm.call_test(1).is_err());
+        vm.take_coverage(&units).unwrap().unwrap()
+    };
+    (report, program, general)
+}
+
+/// The general bodies of `pick`, its default and its closure, which every plan shares.
+fn picked(program: &Program, general: BodyId, body: u32) -> bool {
+    let info = program.body(BodyId(body));
+    info.module == program.body(general).module
+        && program.general_body(BodyId(body)).0 == body
+        && !info.name.starts_with("test ")
+}
+
+/// Branch outcomes of `pick`'s bodies, keyed by body span and pc, which both
+/// programs share although their body ids differ.
+fn branch_outcomes(
+    report: &Report,
+    program: &Program,
+    general: BodyId,
+) -> Vec<(Span, u32, bool, bool)> {
+    let mut outcomes: Vec<_> = report
+        .sites
+        .iter()
+        .filter(|site| picked(program, general, site.body) && site.branch)
+        .map(|site| {
+            (
+                program.body(BodyId(site.body)).span,
+                site.pc,
+                site.counts.taken > 0,
+                site.counts.not_taken > 0,
+            )
+        })
+        .collect();
+    outcomes.sort_by_key(|(span, pc, ..)| (span.start, span.end, *pc));
+    outcomes
+}
+
 #[test]
 fn counts_preserve_both_outcomes_and_do_not_wrap() {
     let mut collector = Collector {
@@ -220,69 +283,6 @@ fn missing_metadata_and_native_coverage_refuse_before_guest_execution() {
     assert!(vm.take_coverage(&units).unwrap().is_none());
     drop(vm);
     assert!(driver.stdout.is_empty());
-}
-
-fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {
-    let source = include_str!("../../../tests/fixtures/embedded/programs/coverage/copy_calls.wzi");
-    let modules = crate::project::with_prelude(vec![
-        crate::project::analyze_source("main", "main.wzi", source.to_string()).unwrap(),
-    ])
-    .unwrap();
-    let mut checked = crate::project::check_modules(&modules, 0).unwrap();
-    if !copy {
-        checked.drop_copy_plan();
-    }
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = super::super::compile(&checked, &units).unwrap();
-    let pick = checked
-        .world
-        .fns
-        .iter()
-        .position(|info| info.name == "pick")
-        .unwrap();
-    let general = program.fns[pick];
-    assert_eq!(program.copy_fns[pick].is_some(), copy);
-    let mut driver = crate::runtime::SimulationDriver::new(1);
-    let report = {
-        let mut vm = super::super::Vm::new(&program, &checked, &mut driver).unwrap();
-        vm.enable_coverage().unwrap();
-        vm.call_test(0).unwrap();
-        assert!(vm.call_test(1).is_err());
-        vm.take_coverage(&units).unwrap().unwrap()
-    };
-    (report, program, general)
-}
-
-/// The general bodies of `pick`, its default and its closure, which every plan shares.
-fn picked(program: &Program, general: BodyId, body: u32) -> bool {
-    let info = program.body(BodyId(body));
-    info.module == program.body(general).module
-        && program.general_body(BodyId(body)).0 == body
-        && !info.name.starts_with("test ")
-}
-
-/// Branch outcomes of `pick`'s bodies, keyed by body span and pc, which both
-/// programs share although their body ids differ.
-fn branch_outcomes(
-    report: &Report,
-    program: &Program,
-    general: BodyId,
-) -> Vec<(Span, u32, bool, bool)> {
-    let mut outcomes: Vec<_> = report
-        .sites
-        .iter()
-        .filter(|site| picked(program, general, site.body) && site.branch)
-        .map(|site| {
-            (
-                program.body(BodyId(site.body)).span,
-                site.pc,
-                site.counts.taken > 0,
-                site.counts.not_taken > 0,
-            )
-        })
-        .collect();
-    outcomes.sort_by_key(|(span, pc, ..)| (span.start, span.end, *pc));
-    outcomes
 }
 
 /// The run without Copy plans is the control: a Copy body declares no sites,

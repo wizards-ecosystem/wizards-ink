@@ -29,26 +29,37 @@ mod walk;
 
 use std::fmt;
 
+use crate::RootDatabase;
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, append_text, copy_owned_text, copy_text, text_eq,
 };
-use crate::db::phase::scan;
-use buffer::Buffer;
-use doc::{Arena, DocId};
-use text::{flatten, normalize_line_endings, sort_paths};
-use verify::{find_node, option_path_inner, semantic_optional_inner, verify};
-
-type FResult<T> = Result<T, CompilerError>;
-
-use crate::RootDatabase;
 use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::SourceFile;
+use crate::db::phase::scan;
 use crate::diagnostics::Diagnostic;
 use crate::syntax::kind::NodeKind as K;
 use crate::syntax::lexer::Lexed;
 use crate::syntax::parser::Parsed;
 use crate::syntax::token::TokenKind as T;
 use crate::syntax::tree::{Child, NodeId, SyntaxTree, is_trivia};
+
+use buffer::Buffer;
+use doc::{Arena, DocId};
+use text::{flatten, normalize_line_endings, sort_paths};
+use verify::{find_node, option_path_inner, semantic_optional_inner, verify};
+
+/// The one column limit. Not configurable: see docs/design/tooling.md.
+pub const MAX_WIDTH: usize = 90;
+
+/// A width nothing reaches, used to render string-hole expressions flat when
+/// they do not contain a block whose statements require newline separators.
+///
+/// Large rather than `usize::MAX` because [doc::Arena::render] measures in
+/// `i64`: the maximum would overflow the subtraction that gives the remaining
+/// columns, and a negative remainder reads as "nothing fits".
+const FLAT_WIDTH: usize = 1 << 24;
+
+type FResult<T> = Result<T, CompilerError>;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum FormatError {
@@ -82,112 +93,6 @@ impl std::error::Error for FormatError {
             Self::Compiler(error) => Some(error),
         }
     }
-}
-
-/// The one column limit. Not configurable: see docs/design/tooling.md.
-pub const MAX_WIDTH: usize = 90;
-
-/// A width nothing reaches, used to render string-hole expressions flat when
-/// they do not contain a block whose statements require newline separators.
-///
-/// Large rather than `usize::MAX` because [doc::Arena::render] measures in
-/// `i64`: the maximum would overflow the subtraction that gives the remaining
-/// columns, and a negative remainder reads as "nothing fits".
-const FLAT_WIDTH: usize = 1 << 24;
-
-/// Formats a source file. Refuses on lexical or syntax errors: a formatter that
-/// guesses at broken input rewrites programs nobody wrote.
-pub fn format(source: &str) -> Result<String, FormatError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let db = RootDatabase::default();
-    let result = format_with_request(&request, &db, source);
-    request.try_publish()?;
-    result
-}
-
-pub(crate) fn format_with_request(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    source: &str,
-) -> Result<String, FormatError> {
-    format_file_with_request(request, db, "<format>", source)
-}
-
-/// Formats a named file within a shared compiler request.
-pub fn format_file_with_request(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    path: &str,
-    source: &str,
-) -> Result<String, FormatError> {
-    db.with_database(|db| format_file_in(request, db, path, source))
-}
-
-fn format_file_in(
-    request: &CompilerRequest,
-    db: &dyn crate::db::Db,
-    path: &str,
-    source: &str,
-) -> Result<String, FormatError> {
-    #[cfg(feature = "stack-profile")]
-    crate::stack_profile::sample("fmt.build");
-    request.admit_source(path, source)?;
-    request.control().work(1)?;
-    request.control().work(2)?;
-    let input = SourceFile::new(
-        request,
-        db,
-        request.control().copy_text(path)?,
-        request.control().copy_text(source)?,
-    )?;
-    let lexed = request.lex(db, input)?;
-    let parsed = request.parse(db, input)?;
-    let meter = request.control();
-    if scan::trim(meter, source)?.is_empty() {
-        meter.work(u64::from(!source.is_empty()))?;
-        return Ok(copy_owned_text(meter, source)?);
-    }
-    let diagnostics = crate::syntax::diagnostics_with_budget(meter, &lexed, &parsed)?;
-    if !diagnostics.is_empty() {
-        return Err(FormatError::Diagnostics(diagnostics));
-    }
-    let mut builder = Builder {
-        meter,
-        source,
-        lexed: &lexed,
-        tree: &parsed.tree,
-        arena: Arena::new(meter),
-        cursor: 0,
-        emitted_any: false,
-        in_hole: false,
-        pending: Buffer::new(),
-        completed: Buffer::new(),
-    };
-    let root = builder.module()?;
-    let output = RetirementPermit::new(meter, 1)?
-        .try_create(|| builder.arena.render(root, MAX_WIDTH))?
-        .into_inner();
-    request.admit_source(path, &output)?;
-    meter.work(1)?;
-    meter.work(2)?;
-    let formatted = SourceFile::new(
-        request,
-        db,
-        request.control().copy_text(path)?,
-        request.control().copy_text(&output)?,
-    )?;
-    let output_lexed = request.lex(db, formatted)?;
-    let output_parsed = request.parse(db, formatted)?;
-    verify(
-        meter,
-        source,
-        &lexed,
-        &parsed,
-        &output,
-        &output_lexed,
-        &output_parsed,
-    )?;
-    Ok(output)
 }
 
 enum Kid {
@@ -1589,6 +1494,101 @@ impl Delims {
         self.keep_trailing_comma = keep;
         self
     }
+}
+
+/// Formats a source file. Refuses on lexical or syntax errors: a formatter that
+/// guesses at broken input rewrites programs nobody wrote.
+pub fn format(source: &str) -> Result<String, FormatError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let db = RootDatabase::default();
+    let result = format_with_request(&request, &db, source);
+    request.try_publish()?;
+    result
+}
+
+pub(crate) fn format_with_request(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    source: &str,
+) -> Result<String, FormatError> {
+    format_file_with_request(request, db, "<format>", source)
+}
+
+/// Formats a named file within a shared compiler request.
+pub fn format_file_with_request(
+    request: &CompilerRequest,
+    db: &RootDatabase,
+    path: &str,
+    source: &str,
+) -> Result<String, FormatError> {
+    db.with_database(|db| format_file_in(request, db, path, source))
+}
+
+fn format_file_in(
+    request: &CompilerRequest,
+    db: &dyn crate::db::Db,
+    path: &str,
+    source: &str,
+) -> Result<String, FormatError> {
+    #[cfg(feature = "stack-profile")]
+    crate::stack_profile::sample("fmt.build");
+    request.admit_source(path, source)?;
+    request.control().work(1)?;
+    request.control().work(2)?;
+    let input = SourceFile::new(
+        request,
+        db,
+        request.control().copy_text(path)?,
+        request.control().copy_text(source)?,
+    )?;
+    let lexed = request.lex(db, input)?;
+    let parsed = request.parse(db, input)?;
+    let meter = request.control();
+    if scan::trim(meter, source)?.is_empty() {
+        meter.work(u64::from(!source.is_empty()))?;
+        return Ok(copy_owned_text(meter, source)?);
+    }
+    let diagnostics = crate::syntax::diagnostics_with_budget(meter, &lexed, &parsed)?;
+    if !diagnostics.is_empty() {
+        return Err(FormatError::Diagnostics(diagnostics));
+    }
+    let mut builder = Builder {
+        meter,
+        source,
+        lexed: &lexed,
+        tree: &parsed.tree,
+        arena: Arena::new(meter),
+        cursor: 0,
+        emitted_any: false,
+        in_hole: false,
+        pending: Buffer::new(),
+        completed: Buffer::new(),
+    };
+    let root = builder.module()?;
+    let output = RetirementPermit::new(meter, 1)?
+        .try_create(|| builder.arena.render(root, MAX_WIDTH))?
+        .into_inner();
+    request.admit_source(path, &output)?;
+    meter.work(1)?;
+    meter.work(2)?;
+    let formatted = SourceFile::new(
+        request,
+        db,
+        request.control().copy_text(path)?,
+        request.control().copy_text(&output)?,
+    )?;
+    let output_lexed = request.lex(db, formatted)?;
+    let output_parsed = request.parse(db, formatted)?;
+    verify(
+        meter,
+        source,
+        &lexed,
+        &parsed,
+        &output,
+        &output_lexed,
+        &output_parsed,
+    )?;
+    Ok(output)
 }
 
 fn is_type(kind: K) -> bool {

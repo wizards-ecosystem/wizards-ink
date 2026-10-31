@@ -90,13 +90,6 @@ pub(crate) struct NativeScalarTask {
     pub(super) handle: Rc<NativeTaskHandle>,
 }
 
-pub(crate) enum NativeTaskStatus {
-    Running,
-    Done(NativeValue),
-    Cancelled,
-    Exited,
-}
-
 impl NativeScalarTask {
     pub(super) fn new(arena: Rc<RefCell<NativeTaskArena>>) -> Self {
         let mut arena_ref = arena.borrow_mut();
@@ -161,22 +154,6 @@ impl NativeScalarTask {
         }
     }
 
-    fn set_state(&self, state: NativeTaskState) {
-        let mut arena = self.handle.arena.borrow_mut();
-        let entry = arena.entries[self.handle.index]
-            .as_mut()
-            .expect("a live native task owns its arena entry");
-        entry.state = state;
-        if let Some(handle) = &entry.materialized {
-            *handle.borrow_mut() = match state {
-                NativeTaskState::Running(id) => TaskResult::Running(id),
-                NativeTaskState::Done(value) => TaskResult::Done(native_value(value)),
-                NativeTaskState::Cancelled => TaskResult::Cancelled,
-                NativeTaskState::Exited => TaskResult::Exited,
-            };
-        }
-    }
-
     pub(super) fn into_value(self) -> GuestValue {
         let mut arena = self.handle.arena.borrow_mut();
         let entry = arena.entries[self.handle.index]
@@ -194,6 +171,29 @@ impl NativeScalarTask {
         drop(arena);
         value
     }
+
+    fn set_state(&self, state: NativeTaskState) {
+        let mut arena = self.handle.arena.borrow_mut();
+        let entry = arena.entries[self.handle.index]
+            .as_mut()
+            .expect("a live native task owns its arena entry");
+        entry.state = state;
+        if let Some(handle) = &entry.materialized {
+            *handle.borrow_mut() = match state {
+                NativeTaskState::Running(id) => TaskResult::Running(id),
+                NativeTaskState::Done(value) => TaskResult::Done(native_value(value)),
+                NativeTaskState::Cancelled => TaskResult::Cancelled,
+                NativeTaskState::Exited => TaskResult::Exited,
+            };
+        }
+    }
+}
+
+pub(crate) enum NativeTaskStatus {
+    Running,
+    Done(NativeValue),
+    Cancelled,
+    Exited,
 }
 
 #[derive(Clone)]

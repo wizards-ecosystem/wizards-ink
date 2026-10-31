@@ -1,5 +1,6 @@
-use super::cleanup::{Cause, Failure, Observation};
 use std::collections::{BTreeSet, HashSet};
+
+use super::cleanup::{Cause, Failure, Observation};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Scenario {
@@ -45,13 +46,6 @@ struct Machine {
     scenario: Scenario,
     cleanup_parked: bool,
     steps: usize,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct Outcome {
-    pub observation: Observation,
-    pub cleanup_parked: bool,
-    pub quiescent: bool,
 }
 
 impl Machine {
@@ -307,6 +301,13 @@ impl Machine {
             }
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Outcome {
+    pub observation: Observation,
+    pub cleanup_parked: bool,
+    pub quiescent: bool,
 }
 
 pub(crate) fn outcomes(scenario: Scenario) -> Vec<Outcome> {

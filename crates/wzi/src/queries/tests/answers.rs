@@ -1,6 +1,34 @@
+use super::*;
+
 use std::fmt;
 
-use super::*;
+fn one_code_answer(
+    request: &CompilerRequest,
+    prepare: impl FnOnce(&QueryAnswer<'_>) -> Result<(), QueryError>,
+) -> Result<(), QueryError> {
+    admit_scalar_collection_owner(request)?;
+    let mut codes = Vec::new();
+    let mut capacity = 0;
+    admit_scalar_owner(request)?;
+    request.push_vec(&mut codes, &mut capacity, "code")?;
+    prepare_query_answer(request, QueryAnswer::Explained(codes), prepare)
+}
+
+fn one_explain_answer(
+    request: &CompilerRequest,
+    prepare: impl FnOnce(&QueryAnswer<'_>) -> Result<(), QueryError>,
+) -> Result<(), QueryError> {
+    admit_scalar_owner(request)?;
+    let code = request.copy_text("not-iterable")?;
+    prepare_query_answer(
+        request,
+        QueryAnswer::Explain {
+            code,
+            explanation: Some("explanation"),
+        },
+        prepare,
+    )
+}
 
 #[test]
 fn query_owned_text_has_exact_and_partial_cancellation_boundaries() {
@@ -308,34 +336,6 @@ fn semantic_rename_rejection_has_exact_and_abnormal_retirement_boundaries() {
     assert!(panic.is_err());
     assert_eq!(panicked.usage(), before);
     assert_eq!(panicked.try_publish(), Err(CompilerError::Invalidated));
-}
-
-fn one_code_answer(
-    request: &CompilerRequest,
-    prepare: impl FnOnce(&QueryAnswer<'_>) -> Result<(), QueryError>,
-) -> Result<(), QueryError> {
-    admit_scalar_collection_owner(request)?;
-    let mut codes = Vec::new();
-    let mut capacity = 0;
-    admit_scalar_owner(request)?;
-    request.push_vec(&mut codes, &mut capacity, "code")?;
-    prepare_query_answer(request, QueryAnswer::Explained(codes), prepare)
-}
-
-fn one_explain_answer(
-    request: &CompilerRequest,
-    prepare: impl FnOnce(&QueryAnswer<'_>) -> Result<(), QueryError>,
-) -> Result<(), QueryError> {
-    admit_scalar_owner(request)?;
-    let code = request.copy_text("not-iterable")?;
-    prepare_query_answer(
-        request,
-        QueryAnswer::Explain {
-            code,
-            explanation: Some("explanation"),
-        },
-        prepare,
-    )
 }
 
 #[test]

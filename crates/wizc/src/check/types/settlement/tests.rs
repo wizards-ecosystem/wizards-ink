@@ -1,30 +1,10 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
 use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-fn control(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-fn snapshot(unifier: &Unifier) -> Unifier {
-    Unifier {
-        bindings: unifier.bindings.clone(),
-        trail: unifier.trail.clone(),
-        row_trail: unifier.row_trail.clone(),
-        transactions: unifier.transactions,
-        term_heads: unifier.term_heads.clone(),
-    }
-}
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 #[derive(Clone, Copy, Debug)]
 enum Stop {
@@ -105,6 +85,28 @@ impl Budget for StopBudget {
         let admission = self.admissions.get() + 1;
         self.admissions.set(admission);
         self.stop(StopAt::Admission(admission))
+    }
+}
+
+fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn snapshot(unifier: &Unifier) -> Unifier {
+    Unifier {
+        bindings: unifier.bindings.clone(),
+        trail: unifier.trail.clone(),
+        row_trail: unifier.row_trail.clone(),
+        transactions: unifier.transactions,
+        term_heads: unifier.term_heads.clone(),
     }
 }
 

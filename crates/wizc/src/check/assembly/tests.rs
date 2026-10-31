@@ -1,7 +1,77 @@
 use super::*;
+
 use crate::check::definitions::{SourceModule, components::Projection, outline::Catalog};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::project;
+
+#[derive(Clone, Copy)]
+enum Stop {
+    Error,
+    Cancel,
+    Panic,
+}
+
+struct Stops {
+    control: CompilerControl,
+    target: Option<(bool, usize, Stop)>,
+    admissions: std::cell::Cell<usize>,
+    polls: std::cell::Cell<usize>,
+    stopped: std::cell::Cell<Option<CompilerUsage>>,
+}
+
+impl Stops {
+    fn new(target: Option<(bool, usize, Stop)>) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            target,
+            admissions: std::cell::Cell::new(0),
+            polls: std::cell::Cell::new(0),
+            stopped: std::cell::Cell::new(None),
+        }
+    }
+
+    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
+        let Some((wanted_admission, wanted_index, kind)) = self.target else {
+            return Ok(());
+        };
+        if admission != wanted_admission || index != wanted_index {
+            return Ok(());
+        }
+        self.stopped.set(Some(self.control.usage()));
+        match kind {
+            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            Stop::Cancel => {
+                self.control.cancel_handle().cancel();
+                self.control.poll()
+            }
+            Stop::Panic => panic!("injected body-result stop"),
+        }
+    }
+}
+
+impl Budget for Stops {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        let index = self.polls.get() + 1;
+        self.polls.set(index);
+        self.stop(false, index)?;
+        self.control.poll()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let index = self.admissions.get() + 1;
+        self.admissions.set(index);
+        self.stop(true, index)
+    }
+}
 
 #[test]
 fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
@@ -246,74 +316,5 @@ fn conformance_body_edit_retains_fresh_coordinate_and_binding_identities() {
         for (reused, fresh) in reused.spans.iter().zip(&fresh.spans) {
             assert_eq!((reused.source, reused.target), (fresh.source, fresh.target));
         }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct Stops {
-    control: CompilerControl,
-    target: Option<(bool, usize, Stop)>,
-    admissions: std::cell::Cell<usize>,
-    polls: std::cell::Cell<usize>,
-    stopped: std::cell::Cell<Option<CompilerUsage>>,
-}
-
-impl Stops {
-    fn new(target: Option<(bool, usize, Stop)>) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            target,
-            admissions: std::cell::Cell::new(0),
-            polls: std::cell::Cell::new(0),
-            stopped: std::cell::Cell::new(None),
-        }
-    }
-
-    fn stop(&self, admission: bool, index: usize) -> Result<(), CompilerError> {
-        let Some((wanted_admission, wanted_index, kind)) = self.target else {
-            return Ok(());
-        };
-        if admission != wanted_admission || index != wanted_index {
-            return Ok(());
-        }
-        self.stopped.set(Some(self.control.usage()));
-        match kind {
-            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Stop::Cancel => {
-                self.control.cancel_handle().cancel();
-                self.control.poll()
-            }
-            Stop::Panic => panic!("injected body-result stop"),
-        }
-    }
-}
-
-impl Budget for Stops {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        let index = self.polls.get() + 1;
-        self.polls.set(index);
-        self.stop(false, index)?;
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        let index = self.admissions.get() + 1;
-        self.admissions.set(index);
-        self.stop(true, index)
     }
 }

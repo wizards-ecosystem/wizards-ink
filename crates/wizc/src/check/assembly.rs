@@ -1,5 +1,8 @@
 use std::sync::{Arc, Weak};
 
+use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
+
 use super::definitions::{
     components::{CoordinateData, Coordinates},
     outline::{Catalog, InitialCatalog},
@@ -7,8 +10,6 @@ use super::definitions::{
 };
 use super::transaction::retire::{self, Retirement};
 use super::world::World;
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
-use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
 pub(super) struct AssemblyInputs {
     world: Weak<World>,

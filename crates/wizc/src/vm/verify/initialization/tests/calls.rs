@@ -36,6 +36,30 @@ fn inout_program(code: Vec<Op>) -> Program {
     program
 }
 
+fn closure_program(captures: Vec<CaptureSrc>, result: Reg) -> Program {
+    let mut program = program(2, 1, vec![Op::Closure(1, BodyId(1), 0), Op::Return(result)]);
+    let site = ClosureId::new(ItemId::Main, 0);
+    let mut closure = body(1, 0, vec![Op::Unit(0), Op::Return(0)]);
+    closure.site = Some((ModuleId(0), site));
+    closure.captures = captures
+        .iter()
+        .map(|source| crate::vm::code::CaptureDecl {
+            storage: match source {
+                CaptureSrc::Shared(Root::Local(_))
+                | CaptureSrc::Boxed(Root::Local(_))
+                | CaptureSrc::Shared(Root::Capture(_))
+                | CaptureSrc::Boxed(Root::Capture(_)) => crate::vm::code::CaptureStorage::Cell,
+                _ => crate::vm::code::CaptureStorage::Snapshot,
+            },
+            ownership: crate::vm::code::OwnershipClass::Counted,
+        })
+        .collect();
+    program.bodies.push(closure);
+    program.closure_bodies.insert((0, site), BodyId(1));
+    program.captures.push(captures);
+    program
+}
+
 #[test]
 fn calls_initialize_only_writeback_arguments_before_consuming_the_window() {
     let call = Op::Call(3, Callee::Fn(FnId(1)), 1, 2, 1);
@@ -128,30 +152,6 @@ fn a_writeback_parameter_cannot_name_multiple_destinations() {
             invariant: "a writeback parameter has one destination",
         })
     );
-}
-
-fn closure_program(captures: Vec<CaptureSrc>, result: Reg) -> Program {
-    let mut program = program(2, 1, vec![Op::Closure(1, BodyId(1), 0), Op::Return(result)]);
-    let site = ClosureId::new(ItemId::Main, 0);
-    let mut closure = body(1, 0, vec![Op::Unit(0), Op::Return(0)]);
-    closure.site = Some((ModuleId(0), site));
-    closure.captures = captures
-        .iter()
-        .map(|source| crate::vm::code::CaptureDecl {
-            storage: match source {
-                CaptureSrc::Shared(Root::Local(_))
-                | CaptureSrc::Boxed(Root::Local(_))
-                | CaptureSrc::Shared(Root::Capture(_))
-                | CaptureSrc::Boxed(Root::Capture(_)) => crate::vm::code::CaptureStorage::Cell,
-                _ => crate::vm::code::CaptureStorage::Snapshot,
-            },
-            ownership: crate::vm::code::OwnershipClass::Counted,
-        })
-        .collect();
-    program.bodies.push(closure);
-    program.closure_bodies.insert((0, site), BodyId(1));
-    program.captures.push(captures);
-    program
 }
 
 #[test]

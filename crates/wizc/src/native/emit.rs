@@ -1,3 +1,11 @@
+mod arithmetic;
+mod collections;
+mod trees;
+
+pub(super) use arithmetic::{native_number, native_numeric};
+pub(super) use collections::emit_int_list_guard;
+pub(super) use trees::{direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate};
+
 use std::collections::HashMap;
 
 use cranelift::codegen::ir::{FuncRef, MemFlagsData};
@@ -25,21 +33,13 @@ use super::{
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT,
     SLOT_UNINIT, STATUS_FINISHED, STATUS_SPAWN, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarKind,
 };
-
-mod arithmetic;
-mod collections;
-mod trees;
-
 use arithmetic::{
     FloatOp, emit_div, emit_div_imm, emit_equality, emit_float, emit_numeric, emit_ordering,
 };
-pub(super) use arithmetic::{native_number, native_numeric};
-pub(super) use collections::emit_int_list_guard;
 use collections::{
     borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_push, emit_int_list_read,
     emit_int_list_write, emit_int_map_write, emit_release_register, resize_integer,
 };
-pub(super) use trees::{direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate};
 use trees::{
     emit_field_path_helper, emit_tree_construct, emit_tree_construct_schema,
     emit_tree_field_is_scalar, emit_tree_is_variant, emit_tree_project,
@@ -80,6 +80,35 @@ pub(super) struct EmitContext<'regs> {
     pub(super) machine_stride: usize,
     pub(super) entries: &'regs [bool],
     pub(super) direct: bool,
+}
+
+/// Where native control lands: a loop region's guarded entry when the edge
+/// enters that region from outside it, a loop header's preheader when the edge
+/// runs forward to it, and the target's own block otherwise. Every way into a
+/// loop except its back edges meets in the preheader, so the header carries
+/// only what the loop changes.
+#[derive(Clone, Copy)]
+pub(super) struct Targets<'blocks> {
+    pub(super) blocks: &'blocks [Block],
+    pub(super) preheaders: &'blocks [Option<Block>],
+    pub(super) guarded: &'blocks [Option<Block>],
+    pub(super) regions: &'blocks [usize],
+}
+
+impl Targets<'_> {
+    fn get(&self, from: usize, to: usize) -> Option<Block> {
+        let block = *self.blocks.get(to)?;
+        Some(match self.guarded[to] {
+            Some(entry) if self.regions[from] != self.regions[to] => entry,
+            _ if to > from => self.preheaders[to].unwrap_or(block),
+            _ => block,
+        })
+    }
+
+    fn branch(&self, from: usize, target: u32) -> Result<Block, String> {
+        self.get(from, target as usize)
+            .ok_or_else(|| format!("branch target {target} is outside its body"))
+    }
 }
 
 pub(super) fn emit_op(
@@ -1197,21 +1226,64 @@ pub(super) fn emit_vm_fallback(
     emit_vm_exit(builder, regs, exit, pc, STATUS_VM_FALLBACK);
 }
 
-/// Leaves compiled code for the VM to run `pc`, with `status` saying why.
-fn emit_vm_exit(
+pub(super) fn fallback_if(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
+    condition: Value,
     exit: Value,
     pc: usize,
-    status: u32,
 ) {
-    regs.spill_published(builder, pc);
-    regs.spill_fuel(builder, exit);
-    let pc = builder.ins().iconst(types::I32, pc as i64);
-    store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, status as i64);
-    store_exit(builder, exit, EXIT_STATUS, status);
-    regs.return_control(builder);
+    exit_if(builder, regs, condition, exit, pc, STATUS_VM_FALLBACK);
+}
+
+pub(super) fn load_reg(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    reg: Reg,
+) -> Value {
+    regs.value(builder, reg)
+}
+
+pub(super) fn load_tag(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    reg: Reg,
+) -> Value {
+    regs.tag(builder, reg)
+}
+
+pub(super) fn store_tagged(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    reg: Reg,
+    value: Value,
+    tag: Value,
+) {
+    regs.set(builder, reg, value, tag);
+}
+
+pub(super) fn clear_reg(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) {
+    regs.clear(builder, reg);
+}
+
+pub(super) fn store_exit(
+    builder: &mut FunctionBuilder<'_>,
+    exit: Value,
+    offset: i32,
+    value: Value,
+) {
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), value, exit, offset);
+}
+
+pub(super) fn initialized_offset(reg: Reg) -> i32 {
+    register_offset(reg) + size_of::<i64>() as i32
+}
+
+pub(super) fn register_offset(reg: Reg) -> i32 {
+    i32::try_from(reg as i64 * size_of::<i64>() as i64 * 2)
+        .expect("a body register offset fits i32")
 }
 
 /// Calls a helper that works on the state's own register window. A direct
@@ -1234,228 +1306,15 @@ fn emit_helper_call(
     emit_register_helper_call(builder, regs, affected, helper, args, exit, pc);
 }
 
-/// A direct call's return: the result in machine registers when the frame
-/// owns nothing else and the result is one its caller can hold, and the
-/// trampoline's return from the resumable entry otherwise.
-fn emit_direct_return(
+fn store_reg(
     builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
+    regs: &NativeRegisters,
     reg: Reg,
+    value: Value,
+    kind: ScalarKind,
 ) {
-    let EmitContext {
-        regs, exit, body, ..
-    } = context;
-    let value = load_reg(builder, regs, reg);
-    let tag = load_tag(builder, regs, reg);
-    let deliverable = match (
-        body.result_scalar,
-        context.tree_results[regs.body_id.0 as usize],
-    ) {
-        (Some(kind), _) => {
-            builder
-                .ins()
-                .icmp_imm_s(IntCC::Equal, tag, ScalarKind::from(kind).tag())
-        }
-        (None, true) => builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT),
-        (None, false) => emit_tag_in(builder, tag, &OWNED_TAGS),
-    };
-    let undeliverable = builder.ins().icmp_imm_s(IntCC::Equal, deliverable, 0);
-    regs.handoff_if(builder, undeliverable, exit, pc);
-    for other in 0..body.registers {
-        if other == reg
-            || !regs.published[pc][other as usize]
-            || direct_scalar_kind_at(context, pc, other).is_some()
-        {
-            continue;
-        }
-        let tag = load_tag(builder, regs, other);
-        let owns = emit_owns_heap_value(builder, tag);
-        regs.handoff_if(builder, owns, exit, pc);
-    }
-    regs.return_value(builder, value, tag);
-}
-
-fn emit_register_helper_call(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    affected: &[Reg],
-    helper: FuncRef,
-    args: &[Value],
-    exit: Value,
-    pc: usize,
-) {
-    regs.spill(builder, affected.iter().copied());
-    let call = builder.ins().call(helper, args);
-    let status = builder.inst_results(call)[0];
-    let failed = builder
-        .ins()
-        .icmp_imm_s(IntCC::NotEqual, status, HELPER_SUCCESS as i64);
-    fallback_if(builder, regs, failed, exit, pc);
-    regs.reload(builder, affected.iter().copied());
-}
-
-fn emit_backedge(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
-    target: Block,
-    target_pc: u32,
-    live: &[bool],
-) {
-    let fuel = regs.fuel(builder);
-    let remaining = builder.ins().iadd_imm_s(fuel, -1);
-    regs.set_fuel(builder, remaining);
-    let exhausted = builder.ins().icmp_imm_s(IntCC::Equal, remaining, 0);
-    let yielded = builder.create_block();
-    let continued = builder.create_block();
-    builder.ins().brif(exhausted, yielded, &[], continued, &[]);
-
-    builder.switch_to_block(yielded);
-    regs.spill_live(builder, live);
-    regs.spill_fuel(builder, exit);
-    let pc = builder.ins().iconst(types::I32, target_pc as i64);
-    store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, STATUS_YIELDED as i64);
-    store_exit(builder, exit, EXIT_STATUS, status);
-    regs.return_control(builder);
-
-    builder.switch_to_block(continued);
-    builder.ins().jump(target, &[]);
-}
-
-/// Terminal traps publish owners and operands of their active cleanup plan.
-fn trap_if(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    condition: Value,
-    pc: usize,
-    kind: NativeTrapKind,
-) {
-    let EmitContext { regs, exit, .. } = context;
-    let trapped = builder.create_block();
-    let continued = builder.create_block();
-    builder.ins().brif(condition, trapped, &[], continued, &[]);
-    builder.switch_to_block(trapped);
-    regs.spill_live(builder, &regs.unwind[pc]);
-    regs.spill_fuel(builder, exit);
-    regs.store_trap_body(builder, exit);
-    let kind = builder.ins().iconst(types::I32, kind as i64);
-    store_exit(builder, exit, EXIT_TRAP, kind);
-    let pc = builder.ins().iconst(types::I32, pc as i64);
-    store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, STATUS_FINISHED as i64);
-    store_exit(builder, exit, EXIT_STATUS, status);
-    regs.return_control(builder);
-    builder.switch_to_block(continued);
-}
-
-pub(super) fn fallback_if(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    condition: Value,
-    exit: Value,
-    pc: usize,
-) {
-    exit_if(builder, regs, condition, exit, pc, STATUS_VM_FALLBACK);
-}
-
-fn exit_if(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    condition: Value,
-    exit: Value,
-    pc: usize,
-    status: u32,
-) {
-    let fallback = builder.create_block();
-    let continued = builder.create_block();
-    builder.ins().brif(condition, fallback, &[], continued, &[]);
-    builder.switch_to_block(fallback);
-    emit_vm_exit(builder, regs, exit, pc, status);
-    builder.switch_to_block(continued);
-}
-
-/// The register copy a fused struct projection absorbed, lowered as `emit_op` lowers it.
-fn emit_scalar_shuffle(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, pc: usize) {
-    let (dst, src, take) = match context.body.code[pc] {
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => (dst, src, false),
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) => (dst, src, true),
-        op => unreachable!("fused struct projections absorb only register copies, not {op:?}"),
-    };
-    copy_reg(builder, context, pc, dst, src, take);
+    let tag = builder.ins().iconst(types::I64, kind.tag());
+    store_tagged(builder, regs, reg, value, tag);
 }
 
 fn copy_reg(
@@ -1590,49 +1449,110 @@ fn copy_reg(
     store_tagged(builder, regs, dst, value, tag);
 }
 
-/// Where native control lands: a loop region's guarded entry when the edge
-/// enters that region from outside it, a loop header's preheader when the edge
-/// runs forward to it, and the target's own block otherwise. Every way into a
-/// loop except its back edges meets in the preheader, so the header carries
-/// only what the loop changes.
-#[derive(Clone, Copy)]
-pub(super) struct Targets<'blocks> {
-    pub(super) blocks: &'blocks [Block],
-    pub(super) preheaders: &'blocks [Option<Block>],
-    pub(super) guarded: &'blocks [Option<Block>],
-    pub(super) regions: &'blocks [usize],
+/// The register copy a fused struct projection absorbed, lowered as `emit_op` lowers it.
+fn emit_scalar_shuffle(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, pc: usize) {
+    let (dst, src, take) = match context.body.code[pc] {
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) => (dst, src, false),
+        Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => (dst, src, true),
+        op => unreachable!("fused struct projections absorb only register copies, not {op:?}"),
+    };
+    copy_reg(builder, context, pc, dst, src, take);
 }
 
-impl Targets<'_> {
-    fn get(&self, from: usize, to: usize) -> Option<Block> {
-        let block = *self.blocks.get(to)?;
-        Some(match self.guarded[to] {
-            Some(entry) if self.regions[from] != self.regions[to] => entry,
-            _ if to > from => self.preheaders[to].unwrap_or(block),
-            _ => block,
-        })
-    }
-
-    fn branch(&self, from: usize, target: u32) -> Result<Block, String> {
-        self.get(from, target as usize)
-            .ok_or_else(|| format!("branch target {target} is outside its body"))
-    }
-}
-
-pub(super) fn load_reg(
+/// Terminal traps publish owners and operands of their active cleanup plan.
+fn trap_if(
     builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    reg: Reg,
-) -> Value {
-    regs.value(builder, reg)
-}
-
-pub(super) fn load_tag(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    reg: Reg,
-) -> Value {
-    regs.tag(builder, reg)
+    context: EmitContext<'_>,
+    condition: Value,
+    pc: usize,
+    kind: NativeTrapKind,
+) {
+    let EmitContext { regs, exit, .. } = context;
+    let trapped = builder.create_block();
+    let continued = builder.create_block();
+    builder.ins().brif(condition, trapped, &[], continued, &[]);
+    builder.switch_to_block(trapped);
+    regs.spill_live(builder, &regs.unwind[pc]);
+    regs.spill_fuel(builder, exit);
+    regs.store_trap_body(builder, exit);
+    let kind = builder.ins().iconst(types::I32, kind as i64);
+    store_exit(builder, exit, EXIT_TRAP, kind);
+    let pc = builder.ins().iconst(types::I32, pc as i64);
+    store_exit(builder, exit, EXIT_PC, pc);
+    let status = builder.ins().iconst(types::I32, STATUS_FINISHED as i64);
+    store_exit(builder, exit, EXIT_STATUS, status);
+    regs.return_control(builder);
+    builder.switch_to_block(continued);
 }
 
 fn load_float(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) -> Value {
@@ -1647,47 +1567,127 @@ fn store_float(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: R
     store_reg(builder, regs, reg, bits, ScalarKind::Float);
 }
 
-fn store_reg(
+fn emit_backedge(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
-    reg: Reg,
-    value: Value,
-    kind: ScalarKind,
-) {
-    let tag = builder.ins().iconst(types::I64, kind.tag());
-    store_tagged(builder, regs, reg, value, tag);
-}
-
-pub(super) fn store_tagged(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    reg: Reg,
-    value: Value,
-    tag: Value,
-) {
-    regs.set(builder, reg, value, tag);
-}
-
-pub(super) fn clear_reg(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) {
-    regs.clear(builder, reg);
-}
-
-pub(super) fn store_exit(
-    builder: &mut FunctionBuilder<'_>,
     exit: Value,
-    offset: i32,
-    value: Value,
+    target: Block,
+    target_pc: u32,
+    live: &[bool],
 ) {
-    builder
+    let fuel = regs.fuel(builder);
+    let remaining = builder.ins().iadd_imm_s(fuel, -1);
+    regs.set_fuel(builder, remaining);
+    let exhausted = builder.ins().icmp_imm_s(IntCC::Equal, remaining, 0);
+    let yielded = builder.create_block();
+    let continued = builder.create_block();
+    builder.ins().brif(exhausted, yielded, &[], continued, &[]);
+
+    builder.switch_to_block(yielded);
+    regs.spill_live(builder, live);
+    regs.spill_fuel(builder, exit);
+    let pc = builder.ins().iconst(types::I32, target_pc as i64);
+    store_exit(builder, exit, EXIT_PC, pc);
+    let status = builder.ins().iconst(types::I32, STATUS_YIELDED as i64);
+    store_exit(builder, exit, EXIT_STATUS, status);
+    regs.return_control(builder);
+
+    builder.switch_to_block(continued);
+    builder.ins().jump(target, &[]);
+}
+
+/// A direct call's return: the result in machine registers when the frame
+/// owns nothing else and the result is one its caller can hold, and the
+/// trampoline's return from the resumable entry otherwise.
+fn emit_direct_return(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    reg: Reg,
+) {
+    let EmitContext {
+        regs, exit, body, ..
+    } = context;
+    let value = load_reg(builder, regs, reg);
+    let tag = load_tag(builder, regs, reg);
+    let deliverable = match (
+        body.result_scalar,
+        context.tree_results[regs.body_id.0 as usize],
+    ) {
+        (Some(kind), _) => {
+            builder
+                .ins()
+                .icmp_imm_s(IntCC::Equal, tag, ScalarKind::from(kind).tag())
+        }
+        (None, true) => builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT),
+        (None, false) => emit_tag_in(builder, tag, &OWNED_TAGS),
+    };
+    let undeliverable = builder.ins().icmp_imm_s(IntCC::Equal, deliverable, 0);
+    regs.handoff_if(builder, undeliverable, exit, pc);
+    for other in 0..body.registers {
+        if other == reg
+            || !regs.published[pc][other as usize]
+            || direct_scalar_kind_at(context, pc, other).is_some()
+        {
+            continue;
+        }
+        let tag = load_tag(builder, regs, other);
+        let owns = emit_owns_heap_value(builder, tag);
+        regs.handoff_if(builder, owns, exit, pc);
+    }
+    regs.return_value(builder, value, tag);
+}
+
+/// Leaves compiled code for the VM to run `pc`, with `status` saying why.
+fn emit_vm_exit(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    exit: Value,
+    pc: usize,
+    status: u32,
+) {
+    regs.spill_published(builder, pc);
+    regs.spill_fuel(builder, exit);
+    let pc = builder.ins().iconst(types::I32, pc as i64);
+    store_exit(builder, exit, EXIT_PC, pc);
+    let status = builder.ins().iconst(types::I32, status as i64);
+    store_exit(builder, exit, EXIT_STATUS, status);
+    regs.return_control(builder);
+}
+
+fn exit_if(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    condition: Value,
+    exit: Value,
+    pc: usize,
+    status: u32,
+) {
+    let fallback = builder.create_block();
+    let continued = builder.create_block();
+    builder.ins().brif(condition, fallback, &[], continued, &[]);
+    builder.switch_to_block(fallback);
+    emit_vm_exit(builder, regs, exit, pc, status);
+    builder.switch_to_block(continued);
+}
+
+fn emit_register_helper_call(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    affected: &[Reg],
+    helper: FuncRef,
+    args: &[Value],
+    exit: Value,
+    pc: usize,
+) {
+    regs.spill(builder, affected.iter().copied());
+    let call = builder.ins().call(helper, args);
+    let status = builder.inst_results(call)[0];
+    let failed = builder
         .ins()
-        .store(MemFlagsData::trusted(), value, exit, offset);
-}
-
-pub(super) fn register_offset(reg: Reg) -> i32 {
-    i32::try_from(reg as i64 * size_of::<i64>() as i64 * 2)
-        .expect("a body register offset fits i32")
-}
-
-pub(super) fn initialized_offset(reg: Reg) -> i32 {
-    register_offset(reg) + size_of::<i64>() as i32
+        .icmp_imm_s(IntCC::NotEqual, status, HELPER_SUCCESS as i64);
+    fallback_if(builder, regs, failed, exit, pc);
+    regs.reload(builder, affected.iter().copied());
 }

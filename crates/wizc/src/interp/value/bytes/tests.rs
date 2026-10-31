@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::interp::heap::{counters, reset_counters, stop_counters};
 
 #[test]

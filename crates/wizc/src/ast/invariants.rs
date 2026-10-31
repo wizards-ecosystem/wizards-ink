@@ -1,9 +1,7 @@
-use super::*;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-#[cfg(test)]
-mod tests;
+use super::*;
 
 struct Arena<'source> {
     source: &'source str,
@@ -528,3 +526,6 @@ pub(crate) fn check(
     budget.poll()?;
     Ok(true)
 }
+
+#[cfg(test)]
+mod tests;

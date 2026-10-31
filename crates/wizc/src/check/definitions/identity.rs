@@ -104,29 +104,12 @@ impl Identity {
     }
 }
 
-pub(in crate::check) fn owned_text(
-    budget: &dyn Budget,
-    value: &str,
-) -> Result<String, CompilerError> {
-    budget.nodes(1)?;
-    let owner = RetirementPermit::new(budget, 1)?;
-    let value = copy_text(budget, value)?;
-    Ok(owner.create(|| value).into_inner())
-}
-
 impl Retirement for Identity {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::record(
             budget,
             [&self.module, &self.name, &self.owner, &self.dispatch],
         )
-    }
-}
-
-impl Retirement for Arc<Identity> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
     }
 }
 
@@ -151,16 +134,6 @@ pub(in crate::check) struct DefinitionKeys {
     pub(in crate::check) interfaces: Vec<Arc<Identity>>,
     pub(in crate::check) conformances: Vec<Arc<Identity>>,
     pub(in crate::check) effects: Vec<Arc<Identity>>,
-}
-
-pub(in crate::check) fn source_slice<'text>(
-    budget: &dyn Budget,
-    text: &'text str,
-    span: crate::span::Span,
-) -> Result<&'text str, CompilerError> {
-    budget.work(1)?;
-    text.get(span.start as usize..span.end as usize)
-        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
 }
 
 impl DefinitionKeys {
@@ -358,22 +331,6 @@ pub(super) struct Mappings<T: Copy + retire::FixedRetirement + Retirement> {
     values: std::cell::RefCell<Option<MappingValues<T>>>,
 }
 
-struct MappingValues<T: Copy + retire::FixedRetirement + Retirement> {
-    entries: std::collections::HashMap<usize, (Arc<Identity>, Option<T>)>,
-    capacity: u64,
-}
-
-struct MappingLease<'owner, T: Copy + retire::FixedRetirement + Retirement> {
-    owner: &'owner Mappings<T>,
-    value: Option<MappingValues<T>>,
-}
-
-impl<T: Copy + retire::FixedRetirement + Retirement> Drop for MappingLease<'_, T> {
-    fn drop(&mut self) {
-        *self.owner.values.borrow_mut() = self.value.take();
-    }
-}
-
 impl<T: Copy + retire::FixedRetirement + Retirement> Mappings<T> {
     pub(super) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(2)?;
@@ -449,4 +406,47 @@ impl<T: Copy + retire::FixedRetirement + Retirement> Retirement for Mappings<T> 
             None => Err(budget.stop_error(CompilerError::Invalidated)),
         }
     }
+}
+
+struct MappingValues<T: Copy + retire::FixedRetirement + Retirement> {
+    entries: std::collections::HashMap<usize, (Arc<Identity>, Option<T>)>,
+    capacity: u64,
+}
+
+struct MappingLease<'owner, T: Copy + retire::FixedRetirement + Retirement> {
+    owner: &'owner Mappings<T>,
+    value: Option<MappingValues<T>>,
+}
+
+impl<T: Copy + retire::FixedRetirement + Retirement> Drop for MappingLease<'_, T> {
+    fn drop(&mut self) {
+        *self.owner.values.borrow_mut() = self.value.take();
+    }
+}
+
+impl Retirement for Arc<Identity> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        budget.work(1)?;
+        retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
+    }
+}
+
+pub(in crate::check) fn owned_text(
+    budget: &dyn Budget,
+    value: &str,
+) -> Result<String, CompilerError> {
+    budget.nodes(1)?;
+    let owner = RetirementPermit::new(budget, 1)?;
+    let value = copy_text(budget, value)?;
+    Ok(owner.create(|| value).into_inner())
+}
+
+pub(in crate::check) fn source_slice<'text>(
+    budget: &dyn Budget,
+    text: &'text str,
+    span: crate::span::Span,
+) -> Result<&'text str, CompilerError> {
+    budget.work(1)?;
+    text.get(span.start as usize..span.end as usize)
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
 }

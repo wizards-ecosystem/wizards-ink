@@ -28,36 +28,6 @@ mod shrink;
 use wizc::syntax;
 use wizc::{check, fmt, lower, project};
 
-fn format_source(source: &str) -> Result<String, Vec<wizc::diagnostics::Diagnostic>> {
-    match fmt::format(source) {
-        Ok(formatted) => Ok(formatted),
-        Err(fmt::FormatError::Diagnostics(diagnostics)) => Err(diagnostics),
-        Err(fmt::FormatError::Compiler(error)) => panic!("{error}"),
-    }
-}
-
-/// splitmix64: the generator the interpreter seeds its randomness with, so a
-/// failing case reproduces from its seed and nothing else.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-
-    fn pick<'from>(&mut self, from: &[&'from str]) -> &'from str {
-        from[self.below(from.len())]
-    }
-}
-
 /// Wizzy's own vocabulary, in an order nobody meant.
 ///
 /// Real tokens rather than random bytes: a lexer rejects `\u{1}` in one branch
@@ -157,10 +127,31 @@ const PIECES: &[&str] = &[
     "/// d\n",
 ];
 
-/// Soup, in the pieces it was made of, so a failure can be narrowed to the
-/// few that cause it rather than reported as the hundred that surround them.
-fn source(rng: &mut Rng, pieces: usize) -> Vec<&'static str> {
-    (0..pieces).map(|_| rng.pick(PIECES)).collect()
+/// Seeds, not a count: each names a run that can be re-run on its own.
+const SEEDS: &[u64] = &[
+    1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597,
+];
+
+/// splitmix64: the generator the interpreter seeds its randomness with, so a
+/// failing case reproduces from its seed and nothing else.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+
+    fn pick<'from>(&mut self, from: &[&'from str]) -> &'from str {
+        from[self.below(from.len())]
+    }
 }
 
 /// One part of a generated program. `main` holds the statements and the items
@@ -169,6 +160,20 @@ fn source(rng: &mut Rng, pieces: usize) -> Vec<&'static str> {
 enum Piece {
     Item(String),
     Stmt(String),
+}
+
+fn format_source(source: &str) -> Result<String, Vec<wizc::diagnostics::Diagnostic>> {
+    match fmt::format(source) {
+        Ok(formatted) => Ok(formatted),
+        Err(fmt::FormatError::Diagnostics(diagnostics)) => Err(diagnostics),
+        Err(fmt::FormatError::Compiler(error)) => panic!("{error}"),
+    }
+}
+
+/// Soup, in the pieces it was made of, so a failure can be narrowed to the
+/// few that cause it rather than reported as the hundred that surround them.
+fn source(rng: &mut Rng, pieces: usize) -> Vec<&'static str> {
+    (0..pieces).map(|_| rng.pick(PIECES)).collect()
 }
 
 /// A program that parses, and means nothing.
@@ -326,11 +331,6 @@ fn front_end(text: &str) -> String {
     .expect("the compiler thread finishes")
 }
 
-/// Seeds, not a count: each names a run that can be re-run on its own.
-const SEEDS: &[u64] = &[
-    1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597,
-];
-
 /// Whether the formatter accepts this text and formatting it again is a
 /// no-op. Text it refuses outright is not a failure of either property, so it
 /// answers `true`: there is nothing here for the shrinker to keep.
@@ -350,6 +350,64 @@ fn formats_the_same_way_twice(text: &str) -> bool {
 /// is already failing.
 fn survives_intact(text: &str) -> bool {
     std::panic::catch_unwind(|| front_end(text) == text).unwrap_or(false)
+}
+
+/// Every comment in the output is the last thing on its line.
+///
+/// A `//` comment runs to the end of its line, so anything the formatter emits
+/// after one on the same line is *inside* it: code commented out by the tool
+/// that was asked to lay it out. Three of those were found by hand in one
+/// audit: a list's separating comma, a chain's next link, and a binary
+/// operator. This is the property they all break, checked by lexing the output
+/// rather than by looking for the three shapes that happened to be found.
+fn comments_end_their_lines(text: &str) -> bool {
+    let lexed = syntax::lex(text).unwrap();
+    let mut after_comment = false;
+    for token in &lexed.tokens {
+        use wizc::syntax::token::TokenKind as T;
+        match token.kind {
+            T::Comment | T::DocComment => after_comment = true,
+            T::Newline | T::Eof => after_comment = false,
+            T::Whitespace => {}
+            _ if after_comment => return false,
+            _ => {}
+        }
+    }
+    true
+}
+
+/// A comment written on its own line stays on its own line.
+///
+/// Which line a comment sits on is what it appears to document, so a formatter
+/// that lifts one onto the line above has rewritten what the author said. One
+/// did: a `// note` above a block's first statement came back on the block's
+/// opening brace.
+fn own_line_comments_stay_on_their_own_line(before: &str, after: &str) -> bool {
+    fn own_line(text: &str) -> Vec<String> {
+        let lexed = syntax::lex(text).unwrap();
+        let mut out = Vec::new();
+        let mut fresh = true;
+        for token in &lexed.tokens {
+            use wizc::syntax::token::TokenKind as T;
+            match token.kind {
+                T::Comment | T::DocComment => {
+                    if fresh {
+                        out.push(
+                            text[token.span.start as usize..token.span.end as usize].to_string(),
+                        );
+                    }
+                    fresh = false;
+                }
+                T::Newline => fresh = true,
+                T::Whitespace => {}
+                _ => fresh = false,
+            }
+        }
+        out
+    }
+    let was = own_line(before);
+    let is = own_line(after);
+    was.iter().all(|comment| is.contains(comment))
 }
 
 #[test]
@@ -529,64 +587,6 @@ fn the_checker_survives_a_program_that_did_not_parse() {
         // (There is one per module *and* one for the prelude.)
         assert!(!checked.module_tables().is_empty(), "{text:?}");
     }
-}
-
-/// Every comment in the output is the last thing on its line.
-///
-/// A `//` comment runs to the end of its line, so anything the formatter emits
-/// after one on the same line is *inside* it: code commented out by the tool
-/// that was asked to lay it out. Three of those were found by hand in one
-/// audit: a list's separating comma, a chain's next link, and a binary
-/// operator. This is the property they all break, checked by lexing the output
-/// rather than by looking for the three shapes that happened to be found.
-fn comments_end_their_lines(text: &str) -> bool {
-    let lexed = syntax::lex(text).unwrap();
-    let mut after_comment = false;
-    for token in &lexed.tokens {
-        use wizc::syntax::token::TokenKind as T;
-        match token.kind {
-            T::Comment | T::DocComment => after_comment = true,
-            T::Newline | T::Eof => after_comment = false,
-            T::Whitespace => {}
-            _ if after_comment => return false,
-            _ => {}
-        }
-    }
-    true
-}
-
-/// A comment written on its own line stays on its own line.
-///
-/// Which line a comment sits on is what it appears to document, so a formatter
-/// that lifts one onto the line above has rewritten what the author said. One
-/// did: a `// note` above a block's first statement came back on the block's
-/// opening brace.
-fn own_line_comments_stay_on_their_own_line(before: &str, after: &str) -> bool {
-    fn own_line(text: &str) -> Vec<String> {
-        let lexed = syntax::lex(text).unwrap();
-        let mut out = Vec::new();
-        let mut fresh = true;
-        for token in &lexed.tokens {
-            use wizc::syntax::token::TokenKind as T;
-            match token.kind {
-                T::Comment | T::DocComment => {
-                    if fresh {
-                        out.push(
-                            text[token.span.start as usize..token.span.end as usize].to_string(),
-                        );
-                    }
-                    fresh = false;
-                }
-                T::Newline => fresh = true,
-                T::Whitespace => {}
-                _ => fresh = false,
-            }
-        }
-        out
-    }
-    let was = own_line(before);
-    let is = own_line(after);
-    was.iter().all(|comment| is.contains(comment))
 }
 
 #[test]

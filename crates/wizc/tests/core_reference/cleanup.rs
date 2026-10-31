@@ -39,25 +39,6 @@ pub(crate) enum Case {
     PendingBlock(bool),
 }
 
-pub(crate) fn cases() -> Vec<Case> {
-    let mut cases = vec![
-        Case::NewestFirst,
-        Case::TryPropagation,
-        Case::OrdinaryWriteback,
-        Case::PanicInout,
-        Case::FailingInout,
-        Case::PendingBuiltin,
-        Case::PendingBlock(false),
-        Case::PendingBlock(true),
-    ];
-    for failing in [None, Some(0), Some(1)] {
-        for primary in [false, true] {
-            cases.push(Case::Structural { failing, primary });
-        }
-    }
-    cases
-}
-
 enum Owned {
     Resource {
         name: String,
@@ -209,6 +190,25 @@ impl Machine {
             frame.pending
         }
     }
+}
+
+pub(crate) fn cases() -> Vec<Case> {
+    let mut cases = vec![
+        Case::NewestFirst,
+        Case::TryPropagation,
+        Case::OrdinaryWriteback,
+        Case::PanicInout,
+        Case::FailingInout,
+        Case::PendingBuiltin,
+        Case::PendingBlock(false),
+        Case::PendingBlock(true),
+    ];
+    for failing in [None, Some(0), Some(1)] {
+        for primary in [false, true] {
+            cases.push(Case::Structural { failing, primary });
+        }
+    }
+    cases
 }
 
 pub(crate) fn evaluate(case: &Case) -> Observation {

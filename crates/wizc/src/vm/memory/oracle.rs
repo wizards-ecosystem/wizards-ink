@@ -1,15 +1,15 @@
 mod reference;
 
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
 use std::collections::{BTreeMap, BTreeSet};
 
-use reference::{Aggregate, Datum, Instruction, Observation, Run, Selector};
 use serde_json::{Value as Json, json};
 
 use crate::check::types::ModuleId;
 use crate::span::Span;
 use crate::vm::code::{Body, CleanupDrop, CleanupPlan, Op, PlanKind, Program, Proj, Root};
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
+use reference::{Aggregate, Datum, Instruction, Observation, Run, Selector};
 
 struct Case {
     name: String,

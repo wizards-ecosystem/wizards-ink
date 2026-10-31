@@ -7,32 +7,6 @@
 //! fact of its own: it reads what the checker already knew, which is the rule
 //! that keeps the CLI, the LSP, and the MCP server from drifting apart.
 
-use std::path::Path;
-use std::sync::Arc;
-
-use crate::RootDatabase;
-use crate::ast::{self, ExprId};
-#[doc(hidden)]
-pub use crate::check::RetainedSemanticOwners;
-use crate::check::traits::TraitSet;
-use crate::check::types::{EnumId, FnId, ModuleId, StructId, Ty};
-use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
-use crate::check::{
-    CallTarget, CaptureSource, Checked, IndexKind, NameRes, PatRes, index_projection_in,
-};
-use crate::compiler_control::materialize::{
-    Budget, OwnedText, admit_aggregate_owner, finish_owned, format_owned_text,
-    retire_aggregate_owner, retire_owned_text, retire_text, text_eq, u64_len,
-};
-use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
-pub use crate::db::ArenaCounts;
-use crate::db::{AnalysisPurpose, AnalysisRole};
-use crate::db::{ModuleFile, Program, QueryCounts, SourceFile, Versions};
-use crate::diagnostics::Diagnostic;
-use crate::project::{self, ModuleData};
-use crate::span::Span;
-use crate::syntax::token::TokenKind;
-
 mod authority_transition;
 mod diagnostics;
 mod edit;
@@ -46,6 +20,9 @@ mod retirement;
 mod sarif;
 mod view;
 
+#[doc(hidden)]
+pub use crate::check::RetainedSemanticOwners;
+pub use crate::db::ArenaCounts;
 pub use authority_transition::{
     AuthorityChange, AuthorityDelta, AuthorityTransition, CeilingChange, CeilingDelta,
     NominalAuthority, OriginDelta, PositionDelta, PublicCompatibility, TextDelta,
@@ -57,11 +34,40 @@ pub use edit::PreparedSessionEdit;
 pub use fix::MachineFixSource;
 pub use positions::SourcePositions;
 pub use prefix::{PrefixArgument, PrefixScope, PrefixSource, PrefixTypability, PrefixVerdict};
-pub use view::ProgramView;
-
 pub use rename::{FileRename, RenameError, RenameFailure, WorkspaceChange, WorkspaceEdits};
 #[doc(hidden)]
 pub use retirement::RetireWithRequest;
+pub use sarif::{
+    OwnedSarifReport, SarifReport, owned_sarif_report_with_request, sarif, sarif_failure,
+    sarif_failure_with_request, sarif_report_with_request,
+};
+pub use view::ProgramView;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use crate::RootDatabase;
+use crate::ast::{self, ExprId};
+use crate::check::traits::TraitSet;
+use crate::check::types::{EnumId, FnId, ModuleId, StructId, Ty};
+use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
+use crate::check::{
+    CallTarget, CaptureSource, Checked, IndexKind, NameRes, PatRes, index_projection_in,
+};
+use crate::compiler_control::materialize::{
+    Budget, OwnedText, admit_aggregate_owner, finish_owned, format_owned_text,
+    retire_aggregate_owner, retire_owned_text, retire_text, text_eq, u64_len,
+};
+use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::db::{AnalysisPurpose, AnalysisRole};
+use crate::db::{ModuleFile, Program, QueryCounts, SourceFile, Versions};
+use crate::diagnostics::Diagnostic;
+use crate::project::{self, ModuleData};
+use crate::span::Span;
+use crate::syntax::token::TokenKind;
+
+/// What is written into a program to ask it what belongs at a position.
+const HOLE: &str = "???";
 
 /// One open program: its sources, and everything the checker learned.
 #[derive(Debug)]
@@ -76,481 +82,6 @@ pub struct Session {
     revisions: Vec<u64>,
     complete_project: bool,
     role: AnalysisRole,
-}
-
-/// Application-owned session counts exposed to retention measurements: the
-/// module inputs, trait tables, database arenas and semantic owners reachable
-/// from its active and spare versions. Shared payloads count per owned occurrence.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-#[doc(hidden)]
-pub struct RetainedCounts {
-    pub module_inputs: usize,
-    pub trait_tables: usize,
-    pub arenas: ArenaCounts,
-    pub semantic: RetainedSemanticOwners,
-}
-
-/// Source-shaped input retained by a session's active and spare versions.
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-#[doc(hidden)]
-pub struct RetainedInputUsage {
-    pub module_occurrences: u64,
-    pub text_bytes: u64,
-}
-
-/// A point in a file, as an editor thinks of it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
-pub struct At {
-    pub line: u32,
-    pub column: u32,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct Location {
-    pub file: String,
-    pub span: Span,
-    pub start: At,
-    pub end: At,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
-pub struct FileDiagnostic {
-    pub file: String,
-    pub start: At,
-    pub end: At,
-    #[serde(flatten)]
-    pub diagnostic: Diagnostic,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum SymbolKind {
-    Binding,
-    Parameter,
-    Function,
-    Constant,
-    Struct,
-    Enum,
-    Variant,
-    Builtin,
-    Module,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct Symbol {
-    pub name: String,
-    pub kind: SymbolKind,
-    pub ty: Option<String>,
-    /// Whether it can be assigned: a `var`, or an `inout` parameter.
-    pub assignable: bool,
-    /// Authority required by the established candidate admission rule.
-    pub required: Vec<String>,
-    pub callable: Option<CallableFacts>,
-    pub declared_at: Option<Location>,
-}
-
-/// What the compiler knows about one position.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct Hover {
-    pub what: String,
-    pub ty: Option<String>,
-    pub callable: Option<CallableFacts>,
-    /// The `///` lines above whatever this is.
-    pub docs: String,
-    pub span: Option<Location>,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct FnEffects {
-    pub module: String,
-    pub function: String,
-    #[serde(rename = "pub")]
-    pub is_pub: bool,
-    /// Authority inferred from the current body.
-    pub inferred: Vec<String>,
-    /// The written authority ceiling, when the source has one.
-    pub declared: Option<Vec<String>>,
-    /// Derived behavior facts, separate from authority syntax.
-    pub behavior: Vec<String>,
-    /// Whether unresolved code makes the behavior summary incomplete.
-    pub unknown: bool,
-    /// Nominal authority origins with their provenance.
-    pub origins: Vec<CaptureOrigin>,
-    /// What its signature claims, when that is *more* than it does.
-    ///
-    /// A `pub` clause is a promise about what a function may ever do, so
-    /// reserving headroom is deliberate and legal
-    /// ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)). It is
-    /// reported here rather than as a diagnostic, because it is not a mistake,
-    /// but a reader still has to be able to see it.
-    pub reserved: Vec<String>,
-    /// Parameters this function forwards its callers' effects through.
-    pub forwards: Vec<String>,
-    /// Type parameters whose structural cleanup this function may run.
-    pub cleanup_forwards: Vec<String>,
-}
-
-/// Checked callable facts; incomplete inference is a known lower bound.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct CallableFacts {
-    pub inferred: Vec<String>,
-    pub declared: Option<Vec<String>>,
-    pub behavior: Vec<String>,
-    pub unknown: bool,
-    pub origins: Vec<CaptureOrigin>,
-    pub reserved: Vec<String>,
-    pub forwards: Vec<String>,
-    pub cleanup_forwards: Vec<String>,
-    /// For a value of function type, what its type's row says a call may
-    /// exercise, which depends on where the type is written; absent for a
-    /// declared function, whose clause says it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub row: Option<String>,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct CaptureOrigin {
-    pub module: String,
-    pub effect: String,
-    pub provenance: String,
-}
-
-/// One way to fill a hole, ranked.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct Fit {
-    /// What to write.
-    pub text: String,
-    /// `exact` when it already has the type, `refine` when calling it does.
-    pub kind: &'static str,
-    pub ty: String,
-    pub required: Vec<String>,
-    pub callable: Option<CallableFacts>,
-}
-
-/// What is written into a program to ask it what belongs at a position.
-const HOLE: &str = "???";
-
-struct MemberAccess {
-    receiver_start: u32,
-    receiver_end: u32,
-    operator: Span,
-    optional: bool,
-    qualifier: Option<MemberQualifier>,
-}
-
-struct MemberQualifier {
-    module: Option<String>,
-    module_at: u32,
-    name: String,
-    at: u32,
-}
-
-struct MapPlaceProjection {
-    ty: Ty,
-    direct: bool,
-    mutable: bool,
-}
-
-/// Every struct a type mentions, outermost first.
-#[cfg(test)]
-fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
-    let mut out = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut pending = vec![ty];
-    while let Some(ty) = pending.pop() {
-        match ty {
-            Ty::Struct(id, args) => {
-                if seen.insert(id.0) {
-                    out.push(*id);
-                }
-                pending.extend(args.iter().rev());
-            }
-            Ty::List(inner)
-            | Ty::Set(inner)
-            | Ty::Deque(inner)
-            | Ty::Heap(inner)
-            | Ty::Task(inner)
-            | Ty::Chan(inner) => pending.push(inner),
-            Ty::Map(key, value) => {
-                pending.push(value);
-                pending.push(key);
-            }
-            Ty::Tuple(items) | Ty::Enum(_, items) => {
-                pending.extend(items.iter().rev());
-            }
-            Ty::Fn(params, ret, _) => {
-                pending.push(ret);
-                pending.extend(params.iter().rev());
-            }
-            Ty::Error
-            | Ty::Never
-            | Ty::Int
-            | Ty::Float
-            | Ty::Fixed(_)
-            | Ty::Raw(_)
-            | Ty::Bool
-            | Ty::Str
-            | Ty::Bytes
-            | Ty::Param(_)
-            | Ty::Var(_) => {}
-        }
-    }
-    out
-}
-
-/// Whether a rendered type says anything.
-///
-/// `{error}` is the checker's sentinel for a type it could not work out, and
-/// a bare `_` is a hole that nothing pinned down. Neither is an answer about
-/// a position. A type with an unknown *part*, like `fn(Int) -> _`, is.
-fn settled(ty: &str) -> bool {
-    ty != "_" && !ty.contains("{error}")
-}
-
-/// Everything that bears on one gap in a program.
-///
-/// The point is *semantic* locality rather than lexical: what a reader needs
-/// to fill this hole is the declaration of the type that belongs there and the
-/// signatures of what could fill it, not whatever happens to be written
-/// nearby. Assembling that is a compiler question, so it is a compiler query
-/// ([ADR-0029](../../../docs/decisions/0029-marked-core.md); ChatLSP, OOPSLA 2024
-/// measured it beating plain retrieval).
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct HoleContext {
-    #[serde(flatten)]
-    pub hole: HoleAt,
-    /// The signature this hole is being written inside.
-    pub enclosing: Option<Definition>,
-    /// The declarations that bear on it: the expected type's own, the types
-    /// that type is built from, and everything `fits` names.
-    pub related: Vec<Definition>,
-    /// The source revision every fact here was computed against.
-    pub revision: u64,
-    pub authority: AuthorityInScope,
-    pub cleanup: CleanupInScope,
-    pub ownership: OwnershipInScope,
-    pub suspension: SuspensionAt,
-}
-
-/// Whether a position fact is complete. An unknown fact keeps what is known
-/// and names the reason it stops there.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum FactState {
-    Known,
-    Unknown,
-}
-
-/// Capture provenance of the authority the enclosing function or test exercises.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct AuthorityInScope {
-    pub state: FactState,
-    pub reason: Option<&'static str>,
-    pub origins: Vec<CaptureOrigin>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum BindingOwnership {
-    Live,
-    PartiallyMoved,
-    Moved,
-    MaybeMoved,
-    /// Borrowed through `inout`: the caller keeps ownership.
-    Borrowed,
-}
-
-/// A linear binding in scope, as the linear checker holds it at the position.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct OwnedBinding {
-    pub name: String,
-    pub ty: String,
-    pub ownership: BindingOwnership,
-    pub declared_at: Location,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct OwnershipInScope {
-    pub state: FactState,
-    pub reason: Option<&'static str>,
-    pub bindings: Vec<OwnedBinding>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum CleanupKind {
-    /// Scope exit calls the resource's `close`.
-    Close,
-    /// Scope exit cleans the value's remaining linear parts.
-    Structural,
-    /// Moved on some paths: scope exit cleans it only where it is still owned.
-    Conditional,
-}
-
-/// What scope exit must clean for one binding in scope.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct CleanupObligation {
-    pub name: String,
-    pub ty: String,
-    pub cleanup: CleanupKind,
-}
-
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct CleanupInScope {
-    pub state: FactState,
-    pub reason: Option<&'static str>,
-    pub obligations: Vec<CleanupObligation>,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SuspensionState {
-    Admissible,
-    Unknown,
-}
-
-/// Whether code written at the position may suspend.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct SuspensionAt {
-    pub state: SuspensionState,
-    pub reason: &'static str,
-}
-
-/// One declaration, as a reader of the hole would need to see it.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct Definition {
-    /// `struct User`, `fn quiet`, `enum Shape`.
-    pub what: String,
-    /// The shape, rendered the way a signature is.
-    pub signature: String,
-    /// The `///` lines above it.
-    pub docs: String,
-    pub at: Option<Location>,
-}
-
-/// Everything the compiler can say about a `???`.
-#[derive(Clone, Debug, serde::Serialize)]
-pub struct HoleAt {
-    pub at: Location,
-    pub expected: String,
-    /// What a function written here may do: the enclosing `uses` clause.
-    pub allowed_effects: Vec<String>,
-    pub in_scope: Vec<Symbol>,
-    /// Ranked: what already has the type first, then what would after a call.
-    pub fits: Vec<Fit>,
-}
-
-impl HoleAt {
-    #[doc(hidden)]
-    pub fn into_fits_with_request(
-        self,
-        request: &CompilerRequest,
-    ) -> Result<Vec<Fit>, CompilerError> {
-        retirement::take_hole_fits(request, self)
-    }
-}
-
-fn publish_default<T>(
-    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let value = work(&request)?;
-    request.try_publish()?;
-    Ok(value)
-}
-
-fn publish_default_format<T>(
-    request: &CompilerRequest,
-    result: Result<T, crate::fmt::FormatError>,
-) -> Result<T, crate::fmt::FormatError> {
-    match result {
-        Ok(value) => {
-            request.try_publish()?;
-            Ok(value)
-        }
-        Err(error @ crate::fmt::FormatError::Diagnostics(_)) => {
-            request.try_publish()?;
-            Err(error)
-        }
-        Err(error @ crate::fmt::FormatError::Compiler(_)) => Err(error),
-    }
-}
-
-pub(crate) fn publish_unbounded<T>(
-    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
-    let value = work(&request)?;
-    request.try_publish()?;
-    Ok(value)
-}
-
-fn materialize_probe_source(
-    meter: &(impl Budget + ?Sized),
-    source: &str,
-    at: usize,
-    inserted: &str,
-) -> Result<String, CompilerError> {
-    let mut probed = OwnedText::default();
-    probed.append(meter, &source[..at])?;
-    probed.append(meter, inserted)?;
-    probed.append(meter, &source[at..])?;
-    Ok(probed.into_inner())
-}
-
-fn copy_temporary_text(
-    meter: &(impl Budget + ?Sized),
-    source: &str,
-) -> Result<String, CompilerError> {
-    let mut copied = OwnedText::default();
-    copied.append(meter, source)?;
-    Ok(copied.into_inner())
-}
-
-fn copy_temporary_source_inputs(
-    meter: &(impl Budget + ?Sized),
-    path: &str,
-    source: &str,
-) -> Result<(String, String), CompilerError> {
-    let path = copy_temporary_text(meter, path)?;
-    let source = copy_temporary_text(meter, source)?;
-    Ok((path, source))
-}
-
-#[cfg(test)]
-fn collect_probe_modules(
-    request: &CompilerRequest,
-    originals: &[ModuleData],
-    selected: usize,
-    probed: String,
-    mut analyze: impl FnMut(&ModuleData, String) -> Result<ModuleData, CompilerError>,
-) -> Result<Vec<ModuleData>, CompilerError> {
-    project::admit_module_data_collection_owner(request)?;
-    let meter = request.control();
-    let mut modules = Vec::new();
-    let mut capacity = 0;
-    crate::compiler_control::materialize::reserve_vec(
-        meter,
-        &mut modules,
-        &mut capacity,
-        originals.len(),
-    )?;
-    let mut probed = Some(probed);
-    for (index, module) in originals.iter().enumerate() {
-        meter.work(1)?;
-        let source = if index == selected {
-            probed
-                .take()
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
-        } else {
-            copy_temporary_text(meter, &module.source)?
-        };
-        project::admit_module_data_owner(request)?;
-        let module = analyze(module, source)?;
-        meter.work(1)?;
-        modules.push(module);
-    }
-    Ok(modules)
 }
 
 impl Session {
@@ -620,44 +151,6 @@ impl Session {
         request: &CompilerRequest,
     ) -> Result<RetainedCounts, CompilerError> {
         self.retained_counts_in(request.control())
-    }
-
-    fn retained_counts_in(&self, budget: &dyn Budget) -> Result<RetainedCounts, CompilerError> {
-        budget.poll()?;
-        budget.nodes(2)?;
-        let semantic_owner =
-            crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
-        let result_owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
-        let published = self.versions.published(budget)?;
-        let spare = self.versions.spare(budget)?;
-        let mut semantic = semantic_owner
-            .create(RetainedSemanticOwners::default)
-            .into_inner();
-        budget.work(2)?;
-        budget.poll()?;
-        if let Some(inference) = &published.inference {
-            inference.retained_owners(budget, &mut semantic)?;
-        }
-        if let Some(inference) = spare
-            .as_ref()
-            .and_then(|version| version.inference.as_ref())
-        {
-            inference.retained_owners(budget, &mut semantic)?;
-        }
-        budget.work(3)?;
-        budget.poll()?;
-        let module_inputs = self.module_files.len();
-        let trait_tables = self.checked.world().trait_table_entries();
-        let arenas = self.db.arena_counts();
-        budget.poll()?;
-        Ok(result_owner
-            .create(|| RetainedCounts {
-                module_inputs,
-                trait_tables,
-                arenas,
-                semantic,
-            })
-            .into_inner())
     }
 
     pub fn view(&self) -> ProgramView<'_> {
@@ -925,29 +418,6 @@ impl Session {
         })
     }
 
-    /// Whether a value written here would be a value of its own.
-    ///
-    /// In the middle of an expression, that expression already *is* what is
-    /// here, and asking again costs a whole re-check for an answer the tree
-    /// already has. A value of its own goes at an expression's very start, in
-    /// the gaps a block leaves between its statements, or outside every
-    /// expression, and a half-written statement leaves exactly such a gap.
-    fn value_position_with_request(
-        &self,
-        projection: &projection::Projection<'_, '_>,
-        index: usize,
-        offset: u32,
-    ) -> Result<bool, CompilerError> {
-        let module = &self.modules[index].lowered.module;
-        Ok(match projection.expr_at(index, offset)? {
-            Some(expr) => {
-                module.expr(expr).span.start == offset
-                    || matches!(module.expr(expr).kind, ast::ExprKind::Block(_))
-            }
-            None => true,
-        })
-    }
-
     /// Every file the program is made of. Not the prelude: it is nobody's to
     /// open, edit, or see listed.
     pub fn files(&self) -> Result<Vec<String>, CompilerError> {
@@ -992,107 +462,6 @@ impl Session {
         }
         request.poll()?;
         Ok(None)
-    }
-
-    /// Writes `???` at a position and asks the resulting program the question.
-    ///
-    /// The answer is assembled inside the probe session, because a probed
-    /// hole's type names that session's declarations.
-    fn probe<T>(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-        ask: impl Fn(&ProgramView<'_>, &str, u32) -> Result<Option<T>, CompilerError>,
-    ) -> Result<Option<T>, CompilerError> {
-        request.poll()?;
-        projection::Projection::run(self, request, |projection| {
-            let Some(index) = projection.index_of(file)? else {
-                return Ok(None);
-            };
-            if !self.value_position_with_request(projection, index, offset)? {
-                return Ok(None);
-            }
-            self.with_inserted(request, file, offset, HOLE, |probe, file, at| {
-                ask(probe, file, at + 1)
-            })
-        })
-    }
-
-    fn with_inserted<T>(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-        inserted: &str,
-        ask: impl Fn(&ProgramView<'_>, &str, u32) -> Result<Option<T>, CompilerError>,
-    ) -> Result<Option<T>, CompilerError> {
-        request.poll()?;
-        projection::Projection::run(self, request, |projection| {
-            let Some(index) = projection.index_of(file)? else {
-                return Ok(None);
-            };
-            let source = &self.modules[index].source;
-            let at = offset as usize;
-            if at > source.len() || !source.is_char_boundary(at) {
-                return Ok(None);
-            }
-            let meter = request.control();
-            let probed = materialize_probe_source(meter, source, at, inserted)?;
-            let role = self.speculation_role_with_request(request, index, offset, inserted)?;
-            let mut probed = Some(probed);
-            self.with_candidate(
-                request,
-                &role,
-                self.entry,
-                |candidate, module| {
-                    if candidate != index {
-                        return Ok(None);
-                    }
-                    Ok(Some((
-                        copy_temporary_text(meter, &module.name)?,
-                        copy_temporary_text(meter, &module.path)?,
-                        probed
-                            .take()
-                            .ok_or_else(|| request.fail(CompilerError::Invalidated))?,
-                    )))
-                },
-                |view| ask(&view, file, offset),
-            )
-        })
-    }
-
-    fn speculation_role_with_request(
-        &self,
-        request: &CompilerRequest,
-        index: usize,
-        offset: u32,
-        inserted: &str,
-    ) -> Result<AnalysisRole, CompilerError> {
-        let meter = request.control();
-        let file = project::file_key_with_budget(meter, &self.modules[index].path)?;
-        let selection = format_owned_text(
-            meter,
-            format_args!(
-                "{}:{file}:{offset}:{}:{inserted}",
-                file.len(),
-                inserted.len()
-            ),
-        )?;
-        retire_owned_text(meter, file)?;
-        meter.work(u64::try_from(selection.len()).map_err(|_| meter.overflow_error())?)?;
-        meter.nodes(1)?;
-        let shared_selection = request.copy_shared_text(&selection)?;
-        retire_owned_text(meter, selection)?;
-        meter.work(1)?;
-        let role = AnalysisRole {
-            root: request.copy_shared_text(&self.role.root)?,
-            purpose: AnalysisPurpose::Speculation {
-                selection: shared_selection,
-            },
-        };
-        meter.poll()?;
-        Ok(role)
     }
 
     /// What a function written here is allowed to do: the enclosing function's
@@ -1148,39 +517,6 @@ impl Session {
         offset: u32,
     ) -> Result<Option<Vec<Symbol>>, CompilerError> {
         self.member_context_inner(request, file, offset, true)
-    }
-
-    fn member_context_inner(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-        allow_probe: bool,
-    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
-        let Some(index) = self.index_of_with_request(request, file)? else {
-            return Ok(None);
-        };
-        let role = self.speculation_role_with_request(request, index, offset, "member-access")?;
-        self.view()
-            .member_context_in(request, file, offset, &self.db, &role, || {
-                if allow_probe {
-                    self.probe_member_context(request, file, offset, &role)
-                } else {
-                    Ok(None)
-                }
-            })
-    }
-
-    fn probe_member_context(
-        &self,
-        request: &CompilerRequest,
-        file: &str,
-        offset: u32,
-        role: &AnalysisRole,
-    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
-        self.with_inserted(request, file, offset, "member_probe", |probe, file, at| {
-            probe.member_context_in(request, file, at, &self.db, role, || Ok(None))
-        })
     }
 
     /// Where the name under a position was written.
@@ -1275,6 +611,514 @@ impl Session {
             &self.modules[index].source,
         )
         .map(Some)
+    }
+
+    fn retained_counts_in(&self, budget: &dyn Budget) -> Result<RetainedCounts, CompilerError> {
+        budget.poll()?;
+        budget.nodes(2)?;
+        let semantic_owner =
+            crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
+        let result_owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;
+        let published = self.versions.published(budget)?;
+        let spare = self.versions.spare(budget)?;
+        let mut semantic = semantic_owner
+            .create(RetainedSemanticOwners::default)
+            .into_inner();
+        budget.work(2)?;
+        budget.poll()?;
+        if let Some(inference) = &published.inference {
+            inference.retained_owners(budget, &mut semantic)?;
+        }
+        if let Some(inference) = spare
+            .as_ref()
+            .and_then(|version| version.inference.as_ref())
+        {
+            inference.retained_owners(budget, &mut semantic)?;
+        }
+        budget.work(3)?;
+        budget.poll()?;
+        let module_inputs = self.module_files.len();
+        let trait_tables = self.checked.world().trait_table_entries();
+        let arenas = self.db.arena_counts();
+        budget.poll()?;
+        Ok(result_owner
+            .create(|| RetainedCounts {
+                module_inputs,
+                trait_tables,
+                arenas,
+                semantic,
+            })
+            .into_inner())
+    }
+
+    /// Writes `???` at a position and asks the resulting program the question.
+    ///
+    /// The answer is assembled inside the probe session, because a probed
+    /// hole's type names that session's declarations.
+    fn probe<T>(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        ask: impl Fn(&ProgramView<'_>, &str, u32) -> Result<Option<T>, CompilerError>,
+    ) -> Result<Option<T>, CompilerError> {
+        request.poll()?;
+        projection::Projection::run(self, request, |projection| {
+            let Some(index) = projection.index_of(file)? else {
+                return Ok(None);
+            };
+            if !self.value_position_with_request(projection, index, offset)? {
+                return Ok(None);
+            }
+            self.with_inserted(request, file, offset, HOLE, |probe, file, at| {
+                ask(probe, file, at + 1)
+            })
+        })
+    }
+
+    fn member_context_inner(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        allow_probe: bool,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        let Some(index) = self.index_of_with_request(request, file)? else {
+            return Ok(None);
+        };
+        let role = self.speculation_role_with_request(request, index, offset, "member-access")?;
+        self.view()
+            .member_context_in(request, file, offset, &self.db, &role, || {
+                if allow_probe {
+                    self.probe_member_context(request, file, offset, &role)
+                } else {
+                    Ok(None)
+                }
+            })
+    }
+
+    /// Whether a value written here would be a value of its own.
+    ///
+    /// In the middle of an expression, that expression already *is* what is
+    /// here, and asking again costs a whole re-check for an answer the tree
+    /// already has. A value of its own goes at an expression's very start, in
+    /// the gaps a block leaves between its statements, or outside every
+    /// expression, and a half-written statement leaves exactly such a gap.
+    fn value_position_with_request(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        offset: u32,
+    ) -> Result<bool, CompilerError> {
+        let module = &self.modules[index].lowered.module;
+        Ok(match projection.expr_at(index, offset)? {
+            Some(expr) => {
+                module.expr(expr).span.start == offset
+                    || matches!(module.expr(expr).kind, ast::ExprKind::Block(_))
+            }
+            None => true,
+        })
+    }
+
+    fn with_inserted<T>(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        inserted: &str,
+        ask: impl Fn(&ProgramView<'_>, &str, u32) -> Result<Option<T>, CompilerError>,
+    ) -> Result<Option<T>, CompilerError> {
+        request.poll()?;
+        projection::Projection::run(self, request, |projection| {
+            let Some(index) = projection.index_of(file)? else {
+                return Ok(None);
+            };
+            let source = &self.modules[index].source;
+            let at = offset as usize;
+            if at > source.len() || !source.is_char_boundary(at) {
+                return Ok(None);
+            }
+            let meter = request.control();
+            let probed = materialize_probe_source(meter, source, at, inserted)?;
+            let role = self.speculation_role_with_request(request, index, offset, inserted)?;
+            let mut probed = Some(probed);
+            self.with_candidate(
+                request,
+                &role,
+                self.entry,
+                |candidate, module| {
+                    if candidate != index {
+                        return Ok(None);
+                    }
+                    Ok(Some((
+                        copy_temporary_text(meter, &module.name)?,
+                        copy_temporary_text(meter, &module.path)?,
+                        probed
+                            .take()
+                            .ok_or_else(|| request.fail(CompilerError::Invalidated))?,
+                    )))
+                },
+                |view| ask(&view, file, offset),
+            )
+        })
+    }
+
+    fn speculation_role_with_request(
+        &self,
+        request: &CompilerRequest,
+        index: usize,
+        offset: u32,
+        inserted: &str,
+    ) -> Result<AnalysisRole, CompilerError> {
+        let meter = request.control();
+        let file = project::file_key_with_budget(meter, &self.modules[index].path)?;
+        let selection = format_owned_text(
+            meter,
+            format_args!(
+                "{}:{file}:{offset}:{}:{inserted}",
+                file.len(),
+                inserted.len()
+            ),
+        )?;
+        retire_owned_text(meter, file)?;
+        meter.work(u64::try_from(selection.len()).map_err(|_| meter.overflow_error())?)?;
+        meter.nodes(1)?;
+        let shared_selection = request.copy_shared_text(&selection)?;
+        retire_owned_text(meter, selection)?;
+        meter.work(1)?;
+        let role = AnalysisRole {
+            root: request.copy_shared_text(&self.role.root)?,
+            purpose: AnalysisPurpose::Speculation {
+                selection: shared_selection,
+            },
+        };
+        meter.poll()?;
+        Ok(role)
+    }
+
+    fn probe_member_context(
+        &self,
+        request: &CompilerRequest,
+        file: &str,
+        offset: u32,
+        role: &AnalysisRole,
+    ) -> Result<Option<Vec<Symbol>>, CompilerError> {
+        self.with_inserted(request, file, offset, "member_probe", |probe, file, at| {
+            probe.member_context_in(request, file, at, &self.db, role, || Ok(None))
+        })
+    }
+}
+
+/// Application-owned session counts exposed to retention measurements: the
+/// module inputs, trait tables, database arenas and semantic owners reachable
+/// from its active and spare versions. Shared payloads count per owned occurrence.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[doc(hidden)]
+pub struct RetainedCounts {
+    pub module_inputs: usize,
+    pub trait_tables: usize,
+    pub arenas: ArenaCounts,
+    pub semantic: RetainedSemanticOwners,
+}
+
+/// Source-shaped input retained by a session's active and spare versions.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+#[doc(hidden)]
+pub struct RetainedInputUsage {
+    pub module_occurrences: u64,
+    pub text_bytes: u64,
+}
+
+/// A point in a file, as an editor thinks of it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
+pub struct At {
+    pub line: u32,
+    pub column: u32,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Location {
+    pub file: String,
+    pub span: Span,
+    pub start: At,
+    pub end: At,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
+pub struct FileDiagnostic {
+    pub file: String,
+    pub start: At,
+    pub end: At,
+    #[serde(flatten)]
+    pub diagnostic: Diagnostic,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SymbolKind {
+    Binding,
+    Parameter,
+    Function,
+    Constant,
+    Struct,
+    Enum,
+    Variant,
+    Builtin,
+    Module,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Symbol {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub ty: Option<String>,
+    /// Whether it can be assigned: a `var`, or an `inout` parameter.
+    pub assignable: bool,
+    /// Authority required by the established candidate admission rule.
+    pub required: Vec<String>,
+    pub callable: Option<CallableFacts>,
+    pub declared_at: Option<Location>,
+}
+
+/// What the compiler knows about one position.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Hover {
+    pub what: String,
+    pub ty: Option<String>,
+    pub callable: Option<CallableFacts>,
+    /// The `///` lines above whatever this is.
+    pub docs: String,
+    pub span: Option<Location>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct FnEffects {
+    pub module: String,
+    pub function: String,
+    #[serde(rename = "pub")]
+    pub is_pub: bool,
+    /// Authority inferred from the current body.
+    pub inferred: Vec<String>,
+    /// The written authority ceiling, when the source has one.
+    pub declared: Option<Vec<String>>,
+    /// Derived behavior facts, separate from authority syntax.
+    pub behavior: Vec<String>,
+    /// Whether unresolved code makes the behavior summary incomplete.
+    pub unknown: bool,
+    /// Nominal authority origins with their provenance.
+    pub origins: Vec<CaptureOrigin>,
+    /// What its signature claims, when that is *more* than it does.
+    ///
+    /// A `pub` clause is a promise about what a function may ever do, so
+    /// reserving headroom is deliberate and legal
+    /// ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)). It is
+    /// reported here rather than as a diagnostic, because it is not a mistake,
+    /// but a reader still has to be able to see it.
+    pub reserved: Vec<String>,
+    /// Parameters this function forwards its callers' effects through.
+    pub forwards: Vec<String>,
+    /// Type parameters whose structural cleanup this function may run.
+    pub cleanup_forwards: Vec<String>,
+}
+
+/// Checked callable facts; incomplete inference is a known lower bound.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct CallableFacts {
+    pub inferred: Vec<String>,
+    pub declared: Option<Vec<String>>,
+    pub behavior: Vec<String>,
+    pub unknown: bool,
+    pub origins: Vec<CaptureOrigin>,
+    pub reserved: Vec<String>,
+    pub forwards: Vec<String>,
+    pub cleanup_forwards: Vec<String>,
+    /// For a value of function type, what its type's row says a call may
+    /// exercise, which depends on where the type is written; absent for a
+    /// declared function, whose clause says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<String>,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct CaptureOrigin {
+    pub module: String,
+    pub effect: String,
+    pub provenance: String,
+}
+
+/// One way to fill a hole, ranked.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Fit {
+    /// What to write.
+    pub text: String,
+    /// `exact` when it already has the type, `refine` when calling it does.
+    pub kind: &'static str,
+    pub ty: String,
+    pub required: Vec<String>,
+    pub callable: Option<CallableFacts>,
+}
+
+struct MemberAccess {
+    receiver_start: u32,
+    receiver_end: u32,
+    operator: Span,
+    optional: bool,
+    qualifier: Option<MemberQualifier>,
+}
+
+struct MemberQualifier {
+    module: Option<String>,
+    module_at: u32,
+    name: String,
+    at: u32,
+}
+
+struct MapPlaceProjection {
+    ty: Ty,
+    direct: bool,
+    mutable: bool,
+}
+
+/// Everything that bears on one gap in a program.
+///
+/// The point is *semantic* locality rather than lexical: what a reader needs
+/// to fill this hole is the declaration of the type that belongs there and the
+/// signatures of what could fill it, not whatever happens to be written
+/// nearby. Assembling that is a compiler question, so it is a compiler query
+/// ([ADR-0029](../../../docs/decisions/0029-marked-core.md); ChatLSP, OOPSLA 2024
+/// measured it beating plain retrieval).
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct HoleContext {
+    #[serde(flatten)]
+    pub hole: HoleAt,
+    /// The signature this hole is being written inside.
+    pub enclosing: Option<Definition>,
+    /// The declarations that bear on it: the expected type's own, the types
+    /// that type is built from, and everything `fits` names.
+    pub related: Vec<Definition>,
+    /// The source revision every fact here was computed against.
+    pub revision: u64,
+    pub authority: AuthorityInScope,
+    pub cleanup: CleanupInScope,
+    pub ownership: OwnershipInScope,
+    pub suspension: SuspensionAt,
+}
+
+/// Whether a position fact is complete. An unknown fact keeps what is known
+/// and names the reason it stops there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FactState {
+    Known,
+    Unknown,
+}
+
+/// Capture provenance of the authority the enclosing function or test exercises.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct AuthorityInScope {
+    pub state: FactState,
+    pub reason: Option<&'static str>,
+    pub origins: Vec<CaptureOrigin>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BindingOwnership {
+    Live,
+    PartiallyMoved,
+    Moved,
+    MaybeMoved,
+    /// Borrowed through `inout`: the caller keeps ownership.
+    Borrowed,
+}
+
+/// A linear binding in scope, as the linear checker holds it at the position.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct OwnedBinding {
+    pub name: String,
+    pub ty: String,
+    pub ownership: BindingOwnership,
+    pub declared_at: Location,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct OwnershipInScope {
+    pub state: FactState,
+    pub reason: Option<&'static str>,
+    pub bindings: Vec<OwnedBinding>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CleanupKind {
+    /// Scope exit calls the resource's `close`.
+    Close,
+    /// Scope exit cleans the value's remaining linear parts.
+    Structural,
+    /// Moved on some paths: scope exit cleans it only where it is still owned.
+    Conditional,
+}
+
+/// What scope exit must clean for one binding in scope.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct CleanupObligation {
+    pub name: String,
+    pub ty: String,
+    pub cleanup: CleanupKind,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct CleanupInScope {
+    pub state: FactState,
+    pub reason: Option<&'static str>,
+    pub obligations: Vec<CleanupObligation>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SuspensionState {
+    Admissible,
+    Unknown,
+}
+
+/// Whether code written at the position may suspend.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SuspensionAt {
+    pub state: SuspensionState,
+    pub reason: &'static str,
+}
+
+/// One declaration, as a reader of the hole would need to see it.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Definition {
+    /// `struct User`, `fn quiet`, `enum Shape`.
+    pub what: String,
+    /// The shape, rendered the way a signature is.
+    pub signature: String,
+    /// The `///` lines above it.
+    pub docs: String,
+    pub at: Option<Location>,
+}
+
+/// Everything the compiler can say about a `???`.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct HoleAt {
+    pub at: Location,
+    pub expected: String,
+    /// What a function written here may do: the enclosing `uses` clause.
+    pub allowed_effects: Vec<String>,
+    pub in_scope: Vec<Symbol>,
+    /// Ranked: what already has the type first, then what would after a call.
+    pub fits: Vec<Fit>,
+}
+
+impl HoleAt {
+    #[doc(hidden)]
+    pub fn into_fits_with_request(
+        self,
+        request: &CompilerRequest,
+    ) -> Result<Vec<Fit>, CompilerError> {
+        retirement::take_hole_fits(request, self)
     }
 }
 
@@ -1486,6 +1330,53 @@ impl ProgramView<'_> {
         })
     }
 
+    fn member_module_qualifier(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        qualifier: &MemberQualifier,
+    ) -> Result<Option<ModuleId>, CompilerError> {
+        if qualifier.module.is_some()
+            || projection.visible_binding(index, &qualifier.name, qualifier.at)?
+        {
+            return Ok(None);
+        }
+        let meter = projection.meter();
+        let current = self.checked.world.module(module_id(index));
+        meter.lookup(u64::try_from(qualifier.name.len()).map_err(|_| meter.overflow_error())?)?;
+        if current.values.contains_key(&qualifier.name) {
+            return Ok(None);
+        }
+        meter.lookup(u64::try_from(qualifier.name.len()).map_err(|_| meter.overflow_error())?)?;
+        let found = current.imports.get(&qualifier.name).copied();
+        meter.poll()?;
+        Ok(found)
+    }
+
+    fn type_position(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        at: u32,
+    ) -> Result<bool, CompilerError> {
+        let meter = projection.meter();
+        let module = &self.modules[index].lowered.module;
+        for ty in &module.types {
+            meter.work(1)?;
+            if ty.span.start <= at && at <= ty.span.end {
+                return Ok(true);
+            }
+        }
+        for pat in &module.pats {
+            meter.work(1)?;
+            if pat.span.start <= at && at <= pat.span.end {
+                return Ok(true);
+            }
+        }
+        meter.poll()?;
+        Ok(false)
+    }
+
     fn member_enum_qualifier(
         &self,
         projection: &projection::Projection<'_, '_>,
@@ -1577,53 +1468,6 @@ impl ProgramView<'_> {
         let info = self.checked.world.enum_info(id);
         meter.poll()?;
         Ok((info.module == current || info.is_pub && !info.is_opaque).then_some(id))
-    }
-
-    fn member_module_qualifier(
-        &self,
-        projection: &projection::Projection<'_, '_>,
-        index: usize,
-        qualifier: &MemberQualifier,
-    ) -> Result<Option<ModuleId>, CompilerError> {
-        if qualifier.module.is_some()
-            || projection.visible_binding(index, &qualifier.name, qualifier.at)?
-        {
-            return Ok(None);
-        }
-        let meter = projection.meter();
-        let current = self.checked.world.module(module_id(index));
-        meter.lookup(u64::try_from(qualifier.name.len()).map_err(|_| meter.overflow_error())?)?;
-        if current.values.contains_key(&qualifier.name) {
-            return Ok(None);
-        }
-        meter.lookup(u64::try_from(qualifier.name.len()).map_err(|_| meter.overflow_error())?)?;
-        let found = current.imports.get(&qualifier.name).copied();
-        meter.poll()?;
-        Ok(found)
-    }
-
-    fn type_position(
-        &self,
-        projection: &projection::Projection<'_, '_>,
-        index: usize,
-        at: u32,
-    ) -> Result<bool, CompilerError> {
-        let meter = projection.meter();
-        let module = &self.modules[index].lowered.module;
-        for ty in &module.types {
-            meter.work(1)?;
-            if ty.span.start <= at && at <= ty.span.end {
-                return Ok(true);
-            }
-        }
-        for pat in &module.pats {
-            meter.work(1)?;
-            if pat.span.start <= at && at <= pat.span.end {
-                return Ok(true);
-            }
-        }
-        meter.poll()?;
-        Ok(false)
     }
 
     fn member_receiver(
@@ -1826,34 +1670,6 @@ impl ProgramView<'_> {
             .is_some_and(|binding| binding.assignable))
     }
 
-    fn binding_at(
-        &self,
-        projection: &projection::Projection<'_, '_>,
-        index: usize,
-        name: &str,
-        at: u32,
-    ) -> Result<Option<&crate::check::Binding>, CompilerError> {
-        let meter = projection.meter();
-        let mut found = None;
-        let mut width = u32::MAX;
-        for binding in &self.checked.module_tables[index].bindings {
-            meter.work(1)?;
-            if text_eq(meter, &binding.name, name)?
-                && binding.visible_from <= at
-                && binding.over.start <= at
-                && at <= binding.over.end
-            {
-                let candidate = binding.over.end - binding.over.start;
-                if candidate < width {
-                    found = Some(binding);
-                    width = candidate;
-                }
-            }
-        }
-        meter.poll()?;
-        Ok(found)
-    }
-
     fn mutable_capture(
         &self,
         projection: &projection::Projection<'_, '_>,
@@ -1915,6 +1731,34 @@ impl ProgramView<'_> {
         projection::finish_scalar_buffer(meter, closures, closures_capacity, result)
     }
 
+    fn binding_at(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        name: &str,
+        at: u32,
+    ) -> Result<Option<&crate::check::Binding>, CompilerError> {
+        let meter = projection.meter();
+        let mut found = None;
+        let mut width = u32::MAX;
+        for binding in &self.checked.module_tables[index].bindings {
+            meter.work(1)?;
+            if text_eq(meter, &binding.name, name)?
+                && binding.visible_from <= at
+                && binding.over.start <= at
+                && at <= binding.over.end
+            {
+                let candidate = binding.over.end - binding.over.start;
+                if candidate < width {
+                    found = Some(binding);
+                    width = candidate;
+                }
+            }
+        }
+        meter.poll()?;
+        Ok(found)
+    }
+
     fn module_index(&self, id: crate::check::types::ModuleId) -> Option<usize> {
         let index = id.0 as usize;
         index
@@ -1922,10 +1766,97 @@ impl ProgramView<'_> {
             .filter(|i| *i < self.modules.len())
     }
 }
-/// Where a user module sits in the world's numbering: the std modules come
-/// first, so a source file's index is offset past them.
-fn module_id(index: usize) -> crate::check::types::ModuleId {
-    crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32)
+
+pub(crate) fn publish_unbounded<T>(
+    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
+    let value = work(&request)?;
+    request.try_publish()?;
+    Ok(value)
+}
+
+/// Syntax and semantic diagnostics from the shared program projection.
+pub fn diagnostics_of(
+    modules: &[ModuleData],
+    checked: &Checked,
+) -> Result<Vec<FileDiagnostic>, CompilerError> {
+    ProgramView::new(modules, checked).diagnostics()
+}
+
+pub fn diagnostics_of_with_request(
+    request: &CompilerRequest,
+    modules: &[ModuleData],
+    checked: &Checked,
+) -> Result<Vec<FileDiagnostic>, CompilerError> {
+    ProgramView::new(modules, checked).diagnostics_with_request(request)
+}
+
+fn publish_default<T>(
+    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let value = work(&request)?;
+    request.try_publish()?;
+    Ok(value)
+}
+
+/// Whether a rendered type says anything.
+///
+/// `{error}` is the checker's sentinel for a type it could not work out, and
+/// a bare `_` is a hole that nothing pinned down. Neither is an answer about
+/// a position. A type with an unknown *part*, like `fn(Int) -> _`, is.
+fn settled(ty: &str) -> bool {
+    ty != "_" && !ty.contains("{error}")
+}
+
+fn publish_default_format<T>(
+    request: &CompilerRequest,
+    result: Result<T, crate::fmt::FormatError>,
+) -> Result<T, crate::fmt::FormatError> {
+    match result {
+        Ok(value) => {
+            request.try_publish()?;
+            Ok(value)
+        }
+        Err(error @ crate::fmt::FormatError::Diagnostics(_)) => {
+            request.try_publish()?;
+            Err(error)
+        }
+        Err(error @ crate::fmt::FormatError::Compiler(_)) => Err(error),
+    }
+}
+
+fn materialize_probe_source(
+    meter: &(impl Budget + ?Sized),
+    source: &str,
+    at: usize,
+    inserted: &str,
+) -> Result<String, CompilerError> {
+    let mut probed = OwnedText::default();
+    probed.append(meter, &source[..at])?;
+    probed.append(meter, inserted)?;
+    probed.append(meter, &source[at..])?;
+    Ok(probed.into_inner())
+}
+
+fn copy_temporary_text(
+    meter: &(impl Budget + ?Sized),
+    source: &str,
+) -> Result<String, CompilerError> {
+    let mut copied = OwnedText::default();
+    copied.append(meter, source)?;
+    Ok(copied.into_inner())
+}
+
+fn copy_temporary_source_inputs(
+    meter: &(impl Budget + ?Sized),
+    path: &str,
+    source: &str,
+) -> Result<(String, String), CompilerError> {
+    let path = copy_temporary_text(meter, path)?;
+    let source = copy_temporary_text(meter, source)?;
+    Ok((path, source))
 }
 
 fn member_access_with_request(
@@ -2052,16 +1983,10 @@ fn member_access_with_request(
     Ok(Some(access))
 }
 
-fn retire_member_access(budget: &dyn Budget, access: &MemberAccess) -> Result<(), CompilerError> {
-    retire_aggregate_owner(budget)?;
-    if let Some(qualifier) = &access.qualifier {
-        retire_aggregate_owner(budget)?;
-        if let Some(module) = &qualifier.module {
-            retire_text(budget, module)?;
-        }
-        retire_text(budget, &qualifier.name)?;
-    }
-    budget.poll()
+/// Where a user module sits in the world's numbering: the std modules come
+/// first, so a source file's index is offset past them.
+fn module_id(index: usize) -> crate::check::types::ModuleId {
+    crate::check::types::ModuleId((index + crate::check::world::STD_MODULES) as u32)
 }
 
 fn finish_member_access<T>(
@@ -2079,26 +2004,100 @@ fn member_trivia(kind: TokenKind) -> bool {
     )
 }
 
-/// Syntax and semantic diagnostics from the shared program projection.
-pub fn diagnostics_of(
-    modules: &[ModuleData],
-    checked: &Checked,
-) -> Result<Vec<FileDiagnostic>, CompilerError> {
-    ProgramView::new(modules, checked).diagnostics()
+fn retire_member_access(budget: &dyn Budget, access: &MemberAccess) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
+    if let Some(qualifier) = &access.qualifier {
+        retire_aggregate_owner(budget)?;
+        if let Some(module) = &qualifier.module {
+            retire_text(budget, module)?;
+        }
+        retire_text(budget, &qualifier.name)?;
+    }
+    budget.poll()
 }
 
-pub fn diagnostics_of_with_request(
+/// Every struct a type mentions, outermost first.
+#[cfg(test)]
+fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = vec![ty];
+    while let Some(ty) = pending.pop() {
+        match ty {
+            Ty::Struct(id, args) => {
+                if seen.insert(id.0) {
+                    out.push(*id);
+                }
+                pending.extend(args.iter().rev());
+            }
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Deque(inner)
+            | Ty::Heap(inner)
+            | Ty::Task(inner)
+            | Ty::Chan(inner) => pending.push(inner),
+            Ty::Map(key, value) => {
+                pending.push(value);
+                pending.push(key);
+            }
+            Ty::Tuple(items) | Ty::Enum(_, items) => {
+                pending.extend(items.iter().rev());
+            }
+            Ty::Fn(params, ret, _) => {
+                pending.push(ret);
+                pending.extend(params.iter().rev());
+            }
+            Ty::Error
+            | Ty::Never
+            | Ty::Int
+            | Ty::Float
+            | Ty::Fixed(_)
+            | Ty::Raw(_)
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::Param(_)
+            | Ty::Var(_) => {}
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+fn collect_probe_modules(
     request: &CompilerRequest,
-    modules: &[ModuleData],
-    checked: &Checked,
-) -> Result<Vec<FileDiagnostic>, CompilerError> {
-    ProgramView::new(modules, checked).diagnostics_with_request(request)
+    originals: &[ModuleData],
+    selected: usize,
+    probed: String,
+    mut analyze: impl FnMut(&ModuleData, String) -> Result<ModuleData, CompilerError>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    project::admit_module_data_collection_owner(request)?;
+    let meter = request.control();
+    let mut modules = Vec::new();
+    let mut capacity = 0;
+    crate::compiler_control::materialize::reserve_vec(
+        meter,
+        &mut modules,
+        &mut capacity,
+        originals.len(),
+    )?;
+    let mut probed = Some(probed);
+    for (index, module) in originals.iter().enumerate() {
+        meter.work(1)?;
+        let source = if index == selected {
+            probed
+                .take()
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
+        } else {
+            copy_temporary_text(meter, &module.source)?
+        };
+        project::admit_module_data_owner(request)?;
+        let module = analyze(module, source)?;
+        meter.work(1)?;
+        modules.push(module);
+    }
+    Ok(modules)
 }
-
-pub use sarif::{
-    OwnedSarifReport, SarifReport, owned_sarif_report_with_request, sarif, sarif_failure,
-    sarif_failure_with_request, sarif_report_with_request,
-};
 
 fn narrower(a: Span, b: Span) -> bool {
     a.end - a.start <= b.end - b.start

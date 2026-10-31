@@ -118,10 +118,6 @@ impl Model {
         }
     }
 
-    fn violation(&mut self, code: &str, detail: impl std::fmt::Display) {
-        self.violations.push(format!("{code}: {detail}"));
-    }
-
     pub(crate) fn begin(&mut self, id: &str) {
         let Some(request) = self.requests.iter().find(|request| request.id == id) else {
             self.violation("unknown-request", id);
@@ -176,19 +172,6 @@ impl Model {
             }
             _ => self.violation("unowned-close", owner),
         }
-    }
-
-    fn prepared(&self, request: &Request) -> bool {
-        self.states[request.id]
-            .dependencies
-            .values()
-            .all(|dependency| *dependency == Dependency::Ready)
-            && request.slots.iter().all(|slot| {
-                matches!(
-                    self.leases.get(&format!("{}/{slot}", request.id)),
-                    Some(Lease::Retired { .. })
-                )
-            })
     }
 
     pub(crate) fn open_upload(&mut self, id: &str) {
@@ -431,6 +414,23 @@ impl Model {
                 "final world differs from independently authorized transitions",
             );
         }
+    }
+
+    fn violation(&mut self, code: &str, detail: impl std::fmt::Display) {
+        self.violations.push(format!("{code}: {detail}"));
+    }
+
+    fn prepared(&self, request: &Request) -> bool {
+        self.states[request.id]
+            .dependencies
+            .values()
+            .all(|dependency| *dependency == Dependency::Ready)
+            && request.slots.iter().all(|slot| {
+                matches!(
+                    self.leases.get(&format!("{}/{slot}", request.id)),
+                    Some(Lease::Retired { .. })
+                )
+            })
     }
 }
 

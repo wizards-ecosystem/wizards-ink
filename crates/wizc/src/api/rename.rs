@@ -1,10 +1,17 @@
+mod edits;
+mod equivalence;
+mod identities;
+mod occurrences;
+mod retirement;
+
+pub(super) use retirement::retire_workspace_change;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::Session;
 use crate::check::effects::EffectId;
 use crate::check::types::{ConstId, EnumId, FnId, InterfaceId, ModuleId, StructId};
 use crate::compiler_control::materialize::{
@@ -19,17 +26,11 @@ use crate::naming::{NameClass, canonicalize_in, is_canonical_in};
 use crate::project;
 use crate::span::Span;
 
-mod edits;
-mod equivalence;
-mod identities;
-mod occurrences;
-mod retirement;
-
+use super::Session;
 use edits::{
     ensure_bucket, import_replacement, insert_change, insert_replacement, take_replacement,
 };
 use identities::{follow_implicit_imports, identity_key, target_at};
-pub(super) use retirement::retire_workspace_change;
 use retirement::{
     charge_collection_retirement_walk, push_node, push_slot, retire_change_map,
     retire_edit_bucket_map, retire_file_renames, retire_occurrences, retire_selected_bucket,
@@ -38,6 +39,9 @@ use retirement::{
 const IDENTITY_KEY_BYTES: u64 = 24;
 const MODULE_KEY_BYTES: u64 = 8;
 const SPAN_KEY_BYTES: u64 = 16;
+
+type SelectedKey = (usize, u32, u32);
+
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct WorkspaceEdits {
     pub file: String,
@@ -276,8 +280,6 @@ impl<T> Default for Bucket<T> {
     }
 }
 
-type SelectedKey = (usize, u32, u32);
-
 struct SelectedBuckets<'values> {
     values: std::vec::IntoIter<(SelectedKey, Bucket<&'values Occurrence>)>,
     has_shell: bool,
@@ -319,23 +321,6 @@ impl<'values> SelectedBuckets<'values> {
                 |budget, (_, bucket)| retire_selected_bucket(budget, bucket),
             )
         })
-    }
-}
-
-fn publish_default_rename<T>(
-    request: &CompilerRequest,
-    result: Result<T, RenameError>,
-) -> Result<T, RenameError> {
-    match result {
-        Ok(value) => {
-            request.try_publish()?;
-            Ok(value)
-        }
-        Err(error @ RenameError::Rejected(_)) => {
-            request.try_publish()?;
-            Err(error)
-        }
-        Err(error @ RenameError::Compiler(_)) => Err(error),
     }
 }
 
@@ -896,20 +881,21 @@ impl Session {
     }
 }
 
-fn module_index(
-    budget: &dyn Budget,
-    modules: usize,
-    id: ModuleId,
-) -> Result<Option<usize>, CompilerError> {
-    budget.work(1)?;
-    let index = id.0 as usize;
-    Ok(index
-        .checked_sub(crate::check::world::STD_MODULES)
-        .filter(|index| *index < modules))
-}
-
-fn same_path(request: &CompilerRequest, left: &str, right: &str) -> Result<bool, CompilerError> {
-    project::same_file_with_request(request, left, right)
+fn publish_default_rename<T>(
+    request: &CompilerRequest,
+    result: Result<T, RenameError>,
+) -> Result<T, RenameError> {
+    match result {
+        Ok(value) => {
+            request.try_publish()?;
+            Ok(value)
+        }
+        Err(error @ RenameError::Rejected(_)) => {
+            request.try_publish()?;
+            Err(error)
+        }
+        Err(error @ RenameError::Compiler(_)) => Err(error),
+    }
 }
 
 fn failure(budget: &dyn Budget, code: &'static str, message: &str) -> RenameError {
@@ -924,6 +910,22 @@ fn failure_owned(budget: &dyn Budget, code: &'static str, message: String) -> Re
         Ok(()) => RenameError::Rejected(RenameFailure { code, message }),
         Err(error) => RenameError::Compiler(error),
     }
+}
+
+fn same_path(request: &CompilerRequest, left: &str, right: &str) -> Result<bool, CompilerError> {
+    project::same_file_with_request(request, left, right)
+}
+
+fn module_index(
+    budget: &dyn Budget,
+    modules: usize,
+    id: ModuleId,
+) -> Result<Option<usize>, CompilerError> {
+    budget.work(1)?;
+    let index = id.0 as usize;
+    Ok(index
+        .checked_sub(crate::check::world::STD_MODULES)
+        .filter(|index| *index < modules))
 }
 
 #[cfg(test)]

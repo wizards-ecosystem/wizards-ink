@@ -2,13 +2,13 @@
 //! retained storage and copy-on-write separation are counted and explained,
 //! byte file I/O, checked UTF-8, task sends and native fallback.
 
+#[path = "support/backends.rs"]
+mod backends;
+
 use wizc::api::Session;
 use wizc::memory::RuntimeCounters;
 use wizc::runtime::{RuntimeDriver, ScriptedFault, SimulationDriver};
 use wizc::{interp, project, vm};
-
-#[path = "support/backends.rs"]
-mod backends;
 
 fn session(source: &str) -> Session {
     let modules = vec![project::analyze_source("main", "main.wzi", source.to_string()).unwrap()];
@@ -49,6 +49,39 @@ fn decisions(source: &str, kind: &str) -> Vec<(String, Option<&'static str>)> {
         .filter(|decision| decision.kind == kind)
         .map(|decision| (decision.place, decision.crossing))
         .collect()
+}
+
+/// What a concurrent program prints on the VM and on the native tier.
+fn vm_and_native(source: &str) -> Vec<(&'static str, backends::Launched)> {
+    backends::launch_everywhere(source)
+        .into_iter()
+        .filter(|(backend, _)| *backend != "tree")
+        .collect()
+}
+
+/// A simulated file system holds bytes: a binary file reads back exactly, and
+/// the same file read as text fails as invalid data.
+fn simulated() -> SimulationDriver {
+    let mut driver = SimulationDriver::new(interp::eval::TEST_SEED);
+    driver
+        .files
+        .insert("image.bin".to_string(), vec![0x89, b'P', b'N', b'G', 0xff]);
+    driver.directories.insert("dir".to_string());
+    driver
+}
+
+fn on_tree_and_vm(
+    source: &str,
+    driver: impl Fn() -> SimulationDriver,
+) -> Vec<(&'static str, SimulationDriver, Option<String>)> {
+    let (modules, checked) = backends::checked(source);
+    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+    let launch = wizc::authority::Launch::unflagged(&checked);
+    let mut tree = driver();
+    let tree_failure = interp::run_main_with_driver(&checked, &units, &launch, &mut tree).failure;
+    let mut bytecode = driver();
+    let vm_failure = vm::run_main_with_driver(&checked, &units, &launch, &mut bytecode).failure;
+    vec![("tree", tree, tree_failure), ("VM", bytecode, vm_failure)]
 }
 
 #[test]
@@ -198,14 +231,6 @@ fn a_retained_slice_keeps_its_backing_and_tooling_says_so() {
     );
 }
 
-/// What a concurrent program prints on the VM and on the native tier.
-fn vm_and_native(source: &str) -> Vec<(&'static str, backends::Launched)> {
-    backends::launch_everywhere(source)
-        .into_iter()
-        .filter(|(backend, _)| *backend != "tree")
-        .collect()
-}
-
 #[test]
 fn bytes_cross_tasks_by_value() {
     let unique_source =
@@ -264,31 +289,6 @@ fn bytes_cross_tasks_by_value() {
         decisions(spawned_source, "captured"),
         [("data".to_string(), Some("copy"))]
     );
-}
-
-/// A simulated file system holds bytes: a binary file reads back exactly, and
-/// the same file read as text fails as invalid data.
-fn simulated() -> SimulationDriver {
-    let mut driver = SimulationDriver::new(interp::eval::TEST_SEED);
-    driver
-        .files
-        .insert("image.bin".to_string(), vec![0x89, b'P', b'N', b'G', 0xff]);
-    driver.directories.insert("dir".to_string());
-    driver
-}
-
-fn on_tree_and_vm(
-    source: &str,
-    driver: impl Fn() -> SimulationDriver,
-) -> Vec<(&'static str, SimulationDriver, Option<String>)> {
-    let (modules, checked) = backends::checked(source);
-    let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let launch = wizc::authority::Launch::unflagged(&checked);
-    let mut tree = driver();
-    let tree_failure = interp::run_main_with_driver(&checked, &units, &launch, &mut tree).failure;
-    let mut bytecode = driver();
-    let vm_failure = vm::run_main_with_driver(&checked, &units, &launch, &mut bytecode).failure;
-    vec![("tree", tree, tree_failure), ("VM", bytecode, vm_failure)]
 }
 
 #[test]

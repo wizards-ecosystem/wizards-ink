@@ -4,12 +4,13 @@ use serde_json::Value;
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::CompilerRequest;
 
+use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+use crate::queries::{QueryError, request_error};
+
 use super::metering::{
     charge_lsp_collection_retirement_walk, charge_owned_text_retirement_walk,
     json_field_with_request, request_capacity, request_size, request_work_sum,
 };
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
-use crate::queries::{QueryError, request_error};
 
 pub(super) fn document_with_request(
     request: &CompilerRequest,
@@ -55,16 +56,6 @@ pub(super) fn version_key(path: &str) -> String {
     wizc::project::file_key(path)
 }
 
-pub(super) fn version_key_with_request(
-    request: &CompilerRequest,
-    path: &str,
-) -> Result<String, QueryError> {
-    admit_scalar_owner(request)?;
-    let key = wizc::project::file_key_with_request(request, path)?;
-    charge_owned_text_retirement_walk(request, &key)?;
-    Ok(key)
-}
-
 pub(super) fn uri_for_with_request(
     request: &CompilerRequest,
     path: &str,
@@ -76,6 +67,16 @@ pub(super) fn uri_for_with_request(
         Some(uri) => request.copy_temporary_text(uri).map_err(QueryError::from),
         None => to_uri_with_request(request, path),
     }
+}
+
+pub(super) fn version_key_with_request(
+    request: &CompilerRequest,
+    path: &str,
+) -> Result<String, QueryError> {
+    admit_scalar_owner(request)?;
+    let key = wizc::project::file_key_with_request(request, path)?;
+    charge_owned_text_retirement_walk(request, &key)?;
+    Ok(key)
 }
 
 #[cfg(test)]
@@ -125,6 +126,35 @@ pub(super) fn root_path_with_request(
             Ok(Some(request.copy_temporary_text(path)?))
         }
         _ => Ok(None),
+    }
+}
+
+#[cfg(test)]
+pub(super) fn to_uri(path: &str) -> String {
+    if path
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+    {
+        from_uri(path).expect("a file URI path must be local");
+        return path.to_string();
+    }
+    if wizc::project::is_virtual_uri(path) {
+        return path.to_string();
+    }
+    let path = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
+    let slashed = percent_encode(&path);
+    assert!(
+        !cfg!(windows) || !slashed.starts_with("//"),
+        "a document path must not name a Windows network or device path"
+    );
+    if slashed.starts_with('/') {
+        format!("file://{slashed}")
+    } else {
+        format!("file:///{slashed}")
     }
 }
 
@@ -179,6 +209,65 @@ pub(super) fn from_uri(uri: &str) -> Result<String, String> {
         }
         _ => decoded,
     })
+}
+
+pub(super) fn to_uri_with_request(
+    request: &CompilerRequest,
+    path: &str,
+) -> Result<String, QueryError> {
+    request.work(1)?;
+    if path
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
+    {
+        let decoded = from_uri_with_request(request, path)?;
+        decoded.retire_with_request(request)?;
+        return request.copy_temporary_text(path).map_err(QueryError::from);
+    }
+    if wizc::project::is_virtual_uri_with_request(request, path)? {
+        return request.copy_temporary_text(path).map_err(QueryError::from);
+    }
+    let normalized = if cfg!(windows) {
+        admit_scalar_collection_owner(request)?;
+        let mut bytes = Vec::new();
+        let mut capacity = 0;
+        request.reserve_vec(&mut bytes, &mut capacity, path.len())?;
+        for byte in path.bytes() {
+            request.work(1)?;
+            admit_scalar_owner(request)?;
+            request.push_vec(
+                &mut bytes,
+                &mut capacity,
+                if byte == b'\\' { b'/' } else { byte },
+            )?;
+        }
+        String::from_utf8(bytes).map_err(|_| {
+            request_error(
+                request,
+                format_args!("document path contains invalid UTF-8"),
+            )
+        })?
+    } else {
+        request.copy_temporary_text(path)?
+    };
+    charge_owned_text_retirement_walk(request, &normalized)?;
+    if cfg!(windows) && normalized.starts_with("//") {
+        return Err(request_error(
+            request,
+            format_args!("document path must not name a Windows network or device path"),
+        ));
+    }
+    let slashed = percent_encode_with_request(request, &normalized)?;
+    charge_owned_text_retirement_walk(request, &slashed)?;
+    if slashed.starts_with('/') {
+        request
+            .format_temporary_text(format_args!("file://{slashed}"))
+            .map_err(QueryError::from)
+    } else {
+        request
+            .format_temporary_text(format_args!("file:///{slashed}"))
+            .map_err(QueryError::from)
+    }
 }
 
 pub(super) fn from_uri_with_request(
@@ -275,124 +364,54 @@ pub(super) fn from_uri_with_request(
     }
 }
 
-#[cfg(test)]
-pub(super) fn to_uri(path: &str) -> String {
-    if path
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
-    {
-        from_uri(path).expect("a file URI path must be local");
-        return path.to_string();
-    }
-    if wizc::project::is_virtual_uri(path) {
-        return path.to_string();
-    }
-    let path = if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path.to_string()
-    };
-    let slashed = percent_encode(&path);
-    assert!(
-        !cfg!(windows) || !slashed.starts_with("//"),
-        "a document path must not name a Windows network or device path"
-    );
-    if slashed.starts_with('/') {
-        format!("file://{slashed}")
-    } else {
-        format!("file:///{slashed}")
-    }
-}
-
-pub(super) fn to_uri_with_request(
+pub(super) fn percent_decode_path_with_request(
     request: &CompilerRequest,
     path: &str,
 ) -> Result<String, QueryError> {
-    request.work(1)?;
-    if path
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
-    {
-        let decoded = from_uri_with_request(request, path)?;
-        decoded.retire_with_request(request)?;
-        return request.copy_temporary_text(path).map_err(QueryError::from);
-    }
-    if wizc::project::is_virtual_uri_with_request(request, path)? {
-        return request.copy_temporary_text(path).map_err(QueryError::from);
-    }
-    let normalized = if cfg!(windows) {
-        admit_scalar_collection_owner(request)?;
-        let mut bytes = Vec::new();
-        let mut capacity = 0;
-        request.reserve_vec(&mut bytes, &mut capacity, path.len())?;
-        for byte in path.bytes() {
-            request.work(1)?;
+    admit_scalar_collection_owner(request)?;
+    let mut bytes = Vec::new();
+    let mut capacity = 0;
+    request.reserve_vec(&mut bytes, &mut capacity, path.len())?;
+    for (index, segment) in path.split('/').enumerate() {
+        request.work(1)?;
+        if index > 0 {
             admit_scalar_owner(request)?;
-            request.push_vec(
-                &mut bytes,
-                &mut capacity,
-                if byte == b'\\' { b'/' } else { byte },
-            )?;
+            request.push_vec(&mut bytes, &mut capacity, b'/')?;
         }
-        String::from_utf8(bytes).map_err(|_| {
-            request_error(
+        let segment = match percent_decode_with_request(request, segment) {
+            Ok(segment) => segment,
+            Err(error) => {
+                if request.poll().is_ok() {
+                    charge_lsp_collection_retirement_walk(request, bytes.len())?;
+                }
+                return Err(error);
+            }
+        };
+        charge_owned_text_retirement_walk(request, &segment)?;
+        for byte in segment.bytes() {
+            request.work(1)?;
+            if byte == b'/' || cfg!(windows) && byte == b'\\' {
+                charge_lsp_collection_retirement_walk(request, bytes.len())?;
+                return Err(request_error(
+                    request,
+                    format_args!("file URI has an encoded path separator"),
+                ));
+            }
+            admit_scalar_owner(request)?;
+            request.push_vec(&mut bytes, &mut capacity, byte)?;
+        }
+    }
+    match String::from_utf8(bytes) {
+        Ok(text) => Ok(text),
+        Err(error) => {
+            let bytes = error.into_bytes();
+            charge_lsp_collection_retirement_walk(request, bytes.len())?;
+            Err(request_error(
                 request,
-                format_args!("document path contains invalid UTF-8"),
-            )
-        })?
-    } else {
-        request.copy_temporary_text(path)?
-    };
-    charge_owned_text_retirement_walk(request, &normalized)?;
-    if cfg!(windows) && normalized.starts_with("//") {
-        return Err(request_error(
-            request,
-            format_args!("document path must not name a Windows network or device path"),
-        ));
-    }
-    let slashed = percent_encode_with_request(request, &normalized)?;
-    charge_owned_text_retirement_walk(request, &slashed)?;
-    if slashed.starts_with('/') {
-        request
-            .format_temporary_text(format_args!("file://{slashed}"))
-            .map_err(QueryError::from)
-    } else {
-        request
-            .format_temporary_text(format_args!("file:///{slashed}"))
-            .map_err(QueryError::from)
-    }
-}
-
-fn windows_network_path(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    cfg!(windows)
-        && bytes.len() >= 2
-        && matches!(bytes[0], b'/' | b'\\')
-        && matches!(bytes[1], b'/' | b'\\')
-}
-
-#[cfg(test)]
-fn percent_decode(text: &str) -> Result<String, String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let Some(hex) = bytes.get(i + 1..i + 3) else {
-                return Err("file URI has an incomplete percent escape".to_string());
-            };
-            let hex = std::str::from_utf8(hex)
-                .map_err(|_| "file URI has an invalid percent escape".to_string())?;
-            let byte = u8::from_str_radix(hex, 16)
-                .map_err(|_| "file URI has an invalid percent escape".to_string())?;
-            out.push(byte);
-            i += 3;
-            continue;
+                format_args!("file URI contains invalid UTF-8"),
+            ))
         }
-        out.push(bytes[i]);
-        i += 1;
     }
-    String::from_utf8(out).map_err(|_| "file URI contains invalid UTF-8".to_string())
 }
 
 pub(super) fn percent_decode_with_request(
@@ -459,95 +478,6 @@ pub(super) fn percent_decode_with_request(
     }
 }
 
-fn hex_digit(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
-
-#[cfg(test)]
-fn percent_decode_path(path: &str) -> Result<String, String> {
-    let mut decoded = String::with_capacity(path.len());
-    for (index, segment) in path.split('/').enumerate() {
-        if index > 0 {
-            decoded.push('/');
-        }
-        let segment = percent_decode(segment)?;
-        if segment.contains('/') || cfg!(windows) && segment.contains('\\') {
-            return Err("file URI has an encoded path separator".to_string());
-        }
-        decoded.push_str(&segment);
-    }
-    Ok(decoded)
-}
-
-pub(super) fn percent_decode_path_with_request(
-    request: &CompilerRequest,
-    path: &str,
-) -> Result<String, QueryError> {
-    admit_scalar_collection_owner(request)?;
-    let mut bytes = Vec::new();
-    let mut capacity = 0;
-    request.reserve_vec(&mut bytes, &mut capacity, path.len())?;
-    for (index, segment) in path.split('/').enumerate() {
-        request.work(1)?;
-        if index > 0 {
-            admit_scalar_owner(request)?;
-            request.push_vec(&mut bytes, &mut capacity, b'/')?;
-        }
-        let segment = match percent_decode_with_request(request, segment) {
-            Ok(segment) => segment,
-            Err(error) => {
-                if request.poll().is_ok() {
-                    charge_lsp_collection_retirement_walk(request, bytes.len())?;
-                }
-                return Err(error);
-            }
-        };
-        charge_owned_text_retirement_walk(request, &segment)?;
-        for byte in segment.bytes() {
-            request.work(1)?;
-            if byte == b'/' || cfg!(windows) && byte == b'\\' {
-                charge_lsp_collection_retirement_walk(request, bytes.len())?;
-                return Err(request_error(
-                    request,
-                    format_args!("file URI has an encoded path separator"),
-                ));
-            }
-            admit_scalar_owner(request)?;
-            request.push_vec(&mut bytes, &mut capacity, byte)?;
-        }
-    }
-    match String::from_utf8(bytes) {
-        Ok(text) => Ok(text),
-        Err(error) => {
-            let bytes = error.into_bytes();
-            charge_lsp_collection_retirement_walk(request, bytes.len())?;
-            Err(request_error(
-                request,
-                format_args!("file URI contains invalid UTF-8"),
-            ))
-        }
-    }
-}
-
-#[cfg(test)]
-fn percent_encode(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
-                out.push(byte as char)
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}
-
 pub(super) fn percent_encode_with_request(
     request: &CompilerRequest,
     text: &str,
@@ -580,4 +510,75 @@ pub(super) fn percent_encode_with_request(
             format_args!("document path contains invalid UTF-8"),
         )
     })
+}
+
+fn windows_network_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    cfg!(windows)
+        && bytes.len() >= 2
+        && matches!(bytes[0], b'/' | b'\\')
+        && matches!(bytes[1], b'/' | b'\\')
+}
+
+#[cfg(test)]
+fn percent_encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
+                out.push(byte as char)
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+fn percent_decode(text: &str) -> Result<String, String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let Some(hex) = bytes.get(i + 1..i + 3) else {
+                return Err("file URI has an incomplete percent escape".to_string());
+            };
+            let hex = std::str::from_utf8(hex)
+                .map_err(|_| "file URI has an invalid percent escape".to_string())?;
+            let byte = u8::from_str_radix(hex, 16)
+                .map_err(|_| "file URI has an invalid percent escape".to_string())?;
+            out.push(byte);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).map_err(|_| "file URI contains invalid UTF-8".to_string())
+}
+
+#[cfg(test)]
+fn percent_decode_path(path: &str) -> Result<String, String> {
+    let mut decoded = String::with_capacity(path.len());
+    for (index, segment) in path.split('/').enumerate() {
+        if index > 0 {
+            decoded.push('/');
+        }
+        let segment = percent_decode(segment)?;
+        if segment.contains('/') || cfg!(windows) && segment.contains('\\') {
+            return Err("file URI has an encoded path separator".to_string());
+        }
+        decoded.push_str(&segment);
+    }
+    Ok(decoded)
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }

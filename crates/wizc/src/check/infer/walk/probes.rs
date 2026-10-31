@@ -1,7 +1,17 @@
-use super::super::transactions::PreparedTransaction;
-use super::*;
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::allocation::prepare_box;
+
+use super::super::transactions::PreparedTransaction;
+use super::*;
+
+type CandidatesDone<'checker> = Box<
+    dyn FnOnce(
+            &mut Checker<'checker>,
+            &mut Walk<'checker>,
+            Vec<(CallTarget, ProbeOutcome)>,
+        ) -> CheckResult<()>
+        + 'checker,
+>;
 
 #[derive(Clone, Copy)]
 pub(super) struct Scope(usize);
@@ -50,6 +60,7 @@ pub(super) enum ProbeReceiver {
         optional: bool,
     },
 }
+
 impl ProbeReceiver {
     pub(super) fn copy_in(&self, budget: &dyn Budget) -> CheckResult<Self> {
         budget.work(1)?;
@@ -75,6 +86,7 @@ pub(super) struct CandidateInput {
     pub(super) call: CallInput,
     pub(super) receiver: ProbeReceiver,
 }
+
 impl CandidateInput {
     pub(super) fn copy_in(&self, budget: &dyn Budget) -> CheckResult<Self> {
         budget.work(1)?;
@@ -85,15 +97,6 @@ impl CandidateInput {
         })
     }
 }
-
-type CandidatesDone<'checker> = Box<
-    dyn FnOnce(
-            &mut Checker<'checker>,
-            &mut Walk<'checker>,
-            Vec<(CallTarget, ProbeOutcome)>,
-        ) -> CheckResult<()>
-        + 'checker,
->;
 
 impl<'budget> Walk<'budget> {
     pub(super) fn candidates(
@@ -119,62 +122,6 @@ impl<'budget> Walk<'budget> {
             Vec::new(),
             0,
             finish,
-        )
-    }
-
-    fn candidate_next(
-        &mut self,
-        input: CandidateInput,
-        mut targets: std::vec::IntoIter<CallTarget>,
-        stop_on_possible: bool,
-        mut results: Vec<(CallTarget, ProbeOutcome)>,
-        mut capacity: u64,
-        finish: CandidatesDone<'budget>,
-    ) -> CheckResult<()> {
-        self.budget.work(1)?;
-        let Some(target) = targets.next() else {
-            return self.next(move |checker, walk| finish(checker, walk, results));
-        };
-        let checked = input.copy_in(self.budget)?;
-        self.probe(
-            move |walk| {
-                walk.discard()?;
-                let args = materialize::copy_args(walk.budget, &checked.call.args)?;
-                match checked.receiver {
-                    ProbeReceiver::Direct(receiver) => walk.function_call(
-                        checked.call.expr,
-                        target,
-                        args,
-                        receiver.map(|(expr, ty)| CallReceiver::Known(expr, ty)),
-                        checked.call.span,
-                        None,
-                    ),
-                    ProbeReceiver::Method { expr, ty, optional } => walk.method_ufcs(
-                        checked.call.expr,
-                        target,
-                        args,
-                        MethodReceiver { expr, ty, optional },
-                        checked.call.span,
-                        None,
-                    ),
-                }
-            },
-            move |_, walk, result| {
-                let stop = stop_on_possible && result.is_possible();
-                walk.budget.work(1)?;
-                walk.budget.nodes(1)?;
-                let required = results
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| walk.budget.overflow_error())?;
-                reserve_vec(walk.budget, &mut results, &mut capacity, required)?;
-                results.push((target, result));
-                if stop {
-                    walk.next(move |checker, walk| finish(checker, walk, results))
-                } else {
-                    walk.candidate_next(input, targets, stop_on_possible, results, capacity, finish)
-                }
-            },
         )
     }
 
@@ -267,22 +214,6 @@ impl<'budget> Walk<'budget> {
         )
     }
 
-    fn reserve_transaction(&mut self) -> CheckResult<Scope> {
-        self.budget.work(1)?;
-        let scope = Scope(self.transactions.len());
-        let required = scope
-            .0
-            .checked_add(1)
-            .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_vec(
-            self.budget,
-            &mut self.transactions,
-            &mut self.transactions_capacity,
-            required,
-        )?;
-        Ok(scope)
-    }
-
     pub(super) fn transaction(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -308,19 +239,10 @@ impl<'budget> Walk<'budget> {
         Ok(scope)
     }
 
-    fn current_transaction(&mut self, scope: Scope) -> &mut Transaction<'budget> {
-        assert_eq!(
-            self.transactions.len(),
-            scope.0 + 1,
-            "inference continuations must nest transactions"
-        );
-        self.transactions
-            .last_mut()
-            .expect("an inference transaction")
-    }
     pub(super) fn transaction_open(&mut self, scope: Scope) -> bool {
         self.current_transaction(scope).is_open()
     }
+
     pub(super) fn rollback(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -328,6 +250,7 @@ impl<'budget> Walk<'budget> {
     ) -> CheckResult<()> {
         self.current_transaction(scope).rollback(checker)
     }
+
     pub(super) fn commit(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -335,6 +258,7 @@ impl<'budget> Walk<'budget> {
     ) -> CheckResult<()> {
         self.current_transaction(scope).commit(checker)
     }
+
     pub(super) fn end_transaction(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -364,5 +288,88 @@ impl<'budget> Walk<'budget> {
             walk.publish_next(complete);
             check(walk)
         })
+    }
+
+    fn candidate_next(
+        &mut self,
+        input: CandidateInput,
+        mut targets: std::vec::IntoIter<CallTarget>,
+        stop_on_possible: bool,
+        mut results: Vec<(CallTarget, ProbeOutcome)>,
+        mut capacity: u64,
+        finish: CandidatesDone<'budget>,
+    ) -> CheckResult<()> {
+        self.budget.work(1)?;
+        let Some(target) = targets.next() else {
+            return self.next(move |checker, walk| finish(checker, walk, results));
+        };
+        let checked = input.copy_in(self.budget)?;
+        self.probe(
+            move |walk| {
+                walk.discard()?;
+                let args = materialize::copy_args(walk.budget, &checked.call.args)?;
+                match checked.receiver {
+                    ProbeReceiver::Direct(receiver) => walk.function_call(
+                        checked.call.expr,
+                        target,
+                        args,
+                        receiver.map(|(expr, ty)| CallReceiver::Known(expr, ty)),
+                        checked.call.span,
+                        None,
+                    ),
+                    ProbeReceiver::Method { expr, ty, optional } => walk.method_ufcs(
+                        checked.call.expr,
+                        target,
+                        args,
+                        MethodReceiver { expr, ty, optional },
+                        checked.call.span,
+                        None,
+                    ),
+                }
+            },
+            move |_, walk, result| {
+                let stop = stop_on_possible && result.is_possible();
+                walk.budget.work(1)?;
+                walk.budget.nodes(1)?;
+                let required = results
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| walk.budget.overflow_error())?;
+                reserve_vec(walk.budget, &mut results, &mut capacity, required)?;
+                results.push((target, result));
+                if stop {
+                    walk.next(move |checker, walk| finish(checker, walk, results))
+                } else {
+                    walk.candidate_next(input, targets, stop_on_possible, results, capacity, finish)
+                }
+            },
+        )
+    }
+
+    fn reserve_transaction(&mut self) -> CheckResult<Scope> {
+        self.budget.work(1)?;
+        let scope = Scope(self.transactions.len());
+        let required = scope
+            .0
+            .checked_add(1)
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_vec(
+            self.budget,
+            &mut self.transactions,
+            &mut self.transactions_capacity,
+            required,
+        )?;
+        Ok(scope)
+    }
+
+    fn current_transaction(&mut self, scope: Scope) -> &mut Transaction<'budget> {
+        assert_eq!(
+            self.transactions.len(),
+            scope.0 + 1,
+            "inference continuations must nest transactions"
+        );
+        self.transactions
+            .last_mut()
+            .expect("an inference transaction")
     }
 }

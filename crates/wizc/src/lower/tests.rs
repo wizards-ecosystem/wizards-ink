@@ -1,8 +1,10 @@
+mod metering;
+
 use super::*;
-use crate::syntax::tree::Node;
+
 use std::collections::HashSet;
 
-mod metering;
+use crate::syntax::tree::Node;
 
 fn lower(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Lowered {
     crate::db::phase::with_test_meter(Default::default(), source, |meter, _| {

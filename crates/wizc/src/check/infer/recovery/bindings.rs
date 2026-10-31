@@ -1,13 +1,11 @@
 use std::collections::HashMap;
 
-use super::super::CheckResult;
 use crate::check::transaction::retire::{Retirement, add};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, copy_text, reserve_map, reserve_vec};
 use crate::span::Span;
 
-#[cfg(test)]
-mod tests;
+use super::super::CheckResult;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct BorrowedName<'text>(&'text str);
@@ -81,72 +79,6 @@ impl Bindings {
                 self.active.remove(&name);
             }
         }
-        Ok(())
-    }
-
-    fn prepare_pop(&self, budget: &dyn Budget) -> CheckResult<()> {
-        let scope = self
-            .scopes
-            .last()
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let mut counts = HashMap::<BorrowedName<'_>, usize>::new();
-        let mut capacity = 0;
-        let mut apply = 0;
-        for name in scope.names.iter().rev() {
-            budget.work(1)?;
-            let bytes = u64::try_from(name.len()).map_err(|_| budget.overflow_error())?;
-            let key = BorrowedName(name);
-            budget.lookup(bytes)?;
-            let previous = counts.get(&key).copied();
-            let count = previous
-                .unwrap_or(0)
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            if previous.is_none() {
-                budget.nodes(1)?;
-                let required = counts
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_map(budget, &mut counts, &mut capacity, required)?;
-            }
-            budget.lookup(bytes)?;
-            if previous.is_some() {
-                *counts.get_mut(&key).expect("counted recovery name") = count;
-            } else {
-                counts.insert(key, count);
-            }
-            apply = add(budget, apply, add(budget, 2, bytes)?)?;
-        }
-        let mut retirement = scope.retirement_work_in(budget)?;
-        for (name, count) in &counts {
-            budget.work(1)?;
-            let bytes = u64::try_from(name.0.len()).map_err(|_| budget.overflow_error())?;
-            budget.lookup(bytes)?;
-            let (key, entries) = self
-                .active
-                .get_key_value(name.0)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            let retained = entries
-                .values
-                .len()
-                .checked_sub(*count)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            if retained == 0 {
-                budget.work(1)?;
-                retirement = add(budget, retirement, 1)?;
-                retirement = add(budget, retirement, key.retirement_work_in(budget)?)?;
-                retirement = add(budget, retirement, entries.retirement_work_in(budget)?)?;
-                apply = add(budget, apply, add(budget, 1, bytes)?)?;
-            } else {
-                for declarations in &entries.values[retained..] {
-                    retirement = add(budget, retirement, declarations.retirement_work_in(budget)?)?;
-                }
-            }
-        }
-        retirement = add(budget, retirement, counts.retirement_work_in(budget)?)?;
-        budget.work(add(budget, retirement, apply)?)?;
-        budget.poll()?;
         Ok(())
     }
 
@@ -236,4 +168,73 @@ impl Bindings {
             .and_then(|entries| entries.values.last())
             .map(Vec::as_slice))
     }
+
+    fn prepare_pop(&self, budget: &dyn Budget) -> CheckResult<()> {
+        let scope = self
+            .scopes
+            .last()
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let mut counts = HashMap::<BorrowedName<'_>, usize>::new();
+        let mut capacity = 0;
+        let mut apply = 0;
+        for name in scope.names.iter().rev() {
+            budget.work(1)?;
+            let bytes = u64::try_from(name.len()).map_err(|_| budget.overflow_error())?;
+            let key = BorrowedName(name);
+            budget.lookup(bytes)?;
+            let previous = counts.get(&key).copied();
+            let count = previous
+                .unwrap_or(0)
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            if previous.is_none() {
+                budget.nodes(1)?;
+                let required = counts
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| budget.overflow_error())?;
+                reserve_map(budget, &mut counts, &mut capacity, required)?;
+            }
+            budget.lookup(bytes)?;
+            if previous.is_some() {
+                *counts.get_mut(&key).expect("counted recovery name") = count;
+            } else {
+                counts.insert(key, count);
+            }
+            apply = add(budget, apply, add(budget, 2, bytes)?)?;
+        }
+        let mut retirement = scope.retirement_work_in(budget)?;
+        for (name, count) in &counts {
+            budget.work(1)?;
+            let bytes = u64::try_from(name.0.len()).map_err(|_| budget.overflow_error())?;
+            budget.lookup(bytes)?;
+            let (key, entries) = self
+                .active
+                .get_key_value(name.0)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            let retained = entries
+                .values
+                .len()
+                .checked_sub(*count)
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            if retained == 0 {
+                budget.work(1)?;
+                retirement = add(budget, retirement, 1)?;
+                retirement = add(budget, retirement, key.retirement_work_in(budget)?)?;
+                retirement = add(budget, retirement, entries.retirement_work_in(budget)?)?;
+                apply = add(budget, apply, add(budget, 1, bytes)?)?;
+            } else {
+                for declarations in &entries.values[retained..] {
+                    retirement = add(budget, retirement, declarations.retirement_work_in(budget)?)?;
+                }
+            }
+        }
+        retirement = add(budget, retirement, counts.retirement_work_in(budget)?)?;
+        budget.work(add(budget, retirement, apply)?)?;
+        budget.poll()?;
+        Ok(())
+    }
 }
+
+#[cfg(test)]
+mod tests;

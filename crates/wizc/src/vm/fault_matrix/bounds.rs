@@ -1,14 +1,21 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
-use super::{
-    CaseFacts, CaseReport, FileChange, MatrixLimit, MatrixOptions, MatrixReport, MatrixUsage,
-    PublicationAssessment, SimulationWorld,
-};
 use crate::interp::Panic;
 use crate::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
+
+use super::{
+    CaseFacts, CaseReport, FileChange, MatrixLimit, MatrixOptions, MatrixReport, MatrixUsage,
+    PublicationAssessment, SimulationWorld,
+};
+
+macro_rules! plain {
+    ($($ty:ty),* $(,)?) => { $(impl Payload for $ty {
+        fn extra(&self, _: &mut Weight) -> Result<(), AggregateReason> { Ok(()) }
+    })* };
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -152,41 +159,6 @@ impl Ledger {
     }
 }
 
-pub(crate) fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), AggregateReason> {
-    values
-        .try_reserve_exact(additional)
-        .map_err(|_| AggregateReason::ReportAllocation)
-}
-
-pub(crate) fn text(value: &str) -> Result<String, AggregateReason> {
-    let mut copy = String::new();
-    copy.try_reserve_exact(value.len())
-        .map_err(|_| AggregateReason::ReportAllocation)?;
-    copy.push_str(value);
-    Ok(copy)
-}
-
-pub(crate) fn bytes(value: &[u8]) -> Result<Vec<u8>, AggregateReason> {
-    let mut copy = Vec::new();
-    copy.try_reserve_exact(value.len())
-        .map_err(|_| AggregateReason::ReportAllocation)?;
-    copy.extend_from_slice(value);
-    Ok(copy)
-}
-
-pub(crate) fn file_text(value: &[u8]) -> Result<String, AggregateReason> {
-    text(std::str::from_utf8(value).map_err(|_| AggregateReason::BinaryFile)?)
-}
-
-pub(crate) fn file_texts(
-    files: &BTreeMap<String, Vec<u8>>,
-) -> Result<BTreeMap<String, String>, AggregateReason> {
-    files
-        .iter()
-        .map(|(path, value)| Ok((text(path)?, file_text(value)?)))
-        .collect()
-}
-
 #[derive(Default)]
 pub(super) struct Weight(usize);
 
@@ -215,6 +187,7 @@ impl Payload for String {
         weight.add(self.len())
     }
 }
+
 impl<T: Payload> Payload for Option<T> {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         if let Some(value) = self {
@@ -223,6 +196,7 @@ impl<T: Payload> Payload for Option<T> {
         Ok(())
     }
 }
+
 impl<T: Payload> Payload for Vec<T> {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         weight.elements::<T>(self.len())?;
@@ -232,6 +206,7 @@ impl<T: Payload> Payload for Vec<T> {
         Ok(())
     }
 }
+
 impl<K: Payload, V: Payload> Payload for BTreeMap<K, V> {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         weight.elements::<(K, V)>(self.len())?;
@@ -242,6 +217,7 @@ impl<K: Payload, V: Payload> Payload for BTreeMap<K, V> {
         Ok(())
     }
 }
+
 impl<T: Payload> Payload for BTreeSet<T> {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         weight.elements::<T>(self.len())?;
@@ -251,18 +227,13 @@ impl<T: Payload> Payload for BTreeSet<T> {
         Ok(())
     }
 }
+
 impl<T: Payload> Payload for Box<T> {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         weight.add(size_of::<T>())?;
         (**self).extra(weight)
     }
 }
-macro_rules! plain {
-    ($($ty:ty),* $(,)?) => { $(impl Payload for $ty {
-        fn extra(&self, _: &mut Weight) -> Result<(), AggregateReason> { Ok(()) }
-    })* };
-}
-plain!(u8, u32, usize, crate::vm::coverage::InstructionSite);
 
 impl Payload for HostRequest {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
@@ -283,6 +254,7 @@ impl Payload for HostRequest {
         }
     }
 }
+
 impl Payload for HostOccurrence {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.operation.extra(weight)?;
@@ -290,11 +262,13 @@ impl Payload for HostOccurrence {
         self.error.extra(weight)
     }
 }
+
 impl Payload for EffectEvent {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         weight.add(self.operation.as_str().len())
     }
 }
+
 impl Payload for SimulationWorld {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.files.extra(weight)?;
@@ -304,11 +278,13 @@ impl Payload for SimulationWorld {
         self.args.extra(weight)
     }
 }
+
 impl Payload for MatrixLimit {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.unfinished_bodies.extra(weight)
     }
 }
+
 impl Payload for Panic {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         let mut pending = Vec::new();
@@ -330,6 +306,7 @@ impl Payload for Panic {
         Ok(())
     }
 }
+
 impl Payload for crate::vm::coverage::SourceIdentity {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.name.extra(weight)?;
@@ -337,28 +314,33 @@ impl Payload for crate::vm::coverage::SourceIdentity {
         self.source.extra(weight)
     }
 }
+
 impl Payload for crate::vm::coverage::SemanticObservation {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.phase.extra(weight)?;
         self.outcome.extra(weight)
     }
 }
+
 impl Payload for crate::vm::coverage::SemanticSite {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.kind.extra(weight)?;
         self.bindings.extra(weight)
     }
 }
+
 impl Payload for crate::vm::coverage::FailureSummary {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.kind.extra(weight)
     }
 }
+
 impl Payload for crate::vm::coverage::CleanupObservation {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.failed.extra(weight)
     }
 }
+
 impl Payload for crate::vm::coverage::HostResult {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         match self {
@@ -376,12 +358,14 @@ impl Payload for crate::vm::coverage::HostResult {
         }
     }
 }
+
 impl Payload for crate::vm::coverage::HostObservation {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.request.extra(weight)?;
         self.result.extra(weight)
     }
 }
+
 impl Payload for crate::vm::coverage::Report {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.sources.extra(weight)?;
@@ -395,6 +379,7 @@ impl Payload for crate::vm::coverage::Report {
         self.unfinished_bodies.extra(weight)
     }
 }
+
 impl Payload for FileChange {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.path.extra(weight)?;
@@ -402,6 +387,7 @@ impl Payload for FileChange {
         self.after.extra(weight)
     }
 }
+
 impl Payload for CaseFacts {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.failure.extra(weight)?;
@@ -420,11 +406,13 @@ impl Payload for CaseFacts {
         self.coverage.extra(weight)
     }
 }
+
 impl Payload for PublicationAssessment {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.violations.extra(weight)
     }
 }
+
 impl Payload for CaseReport {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.target.extra(weight)?;
@@ -435,6 +423,7 @@ impl Payload for CaseReport {
         self.incomplete_reasons.extra(weight)
     }
 }
+
 impl Payload for MatrixReport {
     fn extra(&self, weight: &mut Weight) -> Result<(), AggregateReason> {
         self.world.extra(weight)?;
@@ -443,23 +432,58 @@ impl Payload for MatrixReport {
     }
 }
 
-fn extra<T: Payload>(value: &T) -> Result<usize, AggregateReason> {
-    let mut weight = Weight::default();
-    value.extra(&mut weight)?;
-    Ok(weight.0)
+plain!(u8, u32, usize, crate::vm::coverage::InstructionSite);
+
+pub(crate) fn reserve<T>(values: &mut Vec<T>, additional: usize) -> Result<(), AggregateReason> {
+    values
+        .try_reserve_exact(additional)
+        .map_err(|_| AggregateReason::ReportAllocation)
 }
+
+pub(crate) fn bytes(value: &[u8]) -> Result<Vec<u8>, AggregateReason> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(value.len())
+        .map_err(|_| AggregateReason::ReportAllocation)?;
+    copy.extend_from_slice(value);
+    Ok(copy)
+}
+
+pub(crate) fn file_texts(
+    files: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeMap<String, String>, AggregateReason> {
+    files
+        .iter()
+        .map(|(path, value)| Ok((text(path)?, file_text(value)?)))
+        .collect()
+}
+
+pub(crate) fn file_text(value: &[u8]) -> Result<String, AggregateReason> {
+    text(std::str::from_utf8(value).map_err(|_| AggregateReason::BinaryFile)?)
+}
+
+pub(crate) fn text(value: &str) -> Result<String, AggregateReason> {
+    let mut copy = String::new();
+    copy.try_reserve_exact(value.len())
+        .map_err(|_| AggregateReason::ReportAllocation)?;
+    copy.push_str(value);
+    Ok(copy)
+}
+
 #[cfg(test)]
 pub(super) fn owned<T: Payload>(value: &T) -> Result<usize, AggregateReason> {
     size_of::<T>()
         .checked_add(extra(value)?)
         .ok_or(AggregateReason::ReportBytes)
 }
+
 pub(super) fn world_extra(world: &SimulationWorld) -> Result<usize, AggregateReason> {
     extra(world)
 }
+
 pub(super) fn target_extra(target: &HostOccurrence) -> Result<usize, AggregateReason> {
     extra(target)
 }
+
 pub(super) fn strings_extra(values: &[String]) -> Result<usize, AggregateReason> {
     let mut weight = Weight::default();
     weight.elements::<String>(values.len())?;
@@ -468,39 +492,12 @@ pub(super) fn strings_extra(values: &[String]) -> Result<usize, AggregateReason>
     }
     Ok(weight.0)
 }
+
 pub(super) fn recording_extra(facts: &CaseFacts) -> Result<usize, AggregateReason> {
     let mut weight = Weight(size_of::<Recording>());
     facts.decisions.extra(&mut weight)?;
     facts.effects.extra(&mut weight)?;
     Ok(weight.0)
-}
-
-pub(super) fn changed_paths<'before, V: PartialEq>(
-    before: &'before BTreeMap<String, V>,
-    after: &'before BTreeMap<String, V>,
-) -> impl Iterator<Item = &'before String> {
-    let mut old = before.keys().peekable();
-    let mut new = after.keys().peekable();
-    std::iter::from_fn(move || {
-        loop {
-            let path = match (old.peek(), new.peek()) {
-                (Some(left), Some(right)) => match left.cmp(right) {
-                    std::cmp::Ordering::Less => old.next(),
-                    std::cmp::Ordering::Greater => new.next(),
-                    std::cmp::Ordering::Equal => {
-                        new.next();
-                        old.next()
-                    }
-                },
-                (Some(_), None) => old.next(),
-                (None, Some(_)) => new.next(),
-                (None, None) => return None,
-            }?;
-            if before.get(path) != after.get(path) {
-                return Some(path);
-            }
-        }
-    })
 }
 
 pub(super) fn execution_extra(
@@ -555,5 +552,39 @@ pub(super) fn execution_extra(
             }
         }
     }
+    Ok(weight.0)
+}
+
+pub(super) fn changed_paths<'before, V: PartialEq>(
+    before: &'before BTreeMap<String, V>,
+    after: &'before BTreeMap<String, V>,
+) -> impl Iterator<Item = &'before String> {
+    let mut old = before.keys().peekable();
+    let mut new = after.keys().peekable();
+    std::iter::from_fn(move || {
+        loop {
+            let path = match (old.peek(), new.peek()) {
+                (Some(left), Some(right)) => match left.cmp(right) {
+                    std::cmp::Ordering::Less => old.next(),
+                    std::cmp::Ordering::Greater => new.next(),
+                    std::cmp::Ordering::Equal => {
+                        new.next();
+                        old.next()
+                    }
+                },
+                (Some(_), None) => old.next(),
+                (None, Some(_)) => new.next(),
+                (None, None) => return None,
+            }?;
+            if before.get(path) != after.get(path) {
+                return Some(path);
+            }
+        }
+    })
+}
+
+fn extra<T: Payload>(value: &T) -> Result<usize, AggregateReason> {
+    let mut weight = Weight::default();
+    value.extra(&mut weight)?;
     Ok(weight.0)
 }

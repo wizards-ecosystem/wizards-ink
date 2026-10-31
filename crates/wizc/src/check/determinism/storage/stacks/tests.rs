@@ -1,61 +1,11 @@
+use std::cell::Cell;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::determinism::driver::Frame;
 use crate::check::determinism::storage::Stack;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
-use std::cell::Cell;
-
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-
-fn unlimited() -> CompilerControl {
-    CompilerControl::new(CompilerProfile::default())
-}
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-fn frame_stack_lifecycle(budget: &dyn Budget) -> Result<(), CompilerError> {
-    let mut stack = Stack::<Frame<'static>>::new(budget)?;
-    let result = (|| {
-        stack.push(budget, Frame::SetUnit)?;
-        assert!(matches!(stack.pop(budget)?, Some(Frame::SetUnit)));
-        assert!(stack.pop(budget)?.is_none());
-        Ok(())
-    })();
-    stack.finish(budget, result)
-}
-
-#[test]
-fn frame_stack_lifecycle_has_exact_and_one_under_resource_boundaries() {
-    let measured = unlimited();
-    frame_stack_lifecycle(&measured).unwrap();
-    let usage = measured.usage();
-    assert!(usage.work > 0 && usage.storage > 0);
-
-    let exact = limited(usage.work, usage.storage);
-    frame_stack_lifecycle(&exact).unwrap();
-    assert_eq!(exact.usage(), usage);
-
-    for budget in [
-        limited(usage.work - 1, usage.storage),
-        limited(usage.work, usage.storage - 1),
-    ] {
-        assert!(matches!(
-            frame_stack_lifecycle(&budget),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
-    }
-}
 
 #[derive(Clone, Copy)]
 enum InjectedStop {
@@ -172,11 +122,60 @@ impl Budget for AdmissionBudget {
     }
 }
 
+fn unlimited() -> CompilerControl {
+    CompilerControl::new(CompilerProfile::default())
+}
+
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn frame_stack_lifecycle(budget: &dyn Budget) -> Result<(), CompilerError> {
+    let mut stack = Stack::<Frame<'static>>::new(budget)?;
+    let result = (|| {
+        stack.push(budget, Frame::SetUnit)?;
+        assert!(matches!(stack.pop(budget)?, Some(Frame::SetUnit)));
+        assert!(stack.pop(budget)?.is_none());
+        Ok(())
+    })();
+    stack.finish(budget, result)
+}
+
 fn assert_stopped(stop: InjectedStop, run: impl FnOnce() -> Result<(), CompilerError>) {
     match stop {
         InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
         InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
         InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+}
+
+#[test]
+fn frame_stack_lifecycle_has_exact_and_one_under_resource_boundaries() {
+    let measured = unlimited();
+    frame_stack_lifecycle(&measured).unwrap();
+    let usage = measured.usage();
+    assert!(usage.work > 0 && usage.storage > 0);
+
+    let exact = limited(usage.work, usage.storage);
+    frame_stack_lifecycle(&exact).unwrap();
+    assert_eq!(exact.usage(), usage);
+
+    for budget in [
+        limited(usage.work - 1, usage.storage),
+        limited(usage.work, usage.storage - 1),
+    ] {
+        assert!(matches!(
+            frame_stack_lifecycle(&budget),
+            Err(CompilerError::BudgetExceeded { .. })
+        ));
     }
 }
 

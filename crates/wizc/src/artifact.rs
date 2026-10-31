@@ -1,14 +1,97 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use wizrt::{Body, Builtin, Callee, EncodeError, Image, Instruction, ValidationError, ValueType};
 
 use crate::check::types::Ty;
 use crate::check::world::Builtin as CompilerBuiltin;
 use crate::check::{Checked, MainAbi};
 use crate::interp::{ExecutionError, ModuleUnit};
 use crate::vm::code::{BodyId, Callee as CompilerCallee, Op, Root, ScalarType};
-use wizrt::{Body, Builtin, Callee, EncodeError, Image, Instruction, ValidationError, ValueType};
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
+struct PortableSignature {
+    parameters: Vec<ValueType>,
+    result: ValueType,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum BuildError {
+    Preparation(ExecutionError),
+    AllocationFailed,
+    MissingMain,
+    UnsupportedEntryCapability,
+    UnsupportedEntryResult,
+    UnsupportedBodyState {
+        body: String,
+    },
+    UnsupportedSignature {
+        body: String,
+    },
+    UnsupportedDomain {
+        body: String,
+        domain: &'static str,
+    },
+    UnsupportedInstruction {
+        body: String,
+        pc: usize,
+        instruction: &'static str,
+    },
+    InvalidCompilerProgram(&'static str),
+    InvalidPortableImage(ValidationError),
+    Encoding(EncodeError),
+}
+
+impl fmt::Display for BuildError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Preparation(error) => write!(formatter, "cannot prepare program: {error}"),
+            Self::AllocationFailed => {
+                formatter.write_str("cannot allocate portable bytecode storage")
+            }
+            Self::MissingMain => formatter.write_str("program has no `fn main()`"),
+            Self::UnsupportedEntryCapability => formatter.write_str(
+                "portable bytecode v1 cannot encode the host-provided `Caps` this entry takes: \
+                 `wzi run` executes this program, a zero-parameter `fn main()` remains portable, \
+                 and the portable capability ABI is later versioned v0.3 work",
+            ),
+            Self::UnsupportedEntryResult => {
+                formatter.write_str("portable bytecode v1 requires `main` to return `()`")
+            }
+            Self::UnsupportedBodyState { body } => {
+                write!(formatter, "body `{body}` retains closures or resources")
+            }
+            Self::UnsupportedSignature { body } => write!(
+                formatter,
+                "body `{body}` does not have a monomorphic portable scalar signature"
+            ),
+            Self::UnsupportedDomain { body, domain } => write!(
+                formatter,
+                "body `{body}` computes in {domain}, which portable bytecode v1 does not carry"
+            ),
+            Self::UnsupportedInstruction {
+                body,
+                pc,
+                instruction,
+            } => write!(
+                formatter,
+                "body `{body}` instruction {pc} uses unsupported {instruction}"
+            ),
+            Self::InvalidCompilerProgram(message) => {
+                write!(formatter, "compiler produced an invalid program: {message}")
+            }
+            Self::InvalidPortableImage(error) => {
+                write!(
+                    formatter,
+                    "compiler produced invalid portable bytecode: {error}"
+                )
+            }
+            Self::Encoding(error) => write!(formatter, "cannot encode portable bytecode: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for BuildError {}
 
 pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, BuildError> {
     let entry_fn = checked.main_entry().ok_or(BuildError::MissingMain)?;
@@ -39,65 +122,108 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
     build_program(&program, entry, reachable, signatures)
 }
 
-fn build_program(
-    program: &crate::vm::Program,
-    entry: BodyId,
-    reachable: Vec<usize>,
-    mut signatures: Vec<Option<PortableSignature>>,
-) -> Result<Vec<u8>, BuildError> {
-    let body_map = dense_body_map(program.bodies.len(), &reachable)?;
-    let (strings, string_map) = canonical_strings(program, &reachable)?;
-
-    let mut bodies = Vec::new();
-    bodies
-        .try_reserve_exact(reachable.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
-    for old in &reachable {
-        let source = program
-            .bodies
-            .get(*old)
-            .ok_or(BuildError::InvalidCompilerProgram(
-                "reachable body is out of bounds",
-            ))?;
-        if !source.cells.is_empty() || source.has_linear() {
-            return Err(BuildError::UnsupportedBodyState {
-                body: owned(&source.name)?,
-            });
-        }
-        let mut code = Vec::new();
-        code.try_reserve_exact(source.code.len())
-            .map_err(|_| BuildError::AllocationFailed)?;
-        for (pc, instruction) in source.code.iter().copied().enumerate() {
-            code.push(lower_instruction(
-                program,
-                &body_map,
-                &string_map,
-                &source.name,
-                pc,
-                instruction,
-            )?);
-        }
-        let signature = signatures.get_mut(*old).and_then(Option::take).ok_or(
-            BuildError::InvalidCompilerProgram("reachable body has no portable signature"),
-        )?;
-        bodies.push(
-            Body::new(
-                signature.parameters,
-                signature.result,
-                source.registers,
-                code,
-            )
-            .map_err(BuildError::InvalidPortableImage)?,
-        );
+fn reachable_bodies(program: &crate::vm::Program, entry: BodyId) -> Result<Vec<usize>, BuildError> {
+    let entry = entry.0 as usize;
+    if program.bodies.get(entry).is_none() {
+        return Err(BuildError::InvalidCompilerProgram(
+            "main body is out of bounds",
+        ));
     }
-    let entry = mapped_body(&body_map, entry)?;
-    let image = Image::new(entry, strings, bodies).map_err(BuildError::InvalidPortableImage)?;
-    wizrt::encode(&image).map_err(BuildError::Encoding)
+    let mut discovered = Vec::new();
+    discovered
+        .try_reserve_exact(program.bodies.len())
+        .map_err(|_| BuildError::AllocationFailed)?;
+    discovered.resize(program.bodies.len(), false);
+    discovered[entry] = true;
+
+    let mut pending = VecDeque::new();
+    pending
+        .try_reserve(1)
+        .map_err(|_| BuildError::AllocationFailed)?;
+    pending.push_back(entry);
+    let mut reached = Vec::new();
+    reached
+        .try_reserve_exact(program.bodies.len())
+        .map_err(|_| BuildError::AllocationFailed)?;
+    while let Some(body_index) = pending.pop_front() {
+        reached.push(body_index);
+        let body = program
+            .bodies
+            .get(body_index)
+            .ok_or(BuildError::InvalidCompilerProgram(
+                "called body is out of bounds",
+            ))?;
+        for instruction in &body.code {
+            let called = match instruction {
+                Op::Call(_, CompilerCallee::Fn(function), _, _, _) => {
+                    let body = program.fns.get(function.0 as usize).ok_or(
+                        BuildError::InvalidCompilerProgram("called function is out of bounds"),
+                    )?;
+                    Some(body.0 as usize)
+                }
+                _ => None,
+            };
+            if let Some(called) = called {
+                if program.bodies.get(called).is_none() {
+                    return Err(BuildError::InvalidCompilerProgram(
+                        "called body is out of bounds",
+                    ));
+                }
+                if !discovered[called] {
+                    discovered[called] = true;
+                    pending
+                        .try_reserve(1)
+                        .map_err(|_| BuildError::AllocationFailed)?;
+                    pending.push_back(called);
+                }
+            }
+        }
+    }
+    Ok(reached)
 }
 
-struct PortableSignature {
-    parameters: Vec<ValueType>,
-    result: ValueType,
+/// Portable v1 carries `Int`, `Bool`, `String` and unit only. A function that
+/// computes in a fixed-width integer, raw float or `Bytes` domain is refused
+/// by name, before any instruction could be narrowed into one v1 does carry.
+fn refuse_domains(
+    checked: &Checked,
+    units: &[ModuleUnit<'_>],
+    program: &crate::vm::Program,
+    reachable: &[usize],
+) -> Result<(), BuildError> {
+    for (function, body) in program.fns.iter().enumerate() {
+        if !reachable.contains(&(body.0 as usize)) {
+            continue;
+        }
+        let Some(info) = checked.world().fns.get(function) else {
+            return Err(BuildError::InvalidCompilerProgram(
+                "function signature is out of bounds",
+            ));
+        };
+        let Some(unit) = (info.module.0 as usize)
+            .checked_sub(crate::check::world::STD_MODULES)
+            .and_then(|index| units.get(index))
+        else {
+            continue;
+        };
+        let inside =
+            |span: crate::span::Span| span.start >= info.span.start && span.end <= info.span.end;
+        let found = checked
+            .tables(info.module)
+            .expr_tys
+            .iter()
+            .filter(|(expr, _)| inside(unit.ast.expr(**expr).span))
+            .filter_map(|(expr, ty)| Some((unit.ast.expr(*expr).span.start, uncarried_domain(ty)?)))
+            .min_by_key(|(start, _)| *start);
+        if let Some((_, domain)) = found {
+            let name = &program.bodies[body.0 as usize].name;
+            return Err(BuildError::UnsupportedDomain {
+                body: owned(name)?,
+                domain,
+            });
+        }
+    }
+    Ok(())
 }
 
 fn portable_signatures(
@@ -169,48 +295,60 @@ fn portable_signatures(
     Ok(signatures)
 }
 
-/// Portable v1 carries `Int`, `Bool`, `String` and unit only. A function that
-/// computes in a fixed-width integer, raw float or `Bytes` domain is refused
-/// by name, before any instruction could be narrowed into one v1 does carry.
-fn refuse_domains(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
+fn build_program(
     program: &crate::vm::Program,
-    reachable: &[usize],
-) -> Result<(), BuildError> {
-    for (function, body) in program.fns.iter().enumerate() {
-        if !reachable.contains(&(body.0 as usize)) {
-            continue;
-        }
-        let Some(info) = checked.world().fns.get(function) else {
-            return Err(BuildError::InvalidCompilerProgram(
-                "function signature is out of bounds",
-            ));
-        };
-        let Some(unit) = (info.module.0 as usize)
-            .checked_sub(crate::check::world::STD_MODULES)
-            .and_then(|index| units.get(index))
-        else {
-            continue;
-        };
-        let inside =
-            |span: crate::span::Span| span.start >= info.span.start && span.end <= info.span.end;
-        let found = checked
-            .tables(info.module)
-            .expr_tys
-            .iter()
-            .filter(|(expr, _)| inside(unit.ast.expr(**expr).span))
-            .filter_map(|(expr, ty)| Some((unit.ast.expr(*expr).span.start, uncarried_domain(ty)?)))
-            .min_by_key(|(start, _)| *start);
-        if let Some((_, domain)) = found {
-            let name = &program.bodies[body.0 as usize].name;
-            return Err(BuildError::UnsupportedDomain {
-                body: owned(name)?,
-                domain,
+    entry: BodyId,
+    reachable: Vec<usize>,
+    mut signatures: Vec<Option<PortableSignature>>,
+) -> Result<Vec<u8>, BuildError> {
+    let body_map = dense_body_map(program.bodies.len(), &reachable)?;
+    let (strings, string_map) = canonical_strings(program, &reachable)?;
+
+    let mut bodies = Vec::new();
+    bodies
+        .try_reserve_exact(reachable.len())
+        .map_err(|_| BuildError::AllocationFailed)?;
+    for old in &reachable {
+        let source = program
+            .bodies
+            .get(*old)
+            .ok_or(BuildError::InvalidCompilerProgram(
+                "reachable body is out of bounds",
+            ))?;
+        if !source.cells.is_empty() || source.has_linear() {
+            return Err(BuildError::UnsupportedBodyState {
+                body: owned(&source.name)?,
             });
         }
+        let mut code = Vec::new();
+        code.try_reserve_exact(source.code.len())
+            .map_err(|_| BuildError::AllocationFailed)?;
+        for (pc, instruction) in source.code.iter().copied().enumerate() {
+            code.push(lower_instruction(
+                program,
+                &body_map,
+                &string_map,
+                &source.name,
+                pc,
+                instruction,
+            )?);
+        }
+        let signature = signatures.get_mut(*old).and_then(Option::take).ok_or(
+            BuildError::InvalidCompilerProgram("reachable body has no portable signature"),
+        )?;
+        bodies.push(
+            Body::new(
+                signature.parameters,
+                signature.result,
+                source.registers,
+                code,
+            )
+            .map_err(BuildError::InvalidPortableImage)?,
+        );
     }
-    Ok(())
+    let entry = mapped_body(&body_map, entry)?;
+    let image = Image::new(entry, strings, bodies).map_err(BuildError::InvalidPortableImage)?;
+    wizrt::encode(&image).map_err(BuildError::Encoding)
 }
 
 fn uncarried_domain(ty: &Ty) -> Option<&'static str> {
@@ -226,6 +364,15 @@ fn uncarried_domain(ty: &Ty) -> Option<&'static str> {
     None
 }
 
+fn owned(source: &str) -> Result<String, BuildError> {
+    let mut value = String::new();
+    value
+        .try_reserve_exact(source.len())
+        .map_err(|_| BuildError::AllocationFailed)?;
+    value.push_str(source);
+    Ok(value)
+}
+
 fn portable_value_type(ty: &Ty) -> Option<ValueType> {
     match ty {
         Ty::Int => Some(ValueType::Int),
@@ -234,66 +381,6 @@ fn portable_value_type(ty: &Ty) -> Option<ValueType> {
         ty if ty.is_unit() => Some(ValueType::Unit),
         _ => None,
     }
-}
-
-fn reachable_bodies(program: &crate::vm::Program, entry: BodyId) -> Result<Vec<usize>, BuildError> {
-    let entry = entry.0 as usize;
-    if program.bodies.get(entry).is_none() {
-        return Err(BuildError::InvalidCompilerProgram(
-            "main body is out of bounds",
-        ));
-    }
-    let mut discovered = Vec::new();
-    discovered
-        .try_reserve_exact(program.bodies.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
-    discovered.resize(program.bodies.len(), false);
-    discovered[entry] = true;
-
-    let mut pending = VecDeque::new();
-    pending
-        .try_reserve(1)
-        .map_err(|_| BuildError::AllocationFailed)?;
-    pending.push_back(entry);
-    let mut reached = Vec::new();
-    reached
-        .try_reserve_exact(program.bodies.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
-    while let Some(body_index) = pending.pop_front() {
-        reached.push(body_index);
-        let body = program
-            .bodies
-            .get(body_index)
-            .ok_or(BuildError::InvalidCompilerProgram(
-                "called body is out of bounds",
-            ))?;
-        for instruction in &body.code {
-            let called = match instruction {
-                Op::Call(_, CompilerCallee::Fn(function), _, _, _) => {
-                    let body = program.fns.get(function.0 as usize).ok_or(
-                        BuildError::InvalidCompilerProgram("called function is out of bounds"),
-                    )?;
-                    Some(body.0 as usize)
-                }
-                _ => None,
-            };
-            if let Some(called) = called {
-                if program.bodies.get(called).is_none() {
-                    return Err(BuildError::InvalidCompilerProgram(
-                        "called body is out of bounds",
-                    ));
-                }
-                if !discovered[called] {
-                    discovered[called] = true;
-                    pending
-                        .try_reserve(1)
-                        .map_err(|_| BuildError::AllocationFailed)?;
-                    pending.push_back(called);
-                }
-            }
-        }
-    }
-    Ok(reached)
 }
 
 fn dense_body_map(length: usize, bodies: &[usize]) -> Result<Vec<Option<u32>>, BuildError> {
@@ -528,6 +615,23 @@ fn lower_instruction(
     })
 }
 
+fn mapped_body(map: &[Option<u32>], body: BodyId) -> Result<u32, BuildError> {
+    map.get(body.0 as usize)
+        .copied()
+        .flatten()
+        .ok_or(BuildError::InvalidCompilerProgram(
+            "called body has no portable index",
+        ))
+}
+
+fn unsupported<T>(body: &str, pc: usize, instruction: &'static str) -> Result<T, BuildError> {
+    Err(BuildError::UnsupportedInstruction {
+        body: owned(body)?,
+        pc,
+        instruction,
+    })
+}
+
 fn lower_callee(
     program: &crate::vm::Program,
     body_map: &[Option<u32>],
@@ -560,32 +664,6 @@ fn lower_callee(
         },
         _ => unsupported(body, pc, "indirect or aggregate call"),
     }
-}
-
-fn mapped_body(map: &[Option<u32>], body: BodyId) -> Result<u32, BuildError> {
-    map.get(body.0 as usize)
-        .copied()
-        .flatten()
-        .ok_or(BuildError::InvalidCompilerProgram(
-            "called body has no portable index",
-        ))
-}
-
-fn unsupported<T>(body: &str, pc: usize, instruction: &'static str) -> Result<T, BuildError> {
-    Err(BuildError::UnsupportedInstruction {
-        body: owned(body)?,
-        pc,
-        instruction,
-    })
-}
-
-fn owned(source: &str) -> Result<String, BuildError> {
-    let mut value = String::new();
-    value
-        .try_reserve_exact(source.len())
-        .map_err(|_| BuildError::AllocationFailed)?;
-    value.push_str(source);
-    Ok(value)
 }
 
 fn instruction_name(instruction: Op) -> &'static str {
@@ -731,84 +809,6 @@ fn instruction_name(instruction: Op) -> &'static str {
         | Op::IterElem(..) => "invalid operand domain",
     }
 }
-
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum BuildError {
-    Preparation(ExecutionError),
-    AllocationFailed,
-    MissingMain,
-    UnsupportedEntryCapability,
-    UnsupportedEntryResult,
-    UnsupportedBodyState {
-        body: String,
-    },
-    UnsupportedSignature {
-        body: String,
-    },
-    UnsupportedDomain {
-        body: String,
-        domain: &'static str,
-    },
-    UnsupportedInstruction {
-        body: String,
-        pc: usize,
-        instruction: &'static str,
-    },
-    InvalidCompilerProgram(&'static str),
-    InvalidPortableImage(ValidationError),
-    Encoding(EncodeError),
-}
-
-impl fmt::Display for BuildError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Preparation(error) => write!(formatter, "cannot prepare program: {error}"),
-            Self::AllocationFailed => {
-                formatter.write_str("cannot allocate portable bytecode storage")
-            }
-            Self::MissingMain => formatter.write_str("program has no `fn main()`"),
-            Self::UnsupportedEntryCapability => formatter.write_str(
-                "portable bytecode v1 cannot encode the host-provided `Caps` this entry takes: \
-                 `wzi run` executes this program, a zero-parameter `fn main()` remains portable, \
-                 and the portable capability ABI is later versioned v0.3 work",
-            ),
-            Self::UnsupportedEntryResult => {
-                formatter.write_str("portable bytecode v1 requires `main` to return `()`")
-            }
-            Self::UnsupportedBodyState { body } => {
-                write!(formatter, "body `{body}` retains closures or resources")
-            }
-            Self::UnsupportedSignature { body } => write!(
-                formatter,
-                "body `{body}` does not have a monomorphic portable scalar signature"
-            ),
-            Self::UnsupportedDomain { body, domain } => write!(
-                formatter,
-                "body `{body}` computes in {domain}, which portable bytecode v1 does not carry"
-            ),
-            Self::UnsupportedInstruction {
-                body,
-                pc,
-                instruction,
-            } => write!(
-                formatter,
-                "body `{body}` instruction {pc} uses unsupported {instruction}"
-            ),
-            Self::InvalidCompilerProgram(message) => {
-                write!(formatter, "compiler produced an invalid program: {message}")
-            }
-            Self::InvalidPortableImage(error) => {
-                write!(
-                    formatter,
-                    "compiler produced invalid portable bytecode: {error}"
-                )
-            }
-            Self::Encoding(error) => write!(formatter, "cannot encode portable bytecode: {error}"),
-        }
-    }
-}
-
-impl std::error::Error for BuildError {}
 
 #[cfg(test)]
 mod tests;

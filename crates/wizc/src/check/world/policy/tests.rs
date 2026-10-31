@@ -1,6 +1,8 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
+
 use std::fmt;
+
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
 
 struct PanicMessage;
 

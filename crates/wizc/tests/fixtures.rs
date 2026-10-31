@@ -105,6 +105,359 @@ fn assert_parseable(path: &Path, source: &str) {
     );
 }
 
+fn embedded_program_offsets(text: &str) -> Vec<usize> {
+    let bytes = text.as_bytes();
+    let mut offsets = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index..].starts_with(b"//") {
+            index = text[index..]
+                .find('\n')
+                .map_or(bytes.len(), |end| index + end + 1);
+        } else if bytes[index..].starts_with(b"/*") {
+            index = block_comment_end(bytes, index);
+        } else if matches!(bytes[index], b'b' | b'c')
+            && bytes.get(index + 1) == Some(&b'r')
+            && raw_hashes(bytes, index + 1).is_some()
+        {
+            index = raw_string_end(bytes, index + 1);
+        } else if bytes[index] == b'r' && raw_hashes(bytes, index).is_some() {
+            match raw_string_value(text, index) {
+                Some((value, end)) => {
+                    if (value.contains('\n') || value.contains('\r')) && looks_like_wizzy(value) {
+                        offsets.push(index);
+                    }
+                    index = end;
+                }
+                None => index = bytes.len(),
+            }
+        } else if bytes[index] == b'\'' && char_literal_end(text, index).is_some() {
+            index = char_literal_end(text, index).expect("checked char literal");
+        } else if bytes[index] == b'"' {
+            let end = quoted_end(bytes, index, b'"');
+            let body = &text[index + 1..end.saturating_sub(1)];
+            if decode_rust_string(body).is_some_and(|value| {
+                (value.contains('\n') || value.contains('\r')) && looks_like_wizzy(&value)
+            }) {
+                offsets.push(index);
+            }
+            index = end;
+        } else {
+            index += 1;
+        }
+    }
+    offsets
+}
+
+fn include_str_paths(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut paths = Vec::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index..].starts_with(b"//") {
+            index = text[index..]
+                .find('\n')
+                .map_or(bytes.len(), |end| index + end + 1);
+        } else if bytes[index..].starts_with(b"/*") {
+            index = block_comment_end(bytes, index);
+        } else if matches!(bytes[index], b'b' | b'c')
+            && bytes.get(index + 1) == Some(&b'r')
+            && raw_hashes(bytes, index + 1).is_some()
+        {
+            index = raw_string_end(bytes, index + 1);
+        } else if bytes[index] == b'r' && raw_hashes(bytes, index).is_some() {
+            index = raw_string_value(text, index).map_or(bytes.len(), |(_, end)| end);
+        } else if bytes[index] == b'\'' && char_literal_end(text, index).is_some() {
+            index = char_literal_end(text, index).expect("checked char literal");
+        } else if bytes[index] == b'"' {
+            index = quoted_end(bytes, index, b'"');
+        } else if let Some(end) = rust_identifier_end(text, index) {
+            if &text[index..end] == "include_str"
+                && let Some((path, macro_end)) = include_str_at(text, end)
+            {
+                paths.push(path);
+                index = macro_end;
+            } else {
+                index = end;
+            }
+        } else {
+            index += text[index..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    paths
+}
+
+fn rust_identifier_end(text: &str, start: usize) -> Option<usize> {
+    let mut chars = text[start..].char_indices();
+    let (_, first) = chars.next()?;
+    if first != '_' && !first.is_alphabetic() {
+        return None;
+    }
+    let mut end = start + first.len_utf8();
+    for (offset, character) in chars {
+        if character != '_' && !character.is_alphanumeric() {
+            break;
+        }
+        end = start + offset + character.len_utf8();
+    }
+    Some(end)
+}
+
+fn include_str_at(text: &str, after_name: usize) -> Option<(String, usize)> {
+    let bytes = text.as_bytes();
+    let mut index = rust_trivia_end(text, after_name);
+    if bytes.get(index) != Some(&b'!') {
+        return None;
+    }
+    index = rust_trivia_end(text, index + 1);
+    let close = match bytes.get(index)? {
+        b'(' => b')',
+        b'[' => b']',
+        b'{' => b'}',
+        _ => return None,
+    };
+    index = rust_trivia_end(text, index + 1);
+    let (path, end) = rust_string_value(text, index)?;
+    index = rust_trivia_end(text, end);
+    if bytes.get(index) == Some(&b',') {
+        index = rust_trivia_end(text, index + 1);
+    }
+    (bytes.get(index) == Some(&close)).then_some((path, index + 1))
+}
+
+fn rust_trivia_end(text: &str, mut index: usize) -> usize {
+    let bytes = text.as_bytes();
+    loop {
+        while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
+            index += 1;
+        }
+        if bytes
+            .get(index..)
+            .is_some_and(|tail| tail.starts_with(b"//"))
+        {
+            index = text[index..]
+                .find('\n')
+                .map_or(bytes.len(), |end| index + end + 1);
+        } else if bytes
+            .get(index..)
+            .is_some_and(|tail| tail.starts_with(b"/*"))
+        {
+            index = block_comment_end(bytes, index);
+        } else {
+            return index;
+        }
+    }
+}
+
+fn rust_string_value(text: &str, start: usize) -> Option<(String, usize)> {
+    if text.as_bytes().get(start) == Some(&b'r') {
+        return raw_string_value(text, start).map(|(value, end)| (value.to_string(), end));
+    }
+    if text.as_bytes().get(start) != Some(&b'"') {
+        return None;
+    }
+    let end = quoted_end(text.as_bytes(), start, b'"');
+    if text.as_bytes().get(end.checked_sub(1)?) != Some(&b'"') {
+        return None;
+    }
+    decode_rust_string(&text[start + 1..end - 1]).map(|value| (value, end))
+}
+
+fn block_comment_end(bytes: &[u8], mut index: usize) -> usize {
+    let mut depth = 0;
+    while index < bytes.len() {
+        if bytes[index..].starts_with(b"/*") {
+            depth += 1;
+            index += 2;
+        } else if bytes[index..].starts_with(b"*/") {
+            depth -= 1;
+            index += 2;
+            if depth == 0 {
+                break;
+            }
+        } else {
+            index += 1;
+        }
+    }
+    index
+}
+
+fn raw_hashes(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut index = start + 1;
+    while bytes.get(index) == Some(&b'#') {
+        index += 1;
+    }
+    (bytes.get(index) == Some(&b'"')).then_some(index - start - 1)
+}
+
+fn raw_string_end(bytes: &[u8], start: usize) -> usize {
+    let hashes = raw_hashes(bytes, start).expect("raw string start");
+    let mut index = start + hashes + 2;
+    while index < bytes.len() {
+        if bytes[index] == b'"'
+            && bytes
+                .get(index + 1..index + 1 + hashes)
+                .is_some_and(|tail| tail.iter().all(|byte| *byte == b'#'))
+        {
+            return index + 1 + hashes;
+        }
+        index += 1;
+    }
+    bytes.len()
+}
+
+fn raw_string_value(text: &str, start: usize) -> Option<(&str, usize)> {
+    let bytes = text.as_bytes();
+    let hashes = raw_hashes(bytes, start)?;
+    let end = raw_string_end(bytes, start);
+    let body_start = start + hashes + 2;
+    let body_end = end.checked_sub(hashes + 1)?;
+    (bytes.get(body_end) == Some(&b'"') && body_start <= body_end)
+        .then(|| (&text[body_start..body_end], end))
+}
+
+fn quoted_end(bytes: &[u8], start: usize, quote: u8) -> usize {
+    let mut index = start + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            byte if byte == quote => return index + 1,
+            _ => index += 1,
+        }
+    }
+    bytes.len()
+}
+
+fn char_literal_end(text: &str, start: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let first = *bytes.get(start + 1)?;
+    if first == b'\\' {
+        let end = quoted_end(bytes, start, b'\'');
+        return (end <= bytes.len() && bytes.get(end - 1) == Some(&b'\'')).then_some(end);
+    }
+    let character = text[start + 1..].chars().next()?;
+    let close = start + 1 + character.len_utf8();
+    (bytes.get(close) == Some(&b'\'')).then_some(close + 1)
+}
+
+fn decode_rust_string(body: &str) -> Option<String> {
+    let bytes = body.as_bytes();
+    let mut output = String::new();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] != b'\\' {
+            let character = body[index..].chars().next()?;
+            output.push(character);
+            index += character.len_utf8();
+            continue;
+        }
+        index += 1;
+        match *bytes.get(index)? {
+            b'n' => output.push('\n'),
+            b'r' => output.push('\r'),
+            b't' => output.push('\t'),
+            b'0' => output.push('\0'),
+            b'\\' => output.push('\\'),
+            b'"' => output.push('"'),
+            b'\'' => output.push('\''),
+            b'x' => {
+                let digits = body.get(index + 1..index + 3)?;
+                output.push(char::from(u8::from_str_radix(digits, 16).ok()?));
+                index += 2;
+            }
+            b'u' if bytes.get(index + 1) == Some(&b'{') => {
+                let close = body[index + 2..].find('}')? + index + 2;
+                let digits = body[index + 2..close].replace('_', "");
+                output.push(char::from_u32(u32::from_str_radix(&digits, 16).ok()?)?);
+                index = close;
+            }
+            b'\n' => {
+                while bytes.get(index + 1).is_some_and(u8::is_ascii_whitespace) {
+                    index += 1;
+                }
+            }
+            b'\r' if bytes.get(index + 1) == Some(&b'\n') => {
+                index += 1;
+                while bytes.get(index + 1).is_some_and(u8::is_ascii_whitespace) {
+                    index += 1;
+                }
+            }
+            _ => return None,
+        }
+        index += 1;
+    }
+    Some(output)
+}
+
+fn looks_like_wizzy(value: &str) -> bool {
+    let mut source = value.trim_start();
+    while source.starts_with("//") {
+        let Some(end) = source.find('\n') else {
+            return false;
+        };
+        source = source[end + 1..].trim_start();
+    }
+    if source.starts_with('@') {
+        return true;
+    }
+    if (source.starts_with("resource") || source.starts_with("pub"))
+        && let Some(is_header) = resource_header(source)
+    {
+        return is_header;
+    }
+    let mut words = source.split_whitespace();
+    let first = words.next().unwrap_or("");
+    if first == "pub" {
+        return words.next().is_some_and(wizzy_declaration);
+    }
+    wizzy_declaration(first)
+}
+
+fn resource_header(source: &str) -> Option<bool> {
+    use wizc::syntax::token::TokenKind;
+
+    let lexed = syntax::lex(source).unwrap();
+    let mut kinds = lexed.tokens.iter().map(|token| token.kind).filter(|kind| {
+        !matches!(
+            kind,
+            TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment | TokenKind::DocComment
+        )
+    });
+    let mut first = kinds.next();
+    if first == Some(TokenKind::Pub) {
+        first = kinds.next();
+    }
+    if first != Some(TokenKind::Resource) {
+        return None;
+    }
+    Some(
+        kinds.next() == Some(TokenKind::Ident)
+            && matches!(
+                kinds.next(),
+                Some(TokenKind::LBrace | TokenKind::Lt | TokenKind::Eof)
+            ),
+    )
+}
+
+fn wizzy_declaration(word: &str) -> bool {
+    matches!(
+        word,
+        "fn" | "struct"
+            | "enum"
+            | "trait"
+            | "impl"
+            | "interface"
+            | "conform"
+            | "effect"
+            | "resource"
+            | "import"
+            | "let"
+            | "var"
+            | "const"
+            | "test"
+    )
+}
+
 #[test]
 fn complete_fixture_programs_are_canonical() {
     let root = fixture_root();
@@ -578,357 +931,4 @@ fn only_real_include_str_macros_reference_fixtures() {
     let actual = format!("const LIVE: &str = include_str /* exact */ ! (r#\"{windows}\"#);");
     assert_eq!(include_str_paths(&actual), vec![windows.clone()]);
     assert_eq!(windows.replace('\\', "/"), fixture);
-}
-
-fn embedded_program_offsets(text: &str) -> Vec<usize> {
-    let bytes = text.as_bytes();
-    let mut offsets = Vec::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index..].starts_with(b"//") {
-            index = text[index..]
-                .find('\n')
-                .map_or(bytes.len(), |end| index + end + 1);
-        } else if bytes[index..].starts_with(b"/*") {
-            index = block_comment_end(bytes, index);
-        } else if matches!(bytes[index], b'b' | b'c')
-            && bytes.get(index + 1) == Some(&b'r')
-            && raw_hashes(bytes, index + 1).is_some()
-        {
-            index = raw_string_end(bytes, index + 1);
-        } else if bytes[index] == b'r' && raw_hashes(bytes, index).is_some() {
-            match raw_string_value(text, index) {
-                Some((value, end)) => {
-                    if (value.contains('\n') || value.contains('\r')) && looks_like_wizzy(value) {
-                        offsets.push(index);
-                    }
-                    index = end;
-                }
-                None => index = bytes.len(),
-            }
-        } else if bytes[index] == b'\'' && char_literal_end(text, index).is_some() {
-            index = char_literal_end(text, index).expect("checked char literal");
-        } else if bytes[index] == b'"' {
-            let end = quoted_end(bytes, index, b'"');
-            let body = &text[index + 1..end.saturating_sub(1)];
-            if decode_rust_string(body).is_some_and(|value| {
-                (value.contains('\n') || value.contains('\r')) && looks_like_wizzy(&value)
-            }) {
-                offsets.push(index);
-            }
-            index = end;
-        } else {
-            index += 1;
-        }
-    }
-    offsets
-}
-
-fn include_str_paths(text: &str) -> Vec<String> {
-    let bytes = text.as_bytes();
-    let mut paths = Vec::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index..].starts_with(b"//") {
-            index = text[index..]
-                .find('\n')
-                .map_or(bytes.len(), |end| index + end + 1);
-        } else if bytes[index..].starts_with(b"/*") {
-            index = block_comment_end(bytes, index);
-        } else if matches!(bytes[index], b'b' | b'c')
-            && bytes.get(index + 1) == Some(&b'r')
-            && raw_hashes(bytes, index + 1).is_some()
-        {
-            index = raw_string_end(bytes, index + 1);
-        } else if bytes[index] == b'r' && raw_hashes(bytes, index).is_some() {
-            index = raw_string_value(text, index).map_or(bytes.len(), |(_, end)| end);
-        } else if bytes[index] == b'\'' && char_literal_end(text, index).is_some() {
-            index = char_literal_end(text, index).expect("checked char literal");
-        } else if bytes[index] == b'"' {
-            index = quoted_end(bytes, index, b'"');
-        } else if let Some(end) = rust_identifier_end(text, index) {
-            if &text[index..end] == "include_str"
-                && let Some((path, macro_end)) = include_str_at(text, end)
-            {
-                paths.push(path);
-                index = macro_end;
-            } else {
-                index = end;
-            }
-        } else {
-            index += text[index..].chars().next().map_or(1, char::len_utf8);
-        }
-    }
-    paths
-}
-
-fn rust_identifier_end(text: &str, start: usize) -> Option<usize> {
-    let mut chars = text[start..].char_indices();
-    let (_, first) = chars.next()?;
-    if first != '_' && !first.is_alphabetic() {
-        return None;
-    }
-    let mut end = start + first.len_utf8();
-    for (offset, character) in chars {
-        if character != '_' && !character.is_alphanumeric() {
-            break;
-        }
-        end = start + offset + character.len_utf8();
-    }
-    Some(end)
-}
-
-fn include_str_at(text: &str, after_name: usize) -> Option<(String, usize)> {
-    let bytes = text.as_bytes();
-    let mut index = rust_trivia_end(text, after_name);
-    if bytes.get(index) != Some(&b'!') {
-        return None;
-    }
-    index = rust_trivia_end(text, index + 1);
-    let close = match bytes.get(index)? {
-        b'(' => b')',
-        b'[' => b']',
-        b'{' => b'}',
-        _ => return None,
-    };
-    index = rust_trivia_end(text, index + 1);
-    let (path, end) = rust_string_value(text, index)?;
-    index = rust_trivia_end(text, end);
-    if bytes.get(index) == Some(&b',') {
-        index = rust_trivia_end(text, index + 1);
-    }
-    (bytes.get(index) == Some(&close)).then_some((path, index + 1))
-}
-
-fn rust_trivia_end(text: &str, mut index: usize) -> usize {
-    let bytes = text.as_bytes();
-    loop {
-        while bytes.get(index).is_some_and(u8::is_ascii_whitespace) {
-            index += 1;
-        }
-        if bytes
-            .get(index..)
-            .is_some_and(|tail| tail.starts_with(b"//"))
-        {
-            index = text[index..]
-                .find('\n')
-                .map_or(bytes.len(), |end| index + end + 1);
-        } else if bytes
-            .get(index..)
-            .is_some_and(|tail| tail.starts_with(b"/*"))
-        {
-            index = block_comment_end(bytes, index);
-        } else {
-            return index;
-        }
-    }
-}
-
-fn rust_string_value(text: &str, start: usize) -> Option<(String, usize)> {
-    if text.as_bytes().get(start) == Some(&b'r') {
-        return raw_string_value(text, start).map(|(value, end)| (value.to_string(), end));
-    }
-    if text.as_bytes().get(start) != Some(&b'"') {
-        return None;
-    }
-    let end = quoted_end(text.as_bytes(), start, b'"');
-    if text.as_bytes().get(end.checked_sub(1)?) != Some(&b'"') {
-        return None;
-    }
-    decode_rust_string(&text[start + 1..end - 1]).map(|value| (value, end))
-}
-
-fn block_comment_end(bytes: &[u8], mut index: usize) -> usize {
-    let mut depth = 0;
-    while index < bytes.len() {
-        if bytes[index..].starts_with(b"/*") {
-            depth += 1;
-            index += 2;
-        } else if bytes[index..].starts_with(b"*/") {
-            depth -= 1;
-            index += 2;
-            if depth == 0 {
-                break;
-            }
-        } else {
-            index += 1;
-        }
-    }
-    index
-}
-
-fn raw_hashes(bytes: &[u8], start: usize) -> Option<usize> {
-    let mut index = start + 1;
-    while bytes.get(index) == Some(&b'#') {
-        index += 1;
-    }
-    (bytes.get(index) == Some(&b'"')).then_some(index - start - 1)
-}
-
-fn raw_string_end(bytes: &[u8], start: usize) -> usize {
-    let hashes = raw_hashes(bytes, start).expect("raw string start");
-    let mut index = start + hashes + 2;
-    while index < bytes.len() {
-        if bytes[index] == b'"'
-            && bytes
-                .get(index + 1..index + 1 + hashes)
-                .is_some_and(|tail| tail.iter().all(|byte| *byte == b'#'))
-        {
-            return index + 1 + hashes;
-        }
-        index += 1;
-    }
-    bytes.len()
-}
-
-fn raw_string_value(text: &str, start: usize) -> Option<(&str, usize)> {
-    let bytes = text.as_bytes();
-    let hashes = raw_hashes(bytes, start)?;
-    let end = raw_string_end(bytes, start);
-    let body_start = start + hashes + 2;
-    let body_end = end.checked_sub(hashes + 1)?;
-    (bytes.get(body_end) == Some(&b'"') && body_start <= body_end)
-        .then(|| (&text[body_start..body_end], end))
-}
-
-fn quoted_end(bytes: &[u8], start: usize, quote: u8) -> usize {
-    let mut index = start + 1;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\\' => index += 2,
-            byte if byte == quote => return index + 1,
-            _ => index += 1,
-        }
-    }
-    bytes.len()
-}
-
-fn char_literal_end(text: &str, start: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let first = *bytes.get(start + 1)?;
-    if first == b'\\' {
-        let end = quoted_end(bytes, start, b'\'');
-        return (end <= bytes.len() && bytes.get(end - 1) == Some(&b'\'')).then_some(end);
-    }
-    let character = text[start + 1..].chars().next()?;
-    let close = start + 1 + character.len_utf8();
-    (bytes.get(close) == Some(&b'\'')).then_some(close + 1)
-}
-
-fn decode_rust_string(body: &str) -> Option<String> {
-    let bytes = body.as_bytes();
-    let mut output = String::new();
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] != b'\\' {
-            let character = body[index..].chars().next()?;
-            output.push(character);
-            index += character.len_utf8();
-            continue;
-        }
-        index += 1;
-        match *bytes.get(index)? {
-            b'n' => output.push('\n'),
-            b'r' => output.push('\r'),
-            b't' => output.push('\t'),
-            b'0' => output.push('\0'),
-            b'\\' => output.push('\\'),
-            b'"' => output.push('"'),
-            b'\'' => output.push('\''),
-            b'x' => {
-                let digits = body.get(index + 1..index + 3)?;
-                output.push(char::from(u8::from_str_radix(digits, 16).ok()?));
-                index += 2;
-            }
-            b'u' if bytes.get(index + 1) == Some(&b'{') => {
-                let close = body[index + 2..].find('}')? + index + 2;
-                let digits = body[index + 2..close].replace('_', "");
-                output.push(char::from_u32(u32::from_str_radix(&digits, 16).ok()?)?);
-                index = close;
-            }
-            b'\n' => {
-                while bytes.get(index + 1).is_some_and(u8::is_ascii_whitespace) {
-                    index += 1;
-                }
-            }
-            b'\r' if bytes.get(index + 1) == Some(&b'\n') => {
-                index += 1;
-                while bytes.get(index + 1).is_some_and(u8::is_ascii_whitespace) {
-                    index += 1;
-                }
-            }
-            _ => return None,
-        }
-        index += 1;
-    }
-    Some(output)
-}
-
-fn looks_like_wizzy(value: &str) -> bool {
-    let mut source = value.trim_start();
-    while source.starts_with("//") {
-        let Some(end) = source.find('\n') else {
-            return false;
-        };
-        source = source[end + 1..].trim_start();
-    }
-    if source.starts_with('@') {
-        return true;
-    }
-    if (source.starts_with("resource") || source.starts_with("pub"))
-        && let Some(is_header) = resource_header(source)
-    {
-        return is_header;
-    }
-    let mut words = source.split_whitespace();
-    let first = words.next().unwrap_or("");
-    if first == "pub" {
-        return words.next().is_some_and(wizzy_declaration);
-    }
-    wizzy_declaration(first)
-}
-
-fn resource_header(source: &str) -> Option<bool> {
-    use wizc::syntax::token::TokenKind;
-
-    let lexed = syntax::lex(source).unwrap();
-    let mut kinds = lexed.tokens.iter().map(|token| token.kind).filter(|kind| {
-        !matches!(
-            kind,
-            TokenKind::Whitespace | TokenKind::Newline | TokenKind::Comment | TokenKind::DocComment
-        )
-    });
-    let mut first = kinds.next();
-    if first == Some(TokenKind::Pub) {
-        first = kinds.next();
-    }
-    if first != Some(TokenKind::Resource) {
-        return None;
-    }
-    Some(
-        kinds.next() == Some(TokenKind::Ident)
-            && matches!(
-                kinds.next(),
-                Some(TokenKind::LBrace | TokenKind::Lt | TokenKind::Eof)
-            ),
-    )
-}
-
-fn wizzy_declaration(word: &str) -> bool {
-    matches!(
-        word,
-        "fn" | "struct"
-            | "enum"
-            | "trait"
-            | "impl"
-            | "interface"
-            | "conform"
-            | "effect"
-            | "resource"
-            | "import"
-            | "let"
-            | "var"
-            | "const"
-            | "test"
-    )
 }

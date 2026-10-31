@@ -1,7 +1,8 @@
-use super::policy::Policy;
 use crate::ast;
 use crate::check::traits::TraitSet;
 use crate::check::types::materialize::{Ordinary, ordinary};
+
+use super::policy::Policy;
 
 /// The derived traits each of `generics` is bounded by, closed under
 /// implication. A bound that names no derived trait is an interface bound,

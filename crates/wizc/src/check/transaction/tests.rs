@@ -1,7 +1,8 @@
-use super::*;
-use std::collections::HashMap;
-
 mod metering;
+
+use super::*;
+
+use std::collections::HashMap;
 
 #[test]
 fn speculative_state_cannot_use_finalization_to_bypass_the_journal() {

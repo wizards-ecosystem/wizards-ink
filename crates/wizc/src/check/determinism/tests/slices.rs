@@ -9,75 +9,6 @@ fn slice_place_check(source: &str) -> Checked {
     crate::project::check_modules(&modules, 0).unwrap()
 }
 
-#[test]
-fn mutating_slice_places_are_checked_through_composed_windows() {
-    for collection in [
-        "row.xs[1..3]",
-        "row.xs[0..3][1..3]",
-        "row.xs[0..3][0..3][1..3]",
-    ] {
-        let source = format!(
-            r#"
-resource Row {{ xs: List<()> }}
-fn close(row: Row) uses io {{
-    match row {{ Row(xs: xs) => print("remaining {{xs}}") }}
-}}
-fn main() uses io {{
-    var row = Row(xs: [(), (), ()])
-    for inout item in &{collection} {{ panic("loop stopped") }}
-}}
-"#
-        );
-        let checked = slice_place_check(&source);
-        assert!(
-            !checked.has_errors(),
-            "{collection}: {:?}",
-            checked.module_tables()
-        );
-    }
-}
-
-#[test]
-fn slice_place_updates_retain_channel_owners_at_the_same_collection_depth() {
-    for update in [
-        "channels[0..1] = [replacement]",
-        "channels[0..2][0..1] = [replacement]",
-        "channels[0..2][0] = replacement",
-        "for inout item in &channels[0..1] { item = replacement }",
-    ] {
-        let source = format!(
-            r#"
-fn main() {{
-    let original: Channel<Int> = channel(2)
-    let replacement: Channel<Int> = channel(2)
-    var channels = [original, original]
-    {update}
-    scope deterministic {{
-        let first = spawn {{ channels[0].send(1) }}
-        let second = spawn {{ replacement.send(2) }}
-        first.join()
-        second.join()
-    }}
-}}
-"#
-        );
-        let checked = slice_place_check(&source);
-        let diagnostics = &checked.module_tables()[0].diagnostics;
-        assert!(
-            diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.code == "nondeterministic-channel"),
-            "{update}: {diagnostics:?}"
-        );
-        assert!(
-            diagnostics
-                .iter()
-                .all(|diagnostic| diagnostic.code == "nondeterministic-channel"),
-            "{update}: {diagnostics:?}"
-        );
-    }
-}
-
 fn update_slice_place(budget: &dyn Budget, fixture: &Fixture) -> Result<(), CompilerError> {
     let info = fixture
         .world
@@ -180,6 +111,75 @@ fn update_slice_place(budget: &dyn Budget, fixture: &Fixture) -> Result<(), Comp
     match result {
         Ok(result) => result.map(|updated| assert!(updated)),
         Err(panic) => std::panic::resume_unwind(panic),
+    }
+}
+
+#[test]
+fn mutating_slice_places_are_checked_through_composed_windows() {
+    for collection in [
+        "row.xs[1..3]",
+        "row.xs[0..3][1..3]",
+        "row.xs[0..3][0..3][1..3]",
+    ] {
+        let source = format!(
+            r#"
+resource Row {{ xs: List<()> }}
+fn close(row: Row) uses io {{
+    match row {{ Row(xs: xs) => print("remaining {{xs}}") }}
+}}
+fn main() uses io {{
+    var row = Row(xs: [(), (), ()])
+    for inout item in &{collection} {{ panic("loop stopped") }}
+}}
+"#
+        );
+        let checked = slice_place_check(&source);
+        assert!(
+            !checked.has_errors(),
+            "{collection}: {:?}",
+            checked.module_tables()
+        );
+    }
+}
+
+#[test]
+fn slice_place_updates_retain_channel_owners_at_the_same_collection_depth() {
+    for update in [
+        "channels[0..1] = [replacement]",
+        "channels[0..2][0..1] = [replacement]",
+        "channels[0..2][0] = replacement",
+        "for inout item in &channels[0..1] { item = replacement }",
+    ] {
+        let source = format!(
+            r#"
+fn main() {{
+    let original: Channel<Int> = channel(2)
+    let replacement: Channel<Int> = channel(2)
+    var channels = [original, original]
+    {update}
+    scope deterministic {{
+        let first = spawn {{ channels[0].send(1) }}
+        let second = spawn {{ replacement.send(2) }}
+        first.join()
+        second.join()
+    }}
+}}
+"#
+        );
+        let checked = slice_place_check(&source);
+        let diagnostics = &checked.module_tables()[0].diagnostics;
+        assert!(
+            diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code == "nondeterministic-channel"),
+            "{update}: {diagnostics:?}"
+        );
+        assert!(
+            diagnostics
+                .iter()
+                .all(|diagnostic| diagnostic.code == "nondeterministic-channel"),
+            "{update}: {diagnostics:?}"
+        );
     }
 }
 

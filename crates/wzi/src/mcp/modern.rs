@@ -65,48 +65,6 @@ pub(super) fn dispatch_modern(
     }
 }
 
-fn dispatch_modern_tool_call(
-    profile: CompilerProfile,
-    out: &mut dyn Write,
-    id: Value,
-    params: Option<&serde_json::Map<String, Value>>,
-    workspaces: &mut Workspaces,
-) -> std::io::Result<()> {
-    let Some(params) = params else {
-        return write_error(out, id, -32602, "tools/call needs parameters");
-    };
-    if params.contains_key("task")
-        || params.contains_key("requestState")
-        || params.contains_key("inputResponses")
-    {
-        return write_error(
-            out,
-            id,
-            -32602,
-            "continued or task-augmented tool calls are not supported",
-        );
-    }
-    let (name, arguments) = match tool_invocation(params) {
-        Ok(invocation) => invocation,
-        Err(message) => return write_error(out, id, -32602, message),
-    };
-    if name != CLOSE_WORKSPACE && !QUERIES.iter().any(|query| query.name == name) {
-        return write_error(out, id, -32602, format!("unknown tool `{name}`"));
-    }
-    let empty_arguments = json!({});
-    let request = CompilerRequest::new(profile);
-    let outcome = workspaces.call_prepared_with_request(
-        &request,
-        name,
-        arguments.unwrap_or(&empty_arguments),
-        |value| prepare_modern_tool_response(&request, &id, value),
-    );
-    match outcome {
-        Ok(payload) => write_line(out, &payload),
-        Err(error) => publish_modern_tool_error(out, &request, &id, error),
-    }
-}
-
 pub(super) fn is_modern_attempt(incoming: &Incoming<'_>) -> bool {
     if incoming.method == "server/discover" {
         return true;
@@ -195,6 +153,58 @@ pub(super) fn validate_modern_metadata(
     Ok(())
 }
 
+fn dispatch_modern_tool_call(
+    profile: CompilerProfile,
+    out: &mut dyn Write,
+    id: Value,
+    params: Option<&serde_json::Map<String, Value>>,
+    workspaces: &mut Workspaces,
+) -> std::io::Result<()> {
+    let Some(params) = params else {
+        return write_error(out, id, -32602, "tools/call needs parameters");
+    };
+    if params.contains_key("task")
+        || params.contains_key("requestState")
+        || params.contains_key("inputResponses")
+    {
+        return write_error(
+            out,
+            id,
+            -32602,
+            "continued or task-augmented tool calls are not supported",
+        );
+    }
+    let (name, arguments) = match tool_invocation(params) {
+        Ok(invocation) => invocation,
+        Err(message) => return write_error(out, id, -32602, message),
+    };
+    if name != CLOSE_WORKSPACE && !QUERIES.iter().any(|query| query.name == name) {
+        return write_error(out, id, -32602, format!("unknown tool `{name}`"));
+    }
+    let empty_arguments = json!({});
+    let request = CompilerRequest::new(profile);
+    let outcome = workspaces.call_prepared_with_request(
+        &request,
+        name,
+        arguments.unwrap_or(&empty_arguments),
+        |value| prepare_modern_tool_response(&request, &id, value),
+    );
+    match outcome {
+        Ok(payload) => write_line(out, &payload),
+        Err(error) => publish_modern_tool_error(out, &request, &id, error),
+    }
+}
+
+fn valid_meta_key(key: &str) -> bool {
+    let Some((prefix, name)) = key.split_once('/') else {
+        return valid_meta_name(key);
+    };
+    if prefix.is_empty() || name.contains('/') || !prefix.split('.').all(valid_meta_label) {
+        return false;
+    }
+    valid_meta_name(name)
+}
+
 fn valid_client_capabilities(value: &Value) -> bool {
     let Some(capabilities) = value.as_object() else {
         return false;
@@ -265,6 +275,36 @@ fn valid_implementation(value: &Value) -> bool {
     icons.iter().all(valid_icon)
 }
 
+fn valid_log_level(value: &Value) -> bool {
+    matches!(
+        value.as_str(),
+        Some(
+            "debug" | "info" | "notice" | "warning" | "error" | "critical" | "alert" | "emergency"
+        )
+    )
+}
+
+fn valid_meta_name(name: &str) -> bool {
+    if name.is_empty() {
+        return true;
+    }
+    let bytes = name.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.'))
+}
+
+fn valid_meta_label(label: &str) -> bool {
+    let bytes = label.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphabetic)
+        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes
+            .iter()
+            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+}
+
 fn valid_icon(value: &Value) -> bool {
     let Some(icon) = value.as_object() else {
         return false;
@@ -282,44 +322,4 @@ fn valid_icon(value: &Value) -> bool {
             .as_array()
             .is_some_and(|sizes| sizes.iter().all(Value::is_string))
     })
-}
-
-fn valid_log_level(value: &Value) -> bool {
-    matches!(
-        value.as_str(),
-        Some(
-            "debug" | "info" | "notice" | "warning" | "error" | "critical" | "alert" | "emergency"
-        )
-    )
-}
-
-fn valid_meta_key(key: &str) -> bool {
-    let Some((prefix, name)) = key.split_once('/') else {
-        return valid_meta_name(key);
-    };
-    if prefix.is_empty() || name.contains('/') || !prefix.split('.').all(valid_meta_label) {
-        return false;
-    }
-    valid_meta_name(name)
-}
-
-fn valid_meta_label(label: &str) -> bool {
-    let bytes = label.as_bytes();
-    bytes.first().is_some_and(u8::is_ascii_alphabetic)
-        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
-        && bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
-}
-
-fn valid_meta_name(name: &str) -> bool {
-    if name.is_empty() {
-        return true;
-    }
-    let bytes = name.as_bytes();
-    bytes.first().is_some_and(u8::is_ascii_alphanumeric)
-        && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
-        && bytes
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.'))
 }

@@ -1,3 +1,15 @@
+use std::collections::HashMap;
+
+use crate::ast;
+use crate::check::effects::EffectSet;
+use crate::check::infer::TableStorage;
+use crate::check::transaction::retire::TransferredVec;
+use crate::check::types::materialize::{Controlled, Materializer, Producer};
+use crate::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+use crate::diagnostics::Diagnostic;
+
 use super::conformances::{ConformanceUpdate, InterfaceUpdate};
 use super::policy::with_diagnostic_batch;
 use super::storage::MapStorage;
@@ -11,16 +23,11 @@ use super::{
     prepare_param_vector_drop, prepare_texts_drop, prepare_ty_drop, prepare_ty_vector_drop,
     prepare_variant_vector_drop,
 };
-use crate::ast;
-use crate::check::effects::EffectSet;
-use crate::check::infer::TableStorage;
-use crate::check::transaction::retire::TransferredVec;
-use crate::check::types::materialize::{Controlled, Materializer, Producer};
-use crate::check::types::{ConstId, EnumId, FnId, ModuleId, StructId, Ty};
-use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
-use crate::diagnostics::Diagnostic;
-use std::collections::HashMap;
+
+type EnumSignatureUpdate = (EnumId, Vec<(String, Vec<Ty>)>, Vec<Vec<String>>);
+type BareVariantEntry = (String, EnumId, u32);
+type BareVariantMap = HashMap<String, Vec<(EnumId, u32)>>;
+type PreparedBareVariants = (BareVariantMap, MapStorage);
 
 struct FunctionSignatureUpdate {
     id: FnId,
@@ -30,11 +37,6 @@ struct FunctionSignatureUpdate {
     declared_effects: EffectSet,
     effect_params: Vec<u32>,
 }
-
-type EnumSignatureUpdate = (EnumId, Vec<(String, Vec<Ty>)>, Vec<Vec<String>>);
-type BareVariantEntry = (String, EnumId, u32);
-type BareVariantMap = HashMap<String, Vec<(EnumId, u32)>>;
-type PreparedBareVariants = (BareVariantMap, MapStorage);
 
 struct SignaturePlan {
     structs: Vec<(StructId, Vec<(String, Ty)>)>,
@@ -66,6 +68,91 @@ impl World {
             })?;
         self.commit_unsettle_trait_tables(prepared_trait_tables);
         Ok(self.commit_signature_plan(module_id, plan))
+    }
+
+    pub(crate) fn validate_signature_types_in(
+        &self,
+        budget: &dyn Budget,
+        module_id: ModuleId,
+        checks: Vec<SignatureTypeCheck>,
+        diagnostics: &mut Vec<Diagnostic>,
+        storage: &TableStorage,
+    ) -> Result<(), CompilerError> {
+        let meter = Controlled(budget);
+        with_diagnostic_batch(&meter, diagnostics, storage, |staged| {
+            self.validate_signature_types_with(&meter, module_id, checks, staged)
+        })
+    }
+
+    pub(super) fn validate_signature_types_with<M: Producer, D: TypeLoweringDiagnostics<M>>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        checks: Vec<SignatureTypeCheck>,
+        diagnostics: &mut D,
+    ) -> Result<(), M::Error> {
+        prepare_signature_checks_drop(&checks, meter)?;
+        meter.poll()?;
+        for check in &checks {
+            meter.work(1)?;
+            match check {
+                SignatureTypeCheck::MapKey {
+                    key,
+                    bounds,
+                    names,
+                    span,
+                } => diagnostics.require_hashable(
+                    meter,
+                    self,
+                    HashableRequirement {
+                        from: module_id,
+                        ty: key,
+                        bounds,
+                        names,
+                        span: *span,
+                        position: HashablePosition::MapKey,
+                    },
+                )?,
+                SignatureTypeCheck::SetElement {
+                    element,
+                    bounds,
+                    names,
+                    span,
+                } => diagnostics.require_hashable(
+                    meter,
+                    self,
+                    HashableRequirement {
+                        from: module_id,
+                        ty: element,
+                        bounds,
+                        names,
+                        span: *span,
+                        position: HashablePosition::SetElement,
+                    },
+                )?,
+                SignatureTypeCheck::Bound {
+                    arg,
+                    wanted,
+                    outer,
+                    owner,
+                    span,
+                } => diagnostics.require_bound(
+                    meter,
+                    self,
+                    BoundRequirement {
+                        scope: TypeBoundScope {
+                            module_id,
+                            bounds: outer,
+                        },
+                        arg,
+                        wanted: *wanted,
+                        owner,
+                        span: *span,
+                    },
+                )?,
+            }
+        }
+        meter.poll()
     }
 
     fn prepare_signature_plan(
@@ -637,91 +724,44 @@ impl World {
         std::mem::swap(&mut info.storage.variants, &mut variant_storage);
         checks
     }
+}
 
-    pub(crate) fn validate_signature_types_in(
-        &self,
-        budget: &dyn Budget,
-        module_id: ModuleId,
-        checks: Vec<SignatureTypeCheck>,
-        diagnostics: &mut Vec<Diagnostic>,
-        storage: &TableStorage,
-    ) -> Result<(), CompilerError> {
-        let meter = Controlled(budget);
-        with_diagnostic_batch(&meter, diagnostics, storage, |staged| {
-            self.validate_signature_types_with(&meter, module_id, checks, staged)
-        })
-    }
-
-    pub(super) fn validate_signature_types_with<M: Producer, D: TypeLoweringDiagnostics<M>>(
-        &self,
-        meter: &M,
-        module_id: ModuleId,
-        checks: Vec<SignatureTypeCheck>,
-        diagnostics: &mut D,
-    ) -> Result<(), M::Error> {
-        prepare_signature_checks_drop(&checks, meter)?;
-        meter.poll()?;
-        for check in &checks {
-            meter.work(1)?;
-            match check {
-                SignatureTypeCheck::MapKey {
-                    key,
-                    bounds,
-                    names,
-                    span,
-                } => diagnostics.require_hashable(
-                    meter,
-                    self,
-                    HashableRequirement {
-                        from: module_id,
-                        ty: key,
-                        bounds,
-                        names,
-                        span: *span,
-                        position: HashablePosition::MapKey,
-                    },
-                )?,
-                SignatureTypeCheck::SetElement {
-                    element,
-                    bounds,
-                    names,
-                    span,
-                } => diagnostics.require_hashable(
-                    meter,
-                    self,
-                    HashableRequirement {
-                        from: module_id,
-                        ty: element,
-                        bounds,
-                        names,
-                        span: *span,
-                        position: HashablePosition::SetElement,
-                    },
-                )?,
-                SignatureTypeCheck::Bound {
-                    arg,
-                    wanted,
-                    outer,
-                    owner,
-                    span,
-                } => diagnostics.require_bound(
-                    meter,
-                    self,
-                    BoundRequirement {
-                        scope: TypeBoundScope {
-                            module_id,
-                            bounds: outer,
-                        },
-                        arg,
-                        wanted: *wanted,
-                        owner,
-                        span: *span,
-                    },
-                )?,
+fn prepare_signature_checks_drop<M: Materializer>(
+    checks: &[SignatureTypeCheck],
+    meter: &M,
+) -> Result<(), M::Error> {
+    meter.work(1)?;
+    for check in checks {
+        meter.work(1)?;
+        match check {
+            SignatureTypeCheck::MapKey {
+                key, bounds, names, ..
+            } => {
+                prepare_ty_drop(key, meter)?;
+                prepare_bounds_drop(bounds, meter)?;
+                prepare_texts_drop(names, meter)?;
+            }
+            SignatureTypeCheck::SetElement {
+                element,
+                bounds,
+                names,
+                ..
+            } => {
+                prepare_ty_drop(element, meter)?;
+                prepare_bounds_drop(bounds, meter)?;
+                prepare_texts_drop(names, meter)?;
+            }
+            SignatureTypeCheck::Bound {
+                arg, outer, owner, ..
+            } => {
+                prepare_ty_drop(arg, meter)?;
+                prepare_bounds_drop(outer, meter)?;
+                let _ = owner;
+                meter.work(1)?;
             }
         }
-        meter.poll()
     }
+    Ok(())
 }
 
 fn build_bare_variants<M: Producer>(
@@ -762,42 +802,4 @@ fn build_bare_variants<M: Producer>(
     meter.poll()?;
     drop(entries);
     Ok((output, storage))
-}
-
-fn prepare_signature_checks_drop<M: Materializer>(
-    checks: &[SignatureTypeCheck],
-    meter: &M,
-) -> Result<(), M::Error> {
-    meter.work(1)?;
-    for check in checks {
-        meter.work(1)?;
-        match check {
-            SignatureTypeCheck::MapKey {
-                key, bounds, names, ..
-            } => {
-                prepare_ty_drop(key, meter)?;
-                prepare_bounds_drop(bounds, meter)?;
-                prepare_texts_drop(names, meter)?;
-            }
-            SignatureTypeCheck::SetElement {
-                element,
-                bounds,
-                names,
-                ..
-            } => {
-                prepare_ty_drop(element, meter)?;
-                prepare_bounds_drop(bounds, meter)?;
-                prepare_texts_drop(names, meter)?;
-            }
-            SignatureTypeCheck::Bound {
-                arg, outer, owner, ..
-            } => {
-                prepare_ty_drop(arg, meter)?;
-                prepare_bounds_drop(outer, meter)?;
-                let _ = owner;
-                meter.work(1)?;
-            }
-        }
-    }
-    Ok(())
 }

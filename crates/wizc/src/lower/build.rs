@@ -1,6 +1,7 @@
-use super::*;
 use crate::syntax::token::Token;
 use crate::syntax::tree::is_trivia;
+
+use super::*;
 
 #[derive(Default)]
 pub(super) struct Capacities {
@@ -13,50 +14,6 @@ pub(super) struct Capacities {
     pub(super) completed: u64,
     pub(super) closures: [u64; 2],
     pub(super) truncated: u64,
-}
-
-pub(super) fn push<T>(
-    meter: &PhaseMeter<'_>,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> Result<(), CompilerError> {
-    let required = values
-        .len()
-        .checked_add(1)
-        .ok_or_else(|| meter.overflow_error())?;
-    meter.reserve_vec(values, capacity, required)?;
-    values.push(value);
-    Ok(())
-}
-
-pub(super) fn collect<T>(
-    meter: &PhaseMeter<'_>,
-    values: impl IntoIterator<Item = T>,
-) -> Result<Vec<T>, CompilerError> {
-    let mut result = Vec::new();
-    let mut capacity = 0;
-    for value in values {
-        meter.work(1)?;
-        push(meter, &mut result, &mut capacity, value)?;
-    }
-    Ok(result)
-}
-
-pub(super) fn split<T>(
-    meter: &PhaseMeter<'_>,
-    values: &mut Vec<T>,
-    start: usize,
-) -> Result<Vec<T>, CompilerError> {
-    let count = values
-        .len()
-        .checked_sub(start)
-        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-    let mut result = Vec::new();
-    meter.reserve_vec(&mut result, &mut 0, count)?;
-    meter.work(count as u64)?;
-    result.extend(values.drain(start..));
-    Ok(result)
 }
 
 pub(super) struct Children<'lexed, 'meter, 'db> {
@@ -282,4 +239,48 @@ impl<'meter, 'db> Lowerer<'_, 'meter, 'db> {
             item,
         )
     }
+}
+
+pub(super) fn collect<T>(
+    meter: &PhaseMeter<'_>,
+    values: impl IntoIterator<Item = T>,
+) -> Result<Vec<T>, CompilerError> {
+    let mut result = Vec::new();
+    let mut capacity = 0;
+    for value in values {
+        meter.work(1)?;
+        push(meter, &mut result, &mut capacity, value)?;
+    }
+    Ok(result)
+}
+
+pub(super) fn push<T>(
+    meter: &PhaseMeter<'_>,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> Result<(), CompilerError> {
+    let required = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| meter.overflow_error())?;
+    meter.reserve_vec(values, capacity, required)?;
+    values.push(value);
+    Ok(())
+}
+
+pub(super) fn split<T>(
+    meter: &PhaseMeter<'_>,
+    values: &mut Vec<T>,
+    start: usize,
+) -> Result<Vec<T>, CompilerError> {
+    let count = values
+        .len()
+        .checked_sub(start)
+        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+    let mut result = Vec::new();
+    meter.reserve_vec(&mut result, &mut 0, count)?;
+    meter.work(count as u64)?;
+    result.extend(values.drain(start..));
+    Ok(result)
 }

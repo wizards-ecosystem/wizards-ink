@@ -1,9 +1,3 @@
-use super::callables::copy_callable_facts;
-use super::texts::copy_selected_texts;
-use super::{
-    Projection, admit_ty_container_owner, admit_ty_vector_owner, copy_owned_ty, retire_ty,
-    type_retirement_work,
-};
 use crate::api::{Fit, HoleAt, Symbol, SymbolKind, module_id};
 use crate::check::types::{FnId, Row, Ty};
 use crate::compiler_control::CompilerError;
@@ -11,113 +5,14 @@ use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, copy_owned_text, push_prepaid, text_eq,
 };
 
+use super::callables::copy_callable_facts;
+use super::texts::copy_selected_texts;
+use super::{
+    Projection, admit_ty_container_owner, admit_ty_vector_owner, copy_owned_ty, retire_ty,
+    type_retirement_work,
+};
+
 impl Projection<'_, '_> {
-    fn function_ty<'params>(
-        &self,
-        params: impl IntoIterator<Item = &'params Ty>,
-        ret: &Ty,
-        row: Row,
-    ) -> Result<Ty, CompilerError> {
-        let meter = self.meter();
-        let mut copied = Vec::new();
-        let mut capacity = 0;
-        for parameter in params {
-            meter.work(1)?;
-            let parameter = copy_owned_ty(meter, parameter)?;
-            push_prepaid(meter, &mut copied, &mut capacity, parameter)?;
-        }
-        let ret = copy_owned_ty(meter, ret)?;
-        let ret = self.boxed_ty(ret)?;
-        admit_ty_vector_owner(meter, &copied)?;
-        meter.poll()?;
-        Ok(Ty::Fn(copied, ret, row))
-    }
-
-    fn lookup_ty(&self, index: usize, symbol: &Symbol) -> Result<Option<Ty>, CompilerError> {
-        let meter = self.meter();
-        let world = &self.session.checked.world;
-        let found = match symbol.kind {
-            SymbolKind::Binding | SymbolKind::Parameter => {
-                let Some(at) = symbol.declared_at.as_ref() else {
-                    return Ok(None);
-                };
-                let Some(module) = self.index_of(&at.file)? else {
-                    return Ok(None);
-                };
-                let mut found = None;
-                for binding in &self.session.checked.module_tables[module].bindings {
-                    meter.work(1)?;
-                    if binding.decl == at.span {
-                        found = Some(copy_owned_ty(meter, &binding.ty)?);
-                        break;
-                    }
-                }
-                found
-            }
-            SymbolKind::Function => {
-                let mut found = None;
-                for function in &world.fns {
-                    meter.work(1)?;
-                    if text_eq(meter, &function.name, &symbol.name)? {
-                        found = Some(self.function_ty(
-                            function.params.iter().map(|parameter| &parameter.ty),
-                            &function.ret,
-                            Row::Uses(world.declared_row_in(meter, &function.declared_effects)?),
-                        )?);
-                        break;
-                    }
-                }
-                found
-            }
-            SymbolKind::Constant => {
-                let mut found = None;
-                for (position, constant) in world.consts.iter().enumerate() {
-                    meter.work(1)?;
-                    if text_eq(meter, &constant.name, &symbol.name)? {
-                        meter.work(1)?;
-                        let Some(ty) = self.session.checked.const_tys.get(position) else {
-                            return Err(meter.stop_error(CompilerError::Invalidated));
-                        };
-                        found = Some(copy_owned_ty(meter, ty)?);
-                        break;
-                    }
-                }
-                found
-            }
-            SymbolKind::Variant => {
-                let Some((id, variant)) = self.bare_variant(module_id(index), &symbol.name)? else {
-                    return Ok(None);
-                };
-                let info = world.enum_info(id);
-                let mut args = Vec::new();
-                let mut args_capacity = 0;
-                for parameter in 0..info.generics {
-                    meter.work(1)?;
-                    admit_ty_container_owner(meter, 0)?;
-                    push_prepaid(meter, &mut args, &mut args_capacity, Ty::Param(parameter))?;
-                }
-                admit_ty_vector_owner(meter, &args)?;
-                let result = Ty::Enum(id, args);
-                meter.work(1)?;
-                let Some((_, payload)) = info.variants.get(variant as usize) else {
-                    return Err(meter.stop_error(CompilerError::Invalidated));
-                };
-                if payload.is_empty() {
-                    Some(result)
-                } else {
-                    let function = self.function_ty(payload, &result, Row::free())?;
-                    retire_ty(meter, &result)?;
-                    Some(function)
-                }
-            }
-            SymbolKind::Builtin | SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Module => {
-                None
-            }
-        };
-        meter.poll()?;
-        Ok(found)
-    }
-
     pub(super) fn rank_fits(
         &self,
         index: usize,
@@ -261,5 +156,111 @@ impl Projection<'_, '_> {
         let described = self.describe_hole(index, hole)?;
         meter.poll()?;
         Ok(Some((described, ty)))
+    }
+
+    fn lookup_ty(&self, index: usize, symbol: &Symbol) -> Result<Option<Ty>, CompilerError> {
+        let meter = self.meter();
+        let world = &self.session.checked.world;
+        let found = match symbol.kind {
+            SymbolKind::Binding | SymbolKind::Parameter => {
+                let Some(at) = symbol.declared_at.as_ref() else {
+                    return Ok(None);
+                };
+                let Some(module) = self.index_of(&at.file)? else {
+                    return Ok(None);
+                };
+                let mut found = None;
+                for binding in &self.session.checked.module_tables[module].bindings {
+                    meter.work(1)?;
+                    if binding.decl == at.span {
+                        found = Some(copy_owned_ty(meter, &binding.ty)?);
+                        break;
+                    }
+                }
+                found
+            }
+            SymbolKind::Function => {
+                let mut found = None;
+                for function in &world.fns {
+                    meter.work(1)?;
+                    if text_eq(meter, &function.name, &symbol.name)? {
+                        found = Some(self.function_ty(
+                            function.params.iter().map(|parameter| &parameter.ty),
+                            &function.ret,
+                            Row::Uses(world.declared_row_in(meter, &function.declared_effects)?),
+                        )?);
+                        break;
+                    }
+                }
+                found
+            }
+            SymbolKind::Constant => {
+                let mut found = None;
+                for (position, constant) in world.consts.iter().enumerate() {
+                    meter.work(1)?;
+                    if text_eq(meter, &constant.name, &symbol.name)? {
+                        meter.work(1)?;
+                        let Some(ty) = self.session.checked.const_tys.get(position) else {
+                            return Err(meter.stop_error(CompilerError::Invalidated));
+                        };
+                        found = Some(copy_owned_ty(meter, ty)?);
+                        break;
+                    }
+                }
+                found
+            }
+            SymbolKind::Variant => {
+                let Some((id, variant)) = self.bare_variant(module_id(index), &symbol.name)? else {
+                    return Ok(None);
+                };
+                let info = world.enum_info(id);
+                let mut args = Vec::new();
+                let mut args_capacity = 0;
+                for parameter in 0..info.generics {
+                    meter.work(1)?;
+                    admit_ty_container_owner(meter, 0)?;
+                    push_prepaid(meter, &mut args, &mut args_capacity, Ty::Param(parameter))?;
+                }
+                admit_ty_vector_owner(meter, &args)?;
+                let result = Ty::Enum(id, args);
+                meter.work(1)?;
+                let Some((_, payload)) = info.variants.get(variant as usize) else {
+                    return Err(meter.stop_error(CompilerError::Invalidated));
+                };
+                if payload.is_empty() {
+                    Some(result)
+                } else {
+                    let function = self.function_ty(payload, &result, Row::free())?;
+                    retire_ty(meter, &result)?;
+                    Some(function)
+                }
+            }
+            SymbolKind::Builtin | SymbolKind::Struct | SymbolKind::Enum | SymbolKind::Module => {
+                None
+            }
+        };
+        meter.poll()?;
+        Ok(found)
+    }
+
+    fn function_ty<'params>(
+        &self,
+        params: impl IntoIterator<Item = &'params Ty>,
+        ret: &Ty,
+        row: Row,
+    ) -> Result<Ty, CompilerError> {
+        let meter = self.meter();
+        let mut copied = Vec::new();
+        let mut capacity = 0;
+        for parameter in params {
+            meter.work(1)?;
+            let parameter = copy_owned_ty(meter, parameter)?;
+            push_prepaid(meter, &mut copied, &mut capacity, parameter)?;
+        }
+        let ret = copy_owned_ty(meter, ret)?;
+        let ret = self.boxed_ty(ret)?;
+        admit_ty_vector_owner(meter, &copied)?;
+        meter.poll()?;
+        Ok(Ty::Fn(copied, ret, row))
     }
 }

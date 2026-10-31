@@ -631,35 +631,6 @@ impl Lowerer<'_, '_, '_> {
         })
     }
 
-    /// `PAT => matched` and the compiler's `_ => otherwise`. The `_` is
-    /// zero-width at the keyword's start, so no query lands on a pattern
-    /// nobody wrote. Every node the compiler adds has a span of its own,
-    /// because cleanup plans are keyed by span.
-    fn conditional_arms(
-        &mut self,
-        pat: PatId,
-        matched: ExprId,
-        otherwise: ExprId,
-        at: u32,
-    ) -> Result<Vec<MatchArm>, CompilerError> {
-        let wildcard = self.alloc_pat(PatKind::Wildcard(Vec::new()), Span::new(at, at))?;
-        collect(
-            self.meter,
-            [
-                MatchArm {
-                    pat,
-                    guard: None,
-                    body: matched,
-                },
-                MatchArm {
-                    pat: wildcard,
-                    guard: None,
-                    body: otherwise,
-                },
-            ],
-        )
-    }
-
     fn finish_string_parts(
         &self,
         node: NodeId,
@@ -737,5 +708,34 @@ impl Lowerer<'_, '_, '_> {
             }
         }
         Ok(parts)
+    }
+
+    /// `PAT => matched` and the compiler's `_ => otherwise`. The `_` is
+    /// zero-width at the keyword's start, so no query lands on a pattern
+    /// nobody wrote. Every node the compiler adds has a span of its own,
+    /// because cleanup plans are keyed by span.
+    fn conditional_arms(
+        &mut self,
+        pat: PatId,
+        matched: ExprId,
+        otherwise: ExprId,
+        at: u32,
+    ) -> Result<Vec<MatchArm>, CompilerError> {
+        let wildcard = self.alloc_pat(PatKind::Wildcard(Vec::new()), Span::new(at, at))?;
+        collect(
+            self.meter,
+            [
+                MatchArm {
+                    pat,
+                    guard: None,
+                    body: matched,
+                },
+                MatchArm {
+                    pat: wildcard,
+                    guard: None,
+                    body: otherwise,
+                },
+            ],
+        )
     }
 }

@@ -1,15 +1,14 @@
-use super::super::*;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
-use crate::check::types::{FnId, ModuleId};
-use crate::span::Span;
-
-use super::super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
-
 mod calls;
 mod cells;
 mod dependencies;
 mod owners;
+
+use crate::check::types::{FnId, ModuleId};
+use crate::span::Span;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
+use super::super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
+use super::super::*;
 
 pub(super) const STALE: &str = "a borrowed slot retains its original live owner";
 pub(super) const OWNED: &str = "an owning operation has an owned slot";

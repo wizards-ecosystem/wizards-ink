@@ -104,6 +104,40 @@ pub(super) struct NativeHelperRefs {
     pub(super) spawn: FuncRef,
 }
 
+pub(super) struct BodyCompile<'direct_functions> {
+    pub(super) id: BodyId,
+    pub(super) function: cranelift::module::FuncId,
+    pub(super) direct_functions: &'direct_functions [Option<cranelift::module::FuncId>],
+    pub(super) machine_stride: usize,
+    /// Whether this compiles the body's direct call entry rather than its
+    /// resumable entry.
+    pub(super) direct_entry: bool,
+    /// Where the body's direct call entry hands its frame to the resumable
+    /// entry, which must resume there.
+    pub(super) handoffs: &'direct_functions [usize],
+    pub(super) body: &'direct_functions Body,
+    pub(super) program: &'direct_functions Program,
+    pub(super) tree_schemas: &'direct_functions [TreeSchema],
+    pub(super) tree_schema_tags: &'direct_functions [Vec<u8>],
+    pub(super) direct_parameter_kinds: &'direct_functions [Vec<DirectParameterKind>],
+    pub(super) tree_results: &'direct_functions [bool],
+    pub(super) guarded_returns: &'direct_functions [Vec<DirectGuardedReturn>],
+    pub(super) kinds: &'direct_functions [Option<ScalarKind>],
+    pub(super) native: &'direct_functions [bool],
+    pub(super) entries: &'direct_functions [bool],
+    pub(super) direct: bool,
+    pub(super) tree_read_only: bool,
+}
+
+/// A compiled function: the instructions a direct entry handed to the
+/// resumable entry, the direct frame's size, and each instruction's guarded
+/// loop region.
+pub(super) struct CompiledFunction {
+    pub(super) handoffs: Vec<usize>,
+    pub(super) frame: usize,
+    pub(super) guard_regions: Vec<Option<u32>>,
+}
+
 pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
     let pointer = module.target_config().pointer_type();
     let mut construct = module.make_signature();
@@ -248,91 +282,6 @@ pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, S
             .declare_function(SPAWN_HELPER, Linkage::Import, &three_registers)
             .map_err(|error| error.to_string())?,
     })
-}
-
-/// A direct call's entry: the state, the fuel and call allowance left, each
-/// argument's value and, for a tagged parameter, its tag, then the
-/// callee's register window and the exit record, which only exits use. It
-/// returns the result and a word holding the result's tag and the fuel left
-/// above it. Direct calls happen only between compiled bodies, so they pass
-/// everything they can in registers.
-pub(super) fn direct_signature(module: &JITModule, kinds: &[DirectParameterKind]) -> Signature {
-    let pointer = module.target_config().pointer_type();
-    let mut signature = Signature::new(isa::CallConv::Tail);
-    signature.params.push(AbiParam::new(pointer));
-    signature.params.push(AbiParam::new(types::I32));
-    signature.params.push(AbiParam::new(types::I32));
-    for kind in kinds {
-        signature.params.push(AbiParam::new(types::I64));
-        if *kind == DirectParameterKind::Tagged {
-            signature.params.push(AbiParam::new(types::I64));
-        }
-    }
-    signature.params.push(AbiParam::new(pointer));
-    signature.params.push(AbiParam::new(pointer));
-    signature.returns.push(AbiParam::new(types::I64));
-    signature.returns.push(AbiParam::new(types::I64));
-    signature
-}
-
-pub(super) struct BodyCompile<'direct_functions> {
-    pub(super) id: BodyId,
-    pub(super) function: cranelift::module::FuncId,
-    pub(super) direct_functions: &'direct_functions [Option<cranelift::module::FuncId>],
-    pub(super) machine_stride: usize,
-    /// Whether this compiles the body's direct call entry rather than its
-    /// resumable entry.
-    pub(super) direct_entry: bool,
-    /// Where the body's direct call entry hands its frame to the resumable
-    /// entry, which must resume there.
-    pub(super) handoffs: &'direct_functions [usize],
-    pub(super) body: &'direct_functions Body,
-    pub(super) program: &'direct_functions Program,
-    pub(super) tree_schemas: &'direct_functions [TreeSchema],
-    pub(super) tree_schema_tags: &'direct_functions [Vec<u8>],
-    pub(super) direct_parameter_kinds: &'direct_functions [Vec<DirectParameterKind>],
-    pub(super) tree_results: &'direct_functions [bool],
-    pub(super) guarded_returns: &'direct_functions [Vec<DirectGuardedReturn>],
-    pub(super) kinds: &'direct_functions [Option<ScalarKind>],
-    pub(super) native: &'direct_functions [bool],
-    pub(super) entries: &'direct_functions [bool],
-    pub(super) direct: bool,
-    pub(super) tree_read_only: bool,
-}
-
-/// A compiled function: the instructions a direct entry handed to the
-/// resumable entry, the direct frame's size, and each instruction's guarded
-/// loop region.
-pub(super) struct CompiledFunction {
-    pub(super) handoffs: Vec<usize>,
-    pub(super) frame: usize,
-    pub(super) guard_regions: Vec<Option<u32>>,
-}
-
-/// The registers of `body` that can share a compact object with another
-/// register: parameters, which a caller may pass as borrows of one owner, and
-/// the destination and owner of every borrow.
-fn aliasable_registers(body: &Body) -> Vec<bool> {
-    let mut aliasable = vec![false; body.registers as usize];
-    aliasable[..body.param_count() as usize].fill(true);
-    for op in &body.code {
-        if let Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(owner),
-                        path: 0,
-                    },
-                mode: OperandMode::Borrow,
-            },
-        ) = *op
-        {
-            aliasable[dst as usize] = true;
-            aliasable[owner as usize] = true;
-        }
-    }
-    aliasable
 }
 
 pub(super) fn compile_body(
@@ -827,6 +776,57 @@ pub(super) fn compile_body(
         frame: frame + NATIVE_FRAME_SETUP,
         guard_regions,
     })
+}
+
+/// A direct call's entry: the state, the fuel and call allowance left, each
+/// argument's value and, for a tagged parameter, its tag, then the
+/// callee's register window and the exit record, which only exits use. It
+/// returns the result and a word holding the result's tag and the fuel left
+/// above it. Direct calls happen only between compiled bodies, so they pass
+/// everything they can in registers.
+pub(super) fn direct_signature(module: &JITModule, kinds: &[DirectParameterKind]) -> Signature {
+    let pointer = module.target_config().pointer_type();
+    let mut signature = Signature::new(isa::CallConv::Tail);
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.push(AbiParam::new(types::I32));
+    signature.params.push(AbiParam::new(types::I32));
+    for kind in kinds {
+        signature.params.push(AbiParam::new(types::I64));
+        if *kind == DirectParameterKind::Tagged {
+            signature.params.push(AbiParam::new(types::I64));
+        }
+    }
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.push(AbiParam::new(pointer));
+    signature.returns.push(AbiParam::new(types::I64));
+    signature.returns.push(AbiParam::new(types::I64));
+    signature
+}
+
+/// The registers of `body` that can share a compact object with another
+/// register: parameters, which a caller may pass as borrows of one owner, and
+/// the destination and owner of every borrow.
+fn aliasable_registers(body: &Body) -> Vec<bool> {
+    let mut aliasable = vec![false; body.registers as usize];
+    aliasable[..body.param_count() as usize].fill(true);
+    for op in &body.code {
+        if let Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(owner),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) = *op
+        {
+            aliasable[dst as usize] = true;
+            aliasable[owner as usize] = true;
+        }
+    }
+    aliasable
 }
 
 /// Removes each block parameter that every edge sets to one value, or to one

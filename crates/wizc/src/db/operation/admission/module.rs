@@ -24,114 +24,7 @@ pub(in crate::db::operation) struct ModuleRegistry<S = RandomState> {
     hasher: S,
 }
 
-struct FileEntry {
-    file: Arc<str>,
-    identities: Vec<Identity>,
-    identities_capacity: u64,
-}
-
-struct Identity {
-    name: Arc<str>,
-    is_standard: bool,
-    versions: Vec<Version>,
-    versions_capacity: u64,
-}
-
-struct Version {
-    original_path: Arc<str>,
-    text: Arc<str>,
-}
-
-struct Found {
-    file: Option<u32>,
-    identity: Option<usize>,
-    original_path: Option<usize>,
-    matched: bool,
-}
-
-enum FilePlan {
-    Existing,
-    Fresh {
-        slot: BucketSlot<u32>,
-        identities: Vec<Identity>,
-        identities_capacity: u64,
-    },
-}
-
 impl<S: BuildHasher> ModuleRegistry<S> {
-    fn find_file(
-        &self,
-        budget: &dyn Budget,
-        fingerprint: u64,
-        file: &str,
-    ) -> Result<Option<u32>, CompilerError> {
-        for &index in self.buckets.candidates(budget, fingerprint)? {
-            budget.work(1)?;
-            if text_eq(budget, &self.files[index as usize].file, file)? {
-                return Ok(Some(index));
-            }
-        }
-        Ok(None)
-    }
-
-    fn find_identity(
-        &self,
-        budget: &dyn Budget,
-        file: u32,
-        name: &str,
-        is_standard: bool,
-    ) -> Result<Option<usize>, CompilerError> {
-        for (index, identity) in self.files[file as usize].identities.iter().enumerate() {
-            budget.work(1)?;
-            if !text_eq(budget, &identity.name, name)? {
-                continue;
-            }
-            budget.work(1)?;
-            if identity.is_standard == is_standard {
-                return Ok(Some(index));
-            }
-        }
-        Ok(None)
-    }
-
-    fn find(
-        &self,
-        budget: &dyn Budget,
-        source: &AdmittedSource,
-        path: &str,
-        name: &str,
-        is_standard: bool,
-    ) -> Result<Found, CompilerError> {
-        let fingerprint = fingerprint(budget, &self.hasher, &source.file)?;
-        let file = self.find_file(budget, fingerprint, &source.file)?;
-        let identity = match file {
-            Some(file) => self.find_identity(budget, file, name, is_standard)?,
-            None => None,
-        };
-        let mut original_path = None;
-        let mut matched = false;
-        if let (Some(file), Some(identity)) = (file, identity) {
-            let identity = &self.files[file as usize].identities[identity];
-            for (index, version) in identity.versions.iter().enumerate() {
-                budget.work(1)?;
-                if text_eq(budget, &version.original_path, path)? {
-                    original_path = Some(index);
-                    budget.work(1)?;
-                    if Arc::ptr_eq(&version.text, &source.text) {
-                        matched = true;
-                        break;
-                    }
-                }
-            }
-        }
-        Ok(Found {
-            file,
-            identity,
-            original_path,
-            matched,
-        })
-    }
-
     pub(super) fn admit(
         &mut self,
         budget: &dyn Budget,
@@ -294,6 +187,113 @@ impl<S: BuildHasher> ModuleRegistry<S> {
                 .collect(),
         )
     }
+
+    fn find(
+        &self,
+        budget: &dyn Budget,
+        source: &AdmittedSource,
+        path: &str,
+        name: &str,
+        is_standard: bool,
+    ) -> Result<Found, CompilerError> {
+        let fingerprint = fingerprint(budget, &self.hasher, &source.file)?;
+        let file = self.find_file(budget, fingerprint, &source.file)?;
+        let identity = match file {
+            Some(file) => self.find_identity(budget, file, name, is_standard)?,
+            None => None,
+        };
+        let mut original_path = None;
+        let mut matched = false;
+        if let (Some(file), Some(identity)) = (file, identity) {
+            let identity = &self.files[file as usize].identities[identity];
+            for (index, version) in identity.versions.iter().enumerate() {
+                budget.work(1)?;
+                if text_eq(budget, &version.original_path, path)? {
+                    original_path = Some(index);
+                    budget.work(1)?;
+                    if Arc::ptr_eq(&version.text, &source.text) {
+                        matched = true;
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(Found {
+            file,
+            identity,
+            original_path,
+            matched,
+        })
+    }
+
+    fn find_file(
+        &self,
+        budget: &dyn Budget,
+        fingerprint: u64,
+        file: &str,
+    ) -> Result<Option<u32>, CompilerError> {
+        for &index in self.buckets.candidates(budget, fingerprint)? {
+            budget.work(1)?;
+            if text_eq(budget, &self.files[index as usize].file, file)? {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
+    }
+
+    fn find_identity(
+        &self,
+        budget: &dyn Budget,
+        file: u32,
+        name: &str,
+        is_standard: bool,
+    ) -> Result<Option<usize>, CompilerError> {
+        for (index, identity) in self.files[file as usize].identities.iter().enumerate() {
+            budget.work(1)?;
+            if !text_eq(budget, &identity.name, name)? {
+                continue;
+            }
+            budget.work(1)?;
+            if identity.is_standard == is_standard {
+                return Ok(Some(index));
+            }
+        }
+        Ok(None)
+    }
+}
+
+struct FileEntry {
+    file: Arc<str>,
+    identities: Vec<Identity>,
+    identities_capacity: u64,
+}
+
+struct Identity {
+    name: Arc<str>,
+    is_standard: bool,
+    versions: Vec<Version>,
+    versions_capacity: u64,
+}
+
+struct Version {
+    original_path: Arc<str>,
+    text: Arc<str>,
+}
+
+struct Found {
+    file: Option<u32>,
+    identity: Option<usize>,
+    original_path: Option<usize>,
+    matched: bool,
+}
+
+enum FilePlan {
+    Existing,
+    Fresh {
+        slot: BucketSlot<u32>,
+        identities: Vec<Identity>,
+        identities_capacity: u64,
+    },
 }
 
 #[cfg(test)]

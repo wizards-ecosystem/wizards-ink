@@ -21,16 +21,6 @@ impl BootstrapProducer for Ordinary {
     }
 }
 
-pub(in crate::check::world) fn record<M: Producer, T>(
-    meter: &M,
-    make: impl FnOnce() -> Result<T, M::Error>,
-) -> Result<T, M::Error> {
-    meter.work(1)?;
-    meter.nodes(1)?;
-    meter.prepay_retirement(1)?;
-    make()
-}
-
 pub(in crate::check::world) fn vector<M: Producer, T>(meter: &M) -> Result<Vec<T>, M::Error> {
     meter.nodes(1)?;
     meter.prepay_retirement(1)?;
@@ -53,6 +43,15 @@ pub(in crate::check::world) fn set<M: Producer, T>(
     Ok(std::collections::HashSet::new())
 }
 
+pub(in crate::check::world) fn text_record<M: Producer>(
+    meter: &M,
+    value: &str,
+) -> Result<String, M::Error> {
+    meter.work(1)?;
+    meter.nodes(1)?;
+    text(meter, value)
+}
+
 pub(in crate::check::world) fn text<M: Producer>(
     meter: &M,
     text: &str,
@@ -61,15 +60,6 @@ pub(in crate::check::world) fn text<M: Producer>(
     let mut result = String::new();
     meter.append(&mut result, &mut 0, text)?;
     Ok(result)
-}
-
-pub(in crate::check::world) fn text_record<M: Producer>(
-    meter: &M,
-    value: &str,
-) -> Result<String, M::Error> {
-    meter.work(1)?;
-    meter.nodes(1)?;
-    text(meter, value)
 }
 
 pub(in crate::check::world) fn leaf<M: Producer>(
@@ -147,6 +137,16 @@ pub(in crate::check::world) fn signature<M: Producer>(
             first_read: crate::check::world::builtin_first_read(kind),
         })
     })
+}
+
+pub(in crate::check::world) fn record<M: Producer, T>(
+    meter: &M,
+    make: impl FnOnce() -> Result<T, M::Error>,
+) -> Result<T, M::Error> {
+    meter.work(1)?;
+    meter.nodes(1)?;
+    meter.prepay_retirement(1)?;
+    make()
 }
 
 pub(in crate::check::world) fn prepare_ty_drop<M: Materializer>(

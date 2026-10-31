@@ -1,3 +1,25 @@
+use super::*;
+
+use crate::project;
+
+fn compile_source(source: &str) -> Program {
+    let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
+    assert!(module.syntax_diagnostics().is_empty());
+    let modules = project::with_prelude(vec![module]).unwrap();
+    let checked = project::check_modules(&modules, 0).unwrap();
+    assert!(
+        checked
+            .module_tables()
+            .iter()
+            .all(|tables| tables.diagnostics.is_empty())
+    );
+    let units = modules
+        .iter()
+        .map(|module| module.unit())
+        .collect::<Vec<_>>();
+    compile(&checked, &units).expect("valid program")
+}
+
 #[test]
 fn enum_arities_match_all_checked_declarations_before_and_after_optimization() {
     let source = include_str!(
@@ -82,8 +104,6 @@ fn finite_scalar_fixture_validates_before_and_after_optimization() {
     crate::vm::memory::optimize(&mut program);
     assert_eq!(crate::vm::verify::verify(&program), Ok(()));
 }
-use super::*;
-use crate::project;
 
 #[test]
 fn optional_resource_moves_validate_before_and_after_strengthening() {
@@ -304,24 +324,6 @@ fn retained_corpus_moves_validate_at_both_ownership_boundaries() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-}
-
-fn compile_source(source: &str) -> Program {
-    let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
-    assert!(module.syntax_diagnostics().is_empty());
-    let modules = project::with_prelude(vec![module]).unwrap();
-    let checked = project::check_modules(&modules, 0).unwrap();
-    assert!(
-        checked
-            .module_tables()
-            .iter()
-            .all(|tables| tables.diagnostics.is_empty())
-    );
-    let units = modules
-        .iter()
-        .map(|module| module.unit())
-        .collect::<Vec<_>>();
-    compile(&checked, &units).expect("valid program")
 }
 
 #[test]
@@ -705,6 +707,7 @@ fn main() {
 "#,
     ));
 }
+
 #[test]
 fn captured_dictionary_and_empty_generic_variant_keep_canonical_classes() {
     let source = include_str!(
@@ -804,6 +807,7 @@ fn nominal_resource_dictionary_inout_uses_canonical_erased_requirements() {
         assert!(concrete.contains(&OwnershipClass::Linear));
     }
 }
+
 #[test]
 fn spawned_scalar_capture_keeps_its_native_preload_type() {
     let source = include_str!(

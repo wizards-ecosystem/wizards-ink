@@ -1,8 +1,6 @@
-use super::ScalarKind;
 use crate::vm::code::{Body, Op};
 
-#[cfg(test)]
-mod tests;
+use super::ScalarKind;
 
 pub(super) fn preparation(body: &Body, kinds: &[Option<ScalarKind>]) -> bool {
     kinds.len() == body.registers as usize
@@ -10,17 +8,6 @@ pub(super) fn preparation(body: &Body, kinds: &[Option<ScalarKind>]) -> bool {
             .iter()
             .zip(&body.scalar_types)
             .all(|(kind, declared)| kind.is_none() || *kind == declared.map(ScalarKind::from))
-}
-
-fn edges(op: Op, pc: usize) -> Vec<usize> {
-    match op {
-        Op::Jump(target) | Op::IncrementInt(_, target) => vec![target as usize],
-        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
-            vec![pc + 1, target as usize]
-        }
-        Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
-        _ => vec![pc + 1],
-    }
 }
 
 pub(super) fn dataflow<D>(body: &Body, leaders: &[bool], entries: &[Option<D>]) -> bool {
@@ -65,3 +52,17 @@ pub(super) fn dataflow<D>(body: &Body, leaders: &[bool], entries: &[Option<D>]) 
     }
     (0..length).all(|pc| entries[pc].is_some() == (reachable[pc] && expected[pc]))
 }
+
+fn edges(op: Op, pc: usize) -> Vec<usize> {
+    match op {
+        Op::Jump(target) | Op::IncrementInt(_, target) => vec![target as usize],
+        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
+            vec![pc + 1, target as usize]
+        }
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
+        _ => vec![pc + 1],
+    }
+}
+
+#[cfg(test)]
+mod tests;

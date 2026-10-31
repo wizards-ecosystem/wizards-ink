@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::compiler_control::CompilerUsage;
 
 fn probe_session() -> Session {
@@ -18,6 +19,39 @@ fn exact_limits(usage: CompilerUsage) -> crate::compiler_control::CompilerLimits
         diagnostics: usage.diagnostics,
         answer_bytes: usage.answer_bytes,
     }
+}
+
+fn cancel_second_probe_analysis(
+    request: &CompilerRequest,
+    role: &AnalysisRole,
+    originals: &[ModuleData],
+    calls: &std::cell::Cell<usize>,
+    second_entry_work: &std::cell::Cell<u64>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    let db = RootDatabase::default();
+    collect_probe_modules(
+        request,
+        originals,
+        originals.len() - 1,
+        String::new(),
+        |module, source| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                second_entry_work.set(request.usage().work);
+                assert!(request.cancel_handle().cancel());
+                return Err(request.poll().unwrap_err());
+            }
+            project::reanalyze_source(
+                request,
+                &db,
+                role,
+                module,
+                &module.name,
+                &module.path,
+                source,
+            )
+        },
+    )
 }
 
 #[test]
@@ -286,39 +320,6 @@ fn inserted_source_retirement_precedes_role_refusal_and_cancellation() {
     drop(probed);
     assert_eq!(cancelled.usage(), usage);
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
-}
-
-fn cancel_second_probe_analysis(
-    request: &CompilerRequest,
-    role: &AnalysisRole,
-    originals: &[ModuleData],
-    calls: &std::cell::Cell<usize>,
-    second_entry_work: &std::cell::Cell<u64>,
-) -> Result<Vec<ModuleData>, CompilerError> {
-    let db = RootDatabase::default();
-    collect_probe_modules(
-        request,
-        originals,
-        originals.len() - 1,
-        String::new(),
-        |module, source| {
-            calls.set(calls.get() + 1);
-            if calls.get() == 2 {
-                second_entry_work.set(request.usage().work);
-                assert!(request.cancel_handle().cancel());
-                return Err(request.poll().unwrap_err());
-            }
-            project::reanalyze_source(
-                request,
-                &db,
-                role,
-                module,
-                &module.name,
-                &module.path,
-                source,
-            )
-        },
-    )
 }
 
 #[test]

@@ -1,3 +1,5 @@
+use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -5,7 +7,6 @@ use std::sync::{Barrier, Condvar, PoisonError, mpsc};
 use std::thread::Scope;
 use std::time::Duration;
 
-use super::*;
 use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::compiler_control::materialize::Budget;
@@ -13,45 +14,13 @@ use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };
 
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
+const STOPS: [Stop; 3] = [Stop::Error, Stop::Cancel, Stop::Panic];
 
-fn assert_exact(
-    work: u64,
-    storage: u64,
-    run: impl Fn(&CompilerControl) -> Result<(), CompilerError>,
-) {
-    let mut cases = vec![(work, storage, true), (work - 1, storage, false)];
-    if storage != 0 {
-        cases.push((work, storage - 1, false));
-    }
-    for (work_limit, storage_limit, succeeds) in cases {
-        let control = limited(work_limit, storage_limit);
-        let result = run(&control);
-        if succeeds {
-            result.unwrap();
-            assert_eq!(
-                control.usage(),
-                CompilerUsage {
-                    work,
-                    storage,
-                    ..CompilerUsage::default()
-                }
-            );
-        } else {
-            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
-        }
-    }
-}
+/// How long a hit may take before it counts as waiting behind a solve.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// How long a hit that never answers is given before it is reported.
+const SHORT: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy)]
 enum Stop {
@@ -59,8 +28,6 @@ enum Stop {
     Cancel,
     Panic,
 }
-
-const STOPS: [Stop; 3] = [Stop::Error, Stop::Cancel, Stop::Panic];
 
 struct AdmissionBudget {
     control: CompilerControl,
@@ -189,17 +156,6 @@ impl Budget for PollBudget {
     }
 }
 
-fn assert_stop<T>(stop: Stop, run: impl FnOnce() -> Result<T, CompilerError>) {
-    match stop {
-        Stop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        Stop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
-}
-
-/// How long a hit may take before it counts as waiting behind a solve.
-const PATIENCE: Duration = Duration::from_secs(30);
-
 /// A rendezvous whose every wait ends on a signal that no exit path can
 /// skip. The worker announces its arrival and holds; the controller waits
 /// for the arrival or the worker's end, works, and releases through a guard
@@ -209,13 +165,6 @@ const PATIENCE: Duration = Duration::from_secs(30);
 struct Gate {
     state: Mutex<GateState>,
     changed: Condvar,
-}
-
-#[derive(Clone, Copy, Default)]
-struct GateState {
-    arrived: bool,
-    released: bool,
-    worker_done: bool,
 }
 
 impl Gate {
@@ -256,6 +205,13 @@ impl Gate {
             "the worker finished without reaching the gate"
         );
     }
+}
+
+#[derive(Clone, Copy, Default)]
+struct GateState {
+    arrived: bool,
+    released: bool,
+    worker_done: bool,
 }
 
 /// Releases the gate when dropped, on every exit of the controlling scope.
@@ -323,6 +279,60 @@ impl Budget for Gated {
     }
 }
 
+enum Outcome {
+    Finished,
+    Panicked,
+    Hung,
+}
+
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn assert_exact(
+    work: u64,
+    storage: u64,
+    run: impl Fn(&CompilerControl) -> Result<(), CompilerError>,
+) {
+    let mut cases = vec![(work, storage, true), (work - 1, storage, false)];
+    if storage != 0 {
+        cases.push((work, storage - 1, false));
+    }
+    for (work_limit, storage_limit, succeeds) in cases {
+        let control = limited(work_limit, storage_limit);
+        let result = run(&control);
+        if succeeds {
+            result.unwrap();
+            assert_eq!(
+                control.usage(),
+                CompilerUsage {
+                    work,
+                    storage,
+                    ..CompilerUsage::default()
+                }
+            );
+        } else {
+            assert!(matches!(result, Err(CompilerError::BudgetExceeded { .. })));
+        }
+    }
+}
+
+fn assert_stop<T>(stop: Stop, run: impl FnOnce() -> Result<T, CompilerError>) {
+    match stop {
+        Stop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        Stop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+    }
+}
+
 fn settled() -> TableCache {
     settled_for(None)
 }
@@ -362,6 +372,78 @@ fn published(cache: &TableCache, key: &(Trait, Option<ModuleId>)) -> Option<Arc<
         .tables
         .get(key)
         .map(Arc::clone)
+}
+
+fn solve(cache: &TableCache, world: &World, wanted: Trait) -> Arc<Table> {
+    let control = CompilerControl::new(Default::default());
+    match cache
+        .solve(world, wanted, ModuleId(u32::MAX), &Controlled(&control))
+        .expect("an unconstrained solve")
+    {
+        Solved::Shared(table) => table,
+        Solved::Fresh(_) => panic!("a settled cache publishes every table"),
+    }
+}
+
+/// One controlled interleaving: a gated `Show` solve on a scoped worker,
+/// `during` on the controller once the worker holds at the gate, and the
+/// release on every exit path before the scope joins the worker.
+fn while_a_solve_is_held<'env>(
+    cache: &'env TableCache,
+    world: &'env World,
+    gate: &'env Arc<Gated>,
+    during: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env>),
+) -> Result<Solved, CompilerError> {
+    std::thread::scope(|scope| {
+        let worker = {
+            let gate = Arc::clone(gate);
+            scope.spawn(move || {
+                let _done = WorkerDone(&gate.gate);
+                cache.solve(world, Trait::Show, ModuleId(u32::MAX), &Controlled(&*gate))
+            })
+        };
+        let release = Release(&gate.gate);
+        gate.gate.await_arrival();
+        during(scope);
+        drop(release);
+        worker.join().expect("the held solve thread")
+    })
+}
+
+/// Asks for a hit on its own scoped thread and waits a bounded time for
+/// the answer. The thread is joined by the enclosing scope after the held
+/// worker is released, so a hit stuck behind the miss reports a timeout
+/// here rather than a hang there.
+fn bounded_hit<'scope, 'env>(
+    scope: &'scope Scope<'scope, 'env>,
+    cache: &'env TableCache,
+    world: &'env World,
+    wanted: Trait,
+    patience: Duration,
+) -> Option<Arc<Table>> {
+    let (sender, receiver) = mpsc::channel();
+    scope.spawn(move || {
+        let _ = sender.send(solve(cache, world, wanted));
+    });
+    receiver.recv_timeout(patience).ok()
+}
+
+/// Runs a harness scenario on its own thread and says whether it finished,
+/// panicked, or was still running when the patience ran out. A hung
+/// scenario is abandoned: the process ends with the test run, so the report
+/// is the result and a stuck test process is what this measures against.
+/// The patience is the property: a harness that hangs must be reported.
+fn outcome_of(patience: Duration, scenario: impl FnOnce() + Send + 'static) -> Outcome {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::spawn(move || {
+        let finished = std::thread::spawn(scenario).join().is_ok();
+        let _ = sender.send(finished);
+    });
+    match receiver.recv_timeout(patience) {
+        Ok(true) => Outcome::Finished,
+        Ok(false) => Outcome::Panicked,
+        Err(_) => Outcome::Hung,
+    }
 }
 
 #[test]
@@ -889,17 +971,6 @@ fn hit_and_miss_have_a_final_poll_after_the_solved_wrapper_exists() {
     }
 }
 
-fn solve(cache: &TableCache, world: &World, wanted: Trait) -> Arc<Table> {
-    let control = CompilerControl::new(Default::default());
-    match cache
-        .solve(world, wanted, ModuleId(u32::MAX), &Controlled(&control))
-        .expect("an unconstrained solve")
-    {
-        Solved::Shared(table) => table,
-        Solved::Fresh(_) => panic!("a settled cache publishes every table"),
-    }
-}
-
 #[test]
 fn concurrent_trait_misses_produce_identical_results() {
     let world = World::new();
@@ -928,49 +999,6 @@ fn concurrent_trait_misses_produce_identical_results() {
     }
 }
 
-/// One controlled interleaving: a gated `Show` solve on a scoped worker,
-/// `during` on the controller once the worker holds at the gate, and the
-/// release on every exit path before the scope joins the worker.
-fn while_a_solve_is_held<'env>(
-    cache: &'env TableCache,
-    world: &'env World,
-    gate: &'env Arc<Gated>,
-    during: impl for<'scope> FnOnce(&'scope Scope<'scope, 'env>),
-) -> Result<Solved, CompilerError> {
-    std::thread::scope(|scope| {
-        let worker = {
-            let gate = Arc::clone(gate);
-            scope.spawn(move || {
-                let _done = WorkerDone(&gate.gate);
-                cache.solve(world, Trait::Show, ModuleId(u32::MAX), &Controlled(&*gate))
-            })
-        };
-        let release = Release(&gate.gate);
-        gate.gate.await_arrival();
-        during(scope);
-        drop(release);
-        worker.join().expect("the held solve thread")
-    })
-}
-
-/// Asks for a hit on its own scoped thread and waits a bounded time for
-/// the answer. The thread is joined by the enclosing scope after the held
-/// worker is released, so a hit stuck behind the miss reports a timeout
-/// here rather than a hang there.
-fn bounded_hit<'scope, 'env>(
-    scope: &'scope Scope<'scope, 'env>,
-    cache: &'env TableCache,
-    world: &'env World,
-    wanted: Trait,
-    patience: Duration,
-) -> Option<Arc<Table>> {
-    let (sender, receiver) = mpsc::channel();
-    scope.spawn(move || {
-        let _ = sender.send(solve(cache, world, wanted));
-    });
-    receiver.recv_timeout(patience).ok()
-}
-
 #[test]
 fn unrelated_cache_hits_do_not_wait_for_a_slow_miss() {
     let world = World::new();
@@ -986,33 +1014,6 @@ fn unrelated_cache_hits_do_not_wait_for_a_slow_miss() {
     .expect("the held solve");
     assert!(matches!(slow, Solved::Shared(_)));
 }
-
-enum Outcome {
-    Finished,
-    Panicked,
-    Hung,
-}
-
-/// Runs a harness scenario on its own thread and says whether it finished,
-/// panicked, or was still running when the patience ran out. A hung
-/// scenario is abandoned: the process ends with the test run, so the report
-/// is the result and a stuck test process is what this measures against.
-/// The patience is the property: a harness that hangs must be reported.
-fn outcome_of(patience: Duration, scenario: impl FnOnce() + Send + 'static) -> Outcome {
-    let (sender, receiver) = mpsc::channel();
-    std::thread::spawn(move || {
-        let finished = std::thread::spawn(scenario).join().is_ok();
-        let _ = sender.send(finished);
-    });
-    match receiver.recv_timeout(patience) {
-        Ok(true) => Outcome::Finished,
-        Ok(false) => Outcome::Panicked,
-        Err(_) => Outcome::Hung,
-    }
-}
-
-/// How long a hit that never answers is given before it is reported.
-const SHORT: Duration = Duration::from_millis(250);
 
 #[test]
 fn a_worker_that_never_reaches_the_gate_is_reported_not_awaited() {

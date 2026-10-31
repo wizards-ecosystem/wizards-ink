@@ -13,72 +13,14 @@ use serde_json::{Value, json};
 use wizc::api::Session;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
+macro_rules! counts {
+    ($before:expr, $after:expr) => {{
+        let before=$before;let after=$after;
+        json!({"lex":after.lex-before.lex,"parse":after.parse-before.parse,"lower":after.lower-before.lower,"analyze":after.analyze-before.analyze,"check":after.check-before.check})
+    }};
+}
+
 const GROUPS_PER_MODULE: usize = 70;
-
-fn timed<T>(work: impl FnOnce() -> T) -> (T, u128) {
-    let started = Instant::now();
-    let value = work();
-    (value, started.elapsed().as_nanos())
-}
-
-fn library(index: usize) -> String {
-    let mut source = String::new();
-    for group in 0..GROUPS_PER_MODULE {
-        let previous = group.checked_sub(1);
-        let _ = writeln!(source, "pub struct Rec{group} {{");
-        let _ = writeln!(source, "    id: Int");
-        let _ = writeln!(source, "    label: String");
-        let _ = writeln!(source, "}}");
-        let _ = writeln!(source);
-        let _ = writeln!(source, "pub fn make{group}(id: Int) -> Rec{group} {{");
-        let _ = writeln!(source, "    Rec{group}(id: id, label: \"record\")");
-        let _ = writeln!(source, "}}");
-        let _ = writeln!(source);
-        let _ = writeln!(source, "pub fn step{group}(x: Int) -> Int {{");
-        let _ = writeln!(source, "    let y = x + {}", group + index);
-        let _ = writeln!(source, "    if y > 0 {{ y * 2 }} else {{ y - 1 }}");
-        let _ = writeln!(source, "}}");
-        let _ = writeln!(source);
-        let _ = writeln!(source, "pub fn chain{group}(x: Int) -> Int {{");
-        match previous {
-            Some(previous) => {
-                let _ = writeln!(source, "    step{group}(chain{previous}(x))");
-            }
-            None => {
-                let _ = writeln!(source, "    step{group}(make{group}(x).id)");
-            }
-        }
-        let _ = writeln!(source, "}}");
-        let _ = writeln!(source);
-    }
-    source.pop();
-    source
-}
-
-fn exported_type_edit(source: &str) -> String {
-    source.replacen("label: String", "label: Bool", 1).replacen(
-        "label: \"record\"",
-        "label: true",
-        1,
-    )
-}
-
-fn entry(modules: usize) -> String {
-    let mut source = String::new();
-    for module in 0..modules {
-        let _ = writeln!(source, "import lib{module}");
-    }
-    let _ = writeln!(source);
-    let _ = writeln!(source, "fn main() uses io {{");
-    let _ = writeln!(source, "    var total = 0");
-    for module in 0..modules {
-        let last = GROUPS_PER_MODULE - 1;
-        let _ = writeln!(source, "    total += lib{module}.chain{last}({module})");
-    }
-    let _ = writeln!(source, "    print(\"{{total}}\")");
-    let _ = writeln!(source, "}}");
-    source
-}
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Options {
@@ -88,6 +30,61 @@ struct Options {
     clients: usize,
     repository: PathBuf,
     input_checkpoint: bool,
+}
+
+struct Project {
+    root: PathBuf,
+    modules: usize,
+    lines: usize,
+    bytes: usize,
+}
+
+fn main() {
+    let options = match options(std::env::args().skip(1)) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
+    println!("{}", serde_json::to_string(&run(&options)).unwrap());
+}
+
+fn input_checkpoint(
+    project: &Project,
+    options: &Options,
+    output: &mut impl std::io::Write,
+    input: &mut impl std::io::Read,
+) -> std::io::Result<()> {
+    let descriptor = json!([
+        "wizzy-scale-input-ready",
+        1,
+        project.root,
+        options.shape,
+        options.lines,
+        project.modules,
+        project.lines,
+        project.bytes
+    ]);
+    serde_json::to_writer(&mut *output, &descriptor).map_err(std::io::Error::other)?;
+    output.write_all(b"\n")?;
+    output.flush()?;
+    let mut acknowledgment = [0; 7];
+    let mut count = 0;
+    while count < acknowledgment.len() {
+        let read = input.read(&mut acknowledgment[count..])?;
+        if read == 0 {
+            break;
+        }
+        count += read;
+    }
+    if &acknowledgment[..count] != b"start\n" {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "input checkpoint requires exactly start followed by LF and EOF",
+        ));
+    }
+    Ok(())
 }
 
 fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, String> {
@@ -164,560 +161,6 @@ fn options(arguments: impl IntoIterator<Item = String>) -> Result<Options, Strin
         return Err("repository is not a compiler workspace".into());
     }
     Ok(result)
-}
-
-struct Project {
-    root: PathBuf,
-    modules: usize,
-    lines: usize,
-    bytes: usize,
-}
-
-fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for item in std::fs::read_dir(from)? {
-        let item = item?;
-        if item.file_type()?.is_dir() {
-            copy_tree(&item.path(), &to.join(item.file_name()))?;
-        } else {
-            std::fs::copy(item.path(), to.join(item.file_name()))?;
-        }
-    }
-    Ok(())
-}
-
-fn source_totals(root: &Path) -> std::io::Result<(usize, usize, usize)> {
-    let (mut modules, mut lines, mut bytes) = (0, 0, 0);
-    for item in std::fs::read_dir(root)? {
-        let item = item?;
-        if item.file_type()?.is_dir() {
-            let totals = source_totals(&item.path())?;
-            modules += totals.0;
-            lines += totals.1;
-            bytes += totals.2;
-        } else if item
-            .path()
-            .extension()
-            .is_some_and(|extension| extension == "wzi")
-        {
-            let source = std::fs::read_to_string(item.path())?;
-            modules += 1;
-            lines += source.lines().count();
-            bytes += source.len();
-        }
-    }
-    Ok((modules, lines, bytes))
-}
-
-fn write_project(options: &Options) -> std::io::Result<Project> {
-    let created = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(std::io::Error::other)?
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!("wizzy-scale-{}-{created}", std::process::id()));
-    if root.exists() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "scratch path already exists",
-        ));
-    }
-    if options.shape == "selfhost" {
-        copy_tree(&options.repository.join("generated/selfhost"), &root)?;
-    } else {
-        let src = root.join("src");
-        std::fs::create_dir_all(&src)?;
-        let modules = options.lines.div_ceil(library(0).lines().count()).max(1);
-        for module in 0..modules {
-            let mut source = library(module);
-            if options.shape == "irregular" {
-                let mut imports = String::new();
-                for dependency in (0..module)
-                    .filter(|index| *index == 0 || *index + 1 == module || index % 7 == 0)
-                {
-                    let _ = writeln!(imports, "import lib{dependency} as dep{dependency}");
-                }
-                if module > 0 {
-                    let _ = writeln!(
-                        source,
-                        "\npub fn fan_in(x: Int) -> Int {{ dep0.step0(x) + dep{} .step0(x) }}",
-                        module - 1
-                    );
-                }
-                source = imports + "\n" + &source;
-                let _ = writeln!(
-                    source,
-                    "\npub fn even(n: Int) -> Bool {{ if n == 0 {{ true }} else {{ odd(n - 1) }} }}\npub fn odd(n: Int) -> Bool {{ if n == 0 {{ false }} else {{ even(n - 1) }} }}"
-                );
-            }
-            if options.shape == "holes" {
-                let _ = writeln!(source, "\npub fn unfinished(x: Int) -> Int {{ ??? }}");
-            }
-            std::fs::write(src.join(format!("lib{module}.wzi")), source)?;
-        }
-        std::fs::write(src.join("main.wzi"), entry(modules))?;
-    }
-    let (modules, lines, bytes) = source_totals(&root)?;
-    Ok(Project {
-        root,
-        modules,
-        lines,
-        bytes,
-    })
-}
-
-fn failure(error: &CompilerError) -> Value {
-    json!({"status":"refused", "code":error.code(), "message":error.to_string()})
-}
-
-fn input_checkpoint(
-    project: &Project,
-    options: &Options,
-    output: &mut impl std::io::Write,
-    input: &mut impl std::io::Read,
-) -> std::io::Result<()> {
-    let descriptor = json!([
-        "wizzy-scale-input-ready",
-        1,
-        project.root,
-        options.shape,
-        options.lines,
-        project.modules,
-        project.lines,
-        project.bytes
-    ]);
-    serde_json::to_writer(&mut *output, &descriptor).map_err(std::io::Error::other)?;
-    output.write_all(b"\n")?;
-    output.flush()?;
-    let mut acknowledgment = [0; 7];
-    let mut count = 0;
-    while count < acknowledgment.len() {
-        let read = input.read(&mut acknowledgment[count..])?;
-        if read == 0 {
-            break;
-        }
-        count += read;
-    }
-    if &acknowledgment[..count] != b"start\n" {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "input checkpoint requires exactly start followed by LF and EOF",
-        ));
-    }
-    Ok(())
-}
-
-fn type_answer(answer: Result<Option<String>, CompilerError>) -> Value {
-    match answer {
-        Ok(Some(value)) => json!({"status":"completed","type":value}),
-        Ok(None) => json!({"status":"no-answer"}),
-        Err(error) => failure(&error),
-    }
-}
-
-fn usage(request: &CompilerRequest) -> Value {
-    let value = request.usage();
-    json!({"operation_source_bytes":value.operation_source_bytes,"modules":value.modules,"import_edges":value.import_edges,"program_targets":value.program_targets,"work":value.work,"storage":value.storage,"diagnostics":value.diagnostics,"answer_bytes":value.answer_bytes})
-}
-
-macro_rules! counts {
-    ($before:expr, $after:expr) => {{
-        let before=$before;let after=$after;
-        json!({"lex":after.lex-before.lex,"parse":after.parse-before.parse,"lower":after.lower-before.lower,"analyze":after.analyze-before.analyze,"check":after.check-before.check})
-    }};
-}
-
-fn semantic_counts(value: wizc::SemanticQueryCounts) -> Value {
-    json!({"inference_executions":value.inference_executions,"inference_reuses":value.inference_reuses,
-        "linearity_executions":value.linearity_executions,"linearity_reuses":value.linearity_reuses,
-        "effect_executions":value.effect_executions,"effect_reuses":value.effect_reuses,
-        "effect_iterations":value.effect_iterations,"effect_component_solves":value.effect_component_solves,
-        "reach_executions":value.reach_executions,"reach_reuses":value.reach_reuses,
-        "determinism_executions":value.determinism_executions,"determinism_reuses":value.determinism_reuses,
-        "channel_shape_executions":value.shape_executions,"channel_shape_reuses":value.shape_reuses,
-        "channel_shape_iterations":value.shape_iterations,"channel_shape_component_solves":value.shape_component_solves})
-}
-
-fn semantic_delta(before: wizc::SemanticQueryCounts, after: wizc::SemanticQueryCounts) -> Value {
-    let before = semantic_counts(before);
-    let after = semantic_counts(after);
-    Value::Object(
-        after
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(name, value)| {
-                (
-                    name.clone(),
-                    json!(value.as_u64().unwrap() - before[name].as_u64().unwrap()),
-                )
-            })
-            .collect(),
-    )
-}
-
-fn identities(
-    session: &Session,
-) -> Result<(Vec<wizc::check::InferenceResult>, Value), CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let (rows, elapsed) = timed(|| session.inference_results_with_request(&request));
-    let rows = rows?;
-    request.try_publish()?;
-    Ok((
-        rows,
-        json!({"elapsed_ns":elapsed,"compiler_usage":usage(&request)}),
-    ))
-}
-
-fn phase_identity_comparison<T: PartialEq>(
-    before: &[wizc::check::InferenceResult],
-    after: &[wizc::check::InferenceResult],
-    select: fn(&wizc::check::InferenceResult) -> Option<&T>,
-) -> Value {
-    owner_identity_comparison(
-        before,
-        after,
-        |row| (&row.module, &row.name, format!("{:?}", row.kind)),
-        select,
-    )
-}
-
-fn shape_identities(
-    session: &Session,
-) -> Result<(Vec<wizc::check::ShapeResult>, Value), CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let (rows, elapsed) = timed(|| session.shape_results_with_request(&request));
-    let rows = rows?;
-    request.try_publish()?;
-    Ok((
-        rows,
-        json!({"elapsed_ns":elapsed,"compiler_usage":usage(&request)}),
-    ))
-}
-
-fn shape_identity_comparison(
-    before: Vec<wizc::check::ShapeResult>,
-    after: Vec<wizc::check::ShapeResult>,
-) -> Value {
-    owner_identity_comparison(
-        &before,
-        &after,
-        |row| (&row.module, &row.name, format!("{:?}", row.kind)),
-        |row| Some(&row.identity),
-    )
-}
-
-fn owner_identity_comparison<R, T: PartialEq>(
-    before: &[R],
-    after: &[R],
-    key: fn(&R) -> (&str, &str, String),
-    select: fn(&R) -> Option<&T>,
-) -> Value {
-    let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
-    let mut present_before = 0;
-    for row in before {
-        let Some(identity) = select(row) else {
-            continue;
-        };
-        present_before += 1;
-        groups.entry(key(row)).or_default().push(identity);
-    }
-    let mut retained = 0;
-    let mut present_after = 0;
-    for row in after {
-        let Some(identity) = select(row) else {
-            continue;
-        };
-        present_after += 1;
-        if let Some(previous) = groups.get_mut(&key(row))
-            && let Some(index) = previous.iter().position(|old| *old == identity)
-        {
-            previous.swap_remove(index);
-            retained += 1;
-        }
-    }
-    json!({"status":"completed","before":present_before,"after":present_after,
-        "absent_before":before.len()-present_before,"absent_after":after.len()-present_after,
-        "same_immutable_result":retained,"unmatched_before":present_before-retained,"unmatched_after":present_after-retained})
-}
-
-fn identity_comparison(
-    before: Vec<wizc::check::InferenceResult>,
-    after: Vec<wizc::check::InferenceResult>,
-) -> Value {
-    let inference = phase_identity_comparison(&before, &after, |row| Some(&row.identity));
-    let mut report = inference.clone();
-    report["phases"] = json!({
-        "inference":inference,
-        "linearity":phase_identity_comparison(&before, &after, |row| row.linearity_identity.as_ref()),
-        "effect":phase_identity_comparison(&before, &after, |row| row.effect_identity.as_ref()),
-        "reach":phase_identity_comparison(&before, &after, |row| row.reach_identity.as_ref()),
-        "determinism":phase_identity_comparison(&before, &after, |row| row.determinism_identity.as_ref())
-    });
-    report["identity"] = json!(
-        "actual opaque Arc-backed result equality; one-to-one within module/name/kind, including overloads; absent optional owners reported separately"
-    );
-    report["retention"] = json!(
-        "all explicit identity snapshots and comparison groups released before later resident-memory samples"
-    );
-    report
-}
-
-fn distribution(values: &[u128]) -> Value {
-    if values.is_empty() {
-        return json!({"status":"missing", "samples":[]});
-    }
-    let mut ordered = values.to_vec();
-    ordered.sort_unstable();
-    let percentile = |p: usize| ordered[(p * ordered.len()).div_ceil(100).saturating_sub(1)];
-    json!({"samples":values,"minimum_ns":ordered[0],"p50_ns":percentile(50),"p95_ns":percentile(95),"p99_ns":percentile(99),"maximum_ns":ordered[ordered.len()-1],"percentile_method":"nearest rank: sorted[ceil(p*N)-1]"})
-}
-
-fn diagnostics(session: &Session) -> Result<Value, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let entries = session.diagnostics_with_request(&request)?;
-    request.try_publish()?;
-    Ok(
-        json!({"status":"completed","errors":entries.iter().filter(|entry| entry.diagnostic.severity==wizc::diagnostics::Severity::Error).count(),"compiler_usage":usage(&request),"diagnostics":entries.iter().map(|entry| json!({"file":entry.file,"code":entry.diagnostic.code,"severity":format!("{:?}",entry.diagnostic.severity)})).collect::<Vec<_>>()}),
-    )
-}
-
-fn edit_sample(session: &mut Session, file: &str, source: &str) -> Value {
-    let before = session.query_counts();
-    let semantic_before = session.semantic_query_counts();
-    let before_identity = identities(session);
-    let before_shapes = shape_identities(session);
-    let revision = session.revision(file).ok().flatten();
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let (outcome, ns) = timed(|| {
-        let prepared = session.prepare_edit_with_request(&request, file, source)?;
-        match prepared {
-            Some(prepared) => {
-                request.try_publish()?;
-                prepared.commit();
-            }
-            None => return Ok(json!({"status":"missing-file"})),
-        }
-        diagnostics(session)
-    });
-    let identity = match (
-        before_identity,
-        identities(session),
-        before_shapes,
-        shape_identities(session),
-    ) {
-        (
-            Ok((before, before_measurement)),
-            Ok((after, after_measurement)),
-            Ok((before_shapes, before_shape_measurement)),
-            Ok((after_shapes, after_shape_measurement)),
-        ) => {
-            let mut compared = identity_comparison(before, after);
-            compared["phases"]["channel_shape"] =
-                shape_identity_comparison(before_shapes, after_shapes);
-            compared["before_measurement"] = before_measurement;
-            compared["after_measurement"] = after_measurement;
-            compared["before_shape_measurement"] = before_shape_measurement;
-            compared["after_shape_measurement"] = after_shape_measurement;
-            compared["timing_scope"] = json!(
-                "snapshot collection and comparison excluded from elapsed_ns; snapshots released here"
-            );
-            compared
-        }
-        (Err(error), _, _, _)
-        | (_, Err(error), _, _)
-        | (_, _, Err(error), _)
-        | (_, _, _, Err(error)) => failure(&error),
-    };
-    json!({"elapsed_ns":ns,"outcome":outcome.unwrap_or_else(|error|failure(&error)),"query_counts":counts!(before,session.query_counts()),"semantic_query_counts":semantic_delta(semantic_before,session.semantic_query_counts()),"result_identities":identity,"revision_before":revision,"revision_after":session.revision(file).ok().flatten(),"compiler_usage":usage(&request),"compiler_usage_scope":"candidate preparation and publication; outcome.compiler_usage records the subsequent separate diagnostics request"})
-}
-
-fn cancellation(root: &Path) -> Value {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let handle = request.cancel_handle();
-    let root = root.to_path_buf();
-    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(0);
-    let worker = std::thread::spawn(move || {
-        started_tx.send(()).unwrap();
-        let start = Instant::now();
-        (
-            Session::open_project_with_request(&request, &root)
-                .and_then(|session| request.try_publish().map(|_| session))
-                .map(|_| ())
-                .map_err(|error| error.code()),
-            start.elapsed().as_nanos(),
-        )
-    });
-    started_rx.recv().unwrap();
-    std::thread::sleep(Duration::from_millis(25));
-    let instant = Instant::now();
-    let signalled = handle.cancel();
-    match worker.join() {
-        Ok((outcome, ran_ns)) => {
-            json!({"signalled":signalled,"outcome":outcome.map_or_else(|code|code, |_|"completed"),"answer_after_cancel_ns":instant.elapsed().as_nanos(),"ran_ns":ran_ns})
-        }
-        Err(_) => json!({"status":"worker-panic","signalled":signalled}),
-    }
-}
-
-fn client_result(client: usize, result: std::thread::Result<Vec<Value>>) -> Vec<Value> {
-    result.unwrap_or_else(|_| vec![json!({"client":client,"repeat":null,"status":"worker-panic"})])
-}
-
-fn concurrent(session: &Session, file: &str, offset: u32, clients: usize, repeats: usize) -> Value {
-    let before = session.query_counts();
-    let started = Instant::now();
-    let barrier = std::sync::Barrier::new(clients);
-    let (sender, receiver) = std::sync::mpsc::sync_channel::<(
-        usize,
-        std::sync::mpsc::Receiver<Instant>,
-        std::sync::mpsc::SyncSender<Value>,
-    )>(clients);
-    let results = std::thread::scope(|scope| {
-        let workers = (0..clients)
-            .map(|client| {
-                let sender = sender.clone();
-                let barrier = &barrier;
-                scope.spawn(move || {
-                    barrier.wait();
-                    let mut samples = Vec::new();
-                    for repeat in 0..repeats {
-                        let (reply, answer) = std::sync::mpsc::sync_channel(0);
-                        let (ready, submitted_at) = std::sync::mpsc::sync_channel(1);
-                        let began = Instant::now();
-                        if sender.send((client, submitted_at, reply)).is_err() {
-                            samples
-                                .push(json!({"client":client,"repeat":repeat,"status":"request-channel-closed"}));
-                            break;
-                        }
-                        let submitted = began.elapsed().as_nanos();
-                        if ready.send(Instant::now()).is_err() {
-                            samples.push(
-                                json!({"client":client,"repeat":repeat,"status":"submission-channel-closed"}),
-                            );
-                            break;
-                        }
-                        match answer.recv() {
-                            Ok(mut sample) => {
-                                sample["repeat"] = json!(repeat);
-                                sample["end_to_end_ns"] = json!(began.elapsed().as_nanos());
-                                sample["submission_with_backpressure_ns"] = json!(submitted);
-                                samples.push(sample);
-                            }
-                            Err(_) => {
-                                samples
-                                    .push(json!({"client":client,"repeat":repeat,"status":"reply-channel-closed"}));
-                                break;
-                            }
-                        }
-                    }
-                    samples
-                })
-            })
-            .collect::<Vec<_>>();
-        drop(sender);
-        for (client, submitted, reply) in receiver {
-            let Ok(submitted) = submitted.recv() else {
-                let _ = reply.send(json!({"client":client,"status":"submission-channel-closed"}));
-                continue;
-            };
-            let queue = submitted.elapsed().as_nanos();
-            let request = CompilerRequest::new(CompilerProfile::default());
-            let (answer, ns) = timed(|| {
-                session
-                    .type_at_with_request(&request, file, offset)
-                    .and_then(|value| request.try_publish().map(|_| value))
-            });
-            let _=reply.send(json!({"client":client,"queue_ns":queue,"service_ns":ns,"outcome":type_answer(answer),"compiler_usage":usage(&request)}));
-        }
-        workers
-            .into_iter()
-            .enumerate()
-            .flat_map(|(client, worker)| client_result(client, worker.join()))
-            .collect::<Vec<_>>()
-    });
-    json!({"ownership":"Concurrent client threads; one published Session owner; bounded channel; serialized compiler queries because Session is !Sync","clients":clients,"repeats":repeats,"channel_capacity":clients,"wall_ns":started.elapsed().as_nanos(),"samples":results,"query_counts":counts!(before,session.query_counts())})
-}
-
-/// The prefix-typability answer beside `expectedType` at one between-token value
-/// position of the last function of a module, sampled alternately.
-fn prefix_pairing(session: &Session, options: &Options) -> Value {
-    let (ending, needle) = if options.shape == "selfhost" {
-        ("/src/pipeline.wzi", "Ok(answer) => lines.push(".to_string())
-    } else {
-        (
-            "/src/lib0.wzi",
-            format!("    step{}(", GROUPS_PER_MODULE - 1),
-        )
-    };
-    let Some(file) = session
-        .files()
-        .unwrap()
-        .into_iter()
-        .find(|file| file.replace('\\', "/").ends_with(ending))
-    else {
-        return json!({"status":"no-file","file":ending});
-    };
-    let source = session.source(&file).unwrap().unwrap().to_string();
-    let Some(found) = source.rfind(&needle) else {
-        return json!({"status":"no-position","needle":needle});
-    };
-    let offset = (found + needle.len()) as u32;
-    let revision = session.revision(&file).unwrap().unwrap();
-    let mut expected = Vec::new();
-    let mut prefix = Vec::new();
-    let mut expected_answer = Value::Null;
-    let mut prefix_answer = Value::Null;
-    for _ in 0..options.repeats.max(1) {
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let (answer, ns) = timed(|| {
-            session
-                .expected_type_with_request(&request, &file, offset)
-                .and_then(|value| request.try_publish().map(|_| value))
-        });
-        match answer {
-            Ok(value) => {
-                expected.push(ns);
-                expected_answer = json!({"status":"completed","expected_type":value,"compiler_usage":usage(&request)});
-            }
-            Err(error) => expected_answer = failure(&error),
-        }
-        let request = CompilerRequest::new(CompilerProfile::default());
-        let (answer, ns) = timed(|| {
-            session
-                .prefix_typability_with_request(&request, &file, offset, revision)
-                .and_then(|value| request.try_publish().map(|_| value))
-        });
-        match answer {
-            Ok(Some(value)) => {
-                prefix.push(ns);
-                prefix_answer =
-                    json!({"status":"completed","answer":value,"compiler_usage":usage(&request)});
-            }
-            Ok(None) => prefix_answer = json!({"status":"no-answer"}),
-            Err(error) => prefix_answer = failure(&error),
-        }
-    }
-    let expected_latency = distribution(&expected);
-    let prefix_latency = distribution(&prefix);
-    let ratio = match (
-        expected_latency["p50_ns"].as_u64(),
-        prefix_latency["p50_ns"].as_u64(),
-    ) {
-        (Some(expected), Some(prefix)) if expected > 0 => json!(prefix as f64 / expected as f64),
-        _ => Value::Null,
-    };
-    let within = ratio.as_f64().map(|ratio| ratio <= 2.0);
-    json!({
-        "status": if expected.len() == prefix.len() && !prefix.is_empty() { "completed" } else { "incomplete" },
-        "file": file,
-        "offset": offset,
-        "revision": revision,
-        "sample_order": "expectedType then prefixTypability, alternating, fresh request each",
-        "expected_type": {"latency": expected_latency, "last": expected_answer},
-        "prefix_typability": {"latency": prefix_latency, "last": prefix_answer},
-        "p50_ratio": ratio,
-        "within_twice_expected_type": within,
-    })
 }
 
 fn run(options: &Options) -> Value {
@@ -974,15 +417,572 @@ fn run(options: &Options) -> Value {
     report
 }
 
-fn main() {
-    let options = match options(std::env::args().skip(1)) {
-        Ok(value) => value,
-        Err(error) => {
-            eprintln!("{error}");
-            std::process::exit(2);
+fn write_project(options: &Options) -> std::io::Result<Project> {
+    let created = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(std::io::Error::other)?
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("wizzy-scale-{}-{created}", std::process::id()));
+    if root.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "scratch path already exists",
+        ));
+    }
+    if options.shape == "selfhost" {
+        copy_tree(&options.repository.join("generated/selfhost"), &root)?;
+    } else {
+        let src = root.join("src");
+        std::fs::create_dir_all(&src)?;
+        let modules = options.lines.div_ceil(library(0).lines().count()).max(1);
+        for module in 0..modules {
+            let mut source = library(module);
+            if options.shape == "irregular" {
+                let mut imports = String::new();
+                for dependency in (0..module)
+                    .filter(|index| *index == 0 || *index + 1 == module || index % 7 == 0)
+                {
+                    let _ = writeln!(imports, "import lib{dependency} as dep{dependency}");
+                }
+                if module > 0 {
+                    let _ = writeln!(
+                        source,
+                        "\npub fn fan_in(x: Int) -> Int {{ dep0.step0(x) + dep{} .step0(x) }}",
+                        module - 1
+                    );
+                }
+                source = imports + "\n" + &source;
+                let _ = writeln!(
+                    source,
+                    "\npub fn even(n: Int) -> Bool {{ if n == 0 {{ true }} else {{ odd(n - 1) }} }}\npub fn odd(n: Int) -> Bool {{ if n == 0 {{ false }} else {{ even(n - 1) }} }}"
+                );
+            }
+            if options.shape == "holes" {
+                let _ = writeln!(source, "\npub fn unfinished(x: Int) -> Int {{ ??? }}");
+            }
+            std::fs::write(src.join(format!("lib{module}.wzi")), source)?;
         }
+        std::fs::write(src.join("main.wzi"), entry(modules))?;
+    }
+    let (modules, lines, bytes) = source_totals(&root)?;
+    Ok(Project {
+        root,
+        modules,
+        lines,
+        bytes,
+    })
+}
+
+fn timed<T>(work: impl FnOnce() -> T) -> (T, u128) {
+    let started = Instant::now();
+    let value = work();
+    (value, started.elapsed().as_nanos())
+}
+
+fn usage(request: &CompilerRequest) -> Value {
+    let value = request.usage();
+    json!({"operation_source_bytes":value.operation_source_bytes,"modules":value.modules,"import_edges":value.import_edges,"program_targets":value.program_targets,"work":value.work,"storage":value.storage,"diagnostics":value.diagnostics,"answer_bytes":value.answer_bytes})
+}
+
+fn failure(error: &CompilerError) -> Value {
+    json!({"status":"refused", "code":error.code(), "message":error.to_string()})
+}
+
+fn cancellation(root: &Path) -> Value {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let handle = request.cancel_handle();
+    let root = root.to_path_buf();
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(0);
+    let worker = std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        let start = Instant::now();
+        (
+            Session::open_project_with_request(&request, &root)
+                .and_then(|session| request.try_publish().map(|_| session))
+                .map(|_| ())
+                .map_err(|error| error.code()),
+            start.elapsed().as_nanos(),
+        )
+    });
+    started_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(25));
+    let instant = Instant::now();
+    let signalled = handle.cancel();
+    match worker.join() {
+        Ok((outcome, ran_ns)) => {
+            json!({"signalled":signalled,"outcome":outcome.map_or_else(|code|code, |_|"completed"),"answer_after_cancel_ns":instant.elapsed().as_nanos(),"ran_ns":ran_ns})
+        }
+        Err(_) => json!({"status":"worker-panic","signalled":signalled}),
+    }
+}
+
+fn semantic_counts(value: wizc::SemanticQueryCounts) -> Value {
+    json!({"inference_executions":value.inference_executions,"inference_reuses":value.inference_reuses,
+        "linearity_executions":value.linearity_executions,"linearity_reuses":value.linearity_reuses,
+        "effect_executions":value.effect_executions,"effect_reuses":value.effect_reuses,
+        "effect_iterations":value.effect_iterations,"effect_component_solves":value.effect_component_solves,
+        "reach_executions":value.reach_executions,"reach_reuses":value.reach_reuses,
+        "determinism_executions":value.determinism_executions,"determinism_reuses":value.determinism_reuses,
+        "channel_shape_executions":value.shape_executions,"channel_shape_reuses":value.shape_reuses,
+        "channel_shape_iterations":value.shape_iterations,"channel_shape_component_solves":value.shape_component_solves})
+}
+
+fn diagnostics(session: &Session) -> Result<Value, CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let entries = session.diagnostics_with_request(&request)?;
+    request.try_publish()?;
+    Ok(
+        json!({"status":"completed","errors":entries.iter().filter(|entry| entry.diagnostic.severity==wizc::diagnostics::Severity::Error).count(),"compiler_usage":usage(&request),"diagnostics":entries.iter().map(|entry| json!({"file":entry.file,"code":entry.diagnostic.code,"severity":format!("{:?}",entry.diagnostic.severity)})).collect::<Vec<_>>()}),
+    )
+}
+
+fn edit_sample(session: &mut Session, file: &str, source: &str) -> Value {
+    let before = session.query_counts();
+    let semantic_before = session.semantic_query_counts();
+    let before_identity = identities(session);
+    let before_shapes = shape_identities(session);
+    let revision = session.revision(file).ok().flatten();
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let (outcome, ns) = timed(|| {
+        let prepared = session.prepare_edit_with_request(&request, file, source)?;
+        match prepared {
+            Some(prepared) => {
+                request.try_publish()?;
+                prepared.commit();
+            }
+            None => return Ok(json!({"status":"missing-file"})),
+        }
+        diagnostics(session)
+    });
+    let identity = match (
+        before_identity,
+        identities(session),
+        before_shapes,
+        shape_identities(session),
+    ) {
+        (
+            Ok((before, before_measurement)),
+            Ok((after, after_measurement)),
+            Ok((before_shapes, before_shape_measurement)),
+            Ok((after_shapes, after_shape_measurement)),
+        ) => {
+            let mut compared = identity_comparison(before, after);
+            compared["phases"]["channel_shape"] =
+                shape_identity_comparison(before_shapes, after_shapes);
+            compared["before_measurement"] = before_measurement;
+            compared["after_measurement"] = after_measurement;
+            compared["before_shape_measurement"] = before_shape_measurement;
+            compared["after_shape_measurement"] = after_shape_measurement;
+            compared["timing_scope"] = json!(
+                "snapshot collection and comparison excluded from elapsed_ns; snapshots released here"
+            );
+            compared
+        }
+        (Err(error), _, _, _)
+        | (_, Err(error), _, _)
+        | (_, _, Err(error), _)
+        | (_, _, _, Err(error)) => failure(&error),
     };
-    println!("{}", serde_json::to_string(&run(&options)).unwrap());
+    json!({"elapsed_ns":ns,"outcome":outcome.unwrap_or_else(|error|failure(&error)),"query_counts":counts!(before,session.query_counts()),"semantic_query_counts":semantic_delta(semantic_before,session.semantic_query_counts()),"result_identities":identity,"revision_before":revision,"revision_after":session.revision(file).ok().flatten(),"compiler_usage":usage(&request),"compiler_usage_scope":"candidate preparation and publication; outcome.compiler_usage records the subsequent separate diagnostics request"})
+}
+
+fn distribution(values: &[u128]) -> Value {
+    if values.is_empty() {
+        return json!({"status":"missing", "samples":[]});
+    }
+    let mut ordered = values.to_vec();
+    ordered.sort_unstable();
+    let percentile = |p: usize| ordered[(p * ordered.len()).div_ceil(100).saturating_sub(1)];
+    json!({"samples":values,"minimum_ns":ordered[0],"p50_ns":percentile(50),"p95_ns":percentile(95),"p99_ns":percentile(99),"maximum_ns":ordered[ordered.len()-1],"percentile_method":"nearest rank: sorted[ceil(p*N)-1]"})
+}
+
+fn type_answer(answer: Result<Option<String>, CompilerError>) -> Value {
+    match answer {
+        Ok(Some(value)) => json!({"status":"completed","type":value}),
+        Ok(None) => json!({"status":"no-answer"}),
+        Err(error) => failure(&error),
+    }
+}
+
+/// The prefix-typability answer beside `expectedType` at one between-token value
+/// position of the last function of a module, sampled alternately.
+fn prefix_pairing(session: &Session, options: &Options) -> Value {
+    let (ending, needle) = if options.shape == "selfhost" {
+        ("/src/pipeline.wzi", "Ok(answer) => lines.push(".to_string())
+    } else {
+        (
+            "/src/lib0.wzi",
+            format!("    step{}(", GROUPS_PER_MODULE - 1),
+        )
+    };
+    let Some(file) = session
+        .files()
+        .unwrap()
+        .into_iter()
+        .find(|file| file.replace('\\', "/").ends_with(ending))
+    else {
+        return json!({"status":"no-file","file":ending});
+    };
+    let source = session.source(&file).unwrap().unwrap().to_string();
+    let Some(found) = source.rfind(&needle) else {
+        return json!({"status":"no-position","needle":needle});
+    };
+    let offset = (found + needle.len()) as u32;
+    let revision = session.revision(&file).unwrap().unwrap();
+    let mut expected = Vec::new();
+    let mut prefix = Vec::new();
+    let mut expected_answer = Value::Null;
+    let mut prefix_answer = Value::Null;
+    for _ in 0..options.repeats.max(1) {
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let (answer, ns) = timed(|| {
+            session
+                .expected_type_with_request(&request, &file, offset)
+                .and_then(|value| request.try_publish().map(|_| value))
+        });
+        match answer {
+            Ok(value) => {
+                expected.push(ns);
+                expected_answer = json!({"status":"completed","expected_type":value,"compiler_usage":usage(&request)});
+            }
+            Err(error) => expected_answer = failure(&error),
+        }
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let (answer, ns) = timed(|| {
+            session
+                .prefix_typability_with_request(&request, &file, offset, revision)
+                .and_then(|value| request.try_publish().map(|_| value))
+        });
+        match answer {
+            Ok(Some(value)) => {
+                prefix.push(ns);
+                prefix_answer =
+                    json!({"status":"completed","answer":value,"compiler_usage":usage(&request)});
+            }
+            Ok(None) => prefix_answer = json!({"status":"no-answer"}),
+            Err(error) => prefix_answer = failure(&error),
+        }
+    }
+    let expected_latency = distribution(&expected);
+    let prefix_latency = distribution(&prefix);
+    let ratio = match (
+        expected_latency["p50_ns"].as_u64(),
+        prefix_latency["p50_ns"].as_u64(),
+    ) {
+        (Some(expected), Some(prefix)) if expected > 0 => json!(prefix as f64 / expected as f64),
+        _ => Value::Null,
+    };
+    let within = ratio.as_f64().map(|ratio| ratio <= 2.0);
+    json!({
+        "status": if expected.len() == prefix.len() && !prefix.is_empty() { "completed" } else { "incomplete" },
+        "file": file,
+        "offset": offset,
+        "revision": revision,
+        "sample_order": "expectedType then prefixTypability, alternating, fresh request each",
+        "expected_type": {"latency": expected_latency, "last": expected_answer},
+        "prefix_typability": {"latency": prefix_latency, "last": prefix_answer},
+        "p50_ratio": ratio,
+        "within_twice_expected_type": within,
+    })
+}
+
+fn concurrent(session: &Session, file: &str, offset: u32, clients: usize, repeats: usize) -> Value {
+    let before = session.query_counts();
+    let started = Instant::now();
+    let barrier = std::sync::Barrier::new(clients);
+    let (sender, receiver) = std::sync::mpsc::sync_channel::<(
+        usize,
+        std::sync::mpsc::Receiver<Instant>,
+        std::sync::mpsc::SyncSender<Value>,
+    )>(clients);
+    let results = std::thread::scope(|scope| {
+        let workers = (0..clients)
+            .map(|client| {
+                let sender = sender.clone();
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    let mut samples = Vec::new();
+                    for repeat in 0..repeats {
+                        let (reply, answer) = std::sync::mpsc::sync_channel(0);
+                        let (ready, submitted_at) = std::sync::mpsc::sync_channel(1);
+                        let began = Instant::now();
+                        if sender.send((client, submitted_at, reply)).is_err() {
+                            samples
+                                .push(json!({"client":client,"repeat":repeat,"status":"request-channel-closed"}));
+                            break;
+                        }
+                        let submitted = began.elapsed().as_nanos();
+                        if ready.send(Instant::now()).is_err() {
+                            samples.push(
+                                json!({"client":client,"repeat":repeat,"status":"submission-channel-closed"}),
+                            );
+                            break;
+                        }
+                        match answer.recv() {
+                            Ok(mut sample) => {
+                                sample["repeat"] = json!(repeat);
+                                sample["end_to_end_ns"] = json!(began.elapsed().as_nanos());
+                                sample["submission_with_backpressure_ns"] = json!(submitted);
+                                samples.push(sample);
+                            }
+                            Err(_) => {
+                                samples
+                                    .push(json!({"client":client,"repeat":repeat,"status":"reply-channel-closed"}));
+                                break;
+                            }
+                        }
+                    }
+                    samples
+                })
+            })
+            .collect::<Vec<_>>();
+        drop(sender);
+        for (client, submitted, reply) in receiver {
+            let Ok(submitted) = submitted.recv() else {
+                let _ = reply.send(json!({"client":client,"status":"submission-channel-closed"}));
+                continue;
+            };
+            let queue = submitted.elapsed().as_nanos();
+            let request = CompilerRequest::new(CompilerProfile::default());
+            let (answer, ns) = timed(|| {
+                session
+                    .type_at_with_request(&request, file, offset)
+                    .and_then(|value| request.try_publish().map(|_| value))
+            });
+            let _=reply.send(json!({"client":client,"queue_ns":queue,"service_ns":ns,"outcome":type_answer(answer),"compiler_usage":usage(&request)}));
+        }
+        workers
+            .into_iter()
+            .enumerate()
+            .flat_map(|(client, worker)| client_result(client, worker.join()))
+            .collect::<Vec<_>>()
+    });
+    json!({"ownership":"Concurrent client threads; one published Session owner; bounded channel; serialized compiler queries because Session is !Sync","clients":clients,"repeats":repeats,"channel_capacity":clients,"wall_ns":started.elapsed().as_nanos(),"samples":results,"query_counts":counts!(before,session.query_counts())})
+}
+
+fn semantic_delta(before: wizc::SemanticQueryCounts, after: wizc::SemanticQueryCounts) -> Value {
+    let before = semantic_counts(before);
+    let after = semantic_counts(after);
+    Value::Object(
+        after
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.clone(),
+                    json!(value.as_u64().unwrap() - before[name].as_u64().unwrap()),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn exported_type_edit(source: &str) -> String {
+    source.replacen("label: String", "label: Bool", 1).replacen(
+        "label: \"record\"",
+        "label: true",
+        1,
+    )
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for item in std::fs::read_dir(from)? {
+        let item = item?;
+        if item.file_type()?.is_dir() {
+            copy_tree(&item.path(), &to.join(item.file_name()))?;
+        } else {
+            std::fs::copy(item.path(), to.join(item.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+fn library(index: usize) -> String {
+    let mut source = String::new();
+    for group in 0..GROUPS_PER_MODULE {
+        let previous = group.checked_sub(1);
+        let _ = writeln!(source, "pub struct Rec{group} {{");
+        let _ = writeln!(source, "    id: Int");
+        let _ = writeln!(source, "    label: String");
+        let _ = writeln!(source, "}}");
+        let _ = writeln!(source);
+        let _ = writeln!(source, "pub fn make{group}(id: Int) -> Rec{group} {{");
+        let _ = writeln!(source, "    Rec{group}(id: id, label: \"record\")");
+        let _ = writeln!(source, "}}");
+        let _ = writeln!(source);
+        let _ = writeln!(source, "pub fn step{group}(x: Int) -> Int {{");
+        let _ = writeln!(source, "    let y = x + {}", group + index);
+        let _ = writeln!(source, "    if y > 0 {{ y * 2 }} else {{ y - 1 }}");
+        let _ = writeln!(source, "}}");
+        let _ = writeln!(source);
+        let _ = writeln!(source, "pub fn chain{group}(x: Int) -> Int {{");
+        match previous {
+            Some(previous) => {
+                let _ = writeln!(source, "    step{group}(chain{previous}(x))");
+            }
+            None => {
+                let _ = writeln!(source, "    step{group}(make{group}(x).id)");
+            }
+        }
+        let _ = writeln!(source, "}}");
+        let _ = writeln!(source);
+    }
+    source.pop();
+    source
+}
+
+fn entry(modules: usize) -> String {
+    let mut source = String::new();
+    for module in 0..modules {
+        let _ = writeln!(source, "import lib{module}");
+    }
+    let _ = writeln!(source);
+    let _ = writeln!(source, "fn main() uses io {{");
+    let _ = writeln!(source, "    var total = 0");
+    for module in 0..modules {
+        let last = GROUPS_PER_MODULE - 1;
+        let _ = writeln!(source, "    total += lib{module}.chain{last}({module})");
+    }
+    let _ = writeln!(source, "    print(\"{{total}}\")");
+    let _ = writeln!(source, "}}");
+    source
+}
+
+fn source_totals(root: &Path) -> std::io::Result<(usize, usize, usize)> {
+    let (mut modules, mut lines, mut bytes) = (0, 0, 0);
+    for item in std::fs::read_dir(root)? {
+        let item = item?;
+        if item.file_type()?.is_dir() {
+            let totals = source_totals(&item.path())?;
+            modules += totals.0;
+            lines += totals.1;
+            bytes += totals.2;
+        } else if item
+            .path()
+            .extension()
+            .is_some_and(|extension| extension == "wzi")
+        {
+            let source = std::fs::read_to_string(item.path())?;
+            modules += 1;
+            lines += source.lines().count();
+            bytes += source.len();
+        }
+    }
+    Ok((modules, lines, bytes))
+}
+
+fn identities(
+    session: &Session,
+) -> Result<(Vec<wizc::check::InferenceResult>, Value), CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let (rows, elapsed) = timed(|| session.inference_results_with_request(&request));
+    let rows = rows?;
+    request.try_publish()?;
+    Ok((
+        rows,
+        json!({"elapsed_ns":elapsed,"compiler_usage":usage(&request)}),
+    ))
+}
+
+fn shape_identities(
+    session: &Session,
+) -> Result<(Vec<wizc::check::ShapeResult>, Value), CompilerError> {
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let (rows, elapsed) = timed(|| session.shape_results_with_request(&request));
+    let rows = rows?;
+    request.try_publish()?;
+    Ok((
+        rows,
+        json!({"elapsed_ns":elapsed,"compiler_usage":usage(&request)}),
+    ))
+}
+
+fn identity_comparison(
+    before: Vec<wizc::check::InferenceResult>,
+    after: Vec<wizc::check::InferenceResult>,
+) -> Value {
+    let inference = phase_identity_comparison(&before, &after, |row| Some(&row.identity));
+    let mut report = inference.clone();
+    report["phases"] = json!({
+        "inference":inference,
+        "linearity":phase_identity_comparison(&before, &after, |row| row.linearity_identity.as_ref()),
+        "effect":phase_identity_comparison(&before, &after, |row| row.effect_identity.as_ref()),
+        "reach":phase_identity_comparison(&before, &after, |row| row.reach_identity.as_ref()),
+        "determinism":phase_identity_comparison(&before, &after, |row| row.determinism_identity.as_ref())
+    });
+    report["identity"] = json!(
+        "actual opaque Arc-backed result equality; one-to-one within module/name/kind, including overloads; absent optional owners reported separately"
+    );
+    report["retention"] = json!(
+        "all explicit identity snapshots and comparison groups released before later resident-memory samples"
+    );
+    report
+}
+
+fn shape_identity_comparison(
+    before: Vec<wizc::check::ShapeResult>,
+    after: Vec<wizc::check::ShapeResult>,
+) -> Value {
+    owner_identity_comparison(
+        &before,
+        &after,
+        |row| (&row.module, &row.name, format!("{:?}", row.kind)),
+        |row| Some(&row.identity),
+    )
+}
+
+fn client_result(client: usize, result: std::thread::Result<Vec<Value>>) -> Vec<Value> {
+    result.unwrap_or_else(|_| vec![json!({"client":client,"repeat":null,"status":"worker-panic"})])
+}
+
+fn phase_identity_comparison<T: PartialEq>(
+    before: &[wizc::check::InferenceResult],
+    after: &[wizc::check::InferenceResult],
+    select: fn(&wizc::check::InferenceResult) -> Option<&T>,
+) -> Value {
+    owner_identity_comparison(
+        before,
+        after,
+        |row| (&row.module, &row.name, format!("{:?}", row.kind)),
+        select,
+    )
+}
+
+fn owner_identity_comparison<R, T: PartialEq>(
+    before: &[R],
+    after: &[R],
+    key: fn(&R) -> (&str, &str, String),
+    select: fn(&R) -> Option<&T>,
+) -> Value {
+    let mut groups = std::collections::HashMap::<_, Vec<_>>::new();
+    let mut present_before = 0;
+    for row in before {
+        let Some(identity) = select(row) else {
+            continue;
+        };
+        present_before += 1;
+        groups.entry(key(row)).or_default().push(identity);
+    }
+    let mut retained = 0;
+    let mut present_after = 0;
+    for row in after {
+        let Some(identity) = select(row) else {
+            continue;
+        };
+        present_after += 1;
+        if let Some(previous) = groups.get_mut(&key(row))
+            && let Some(index) = previous.iter().position(|old| *old == identity)
+        {
+            previous.swap_remove(index);
+            retained += 1;
+        }
+    }
+    json!({"status":"completed","before":present_before,"after":present_after,
+        "absent_before":before.len()-present_before,"absent_after":after.len()-present_after,
+        "same_immutable_result":retained,"unmatched_before":present_before-retained,"unmatched_after":present_after-retained})
 }
 
 #[cfg(test)]

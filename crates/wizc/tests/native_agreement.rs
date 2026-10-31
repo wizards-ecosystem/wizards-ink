@@ -86,6 +86,41 @@ enum Skip {
     Lowering,
 }
 
+/// What a corpus program is made of, as plain data both corpus tests share.
+enum Parts {
+    Modules {
+        main: String,
+        modules: Vec<(String, String)>,
+    },
+    Project(PathBuf),
+}
+
+impl Parts {
+    fn compile(&self) -> Result<Compiled, Skip> {
+        match self {
+            Self::Modules { main, modules } => {
+                let modules: Vec<_> = modules
+                    .iter()
+                    .map(|(name, source)| (name.as_str(), source.as_str()))
+                    .collect();
+                compile_group(main, &modules)
+            }
+            Self::Project(root) => {
+                let (modules, entry) = project::load_project(root).map_err(|_| Skip::Check)?;
+                compile(modules, entry)
+            }
+        }
+    }
+}
+
+/// The corpus, selected once per test binary. Each test compiles the programs
+/// it needs from their parts, so no lock is held across that work.
+struct Corpus {
+    sources: usize,
+    skipped: BTreeMap<Skip, Vec<String>>,
+    programs: Vec<(String, Parts)>,
+}
+
 fn compile(modules: Vec<ModuleData>, entry: usize) -> Result<Compiled, Skip> {
     if modules
         .iter()
@@ -189,6 +224,307 @@ fn observe_both(
     assert_eq!(native, vm);
     (vm, transitions)
 }
+
+fn corpus() -> &'static Corpus {
+    static CORPUS: OnceLock<Corpus> = OnceLock::new();
+    CORPUS.get_or_init(load_corpus)
+}
+
+fn identifiers(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+}
+
+/// The modules a source imports other than `std`'s, each with the names it
+/// takes from that module: `import lexer.Token` and `lexer.next(...)`
+/// take `Token` and `next` from `lexer`.
+fn imported_modules(source: &str) -> Vec<(&str, Vec<&str>)> {
+    let mut names: Vec<_> = source
+        .lines()
+        .filter_map(|line| line.strip_prefix("import "))
+        .filter_map(|path| path.split([' ', '.']).next())
+        .filter(|name| *name != "std")
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|module| {
+            let mut members = Vec::new();
+            for (at, _) in source.match_indices(&format!("{module}.")) {
+                let before = source[..at].chars().next_back();
+                if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+                    continue;
+                }
+                if let Some(member) = identifiers(&source[at + module.len() + 1..]).next() {
+                    members.push(member);
+                }
+            }
+            members.sort_unstable();
+            members.dedup();
+            (module, members)
+        })
+        .collect()
+}
+
+/// Whether a source declares `name` as a function, type, trait, constant or
+/// module value.
+fn declares(source: &str, name: &str) -> bool {
+    let words: Vec<_> = identifiers(source).collect();
+    words.windows(2).any(|pair| {
+        pair[1] == name
+            && matches!(
+                pair[0],
+                "fn" | "struct"
+                    | "enum"
+                    | "trait"
+                    | "const"
+                    | "type"
+                    | "effect"
+                    | "resource"
+                    | "let"
+            )
+    })
+}
+
+/// Every choice of one candidate per module, distinct, in candidate order.
+fn assignments(candidates: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut all: Vec<Vec<usize>> = vec![Vec::new()];
+    for options in candidates {
+        let mut next = Vec::new();
+        for partial in &all {
+            for option in options.iter().filter(|option| !partial.contains(option)) {
+                let mut extended = partial.clone();
+                extended.push(*option);
+                next.push(extended);
+            }
+        }
+        all = next;
+    }
+    all
+}
+
+/// A source that imports modules other than `std`'s is compiled as `main`
+/// with other files of its directory as those modules: for each module, the
+/// files that declare every name the source takes from it, those of its own
+/// fixture group (the same name up to the `-NN` suffix) first. The first
+/// assignment that checks is the program, as the fixture's own test loads it;
+/// a source with none is not a program.
+fn load_corpus() -> Corpus {
+    fn wzi_files(path: &Path, files: &mut Vec<PathBuf>) {
+        let mut entries: Vec<_> = std::fs::read_dir(path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+            .map(|entry| entry.expect("corpus entry").path())
+            .collect();
+        entries.sort();
+        for entry in entries {
+            if entry.is_dir() {
+                wzi_files(&entry, files);
+            } else if entry
+                .extension()
+                .is_some_and(|extension| extension == "wzi")
+            {
+                files.push(entry);
+            }
+        }
+    }
+
+    fn group_of(path: &Path) -> (PathBuf, String) {
+        let stem = path
+            .file_stem()
+            .expect("a source file name")
+            .to_string_lossy()
+            .to_string();
+        let group = match stem.rsplit_once('-') {
+            Some((group, number)) if number.chars().all(|c| c.is_ascii_digit()) => group,
+            _ => &stem,
+        };
+        (
+            path.parent().expect("a directory").to_path_buf(),
+            group.to_string(),
+        )
+    }
+
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = Vec::new();
+    for root in [
+        "crates/wizc/tests/fixtures/embedded/programs",
+        "examples/v0.1",
+        "examples/v0.2",
+        "examples/v0.3",
+        "examples/site",
+        "benchmarks/memory",
+    ] {
+        wzi_files(&repo.join(root), &mut files);
+    }
+    let sources: Vec<_> = files
+        .iter()
+        .map(|path| {
+            let label = path
+                .strip_prefix(&repo)
+                .unwrap_or(path)
+                .display()
+                .to_string()
+                .replace('\\', "/");
+            let text = std::fs::read_to_string(path).expect("readable source");
+            (label, group_of(path), text)
+        })
+        .collect();
+    let mut corpus = Corpus {
+        sources: sources.len() + 1,
+        skipped: BTreeMap::new(),
+        programs: Vec::new(),
+    };
+    for (index, (label, group, text)) in sources.iter().enumerate() {
+        let imports = imported_modules(text);
+        let selected = if imports.is_empty() {
+            compile_group(text, &[]).map(|_| {
+                (
+                    label.clone(),
+                    Parts::Modules {
+                        main: text.clone(),
+                        modules: Vec::new(),
+                    },
+                )
+            })
+        } else {
+            let mut directory: Vec<_> = (0..sources.len())
+                .filter(|other| *other != index && sources[*other].1.0 == group.0)
+                .collect();
+            directory.sort_by_key(|other| sources[*other].1.1 != group.1);
+            let candidates: Vec<Vec<usize>> = imports
+                .iter()
+                .map(|(_, members)| {
+                    directory
+                        .iter()
+                        .copied()
+                        .filter(|other| {
+                            members
+                                .iter()
+                                .all(|member| declares(&sources[*other].2, member))
+                        })
+                        .collect()
+                })
+                .collect();
+            assignments(&candidates)
+                .into_iter()
+                .find_map(|choice| {
+                    let modules: Vec<_> = imports
+                        .iter()
+                        .zip(&choice)
+                        .map(|((name, _), other)| (*name, sources[*other].2.as_str()))
+                        .collect();
+                    compile_group(text, &modules).ok()?;
+                    let named = imports
+                        .iter()
+                        .zip(&choice)
+                        .map(|((name, _), other)| format!("{name}={}", sources[*other].0))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let modules = modules
+                        .into_iter()
+                        .map(|(name, source)| (name.to_string(), source.to_string()))
+                        .collect();
+                    Some((
+                        format!("{label} with {named}"),
+                        Parts::Modules {
+                            main: text.clone(),
+                            modules,
+                        },
+                    ))
+                })
+                .ok_or(Skip::Group)
+        };
+        match selected {
+            Ok(program) => corpus.programs.push(program),
+            Err(skip) => corpus.skipped.entry(skip).or_default().push(label.clone()),
+        }
+    }
+    let selfhost = repo.join("generated/selfhost");
+    match Parts::Project(selfhost.clone()).compile() {
+        Ok(_) => corpus
+            .programs
+            .push(("generated/selfhost".to_string(), Parts::Project(selfhost))),
+        Err(skip) => corpus
+            .skipped
+            .entry(skip)
+            .or_default()
+            .push("generated/selfhost".to_string()),
+    }
+    corpus
+}
+
+fn on_a_large_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::Builder::new()
+        .stack_size(256 << 20)
+        .spawn(work)
+        .expect("corpus thread")
+        .join()
+        .expect("corpus thread completes")
+}
+
+fn lower(label: &str, program: &Program) -> Result<NativeProgram, String> {
+    catch_unwind(AssertUnwindSafe(|| NativeProgram::compile(program)))
+        .unwrap_or_else(|_| Err(format!("{label}: native compilation panicked")))
+}
+
+fn corpus_compiles_natively() {
+    let corpus = corpus();
+    let mut failures = Vec::new();
+    for (label, parts) in &corpus.programs {
+        let compiled = parts.compile().expect("a selected program compiles");
+        if let Err(error) = lower(label, &compiled.program) {
+            failures.push(format!("{label}: {error}"));
+        }
+    }
+    let grouped = corpus
+        .programs
+        .iter()
+        .filter(|(label, _)| label.contains(" with "))
+        .count();
+    let skipped = corpus
+        .skipped
+        .iter()
+        .map(|(skip, labels)| format!("{skip:?} {}", labels.len()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    for label in corpus.skipped.get(&Skip::Group).into_iter().flatten() {
+        println!("imports no assignment of its directory checks with: {label}");
+    }
+    let programs = corpus.programs.len();
+    println!(
+        "{} sources; {programs} programs, {grouped} as module groups; not: {skipped}",
+        corpus.sources
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(programs >= 632, "only {programs} programs compiled");
+}
+
+fn corpus_runs_natively_like_the_vm() {
+    let mut ran = 0;
+    let mut without_main = 0;
+    let mut divergences = Vec::new();
+    for (label, parts) in &corpus().programs {
+        let compiled = parts.compile().expect("a selected program compiles");
+        if compiled.checked.main_entry().is_none() {
+            without_main += 1;
+            continue;
+        }
+        let Ok(native) = lower(label, &compiled.program) else {
+            continue;
+        };
+        ran += 1;
+        let vm = compiled.run(None);
+        let native = compiled.run(Some(&native));
+        if native != vm || vm.outcome.is_err() {
+            divergences.push(format!("{label}:\n  vm:     {vm:?}\n  native: {native:?}"));
+        }
+    }
+    println!("{ran} programs ran on both tiers, {without_main} have no main");
+    assert!(divergences.is_empty(), "{}", divergences.join("\n"));
+    assert!(ran >= 458, "only {ran} programs ran");
+}
+
 #[test]
 fn a_projected_option_field_compares_with_none_like_the_vm() {
     agree(
@@ -828,284 +1164,6 @@ fn the_launcher_refuses_a_native_program_compiled_from_another_program() {
     .expect("the launches complete");
 }
 
-/// What a corpus program is made of, as plain data both corpus tests share.
-enum Parts {
-    Modules {
-        main: String,
-        modules: Vec<(String, String)>,
-    },
-    Project(PathBuf),
-}
-
-impl Parts {
-    fn compile(&self) -> Result<Compiled, Skip> {
-        match self {
-            Self::Modules { main, modules } => {
-                let modules: Vec<_> = modules
-                    .iter()
-                    .map(|(name, source)| (name.as_str(), source.as_str()))
-                    .collect();
-                compile_group(main, &modules)
-            }
-            Self::Project(root) => {
-                let (modules, entry) = project::load_project(root).map_err(|_| Skip::Check)?;
-                compile(modules, entry)
-            }
-        }
-    }
-}
-
-/// The corpus, selected once per test binary. Each test compiles the programs
-/// it needs from their parts, so no lock is held across that work.
-struct Corpus {
-    sources: usize,
-    skipped: BTreeMap<Skip, Vec<String>>,
-    programs: Vec<(String, Parts)>,
-}
-
-fn corpus() -> &'static Corpus {
-    static CORPUS: OnceLock<Corpus> = OnceLock::new();
-    CORPUS.get_or_init(load_corpus)
-}
-
-fn identifiers(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .filter(|word| !word.is_empty())
-}
-
-/// The modules a source imports other than `std`'s, each with the names it
-/// takes from that module: `import lexer.Token` and `lexer.next(...)`
-/// take `Token` and `next` from `lexer`.
-fn imported_modules(source: &str) -> Vec<(&str, Vec<&str>)> {
-    let mut names: Vec<_> = source
-        .lines()
-        .filter_map(|line| line.strip_prefix("import "))
-        .filter_map(|path| path.split([' ', '.']).next())
-        .filter(|name| *name != "std")
-        .collect();
-    names.sort_unstable();
-    names.dedup();
-    names
-        .into_iter()
-        .map(|module| {
-            let mut members = Vec::new();
-            for (at, _) in source.match_indices(&format!("{module}.")) {
-                let before = source[..at].chars().next_back();
-                if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
-                    continue;
-                }
-                if let Some(member) = identifiers(&source[at + module.len() + 1..]).next() {
-                    members.push(member);
-                }
-            }
-            members.sort_unstable();
-            members.dedup();
-            (module, members)
-        })
-        .collect()
-}
-
-/// Whether a source declares `name` as a function, type, trait, constant or
-/// module value.
-fn declares(source: &str, name: &str) -> bool {
-    let words: Vec<_> = identifiers(source).collect();
-    words.windows(2).any(|pair| {
-        pair[1] == name
-            && matches!(
-                pair[0],
-                "fn" | "struct"
-                    | "enum"
-                    | "trait"
-                    | "const"
-                    | "type"
-                    | "effect"
-                    | "resource"
-                    | "let"
-            )
-    })
-}
-
-/// Every choice of one candidate per module, distinct, in candidate order.
-fn assignments(candidates: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut all: Vec<Vec<usize>> = vec![Vec::new()];
-    for options in candidates {
-        let mut next = Vec::new();
-        for partial in &all {
-            for option in options.iter().filter(|option| !partial.contains(option)) {
-                let mut extended = partial.clone();
-                extended.push(*option);
-                next.push(extended);
-            }
-        }
-        all = next;
-    }
-    all
-}
-
-/// A source that imports modules other than `std`'s is compiled as `main`
-/// with other files of its directory as those modules: for each module, the
-/// files that declare every name the source takes from it, those of its own
-/// fixture group (the same name up to the `-NN` suffix) first. The first
-/// assignment that checks is the program, as the fixture's own test loads it;
-/// a source with none is not a program.
-fn load_corpus() -> Corpus {
-    fn wzi_files(path: &Path, files: &mut Vec<PathBuf>) {
-        let mut entries: Vec<_> = std::fs::read_dir(path)
-            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
-            .map(|entry| entry.expect("corpus entry").path())
-            .collect();
-        entries.sort();
-        for entry in entries {
-            if entry.is_dir() {
-                wzi_files(&entry, files);
-            } else if entry
-                .extension()
-                .is_some_and(|extension| extension == "wzi")
-            {
-                files.push(entry);
-            }
-        }
-    }
-
-    fn group_of(path: &Path) -> (PathBuf, String) {
-        let stem = path
-            .file_stem()
-            .expect("a source file name")
-            .to_string_lossy()
-            .to_string();
-        let group = match stem.rsplit_once('-') {
-            Some((group, number)) if number.chars().all(|c| c.is_ascii_digit()) => group,
-            _ => &stem,
-        };
-        (
-            path.parent().expect("a directory").to_path_buf(),
-            group.to_string(),
-        )
-    }
-
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut files = Vec::new();
-    for root in [
-        "crates/wizc/tests/fixtures/embedded/programs",
-        "examples/v0.1",
-        "examples/v0.2",
-        "examples/v0.3",
-        "examples/site",
-        "benchmarks/memory",
-    ] {
-        wzi_files(&repo.join(root), &mut files);
-    }
-    let sources: Vec<_> = files
-        .iter()
-        .map(|path| {
-            let label = path
-                .strip_prefix(&repo)
-                .unwrap_or(path)
-                .display()
-                .to_string()
-                .replace('\\', "/");
-            let text = std::fs::read_to_string(path).expect("readable source");
-            (label, group_of(path), text)
-        })
-        .collect();
-    let mut corpus = Corpus {
-        sources: sources.len() + 1,
-        skipped: BTreeMap::new(),
-        programs: Vec::new(),
-    };
-    for (index, (label, group, text)) in sources.iter().enumerate() {
-        let imports = imported_modules(text);
-        let selected = if imports.is_empty() {
-            compile_group(text, &[]).map(|_| {
-                (
-                    label.clone(),
-                    Parts::Modules {
-                        main: text.clone(),
-                        modules: Vec::new(),
-                    },
-                )
-            })
-        } else {
-            let mut directory: Vec<_> = (0..sources.len())
-                .filter(|other| *other != index && sources[*other].1.0 == group.0)
-                .collect();
-            directory.sort_by_key(|other| sources[*other].1.1 != group.1);
-            let candidates: Vec<Vec<usize>> = imports
-                .iter()
-                .map(|(_, members)| {
-                    directory
-                        .iter()
-                        .copied()
-                        .filter(|other| {
-                            members
-                                .iter()
-                                .all(|member| declares(&sources[*other].2, member))
-                        })
-                        .collect()
-                })
-                .collect();
-            assignments(&candidates)
-                .into_iter()
-                .find_map(|choice| {
-                    let modules: Vec<_> = imports
-                        .iter()
-                        .zip(&choice)
-                        .map(|((name, _), other)| (*name, sources[*other].2.as_str()))
-                        .collect();
-                    compile_group(text, &modules).ok()?;
-                    let named = imports
-                        .iter()
-                        .zip(&choice)
-                        .map(|((name, _), other)| format!("{name}={}", sources[*other].0))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let modules = modules
-                        .into_iter()
-                        .map(|(name, source)| (name.to_string(), source.to_string()))
-                        .collect();
-                    Some((
-                        format!("{label} with {named}"),
-                        Parts::Modules {
-                            main: text.clone(),
-                            modules,
-                        },
-                    ))
-                })
-                .ok_or(Skip::Group)
-        };
-        match selected {
-            Ok(program) => corpus.programs.push(program),
-            Err(skip) => corpus.skipped.entry(skip).or_default().push(label.clone()),
-        }
-    }
-    let selfhost = repo.join("generated/selfhost");
-    match Parts::Project(selfhost.clone()).compile() {
-        Ok(_) => corpus
-            .programs
-            .push(("generated/selfhost".to_string(), Parts::Project(selfhost))),
-        Err(skip) => corpus
-            .skipped
-            .entry(skip)
-            .or_default()
-            .push("generated/selfhost".to_string()),
-    }
-    corpus
-}
-
-fn on_a_large_stack<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-    std::thread::Builder::new()
-        .stack_size(256 << 20)
-        .spawn(work)
-        .expect("corpus thread")
-        .join()
-        .expect("corpus thread completes")
-}
-
-fn lower(label: &str, program: &Program) -> Result<NativeProgram, String> {
-    catch_unwind(AssertUnwindSafe(|| NativeProgram::compile(program)))
-        .unwrap_or_else(|_| Err(format!("{label}: native compilation panicked")))
-}
-
 /// A refusal is an instruction or body left to the VM, which compilation
 /// reports as success; any error is a lowering or verifier failure.
 #[test]
@@ -1113,67 +1171,10 @@ fn every_corpus_program_compiles_natively() {
     on_a_large_stack(corpus_compiles_natively);
 }
 
-fn corpus_compiles_natively() {
-    let corpus = corpus();
-    let mut failures = Vec::new();
-    for (label, parts) in &corpus.programs {
-        let compiled = parts.compile().expect("a selected program compiles");
-        if let Err(error) = lower(label, &compiled.program) {
-            failures.push(format!("{label}: {error}"));
-        }
-    }
-    let grouped = corpus
-        .programs
-        .iter()
-        .filter(|(label, _)| label.contains(" with "))
-        .count();
-    let skipped = corpus
-        .skipped
-        .iter()
-        .map(|(skip, labels)| format!("{skip:?} {}", labels.len()))
-        .collect::<Vec<_>>()
-        .join(", ");
-    for label in corpus.skipped.get(&Skip::Group).into_iter().flatten() {
-        println!("imports no assignment of its directory checks with: {label}");
-    }
-    let programs = corpus.programs.len();
-    println!(
-        "{} sources; {programs} programs, {grouped} as module groups; not: {skipped}",
-        corpus.sources
-    );
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
-    assert!(programs >= 632, "only {programs} programs compiled");
-}
-
 /// A host panic on the VM is a failure too, so a crash never counts as agreement.
 #[test]
 fn every_corpus_program_runs_natively_like_the_vm() {
     on_a_large_stack(corpus_runs_natively_like_the_vm);
-}
-
-fn corpus_runs_natively_like_the_vm() {
-    let mut ran = 0;
-    let mut without_main = 0;
-    let mut divergences = Vec::new();
-    for (label, parts) in &corpus().programs {
-        let compiled = parts.compile().expect("a selected program compiles");
-        if compiled.checked.main_entry().is_none() {
-            without_main += 1;
-            continue;
-        }
-        let Ok(native) = lower(label, &compiled.program) else {
-            continue;
-        };
-        ran += 1;
-        let vm = compiled.run(None);
-        let native = compiled.run(Some(&native));
-        if native != vm || vm.outcome.is_err() {
-            divergences.push(format!("{label}:\n  vm:     {vm:?}\n  native: {native:?}"));
-        }
-    }
-    println!("{ran} programs ran on both tiers, {without_main} have no main");
-    assert!(divergences.is_empty(), "{}", divergences.join("\n"));
-    assert!(ran >= 458, "only {ran} programs ran");
 }
 
 /// A generic function's Copy body runs on a direct call with `Copy` type arguments,

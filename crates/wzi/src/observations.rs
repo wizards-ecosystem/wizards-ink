@@ -26,24 +26,6 @@ pub(super) struct Destination {
     summary: PathBuf,
 }
 
-fn path_with_name(path: &Path, name: &str) -> Result<PathBuf, Error> {
-    let bytes = path.as_os_str().as_encoded_bytes().len();
-    if bytes > 16_384 {
-        return Err(Error::Destination(
-            "observation destination exceeds path capacity",
-        ));
-    }
-    let mut result = PathBuf::new();
-    result
-        .try_reserve_exact(bytes + name.len() + 1)
-        .map_err(|_| Error::Destination("observation path allocation refused"))?;
-    result.push(path);
-    if !name.is_empty() {
-        result.push(name);
-    }
-    Ok(result)
-}
-
 impl Destination {
     pub(super) fn prepare(path: &Path) -> Result<Self, Error> {
         let directory = path_with_name(path, "")?;
@@ -81,16 +63,6 @@ impl Destination {
         })
     }
 
-    fn verify(&self) -> Result<(), Error> {
-        let metadata = std::fs::symlink_metadata(&self.directory).map_err(Error::Io)?;
-        let current = same_file::Handle::from_path(&self.directory).map_err(Error::Io)?;
-        if metadata.is_dir() && !metadata.file_type().is_symlink() && current == self.identity {
-            Ok(())
-        } else {
-            Err(Error::Destination("observation directory changed identity"))
-        }
-    }
-
     pub(super) fn publish(&self, collector: &Collector) -> Result<(), Error> {
         let json = collector.json().map_err(Error::Io)?;
         let summary = collector.summary().map_err(Error::Io)?;
@@ -104,6 +76,34 @@ impl Destination {
             .report();
         Ok(())
     }
+
+    fn verify(&self) -> Result<(), Error> {
+        let metadata = std::fs::symlink_metadata(&self.directory).map_err(Error::Io)?;
+        let current = same_file::Handle::from_path(&self.directory).map_err(Error::Io)?;
+        if metadata.is_dir() && !metadata.file_type().is_symlink() && current == self.identity {
+            Ok(())
+        } else {
+            Err(Error::Destination("observation directory changed identity"))
+        }
+    }
+}
+
+fn path_with_name(path: &Path, name: &str) -> Result<PathBuf, Error> {
+    let bytes = path.as_os_str().as_encoded_bytes().len();
+    if bytes > 16_384 {
+        return Err(Error::Destination(
+            "observation destination exceeds path capacity",
+        ));
+    }
+    let mut result = PathBuf::new();
+    result
+        .try_reserve_exact(bytes + name.len() + 1)
+        .map_err(|_| Error::Destination("observation path allocation refused"))?;
+    result.push(path);
+    if !name.is_empty() {
+        result.push(name);
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

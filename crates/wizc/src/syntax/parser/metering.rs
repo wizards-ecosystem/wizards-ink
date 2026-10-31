@@ -1,7 +1,34 @@
 use super::*;
 
-pub(super) fn next_len(len: usize, meter: &PhaseMeter<'_>) -> Result<usize, CompilerError> {
-    len.checked_add(1).ok_or_else(|| meter.overflow_error())
+struct TreeFrame {
+    kind: NodeKind,
+    children: Vec<Child>,
+    child_capacity: u64,
+    extent: Span,
+    first_start: Option<u32>,
+}
+
+impl TreeFrame {
+    fn push(
+        &mut self,
+        child: Child,
+        span: Span,
+        significant: bool,
+        meter: &PhaseMeter<'_>,
+    ) -> Result<(), CompilerError> {
+        meter.work(1)?;
+        meter.nodes(1)?;
+        let required = next_len(self.children.len(), meter)?;
+        meter.reserve_vec(&mut self.children, &mut self.child_capacity, required)?;
+        meter.work(1)?;
+        self.first_start.get_or_insert(span.start);
+        if significant {
+            self.extent.start = self.extent.start.min(span.start);
+            self.extent.end = self.extent.end.max(span.end);
+        }
+        self.children.push(child);
+        Ok(())
+    }
 }
 
 impl Parser<'_, '_, '_> {
@@ -50,37 +77,6 @@ impl Parser<'_, '_, '_> {
             }
         }
         self.diagnostics.truncate(keep);
-        Ok(())
-    }
-}
-
-struct TreeFrame {
-    kind: NodeKind,
-    children: Vec<Child>,
-    child_capacity: u64,
-    extent: Span,
-    first_start: Option<u32>,
-}
-
-impl TreeFrame {
-    fn push(
-        &mut self,
-        child: Child,
-        span: Span,
-        significant: bool,
-        meter: &PhaseMeter<'_>,
-    ) -> Result<(), CompilerError> {
-        meter.work(1)?;
-        meter.nodes(1)?;
-        let required = next_len(self.children.len(), meter)?;
-        meter.reserve_vec(&mut self.children, &mut self.child_capacity, required)?;
-        meter.work(1)?;
-        self.first_start.get_or_insert(span.start);
-        if significant {
-            self.extent.start = self.extent.start.min(span.start);
-            self.extent.end = self.extent.end.max(span.end);
-        }
-        self.children.push(child);
         Ok(())
     }
 }
@@ -203,6 +199,10 @@ pub(super) fn build_tree(
     meter.nodes(1)?;
     let root = NodeId(u32::try_from(nodes.len() - 1).map_err(|_| meter.overflow_error())?);
     Ok(SyntaxTree { nodes, root })
+}
+
+pub(super) fn next_len(len: usize, meter: &PhaseMeter<'_>) -> Result<usize, CompilerError> {
+    len.checked_add(1).ok_or_else(|| meter.overflow_error())
 }
 
 #[cfg(test)]

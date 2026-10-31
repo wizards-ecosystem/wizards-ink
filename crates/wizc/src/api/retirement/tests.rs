@@ -1,4 +1,5 @@
 use super::*;
+
 use crate::api::{At, FileRename, WorkspaceEdits};
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::diagnostics::TextEdit;
@@ -151,6 +152,123 @@ fn retire_representative_outputs(request: &CompilerRequest) -> Result<(), Compil
     .retire_with_request(request)
 }
 
+fn transition_graph() -> super::super::AuthorityTransition {
+    use super::super::*;
+    let atom = || NominalAuthority {
+        module: "main".into(),
+        file: Some("main.wzi".into()),
+        effect: "cache.read".into(),
+    };
+    let origin = || CaptureOrigin {
+        module: "main".into(),
+        effect: "cache.read".into(),
+        provenance: "ambient".into(),
+    };
+    let snapshot = || TransitionSnapshot {
+        outcome: TransitionOutcome::Checked,
+        inference_complete: true,
+        diagnostics: Vec::new(),
+        declaration: Some(TransitionDeclaration {
+            module: "main".into(),
+            name: "answer".into(),
+            is_pub: true,
+            declared_at: location(),
+            callable: callable(),
+            ground: vec![atom()],
+            effective_bound: vec![atom()],
+            forwarding_positions: vec![0],
+            cleanup_positions: vec![0],
+            nonescaping_positions: vec![0],
+        }),
+    };
+    let position = || PositionDelta {
+        complete: true,
+        added: vec![0],
+        removed: vec![1],
+    };
+    AuthorityTransition {
+        source_pair: TransitionSourcePair {
+            entry: "main.wzi".into(),
+            file: "main.wzi".into(),
+            base_revision: 0,
+            before_offset: 7,
+            after_offset: 7,
+            replacement: "pub fn answer() { 2 }".into(),
+            context: vec![TransitionSource {
+                module: "main".into(),
+                file: "main.wzi".into(),
+                source: "pub fn answer() { 1 }".into(),
+                revision: Some(0),
+            }],
+        },
+        profile: TransitionProfile {
+            accounting_version: 1,
+            limits: CompilerLimits::V1,
+        },
+        before: snapshot(),
+        after: snapshot(),
+        assessed: true,
+        reason: None,
+        exercise: AuthorityDelta {
+            complete: true,
+            change: AuthorityChange::Mixed,
+            added: vec![atom()],
+            removed: vec![atom()],
+        },
+        ceiling: CeilingDelta {
+            complete: true,
+            change: CeilingChange::Mixed,
+            added: vec![atom()],
+            removed: vec![atom()],
+        },
+        forwarding: position(),
+        cleanup: position(),
+        nonescaping: position(),
+        behavior: TextDelta {
+            complete: true,
+            added: vec!["suspend".into()],
+            removed: vec!["state".into()],
+        },
+        provenance: OriginDelta {
+            complete: true,
+            added: vec![origin()],
+            removed: vec![origin()],
+        },
+        public_compatibility: PublicCompatibility::EffectBreaking,
+        overall: TransitionOverall::Changed,
+    }
+}
+
+fn manifest_graph() -> crate::authority::Manifest {
+    let category = |name: &str, callable| crate::authority::ManifestCategory {
+        inferred: vec![crate::authority::Requirement {
+            effect: "io".to_string(),
+            full_authority: false,
+            reached_by: vec!["main.first".to_string(), "main.second".to_string()],
+        }],
+        declarations: vec![crate::authority::ManifestDeclaration {
+            module: "main".to_string(),
+            name: name.to_string(),
+            declared_at: location(),
+            callable,
+        }],
+    };
+    let test_facts = CallableFacts {
+        declared: None,
+        reserved: Vec::new(),
+        forwards: Vec::new(),
+        cleanup_forwards: Vec::new(),
+        ..callable()
+    };
+    crate::authority::Manifest {
+        program: category("main", callable()),
+        package: category("answer", callable()),
+        tests: category("output", test_facts),
+        full_authority: false,
+        unsound: Some("incomplete capture summary".to_string()),
+    }
+}
+
 #[test]
 fn prepaid_arc_query_handles_retire_without_new_usage_and_keep_refusal_sticky() {
     let measured = CompilerRequest::new(CompilerProfile::default());
@@ -244,93 +362,6 @@ fn public_query_graphs_follow_the_exact_nested_owner_formula() {
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 }
 
-fn transition_graph() -> super::super::AuthorityTransition {
-    use super::super::*;
-    let atom = || NominalAuthority {
-        module: "main".into(),
-        file: Some("main.wzi".into()),
-        effect: "cache.read".into(),
-    };
-    let origin = || CaptureOrigin {
-        module: "main".into(),
-        effect: "cache.read".into(),
-        provenance: "ambient".into(),
-    };
-    let snapshot = || TransitionSnapshot {
-        outcome: TransitionOutcome::Checked,
-        inference_complete: true,
-        diagnostics: Vec::new(),
-        declaration: Some(TransitionDeclaration {
-            module: "main".into(),
-            name: "answer".into(),
-            is_pub: true,
-            declared_at: location(),
-            callable: callable(),
-            ground: vec![atom()],
-            effective_bound: vec![atom()],
-            forwarding_positions: vec![0],
-            cleanup_positions: vec![0],
-            nonescaping_positions: vec![0],
-        }),
-    };
-    let position = || PositionDelta {
-        complete: true,
-        added: vec![0],
-        removed: vec![1],
-    };
-    AuthorityTransition {
-        source_pair: TransitionSourcePair {
-            entry: "main.wzi".into(),
-            file: "main.wzi".into(),
-            base_revision: 0,
-            before_offset: 7,
-            after_offset: 7,
-            replacement: "pub fn answer() { 2 }".into(),
-            context: vec![TransitionSource {
-                module: "main".into(),
-                file: "main.wzi".into(),
-                source: "pub fn answer() { 1 }".into(),
-                revision: Some(0),
-            }],
-        },
-        profile: TransitionProfile {
-            accounting_version: 1,
-            limits: CompilerLimits::V1,
-        },
-        before: snapshot(),
-        after: snapshot(),
-        assessed: true,
-        reason: None,
-        exercise: AuthorityDelta {
-            complete: true,
-            change: AuthorityChange::Mixed,
-            added: vec![atom()],
-            removed: vec![atom()],
-        },
-        ceiling: CeilingDelta {
-            complete: true,
-            change: CeilingChange::Mixed,
-            added: vec![atom()],
-            removed: vec![atom()],
-        },
-        forwarding: position(),
-        cleanup: position(),
-        nonescaping: position(),
-        behavior: TextDelta {
-            complete: true,
-            added: vec!["suspend".into()],
-            removed: vec!["state".into()],
-        },
-        provenance: OriginDelta {
-            complete: true,
-            added: vec![origin()],
-            removed: vec![origin()],
-        },
-        public_compatibility: PublicCompatibility::EffectBreaking,
-        overall: TransitionOverall::Changed,
-    }
-}
-
 #[test]
 fn authority_transitions_follow_an_independent_nested_owner_count() {
     // Root/profile/source pair 12, snapshots 102, deltas 26/15/7/13.
@@ -405,36 +436,6 @@ fn boxed_authority_transition_retires_its_additional_owner() {
         Err(CompilerError::Cancelled)
     );
     assert_eq!(request.usage(), CompilerUsage::default());
-}
-
-fn manifest_graph() -> crate::authority::Manifest {
-    let category = |name: &str, callable| crate::authority::ManifestCategory {
-        inferred: vec![crate::authority::Requirement {
-            effect: "io".to_string(),
-            full_authority: false,
-            reached_by: vec!["main.first".to_string(), "main.second".to_string()],
-        }],
-        declarations: vec![crate::authority::ManifestDeclaration {
-            module: "main".to_string(),
-            name: name.to_string(),
-            declared_at: location(),
-            callable,
-        }],
-    };
-    let test_facts = CallableFacts {
-        declared: None,
-        reserved: Vec::new(),
-        forwards: Vec::new(),
-        cleanup_forwards: Vec::new(),
-        ..callable()
-    };
-    crate::authority::Manifest {
-        program: category("main", callable()),
-        package: category("answer", callable()),
-        tests: category("output", test_facts),
-        full_authority: false,
-        unsound: Some("incomplete capture summary".to_string()),
-    }
 }
 
 #[test]

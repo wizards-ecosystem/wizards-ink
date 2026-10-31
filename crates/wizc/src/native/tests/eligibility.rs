@@ -1,5 +1,145 @@
 use super::*;
 
+fn list_guards_of(program: &Program, index: usize) -> ListGuards {
+    let body = &program.bodies[index];
+    let native = native_instructions(program, index);
+    native_list_guards(body, program, &native, &SignFacts::analyze(body, program))
+}
+
+/// The native list reads and writes through an index inside a loop.
+fn loop_list_accesses(program: &Program, index: usize, guards: &ListGuards) -> Vec<usize> {
+    let body = &program.bodies[index];
+    let native = native_instructions(program, index);
+    body.code
+        .iter()
+        .enumerate()
+        .filter(|(pc, op)| {
+            let (Op::ReadPath(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            )
+            | Op::WritePath(
+                Place {
+                    root: Root::Local(_),
+                    path,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            )) = **op
+            else {
+                return false;
+            };
+            native[*pc]
+                && list_index(program, path).is_some()
+                && guards
+                    .regions
+                    .iter()
+                    .filter(|region| **region == guards.regions[*pc])
+                    .count()
+                    > 1
+        })
+        .map(|(pc, _)| pc)
+        .collect()
+}
+
+/// Follows every native path from a resume point, tracking whether the
+/// access's guard has run since the owner was last invalidated, and returns
+/// an unchecked access some path reaches without it.
+fn unguarded_access(program: &Program, compiled: &NativeProgram, index: usize) -> Option<usize> {
+    let body = &program.bodies[index];
+    let entries = &compiled.bodies[index].as_ref()?.entries;
+    let native = native_instructions(program, index);
+    let sign = SignFacts::analyze(body, program);
+    let guards = native_list_guards(body, program, &native, &sign);
+    let resumable = native_resume_points(body, &native, entries);
+    let guarded = guarded_loop_entries(body, &native, &resumable, &guards);
+    for (access, owner) in guards
+        .lists
+        .iter()
+        .enumerate()
+        .filter_map(|(pc, owner)| owner.map(|owner| (pc, owner)))
+    {
+        let (Op::ReadPath(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path,
+                    },
+                mode: OperandMode::Copy,
+            },
+        )
+        | Op::WritePath(
+            Place { root: _, path },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )) = body.code[access]
+        else {
+            return Some(access);
+        };
+        let needed = list_index(program, path)
+            .and_then(|index| sign.upper_bound_at(access, index))
+            .and_then(|maximum| maximum.checked_add(1))
+            .expect("an unchecked access has a bounded index");
+        let runs_guard = |pc: usize| {
+            guarded[pc]
+                && guards.guards[guards.regions[pc]]
+                    .iter()
+                    .any(|guard| guard.owner == owner && guard.minimum_len >= needed)
+        };
+        let mut seen = vec![[false; 2]; body.code.len()];
+        let mut work: Vec<_> = (0..body.code.len())
+            .filter(|pc| resumable[*pc])
+            .map(|pc| (pc, runs_guard(pc)))
+            .collect();
+        while let Some((pc, holds)) = work.pop() {
+            if std::mem::replace(&mut seen[pc][usize::from(holds)], true) {
+                continue;
+            }
+            if pc == access && !holds {
+                return Some(access);
+            }
+            if !native[pc]
+                || matches!(
+                    body.code[pc],
+                    Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
+                )
+            {
+                continue;
+            }
+            let holds = holds && !invalidates_list_root(body.code[pc], owner, program);
+            for next in op_successors(body, pc)
+                .into_iter()
+                .filter(|next| *next < body.code.len())
+            {
+                let entered = guards.regions[next] != guards.regions[pc] && runs_guard(next);
+                work.push((next, holds || entered));
+            }
+        }
+    }
+    None
+}
+
 #[test]
 fn flat_moving_seating_preserves_self_owners_and_clears_distinct_sources() {
     use crate::vm::code::{OwnershipClass, ParamDecl, ParamMode};
@@ -340,146 +480,6 @@ fn rejects_generic_recursive_execution() {
         native.require_native_hot_paths(&program, BodyId(0)),
         Err("test has recursion without complete direct native lowering".to_string())
     );
-}
-
-fn list_guards_of(program: &Program, index: usize) -> ListGuards {
-    let body = &program.bodies[index];
-    let native = native_instructions(program, index);
-    native_list_guards(body, program, &native, &SignFacts::analyze(body, program))
-}
-
-/// The native list reads and writes through an index inside a loop.
-fn loop_list_accesses(program: &Program, index: usize, guards: &ListGuards) -> Vec<usize> {
-    let body = &program.bodies[index];
-    let native = native_instructions(program, index);
-    body.code
-        .iter()
-        .enumerate()
-        .filter(|(pc, op)| {
-            let (Op::ReadPath(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(_),
-                            path,
-                        },
-                    mode: OperandMode::Copy,
-                },
-            )
-            | Op::WritePath(
-                Place {
-                    root: Root::Local(_),
-                    path,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(_),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            )) = **op
-            else {
-                return false;
-            };
-            native[*pc]
-                && list_index(program, path).is_some()
-                && guards
-                    .regions
-                    .iter()
-                    .filter(|region| **region == guards.regions[*pc])
-                    .count()
-                    > 1
-        })
-        .map(|(pc, _)| pc)
-        .collect()
-}
-
-/// Follows every native path from a resume point, tracking whether the
-/// access's guard has run since the owner was last invalidated, and returns
-/// an unchecked access some path reaches without it.
-fn unguarded_access(program: &Program, compiled: &NativeProgram, index: usize) -> Option<usize> {
-    let body = &program.bodies[index];
-    let entries = &compiled.bodies[index].as_ref()?.entries;
-    let native = native_instructions(program, index);
-    let sign = SignFacts::analyze(body, program);
-    let guards = native_list_guards(body, program, &native, &sign);
-    let resumable = native_resume_points(body, &native, entries);
-    let guarded = guarded_loop_entries(body, &native, &resumable, &guards);
-    for (access, owner) in guards
-        .lists
-        .iter()
-        .enumerate()
-        .filter_map(|(pc, owner)| owner.map(|owner| (pc, owner)))
-    {
-        let (Op::ReadPath(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::WritePath(
-            Place { root: _, path },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )) = body.code[access]
-        else {
-            return Some(access);
-        };
-        let needed = list_index(program, path)
-            .and_then(|index| sign.upper_bound_at(access, index))
-            .and_then(|maximum| maximum.checked_add(1))
-            .expect("an unchecked access has a bounded index");
-        let runs_guard = |pc: usize| {
-            guarded[pc]
-                && guards.guards[guards.regions[pc]]
-                    .iter()
-                    .any(|guard| guard.owner == owner && guard.minimum_len >= needed)
-        };
-        let mut seen = vec![[false; 2]; body.code.len()];
-        let mut work: Vec<_> = (0..body.code.len())
-            .filter(|pc| resumable[*pc])
-            .map(|pc| (pc, runs_guard(pc)))
-            .collect();
-        while let Some((pc, holds)) = work.pop() {
-            if std::mem::replace(&mut seen[pc][usize::from(holds)], true) {
-                continue;
-            }
-            if pc == access && !holds {
-                return Some(access);
-            }
-            if !native[pc]
-                || matches!(
-                    body.code[pc],
-                    Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
-                )
-            {
-                continue;
-            }
-            let holds = holds && !invalidates_list_root(body.code[pc], owner, program);
-            for next in op_successors(body, pc)
-                .into_iter()
-                .filter(|next| *next < body.code.len())
-            {
-                let entered = guards.regions[next] != guards.regions[pc] && runs_guard(next);
-                work.push((next, holds || entered));
-            }
-        }
-    }
-    None
 }
 
 #[test]

@@ -1,3 +1,5 @@
+use super::*;
+
 use std::rc::Rc;
 
 use crate::check::types::{EnumId, FnId, StructId};
@@ -15,7 +17,19 @@ use crate::span::Span;
 use crate::vm::Program;
 use crate::vm::code::{Callee, Mode as OperandMode, Op, Operand, Place, Root, ScalarType};
 
-use super::*;
+const LINEAR_TEMPLATE: &str = include_str!(
+    "../../../tests/fixtures/embedded/templates/memory/a_tree_loop_that_outlives_its_quantum_stays_linear-01.wzi"
+);
+
+/// What a run through the VM shows, and the capacity of the largest tree
+/// arena buffer its native program got back. Without the arena handoff every
+/// resume starts a fresh arena, so no arena outgrows one quantum's trees.
+#[derive(PartialEq, Eq, Debug)]
+struct Run {
+    stdout: String,
+    failure: Option<String>,
+    arena_capacity: usize,
+}
 
 fn profile(limit: u32) -> ExecutionProfile {
     ExecutionOptions {
@@ -40,6 +54,198 @@ fn constant_call() -> Program {
     caller.fns.push(BodyId(1));
     caller.writebacks.push(Vec::new());
     caller
+}
+
+/// `Struct 77` wrapped `count` times around an empty variant, built in a loop.
+fn wrapped_chain(count: i64) -> Program {
+    let mut program = scalar_program(
+        vec![
+            Op::VariantRef(0, EnumId(0), 1),
+            Op::Int(1, 0),
+            Op::Int(2, count),
+            Op::JumpIfIntGe(1, 2, 7),
+            Op::Assign(
+                3,
+                Operand {
+                    place: Place {
+                        root: Root::Local(0),
+                        path: 0,
+                    },
+                    mode: OperandMode::Move,
+                },
+            ),
+            Op::Call(0, Callee::Struct(StructId(77)), 3, 1, 0),
+            Op::IncrementInt(1, 3),
+            Op::Return(0),
+        ],
+        4,
+    );
+    program.enum_variant_arities = vec![vec![1, 0]];
+    let body = &mut program.bodies[0];
+    body.name = "chain".into();
+    body.scalar = vec![false, true, true, false];
+    body.scalar_types = vec![None, Some(ScalarType::Int), Some(ScalarType::Int), None];
+    body.scalar_results = vec![
+        None,
+        Some(ScalarType::Int),
+        Some(ScalarType::Int),
+        None,
+        None,
+        None,
+        Some(ScalarType::Int),
+        None,
+    ];
+    body.result_scalar = None;
+    program.writebacks.push(Vec::new());
+    program
+}
+
+fn suspended_chain(native: &NativeProgram) -> NativeState {
+    let mut state = native.start_region(BodyId(0)).expect("chain region");
+    let mut depth = CallDepth::new(profile(1));
+    let root = depth.admit().expect("root admission");
+    let (chunk, _) = native
+        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1)
+        .expect("suspend the chain");
+    assert!(matches!(chunk, NativeChunk::Yielded));
+    depth.retire(root);
+    state
+}
+
+fn resumed_chain(native: &NativeProgram, frame: NativeContinuationFrame) -> NativeState {
+    let mut state = native.start_region(frame.body).expect("resumed chain");
+    state.set_pc(frame.pc as usize);
+    for (reg, slot) in frame.slots.into_iter().enumerate() {
+        match slot {
+            NativeSlot::Uninit => {}
+            NativeSlot::Scalar(value) => state.write(reg as Reg, value),
+            NativeSlot::Owned(object) => state.write_native_object(reg as Reg, object),
+            NativeSlot::Opaque | NativeSlot::Borrowed { .. } => {
+                panic!("the chain keeps owned and scalar slots")
+            }
+        }
+    }
+    state
+}
+
+fn reclaimable_tree_state() -> NativeState {
+    let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
+    let mut state = NativeState::new(
+        BodyId(0),
+        3,
+        Rc::new(HashMap::new()),
+        vec![
+            TreeSchema::simple(PackedKind::Struct(StructId(77)), &[SLOT_INT as u8])
+                .expect("one scalar field"),
+        ]
+        .into(),
+        vec![vec![SLOT_INT as u8]].into(),
+        &pool,
+    );
+    {
+        let mut tree = state.tree_storage.borrow_mut();
+        tree.fields.reserve(8);
+        tree.fields.extend([7, 11, 19]);
+    }
+    state.refresh_tree_view();
+    reset_transitions();
+    state
+}
+
+fn tree_frame(tag: i64) -> NativeCallFrame {
+    NativeCallFrame {
+        body: BodyId(1),
+        registers: vec![0, SLOT_INT, 0, tag],
+        call_pc: 7,
+        pc: 8,
+        dst: 0,
+        arg_start: 0,
+        arg_count: 0,
+        ownership: None,
+    }
+}
+
+fn assert_tree_arena_retained(state: &mut NativeState) {
+    state.reclaim_tree_arena();
+    assert_eq!(state.tree_storage.borrow().fields, [7, 11, 19]);
+    assert_eq!(state.tree_view.field_len, 3);
+    assert_eq!(transitions().tree_arena_resets, 0);
+    assert_eq!(transitions().tree_reclaimed_fields, 0);
+}
+
+fn template(links: u32, depth: u32, calls: u32) -> String {
+    LINEAR_TEMPLATE
+        .replace("__COUNT__", &links.to_string())
+        .replace("__DEPTH__", &depth.to_string())
+        .replace("__CALLS__", &calls.to_string())
+}
+
+fn run_through_vm(source: &str, profile: ExecutionProfile, native_tier: bool) -> Run {
+    let module =
+        crate::project::analyze_source("main", "main.wzi", source.to_string()).expect("analyzes");
+    let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
+    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
+    let program = crate::vm::compile(&session.checked, &units).expect("program compiles");
+    let native = NativeProgram::compile(&program).expect("program lowers natively");
+    let main = session.checked.main_fn().expect("program main");
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let failure = {
+        let mut driver = crate::runtime::ProductionDriver::new(
+            Vec::new(),
+            crate::interp::eval::TEST_SEED,
+            &mut stdout,
+            &mut stderr,
+        );
+        let mut vm = if native_tier {
+            crate::vm::Vm::new_native_with_profile(
+                &program,
+                &session.checked,
+                &mut driver,
+                &native,
+                profile,
+            )
+        } else {
+            crate::vm::Vm::new_with_profile(&program, &session.checked, &mut driver, profile)
+        }
+        .expect("program matches its check");
+        vm.call_named_fn(main)
+            .err()
+            .map(|panic| crate::interp::render_panic(&panic, &units))
+    };
+    let arena_capacity = native
+        .tree_field_pool
+        .borrow()
+        .buffer
+        .as_ref()
+        .map_or(0, Vec::capacity);
+    Run {
+        stdout: String::from_utf8(stdout).expect("utf-8 output"),
+        failure,
+        arena_capacity,
+    }
+}
+
+/// Runs natively and on the VM, which must agree, and returns the native run.
+fn agreed(source: &str, profile: ExecutionProfile) -> Run {
+    let native = run_through_vm(source, profile, true);
+    let vm = run_through_vm(source, profile, false);
+    assert_eq!((&native.stdout, &native.failure), (&vm.stdout, &vm.failure));
+    native
+}
+
+/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
+/// calls `run` there.
+#[inline(never)]
+fn below(stop: usize, run: &mut dyn FnMut()) {
+    let pad = [0_u8; 4096];
+    let here = std::hint::black_box(&raw const pad) as usize;
+    if here <= stop {
+        run();
+    } else {
+        below(stop, run);
+    }
+    std::hint::black_box(&pad);
 }
 
 #[test]
@@ -471,78 +677,6 @@ fn native_closure_handoff_resumes_compiled_state_without_replaying_capture_prelo
     depth.retire(root);
 }
 
-/// `Struct 77` wrapped `count` times around an empty variant, built in a loop.
-fn wrapped_chain(count: i64) -> Program {
-    let mut program = scalar_program(
-        vec![
-            Op::VariantRef(0, EnumId(0), 1),
-            Op::Int(1, 0),
-            Op::Int(2, count),
-            Op::JumpIfIntGe(1, 2, 7),
-            Op::Assign(
-                3,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
-            Op::Call(0, Callee::Struct(StructId(77)), 3, 1, 0),
-            Op::IncrementInt(1, 3),
-            Op::Return(0),
-        ],
-        4,
-    );
-    program.enum_variant_arities = vec![vec![1, 0]];
-    let body = &mut program.bodies[0];
-    body.name = "chain".into();
-    body.scalar = vec![false, true, true, false];
-    body.scalar_types = vec![None, Some(ScalarType::Int), Some(ScalarType::Int), None];
-    body.scalar_results = vec![
-        None,
-        Some(ScalarType::Int),
-        Some(ScalarType::Int),
-        None,
-        None,
-        None,
-        Some(ScalarType::Int),
-        None,
-    ];
-    body.result_scalar = None;
-    program.writebacks.push(Vec::new());
-    program
-}
-
-fn suspended_chain(native: &NativeProgram) -> NativeState {
-    let mut state = native.start_region(BodyId(0)).expect("chain region");
-    let mut depth = CallDepth::new(profile(1));
-    let root = depth.admit().expect("root admission");
-    let (chunk, _) = native
-        .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 1)
-        .expect("suspend the chain");
-    assert!(matches!(chunk, NativeChunk::Yielded));
-    depth.retire(root);
-    state
-}
-
-fn resumed_chain(native: &NativeProgram, frame: NativeContinuationFrame) -> NativeState {
-    let mut state = native.start_region(frame.body).expect("resumed chain");
-    state.set_pc(frame.pc as usize);
-    for (reg, slot) in frame.slots.into_iter().enumerate() {
-        match slot {
-            NativeSlot::Uninit => {}
-            NativeSlot::Scalar(value) => state.write(reg as Reg, value),
-            NativeSlot::Owned(object) => state.write_native_object(reg as Reg, object),
-            NativeSlot::Opaque | NativeSlot::Borrowed { .. } => {
-                panic!("the chain keeps owned and scalar slots")
-            }
-        }
-    }
-    state
-}
-
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mutation() {
@@ -583,51 +717,6 @@ fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mut
     assert_eq!(state.tree_view.field_len, 0);
     assert!(state.take_owned(3).is_some());
     depth.retire(root);
-}
-
-fn reclaimable_tree_state() -> NativeState {
-    let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
-    let mut state = NativeState::new(
-        BodyId(0),
-        3,
-        Rc::new(HashMap::new()),
-        vec![
-            TreeSchema::simple(PackedKind::Struct(StructId(77)), &[SLOT_INT as u8])
-                .expect("one scalar field"),
-        ]
-        .into(),
-        vec![vec![SLOT_INT as u8]].into(),
-        &pool,
-    );
-    {
-        let mut tree = state.tree_storage.borrow_mut();
-        tree.fields.reserve(8);
-        tree.fields.extend([7, 11, 19]);
-    }
-    state.refresh_tree_view();
-    reset_transitions();
-    state
-}
-
-fn tree_frame(tag: i64) -> NativeCallFrame {
-    NativeCallFrame {
-        body: BodyId(1),
-        registers: vec![0, SLOT_INT, 0, tag],
-        call_pc: 7,
-        pc: 8,
-        dst: 0,
-        arg_start: 0,
-        arg_count: 0,
-        ownership: None,
-    }
-}
-
-fn assert_tree_arena_retained(state: &mut NativeState) {
-    state.reclaim_tree_arena();
-    assert_eq!(state.tree_storage.borrow().fields, [7, 11, 19]);
-    assert_eq!(state.tree_view.field_len, 3);
-    assert_eq!(transitions().tree_arena_resets, 0);
-    assert_eq!(transitions().tree_reclaimed_fields, 0);
 }
 
 #[test]
@@ -850,81 +939,6 @@ fn tree_arena_reclamation_ignores_retired_register_windows() {
     assert_eq!(state.register_pool.len(), 1);
     assert_eq!(transitions().tree_arena_resets, 1);
     assert_eq!(transitions().tree_reclaimed_fields, 3);
-}
-
-const LINEAR_TEMPLATE: &str = include_str!(
-    "../../../tests/fixtures/embedded/templates/memory/a_tree_loop_that_outlives_its_quantum_stays_linear-01.wzi"
-);
-
-fn template(links: u32, depth: u32, calls: u32) -> String {
-    LINEAR_TEMPLATE
-        .replace("__COUNT__", &links.to_string())
-        .replace("__DEPTH__", &depth.to_string())
-        .replace("__CALLS__", &calls.to_string())
-}
-
-/// What a run through the VM shows, and the capacity of the largest tree
-/// arena buffer its native program got back. Without the arena handoff every
-/// resume starts a fresh arena, so no arena outgrows one quantum's trees.
-#[derive(PartialEq, Eq, Debug)]
-struct Run {
-    stdout: String,
-    failure: Option<String>,
-    arena_capacity: usize,
-}
-
-fn run_through_vm(source: &str, profile: ExecutionProfile, native_tier: bool) -> Run {
-    let module =
-        crate::project::analyze_source("main", "main.wzi", source.to_string()).expect("analyzes");
-    let session = crate::api::Session::from_modules(vec![module], 0).expect("program session");
-    let units: Vec<_> = session.modules.iter().map(|module| module.unit()).collect();
-    let program = crate::vm::compile(&session.checked, &units).expect("program compiles");
-    let native = NativeProgram::compile(&program).expect("program lowers natively");
-    let main = session.checked.main_fn().expect("program main");
-    let mut stdout = Vec::new();
-    let mut stderr = Vec::new();
-    let failure = {
-        let mut driver = crate::runtime::ProductionDriver::new(
-            Vec::new(),
-            crate::interp::eval::TEST_SEED,
-            &mut stdout,
-            &mut stderr,
-        );
-        let mut vm = if native_tier {
-            crate::vm::Vm::new_native_with_profile(
-                &program,
-                &session.checked,
-                &mut driver,
-                &native,
-                profile,
-            )
-        } else {
-            crate::vm::Vm::new_with_profile(&program, &session.checked, &mut driver, profile)
-        }
-        .expect("program matches its check");
-        vm.call_named_fn(main)
-            .err()
-            .map(|panic| crate::interp::render_panic(&panic, &units))
-    };
-    let arena_capacity = native
-        .tree_field_pool
-        .borrow()
-        .buffer
-        .as_ref()
-        .map_or(0, Vec::capacity);
-    Run {
-        stdout: String::from_utf8(stdout).expect("utf-8 output"),
-        failure,
-        arena_capacity,
-    }
-}
-
-/// Runs natively and on the VM, which must agree, and returns the native run.
-fn agreed(source: &str, profile: ExecutionProfile) -> Run {
-    let native = run_through_vm(source, profile, true);
-    let vm = run_through_vm(source, profile, false);
-    assert_eq!((&native.stdout, &native.failure), (&vm.stdout, &vm.failure));
-    native
 }
 
 #[test]
@@ -1222,20 +1236,6 @@ fn a_matched_call_argument_that_overflows_traps_like_the_vm() {
         "{vm:?}"
     );
     assert_eq!((natively.stdout, natively.failure), (vm.stdout, vm.failure));
-}
-
-/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
-/// calls `run` there.
-#[inline(never)]
-fn below(stop: usize, run: &mut dyn FnMut()) {
-    let pad = [0_u8; 4096];
-    let here = std::hint::black_box(&raw const pad) as usize;
-    if here <= stop {
-        run();
-    } else {
-        below(stop, run);
-    }
-    std::hint::black_box(&pad);
 }
 
 /// The helpers a direct frame calls run at the stack floor with room to spare:

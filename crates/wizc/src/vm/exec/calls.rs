@@ -13,86 +13,6 @@ use crate::vm::code::{
 use super::{Cleanup, CleanupAfter, DeliveryTarget, Invocation, Ret, Site, Slot, Trap, Vm};
 
 impl Vm<'_> {
-    fn retained_call_args(
-        &self,
-        frame: usize,
-        callee: Callee,
-        start: Reg,
-        count: u32,
-        writebacks: u32,
-    ) -> RetainMask {
-        let owner = &self.frames[frame];
-        let pc = owner
-            .pc
-            .checked_sub(1)
-            .expect("a call instruction is active");
-        let body = self.program.body(owner.body);
-        let writebacks = &self.program.writebacks[writebacks as usize];
-        let ownership = self.ownership[owner.body.0 as usize].state_before(self.program, body, pc);
-        let mut retain = RetainMask::default();
-        for offset in 0..count {
-            let kept = ownership[(start + offset) as usize]
-                == crate::vm::code::OwnershipClass::Linear
-                && !self.program.reads_param(callee, offset as usize)
-                || writebacks.iter().any(|entry| entry.param == offset);
-            retain.push(kept);
-        }
-        retain
-    }
-
-    fn finish_builtin(
-        &mut self,
-        frame: usize,
-        base: usize,
-        dst: Reg,
-        writebacks: u32,
-        site: Site,
-        outcome: crate::interp::builtins::Outcome,
-    ) -> Trap<Option<Value>> {
-        let entries = self.program.writebacks[writebacks as usize].clone();
-        let (value, mut owned, primary) = match outcome {
-            Ok(mut success) => {
-                let mut primary = None;
-                if let Some(new_first) = success.writeback {
-                    let entry = entries
-                        .first()
-                        .copied()
-                        .expect("an inout builtin has a place");
-                    if let Err(failure) = self.write_place(
-                        frame,
-                        entry.source.place.root,
-                        entry.source.place.path,
-                        new_first,
-                        base,
-                        site,
-                    ) {
-                        self.frames[frame].plan = entry.return_plan;
-                        primary = Some(failure.panic);
-                        success.owned.push(crate::interp::builtins::OwnedValue {
-                            param: entry.param as usize,
-                            value: failure.value,
-                        });
-                    }
-                }
-                (Some(success.value), success.owned, primary)
-            }
-            Err(failure) => (None, failure.owned, Some(failure.panic)),
-        };
-        owned.sort_by_key(|owned| owned.param);
-        self.finish_delivery(
-            DeliveryTarget {
-                frame,
-                base,
-                dst,
-                site,
-            },
-            owned.into_iter().map(|owned| owned.value).collect(),
-            value,
-            primary,
-            CallOwnership::Synthetic,
-        )
-    }
-
     pub(super) fn finish_delivery(
         &mut self,
         target: DeliveryTarget,
@@ -267,6 +187,228 @@ impl Vm<'_> {
         }
     }
 
+    pub(super) fn finish_frame_slot(&mut self, value: Slot) -> Trap<Value> {
+        let frame = self.frames.last().expect("returning frame");
+        let call = frame.observed_call;
+        let signal = frame.observed_anchor;
+        let cleanup = frame.cleanup_observation;
+        let result = self.finish_frame_slot_inner(value);
+        let deferred = if let Ok((_, Some(owner))) = &result {
+            let delivery = self.frames[*owner]
+                .cleanup
+                .as_mut()
+                .expect("delivery retains its actual owner");
+            delivery.pending_call = call;
+            delivery.pending_signal = signal;
+            true
+        } else {
+            false
+        };
+        if let Some(collector) = &mut self.coverage {
+            if result.is_ok()
+                && !deferred
+                && let Some(anchor) = signal
+            {
+                collector.observe(
+                    anchor,
+                    crate::vm::code::FailureSiteKind::TryPropagation,
+                    "signal",
+                    "failed",
+                );
+            }
+            if let Some(anchor) = call.filter(|_| !deferred) {
+                collector.observe_panic(
+                    anchor,
+                    "boundary",
+                    result.as_ref().err().map(|failure| &failure.cause),
+                );
+            }
+            if let Some(id) = cleanup {
+                match &result {
+                    Ok(_) => collector.cleanup_completed(id),
+                    Err(failure) => collector.cleanup_failed(id, failure.message.clone()),
+                }
+            }
+        }
+        result.map(|(value, _)| value)
+    }
+
+    pub(super) fn collect_heap(&mut self, base: usize, start: Reg, count: u32) -> Heap<Vec<Value>> {
+        Heap::from_values((0..count).map(|offset| self.take_reg(base, start + offset)))
+    }
+
+    pub(super) fn make_closure(&mut self, frame: usize, body: BodyId, captures: u32) -> Value {
+        let info = self.program.body(body);
+        let (module, site) = info.site.expect("a closure body knows its site");
+        let sources = self.program.captures[captures as usize].clone();
+        let base = self.frames[frame].base;
+        let captured = sources
+            .iter()
+            .map(|source| match source {
+                CaptureSrc::Shared(Root::Local(slot)) => match &self.regs[base + *slot as usize] {
+                    Slot::Cell(cell) => Capture::Cell(cell.clone()),
+                    _ => unreachable!("shared capture slots live in cells"),
+                },
+                CaptureSrc::Boxed(Root::Local(slot)) => {
+                    Capture::Cell(Heap::new(RefCell::new(self.read_reg(base, *slot))))
+                }
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Local(slot),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                }) => Capture::Snapshot(self.read_reg(base, *slot)),
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Local(slot),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                }) => Capture::Snapshot(self.take_reg(base, *slot)),
+                CaptureSrc::Shared(Root::Capture(index)) => {
+                    match &self.frames[frame].captures[*index as usize] {
+                        Capture::Cell(cell) => Capture::Cell(cell.clone()),
+                        Capture::Snapshot(_) => unreachable!("shared sources live in cells"),
+                    }
+                }
+                CaptureSrc::Boxed(Root::Capture(index)) => Capture::Cell(Heap::new(RefCell::new(
+                    self.frames[frame].captures[*index as usize].read(),
+                ))),
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].read()),
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].take()),
+                CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
+            })
+            .collect();
+        Value::Closure(Heap::new(ClosureValue {
+            module,
+            site,
+            captures: captured,
+            copy: self.program.copy_of.contains_key(&body),
+        }))
+    }
+
+    fn collect_slots(&mut self, base: usize, start: Reg, count: u32) -> Vec<Slot> {
+        (0..count)
+            .map(|offset| self.move_reg(base, start + offset))
+            .collect()
+    }
+
+    fn retained_call_args(
+        &self,
+        frame: usize,
+        callee: Callee,
+        start: Reg,
+        count: u32,
+        writebacks: u32,
+    ) -> RetainMask {
+        let owner = &self.frames[frame];
+        let pc = owner
+            .pc
+            .checked_sub(1)
+            .expect("a call instruction is active");
+        let body = self.program.body(owner.body);
+        let writebacks = &self.program.writebacks[writebacks as usize];
+        let ownership = self.ownership[owner.body.0 as usize].state_before(self.program, body, pc);
+        let mut retain = RetainMask::default();
+        for offset in 0..count {
+            let kept = ownership[(start + offset) as usize]
+                == crate::vm::code::OwnershipClass::Linear
+                && !self.program.reads_param(callee, offset as usize)
+                || writebacks.iter().any(|entry| entry.param == offset);
+            retain.push(kept);
+        }
+        retain
+    }
+
+    /// Empties the argument window into the call.
+    ///
+    /// A window register is dead the moment the call reads it (writebacks
+    /// read the *callee's* parameters) so moving keeps an argument uniquely
+    /// held all the way to the callee, which is what makes `inout` free. A
+    /// blocking op is the exception: it parks by rewinding onto its own
+    /// instruction, so its window has to survive to be read again.
+    fn collect(&mut self, base: usize, start: Reg, count: u32, restartable: bool) -> Vec<Value> {
+        (0..count)
+            .map(|i| {
+                if restartable {
+                    self.read_reg(base, start + i)
+                } else {
+                    self.take_reg(base, start + i)
+                }
+            })
+            .collect()
+    }
+
+    fn finish_builtin(
+        &mut self,
+        frame: usize,
+        base: usize,
+        dst: Reg,
+        writebacks: u32,
+        site: Site,
+        outcome: crate::interp::builtins::Outcome,
+    ) -> Trap<Option<Value>> {
+        let entries = self.program.writebacks[writebacks as usize].clone();
+        let (value, mut owned, primary) = match outcome {
+            Ok(mut success) => {
+                let mut primary = None;
+                if let Some(new_first) = success.writeback {
+                    let entry = entries
+                        .first()
+                        .copied()
+                        .expect("an inout builtin has a place");
+                    if let Err(failure) = self.write_place(
+                        frame,
+                        entry.source.place.root,
+                        entry.source.place.path,
+                        new_first,
+                        base,
+                        site,
+                    ) {
+                        self.frames[frame].plan = entry.return_plan;
+                        primary = Some(failure.panic);
+                        success.owned.push(crate::interp::builtins::OwnedValue {
+                            param: entry.param as usize,
+                            value: failure.value,
+                        });
+                    }
+                }
+                (Some(success.value), success.owned, primary)
+            }
+            Err(failure) => (None, failure.owned, Some(failure.panic)),
+        };
+        owned.sort_by_key(|owned| owned.param);
+        self.finish_delivery(
+            DeliveryTarget {
+                frame,
+                base,
+                dst,
+                site,
+            },
+            owned.into_iter().map(|owned| owned.value).collect(),
+            value,
+            primary,
+            CallOwnership::Synthetic,
+        )
+    }
+
     /// Calls whatever a function value turns out to be. `Some(value)` means it
     /// finished immediately; `None` means a frame was pushed and the loop must
     /// keep running.
@@ -359,52 +501,6 @@ impl Vm<'_> {
         }
     }
 
-    pub(super) fn finish_frame_slot(&mut self, value: Slot) -> Trap<Value> {
-        let frame = self.frames.last().expect("returning frame");
-        let call = frame.observed_call;
-        let signal = frame.observed_anchor;
-        let cleanup = frame.cleanup_observation;
-        let result = self.finish_frame_slot_inner(value);
-        let deferred = if let Ok((_, Some(owner))) = &result {
-            let delivery = self.frames[*owner]
-                .cleanup
-                .as_mut()
-                .expect("delivery retains its actual owner");
-            delivery.pending_call = call;
-            delivery.pending_signal = signal;
-            true
-        } else {
-            false
-        };
-        if let Some(collector) = &mut self.coverage {
-            if result.is_ok()
-                && !deferred
-                && let Some(anchor) = signal
-            {
-                collector.observe(
-                    anchor,
-                    crate::vm::code::FailureSiteKind::TryPropagation,
-                    "signal",
-                    "failed",
-                );
-            }
-            if let Some(anchor) = call.filter(|_| !deferred) {
-                collector.observe_panic(
-                    anchor,
-                    "boundary",
-                    result.as_ref().err().map(|failure| &failure.cause),
-                );
-            }
-            if let Some(id) = cleanup {
-                match &result {
-                    Ok(_) => collector.cleanup_completed(id),
-                    Err(failure) => collector.cleanup_failed(id, failure.message.clone()),
-                }
-            }
-        }
-        result.map(|(value, _)| value)
-    }
-
     fn finish_frame_slot_inner(&mut self, value: Slot) -> Trap<(Value, Option<usize>)> {
         let frame = self.frames.last().expect("a frame");
         let (base, dst, caller_base, writebacks, cache_const) = (
@@ -473,102 +569,6 @@ impl Vm<'_> {
             .ownership
             .retire(&mut self.task_mut(self.current).depth);
         Ok((Value::Unit, None))
-    }
-
-    /// Empties the argument window into the call.
-    ///
-    /// A window register is dead the moment the call reads it (writebacks
-    /// read the *callee's* parameters) so moving keeps an argument uniquely
-    /// held all the way to the callee, which is what makes `inout` free. A
-    /// blocking op is the exception: it parks by rewinding onto its own
-    /// instruction, so its window has to survive to be read again.
-    fn collect(&mut self, base: usize, start: Reg, count: u32, restartable: bool) -> Vec<Value> {
-        (0..count)
-            .map(|i| {
-                if restartable {
-                    self.read_reg(base, start + i)
-                } else {
-                    self.take_reg(base, start + i)
-                }
-            })
-            .collect()
-    }
-
-    fn collect_slots(&mut self, base: usize, start: Reg, count: u32) -> Vec<Slot> {
-        (0..count)
-            .map(|offset| self.move_reg(base, start + offset))
-            .collect()
-    }
-
-    pub(super) fn collect_heap(&mut self, base: usize, start: Reg, count: u32) -> Heap<Vec<Value>> {
-        Heap::from_values((0..count).map(|offset| self.take_reg(base, start + offset)))
-    }
-
-    pub(super) fn make_closure(&mut self, frame: usize, body: BodyId, captures: u32) -> Value {
-        let info = self.program.body(body);
-        let (module, site) = info.site.expect("a closure body knows its site");
-        let sources = self.program.captures[captures as usize].clone();
-        let base = self.frames[frame].base;
-        let captured = sources
-            .iter()
-            .map(|source| match source {
-                CaptureSrc::Shared(Root::Local(slot)) => match &self.regs[base + *slot as usize] {
-                    Slot::Cell(cell) => Capture::Cell(cell.clone()),
-                    _ => unreachable!("shared capture slots live in cells"),
-                },
-                CaptureSrc::Boxed(Root::Local(slot)) => {
-                    Capture::Cell(Heap::new(RefCell::new(self.read_reg(base, *slot))))
-                }
-                CaptureSrc::Snapshot(Operand {
-                    place:
-                        Place {
-                            root: Root::Local(slot),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                }) => Capture::Snapshot(self.read_reg(base, *slot)),
-                CaptureSrc::Snapshot(Operand {
-                    place:
-                        Place {
-                            root: Root::Local(slot),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                }) => Capture::Snapshot(self.take_reg(base, *slot)),
-                CaptureSrc::Shared(Root::Capture(index)) => {
-                    match &self.frames[frame].captures[*index as usize] {
-                        Capture::Cell(cell) => Capture::Cell(cell.clone()),
-                        Capture::Snapshot(_) => unreachable!("shared sources live in cells"),
-                    }
-                }
-                CaptureSrc::Boxed(Root::Capture(index)) => Capture::Cell(Heap::new(RefCell::new(
-                    self.frames[frame].captures[*index as usize].read(),
-                ))),
-                CaptureSrc::Snapshot(Operand {
-                    place:
-                        Place {
-                            root: Root::Capture(index),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy,
-                }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].read()),
-                CaptureSrc::Snapshot(Operand {
-                    place:
-                        Place {
-                            root: Root::Capture(index),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].take()),
-                CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
-            })
-            .collect();
-        Value::Closure(Heap::new(ClosureValue {
-            module,
-            site,
-            captures: captured,
-            copy: self.program.copy_of.contains_key(&body),
-        }))
     }
 }
 

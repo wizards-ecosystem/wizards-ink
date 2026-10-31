@@ -1,12 +1,14 @@
 use super::*;
+
+use std::cell::{Cell, RefCell};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
 use crate::check::traits::Trait;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
     LOGICAL_SLOT_BYTES,
 };
-use std::cell::{Cell, RefCell};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[derive(Clone, Copy, Debug)]
 enum Stop {
@@ -136,6 +138,49 @@ impl Budget for RecoverablePollBudget {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ReceiverCase {
+    Viable,
+    Mismatch,
+    MissingBound,
+}
+
+impl ReceiverCase {
+    fn expected(self) -> ReceiverViability {
+        match self {
+            Self::Viable => ReceiverViability::Viable,
+            Self::Mismatch => ReceiverViability::Mismatch,
+            Self::MissingBound => ReceiverViability::MissingBound,
+        }
+    }
+}
+
+struct CancelAtCandidateAllocation {
+    control: CompilerControl,
+}
+
+impl Budget for CancelAtCandidateAllocation {
+    fn charge(&self, usage: CompilerUsage) -> std::result::Result<(), CompilerError> {
+        self.control.charge(usage)?;
+        if self.control.usage().storage > 5 * LOGICAL_NODE_BYTES {
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+
+    fn poll(&self) -> std::result::Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+}
+
 fn lifecycle_targets(admissions: usize, polls: usize) -> Vec<StopAt> {
     (1..=admissions)
         .map(StopAt::Admission)
@@ -189,23 +234,6 @@ fn assert_unit_stopped(
         budget.control.usage(),
         budget.usage_at_stop.get().expect("injected stop usage")
     );
-}
-
-#[derive(Clone, Copy, Debug)]
-enum ReceiverCase {
-    Viable,
-    Mismatch,
-    MissingBound,
-}
-
-impl ReceiverCase {
-    fn expected(self) -> ReceiverViability {
-        match self {
-            Self::Viable => ReceiverViability::Viable,
-            Self::Mismatch => ReceiverViability::Mismatch,
-            Self::MissingBound => ReceiverViability::MissingBound,
-        }
-    }
 }
 
 fn run_receiver_case(
@@ -262,66 +290,6 @@ fn build_and_retire_set_bounds(
     retire::finish(budget, bounds, Ok(()))
 }
 
-struct CancelAtCandidateAllocation {
-    control: CompilerControl,
-}
-
-impl Budget for CancelAtCandidateAllocation {
-    fn charge(&self, usage: CompilerUsage) -> std::result::Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().storage > 5 * LOGICAL_NODE_BYTES {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-
-    fn poll(&self) -> std::result::Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-#[test]
-fn candidate_owners_prepay_cancellation_during_allocation() {
-    let allocation = CancelAtCandidateAllocation {
-        control: CompilerControl::new(CompilerProfile::default()),
-    };
-    assert!(matches!(
-        UfcsCandidates::one_function_in(&allocation, FnId(7)),
-        Err(CompilerError::Cancelled)
-    ));
-    assert_eq!(allocation.control.usage().work, 7);
-    assert_eq!(allocation.control.usage().storage, 6 * LOGICAL_NODE_BYTES);
-}
-
-#[test]
-fn builtin_bounds_own_every_construction_and_retirement_abnormal_exit() {
-    let world = World::new();
-    let trace = StopBudget::new(None);
-    assert_eq!(build_and_retire_set_bounds(&world, &trace), Ok(()));
-    assert_eq!(trace.admitted.borrow().as_slice(), &[1; 10]);
-    assert_eq!(trace.polls.get(), 23);
-    assert_eq!(trace.control.usage().work, 71);
-    assert_eq!(trace.control.usage().storage, 672);
-
-    for target in lifecycle_targets(10, 23) {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
-            let world = World::new();
-            let budget = StopBudget::new(Some((target, stop)));
-            assert_unit_stopped(&budget, stop, || {
-                build_and_retire_set_bounds(&world, &budget)
-            });
-        }
-    }
-}
-
 fn exact_candidate_control() -> CompilerControl {
     CompilerControl::new(
         CompilerLimits {
@@ -366,6 +334,40 @@ fn compose_function_buffer(budget: &dyn Budget) -> Result<()> {
         UfcsCandidates::one_function_in(budget, id)
     })();
     functions.finish(budget, candidates)?.retire_in(budget)
+}
+
+#[test]
+fn candidate_owners_prepay_cancellation_during_allocation() {
+    let allocation = CancelAtCandidateAllocation {
+        control: CompilerControl::new(CompilerProfile::default()),
+    };
+    assert!(matches!(
+        UfcsCandidates::one_function_in(&allocation, FnId(7)),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(allocation.control.usage().work, 7);
+    assert_eq!(allocation.control.usage().storage, 6 * LOGICAL_NODE_BYTES);
+}
+
+#[test]
+fn builtin_bounds_own_every_construction_and_retirement_abnormal_exit() {
+    let world = World::new();
+    let trace = StopBudget::new(None);
+    assert_eq!(build_and_retire_set_bounds(&world, &trace), Ok(()));
+    assert_eq!(trace.admitted.borrow().as_slice(), &[1; 10]);
+    assert_eq!(trace.polls.get(), 23);
+    assert_eq!(trace.control.usage().work, 71);
+    assert_eq!(trace.control.usage().storage, 672);
+
+    for target in lifecycle_targets(10, 23) {
+        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            let world = World::new();
+            let budget = StopBudget::new(Some((target, stop)));
+            assert_unit_stopped(&budget, stop, || {
+                build_and_retire_set_bounds(&world, &budget)
+            });
+        }
+    }
 }
 
 #[test]

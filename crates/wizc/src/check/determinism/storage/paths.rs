@@ -1,8 +1,10 @@
-use super::{ContextId, ContextNode, IndexKey, PathId, PathNode, Projection, Stack, Workspace};
+use std::cmp::Ordering;
+
 use crate::check::determinism::Site;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
-use std::cmp::Ordering;
+
+use super::{ContextId, ContextNode, IndexKey, PathId, PathNode, Projection, Stack, Workspace};
 
 impl<'paths> Workspace<'paths> {
     pub(crate) fn text_cmp(

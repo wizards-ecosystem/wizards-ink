@@ -2,33 +2,10 @@ use super::methods::MethodInput;
 use super::probes::CandidateInput;
 use super::*;
 
-#[cfg(test)]
-mod tests;
-
 type ContextDone<'checker> = Box<
     dyn FnOnce(&mut Checker<'checker>, &mut Walk<'checker>, Option<CallTarget>) -> CheckResult<()>
         + 'checker,
 >;
-
-fn map_place_shape(budget: &dyn Budget, ast: &ast::Module, mut expr: ExprId) -> CheckResult<bool> {
-    let mut indexed = false;
-    loop {
-        budget.work(1)?;
-        match &ast.expr(expr).kind {
-            ExprKind::Name(_) => return Ok(indexed),
-            ExprKind::Field {
-                base,
-                optional: false,
-                ..
-            } => expr = *base,
-            ExprKind::Index { base, .. } => {
-                indexed = true;
-                expr = *base;
-            }
-            _ => return Ok(false),
-        }
-    }
-}
 
 impl<'budget> Walk<'budget> {
     pub(super) fn map_place_receiver(
@@ -108,6 +85,67 @@ impl<'budget> Walk<'budget> {
             let finish: ContextDone<'budget> =
                 crate::compiler_control::allocation::prepare_box(checker.budget)?.write(finish);
             walk.contextual_next(input, targets.into_iter(), Vec::new(), 0, finish)?;
+
+            Ok(())
+        })?;
+
+        Ok(())
+    }
+
+    pub(super) fn method_fallback(
+        &mut self,
+        input: CandidateInput,
+        name: String,
+        recv_ty: Ty,
+        candidates: Vec<CallTarget>,
+        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, Option<CallTarget>) -> CheckResult<()>
+        + 'budget,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            if candidates.is_empty() || !checker.is_resolved(&recv_ty)? {
+                finish(checker, walk, None)?;
+                return Ok(());
+            }
+            let hidden = checker
+                .world
+                .shadowed_dot_candidates_in(
+                    checker.module_id,
+                    &name,
+                    &checker.known(&recv_ty)?,
+                    ReceiverUse::Any,
+                    &checker.param_bounds,
+                    checker.budget,
+                )?
+                .for_checking();
+            if hidden.is_empty() {
+                hidden.retire_in(checker.budget)?;
+                finish(checker, walk, None)?;
+                return Ok(());
+            }
+            let hidden = materialize::call_targets(checker.budget, hidden)?;
+            walk.candidates(
+                input.copy_in(checker.budget)?,
+                candidates,
+                false,
+                move |checker, walk, visible| {
+                    if visible.iter().any(|(_, probe)| probe.is_possible()) {
+                        finish(checker, walk, None)?;
+                        return Ok(());
+                    }
+                    walk.candidates(input, hidden, false, move |checker, walk, probes| {
+                        let viable = materialize::possible_targets(checker.budget, &probes)?;
+                        let selected = match viable.as_slice() {
+                            [target] => Some(*target),
+                            _ => None,
+                        };
+                        finish(checker, walk, selected)?;
+
+                        Ok(())
+                    })?;
+
+                    Ok(())
+                },
+            )?;
 
             Ok(())
         })?;
@@ -220,65 +258,27 @@ impl<'budget> Walk<'budget> {
 
         Ok(())
     }
+}
 
-    pub(super) fn method_fallback(
-        &mut self,
-        input: CandidateInput,
-        name: String,
-        recv_ty: Ty,
-        candidates: Vec<CallTarget>,
-        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, Option<CallTarget>) -> CheckResult<()>
-        + 'budget,
-    ) -> CheckResult<()> {
-        self.next(move |checker, walk| {
-            if candidates.is_empty() || !checker.is_resolved(&recv_ty)? {
-                finish(checker, walk, None)?;
-                return Ok(());
+fn map_place_shape(budget: &dyn Budget, ast: &ast::Module, mut expr: ExprId) -> CheckResult<bool> {
+    let mut indexed = false;
+    loop {
+        budget.work(1)?;
+        match &ast.expr(expr).kind {
+            ExprKind::Name(_) => return Ok(indexed),
+            ExprKind::Field {
+                base,
+                optional: false,
+                ..
+            } => expr = *base,
+            ExprKind::Index { base, .. } => {
+                indexed = true;
+                expr = *base;
             }
-            let hidden = checker
-                .world
-                .shadowed_dot_candidates_in(
-                    checker.module_id,
-                    &name,
-                    &checker.known(&recv_ty)?,
-                    ReceiverUse::Any,
-                    &checker.param_bounds,
-                    checker.budget,
-                )?
-                .for_checking();
-            if hidden.is_empty() {
-                hidden.retire_in(checker.budget)?;
-                finish(checker, walk, None)?;
-                return Ok(());
-            }
-            let hidden = materialize::call_targets(checker.budget, hidden)?;
-            walk.candidates(
-                input.copy_in(checker.budget)?,
-                candidates,
-                false,
-                move |checker, walk, visible| {
-                    if visible.iter().any(|(_, probe)| probe.is_possible()) {
-                        finish(checker, walk, None)?;
-                        return Ok(());
-                    }
-                    walk.candidates(input, hidden, false, move |checker, walk, probes| {
-                        let viable = materialize::possible_targets(checker.budget, &probes)?;
-                        let selected = match viable.as_slice() {
-                            [target] => Some(*target),
-                            _ => None,
-                        };
-                        finish(checker, walk, selected)?;
-
-                        Ok(())
-                    })?;
-
-                    Ok(())
-                },
-            )?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            _ => return Ok(false),
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;

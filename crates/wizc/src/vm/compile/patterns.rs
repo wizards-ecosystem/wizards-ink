@@ -1,5 +1,6 @@
-use super::*;
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
+use super::*;
 
 #[derive(Clone, Copy)]
 enum Mode {
@@ -31,58 +32,6 @@ enum Step<'alternatives> {
 }
 
 impl Compiler<'_> {
-    fn pattern_needs_test(&self, pat: PatId) -> bool {
-        let mut pending = vec![pat];
-        while let Some(pat) = pending.pop() {
-            if matches!(
-                self.tables(self.module()).pat_res.get(&pat),
-                Some(PatRes::Variant { .. })
-            ) {
-                return true;
-            }
-            match &self.ast(self.module()).pat(pat).kind {
-                ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
-                ast::PatKind::Wildcard(_) => {}
-                ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
-                    pending.extend(parts.iter().copied())
-                }
-                ast::PatKind::Path {
-                    args: Some(args), ..
-                } => pending.extend(args.args.iter().map(|arg| arg.pat)),
-                ast::PatKind::Path { .. } => {}
-                _ => return true,
-            }
-        }
-        false
-    }
-
-    /// Whether binding this pattern does anything: it names a binding or
-    /// takes a resource apart.
-    fn pattern_binds(&self, pat: PatId) -> bool {
-        let mut pending = vec![pat];
-        while let Some(pat) = pending.pop() {
-            match self.tables(self.module()).pat_res.get(&pat) {
-                Some(PatRes::Binding(_)) => return true,
-                Some(PatRes::Struct { id, .. })
-                    if self.checked.world.struct_info(*id).is_resource =>
-                {
-                    return true;
-                }
-                _ => {}
-            }
-            match &self.ast(self.module()).pat(pat).kind {
-                ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
-                    pending.extend(parts.iter().copied())
-                }
-                ast::PatKind::Path {
-                    args: Some(args), ..
-                } => pending.extend(args.args.iter().map(|arg| arg.pat)),
-                _ => {}
-            }
-        }
-        false
-    }
-
     pub(super) fn initialize_wildcards(&mut self, pat: PatId, span: Span) {
         let module = self.module();
         let mut pending = vec![pat];
@@ -175,6 +124,33 @@ impl Compiler<'_> {
             }
         }
         self.abandon(discarded);
+    }
+
+    /// Whether binding this pattern does anything: it names a binding or
+    /// takes a resource apart.
+    fn pattern_binds(&self, pat: PatId) -> bool {
+        let mut pending = vec![pat];
+        while let Some(pat) = pending.pop() {
+            match self.tables(self.module()).pat_res.get(&pat) {
+                Some(PatRes::Binding(_)) => return true,
+                Some(PatRes::Struct { id, .. })
+                    if self.checked.world.struct_info(*id).is_resource =>
+                {
+                    return true;
+                }
+                _ => {}
+            }
+            match &self.ast(self.module()).pat(pat).kind {
+                ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
+                    pending.extend(parts.iter().copied())
+                }
+                ast::PatKind::Path {
+                    args: Some(args), ..
+                } => pending.extend(args.args.iter().map(|arg| arg.pat)),
+                _ => {}
+            }
+        }
+        false
     }
 
     fn pattern_walk(
@@ -522,6 +498,31 @@ impl Compiler<'_> {
                 }
             }
         }
+    }
+
+    fn pattern_needs_test(&self, pat: PatId) -> bool {
+        let mut pending = vec![pat];
+        while let Some(pat) = pending.pop() {
+            if matches!(
+                self.tables(self.module()).pat_res.get(&pat),
+                Some(PatRes::Variant { .. })
+            ) {
+                return true;
+            }
+            match &self.ast(self.module()).pat(pat).kind {
+                ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
+                ast::PatKind::Wildcard(_) => {}
+                ast::PatKind::Tuple(parts) | ast::PatKind::Or(parts) => {
+                    pending.extend(parts.iter().copied())
+                }
+                ast::PatKind::Path {
+                    args: Some(args), ..
+                } => pending.extend(args.args.iter().map(|arg| arg.pat)),
+                ast::PatKind::Path { .. } => {}
+                _ => return true,
+            }
+        }
+        false
     }
 
     fn store_pattern_binding(&mut self, pat: PatId, value: Reg, span: Span, mode: Mode) {

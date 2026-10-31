@@ -1,4 +1,5 @@
 use super::*;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -7,53 +8,6 @@ use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{EnumInfo, StructInfo};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
-
-fn limited(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-fn empty_world() -> World {
-    let mut world = World::new();
-    world.structs.clear();
-    world.enums.clear();
-    world.resource_shapes = ResourceShapes::default();
-    world.trait_tables = traits::TableCache::default();
-    world
-}
-
-fn structure(name: &str, fields: Vec<(String, Ty)>, resource: bool) -> StructInfo {
-    StructInfo {
-        module: ModuleId(0),
-        name: name.into(),
-        name_span: Span::new(0, 0),
-        docs: String::new(),
-        generics: u32::from(!resource),
-        generic_names: if resource {
-            Vec::new()
-        } else {
-            vec!["T".into()]
-        },
-        bounds: if resource {
-            Vec::new()
-        } else {
-            vec![TraitSet::new()]
-        },
-        fields,
-        is_pub: false,
-        is_opaque: false,
-        is_resource: resource,
-        close: None,
-        span: Span::new(0, 0),
-    }
-}
 
 #[derive(Clone, Copy)]
 enum AdmissionStop {
@@ -88,6 +42,46 @@ impl AdmissionBudget {
             self.control.usage(),
             self.usage_at_stop.get().expect("admission stop usage")
         );
+    }
+}
+
+impl Budget for AdmissionBudget {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        self.admitted.borrow_mut().push(work);
+        let seen = self.seen.get() + 1;
+        self.seen.set(seen);
+        let Some((target, stop)) = self.target else {
+            return Ok(());
+        };
+        if seen != target {
+            return Ok(());
+        }
+        self.usage_at_stop.set(Some(self.control.usage()));
+        match stop {
+            AdmissionStop::Error => Err(CompilerError::Invalidated),
+            AdmissionStop::Cancel => {
+                self.control.cancel_handle().cancel();
+                Ok(())
+            }
+            AdmissionStop::Panic => panic!("resource retirement admission {target}"),
+        }
     }
 }
 
@@ -149,43 +143,71 @@ impl Budget for PollBudget {
     }
 }
 
-impl Budget for AdmissionBudget {
+struct CancelAtPublication(CompilerControl);
+
+impl Budget for CancelAtPublication {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
+        self.0.charge(usage)?;
+        if self.0.usage().work == 19 {
+            assert!(self.0.cancel_handle().cancel());
+        }
+        Ok(())
     }
-
     fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
+        self.0.poll()
     }
-
     fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
+        self.0.stop_error(error)
     }
-
     fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
+        self.0.overflow_error()
     }
+}
 
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        self.admitted.borrow_mut().push(work);
-        let seen = self.seen.get() + 1;
-        self.seen.set(seen);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if seen != target {
-            return Ok(());
+fn limited(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
         }
-        self.usage_at_stop.set(Some(self.control.usage()));
-        match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Panic => panic!("resource retirement admission {target}"),
-        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn empty_world() -> World {
+    let mut world = World::new();
+    world.structs.clear();
+    world.enums.clear();
+    world.resource_shapes = ResourceShapes::default();
+    world.trait_tables = traits::TableCache::default();
+    world
+}
+
+fn structure(name: &str, fields: Vec<(String, Ty)>, resource: bool) -> StructInfo {
+    StructInfo {
+        module: ModuleId(0),
+        name: name.into(),
+        name_span: Span::new(0, 0),
+        docs: String::new(),
+        generics: u32::from(!resource),
+        generic_names: if resource {
+            Vec::new()
+        } else {
+            vec!["T".into()]
+        },
+        bounds: if resource {
+            Vec::new()
+        } else {
+            vec![TraitSet::new()]
+        },
+        fields,
+        is_pub: false,
+        is_opaque: false,
+        is_resource: resource,
+        close: None,
+        span: Span::new(0, 0),
     }
 }
 
@@ -195,6 +217,46 @@ fn assert_result<T>(result: Result<T, CompilerError>, stop: AdmissionStop) {
         AdmissionStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
         AdmissionStop::Panic => unreachable!(),
     }
+}
+
+fn assert_cleanup_query_admissions(ty: &Ty, params: &[u32], admissions: &[u64]) {
+    let world = empty_world();
+    let budget = AdmissionBudget::new(None);
+    assert_eq!(
+        world.cleanup_params_in(&budget, ty).unwrap().as_slice(),
+        params
+    );
+    assert_eq!(budget.admitted.borrow().as_slice(), admissions);
+
+    for target in 1..=admissions.len() {
+        for stop in [
+            AdmissionStop::Error,
+            AdmissionStop::Cancel,
+            AdmissionStop::Panic,
+        ] {
+            let budget = AdmissionBudget::new(Some((target, stop)));
+            match stop {
+                AdmissionStop::Error | AdmissionStop::Cancel => {
+                    assert_result(world.cleanup_params_in(&budget, ty), stop);
+                }
+                AdmissionStop::Panic => {
+                    let result =
+                        catch_unwind(AssertUnwindSafe(|| world.cleanup_params_in(&budget, ty)));
+                    assert!(result.is_err());
+                }
+            }
+            budget.assert_stopped_without_cleanup_charge(&admissions[..target]);
+            assert!(world.resource_shapes.structs.is_empty());
+            assert!(world.resource_shapes.enums.is_empty());
+        }
+    }
+}
+
+fn two_member_union() -> (Formula, Formula) {
+    let left = ordinary(Formula::param(2, &Ordinary));
+    let mut right = ordinary(Formula::param(0, &Ordinary));
+    ordinary(right.union(ordinary(Formula::param(1, &Ordinary)), &Ordinary));
+    (left, right)
 }
 
 #[test]
@@ -347,39 +409,6 @@ fn scalar_formulas_bill_result_transfer_and_selected_disposal() {
     }
 }
 
-fn assert_cleanup_query_admissions(ty: &Ty, params: &[u32], admissions: &[u64]) {
-    let world = empty_world();
-    let budget = AdmissionBudget::new(None);
-    assert_eq!(
-        world.cleanup_params_in(&budget, ty).unwrap().as_slice(),
-        params
-    );
-    assert_eq!(budget.admitted.borrow().as_slice(), admissions);
-
-    for target in 1..=admissions.len() {
-        for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
-        ] {
-            let budget = AdmissionBudget::new(Some((target, stop)));
-            match stop {
-                AdmissionStop::Error | AdmissionStop::Cancel => {
-                    assert_result(world.cleanup_params_in(&budget, ty), stop);
-                }
-                AdmissionStop::Panic => {
-                    let result =
-                        catch_unwind(AssertUnwindSafe(|| world.cleanup_params_in(&budget, ty)));
-                    assert!(result.is_err());
-                }
-            }
-            budget.assert_stopped_without_cleanup_charge(&admissions[..target]);
-            assert!(world.resource_shapes.structs.is_empty());
-            assert!(world.resource_shapes.enums.is_empty());
-        }
-    }
-}
-
 #[test]
 fn every_formula_query_owner_is_admitted_before_abnormal_exit() {
     assert_cleanup_query_admissions(&Ty::Int, &[], &[3, 1, 2]);
@@ -434,13 +463,6 @@ fn sorted_union_prepares_entry_growth_and_preserves_duplicates() {
     );
     assert_eq!(left.params, [2]);
     assert_eq!(budget.usage(), before);
-}
-
-fn two_member_union() -> (Formula, Formula) {
-    let left = ordinary(Formula::param(2, &Ordinary));
-    let mut right = ordinary(Formula::param(0, &Ordinary));
-    ordinary(right.union(ordinary(Formula::param(1, &Ordinary)), &Ordinary));
-    (left, right)
 }
 
 #[test]
@@ -642,27 +664,6 @@ fn formula_equality_ignores_retained_capacity_and_compares_ordered_members() {
         left.equal(&right, &Controlled(&limited(7, 0))),
         Err(CompilerError::BudgetExceeded { .. })
     ));
-}
-
-struct CancelAtPublication(CompilerControl);
-
-impl Budget for CancelAtPublication {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.0.charge(usage)?;
-        if self.0.usage().work == 19 {
-            assert!(self.0.cancel_handle().cancel());
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.0.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.0.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.0.overflow_error()
-    }
 }
 
 #[test]

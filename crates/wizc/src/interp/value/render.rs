@@ -1,8 +1,80 @@
-use super::{MapKey, Value, compare_values};
 use crate::ast::{Align, FmtKind, FormatSpec};
 use crate::check::types::{EnumId, StructId};
 use crate::check::world::World;
 use crate::interp::key::{KeyRef, KeyView};
+
+use super::{MapKey, Value, compare_values};
+
+/// Applies a `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
+pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
+    let (mut core, suffix, negative, numeric) = match value {
+        Value::Int(_) | Value::Fixed(_) => {
+            let exact = value.as_integer().expect("an integer").exact();
+            let magnitude = exact.magnitude();
+            let digits = match spec.kind {
+                Some(FmtKind::HexLower) => format!("{magnitude:x}"),
+                Some(FmtKind::HexUpper) => format!("{magnitude:X}"),
+                Some(FmtKind::Binary) => format!("{magnitude:b}"),
+                _ => magnitude.to_string(),
+            };
+            (digits, "", exact.is_negative(), true)
+        }
+        Value::Float(f) => {
+            let magnitude = f.abs();
+            let (body, suffix) = match (spec.kind, spec.precision) {
+                (Some(FmtKind::Percent), precision) => (render_percent(magnitude, precision), "%"),
+                (Some(FmtKind::Scientific), Some(p)) => {
+                    (format!("{magnitude:.*e}", p as usize), "")
+                }
+                (Some(FmtKind::Scientific), None) => (format!("{magnitude:e}"), ""),
+                (_, Some(p)) => (format!("{magnitude:.*}", p as usize), ""),
+                (_, None) => (render_float(magnitude), ""),
+            };
+            // `-0.0 < 0.0` is false, so the sign was dropped under a precision
+            // spec and kept without one: `{nz:.1}` printed `0.0` where `{nz}`
+            // printed `-0`. The sign bit is what says which it is.
+            (body, suffix, f.is_sign_negative(), true)
+        }
+        other => (render_display(other, world), "", false, false),
+    };
+
+    if spec.comma && numeric {
+        core = group_thousands(&core);
+    }
+    core.push_str(suffix);
+    let sign = if negative {
+        "-"
+    } else if spec.plus && numeric {
+        "+"
+    } else {
+        ""
+    };
+
+    let width = spec.width.unwrap_or(0) as usize;
+    let content_len = sign.chars().count() + core.chars().count();
+    if spec.zero && numeric && width > content_len {
+        let zeros = "0".repeat(width - content_len);
+        return format!("{sign}{zeros}{core}");
+    }
+
+    let text = format!("{sign}{core}");
+    let len = text.chars().count();
+    if width <= len {
+        return text;
+    }
+    let pad = width - len;
+    let align = spec
+        .align
+        .unwrap_or(if numeric { Align::Right } else { Align::Left });
+    match align {
+        Align::Left => format!("{text}{}", " ".repeat(pad)),
+        Align::Right => format!("{}{text}", " ".repeat(pad)),
+        Align::Center => {
+            let left = pad / 2;
+            format!("{}{text}{}", " ".repeat(left), " ".repeat(pad - left))
+        }
+    }
+}
 
 /// Top-level text form: strings appear raw. Used by interpolation holes.
 pub fn render_display(value: &Value, world: &World) -> String {
@@ -263,12 +335,53 @@ pub(super) fn render_float(f: f64) -> String {
     format!("{f:?}")
 }
 
+pub(crate) fn repeat_text(text: &str, times: usize) -> Result<String, &'static str> {
+    let length = text
+        .len()
+        .checked_mul(times)
+        .ok_or("repeat result is too large")?;
+    if length == 0 {
+        return Ok(String::new());
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|_| "repeat result is too large")?;
+    bytes.extend_from_slice(text.as_bytes());
+    while bytes.len() < length {
+        let copied = bytes.len().min(length - bytes.len());
+        bytes.extend_from_within(..copied);
+    }
+    Ok(String::from_utf8(bytes).expect("repeating UTF-8 preserves UTF-8"))
+}
+
 fn render_percent(magnitude: f64, precision: Option<u32>) -> String {
     debug_assert!(magnitude.is_finite() && !magnitude.is_sign_negative());
     match precision {
         Some(precision) => render_percent_fixed(magnitude, precision),
         None => render_percent_shortest(magnitude),
     }
+}
+
+/// Inserts `,` every three digits of the integer part.
+fn group_thousands(core: &str) -> String {
+    if core.contains(['e', 'E']) {
+        return core.to_string();
+    }
+    let (int_part, rest) = match core.find('.') {
+        Some(i) => core.split_at(i),
+        None => (core, ""),
+    };
+    let digits: Vec<char> = int_part.chars().collect();
+    let mut out = String::new();
+    for (i, c) in digits.iter().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(*c);
+    }
+    out.push_str(rest);
+    out
 }
 
 fn render_percent_fixed(magnitude: f64, precision: u32) -> String {
@@ -327,116 +440,4 @@ fn render_percent_shortest(magnitude: f64) -> String {
         return format!("{}{}.0", digits, "0".repeat(point - digits.len()));
     }
     format!("{}.{}", &digits[..point], &digits[point..])
-}
-
-/// Applies a `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
-pub(crate) fn format_value(value: &Value, spec: &FormatSpec, world: &World) -> String {
-    let (mut core, suffix, negative, numeric) = match value {
-        Value::Int(_) | Value::Fixed(_) => {
-            let exact = value.as_integer().expect("an integer").exact();
-            let magnitude = exact.magnitude();
-            let digits = match spec.kind {
-                Some(FmtKind::HexLower) => format!("{magnitude:x}"),
-                Some(FmtKind::HexUpper) => format!("{magnitude:X}"),
-                Some(FmtKind::Binary) => format!("{magnitude:b}"),
-                _ => magnitude.to_string(),
-            };
-            (digits, "", exact.is_negative(), true)
-        }
-        Value::Float(f) => {
-            let magnitude = f.abs();
-            let (body, suffix) = match (spec.kind, spec.precision) {
-                (Some(FmtKind::Percent), precision) => (render_percent(magnitude, precision), "%"),
-                (Some(FmtKind::Scientific), Some(p)) => {
-                    (format!("{magnitude:.*e}", p as usize), "")
-                }
-                (Some(FmtKind::Scientific), None) => (format!("{magnitude:e}"), ""),
-                (_, Some(p)) => (format!("{magnitude:.*}", p as usize), ""),
-                (_, None) => (render_float(magnitude), ""),
-            };
-            // `-0.0 < 0.0` is false, so the sign was dropped under a precision
-            // spec and kept without one: `{nz:.1}` printed `0.0` where `{nz}`
-            // printed `-0`. The sign bit is what says which it is.
-            (body, suffix, f.is_sign_negative(), true)
-        }
-        other => (render_display(other, world), "", false, false),
-    };
-
-    if spec.comma && numeric {
-        core = group_thousands(&core);
-    }
-    core.push_str(suffix);
-    let sign = if negative {
-        "-"
-    } else if spec.plus && numeric {
-        "+"
-    } else {
-        ""
-    };
-
-    let width = spec.width.unwrap_or(0) as usize;
-    let content_len = sign.chars().count() + core.chars().count();
-    if spec.zero && numeric && width > content_len {
-        let zeros = "0".repeat(width - content_len);
-        return format!("{sign}{zeros}{core}");
-    }
-
-    let text = format!("{sign}{core}");
-    let len = text.chars().count();
-    if width <= len {
-        return text;
-    }
-    let pad = width - len;
-    let align = spec
-        .align
-        .unwrap_or(if numeric { Align::Right } else { Align::Left });
-    match align {
-        Align::Left => format!("{text}{}", " ".repeat(pad)),
-        Align::Right => format!("{}{text}", " ".repeat(pad)),
-        Align::Center => {
-            let left = pad / 2;
-            format!("{}{text}{}", " ".repeat(left), " ".repeat(pad - left))
-        }
-    }
-}
-
-pub(crate) fn repeat_text(text: &str, times: usize) -> Result<String, &'static str> {
-    let length = text
-        .len()
-        .checked_mul(times)
-        .ok_or("repeat result is too large")?;
-    if length == 0 {
-        return Ok(String::new());
-    }
-    let mut bytes = Vec::new();
-    bytes
-        .try_reserve_exact(length)
-        .map_err(|_| "repeat result is too large")?;
-    bytes.extend_from_slice(text.as_bytes());
-    while bytes.len() < length {
-        let copied = bytes.len().min(length - bytes.len());
-        bytes.extend_from_within(..copied);
-    }
-    Ok(String::from_utf8(bytes).expect("repeating UTF-8 preserves UTF-8"))
-}
-
-/// Inserts `,` every three digits of the integer part.
-fn group_thousands(core: &str) -> String {
-    if core.contains(['e', 'E']) {
-        return core.to_string();
-    }
-    let (int_part, rest) = match core.find('.') {
-        Some(i) => core.split_at(i),
-        None => (core, ""),
-    };
-    let digits: Vec<char> = int_part.chars().collect();
-    let mut out = String::new();
-    for (i, c) in digits.iter().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(*c);
-    }
-    out.push_str(rest);
-    out
 }

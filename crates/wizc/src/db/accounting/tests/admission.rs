@@ -1,5 +1,48 @@
 use super::*;
 
+fn begin_usage() -> CompilerUsage {
+    let fixture = Fixture::new();
+    let control = generous_control();
+    let mut ledger = Ledger::new(control.clone());
+    ledger
+        .begin(
+            fixture.role(AnalysisPurpose::Check),
+            PhaseKey::Lex(fixture.source("main.wzi", "")),
+        )
+        .unwrap();
+    control.usage()
+}
+
+fn admission_boundaries() -> (usize, usize) {
+    let fixture = Fixture::new();
+    let control = generous_control();
+    let budget = ProbeBudget::new(control.clone(), Fault::None);
+    let mut ledger = Ledger::new(control);
+    ledger
+        .admit_with(
+            &budget,
+            fixture.role(AnalysisPurpose::Check),
+            Arc::clone(&graph(&fixture).analyze),
+        )
+        .unwrap();
+    (budget.charges.get(), budget.polls.get())
+}
+
+fn begin_boundaries() -> (usize, usize) {
+    let fixture = Fixture::new();
+    let control = generous_control();
+    let budget = ProbeBudget::new(control.clone(), Fault::None);
+    let mut ledger = Ledger::new(control);
+    begin_with_budget(
+        &mut ledger,
+        &budget,
+        fixture.role(AnalysisPurpose::Check),
+        PhaseKey::Lex(fixture.source("main.wzi", "")),
+    )
+    .unwrap();
+    (budget.charges.get(), budget.polls.get())
+}
+
 #[test]
 fn fixed_phase_topologies_accept_only_their_named_children() {
     let fixture = Fixture::new();
@@ -150,19 +193,6 @@ fn admission_refuses_exact_one_under_without_partial_state() {
     }
 }
 
-fn begin_usage() -> CompilerUsage {
-    let fixture = Fixture::new();
-    let control = generous_control();
-    let mut ledger = Ledger::new(control.clone());
-    ledger
-        .begin(
-            fixture.role(AnalysisPurpose::Check),
-            PhaseKey::Lex(fixture.source("main.wzi", "")),
-        )
-        .unwrap();
-    control.usage()
-}
-
 #[test]
 fn begin_insertion_refuses_exact_one_under_without_partial_state() {
     let expected = begin_usage();
@@ -252,21 +282,6 @@ fn invalid_topology_child_key_and_repeated_identity_leave_a_valid_prefix_whole()
     }
 }
 
-fn admission_boundaries() -> (usize, usize) {
-    let fixture = Fixture::new();
-    let control = generous_control();
-    let budget = ProbeBudget::new(control.clone(), Fault::None);
-    let mut ledger = Ledger::new(control);
-    ledger
-        .admit_with(
-            &budget,
-            fixture.role(AnalysisPurpose::Check),
-            Arc::clone(&graph(&fixture).analyze),
-        )
-        .unwrap();
-    (budget.charges.get(), budget.polls.get())
-}
-
 #[test]
 fn cancellation_at_each_admission_prepare_boundary_leaves_no_partial_state() {
     let (charges, polls) = admission_boundaries();
@@ -289,21 +304,6 @@ fn cancellation_at_each_admission_prepare_boundary_leaves_no_partial_state() {
         );
         assert_eq!(snapshot(&ledger), before);
     }
-}
-
-fn begin_boundaries() -> (usize, usize) {
-    let fixture = Fixture::new();
-    let control = generous_control();
-    let budget = ProbeBudget::new(control.clone(), Fault::None);
-    let mut ledger = Ledger::new(control);
-    begin_with_budget(
-        &mut ledger,
-        &budget,
-        fixture.role(AnalysisPurpose::Check),
-        PhaseKey::Lex(fixture.source("main.wzi", "")),
-    )
-    .unwrap();
-    (budget.charges.get(), budget.polls.get())
 }
 
 #[test]

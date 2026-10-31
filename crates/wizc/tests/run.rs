@@ -141,21 +141,6 @@ fn run_to_golden(version: &str, golden_subdir: &str) {
     }
 }
 
-#[test]
-fn v01_examples_run_to_golden_output() {
-    run_to_golden("v0.1", ".");
-}
-
-#[test]
-fn v02_examples_run_to_golden_output() {
-    run_to_golden("v0.2", "v0.2");
-}
-
-#[test]
-fn v03_examples_run_to_golden_output() {
-    run_to_golden("v0.3", "v0.3");
-}
-
 /// Every test block in a corpus passes; returns how many ran.
 fn corpus_test_blocks(version: &str) -> usize {
     let mut total = 0;
@@ -193,6 +178,21 @@ fn corpus_test_blocks(version: &str) -> usize {
         total += outcome.0;
     }
     total
+}
+
+#[test]
+fn v01_examples_run_to_golden_output() {
+    run_to_golden("v0.1", ".");
+}
+
+#[test]
+fn v02_examples_run_to_golden_output() {
+    run_to_golden("v0.2", "v0.2");
+}
+
+#[test]
+fn v03_examples_run_to_golden_output() {
+    run_to_golden("v0.3", "v0.3");
 }
 
 #[test]

@@ -145,24 +145,6 @@ pub(super) fn fused_aggregate_pairs(
     (fused, skipped)
 }
 
-pub(super) fn aggregate_construction(
-    op: Op,
-    program: &Program,
-) -> Option<(Reg, Reg, u32, PackedKind)> {
-    match op {
-        Op::Call(dst, Callee::Struct(id), start, count, 0) => {
-            Some((dst, start, count, PackedKind::Struct(id)))
-        }
-        Op::Call(dst, Callee::Variant(id, variant), start, count, 0) => {
-            Some((dst, start, count, PackedKind::Enum(id, variant)))
-        }
-        Op::VariantRef(dst, id, variant) if program.enum_variant_arity(id, variant) == Some(0) => {
-            Some((dst, 0, 0, PackedKind::Enum(id, variant)))
-        }
-        _ => None,
-    }
-}
-
 pub(super) fn collect_tree_schemas(
     program: &Program,
     body_kinds: &[Vec<Option<ScalarKind>>],
@@ -300,6 +282,24 @@ pub(super) fn fused_tree_wrappers(
         skipped[pc + 2] = true;
     }
     (fused, skipped)
+}
+
+pub(super) fn aggregate_construction(
+    op: Op,
+    program: &Program,
+) -> Option<(Reg, Reg, u32, PackedKind)> {
+    match op {
+        Op::Call(dst, Callee::Struct(id), start, count, 0) => {
+            Some((dst, start, count, PackedKind::Struct(id)))
+        }
+        Op::Call(dst, Callee::Variant(id, variant), start, count, 0) => {
+            Some((dst, start, count, PackedKind::Enum(id, variant)))
+        }
+        Op::VariantRef(dst, id, variant) if program.enum_variant_arity(id, variant) == Some(0) => {
+            Some((dst, 0, 0, PackedKind::Enum(id, variant)))
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn direct_guarded_returns(

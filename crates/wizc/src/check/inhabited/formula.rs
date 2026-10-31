@@ -206,72 +206,6 @@ impl Formula {
         Ok(true)
     }
 
-    fn append(&mut self, budget: &dyn Budget, clause: Clause) -> Result<()> {
-        budget.work(1)?;
-        let required = self
-            .clauses
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut self.clauses, &mut self.capacity, required)?;
-        self.clauses.push(clause);
-        Ok(())
-    }
-
-    fn insert(&mut self, budget: &dyn Budget, clause: Clause) -> Result<()> {
-        let (mut low, mut high) = (0, self.clauses.len());
-        while low < high {
-            budget.work(1)?;
-            let middle = low + (high - low) / 2;
-            match self.clauses[middle].compare(budget, &clause)? {
-                Ordering::Less => low = middle + 1,
-                Ordering::Equal => {
-                    clause.dispose(budget)?;
-                    return Ok(());
-                }
-                Ordering::Greater => high = middle,
-            }
-        }
-        budget.work(1)?;
-        let required = self
-            .clauses
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut self.clauses, &mut self.capacity, required)?;
-        budget
-            .work(u64::try_from(self.clauses.len() - low).map_err(|_| budget.overflow_error())?)?;
-        self.clauses.insert(low, clause);
-        Ok(())
-    }
-
-    fn minimal(self, budget: &dyn Budget) -> Result<Self> {
-        budget.work(1)?;
-        let result = if self.clauses.len() > MAX_CLAUSES {
-            Self::always(budget)?
-        } else {
-            let mut result = Self::never(budget)?;
-            for (index, clause) in self.clauses.iter().enumerate() {
-                budget.work(1)?;
-                let mut implied = false;
-                for (other_index, other) in self.clauses.iter().enumerate() {
-                    budget.work(1)?;
-                    if index != other_index && other.subset(budget, clause)? {
-                        implied = true;
-                        break;
-                    }
-                }
-                if !implied {
-                    result.append(budget, clause.copy(budget)?)?;
-                }
-            }
-            result
-        };
-        self.dispose(budget)?;
-        budget.poll()?;
-        Ok(result)
-    }
-
     pub(super) fn or(self, budget: &dyn Budget, other: Self) -> Result<Self> {
         let mut union = Self::never(budget)?;
         let (mut left, mut right) = (0, 0);
@@ -364,5 +298,71 @@ impl Formula {
 
     pub(super) fn dispose(self, budget: &dyn Budget) -> Result<()> {
         self.prepare_drop(budget)
+    }
+
+    fn append(&mut self, budget: &dyn Budget, clause: Clause) -> Result<()> {
+        budget.work(1)?;
+        let required = self
+            .clauses
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut self.clauses, &mut self.capacity, required)?;
+        self.clauses.push(clause);
+        Ok(())
+    }
+
+    fn minimal(self, budget: &dyn Budget) -> Result<Self> {
+        budget.work(1)?;
+        let result = if self.clauses.len() > MAX_CLAUSES {
+            Self::always(budget)?
+        } else {
+            let mut result = Self::never(budget)?;
+            for (index, clause) in self.clauses.iter().enumerate() {
+                budget.work(1)?;
+                let mut implied = false;
+                for (other_index, other) in self.clauses.iter().enumerate() {
+                    budget.work(1)?;
+                    if index != other_index && other.subset(budget, clause)? {
+                        implied = true;
+                        break;
+                    }
+                }
+                if !implied {
+                    result.append(budget, clause.copy(budget)?)?;
+                }
+            }
+            result
+        };
+        self.dispose(budget)?;
+        budget.poll()?;
+        Ok(result)
+    }
+
+    fn insert(&mut self, budget: &dyn Budget, clause: Clause) -> Result<()> {
+        let (mut low, mut high) = (0, self.clauses.len());
+        while low < high {
+            budget.work(1)?;
+            let middle = low + (high - low) / 2;
+            match self.clauses[middle].compare(budget, &clause)? {
+                Ordering::Less => low = middle + 1,
+                Ordering::Equal => {
+                    clause.dispose(budget)?;
+                    return Ok(());
+                }
+                Ordering::Greater => high = middle,
+            }
+        }
+        budget.work(1)?;
+        let required = self
+            .clauses
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        reserve_vec(budget, &mut self.clauses, &mut self.capacity, required)?;
+        budget
+            .work(u64::try_from(self.clauses.len() - low).map_err(|_| budget.overflow_error())?)?;
+        self.clauses.insert(low, clause);
+        Ok(())
     }
 }

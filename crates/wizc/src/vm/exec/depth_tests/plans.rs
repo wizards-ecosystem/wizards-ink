@@ -53,18 +53,18 @@ const DEFAULT_SUCCESS: &str = include_str!(
     "../../../../tests/fixtures/embedded/programs/guest_depth_calls/default-explicit-success-01.wzi"
 );
 
-fn compile(source: &str) -> (Vec<ModuleData>, Checked, Program) {
-    let (modules, checked) = load(source);
-    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
-    let program = crate::vm::compile(&checked, &units).expect("executable fixture");
-    (modules, checked, program)
-}
-
 /// A root frame pushed with `args` and stepped on the VM alone to `pc`.
 struct Staged {
     root: BodyId,
     args: Vec<Value>,
     pc: usize,
+}
+
+fn compile(source: &str) -> (Vec<ModuleData>, Checked, Program) {
+    let (modules, checked) = load(source);
+    let units = modules.iter().map(ModuleData::unit).collect::<Vec<_>>();
+    let program = crate::vm::compile(&checked, &units).expect("executable fixture");
+    (modules, checked, program)
 }
 
 fn staged(root: BodyId, pc: usize) -> Staged {

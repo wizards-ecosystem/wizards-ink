@@ -1,10 +1,8 @@
-use super::{Body, Callee, Op, OwnershipClass, Program};
 use crate::check::types::ModuleId;
 use crate::check::world::Builtin;
 use crate::span::Span;
 
-#[cfg(test)]
-mod tests;
+use super::{Body, Callee, Op, OwnershipClass, Program};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FailureSiteId(pub u32);
@@ -73,14 +71,6 @@ impl FailureMetadata {
         self.declare(kind, FailureOrigin::Source { module, span })
     }
 
-    fn boundary(&mut self, pc: usize, kind: FailureSiteKind, body: &Body) {
-        let site = self.source(kind, body.module, body.spans[pc]);
-        self.instructions[pc].push(FailureProbe {
-            site,
-            phase: FailureProbePhase::Boundary,
-        });
-    }
-
     pub(crate) fn complete(&mut self, program: &Program, body: &Body) {
         let cleanup = cleanup_boundaries(program, body);
         let site = self.declare(FailureSiteKind::ResourceLimit, FailureOrigin::HostEntry);
@@ -142,6 +132,33 @@ impl FailureMetadata {
                     )
             })
             .collect()
+    }
+
+    fn boundary(&mut self, pc: usize, kind: FailureSiteKind, body: &Body) {
+        let site = self.source(kind, body.module, body.spans[pc]);
+        self.instructions[pc].push(FailureProbe {
+            site,
+            phase: FailureProbePhase::Boundary,
+        });
+    }
+}
+
+impl Program {
+    pub(crate) fn complete_failure_metadata(&mut self) {
+        for index in 0..self.bodies.len() {
+            let mut metadata = self.bodies[index]
+                .failure_metadata
+                .take()
+                .expect("source body metadata");
+            metadata.complete(self, &self.bodies[index]);
+            self.bodies[index].failure_metadata = Some(metadata);
+        }
+    }
+
+    pub fn has_failure_metadata(&self) -> bool {
+        self.bodies
+            .iter()
+            .all(|body| body.failure_metadata.is_some())
     }
 }
 
@@ -226,21 +243,5 @@ pub(crate) fn panic_boundary(op: Op) -> bool {
     ) || matches!(op, Op::Load(_, operand) if operand.place.path != 0)
 }
 
-impl Program {
-    pub(crate) fn complete_failure_metadata(&mut self) {
-        for index in 0..self.bodies.len() {
-            let mut metadata = self.bodies[index]
-                .failure_metadata
-                .take()
-                .expect("source body metadata");
-            metadata.complete(self, &self.bodies[index]);
-            self.bodies[index].failure_metadata = Some(metadata);
-        }
-    }
-
-    pub fn has_failure_metadata(&self) -> bool {
-        self.bodies
-            .iter()
-            .all(|body| body.failure_metadata.is_some())
-    }
-}
+#[cfg(test)]
+mod tests;

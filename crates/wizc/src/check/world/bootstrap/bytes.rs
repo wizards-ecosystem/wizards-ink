@@ -1,6 +1,7 @@
-use super::*;
 use crate::bytes::{ENCODED, Operation, orders};
 use crate::numeric::{IntKind, Target};
+
+use super::*;
 
 /// `Bytes`: construction, `Byte` access, the encoded numbers at every width
 /// and order, and checked UTF-8 in both directions ([ADR-0134]).

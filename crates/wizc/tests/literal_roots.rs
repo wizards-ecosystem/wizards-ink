@@ -12,6 +12,11 @@ const SOURCE: &str = include_str!(
     "fixtures/embedded/programs/project/an_import_matches_the_file_name_exactly-02.wzi"
 );
 
+thread_local! {
+    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) };
+}
+
 struct Kept {
     value: Value,
     read: Arc<Mutex<Option<String>>>,
@@ -24,11 +29,6 @@ impl Drop for Kept {
         };
         *self.read.lock().expect("the reader outlives the thread") = Some(text.to_string());
     }
-}
-
-thread_local! {
-    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    static KEPT: RefCell<Option<Kept>> = const { RefCell::new(None) };
 }
 
 #[test]

@@ -61,6 +61,7 @@ fn enter(task: usize, name: &'static str) -> Event {
 fn own(task: usize, name: &'static str, helper: bool) -> Event {
     Event::Own { task, name, helper }
 }
+
 fn effect(task: usize, text: &'static str) -> Event {
     Event::Effect { task, text }
 }

@@ -8,6 +8,9 @@ use wizc::api::{
 };
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
+use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
+use crate::queries::{QueryError, Service, request_error};
+
 use super::identity::{
     document_with_request, to_uri_with_request, uri_for_with_request, version_key_with_request,
 };
@@ -22,22 +25,6 @@ use super::protocol::{
     RenameFile, SortText, TextDocumentEdit, TextEdit, VersionedTextDocument, WorkspaceChangeEntry,
     WorkspaceChanges, WorkspaceEdit,
 };
-use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
-use crate::queries::{QueryError, Service, request_error};
-
-pub(super) fn contextualize_request_error(
-    request: &CompilerRequest,
-    error: QueryError,
-    context: fmt::Arguments<'_>,
-) -> QueryError {
-    match error {
-        QueryError::Request(message) => match message.retire_with_request(request) {
-            Ok(()) => request_error(request, context),
-            Err(error) => QueryError::Compiler(error),
-        },
-        QueryError::Compiler(error) => QueryError::Compiler(error),
-    }
-}
 
 pub(super) struct CompletionOwners {
     pub(super) symbols: Vec<Symbol>,
@@ -62,6 +49,12 @@ pub(super) enum FormattedDocument {
     Text(String),
     Diagnostics(Vec<wizc::diagnostics::Diagnostic>),
     Missing,
+}
+
+pub(super) struct LspPosition {
+    pub(super) path: String,
+    pub(super) line: u32,
+    pub(super) character: u32,
 }
 
 pub(super) fn definition_location(
@@ -336,31 +329,6 @@ pub(super) fn code_actions(
     actions
 }
 
-/// The whole document, as the range a full-file edit replaces.
-fn whole_file(
-    request: &CompilerRequest,
-    service: &Service,
-    path: &str,
-) -> Result<Option<Range>, QueryError> {
-    let session = service.for_file_with_request(request, path)?;
-    let Some(source) = session.source_with_request(request, path)? else {
-        return Ok(None);
-    };
-    let length = u32::try_from(source.len()).map_err(|_| {
-        request_error(
-            request,
-            format_args!("the document is too large for an LSP range"),
-        )
-    })?;
-    let Some(positions) = session.view().positions_with_request(request, path)? else {
-        return Ok(None);
-    };
-    let (start, end) = positions.utf16_span(wizc::span::Span::new(0, length))?;
-    positions.retire_with_request(request)?;
-    request.nodes(1)?;
-    Ok(Some(Range::from_points(start, end)))
-}
-
 pub(super) fn formatted_edit<'text>(
     request: &CompilerRequest,
     service: &Service,
@@ -414,10 +382,32 @@ pub(super) fn prefix_at(
     Ok(session.prefix_typability_with_request(request, &position.path, offset, revision)?)
 }
 
-pub(super) struct LspPosition {
-    pub(super) path: String,
-    pub(super) line: u32,
-    pub(super) character: u32,
+pub(super) fn member_context(
+    request: &CompilerRequest,
+    service: &Service,
+    position: &LspPosition,
+) -> Result<Option<Vec<wizc::api::Symbol>>, QueryError> {
+    let (session, offset) = selected_position(request, service, position)?;
+    session
+        .member_context_with_request(request, &position.path, offset)
+        .map_err(QueryError::from)
+}
+
+pub(super) fn rename_at(
+    request: &CompilerRequest,
+    service: &Service,
+    params: &Value,
+) -> Result<WorkspaceChange, QueryError> {
+    request.work(1)?;
+    let position = lsp_position(request, params)?;
+    let new_name = params
+        .get("newName")
+        .and_then(Value::as_str)
+        .ok_or_else(|| request_error(request, format_args!("rename needs `newName`")))?;
+    let (session, offset) = selected_position(request, service, &position)?;
+    session
+        .rename_with_request(request, &position.path, offset, new_name)
+        .map_err(|failure| crate::queries::rename_query_error(request, failure))
 }
 
 pub(super) fn lsp_position(
@@ -436,17 +426,6 @@ pub(super) fn lsp_position(
             "position.character",
         )?,
     })
-}
-
-pub(super) fn member_context(
-    request: &CompilerRequest,
-    service: &Service,
-    position: &LspPosition,
-) -> Result<Option<Vec<wizc::api::Symbol>>, QueryError> {
-    let (session, offset) = selected_position(request, service, position)?;
-    session
-        .member_context_with_request(request, &position.path, offset)
-        .map_err(QueryError::from)
 }
 
 pub(super) fn selected_position<'service>(
@@ -473,23 +452,6 @@ pub(super) fn selected_position<'service>(
         )
     })?;
     Ok((session, offset))
-}
-
-pub(super) fn rename_at(
-    request: &CompilerRequest,
-    service: &Service,
-    params: &Value,
-) -> Result<WorkspaceChange, QueryError> {
-    request.work(1)?;
-    let position = lsp_position(request, params)?;
-    let new_name = params
-        .get("newName")
-        .and_then(Value::as_str)
-        .ok_or_else(|| request_error(request, format_args!("rename needs `newName`")))?;
-    let (session, offset) = selected_position(request, service, &position)?;
-    session
-        .rename_with_request(request, &position.path, offset, new_name)
-        .map_err(|failure| crate::queries::rename_query_error(request, failure))
 }
 
 pub(super) fn workspace_edit<'change>(
@@ -779,6 +741,20 @@ pub(super) fn workspace_edit<'change>(
     }
 }
 
+pub(super) fn contextualize_request_error(
+    request: &CompilerRequest,
+    error: QueryError,
+    context: fmt::Arguments<'_>,
+) -> QueryError {
+    match error {
+        QueryError::Request(message) => match message.retire_with_request(request) {
+            Ok(()) => request_error(request, context),
+            Err(error) => QueryError::Compiler(error),
+        },
+        QueryError::Compiler(error) => QueryError::Compiler(error),
+    }
+}
+
 fn completion_kind(kind: SymbolKind, capabilities: ClientCapabilities) -> u32 {
     let (exact, fallback) = match kind {
         SymbolKind::Function | SymbolKind::Builtin => (3, 3),
@@ -814,4 +790,29 @@ fn u32_at_with_request(
         request_error(request, format_args!("{name} must be an unsigned integer"))
     })?;
     u32::try_from(number).map_err(|_| request_error(request, format_args!("{name} is too large")))
+}
+
+/// The whole document, as the range a full-file edit replaces.
+fn whole_file(
+    request: &CompilerRequest,
+    service: &Service,
+    path: &str,
+) -> Result<Option<Range>, QueryError> {
+    let session = service.for_file_with_request(request, path)?;
+    let Some(source) = session.source_with_request(request, path)? else {
+        return Ok(None);
+    };
+    let length = u32::try_from(source.len()).map_err(|_| {
+        request_error(
+            request,
+            format_args!("the document is too large for an LSP range"),
+        )
+    })?;
+    let Some(positions) = session.view().positions_with_request(request, path)? else {
+        return Ok(None);
+    };
+    let (start, end) = positions.utf16_span(wizc::span::Span::new(0, length))?;
+    positions.retire_with_request(request)?;
+    request.nodes(1)?;
+    Ok(Some(Range::from_points(start, end)))
 }

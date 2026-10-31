@@ -1,12 +1,36 @@
-use super::super::*;
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerUsage};
 use crate::db::phase::with_test_meter;
+
+use super::super::*;
 
 fn budget(limits: CompilerLimits) -> CompilerError {
     CompilerError::BudgetExceeded {
         accounting_version: ACCOUNTING_VERSION,
         limits,
     }
+}
+
+fn seed_finished_children(
+    lowerer: &mut Lowerer<'_, '_, '_>,
+    count: usize,
+) -> Result<(), CompilerError> {
+    lowerer.meter.nodes(1)?;
+    push(
+        lowerer.meter,
+        &mut lowerer.completed,
+        &mut lowerer.capacity.completed,
+        walk::Built::Expr(ExprId(91)),
+    )?;
+    for _ in 0..count {
+        lowerer.meter.nodes(1)?;
+        push(
+            lowerer.meter,
+            &mut lowerer.completed,
+            &mut lowerer.capacity.completed,
+            walk::Built::Stmt(None),
+        )?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -353,29 +377,6 @@ fn draining_children_matches_copied_lowering_and_removes_only_temporary_storage(
         adjusted.storage -= removed;
         assert_eq!(new_usage, adjusted);
     }
-}
-
-fn seed_finished_children(
-    lowerer: &mut Lowerer<'_, '_, '_>,
-    count: usize,
-) -> Result<(), CompilerError> {
-    lowerer.meter.nodes(1)?;
-    push(
-        lowerer.meter,
-        &mut lowerer.completed,
-        &mut lowerer.capacity.completed,
-        walk::Built::Expr(ExprId(91)),
-    )?;
-    for _ in 0..count {
-        lowerer.meter.nodes(1)?;
-        push(
-            lowerer.meter,
-            &mut lowerer.completed,
-            &mut lowerer.capacity.completed,
-            walk::Built::Stmt(None),
-        )?;
-    }
-    Ok(())
 }
 
 #[test]

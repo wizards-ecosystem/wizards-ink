@@ -152,12 +152,6 @@ impl NativeIntMap {
         self.data.dense.is_empty() && self.data.sparse.is_empty()
     }
 
-    fn sync(&mut self, len: usize) {
-        Rc::get_mut(&mut self.data)
-            .expect("dirty native maps are unique")
-            .sync_len(len);
-    }
-
     pub(super) fn into_map(mut self) -> Heap<WzMap> {
         let mut map = WzMap::default();
         for (key, value) in &self.data.entries {
@@ -171,6 +165,12 @@ impl NativeIntMap {
             crate::interp::heap::record_cow_clone(map.len());
             Heap::new(map)
         }
+    }
+
+    fn sync(&mut self, len: usize) {
+        Rc::get_mut(&mut self.data)
+            .expect("dirty native maps are unique")
+            .sync_len(len);
     }
 }
 
@@ -341,24 +341,6 @@ impl PackedAggregate {
         Rc::get_mut(&mut self.storage).map(|storage| &mut storage.nodes)
     }
 
-    fn sync(&mut self, len: usize, root: usize) {
-        let nodes = self
-            .nodes_mut()
-            .expect("dirty packed aggregates are unique");
-        assert!(
-            (nodes.len()..=nodes.capacity()).contains(&len),
-            "packed aggregate length stays within its initialized append window"
-        );
-        if len > nodes.len() {
-            // SAFETY: JIT-only. The JIT initializes every node below `len`
-            // before publishing it; the assertion bounds that append window by
-            // this unique Vec's capacity.
-            unsafe { nodes.set_len(len) };
-        }
-        assert!(root < len, "a packed aggregate root is an initialized node");
-        self.root = u32::try_from(root).expect("a packed aggregate root fits its handle");
-    }
-
     pub(super) fn into_value(self) -> GuestValue {
         let mut chain = Vec::new();
         let mut at = Some(self.root);
@@ -381,12 +363,24 @@ impl PackedAggregate {
         }
         value.expect("a packed aggregate has a root")
     }
-}
 
-pub(super) fn packed_node_count_fits(current: usize, additional: usize) -> bool {
-    current
-        .checked_add(additional)
-        .is_some_and(|total| u32::try_from(total).is_ok())
+    fn sync(&mut self, len: usize, root: usize) {
+        let nodes = self
+            .nodes_mut()
+            .expect("dirty packed aggregates are unique");
+        assert!(
+            (nodes.len()..=nodes.capacity()).contains(&len),
+            "packed aggregate length stays within its initialized append window"
+        );
+        if len > nodes.len() {
+            // SAFETY: JIT-only. The JIT initializes every node below `len`
+            // before publishing it; the assertion bounds that append window by
+            // this unique Vec's capacity.
+            unsafe { nodes.set_len(len) };
+        }
+        assert!(root < len, "a packed aggregate root is an initialized node");
+        self.root = u32::try_from(root).expect("a packed aggregate root fits its handle");
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -434,21 +428,6 @@ pub(super) struct TreeSchema {
 }
 
 impl TreeSchema {
-    fn new(kind: PackedKind, fields: u32, nested: u32, scalar_fields: u64) -> Self {
-        let (tag, id, variant) = match kind {
-            PackedKind::Struct(id) => (0, id.0, 0),
-            PackedKind::Enum(id, variant) => (1, id.0, variant),
-        };
-        Self {
-            tag,
-            id,
-            variant,
-            fields,
-            nested,
-            scalar_fields,
-        }
-    }
-
     /// An unnested schema whose fields carry `tags`.
     pub(super) fn simple(kind: PackedKind, tags: &[u8]) -> Option<Self> {
         let scalar_fields = tags
@@ -478,6 +457,21 @@ impl TreeSchema {
             0 => PackedKind::Struct(StructId(self.id)),
             1 => PackedKind::Enum(EnumId(self.id), self.variant),
             _ => unreachable!("tree aggregate kind is valid"),
+        }
+    }
+
+    fn new(kind: PackedKind, fields: u32, nested: u32, scalar_fields: u64) -> Self {
+        let (tag, id, variant) = match kind {
+            PackedKind::Struct(id) => (0, id.0, 0),
+            PackedKind::Enum(id, variant) => (1, id.0, variant),
+        };
+        Self {
+            tag,
+            id,
+            variant,
+            fields,
+            nested,
+            scalar_fields,
         }
     }
 }
@@ -521,12 +515,6 @@ impl TreeStorage {
     pub(super) fn can_append(&self, additional: usize) -> bool {
         tree_field_count_fits(self.fields.len(), additional)
     }
-}
-
-pub(super) fn tree_field_count_fits(current: usize, additional: usize) -> bool {
-    current
-        .checked_add(additional)
-        .is_some_and(|total| u32::try_from(total).is_ok())
 }
 
 impl Drop for TreeStorage {
@@ -1002,6 +990,18 @@ impl NativeObject {
             Self::Packed(_) => {}
         }
     }
+}
+
+pub(super) fn packed_node_count_fits(current: usize, additional: usize) -> bool {
+    current
+        .checked_add(additional)
+        .is_some_and(|total| u32::try_from(total).is_ok())
+}
+
+pub(super) fn tree_field_count_fits(current: usize, additional: usize) -> bool {
+    current
+        .checked_add(additional)
+        .is_some_and(|total| u32::try_from(total).is_ok())
 }
 
 #[cfg(test)]

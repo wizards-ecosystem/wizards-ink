@@ -1,6 +1,49 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+
 use line_index::{LineIndex, TextSize, WideEncoding, WideLineCol};
+
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+
+struct IndexBoundary<'control> {
+    control: &'control CompilerControl,
+    calls: std::cell::Cell<usize>,
+    stop: Option<(usize, u8)>,
+}
+
+impl IndexBoundary<'_> {
+    fn step(&self) -> Result<(), CompilerError> {
+        let at = self.calls.get() + 1;
+        self.calls.set(at);
+        if let Some((stop, mode)) = self.stop
+            && at == stop
+        {
+            match mode {
+                0 => return Err(self.control.stop_error(CompilerError::Invalidated)),
+                1 => {
+                    self.control.cancel_handle().cancel();
+                }
+                _ => panic!("index owner boundary"),
+            }
+        }
+        self.control.poll()
+    }
+}
+
+impl Budget for IndexBoundary<'_> {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.step()?;
+        self.control.charge(usage)
+    }
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.step()
+    }
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+    fn overflow_error(&self) -> CompilerError {
+        self.control.stop_error(self.control.budget_error())
+    }
+}
 
 fn control(work: u64, storage: u64) -> CompilerControl {
     CompilerControl::new(
@@ -291,47 +334,6 @@ fn interval_indices_match_exhaustive_inclusive_smallest_and_later_ties() {
         );
     }
     assert_eq!(index.at(&control, 7).unwrap(), Some(5));
-}
-
-struct IndexBoundary<'control> {
-    control: &'control CompilerControl,
-    calls: std::cell::Cell<usize>,
-    stop: Option<(usize, u8)>,
-}
-
-impl IndexBoundary<'_> {
-    fn step(&self) -> Result<(), CompilerError> {
-        let at = self.calls.get() + 1;
-        self.calls.set(at);
-        if let Some((stop, mode)) = self.stop
-            && at == stop
-        {
-            match mode {
-                0 => return Err(self.control.stop_error(CompilerError::Invalidated)),
-                1 => {
-                    self.control.cancel_handle().cancel();
-                }
-                _ => panic!("index owner boundary"),
-            }
-        }
-        self.control.poll()
-    }
-}
-
-impl Budget for IndexBoundary<'_> {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.step()?;
-        self.control.charge(usage)
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.step()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.stop_error(self.control.budget_error())
-    }
 }
 
 #[test]

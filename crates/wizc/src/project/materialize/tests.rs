@@ -1,6 +1,8 @@
 use super::*;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerRequest};
+
 use std::sync::Arc;
+
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerRequest};
 
 #[test]
 fn owned_module_copies_bill_text_and_references_and_preserve_the_assembly() {

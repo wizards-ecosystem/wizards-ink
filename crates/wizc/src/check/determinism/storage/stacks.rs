@@ -1,12 +1,13 @@
+use crate::check::determinism::Site;
+use crate::check::types::{FnId, Ty};
+use crate::compiler_control::materialize::{Budget, RetirementPermit};
+use crate::compiler_control::{CompilerError, materialize};
+
 use super::{
     CleanupNominal, FnStackId, FnStackNode, NominalStackId, NominalStackNode, ReturnFrame,
     ReturnStackId, Segment, SiteStackId, SiteStackNode, TrieRoot, TypeRef, TypeStackId,
     TypeStackNode, ValueId, ValueListId, Workspace,
 };
-use crate::check::determinism::Site;
-use crate::check::types::{FnId, Ty};
-use crate::compiler_control::materialize::{Budget, RetirementPermit};
-use crate::compiler_control::{CompilerError, materialize};
 
 impl<'paths> Workspace<'paths> {
     pub(crate) fn return_frame_push(

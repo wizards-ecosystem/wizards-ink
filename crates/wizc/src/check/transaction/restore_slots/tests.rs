@@ -1,6 +1,7 @@
+use super::*;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 
-use super::*;
 use crate::check::infer::TableStorage;
 use crate::check::transaction::retire::Retirement;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
@@ -10,15 +11,10 @@ thread_local! {
     static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
 }
 
-struct Allocator;
+#[global_allocator]
+static ALLOCATOR: Allocator = Allocator;
 
-fn record_allocation() {
-    let _ = ALLOCATIONS.try_with(|allocations| {
-        if let Some(count) = allocations.get() {
-            allocations.set(Some(count.saturating_add(1)));
-        }
-    });
-}
+struct Allocator;
 
 // SAFETY: accounting cannot unwind; every call preserves `System`'s contract.
 unsafe impl GlobalAlloc for Allocator {
@@ -46,15 +42,20 @@ unsafe impl GlobalAlloc for Allocator {
     }
 }
 
-#[global_allocator]
-static ALLOCATOR: Allocator = Allocator;
-
 struct Recording;
 
 impl Drop for Recording {
     fn drop(&mut self) {
         ALLOCATIONS.with(|allocations| allocations.set(None));
     }
+}
+
+fn record_allocation() {
+    let _ = ALLOCATIONS.try_with(|allocations| {
+        if let Some(count) = allocations.get() {
+            allocations.set(Some(count.saturating_add(1)));
+        }
+    });
 }
 
 fn measure(run: impl FnOnce()) -> usize {

@@ -1,3 +1,10 @@
+mod collections;
+mod construction;
+mod field_paths;
+mod tasks;
+
+use super::*;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -11,13 +18,6 @@ use crate::native::objects::NativeStartedTask;
 use crate::native::tasks::{NativeScalarTask, ScalarClosurePlan};
 use crate::native::{NativeChunk, NativeProgram, SLOT_INT, continuation};
 use crate::vm::code::{BodyId, Mode as OperandMode, Op, Operand, Place, Proj, Root, ScalarType};
-
-use super::*;
-
-mod collections;
-mod construction;
-mod field_paths;
-mod tasks;
 
 pub(super) const BOX: StructId = StructId(77);
 pub(super) const WRAPPER: StructId = StructId(78);

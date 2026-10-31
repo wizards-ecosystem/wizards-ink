@@ -1,31 +1,10 @@
 use super::*;
-use crate::compiler_control::materialize::Budget;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-fn control(work: u64, storage: u64) -> CompilerControl {
-    CompilerControl::new(
-        CompilerLimits {
-            work,
-            storage,
-            ..CompilerLimits::V1
-        }
-        .validate()
-        .unwrap(),
-    )
-}
-
-fn assert_usage(control: &CompilerControl, work: u64, storage: u64) {
-    assert_eq!(
-        control.usage(),
-        CompilerUsage {
-            work,
-            storage,
-            ..CompilerUsage::default()
-        }
-    );
-}
+use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 #[derive(Clone, Copy)]
 enum PollStop {
@@ -93,6 +72,78 @@ impl Budget for StopAtPoll {
     }
 }
 
+struct StopAtAdmission {
+    control: CompilerControl,
+    at: usize,
+    admissions: Cell<usize>,
+    panic: bool,
+}
+
+impl StopAtAdmission {
+    fn new(at: usize, panic: bool) -> Self {
+        Self {
+            control: CompilerControl::new(CompilerProfile::default()),
+            at,
+            admissions: Cell::new(0),
+            panic,
+        }
+    }
+}
+
+impl Budget for StopAtAdmission {
+    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
+        self.control.charge(usage)
+    }
+
+    fn poll(&self) -> Result<(), CompilerError> {
+        self.control.poll()
+    }
+
+    fn stop_error(&self, error: CompilerError) -> CompilerError {
+        self.control.stop_error(error)
+    }
+
+    fn overflow_error(&self) -> CompilerError {
+        self.control.overflow_error()
+    }
+
+    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
+        self.control.admit_retirement(work)?;
+        let admissions = self.admissions.get() + 1;
+        self.admissions.set(admissions);
+        if admissions == self.at {
+            if self.panic {
+                panic!("producer panic after retirement admission");
+            }
+            self.control.cancel_handle().cancel();
+        }
+        Ok(())
+    }
+}
+
+fn control(work: u64, storage: u64) -> CompilerControl {
+    CompilerControl::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+fn assert_usage(control: &CompilerControl, work: u64, storage: u64) {
+    assert_eq!(
+        control.usage(),
+        CompilerUsage {
+            work,
+            storage,
+            ..CompilerUsage::default()
+        }
+    );
+}
+
 fn admitted_map(budget: &StopAtPoll) -> Result<Ty, CompilerError> {
     let meter = Controlled(budget);
     let key = leaf(&meter, || Ty::Int)?;
@@ -105,6 +156,23 @@ fn admitted_function(budget: &StopAtPoll) -> Result<Ty, CompilerError> {
     let params = vector(&meter)?;
     let ret = leaf(&meter, || Ty::Bool)?;
     function(&meter, params, ret, crate::check::types::Row::free())
+}
+
+fn map_signature_check(control: &CompilerControl) -> Vec<SignatureTypeCheck> {
+    let meter = Controlled(control);
+    let mut checks = vector(&meter).unwrap();
+    let check = record(&meter, || {
+        Ok(SignatureTypeCheck::MapKey {
+            key: leaf(&meter, || Ty::Int)?,
+            bounds: vector(&meter)?,
+            names: vector(&meter)?,
+            span: Span::new(0, 0),
+        })
+    })
+    .unwrap();
+    meter.grow(&mut checks, &mut 0, 1).unwrap();
+    checks.push(check);
+    checks
 }
 
 #[test]
@@ -459,55 +527,6 @@ fn world_construction_and_orderly_retirement_have_exact_aggregate_boundaries() {
     }
 }
 
-struct StopAtAdmission {
-    control: CompilerControl,
-    at: usize,
-    admissions: Cell<usize>,
-    panic: bool,
-}
-
-impl StopAtAdmission {
-    fn new(at: usize, panic: bool) -> Self {
-        Self {
-            control: CompilerControl::new(CompilerProfile::default()),
-            at,
-            admissions: Cell::new(0),
-            panic,
-        }
-    }
-}
-
-impl Budget for StopAtAdmission {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        let admissions = self.admissions.get() + 1;
-        self.admissions.set(admissions);
-        if admissions == self.at {
-            if self.panic {
-                panic!("producer panic after retirement admission");
-            }
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-}
-
 #[test]
 fn partial_world_unwind_uses_admission_without_new_charges() {
     let cancelled = StopAtAdmission::new(20, false);
@@ -524,23 +543,6 @@ fn partial_world_unwind_uses_admission_without_new_charges() {
     let panic_usage = panicking.control.usage();
     assert_eq!(panicking.admissions.get(), 20);
     assert_eq!(panicking.control.usage(), panic_usage);
-}
-
-fn map_signature_check(control: &CompilerControl) -> Vec<SignatureTypeCheck> {
-    let meter = Controlled(control);
-    let mut checks = vector(&meter).unwrap();
-    let check = record(&meter, || {
-        Ok(SignatureTypeCheck::MapKey {
-            key: leaf(&meter, || Ty::Int)?,
-            bounds: vector(&meter)?,
-            names: vector(&meter)?,
-            span: Span::new(0, 0),
-        })
-    })
-    .unwrap();
-    meter.grow(&mut checks, &mut 0, 1).unwrap();
-    checks.push(check);
-    checks
 }
 
 #[test]
