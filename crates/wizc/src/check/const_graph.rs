@@ -114,7 +114,7 @@ impl Dfs {
                         budget.work(1)?;
                         self.pending.last_mut().expect("a parent constant frame").1 += 1;
                     }
-                    _ => unreachable!(),
+                    _ => unreachable!("a constant visit state"),
                 }
                 continue;
             }

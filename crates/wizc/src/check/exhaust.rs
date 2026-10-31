@@ -2,6 +2,7 @@
 //! and unreachable-arm detection. Guarded arms never count toward coverage.
 
 mod patterns;
+mod useful;
 
 use std::collections::HashMap;
 
@@ -15,6 +16,8 @@ use crate::compiler_control::materialize::{self, Budget};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::numeric::{Exact, IntKind};
 use crate::span::Span;
+
+use useful::{UsefulSearch, UsefulTask};
 
 const WORKSPACE_ARENAS: u64 = 18;
 const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
@@ -192,7 +195,7 @@ struct Context<'world> {
     world: &'world World,
     module: ModuleId,
     ast: &'world ast::Module,
-    pat_res: &'world HashMap<PatId, PatRes>,
+    pat_resolutions: &'world HashMap<PatId, PatRes>,
 }
 
 impl<'world> Context<'world> {
@@ -221,206 +224,19 @@ impl<'world> Context<'world> {
             types,
         })?;
         let mut result = None;
-
-        while let Some(task) = workspace.useful_pending.pop_transferred(budget)? {
+        let mut search = UsefulSearch {
+            context: self,
+            workspace,
+            budget,
+        };
+        while let Some(task) = search.workspace.useful_pending.pop_transferred(budget)? {
             budget.work(1)?;
             budget.poll()?;
-            let step = self.run_task(workspace, task.as_ref(), &mut result, budget);
+            let step = search.run_task(task.as_ref(), &mut result);
             task.finish_in(budget, step)?;
         }
         budget.poll()?;
         Ok(result)
-    }
-
-    fn run_task(
-        &self,
-        workspace: &mut Workspace<'world>,
-        task: &UsefulTask<'world>,
-        result: &mut UsefulResult,
-        budget: &dyn Budget,
-    ) -> Result<(), CompilerError> {
-        match task {
-            UsefulTask::Eval {
-                rows,
-                patterns,
-                types,
-            } => {
-                *result = None;
-                let Some(pattern_head) = workspace.pattern_seq(*patterns).copied() else {
-                    if rows.len == 0 {
-                        budget.work(1)?;
-                        budget.poll()?;
-                        *result = Some(None);
-                    }
-                    return Ok(());
-                };
-                let type_head = workspace
-                    .type_seq(*types)
-                    .copied()
-                    .expect("a type for every pattern column");
-                let rows = self.expand_heads(workspace, *rows, budget)?;
-                match *workspace.pattern(pattern_head.head) {
-                    DPat::Or(alternatives) => workspace.push_task(budget, || UsefulTask::TryOr {
-                        rows,
-                        patterns: *patterns,
-                        types: *types,
-                        alternatives,
-                        next: 0,
-                    }),
-                    DPat::Ctor(ctor, args) => {
-                        if let DCtor::Range(lo, hi) = ctor {
-                            let ranges = self.head_ranges(workspace, rows, budget)?;
-                            let atoms = self.atoms(workspace, ranges, (lo, hi), budget)?;
-                            return workspace.push_task(budget, || UsefulTask::TryRanges {
-                                rows,
-                                tail_patterns: pattern_head.tail,
-                                tail_types: type_head.tail,
-                                atoms,
-                                next: 0,
-                            });
-                        }
-                        let sub = self.sub_types(workspace, type_head.head, ctor, budget)?;
-                        let spec =
-                            self.specialize_matrix(workspace, rows, ctor, sub.len, budget)?;
-                        let patterns = workspace.prepend_pattern_segment(
-                            budget,
-                            args,
-                            pattern_head.tail,
-                            sub.len,
-                        )?;
-                        let types = workspace.prepend_stored_types(budget, sub, type_head.tail)?;
-                        workspace.push_task(budget, || UsefulTask::Wrap {
-                            ty: type_head.head,
-                            ctor,
-                            arity: sub.len,
-                        })?;
-                        workspace.push_task(budget, || UsefulTask::Eval {
-                            rows: spec,
-                            patterns,
-                            types,
-                        })
-                    }
-                    DPat::Wild => self.run_wild(workspace, rows, pattern_head, type_head, budget),
-                }
-            }
-            UsefulTask::Prefix(render) => {
-                if let Some(tail) = *result {
-                    *result = Some(workspace.prefix_witness(self, budget, *render, tail)?);
-                }
-                Ok(())
-            }
-            UsefulTask::Missing { ty, ctor, arity } => {
-                if let Some(tail) = *result {
-                    let mut fields = tail;
-                    for _ in 0..*arity {
-                        budget.work(1)?;
-                        fields =
-                            workspace.prefix_witness(self, budget, Render::Static("_"), fields)?;
-                    }
-                    *result =
-                        Some(workspace.wrap_witness(self, budget, *ty, *ctor, *arity, fields)?);
-                }
-                Ok(())
-            }
-            UsefulTask::Wrap { ty, ctor, arity } => {
-                if let Some(fields) = *result {
-                    *result =
-                        Some(workspace.wrap_witness(self, budget, *ty, *ctor, *arity, fields)?);
-                }
-                Ok(())
-            }
-            UsefulTask::TryOr {
-                rows,
-                patterns,
-                types,
-                alternatives,
-                next,
-            } => {
-                if result.is_some() || *next == alternatives.len {
-                    return Ok(());
-                }
-                let alternative = workspace.pattern_edge(*alternatives, *next);
-                workspace.push_task(budget, || UsefulTask::TryOr {
-                    rows: *rows,
-                    patterns: *patterns,
-                    types: *types,
-                    alternatives: *alternatives,
-                    next: next + 1,
-                })?;
-                let tail = workspace
-                    .pattern_seq(*patterns)
-                    .expect("an or-pattern head")
-                    .tail;
-                let patterns = workspace.prepend_pattern(budget, alternative, tail)?;
-                workspace.push_task(budget, || UsefulTask::Eval {
-                    rows: *rows,
-                    patterns,
-                    types: *types,
-                })
-            }
-            UsefulTask::TryFinite {
-                rows,
-                tail_patterns,
-                tail_types,
-                ty,
-                domain,
-                next,
-            } => {
-                if result.is_some() || *next == domain.len() {
-                    return Ok(());
-                }
-                let ctor = domain.ctor(*next, budget)?;
-                let sub = self.sub_types(workspace, *ty, ctor, budget)?;
-                let spec = self.specialize_matrix(workspace, *rows, ctor, sub.len, budget)?;
-                workspace.push_task(budget, || UsefulTask::TryFinite {
-                    rows: *rows,
-                    tail_patterns: *tail_patterns,
-                    tail_types: *tail_types,
-                    ty: *ty,
-                    domain: *domain,
-                    next: next + 1,
-                })?;
-                workspace.push_task(budget, || UsefulTask::Wrap {
-                    ty: *ty,
-                    ctor,
-                    arity: sub.len,
-                })?;
-                let patterns = workspace.prepend_wild_patterns(budget, sub.len, *tail_patterns)?;
-                let types = workspace.prepend_stored_types(budget, sub, *tail_types)?;
-                workspace.push_task(budget, || UsefulTask::Eval {
-                    rows: spec,
-                    patterns,
-                    types,
-                })
-            }
-            UsefulTask::TryRanges {
-                rows,
-                tail_patterns,
-                tail_types,
-                atoms,
-                next,
-            } => {
-                if result.is_some() || *next == atoms.len {
-                    return Ok(());
-                }
-                let atom = workspace.range_values.values[atoms.start + next];
-                let ctor = DCtor::Range(atom.0, atom.1);
-                let spec = self.specialize_matrix(workspace, *rows, ctor, 0, budget)?;
-                workspace.push_task(budget, || UsefulTask::TryRanges {
-                    rows: *rows,
-                    tail_patterns: *tail_patterns,
-                    tail_types: *tail_types,
-                    atoms: *atoms,
-                    next: next + 1,
-                })?;
-                workspace.push_task(budget, || UsefulTask::Prefix(Render::Int(atom.0)))?;
-                workspace.push_task(budget, || UsefulTask::Eval {
-                    rows: spec,
-                    patterns: *tail_patterns,
-                    types: *tail_types,
-                })
-            }
-        }
     }
 
     fn expand_heads(
@@ -907,55 +723,6 @@ enum Domain {
     Opaque,
 }
 
-#[derive(Clone, Copy)]
-enum UsefulTask<'render> {
-    Eval {
-        rows: Segment,
-        patterns: PatternSeqId,
-        types: TypeSeqId,
-    },
-    Prefix(Render<'render>),
-    Missing {
-        ty: TypeRef<'render>,
-        ctor: DCtor<'render>,
-        arity: usize,
-    },
-    Wrap {
-        ty: TypeRef<'render>,
-        ctor: DCtor<'render>,
-        arity: usize,
-    },
-    TryOr {
-        rows: Segment,
-        patterns: PatternSeqId,
-        types: TypeSeqId,
-        alternatives: Segment,
-        next: usize,
-    },
-    TryFinite {
-        rows: Segment,
-        tail_patterns: PatternSeqId,
-        tail_types: TypeSeqId,
-        ty: TypeRef<'render>,
-        domain: FiniteDomain,
-        next: usize,
-    },
-    TryRanges {
-        rows: Segment,
-        tail_patterns: PatternSeqId,
-        tail_types: TypeSeqId,
-        atoms: Segment,
-        next: usize,
-    },
-}
-
-impl retire::Retirement for UsefulTask<'_> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
-
 struct Workspace<'patterns> {
     patterns: Arena<DPat<'patterns>>,
     pattern_edges: Arena<PatternId>,
@@ -1149,7 +916,7 @@ impl<'patterns> Workspace<'patterns> {
 
     fn push_text(
         &mut self,
-        cx: &Context<'patterns>,
+        context: &Context<'patterns>,
         budget: &dyn Budget,
         render: Render<'patterns>,
         fields: WitnessId,
@@ -1158,7 +925,9 @@ impl<'patterns> Workspace<'patterns> {
         let index = self.texts.prepare_slot(budget)?;
         budget.nodes(1)?;
         let mut text = retire::admit(budget, 1, String::new)?;
-        if let Err(error) = self.render_into(cx, budget, &mut text, render, fields, field_count) {
+        if let Err(error) =
+            self.render_into(context, budget, &mut text, render, fields, field_count)
+        {
             return retire::finish(budget, text, Err(error));
         }
         if let Err(error) = budget.poll() {
@@ -1171,7 +940,7 @@ impl<'patterns> Workspace<'patterns> {
 
     fn render_into(
         &self,
-        cx: &Context<'patterns>,
+        context: &Context<'patterns>,
         budget: &dyn Budget,
         output: &mut String,
         render: Render<'patterns>,
@@ -1208,7 +977,7 @@ impl<'patterns> Workspace<'patterns> {
                         Ty::Enum(id, _) => *id,
                         _ => EnumId(0),
                     };
-                    let info = cx.world.enum_info(enm);
+                    let info = context.world.enum_info(enm);
                     let name = &info.variants[index as usize].0;
                     let labels = info.variant_labels(index);
                     materialize::append_text(budget, output, &mut capacity, name)?;
@@ -1232,7 +1001,7 @@ impl<'patterns> Workspace<'patterns> {
                 }
                 DCtor::Product => {
                     if let Ty::Struct(id, _) = self.ty(ty) {
-                        let name = &cx.world.struct_info(*id).name;
+                        let name = &context.world.struct_info(*id).name;
                         materialize::append_text(budget, output, &mut capacity, name)?;
                         if self.fields_are_wild(budget, fields, field_count)? {
                             materialize::append_text(budget, output, &mut capacity, "(..)")?;
@@ -1296,12 +1065,12 @@ impl<'patterns> Workspace<'patterns> {
 
     fn prefix_witness(
         &mut self,
-        cx: &Context<'patterns>,
+        context: &Context<'patterns>,
         budget: &dyn Budget,
         render: Render<'patterns>,
         tail: WitnessId,
     ) -> Result<WitnessId, CompilerError> {
-        let text = self.push_text(cx, budget, render, None, 0)?;
+        let text = self.push_text(context, budget, render, None, 0)?;
         self.witnesses
             .push_shallow(budget, || Witness { text, tail })
             .map(Some)
@@ -1309,7 +1078,7 @@ impl<'patterns> Workspace<'patterns> {
 
     fn wrap_witness(
         &mut self,
-        cx: &Context<'patterns>,
+        context: &Context<'patterns>,
         budget: &dyn Budget,
         ty: TypeRef<'patterns>,
         ctor: DCtor<'patterns>,
@@ -1327,7 +1096,7 @@ impl<'patterns> Workspace<'patterns> {
             count += 1;
         }
         budget.poll()?;
-        let text = self.push_text(cx, budget, Render::Ctor { ty, ctor }, fields, count)?;
+        let text = self.push_text(context, budget, Render::Ctor { ty, ctor }, fields, count)?;
         self.witnesses
             .push_shallow(budget, || Witness { text, tail })
             .map(Some)
@@ -1401,7 +1170,7 @@ pub(in crate::check) fn check_match<'world>(
     world: &'world World,
     module: ModuleId,
     ast: &'world ast::Module,
-    pat_res: &'world HashMap<PatId, PatRes>,
+    pat_resolutions: &'world HashMap<PatId, PatRes>,
     input: MatchInput<'world>,
     budget: &dyn Budget,
 ) -> Result<retire::Transferred<Vec<Diagnostic>>, CompilerError> {
@@ -1410,13 +1179,13 @@ pub(in crate::check) fn check_match<'world>(
         Ok(workspace) => workspace,
         Err(error) => return Err(reject_diagnostics(budget, diagnostics, error)),
     };
-    let cx = Context {
+    let context = Context {
         world,
         module,
         ast,
-        pat_res,
+        pat_resolutions,
     };
-    let result = check_match_in(&cx, input, budget, &mut workspace, &mut diagnostics);
+    let result = check_match_in(&context, input, budget, &mut workspace, &mut diagnostics);
     match retire::finish(budget, workspace, result) {
         Ok(()) => Ok(diagnostics.finish()),
         Err(error) => Err(reject_diagnostics(budget, diagnostics, error)),
@@ -1463,7 +1232,7 @@ fn reject_diagnostics(
 }
 
 fn check_match_in<'context>(
-    cx: &Context<'context>,
+    context: &Context<'context>,
     input: MatchInput<'context>,
     budget: &dyn Budget,
     workspace: &mut Workspace<'context>,
@@ -1479,7 +1248,7 @@ fn check_match_in<'context>(
     for arm in arms {
         budget.work(1)?;
         budget.poll()?;
-        if cx.marked(workspace, arm.pat, budget)? {
+        if context.marked(workspace, arm.pat, budget)? {
             return Ok(());
         }
     }
@@ -1487,10 +1256,10 @@ fn check_match_in<'context>(
     for (index, arm) in arms.iter().enumerate() {
         budget.work(1)?;
         budget.poll()?;
-        let pat = cx.normalize(workspace, arm.pat, budget)?;
-        let arm_span = cx.ast.pat(arm.pat).span;
+        let pat = context.normalize(workspace, arm.pat, budget)?;
+        let arm_span = context.ast.pat(arm.pat).span;
         let roots = workspace.coverage_segment(budget)?;
-        let useful = cx.useful(workspace, roots, pat, TypeRef::Input(scrutinee), budget)?;
+        let useful = context.useful(workspace, roots, pat, TypeRef::Input(scrutinee), budget)?;
         let written = matches!(source, ast::MatchSource::Match) || index == 0;
         if useful.is_none() && written {
             let diagnostic = retire::diagnostic(
@@ -1504,7 +1273,7 @@ fn check_match_in<'context>(
             )?;
             diagnostics.push(budget, diagnostic)?;
         } else if useful.is_none() {
-            let pattern = cx.ast.pat(arms[0].pat).span;
+            let pattern = context.ast.pat(arms[0].pat).span;
             let diagnostic = if matches!(source, ast::MatchSource::WhileLet) {
                 retire::diagnostic(
                     budget,
@@ -1538,7 +1307,7 @@ fn check_match_in<'context>(
 
     let wild = workspace.wild(budget)?;
     let roots = workspace.coverage_segment(budget)?;
-    let witness = cx.useful(workspace, roots, wild, TypeRef::Input(scrutinee), budget)?;
+    let witness = context.useful(workspace, roots, wild, TypeRef::Input(scrutinee), budget)?;
     if let Some(Some(witness)) = witness {
         let missing = workspace.witness_text(witness);
         let diagnostic = retire::diagnostic(

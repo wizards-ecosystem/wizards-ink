@@ -524,9 +524,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
     diagnostics.finish_in(&budget, Ok(())).unwrap();
 }
 
-/// An interface names a type-level contract and its requirements are
-/// functions; a conformance declares only its parameters, because its target
-/// is a type declared elsewhere.
+// A conformance declares only its parameters: its target is declared elsewhere.
 #[test]
 fn interface_and_conformance_names_are_checked_where_they_are_declared() {
     let mut module = ast::Module::default();

@@ -71,7 +71,7 @@ fn missing_and_ambient_main_have_exact_controlled_admission() {
         .unwrap()
         .into_inner()
         .unwrap();
-    assert_eq!(main.function, super::super::types::FnId(0));
+    assert_eq!(main.function, crate::check::types::FnId(0));
     assert!(matches!(main.abi, MainAbi::Ambient));
     assert_eq!(
         exact.usage(),
@@ -95,7 +95,7 @@ fn missing_and_ambient_main_have_exact_controlled_admission() {
 #[test]
 fn caps_abi_uses_nominal_identity_and_by_value_admission() {
     let (mut world, entry) = world_with_main(1);
-    world.fns[0].params.push(super::super::world::ParamSig {
+    world.fns[0].params.push(crate::check::world::ParamSig {
         label: None,
         pattern: ast::PatId(0),
         inout: false,

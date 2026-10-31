@@ -1,6 +1,11 @@
-use crate::ast::PatKind;
+use crate::ast::{PatId, PatKind};
+use crate::check::PatRes;
+use crate::check::transaction::retire;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+use crate::numeric::Exact;
 
-use super::*;
+use super::{Context, DCtor, DPat, PatternId, Segment, Workspace};
 
 #[derive(Clone, Copy)]
 pub(super) enum Normalize<'ctor> {
@@ -48,7 +53,7 @@ impl<'world> Context<'world> {
                     Ok(())
                 }
                 // A path the checker could not resolve was reported where it is written.
-                PatKind::Path { .. } if !self.pat_res.contains_key(pat.as_ref()) => {
+                PatKind::Path { .. } if !self.pat_resolutions.contains_key(pat.as_ref()) => {
                     found = true;
                     Ok(())
                 }
@@ -236,7 +241,7 @@ impl<'world> Context<'world> {
             PatKind::Path { .. } => {
                 budget.lookup(4)?;
                 budget.poll()?;
-                match self.pat_res.get(&pat) {
+                match self.pat_resolutions.get(&pat) {
                     Some(PatRes::Binding(_)) | None => {
                         let pattern = workspace.wild(budget)?;
                         workspace

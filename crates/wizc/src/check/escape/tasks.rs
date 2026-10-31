@@ -1,20 +1,5 @@
 //! Which task handles outlive the scope that started their task.
-//!
-//! A task's result belongs to its scope, which closes what no join took as
-//! it exits, so a handle used after that finds nothing to join. Every value
-//! here carries a region: the depth of the innermost scope whose tasks it may
-//! hold a handle to, or zero when it holds none from this body. A `spawn` has
-//! the depth of its scope; a name has its binding's region; anything else has
-//! the largest region of what it is made from, unless its type is `Data` and
-//! so holds no handle. A handle escapes where a value meets an owner that
-//! outlives its region: the value of the `scope` itself, a binding declared
-//! outside it (assigned, or written through `&` or a mutating method), or a
-//! `return` or `try` out of the body.
-//!
-//! A `let` takes the region of its value, a `var` the depth it is declared
-//! at, and a closure parameter the depth the closure is written at, so one
-//! pass in program order is enough. A handle a callee stores through a
-//! callback it was given is not seen here; joining it fails at run time.
+//! Every value carries a region: the depth of the innermost scope whose tasks it may hold.
 
 use crate::ast::{self, Block, ExprId, ExprKind, PatId, PatKind, StmtKind};
 use crate::check::traits::{self, Trait};
@@ -581,20 +566,7 @@ impl<'budget> Walk<'budget, '_> {
                 };
                 self.push_value(region)?;
             }
-            ExprKind::Str(parts) => {
-                let mut count = 0u32;
-                self.steps.push(|| Step::Carried(expr))?;
-                let join = self.steps.values.as_slice().len();
-                self.steps.push(|| Step::Join(0))?;
-                for part in parts.iter().rev() {
-                    self.budget.work(1)?;
-                    if let ast::StrPart::Hole { expr, .. } = part {
-                        count += 1;
-                        self.steps.push(|| Step::Expr(*expr))?;
-                    }
-                }
-                self.steps.values.as_mut_slice()[join] = Step::Join(count);
-            }
+            ExprKind::Str(parts) => self.string(expr, parts)?,
             ExprKind::Field { base, .. } => self.parts(expr, std::iter::once(*base))?,
             ExprKind::Index { base, index } => self.parts(expr, [*base, *index].into_iter())?,
             ExprKind::Range { start, end, .. } => self.parts(expr, [*start, *end].into_iter())?,
@@ -604,39 +576,9 @@ impl<'budget> Walk<'budget, '_> {
             ExprKind::List(items) | ExprKind::Tuple(items) => {
                 self.parts(expr, items.iter().copied())?
             }
-            ExprKind::MapLit(entries) => {
-                self.steps.push(|| Step::Carried(expr))?;
-                let count =
-                    u32::try_from(entries.len() * 2).map_err(|_| self.budget.overflow_error())?;
-                self.steps.push(|| Step::Join(count))?;
-                for &(key, value) in entries.iter().rev() {
-                    self.budget.work(1)?;
-                    self.steps.push(|| Step::Expr(value))?;
-                    self.steps.push(|| Step::Expr(key))?;
-                }
-            }
-            ExprKind::Call { callee, args, .. } => {
-                let count =
-                    u32::try_from(args.len() + 1).map_err(|_| self.budget.overflow_error())?;
-                self.steps.push(|| Step::Carried(expr))?;
-                self.steps.push(|| Step::Call(expr, count))?;
-                for arg in args.iter().rev() {
-                    self.budget.work(1)?;
-                    self.steps.push(|| Step::Expr(arg.value))?;
-                }
-                self.steps.push(|| Step::Expr(*callee))?;
-            }
-            ExprKind::MethodCall { base, args, .. } => {
-                let count =
-                    u32::try_from(args.len() + 1).map_err(|_| self.budget.overflow_error())?;
-                self.steps.push(|| Step::Carried(expr))?;
-                self.steps.push(|| Step::Call(expr, count))?;
-                for arg in args.iter().rev() {
-                    self.budget.work(1)?;
-                    self.steps.push(|| Step::Expr(arg.value))?;
-                }
-                self.steps.push(|| Step::Expr(*base))?;
-            }
+            ExprKind::MapLit(entries) => self.map_literal(expr, entries)?,
+            ExprKind::Call { callee, args, .. } => self.schedule_call(expr, *callee, args)?,
+            ExprKind::MethodCall { base, args, .. } => self.schedule_call(expr, *base, args)?,
             ExprKind::If {
                 cond,
                 then_branch,
@@ -654,23 +596,7 @@ impl<'budget> Walk<'budget, '_> {
             }
             ExprKind::Match {
                 scrutinee, arms, ..
-            } => {
-                let count = u32::try_from(arms.len()).map_err(|_| self.budget.overflow_error())?;
-                self.steps.push(|| Step::Carried(expr))?;
-                self.steps.push(|| Step::Join(count))?;
-                self.steps.push(|| Step::Discard)?;
-                for arm in arms.iter().rev() {
-                    self.budget.work(1)?;
-                    self.steps.push(|| Step::Swap)?;
-                    self.steps.push(|| Step::Expr(arm.body))?;
-                    if let Some(guard) = arm.guard {
-                        self.steps.push(|| Step::Discard)?;
-                        self.steps.push(|| Step::Expr(guard))?;
-                    }
-                    self.steps.push(|| Step::BindArm(arm.pat))?;
-                }
-                self.steps.push(|| Step::Expr(*scrutinee))?;
-            }
+            } => self.match_arms(expr, *scrutinee, arms)?,
             ExprKind::Block(block) => self.block(expr, block)?,
             ExprKind::Closure { params, body, .. } => self.closure(expr, params, *body)?,
             ExprKind::Spawn(thunk) => {
@@ -698,6 +624,77 @@ impl<'budget> Walk<'budget, '_> {
             }
         }
         Ok(())
+    }
+
+    fn string(&mut self, expr: ExprId, parts: &[ast::StrPart]) -> Result<(), CompilerError> {
+        let mut count = 0u32;
+        self.steps.push(|| Step::Carried(expr))?;
+        let join = self.steps.values.as_slice().len();
+        self.steps.push(|| Step::Join(0))?;
+        for part in parts.iter().rev() {
+            self.budget.work(1)?;
+            if let ast::StrPart::Hole { expr, .. } = part {
+                count += 1;
+                self.steps.push(|| Step::Expr(*expr))?;
+            }
+        }
+        self.steps.values.as_mut_slice()[join] = Step::Join(count);
+        Ok(())
+    }
+
+    fn map_literal(
+        &mut self,
+        expr: ExprId,
+        entries: &[(ExprId, ExprId)],
+    ) -> Result<(), CompilerError> {
+        self.steps.push(|| Step::Carried(expr))?;
+        let count = u32::try_from(entries.len() * 2).map_err(|_| self.budget.overflow_error())?;
+        self.steps.push(|| Step::Join(count))?;
+        for &(key, value) in entries.iter().rev() {
+            self.budget.work(1)?;
+            self.steps.push(|| Step::Expr(value))?;
+            self.steps.push(|| Step::Expr(key))?;
+        }
+        Ok(())
+    }
+
+    fn schedule_call(
+        &mut self,
+        expr: ExprId,
+        callee: ExprId,
+        args: &[ast::Arg],
+    ) -> Result<(), CompilerError> {
+        let count = u32::try_from(args.len() + 1).map_err(|_| self.budget.overflow_error())?;
+        self.steps.push(|| Step::Carried(expr))?;
+        self.steps.push(|| Step::Call(expr, count))?;
+        for arg in args.iter().rev() {
+            self.budget.work(1)?;
+            self.steps.push(|| Step::Expr(arg.value))?;
+        }
+        self.steps.push(|| Step::Expr(callee))
+    }
+
+    fn match_arms(
+        &mut self,
+        expr: ExprId,
+        scrutinee: ExprId,
+        arms: &[ast::MatchArm],
+    ) -> Result<(), CompilerError> {
+        let count = u32::try_from(arms.len()).map_err(|_| self.budget.overflow_error())?;
+        self.steps.push(|| Step::Carried(expr))?;
+        self.steps.push(|| Step::Join(count))?;
+        self.steps.push(|| Step::Discard)?;
+        for arm in arms.iter().rev() {
+            self.budget.work(1)?;
+            self.steps.push(|| Step::Swap)?;
+            self.steps.push(|| Step::Expr(arm.body))?;
+            if let Some(guard) = arm.guard {
+                self.steps.push(|| Step::Discard)?;
+                self.steps.push(|| Step::Expr(guard))?;
+            }
+            self.steps.push(|| Step::BindArm(arm.pat))?;
+        }
+        self.steps.push(|| Step::Expr(scrutinee))
     }
 
     fn closure(

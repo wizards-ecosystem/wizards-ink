@@ -1,8 +1,5 @@
-//! A generic function's ownership plan again, as if every type parameter had
-//! `Copy`: what monomorphizing a Copy instantiation would plan. A direct call or
-//! `try` conversion whose type arguments are all `Copy` runs it, and so do the
-//! parameter defaults it evaluates and the closures and tasks its frames create.
-//! Every other path runs the general plan, which holds for every instantiation.
+//! A generic function's ownership plan again, as if every type parameter had `Copy`.
+//! A direct call or `try` conversion with all `Copy` type arguments runs it; others run the general plan.
 
 use std::fmt;
 
@@ -15,7 +12,7 @@ use super::linear::{self, AnalysisResult, Drop};
 use super::replacement::{Node, walk, walk_body};
 use super::traits::{Trait, TraitSet};
 use super::transaction::retire::{self, FixedRetirement, Retirement, Transferred, TransferredVec};
-use super::types::{FnId, ModuleId};
+use super::types::{FnId, ModuleId, Ty};
 use super::world::{FnInfo, STD_MODULES, World};
 use super::{CallTarget, ModuleReferences, ModuleTables};
 
@@ -36,8 +33,7 @@ const VARIANT_SHELL_RETIREMENT_WORK: u64 = 3;
 
 type Result<T> = std::result::Result<T, CompilerError>;
 
-/// A function's Copy plan, or why it has none: declined, or not needed because no
-/// entry of the function is linear only through a type parameter.
+/// A function's Copy plan, or why it has none: declined, or not needed.
 type Planned = std::result::Result<Transferred<Variant>, Option<Decline>>;
 
 pub(super) struct Plan {
@@ -158,8 +154,7 @@ impl Retirement for Variant {
     }
 }
 
-/// A direct call that enters its callee's Copy plan, from a general frame or
-/// from the caller's own Copy plan.
+/// A direct call that enters its callee's Copy plan, from either kind of frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Call {
     module: ModuleId,
@@ -167,8 +162,7 @@ struct Call {
     from_variant: bool,
 }
 
-/// The ownership plan one frame runs: the checker's general tables, or a
-/// function's Copy plan over them.
+/// The ownership plan one frame runs: the general tables, or a Copy plan over them.
 #[derive(Clone, Copy)]
 pub(crate) struct Ownership<'tables> {
     tables: &'tables ModuleTables,
@@ -408,8 +402,8 @@ impl Visitor<'_> {
                     push(budget, &mut self.entries.pats, pat)?;
                 }
             }
-            Node::Stmt(stmt) => {
-                if let StmtKind::RejectedFunction(_) = stmt.kind {
+            Node::Stmt(statement) => {
+                if let StmtKind::RejectedFunction(_) = statement.kind {
                     self.rejected = true;
                     return Ok(false);
                 }
@@ -432,14 +426,11 @@ struct Owner {
 pub enum Decline {
     /// The function holds a node the checker rejected or could not read.
     Unchecked,
-    /// Planning the function for `Copy` reported a diagnostic or needed a temporary
-    /// the general plan does not have.
+    /// Planning for `Copy` reported a diagnostic or needed a temporary the general plan lacks.
     Unplanned,
-    /// A requirement call runs the implementation its dictionary names, which
-    /// the call site does not know.
+    /// A requirement call runs the implementation its dictionary names, unknown at the site.
     Requirement,
-    /// A direct call whose type arguments are all `Copy` names a function
-    /// that declined its Copy plan.
+    /// A direct call with all `Copy` type arguments names a function that declined its plan.
     Callee,
 }
 
@@ -449,6 +440,160 @@ struct Declined {
     module: ModuleId,
     at: ExprId,
     reason: Decline,
+}
+
+/// Finds the calls that enter a Copy plan and the requirement or declined-callee calls that cannot.
+struct CallScan<'scan> {
+    budget: &'scan dyn Budget,
+    world: &'scan World,
+    variants: &'scan [Variant],
+    declined_functions: usize,
+    calls: &'scan mut TransferredVec<Call>,
+    declined: &'scan mut TransferredVec<Declined>,
+}
+
+impl CallScan<'_> {
+    fn collect(
+        &mut self,
+        modules: &[(String, &ast::Module)],
+        tables: &[ModuleTables],
+        owners: &[Owner],
+    ) -> Result<()> {
+        let budget = self.budget;
+        for (index, table) in tables.iter().enumerate() {
+            budget.work(1)?;
+            let module = ModuleId(
+                index
+                    .checked_add(STD_MODULES)
+                    .and_then(|id| u32::try_from(id).ok())
+                    .ok_or_else(|| budget.overflow_error())?,
+            );
+            let ast = modules[index].1;
+            for expr in 0..ast.exprs.len() {
+                budget.lookup(4)?;
+                let body = ExprId(u32::try_from(expr).map_err(|_| budget.overflow_error())?);
+                let Some(info) = table.bodies.get(&body) else {
+                    continue;
+                };
+                budget.lookup(8)?;
+                let own = owner(owners, module, body)
+                    .map(|owner| self.variants[owner.variant as usize].bounds.as_slice());
+                walk_body(budget, ast, body, |node| {
+                    if let Node::Expr(expr) = node
+                        && matches!(
+                            ast.exprs.get(expr.0 as usize).map(|value| &value.kind),
+                            Some(
+                                ExprKind::Call { .. }
+                                    | ExprKind::MethodCall { .. }
+                                    | ExprKind::Try(_)
+                            )
+                        )
+                    {
+                        self.call(module, table, expr, &info.param_bounds, own)?;
+                    }
+                    Ok(true)
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn call(
+        &mut self,
+        module: ModuleId,
+        table: &ModuleTables,
+        expr: ExprId,
+        param_bounds: &[TraitSet],
+        own: Option<&[TraitSet]>,
+    ) -> Result<()> {
+        let budget = self.budget;
+        budget.lookup(4)?;
+        let Some(resolution) = table.call_res.get(&expr) else {
+            return Ok(());
+        };
+        let callee = match resolution.target {
+            CallTarget::Fn(callee) => callee,
+            CallTarget::Requirement { .. } => {
+                return push(
+                    budget,
+                    self.declined,
+                    Declined {
+                        module,
+                        at: expr,
+                        reason: Decline::Requirement,
+                    },
+                );
+            }
+            _ => return Ok(()),
+        };
+        budget.work(1)?;
+        let planned = self
+            .variants
+            .binary_search_by_key(&callee, |variant| variant.function)
+            .is_ok();
+        budget.lookup(4)?;
+        let (Some(args), Some(callee)) = (
+            table.call_type_args.get(&expr),
+            self.world.fns.get(callee.0 as usize),
+        ) else {
+            return Ok(());
+        };
+        if args.len() != callee.bounds.len() {
+            return Ok(());
+        }
+        if !planned {
+            budget.work(1)?;
+            if self.declined.as_slice()[..self.declined_functions]
+                .binary_search_by_key(&(callee.module.0, callee.body.0), |entry| {
+                    (entry.module.0, entry.at.0)
+                })
+                .is_err()
+            {
+                return Ok(());
+            }
+        }
+        let mut general = false;
+        for (bounds, from_variant) in [(Some(param_bounds), false), (own, true)] {
+            let Some(bounds) = bounds else {
+                continue;
+            };
+            let copied = self.all_copied(module, args, bounds)?;
+            general |= copied && !planned;
+            if copied && planned {
+                push(
+                    budget,
+                    self.calls,
+                    Call {
+                        module,
+                        call: expr,
+                        from_variant,
+                    },
+                )?;
+            }
+        }
+        if general {
+            push(
+                budget,
+                self.declined,
+                Declined {
+                    module,
+                    at: expr,
+                    reason: Decline::Callee,
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    fn all_copied(&self, module: ModuleId, args: &[Ty], bounds: &[TraitSet]) -> Result<bool> {
+        for arg in args {
+            self.budget.work(1)?;
+            if self.world.is_linear_in(self.budget, module, arg, bounds)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
 }
 
 fixed_retirement!(Call, Owner, Declined);
@@ -491,16 +636,16 @@ pub(super) fn build(
             )?;
             sort_declined(budget, declined)?;
             collect_owners(budget, variants.as_slice(), owners)?;
-            collect_calls(
+            let declined_functions = declined.as_slice().len();
+            CallScan {
                 budget,
                 world,
-                references.as_slice(),
-                tables,
-                variants.as_slice(),
-                owners.as_slice(),
+                variants: variants.as_slice(),
+                declined_functions,
                 calls,
                 declined,
-            )
+            }
+            .collect(references.as_slice(), tables, owners.as_slice())
         })();
         references.finish(budget, collected)?;
         budget.sort(
@@ -721,142 +866,6 @@ fn collect_owners(
     Ok(())
 }
 
-/// The direct calls and `try` conversions that enter their callee's Copy plan,
-/// the ones with `Copy` type arguments whose callee declined it, and the
-/// requirement calls, which run whichever implementation their dictionary
-/// names and so never do.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one pass over every body reads the plan's variants and owners and fills both lists"
-)]
-fn collect_calls(
-    budget: &dyn Budget,
-    world: &World,
-    modules: &[(String, &ast::Module)],
-    tables: &[ModuleTables],
-    variants: &[Variant],
-    owners: &[Owner],
-    calls: &mut TransferredVec<Call>,
-    declined: &mut TransferredVec<Declined>,
-) -> Result<()> {
-    let functions = declined.as_slice().len();
-    for (index, table) in tables.iter().enumerate() {
-        budget.work(1)?;
-        let module = ModuleId(
-            index
-                .checked_add(STD_MODULES)
-                .and_then(|id| u32::try_from(id).ok())
-                .ok_or_else(|| budget.overflow_error())?,
-        );
-        let ast = modules[index].1;
-        for expr in 0..ast.exprs.len() {
-            budget.lookup(4)?;
-            let body = ExprId(u32::try_from(expr).map_err(|_| budget.overflow_error())?);
-            let Some(info) = table.bodies.get(&body) else {
-                continue;
-            };
-            budget.lookup(8)?;
-            let own = owner(owners, module, body)
-                .map(|owner| variants[owner.variant as usize].bounds.as_slice());
-            walk_body(budget, ast, body, |node| {
-                let Node::Expr(expr) = node else {
-                    return Ok(true);
-                };
-                if !matches!(
-                    ast.exprs.get(expr.0 as usize).map(|value| &value.kind),
-                    Some(ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Try(_))
-                ) {
-                    return Ok(true);
-                }
-                budget.lookup(4)?;
-                let Some(res) = table.call_res.get(&expr) else {
-                    return Ok(true);
-                };
-                let callee = match res.target {
-                    CallTarget::Fn(callee) => callee,
-                    CallTarget::Requirement { .. } => {
-                        push(
-                            budget,
-                            declined,
-                            Declined {
-                                module,
-                                at: expr,
-                                reason: Decline::Requirement,
-                            },
-                        )?;
-                        return Ok(true);
-                    }
-                    _ => return Ok(true),
-                };
-                budget.work(1)?;
-                let planned = variants
-                    .binary_search_by_key(&callee, |variant| variant.function)
-                    .is_ok();
-                budget.lookup(4)?;
-                let (Some(args), Some(callee)) = (
-                    table.call_type_args.get(&expr),
-                    world.fns.get(callee.0 as usize),
-                ) else {
-                    return Ok(true);
-                };
-                if args.len() != callee.bounds.len() {
-                    return Ok(true);
-                }
-                if !planned {
-                    budget.work(1)?;
-                    if declined.as_slice()[..functions]
-                        .binary_search_by_key(&(callee.module.0, callee.body.0), |entry| {
-                            (entry.module.0, entry.at.0)
-                        })
-                        .is_err()
-                    {
-                        return Ok(true);
-                    }
-                }
-                let mut general = false;
-                for (bounds, from_variant) in [(Some(&info.param_bounds[..]), false), (own, true)] {
-                    let Some(bounds) = bounds else {
-                        continue;
-                    };
-                    let mut copied = true;
-                    for arg in args {
-                        budget.work(1)?;
-                        if world.is_linear_in(budget, module, arg, bounds)? {
-                            copied = false;
-                            break;
-                        }
-                    }
-                    general |= copied && !planned;
-                    if copied && planned {
-                        push(
-                            budget,
-                            calls,
-                            Call {
-                                module,
-                                call: expr,
-                                from_variant,
-                            },
-                        )?;
-                    }
-                }
-                if general {
-                    push(
-                        budget,
-                        declined,
-                        Declined {
-                            module,
-                            at: expr,
-                            reason: Decline::Callee,
-                        },
-                    )?;
-                }
-                Ok(true)
-            })?;
-        }
-    }
-    Ok(())
-}
-
 fn assumed_bounds(budget: &dyn Budget, bounds: &[TraitSet]) -> Result<Transferred<Vec<TraitSet>>> {
     let mut assumed = TransferredVec::new(budget)?;
     let result = (|| {
@@ -877,10 +886,7 @@ fn assumed_bounds(budget: &dyn Budget, bounds: &[TraitSet]) -> Result<Transferre
     }
 }
 
-/// Records the bodies a function's Copy plan covers (its own, its parameter
-/// defaults' and every closure's they create), the linear entries the Copy
-/// bounds make non-linear there, and why the plan is declined if a node is one
-/// the checker rejected.
+/// The bodies a function's Copy plan covers and the linear entries its bounds make non-linear.
 fn copied_entries(
     budget: &dyn Budget,
     world: &World,

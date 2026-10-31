@@ -1,7 +1,12 @@
 use super::*;
 
-use crate::check::world::STD_MODULES;
+use std::collections::HashMap;
+
+use crate::ast;
+use crate::check::types::ModuleId;
+use crate::check::world::{STD_MODULES, World};
 use crate::compiler_control::{CompilerControl, CompilerProfile};
+use crate::span::Span;
 
 fn push(module: &mut ast::Module, kind: PatKind) -> PatId {
     let id = PatId(module.pats.len() as u32);
@@ -17,7 +22,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
     std::thread::spawn(|| {
         let world = World::new();
         let mut ast = ast::Module::default();
-        let mut pat_res = HashMap::new();
+        let mut pat_resolutions = HashMap::new();
         let leaf = push(&mut ast, PatKind::LitBool(true));
         let mut pat = leaf;
         for index in 0..20_000 {
@@ -35,7 +40,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
             let inner = pat;
             pat = push(&mut ast, kind);
             if index % 3 == 2 {
-                pat_res.insert(
+                pat_resolutions.insert(
                     pat,
                     PatRes::Variant {
                         enm: world.option,
@@ -52,7 +57,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
                 world: &world,
                 module: ModuleId(STD_MODULES as u32),
                 ast: &ast,
-                pat_res: &pat_res,
+                pat_resolutions: &pat_resolutions,
             };
             assert!(!cx.marked(&mut workspace, pat, &budget).unwrap());
             cx.normalize(&mut workspace, pat, &budget).unwrap()
@@ -79,7 +84,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
             world: &world,
             module: ModuleId(STD_MODULES as u32),
             ast: &ast,
-            pat_res: &pat_res,
+            pat_resolutions: &pat_resolutions,
         };
         let mut workspace = Workspace::new(&budget).unwrap();
         assert!(cx.marked(&mut workspace, pat, &budget).unwrap());
@@ -93,7 +98,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
 fn variant_normalization_retains_declared_arity_and_ignores_extra_arguments() {
     let world = World::new();
     let mut ast = ast::Module::default();
-    let mut pat_res = HashMap::new();
+    let mut pat_resolutions = HashMap::new();
     let yes = push(&mut ast, PatKind::LitBool(true));
     let ignored = push(
         &mut ast,
@@ -115,7 +120,7 @@ fn variant_normalization_retains_declared_arity_and_ignores_extra_arguments() {
                 }),
             },
         );
-        pat_res.insert(
+        pat_resolutions.insert(
             pat,
             PatRes::Variant {
                 enm: world.option,
@@ -130,7 +135,7 @@ fn variant_normalization_retains_declared_arity_and_ignores_extra_arguments() {
         world: &world,
         module: ModuleId(STD_MODULES as u32),
         ast: &ast,
-        pat_res: &pat_res,
+        pat_resolutions: &pat_resolutions,
     };
     let mut workspace = Workspace::new(&budget).unwrap();
     for (index, pat) in patterns.into_iter().enumerate() {

@@ -14,10 +14,113 @@ struct Names<'budget> {
 }
 
 impl Names<'_> {
-    fn generics(&mut self, generics: &[ast::GenericParam]) -> Result<(), CompilerError> {
-        for generic in generics {
+    fn module(&mut self, module: &ast::Module) -> Result<(), CompilerError> {
+        for item in module.written_items() {
             self.budget.work(1)?;
-            self.check(&generic.name, NameClass::UpperCamel, "generic parameter")?;
+            self.item(item)?;
+        }
+        for pat in &module.pats {
+            self.budget.work(1)?;
+            self.binder(pat)?;
+        }
+        self.budget.poll()
+    }
+
+    fn item(&mut self, item: &ast::Item) -> Result<(), CompilerError> {
+        match item {
+            ast::Item::Import(import) => self.import(import),
+            ast::Item::Struct(def) => {
+                self.check(&def.name, NameClass::UpperCamel, "type")?;
+                self.generics(&def.generics)?;
+                for field in &def.fields {
+                    self.budget.work(1)?;
+                    self.check(&field.name, NameClass::Snake, "field")?;
+                }
+                Ok(())
+            }
+            ast::Item::Enum(def) => {
+                self.check(&def.name, NameClass::UpperCamel, "type")?;
+                self.generics(&def.generics)?;
+                for variant in &def.variants {
+                    self.budget.work(1)?;
+                    self.check(&variant.name, NameClass::UpperCamel, "enum variant")?;
+                    for label in &variant.labels {
+                        self.budget.work(1)?;
+                        self.check(label, NameClass::Snake, "field")?;
+                    }
+                }
+                Ok(())
+            }
+            ast::Item::Fn(def) => {
+                self.check(&def.name, NameClass::Snake, "function")?;
+                self.generics(&def.generics)
+            }
+            ast::Item::Const(def) => self.check(&def.name, NameClass::Snake, "module value"),
+            ast::Item::Effect(def) => {
+                for segment in &def.path {
+                    self.budget.work(1)?;
+                    self.check(segment, NameClass::Snake, "effect")?;
+                }
+                Ok(())
+            }
+            ast::Item::Test(_) => Ok(()),
+            ast::Item::Interface(def) => {
+                self.check(&def.name, NameClass::UpperCamel, "interface")?;
+                self.generics(&def.generics)?;
+                for requirement in &def.requirements {
+                    self.budget.work(1)?;
+                    self.check(&requirement.name, NameClass::Snake, "requirement")?;
+                    self.generics(&requirement.generics)?;
+                }
+                Ok(())
+            }
+            ast::Item::Conform(def) => self.generics(&def.generics),
+        }
+    }
+
+    fn binder(&mut self, pat: &ast::Pat) -> Result<(), CompilerError> {
+        if let ast::PatKind::Path {
+            segments,
+            args: None,
+        } = &pat.kind
+            && let [name] = segments.as_slice()
+        {
+            self.budget.work(1)?;
+            if !name
+                .text
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_uppercase)
+            {
+                self.check(name, NameClass::Binder, "binding")?;
+            }
+        }
+        Ok(())
+    }
+
+    fn import(&mut self, import: &ast::Import) -> Result<(), CompilerError> {
+        let (last, prefix) = match import.path.split_last() {
+            Some((last, prefix)) => (Some(last), prefix),
+            None => (None, &import.path[..]),
+        };
+        for segment in prefix {
+            self.budget.work(1)?;
+            self.check(segment, NameClass::Snake, "module path")?;
+        }
+        let class = match last {
+            Some(name) if is_canonical_in(self.budget, &name.text, NameClass::UpperCamel)? => {
+                NameClass::UpperCamel
+            }
+            _ => NameClass::Snake,
+        };
+        if let Some(last) = last {
+            self.check(last, class, "module path")?;
+        }
+        if let Some(binding) = &import.binding {
+            self.check(binding, class, "import binding")?;
+            if let Some(last) = last {
+                self.redundant_alias(last, binding)?;
+            }
         }
         Ok(())
     }
@@ -60,6 +163,14 @@ impl Names<'_> {
             return diagnostic.finish_in(self.budget, Err(error));
         }
         self.diagnostics.push(self.budget, diagnostic)
+    }
+
+    fn generics(&mut self, generics: &[ast::GenericParam]) -> Result<(), CompilerError> {
+        for generic in generics {
+            self.budget.work(1)?;
+            self.check(&generic.name, NameClass::UpperCamel, "generic parameter")?;
+        }
+        Ok(())
     }
 
     /// `import std.fs as fs` binds what `import std.fs` already does.
@@ -118,104 +229,7 @@ pub(super) fn check_module(
         budget,
         diagnostics,
     };
-    let result = (|| {
-        for item in module.written_items() {
-            budget.work(1)?;
-            match item {
-                ast::Item::Import(import) => {
-                    let (last, prefix) = match import.path.split_last() {
-                        Some((last, prefix)) => (Some(last), prefix),
-                        None => (None, &import.path[..]),
-                    };
-                    for segment in prefix {
-                        budget.work(1)?;
-                        names.check(segment, NameClass::Snake, "module path")?;
-                    }
-                    let class = match last {
-                        Some(name)
-                            if is_canonical_in(budget, &name.text, NameClass::UpperCamel)? =>
-                        {
-                            NameClass::UpperCamel
-                        }
-                        _ => NameClass::Snake,
-                    };
-                    if let Some(last) = last {
-                        names.check(last, class, "module path")?;
-                    }
-                    if let Some(binding) = &import.binding {
-                        names.check(binding, class, "import binding")?;
-                        if let Some(last) = last {
-                            names.redundant_alias(last, binding)?;
-                        }
-                    }
-                }
-                ast::Item::Struct(def) => {
-                    names.check(&def.name, NameClass::UpperCamel, "type")?;
-                    names.generics(&def.generics)?;
-                    for field in &def.fields {
-                        budget.work(1)?;
-                        names.check(&field.name, NameClass::Snake, "field")?;
-                    }
-                }
-                ast::Item::Enum(def) => {
-                    names.check(&def.name, NameClass::UpperCamel, "type")?;
-                    names.generics(&def.generics)?;
-                    for variant in &def.variants {
-                        budget.work(1)?;
-                        names.check(&variant.name, NameClass::UpperCamel, "enum variant")?;
-                        for label in &variant.labels {
-                            budget.work(1)?;
-                            names.check(label, NameClass::Snake, "field")?;
-                        }
-                    }
-                }
-                ast::Item::Fn(def) => {
-                    names.check(&def.name, NameClass::Snake, "function")?;
-                    names.generics(&def.generics)?;
-                }
-                ast::Item::Const(def) => {
-                    names.check(&def.name, NameClass::Snake, "module value")?;
-                }
-                ast::Item::Effect(def) => {
-                    for segment in &def.path {
-                        budget.work(1)?;
-                        names.check(segment, NameClass::Snake, "effect")?;
-                    }
-                }
-                ast::Item::Test(_) => {}
-                ast::Item::Interface(def) => {
-                    names.check(&def.name, NameClass::UpperCamel, "interface")?;
-                    names.generics(&def.generics)?;
-                    for requirement in &def.requirements {
-                        budget.work(1)?;
-                        names.check(&requirement.name, NameClass::Snake, "requirement")?;
-                        names.generics(&requirement.generics)?;
-                    }
-                }
-                ast::Item::Conform(def) => names.generics(&def.generics)?,
-            }
-        }
-        for pat in &module.pats {
-            budget.work(1)?;
-            if let ast::PatKind::Path {
-                segments,
-                args: None,
-            } = &pat.kind
-                && let [name] = segments.as_slice()
-            {
-                budget.work(1)?;
-                if !name
-                    .text
-                    .as_bytes()
-                    .first()
-                    .is_some_and(u8::is_ascii_uppercase)
-                {
-                    names.check(name, NameClass::Binder, "binding")?;
-                }
-            }
-        }
-        budget.poll()
-    })();
+    let result = names.module(module);
     match result {
         Ok(()) => Ok(names.diagnostics),
         Err(error) => Err(names.diagnostics.finish().reject_in(budget, error)),

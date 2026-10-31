@@ -541,9 +541,12 @@ fn shape_matches_for<'candidate, M: Producer>(
                 | (Ty::Chan(a), Ty::Chan(b)) => {
                     pending.push(meter, a, b)?;
                 }
-                (Ty::Map(ak, av), Ty::Map(bk, bv)) => {
-                    pending.push(meter, av, bv)?;
-                    pending.push(meter, ak, bk)?;
+                (
+                    Ty::Map(candidate_key, candidate_value),
+                    Ty::Map(expected_key, expected_value),
+                ) => {
+                    pending.push(meter, candidate_value, expected_value)?;
+                    pending.push(meter, candidate_key, expected_key)?;
                 }
                 (Ty::Tuple(a), Ty::Tuple(b)) if a.len() == b.len() => {
                     for (candidate, expected) in a.iter().zip(b).rev() {
@@ -551,21 +554,28 @@ fn shape_matches_for<'candidate, M: Producer>(
                         pending.push(meter, candidate, expected)?;
                     }
                 }
-                (Ty::Fn(ap, ar, _), Ty::Fn(bp, br, _)) if ap.len() == bp.len() => {
-                    pending.push(meter, ar, br)?;
-                    for (candidate, expected) in ap.iter().zip(bp).rev() {
+                (
+                    Ty::Fn(candidates, candidate_result, _),
+                    Ty::Fn(expecteds, expected_result, _),
+                ) if candidates.len() == expecteds.len() => {
+                    pending.push(meter, candidate_result, expected_result)?;
+                    for (candidate, expected) in candidates.iter().zip(expecteds).rev() {
                         meter.work(1)?;
                         pending.push(meter, candidate, expected)?;
                     }
                 }
-                (Ty::Struct(a, aa), Ty::Struct(b, ba)) if a == b && aa.len() == ba.len() => {
-                    for (candidate, expected) in aa.iter().zip(ba).rev() {
+                (Ty::Struct(left, candidates), Ty::Struct(right, expecteds))
+                    if left == right && candidates.len() == expecteds.len() =>
+                {
+                    for (candidate, expected) in candidates.iter().zip(expecteds).rev() {
                         meter.work(1)?;
                         pending.push(meter, candidate, expected)?;
                     }
                 }
-                (Ty::Enum(a, aa), Ty::Enum(b, ba)) if a == b && aa.len() == ba.len() => {
-                    for (candidate, expected) in aa.iter().zip(ba).rev() {
+                (Ty::Enum(left, candidates), Ty::Enum(right, expecteds))
+                    if left == right && candidates.len() == expecteds.len() =>
+                {
+                    for (candidate, expected) in candidates.iter().zip(expecteds).rev() {
                         meter.work(1)?;
                         pending.push(meter, candidate, expected)?;
                     }

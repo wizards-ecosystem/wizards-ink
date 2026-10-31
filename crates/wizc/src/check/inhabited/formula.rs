@@ -119,7 +119,7 @@ impl Clause {
                     result.push(budget, || *b)?;
                     right += 1;
                 }
-                (None, None) => unreachable!(),
+                (None, None) => unreachable!("a clause left in either formula"),
             }
         }
         Ok(result)
@@ -235,7 +235,7 @@ impl Formula {
                     right += 1;
                     b.copy(budget)?
                 }
-                (None, None) => unreachable!(),
+                (None, None) => unreachable!("a clause left in either formula"),
             };
             union.append(budget, clause)?;
         }

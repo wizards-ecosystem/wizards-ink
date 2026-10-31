@@ -1,30 +1,5 @@
-//! Which function parameters a closure can outlive or use concurrently.
-//!
-//! [spec/05](../../../../docs/spec/05-functions.md): *"A closure parameter is
-//! **non-escaping** unless the function stores or returns it (the compiler
-//! infers this: nothing to write)."* This is that inference. It decides
-//! whether a closure written at a call site captures enclosing `var`s as cells
-//! it can still reach, which is sound only when the closure dies with the
-//! call, or as the immutable copies an escaping closure gets.
-//!
-//! The rule is one line: **a parameter is non-escaping when every mention of it
-//! in the body is the callee of a direct call outside a nested closure or
-//! spawned task.** A synchronous direct call cannot retain the function value;
-//! every other use might. Storing it, returning it, capturing it, handing it to
-//! another task, or naming it at all is treated as escape.
-//!
-//! That is an approximation in one direction only. It never calls an escaping
-//! parameter non-escaping, so a closure is never given a cell it can outlive;
-//! it does call some genuinely non-escaping parameters escaping, and the cost
-//! of that is a `` `count` is captured by value `` error on code that would
-//! have been fine. Passing a parameter straight through to another
-//! non-escaping parameter is the case that costs, and it is deliberate:
-//! chasing it needs a fixpoint over the call graph, and the fixpoint has to be
-//! right about recursion before it is worth having.
-//!
-//! Shadowing is escape for the same reason. A body that rebinds the name is a
-//! body where a mention might not be the parameter, and the analysis answers
-//! for the whole name rather than reasoning about which binding won.
+//! Which function parameters a closure can outlive or use concurrently
+//! ([spec/05](../../../../docs/spec/05-functions.md)).
 
 mod tasks;
 
@@ -89,9 +64,9 @@ impl Walk<'_> {
         if let Some(tail) = block.tail {
             pending.push(|| Step::Expr(tail, boundary))?;
         }
-        for stmt in block.stmts.iter().rev() {
+        for statement in block.stmts.iter().rev() {
             self.budget.work(1)?;
-            match &stmt.kind {
+            match &statement.kind {
                 StmtKind::RejectedFunction(_) => {}
                 StmtKind::Let { target, value, .. } => {
                     pending.push(|| Step::Bind(*target))?;
@@ -140,128 +115,148 @@ impl Walk<'_> {
                 pending.finish()?;
                 return Ok(());
             }
-            let (expr, boundary) = match step {
-                Step::Expr(expr, boundary) => (expr, boundary),
-                Step::Bind(pat) => {
-                    self.escapes = self.pat_binds(pat)?;
-                    continue;
-                }
-            };
-            self.budget.work(1)?;
-            match &self.module.expr(expr).kind {
-                ExprKind::Name(name) => self.escapes = text_eq(self.budget, name, self.name)?,
-                ExprKind::Call { callee, args, .. } => {
-                    pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
-                    self.budget.work(1)?;
-                    let direct = matches!(&self.module.expr(*callee).kind,
-                        ExprKind::Name(name) if text_eq(self.budget, name, self.name)?);
-                    if direct {
-                        self.escapes = boundary;
-                    } else {
-                        pending.push(|| Step::Expr(*callee, boundary))?;
-                    }
-                }
-                ExprKind::MethodCall { base, args, .. } => {
-                    pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
-                    pending.push(|| Step::Expr(*base, boundary))?;
-                }
-                ExprKind::Missing(children) => {
-                    pending.extend(
-                        children
-                            .iter()
-                            .rev()
-                            .map(|&child| Step::Expr(child, boundary)),
-                    )?;
-                }
-                ExprKind::Hole
-                | ExprKind::Break
-                | ExprKind::Continue
-                | ExprKind::Int(_)
-                | ExprKind::Float(_)
-                | ExprKind::Bool(_) => {}
-                ExprKind::Return(value) => {
-                    if let Some(value) = value {
-                        pending.push(|| Step::Expr(*value, boundary))?;
-                    }
-                }
-                ExprKind::Str(parts) => {
-                    for part in parts.iter().rev() {
-                        self.budget.work(1)?;
-                        if let ast::StrPart::Hole { expr, .. } = part {
-                            pending.push(|| Step::Expr(*expr, boundary))?;
-                        }
-                    }
-                }
-                ExprKind::Field { base, .. } => pending.push(|| Step::Expr(*base, boundary))?,
-                ExprKind::Index { base, index } => {
-                    pending.push(|| Step::Expr(*index, boundary))?;
-                    pending.push(|| Step::Expr(*base, boundary))?;
-                }
-                ExprKind::Range { start, end, .. } => {
-                    pending.push(|| Step::Expr(*end, boundary))?;
-                    pending.push(|| Step::Expr(*start, boundary))?;
-                }
-                ExprKind::Unary { operand, .. } => {
-                    pending.push(|| Step::Expr(*operand, boundary))?
-                }
-                ExprKind::Binary { lhs, rhs, .. } => {
-                    pending.push(|| Step::Expr(*rhs, boundary))?;
-                    pending.push(|| Step::Expr(*lhs, boundary))?;
-                }
-                ExprKind::Chain { operands, .. } => {
-                    for operand in operands.iter().rev() {
-                        self.budget.work(1)?;
-                        pending.push(|| Step::Expr(*operand, boundary))?;
-                    }
-                }
-                ExprKind::If {
-                    cond,
-                    then_branch,
-                    else_branch,
-                } => {
-                    if let Some(other) = else_branch {
-                        pending.push(|| Step::Expr(*other, boundary))?;
-                    }
-                    pending.push(|| Step::Expr(*then_branch, boundary))?;
-                    pending.push(|| Step::Expr(*cond, boundary))?;
-                }
-                ExprKind::Match {
-                    scrutinee, arms, ..
-                } => {
-                    for arm in arms.iter().rev() {
-                        self.budget.work(1)?;
-                        pending.push(|| Step::Expr(arm.body, boundary))?;
-                        if let Some(guard) = arm.guard {
-                            pending.push(|| Step::Expr(guard, boundary))?;
-                        }
-                        pending.push(|| Step::Bind(arm.pat))?;
-                    }
-                    pending.push(|| Step::Expr(*scrutinee, boundary))?;
-                }
-                ExprKind::Block(block) => self.block(block, boundary, &mut pending)?,
-                ExprKind::Closure { params, body, .. } => {
-                    pending.push(|| Step::Expr(*body, true))?;
-                    pending.extend(params.iter().rev().map(|param| Step::Bind(param.pattern)))?;
-                }
-                ExprKind::Spawn(inner) => pending.push(|| Step::Expr(*inner, true))?,
-                ExprKind::Try(inner) | ExprKind::Scope { body: inner, .. } => {
-                    pending.push(|| Step::Expr(*inner, boundary))?
-                }
-                ExprKind::List(items) | ExprKind::Tuple(items) => {
-                    pending.extend(items.iter().rev().map(|&item| Step::Expr(item, boundary)))?;
-                }
-                ExprKind::MapLit(entries) => {
-                    for entry in entries.iter().rev() {
-                        self.budget.work(1)?;
-                        let &(key, value) = entry;
-                        pending.push(|| Step::Expr(value, boundary))?;
-                        pending.push(|| Step::Expr(key, boundary))?;
-                    }
-                }
+            match step {
+                Step::Expr(expr, boundary) => self.visit(expr, boundary, &mut pending)?,
+                Step::Bind(pat) => self.escapes = self.pat_binds(pat)?,
             }
         }
         pending.finish()?;
         Ok(())
+    }
+
+    fn visit(
+        &mut self,
+        expr: ExprId,
+        boundary: bool,
+        pending: &mut Pending<'_, Step>,
+    ) -> Result<(), CompilerError> {
+        self.budget.work(1)?;
+        match &self.module.expr(expr).kind {
+            ExprKind::Name(name) => self.escapes = text_eq(self.budget, name, self.name)?,
+            ExprKind::Call { callee, args, .. } => {
+                pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
+                self.budget.work(1)?;
+                let direct = matches!(&self.module.expr(*callee).kind,
+                    ExprKind::Name(name) if text_eq(self.budget, name, self.name)?);
+                if direct {
+                    self.escapes = boundary;
+                } else {
+                    pending.push(|| Step::Expr(*callee, boundary))?;
+                }
+            }
+            ExprKind::MethodCall { base, args, .. } => {
+                pending.extend(args.iter().rev().map(|arg| Step::Expr(arg.value, boundary)))?;
+                pending.push(|| Step::Expr(*base, boundary))?;
+            }
+            ExprKind::Missing(children) => {
+                pending.extend(
+                    children
+                        .iter()
+                        .rev()
+                        .map(|&child| Step::Expr(child, boundary)),
+                )?;
+            }
+            ExprKind::Hole
+            | ExprKind::Break
+            | ExprKind::Continue
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_) => {}
+            ExprKind::Return(value) => {
+                if let Some(value) = value {
+                    pending.push(|| Step::Expr(*value, boundary))?;
+                }
+            }
+            ExprKind::Str(parts) => self.string_holes(parts, boundary, pending)?,
+            ExprKind::Field { base, .. } => pending.push(|| Step::Expr(*base, boundary))?,
+            ExprKind::Index { base, index } => {
+                pending.push(|| Step::Expr(*index, boundary))?;
+                pending.push(|| Step::Expr(*base, boundary))?;
+            }
+            ExprKind::Range { start, end, .. } => {
+                pending.push(|| Step::Expr(*end, boundary))?;
+                pending.push(|| Step::Expr(*start, boundary))?;
+            }
+            ExprKind::Unary { operand, .. } => pending.push(|| Step::Expr(*operand, boundary))?,
+            ExprKind::Binary { lhs, rhs, .. } => {
+                pending.push(|| Step::Expr(*rhs, boundary))?;
+                pending.push(|| Step::Expr(*lhs, boundary))?;
+            }
+            ExprKind::Chain { operands, .. } => {
+                for operand in operands.iter().rev() {
+                    self.budget.work(1)?;
+                    pending.push(|| Step::Expr(*operand, boundary))?;
+                }
+            }
+            ExprKind::If {
+                cond,
+                then_branch,
+                else_branch,
+            } => {
+                if let Some(other) = else_branch {
+                    pending.push(|| Step::Expr(*other, boundary))?;
+                }
+                pending.push(|| Step::Expr(*then_branch, boundary))?;
+                pending.push(|| Step::Expr(*cond, boundary))?;
+            }
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => self.match_arms(*scrutinee, arms, boundary, pending)?,
+            ExprKind::Block(block) => self.block(block, boundary, pending)?,
+            ExprKind::Closure { params, body, .. } => {
+                pending.push(|| Step::Expr(*body, true))?;
+                pending.extend(params.iter().rev().map(|param| Step::Bind(param.pattern)))?;
+            }
+            ExprKind::Spawn(inner) => pending.push(|| Step::Expr(*inner, true))?,
+            ExprKind::Try(inner) | ExprKind::Scope { body: inner, .. } => {
+                pending.push(|| Step::Expr(*inner, boundary))?
+            }
+            ExprKind::List(items) | ExprKind::Tuple(items) => {
+                pending.extend(items.iter().rev().map(|&item| Step::Expr(item, boundary)))?;
+            }
+            ExprKind::MapLit(entries) => {
+                for entry in entries.iter().rev() {
+                    self.budget.work(1)?;
+                    let &(key, value) = entry;
+                    pending.push(|| Step::Expr(value, boundary))?;
+                    pending.push(|| Step::Expr(key, boundary))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn string_holes(
+        &self,
+        parts: &[ast::StrPart],
+        boundary: bool,
+        pending: &mut Pending<'_, Step>,
+    ) -> Result<(), CompilerError> {
+        for part in parts.iter().rev() {
+            self.budget.work(1)?;
+            if let ast::StrPart::Hole { expr, .. } = part {
+                pending.push(|| Step::Expr(*expr, boundary))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn match_arms(
+        &self,
+        scrutinee: ExprId,
+        arms: &[ast::MatchArm],
+        boundary: bool,
+        pending: &mut Pending<'_, Step>,
+    ) -> Result<(), CompilerError> {
+        for arm in arms.iter().rev() {
+            self.budget.work(1)?;
+            pending.push(|| Step::Expr(arm.body, boundary))?;
+            if let Some(guard) = arm.guard {
+                pending.push(|| Step::Expr(guard, boundary))?;
+            }
+            pending.push(|| Step::Bind(arm.pat))?;
+        }
+        pending.push(|| Step::Expr(scrutinee, boundary))
     }
 }
 
@@ -322,10 +317,7 @@ impl<'budget, T: Publication> Pending<'budget, T> {
     }
 }
 
-/// Which of `params` no closure can outlive, by index.
-///
-/// Names that are not `fn`-typed are answered `false` and never consulted,
-/// only a closure argument asks.
+/// Which of `params` no closure can outlive, by index; only a closure argument asks.
 pub fn nonescaping_params(
     request: &CompilerRequest,
     module: &ast::Module,

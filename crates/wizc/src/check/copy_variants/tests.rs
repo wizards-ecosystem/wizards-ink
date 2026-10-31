@@ -125,7 +125,7 @@ fn calls_to(checked: &crate::check::Checked, callee: FnId) -> Vec<(ExprId, Vec<c
     let mut calls = tables
         .call_res
         .iter()
-        .filter(|(_, res)| res.target == CallTarget::Fn(callee))
+        .filter(|(_, resolution)| resolution.target == CallTarget::Fn(callee))
         .map(|(expr, _)| (*expr, tables.call_type_args[expr].clone()))
         .collect::<Vec<_>>();
     calls.sort_by_key(|(expr, _)| expr.0);
@@ -144,8 +144,7 @@ fn control(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-/// Runs a cost template at `count` and returns what it printed with the heap
-/// counters of the run, with the Copy plans or, for the control, without them.
+/// What a cost template printed at `count` and its heap counters, with or without the Copy plans.
 fn counted(
     template: &str,
     count: u64,
@@ -166,16 +165,16 @@ fn counted(
     }
     let units: Vec<_> = modules.iter().map(ModuleData::unit).collect();
     let seed = crate::interp::eval::TEST_SEED;
-    let mut out = Vec::new();
+    let mut printed = Vec::new();
     let output = match backend {
         Backend::Vm | Backend::Tree => {
             crate::interp::heap::reset_counters();
             let result = match backend {
-                Backend::Vm => crate::vm::run_main(&checked, &units, vec![], seed, &mut out),
-                _ => crate::interp::run_main(&checked, &units, vec![], seed, &mut out),
+                Backend::Vm => crate::vm::run_main(&checked, &units, vec![], seed, &mut printed),
+                _ => crate::interp::run_main(&checked, &units, vec![], seed, &mut printed),
             };
             result.unwrap();
-            String::from_utf8(out).unwrap()
+            String::from_utf8(printed).unwrap()
         }
         Backend::Native => {
             let program = crate::vm::compile(&checked, &units).unwrap();
@@ -361,8 +360,8 @@ fn a_failed_publication_keeps_the_previous_copy_plan() {
     for stop in [Stop::AllocationFailure, Stop::Cancel, Stop::Panic] {
         let construction = CompilerControl::new(CompilerProfile::default());
         let first_modules =
-            super::super::output::execution_modules(&construction, &modules[..1], None).unwrap();
-        let first_replacement = super::super::replacement::build(
+            crate::check::output::execution_modules(&construction, &modules[..1], None).unwrap();
+        let first_replacement = crate::check::replacement::build(
             &construction,
             checked.world(),
             &modules[..1],
@@ -377,8 +376,8 @@ fn a_failed_publication_keeps_the_previous_copy_plan() {
         let variants = target_copy.as_ref().unwrap().variants.as_ptr();
         let contents = format!("{:?}", target_copy.as_ref().unwrap());
         let next_modules =
-            super::super::output::execution_modules(&construction, &modules[..1], None).unwrap();
-        let next_replacement = super::super::replacement::build(
+            crate::check::output::execution_modules(&construction, &modules[..1], None).unwrap();
+        let next_replacement = crate::check::replacement::build(
             &construction,
             checked.world(),
             &modules[..1],
@@ -390,9 +389,9 @@ fn a_failed_publication_keeps_the_previous_copy_plan() {
         assert_ne!(next_copy.as_ref().variants.as_ptr(), variants);
         let stopped = StopBudget::new(1, stop);
         let result = catch_unwind(AssertUnwindSafe(|| {
-            super::super::output::replace_execution_modules(
+            crate::check::output::replace_execution_modules(
                 &stopped,
-                super::super::output::ExecutionTargets {
+                crate::check::output::ExecutionTargets {
                     modules: &mut target,
                     replacement: &mut target_replacement,
                     copy: &mut target_copy,
@@ -413,12 +412,7 @@ fn a_failed_publication_keeps_the_previous_copy_plan() {
     }
 }
 
-/// Every path a Copy instantiation slices a list on (a direct call, a closure it
-/// creates, a task it spawns and a `try` conversion, one template each) shares
-/// the list, on every backend that runs the path; without the Copy plans each
-/// path's slice copies the list once per iteration. A parameter default is a
-/// constant expression and never touches a list, so its path is about ownership
-/// classes agreeing, which the verifier and the resource tests check, not cost.
+// A parameter default never touches a list, so the verifier and the resource tests cover its path.
 #[test]
 fn every_copy_path_shares_its_list_and_the_general_plan_copies_it() {
     let templates: [(&str, &[Backend]); 4] = [
@@ -450,12 +444,12 @@ fn every_copy_path_shares_its_list_and_the_general_plan_copies_it() {
     for (index, (template, backends)) in templates.into_iter().enumerate() {
         for &backend in backends {
             let runs = [32u64, 64, 128].map(|count| {
-                let (out, counters) = counted(template, count, backend, true);
+                let (printed, counters) = counted(template, count, backend, true);
                 let expected = match index {
                     0 => count * count + count,
                     _ => count,
                 };
-                assert_eq!(out, format!("{expected}\n"), "{index} {backend:?}");
+                assert_eq!(printed, format!("{expected}\n"), "{index} {backend:?}");
                 assert_eq!(counters.cow_clones, 0, "{index} {backend:?}: {counters:?}");
                 assert_eq!(counters.live, 0, "{index} {backend:?}: {counters:?}");
                 counters
@@ -478,8 +472,6 @@ fn every_copy_path_shares_its_list_and_the_general_plan_copies_it() {
     }
 }
 
-/// A requirement call declines the Copy plan even in a program with no Copy plan
-/// to enter, and `Checked` names it.
 #[test]
 fn a_requirement_call_is_declined_without_any_variant() {
     let (modules, checked) = fixture(

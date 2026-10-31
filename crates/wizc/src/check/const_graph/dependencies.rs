@@ -1,10 +1,10 @@
 use crate::ast;
+use crate::check::transaction::retire::Retirement;
+use crate::check::types::{ConstId, ModuleId};
+use crate::check::world::{ValueDef, World};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-use super::super::transaction::retire::Retirement;
-use super::super::types::{ConstId, ModuleId};
-use super::super::world::{ValueDef, World};
 use super::{push, vector};
 
 pub(super) fn collect(

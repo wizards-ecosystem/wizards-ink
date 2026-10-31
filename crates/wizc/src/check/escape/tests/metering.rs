@@ -2,10 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
+use crate::check::escape::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::span::Span;
-
-use super::super::*;
 
 #[derive(Clone, Copy)]
 enum ProducerStop {

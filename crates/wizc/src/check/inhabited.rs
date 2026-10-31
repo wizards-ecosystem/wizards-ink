@@ -1,25 +1,5 @@
-//! Which types can hold a value at all.
-//!
-//! `struct A { a: A }` is not a size problem. Every aggregate is already
-//! behind an `Rc`. It is an inhabitation problem: building an `A` needs an
-//! `A`, so the program can name the type and never produce one. The check is
-//! a least fixed point, and generic parameters make it a fixed point over
-//! *functions* rather than booleans: `struct Box<T> { t: T }` is inhabited
-//! exactly when `T` is, so `struct A { b: Box<A> }` has to come out
-//! uninhabited even though `Box` on its own is fine.
-//!
-//! Each definition therefore carries a monotone boolean function of its
-//! parameters, kept as minimal DNF: a set of clauses, each the set of
-//! parameters that clause needs inhabited. `{}` is false, `{{}}` is true.
-//! Minimal DNF is canonical for monotone functions, so equality is logical
-//! equality and iteration from false terminates.
-//!
-//! The same iteration runs twice, from opposite ends. From false, a cycle
-//! reads as uninhabited and the answer is the truth. From true, a cycle reads
-//! as inhabited and the answer is what the type would be if its recursion
-//! bottomed out. A type that is uninhabited both ways is uninhabited for some
-//! *other* reason (an empty `enum` in a field, say) which is a deliberate
-//! thing and none of this pass's business.
+//! Which types can hold a value at all: a fixed point over monotone boolean functions
+//! of a definition's parameters, kept as minimal DNF ([spec/03](../../../../docs/spec/03-types.md)).
 
 mod formula;
 mod table;

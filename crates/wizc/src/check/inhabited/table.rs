@@ -83,11 +83,11 @@ impl Table {
                     match ty {
                         Ty::Never => walk.value(budget, Formula::never(budget)?)?,
                         Ty::Param(index) => walk.value(budget, Formula::param(budget, *index)?)?,
-                        Ty::Tuple(elems) => {
+                        Ty::Tuple(items) => {
                             let start = walk.values.len();
                             walk.step(budget, || Step::Tuple(start))?;
-                            for elem in elems.iter().rev() {
-                                walk.step(budget, || Step::Enter(elem))?;
+                            for item in items.iter().rev() {
+                                walk.step(budget, || Step::Enter(item))?;
                             }
                         }
                         Ty::Struct(id, args) => {
