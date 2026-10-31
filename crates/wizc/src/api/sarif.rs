@@ -89,10 +89,10 @@ impl RetireWithRequest for OwnedSarifReport<'_> {
 }
 
 #[derive(Clone, Copy)]
-enum SarifSources<'text> {
-    OwnedPairs(&'text [(String, String)]),
-    BorrowedPairs(&'text [(&'text str, &'text str)]),
-    Modules(&'text [ModuleData]),
+enum SarifSources<'source> {
+    OwnedPairs(&'source [(String, String)]),
+    BorrowedPairs(&'source [(&'source str, &'source str)]),
+    Modules(&'source [ModuleData]),
 }
 
 impl<'source> SarifSources<'source> {
