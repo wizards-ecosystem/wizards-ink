@@ -8,8 +8,8 @@ use super::effect_check::EffectAnalysis;
 use super::infer::{PreparedDiagnosticCapacity, TableStorage};
 use super::transaction::TransferredVec;
 use super::transaction::retire::{
-    Retirement, Transferred, add, prepare_diagnostic, prepare_transfer, prepare_transfer_with,
-    record, remap,
+    Retirement, Transferred, add, optional_retirement_work, prepare_diagnostic, prepare_transfer,
+    prepare_transfer_with, record, remap,
 };
 use super::types::Ty;
 use super::types::materialize::Controlled;
@@ -363,15 +363,15 @@ impl PartialChecked {
             budget,
             &self.world,
             &self.module_tables,
-            Some(&self.table_storage),
+            Some(self.table_storage.as_slice()),
             &self.const_tys,
             &self.effects,
             &self.entry,
-            &self.main,
+            self.main.as_ref(),
             &self.const_graph,
-            &self.execution_modules,
-            &self.replacement_plan,
-            &self.copy_plan,
+            self.execution_modules.as_deref(),
+            self.replacement_plan.as_ref(),
+            self.copy_plan.as_ref(),
             &self.execution_identity,
         )
     }
@@ -381,23 +381,19 @@ impl PartialChecked {
     clippy::too_many_arguments,
     reason = "the shared walk keeps every PartialChecked and Checked owner field explicit"
 )]
-#[expect(
-    clippy::ref_option,
-    reason = "each owner's retirement work is metered through its own type; a reference charges a flat unit"
-)]
 fn prepare_checked_drop(
     budget: &dyn Budget,
     world: &Arc<super::world::World>,
-    module_tables: &Vec<ModuleTables>,
-    table_storage: Option<&Vec<TableStorage>>,
-    const_tys: &Vec<Ty>,
+    module_tables: &[ModuleTables],
+    table_storage: Option<&[TableStorage]>,
+    const_tys: &[Ty],
     effects: &EffectAnalysis,
     entry: &super::types::ModuleId,
-    main: &Option<MainEntry>,
+    main: Option<&MainEntry>,
     const_graph: &ConstGraph,
-    execution_modules: &Option<Vec<ExecutionModule>>,
-    replacement_plan: &Option<super::replacement::Plan>,
-    copy_plan: &Option<super::copy_variants::Plan>,
+    execution_modules: Option<&[ExecutionModule]>,
+    replacement_plan: Option<&super::replacement::Plan>,
+    copy_plan: Option<&super::copy_variants::Plan>,
     execution_identity: &Arc<()>,
 ) -> Result<(), CompilerError> {
     world.prepare_drop(&Controlled(budget))?;
@@ -411,11 +407,19 @@ fn prepare_checked_drop(
     work = add(budget, work, const_tys.retirement_work_in(budget)?)?;
     work = add(budget, work, effects.retirement_work_in(budget)?)?;
     work = add(budget, work, entry.retirement_work_in(budget)?)?;
-    work = add(budget, work, main.retirement_work_in(budget)?)?;
+    work = add(budget, work, optional_retirement_work(main, budget)?)?;
     work = add(budget, work, const_graph.retirement_work_in(budget)?)?;
-    work = add(budget, work, execution_modules.retirement_work_in(budget)?)?;
-    work = add(budget, work, replacement_plan.retirement_work_in(budget)?)?;
-    work = add(budget, work, copy_plan.retirement_work_in(budget)?)?;
+    work = add(
+        budget,
+        work,
+        optional_retirement_work(execution_modules, budget)?,
+    )?;
+    work = add(
+        budget,
+        work,
+        optional_retirement_work(replacement_plan, budget)?,
+    )?;
+    work = add(budget, work, optional_retirement_work(copy_plan, budget)?)?;
     work = add(budget, work, execution_identity.retirement_work_in(budget)?)?;
     budget.work(work)?;
     budget.poll()
@@ -444,11 +448,11 @@ impl Checked {
             &self.const_tys,
             &self.effects,
             &self.entry,
-            &self.main,
+            self.main.as_ref(),
             &self.const_graph,
-            &self.execution_modules,
-            &self.replacement_plan,
-            &self.copy_plan,
+            self.execution_modules.as_deref(),
+            self.replacement_plan.as_ref(),
+            self.copy_plan.as_ref(),
             &self.execution_identity,
         )
     }

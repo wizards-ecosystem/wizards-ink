@@ -871,7 +871,7 @@ impl Retirement for Ty {
     }
 }
 
-impl<T: Retirement> Retirement for Vec<T> {
+impl<T: Retirement> Retirement for [T] {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(1)?;
         let mut work = 1;
@@ -882,13 +882,26 @@ impl<T: Retirement> Retirement for Vec<T> {
     }
 }
 
+impl<T: Retirement> Retirement for Vec<T> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        self.as_slice().retirement_work_in(budget)
+    }
+}
+
+pub(in crate::check) fn optional_retirement_work<T: Retirement + ?Sized>(
+    value: Option<&T>,
+    budget: &dyn Budget,
+) -> Result<u64, CompilerError> {
+    budget.work(1)?;
+    match value {
+        Some(value) => add(budget, 1, value.retirement_work_in(budget)?),
+        None => Ok(1),
+    }
+}
+
 impl<T: Retirement> Retirement for Option<T> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        match self {
-            Some(value) => add(budget, 1, value.retirement_work_in(budget)?),
-            None => Ok(1),
-        }
+        optional_retirement_work(self.as_ref(), budget)
     }
 }
 
