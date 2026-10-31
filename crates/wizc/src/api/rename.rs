@@ -185,8 +185,8 @@ struct DeclarationIndex {
 }
 
 impl DeclarationIndex {
-    fn new(meter: &dyn Budget, world: &crate::check::world::World) -> Result<Self, CompilerError> {
-        admit_aggregate_owner(meter)?;
+    fn new(budget: &dyn Budget, world: &crate::check::world::World) -> Result<Self, CompilerError> {
+        admit_aggregate_owner(budget)?;
         let mut index = Self {
             values: HashMap::new(),
             capacity: 0,
@@ -208,57 +208,57 @@ impl DeclarationIndex {
                     (DeclarationKind::Constant, id, info.module, info.name_span)
                 }));
         for (kind, id, module, span) in declarations {
-            let id = u32::try_from(id).map_err(|_| meter.overflow_error())?;
-            index.insert(meter, (kind, module, span), id)?;
+            let id = u32::try_from(id).map_err(|_| budget.overflow_error())?;
+            index.insert(budget, (kind, module, span), id)?;
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(index)
     }
 
     fn insert(
         &mut self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         key: (DeclarationKind, ModuleId, Span),
         id: u32,
     ) -> Result<(), CompilerError> {
         const KEY_BYTES: u64 = 1 + MODULE_KEY_BYTES + SPAN_KEY_BYTES;
-        meter.lookup(KEY_BYTES)?;
+        budget.lookup(KEY_BYTES)?;
         if self.values.contains_key(&key) {
-            return meter.poll();
+            return budget.poll();
         }
-        let required = next_len(meter, self.values.len())?;
-        admit_collection_growth(meter, self.capacity, required)?;
-        meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-        if u64_len(meter, required)? > self.capacity {
-            meter.work(
-                u64_len(meter, self.values.len())?
+        let required = next_len(budget, self.values.len())?;
+        admit_collection_growth(budget, self.capacity, required)?;
+        budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        if u64_len(budget, required)? > self.capacity {
+            budget.work(
+                u64_len(budget, self.values.len())?
                     .checked_mul(KEY_BYTES)
-                    .ok_or_else(|| meter.overflow_error())?,
+                    .ok_or_else(|| budget.overflow_error())?,
             )?;
         }
-        reserve_map(meter, &mut self.values, &mut self.capacity, required)?;
-        meter.nodes(1)?;
-        meter.lookup(KEY_BYTES)?;
+        reserve_map(budget, &mut self.values, &mut self.capacity, required)?;
+        budget.nodes(1)?;
+        budget.lookup(KEY_BYTES)?;
         self.values.insert(key, id);
-        meter.poll()
+        budget.poll()
     }
 
     fn get(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         kind: DeclarationKind,
         module: ModuleId,
         span: Span,
     ) -> Result<Option<u32>, CompilerError> {
-        meter.lookup(1 + MODULE_KEY_BYTES + SPAN_KEY_BYTES)?;
+        budget.lookup(1 + MODULE_KEY_BYTES + SPAN_KEY_BYTES)?;
         let id = self.values.get(&(kind, module, span)).copied();
-        meter.poll()?;
+        budget.poll()?;
         Ok(id)
     }
 
-    fn retire(&self, meter: &dyn Budget) -> Result<(), CompilerError> {
-        retire_aggregate_owner(meter)?;
-        charge_collection_retirement_walk(meter, self.capacity, self.values.len())
+    fn retire(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        retire_aggregate_owner(budget)?;
+        charge_collection_retirement_walk(budget, self.capacity, self.values.len())
     }
 }
 
@@ -293,30 +293,30 @@ impl<'a> SelectedBuckets<'a> {
 
     fn next(
         &mut self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
     ) -> Result<Option<(SelectedKey, Bucket<&'a Occurrence>)>, CompilerError> {
         if self.values.as_slice().is_empty() {
             return Ok(None);
         }
-        meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+        budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
         let value = self
             .values
             .next()
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-        meter.poll()?;
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        budget.poll()?;
         Ok(Some(value))
     }
 
-    fn finish<R, E>(self, meter: &dyn Budget, result: Result<R, E>) -> Result<R, E>
+    fn finish<R, E>(self, budget: &dyn Budget, result: Result<R, E>) -> Result<R, E>
     where
         E: From<CompilerError>,
     {
-        finish_owned(meter, self, result, |meter, selected| {
+        finish_owned(budget, self, result, |budget, selected| {
             retire_collection(
-                meter,
+                budget,
                 selected.values.as_slice().iter(),
                 selected.has_shell,
-                |meter, (_, bucket)| retire_selected_bucket(meter, bucket),
+                |budget, (_, bucket)| retire_selected_bucket(budget, bucket),
             )
         })
     }
@@ -484,13 +484,13 @@ impl Session {
         finish_owned(meter, occurrences, changed, retire_occurrences)
     }
 
-    fn require_complete_project(&self, meter: &dyn Budget) -> Result<(), RenameError> {
-        meter.work(1)?;
+    fn require_complete_project(&self, budget: &dyn Budget) -> Result<(), RenameError> {
+        budget.work(1)?;
         if self.complete_project {
             Ok(())
         } else {
             Err(failure(
-                meter,
+                budget,
                 "incomplete-project",
                 "semantic rename needs the complete project, including files that may contain reverse uses",
             ))
@@ -897,11 +897,11 @@ impl Session {
 }
 
 fn module_index(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     modules: usize,
     id: ModuleId,
 ) -> Result<Option<usize>, CompilerError> {
-    meter.work(1)?;
+    budget.work(1)?;
     let index = id.0 as usize;
     Ok(index
         .checked_sub(crate::check::world::STD_MODULES)
@@ -912,15 +912,15 @@ fn same_path(request: &CompilerRequest, left: &str, right: &str) -> Result<bool,
     project::same_file_with_request(request, left, right)
 }
 
-fn failure(meter: &dyn Budget, code: &'static str, message: &str) -> RenameError {
-    match admit_aggregate_owner(meter).and_then(|()| copy_owned_text(meter, message)) {
+fn failure(budget: &dyn Budget, code: &'static str, message: &str) -> RenameError {
+    match admit_aggregate_owner(budget).and_then(|()| copy_owned_text(budget, message)) {
         Ok(message) => RenameError::Rejected(RenameFailure { code, message }),
         Err(error) => RenameError::Compiler(error),
     }
 }
 
-fn failure_owned(meter: &dyn Budget, code: &'static str, message: String) -> RenameError {
-    match admit_aggregate_owner(meter) {
+fn failure_owned(budget: &dyn Budget, code: &'static str, message: String) -> RenameError {
+    match admit_aggregate_owner(budget) {
         Ok(()) => RenameError::Rejected(RenameFailure { code, message }),
         Err(error) => RenameError::Compiler(error),
     }

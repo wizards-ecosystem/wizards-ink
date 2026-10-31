@@ -32,7 +32,7 @@ pub(super) struct PositionFacts {
 
 /// The function or test whose body contains `offset`, inside its braces.
 fn body_owner(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     view: ProgramView<'_>,
     index: usize,
     offset: u32,
@@ -44,7 +44,7 @@ fn body_owner(
     let mut best: Option<Owner> = None;
     let mut consider =
         |definition, function, item: Span, body: ExprId| -> Result<(), CompilerError> {
-            meter.work(1)?;
+            budget.work(1)?;
             let span = ast.expr(body).span;
             let unclosed = span.end as usize == source.len()
                 && source.get(span.end.saturating_sub(1) as usize) != Some(&b'}');
@@ -62,9 +62,9 @@ fn body_owner(
             Ok(())
         };
     for (item, info) in world.fns.iter().enumerate() {
-        meter.work(1)?;
+        budget.work(1)?;
         if info.module == module {
-            let id = FnId(u32::try_from(item).map_err(|_| meter.overflow_error())?);
+            let id = FnId(u32::try_from(item).map_err(|_| budget.overflow_error())?);
             consider(
                 linear::Definition::Function(id),
                 Some(id),
@@ -74,23 +74,23 @@ fn body_owner(
         }
     }
     for (item, info) in world.tests.iter().enumerate() {
-        meter.work(1)?;
+        budget.work(1)?;
         if info.module == module {
             consider(linear::Definition::Test(item), None, info.span, info.body)?;
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(best)
 }
 
 /// The item and body spans of the function or test around `offset`.
 pub(in crate::api) fn body_spans_at(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     view: ProgramView<'_>,
     index: usize,
     offset: u32,
 ) -> Result<Option<(Span, Span)>, CompilerError> {
-    Ok(body_owner(meter, view, index, offset)?.map(|owner| (owner.item, owner.span)))
+    Ok(body_owner(budget, view, index, offset)?.map(|owner| (owner.item, owner.span)))
 }
 
 impl Projection<'_, '_> {

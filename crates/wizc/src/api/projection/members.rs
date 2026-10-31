@@ -713,16 +713,16 @@ type MemberKey = (
     Option<(String, u32, u32)>,
 );
 
-fn retire_member_key(meter: &dyn Budget, key: &MemberKey) -> Result<(), CompilerError> {
-    retire_text(meter, &key.0)?;
+fn retire_member_key(budget: &dyn Budget, key: &MemberKey) -> Result<(), CompilerError> {
+    retire_text(budget, &key.0)?;
     if let Some(ty) = &key.2 {
-        retire_text(meter, ty)?;
+        retire_text(budget, ty)?;
     }
-    retire_text_collection(meter, &key.3)?;
+    retire_text_collection(budget, &key.3)?;
     if let Some((file, _, _)) = &key.4 {
-        retire_text(meter, file)?;
+        retire_text(budget, file)?;
     }
-    meter.poll()
+    budget.poll()
 }
 
 pub(crate) fn sort_member_names(

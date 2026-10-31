@@ -37,53 +37,61 @@ pub(crate) fn copy_modules<T: Borrow<ModuleData>>(
 impl ModuleData {
     pub(crate) fn visit_frontend_diagnostics_with_budget<'a>(
         &'a self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         mut visit: impl FnMut(&'a Diagnostic) -> Result<(), CompilerError>,
     ) -> Result<usize, CompilerError> {
         let mut count =
-            crate::syntax::visit_with_budget(meter, &self.lexed, &self.parsed, &mut visit)?;
-        meter.work(1)?;
+            crate::syntax::visit_with_budget(budget, &self.lexed, &self.parsed, &mut visit)?;
+        budget.work(1)?;
         if count == 0 {
             for diagnostic in &self.lowered.diagnostics {
-                meter.work(1)?;
+                budget.work(1)?;
                 visit(diagnostic)?;
-                count = count.checked_add(1).ok_or_else(|| meter.overflow_error())?;
+                count = count
+                    .checked_add(1)
+                    .ok_or_else(|| budget.overflow_error())?;
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(count)
     }
 
     pub(crate) fn syntax_diagnostics_with_budget(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
     ) -> Result<Vec<Diagnostic>, CompilerError> {
-        let mut found = crate::syntax::diagnostics_with_budget(meter, &self.lexed, &self.parsed)?;
-        meter.work(1)?;
+        let mut found = crate::syntax::diagnostics_with_budget(budget, &self.lexed, &self.parsed)?;
+        budget.work(1)?;
         if found.is_empty() {
             let mut capacity = 0;
-            admit_collection_growth(meter, capacity, self.lowered.diagnostics.len())?;
+            admit_collection_growth(budget, capacity, self.lowered.diagnostics.len())?;
             reserve_vec(
-                meter,
+                budget,
                 &mut found,
                 &mut capacity,
                 self.lowered.diagnostics.len(),
             )?;
             for diagnostic in &self.lowered.diagnostics {
-                meter.work(1)?;
-                let slot = RetirementPermit::new(meter, 1)?;
-                let diagnostic = diagnostics::copy(meter, diagnostic)?;
+                budget.work(1)?;
+                let slot = RetirementPermit::new(budget, 1)?;
+                let diagnostic = diagnostics::copy(budget, diagnostic)?;
                 found.push(slot.create(|| diagnostic).into_inner());
             }
-            let count = u64::try_from(found.len()).map_err(|_| meter.overflow_error())?;
-            meter.work(count.checked_mul(2).ok_or_else(|| meter.overflow_error())?)?;
-            meter.sort(
+            let count = u64::try_from(found.len()).map_err(|_| budget.overflow_error())?;
+            budget.work(
+                count
+                    .checked_mul(2)
+                    .ok_or_else(|| budget.overflow_error())?,
+            )?;
+            budget.sort(
                 count,
-                count.checked_mul(8).ok_or_else(|| meter.overflow_error())?,
+                count
+                    .checked_mul(8)
+                    .ok_or_else(|| budget.overflow_error())?,
             )?;
             found.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(found)
     }
 

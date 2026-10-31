@@ -528,7 +528,7 @@ where
 }
 
 pub(crate) fn retire_collection<I>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: I,
     has_shell: bool,
     mut retire: impl FnMut(&dyn Budget, I::Item) -> Result<(), CompilerError>,
@@ -537,21 +537,21 @@ where
     I: ExactSizeIterator,
 {
     if !has_shell && values.len() != 0 {
-        return Err(meter.stop_error(CompilerError::Invalidated));
+        return Err(budget.stop_error(CompilerError::Invalidated));
     }
     if !has_shell {
-        return meter.poll();
+        return budget.poll();
     }
     retire_admitted_collection(
         values,
-        |work| meter.work(work),
-        |value| retire(meter, value),
-        || meter.poll(),
+        |work| budget.work(work),
+        |value| retire(budget, value),
+        || budget.poll(),
     )
 }
 
 pub(crate) fn finish_owned<R, T, E>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     value: T,
     result: Result<R, E>,
     retire: impl FnOnce(&dyn Budget, &T) -> Result<(), CompilerError>,
@@ -559,21 +559,21 @@ pub(crate) fn finish_owned<R, T, E>(
 where
     E: From<CompilerError>,
 {
-    let retirement = meter.poll().and_then(|()| retire(meter, &value));
+    let retirement = budget.poll().and_then(|()| retire(budget, &value));
     drop(value);
     retirement.map_err(E::from)?;
     result
 }
 
 pub(crate) fn finish_collection<R, T>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: Vec<T>,
     has_shell: bool,
     result: Result<R, CompilerError>,
     retire: impl FnMut(&dyn Budget, &T) -> Result<(), CompilerError>,
 ) -> Result<R, CompilerError> {
-    finish_owned(meter, values, result, |meter, values| {
-        retire_collection(meter, values.iter(), has_shell, retire)
+    finish_owned(budget, values, result, |budget, values| {
+        retire_collection(budget, values.iter(), has_shell, retire)
     })
 }
 

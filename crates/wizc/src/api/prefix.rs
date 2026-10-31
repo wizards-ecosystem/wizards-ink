@@ -702,13 +702,13 @@ fn candidate_source(
 }
 
 fn string_depth_at(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     tokens: &[Token],
     offset: u32,
 ) -> Result<usize, CompilerError> {
     let mut depth = 0usize;
     for token in tokens {
-        meter.work(1)?;
+        budget.work(1)?;
         if token.span.start >= offset {
             break;
         }
@@ -763,7 +763,7 @@ fn expects_operand(kind: TokenKind) -> bool {
 
 /// The constructs the prefix leaves open, innermost last, or `None` when its
 /// closers do not match its openers.
-fn prefix_shape(meter: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, CompilerError> {
+fn prefix_shape(budget: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, CompilerError> {
     let mut shape = Shape {
         frames: Vec::new(),
         capacity: 0,
@@ -774,7 +774,7 @@ fn prefix_shape(meter: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, C
     let mut last = None;
     let mut last_significant = None;
     for token in tokens {
-        meter.work(1)?;
+        budget.work(1)?;
         let opened = match token.kind {
             TokenKind::LParen => Some(Open::Paren),
             TokenKind::LBracket => Some(Open::Bracket),
@@ -796,10 +796,10 @@ fn prefix_shape(meter: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, C
                 .frames
                 .len()
                 .checked_add(1)
-                .ok_or_else(|| meter.overflow_error())?;
-            admit_collection_growth(meter, shape.capacity, required)?;
-            reserve_vec(meter, &mut shape.frames, &mut shape.capacity, required)?;
-            meter.admit_retirement(1)?;
+                .ok_or_else(|| budget.overflow_error())?;
+            admit_collection_growth(budget, shape.capacity, required)?;
+            reserve_vec(budget, &mut shape.frames, &mut shape.capacity, required)?;
+            budget.admit_retirement(1)?;
             shape.frames.push(opened);
         }
         let closes = match token.kind {
@@ -815,11 +815,11 @@ fn prefix_shape(meter: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, C
         };
         match closes {
             Some(true) => {
-                meter.work(1)?;
+                budget.work(1)?;
                 shape.frames.pop();
             }
             Some(false) => {
-                retire_shape(meter, &shape)?;
+                retire_shape(budget, &shape)?;
                 return Ok(None);
             }
             None => {}
@@ -845,16 +845,16 @@ fn prefix_shape(meter: &dyn Budget, tokens: &[Token]) -> Result<Option<Shape>, C
     }
     shape.operand = last_significant.is_some_and(expects_operand);
     shape.comment = matches!(last, Some(TokenKind::Comment | TokenKind::DocComment));
-    meter.poll()?;
+    budget.poll()?;
     Ok(Some(shape))
 }
 
-fn retire_shape(meter: &dyn Budget, shape: &Shape) -> Result<(), CompilerError> {
+fn retire_shape(budget: &dyn Budget, shape: &Shape) -> Result<(), CompilerError> {
     crate::compiler_control::materialize::retire_collection(
-        meter,
+        budget,
         shape.frames.iter(),
         shape.capacity != 0,
-        |meter, _| meter.work(1),
+        |budget, _| budget.work(1),
     )
 }
 
@@ -877,13 +877,13 @@ fn slots(shape: &Shape) -> impl Iterator<Item = Slot> + '_ {
 /// with the fills and binding uses of a completed plan, and the offset of each
 /// slot's text in the candidate module.
 fn render(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     shape: &Shape,
     offset: u32,
     filled: Option<Filled<'_>>,
 ) -> Result<(String, Vec<u32>), CompilerError> {
     let mut writer = Writer {
-        meter,
+        meter: budget,
         offset,
         text: OwnedText::default(),
         written: 0,
@@ -899,7 +899,7 @@ fn render(
         writer.slot()?;
     }
     for (frame, open) in shape.frames.iter().enumerate().rev() {
-        meter.work(1)?;
+        budget.work(1)?;
         match open {
             Open::Paren => writer.push(")")?,
             Open::Bracket => writer.push("]")?,
@@ -923,7 +923,7 @@ fn render(
             }
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok((writer.text.into_inner(), writer.slots))
 }
 
@@ -1016,25 +1016,25 @@ impl Writer<'_> {
     }
 }
 
-fn retire_offsets<T>(meter: &dyn Budget, values: Vec<T>) -> Result<(), CompilerError> {
+fn retire_offsets<T>(budget: &dyn Budget, values: Vec<T>) -> Result<(), CompilerError> {
     let has_shell = values.capacity() != 0;
     crate::compiler_control::materialize::retire_collection(
-        meter,
+        budget,
         values.iter(),
         has_shell,
-        |meter, _| meter.work(1),
+        |budget, _| budget.work(1),
     )
 }
 
-fn retire_texts(meter: &dyn Budget, values: Vec<Option<String>>) -> Result<(), CompilerError> {
+fn retire_texts(budget: &dyn Budget, values: Vec<Option<String>>) -> Result<(), CompilerError> {
     let has_shell = values.capacity() != 0;
     crate::compiler_control::materialize::retire_collection(
-        meter,
+        budget,
         values.iter(),
         has_shell,
-        |meter, value| match value {
-            Some(value) => retire_text(meter, value),
-            None => meter.poll(),
+        |budget, value| match value {
+            Some(value) => retire_text(budget, value),
+            None => budget.poll(),
         },
     )
 }
@@ -1047,29 +1047,31 @@ struct Unused {
     over: Span,
 }
 
-fn retire_unused(meter: &dyn Budget, values: Vec<Unused>) -> Result<(), CompilerError> {
+fn retire_unused(budget: &dyn Budget, values: Vec<Unused>) -> Result<(), CompilerError> {
     let has_shell = values.capacity() != 0;
     crate::compiler_control::materialize::retire_collection(
-        meter,
+        budget,
         values.iter(),
         has_shell,
-        |meter, value| retire_text(meter, &value.name).and_then(|()| retire_text(meter, &value.ty)),
+        |budget, value| {
+            retire_text(budget, &value.name).and_then(|()| retire_text(budget, &value.ty))
+        },
     )
 }
 
-fn retire_uses(meter: &dyn Budget, values: Vec<(usize, String)>) -> Result<(), CompilerError> {
+fn retire_uses(budget: &dyn Budget, values: Vec<(usize, String)>) -> Result<(), CompilerError> {
     let has_shell = values.capacity() != 0;
     crate::compiler_control::materialize::retire_collection(
-        meter,
+        budget,
         values.iter(),
         has_shell,
-        |meter, (_, name)| retire_text(meter, name),
+        |budget, (_, name)| retire_text(budget, name),
     )
 }
 
 /// Renders a plan's completion and releases the plan.
 fn complete(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     shape: &Shape,
     offset: u32,
     (fills, uses): Plan,
@@ -1078,11 +1080,11 @@ fn complete(
         values: &fills,
         uses: &uses,
     };
-    let rendered = render(meter, shape, offset, Some(filled));
-    let retired = retire_texts(meter, fills).and_then(|()| retire_uses(meter, uses));
+    let rendered = render(budget, shape, offset, Some(filled));
+    let retired = retire_texts(budget, fills).and_then(|()| retire_uses(budget, uses));
     let (completion, holes) = rendered?;
     retired?;
-    retire_offsets(meter, holes)?;
+    retire_offsets(budget, holes)?;
     Ok(completion)
 }
 
@@ -1091,7 +1093,7 @@ fn complete(
 /// operand when the binding has the operand's type. `probes` holds, per slot,
 /// the position where visibility is asked. `None` when a binding has no place.
 fn place_uses(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     shape: &Shape,
     probes: &[u32],
     operand: Option<&str>,
@@ -1103,12 +1105,12 @@ fn place_uses(
     let mut operand_taken = false;
     let placed = (|| {
         for binding in unused {
-            meter.work(1)?;
+            budget.work(1)?;
             let visible =
                 |at: u32| binding.from <= at && binding.over.start <= at && at <= binding.over.end;
             let mut tail = None;
             for (slot, at) in slots(shape).zip(probes) {
-                meter.work(1)?;
+                budget.work(1)?;
                 if let Slot::Tail(frame) = slot
                     && visible(*at)
                 {
@@ -1117,13 +1119,13 @@ fn place_uses(
                 }
             }
             if let Some(frame) = tail {
-                let name = copy_owned_text(meter, &binding.name)?;
-                meter.admit_retirement(1)?;
-                push_prepaid(meter, &mut uses, &mut capacity, (frame, name))?;
+                let name = copy_owned_text(budget, &binding.name)?;
+                budget.admit_retirement(1)?;
+                push_prepaid(budget, &mut uses, &mut capacity, (frame, name))?;
                 continue;
             }
             let typed = match operand {
-                Some(operand) => text_eq(meter, operand, &binding.ty)?,
+                Some(operand) => text_eq(budget, operand, &binding.ty)?,
                 None => false,
             };
             if !shape.operand
@@ -1134,11 +1136,11 @@ fn place_uses(
                 return Ok(false);
             }
             let Some(fill) = fills.first_mut() else {
-                return Err(meter.stop_error(CompilerError::Invalidated));
+                return Err(budget.stop_error(CompilerError::Invalidated));
             };
-            let name = copy_owned_text(meter, &binding.name)?;
+            let name = copy_owned_text(budget, &binding.name)?;
             if let Some(previous) = fill.replace(name) {
-                retire_owned_text(meter, previous)?;
+                retire_owned_text(budget, previous)?;
             }
             operand_taken = true;
         }
@@ -1147,70 +1149,70 @@ fn place_uses(
     match placed {
         Ok(true) => Ok(Some(uses)),
         Ok(false) => {
-            retire_uses(meter, uses)?;
+            retire_uses(budget, uses)?;
             Ok(None)
         }
         Err(error) => {
-            if meter.poll().is_ok() {
-                retire_uses(meter, uses)?;
+            if budget.poll().is_ok() {
+                retire_uses(budget, uses)?;
             }
             Err(error)
         }
     }
 }
 
-fn expr_id(meter: &dyn Budget, item: usize) -> Result<ExprId, CompilerError> {
+fn expr_id(budget: &dyn Budget, item: usize) -> Result<ExprId, CompilerError> {
     u32::try_from(item)
         .map(ExprId)
-        .map_err(|_| meter.overflow_error())
+        .map_err(|_| budget.overflow_error())
 }
 
 /// The widest published expression that starts exactly at `offset`: the code
 /// standing where the dangling operand goes.
 fn operand_at(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     ast: &ast::Module,
     offset: u32,
 ) -> Result<Option<ExprId>, CompilerError> {
     let mut best: Option<(ExprId, u32)> = None;
     for (item, expr) in ast.exprs.iter().enumerate() {
-        meter.work(1)?;
+        budget.work(1)?;
         let span = expr.span;
         if span.start == offset && span.end > offset && best.is_none_or(|(_, end)| span.end > end) {
-            best = Some((expr_id(meter, item)?, span.end));
+            best = Some((expr_id(budget, item)?, span.end));
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(best.map(|(id, _)| id))
 }
 
 /// The published block whose `{` is at `at`.
 fn block_at<'a>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     ast: &'a ast::Module,
     at: u32,
 ) -> Result<Option<(ExprId, &'a ast::Block)>, CompilerError> {
     for (item, expr) in ast.exprs.iter().enumerate() {
-        meter.work(1)?;
+        budget.work(1)?;
         if let ast::ExprKind::Block(block) = &expr.kind
             && expr.span.start == at
         {
-            return Ok(Some((expr_id(meter, item)?, block)));
+            return Ok(Some((expr_id(budget, item)?, block)));
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(None)
 }
 
 /// The published `match` whose arms open at `at`.
 fn match_at<'a>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     ast: &'a ast::Module,
     at: u32,
 ) -> Result<Option<(ExprId, &'a [ast::MatchArm])>, CompilerError> {
     let mut best: Option<(ExprId, &[ast::MatchArm], u32)> = None;
     for (item, expr) in ast.exprs.iter().enumerate() {
-        meter.work(1)?;
+        budget.work(1)?;
         let span = expr.span;
         if let ast::ExprKind::Match {
             arms,
@@ -1221,23 +1223,23 @@ fn match_at<'a>(
             && at < span.end
             && best.is_none_or(|(_, _, width)| span.end - span.start < width)
         {
-            best = Some((expr_id(meter, item)?, arms, span.end - span.start));
+            best = Some((expr_id(budget, item)?, arms, span.end - span.start));
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(best.map(|(id, arms, _)| (id, arms)))
 }
 
 /// Where the prefix leaves block `frame`: the next open block or match inside
 /// it, or the end of the prefix.
 fn progress_point(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     shape: &Shape,
     frame: usize,
     offset: u32,
 ) -> Result<u32, CompilerError> {
     for open in shape.frames.iter().skip(frame + 1) {
-        meter.work(1)?;
+        budget.work(1)?;
         if let Open::Block { at } | Open::Arms { at } = open {
             return Ok(*at);
         }
@@ -1248,14 +1250,14 @@ fn progress_point(
 /// The expression the last statement of `block` begun before `progress` is,
 /// if it is one: the value a completion leaves at the block's end.
 fn last_expression(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     ast: &ast::Module,
     block: &ast::Block,
     progress: u32,
 ) -> Result<Option<ExprId>, CompilerError> {
     let mut last = None;
     for statement in &block.stmts {
-        meter.work(1)?;
+        budget.work(1)?;
         if statement.span.start < progress {
             last = Some(match statement.kind {
                 ast::StmtKind::Expr(expr) => Some(expr),
@@ -1274,7 +1276,7 @@ fn last_expression(
 /// The declarations of the bindings the published body names before `offset`,
 /// each name resolved as the innermost visible binding of that name.
 fn referenced_before(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     ast: &ast::Module,
     tables: &crate::check::ModuleTables,
     start: u32,
@@ -1284,16 +1286,16 @@ fn referenced_before(
     let mut capacity = 0;
     let found = (|| {
         for (item, expr) in ast.exprs.iter().enumerate() {
-            meter.work(1)?;
+            budget.work(1)?;
             let ast::ExprKind::Name(name) = &expr.kind else {
                 continue;
             };
             if expr.span.start < start || expr.span.end > offset {
                 continue;
             }
-            meter.lookup(4)?;
+            budget.lookup(4)?;
             if !matches!(
-                tables.name_res.get(&expr_id(meter, item)?),
+                tables.name_res.get(&expr_id(budget, item)?),
                 Some(crate::check::NameRes::Local(_) | crate::check::NameRes::Capture(_))
             ) {
                 continue;
@@ -1301,8 +1303,8 @@ fn referenced_before(
             let at = expr.span.start;
             let mut best: Option<(Span, (u32, u32))> = None;
             for binding in &tables.bindings {
-                meter.work(1)?;
-                if !text_eq(meter, &binding.name, name)?
+                budget.work(1)?;
+                if !text_eq(budget, &binding.name, name)?
                     || binding.visible_from > at
                     || binding.over.start > at
                     || at > binding.over.end
@@ -1315,8 +1317,8 @@ fn referenced_before(
                 }
             }
             if let Some((decl, _)) = best {
-                meter.admit_retirement(1)?;
-                push_prepaid(meter, &mut used, &mut capacity, decl)?;
+                budget.admit_retirement(1)?;
+                push_prepaid(budget, &mut used, &mut capacity, decl)?;
             }
         }
         Ok(())
@@ -1324,17 +1326,17 @@ fn referenced_before(
     match found {
         Ok(()) => Ok(used),
         Err(error) => {
-            if meter.poll().is_ok() {
-                retire_offsets(meter, used)?;
+            if budget.poll().is_ok() {
+                retire_offsets(budget, used)?;
             }
             Err(error)
         }
     }
 }
 
-fn contains_span(meter: &dyn Budget, spans: &[Span], span: Span) -> Result<bool, CompilerError> {
+fn contains_span(budget: &dyn Budget, spans: &[Span], span: Span) -> Result<bool, CompilerError> {
     for candidate in spans {
-        meter.work(1)?;
+        budget.work(1)?;
         if *candidate == span {
             return Ok(true);
         }
@@ -1345,13 +1347,13 @@ fn contains_span(meter: &dyn Budget, spans: &[Span], span: Span) -> Result<bool,
 /// Whether the binding written at `decl` holds a value without `Copy`, which
 /// the checker never reports unused.
 fn is_linear(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     ast: &ast::Module,
     tables: &crate::check::ModuleTables,
     decl: Span,
 ) -> Result<bool, CompilerError> {
     for pattern in tables.linear_pats.keys() {
-        meter.work(1)?;
+        budget.work(1)?;
         if ast.pat(*pattern).span == decl {
             return Ok(true);
         }
@@ -1360,7 +1362,7 @@ fn is_linear(
 }
 
 fn only_whitespace(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     text: &str,
     start: u32,
     end: u32,
@@ -1368,7 +1370,7 @@ fn only_whitespace(
     let Some(between) = text.get(start as usize..end as usize) else {
         return Ok(false);
     };
-    meter.work(u64_len(meter, between.len())?)?;
+    budget.work(u64_len(budget, between.len())?)?;
     Ok(between.chars().all(char::is_whitespace))
 }
 
@@ -1396,11 +1398,11 @@ fn literal_for(slot: Slot, expected: &str) -> Option<&'static str> {
 }
 
 /// The first exact fit that needs no hole of its own.
-fn exact_fit(meter: &dyn Budget, fits: &[Fit]) -> Result<Option<String>, CompilerError> {
+fn exact_fit(budget: &dyn Budget, fits: &[Fit]) -> Result<Option<String>, CompilerError> {
     for fit in fits {
-        meter.work(1)?;
+        budget.work(1)?;
         if fit.kind == "exact" && !fit.text.contains(HOLE) {
-            return copy_owned_text(meter, &fit.text).map(Some);
+            return copy_owned_text(budget, &fit.text).map(Some);
         }
     }
     Ok(None)
@@ -1551,7 +1553,7 @@ fn plan_fills(
 
 /// The skeleton's bindings declared at `spans`, with their types.
 fn unused_bindings(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     projection: &projection::Projection<'_, '_>,
     view: ProgramView<'_>,
     index: usize,
@@ -1561,20 +1563,20 @@ fn unused_bindings(
     let mut capacity = 0;
     let collected = (|| {
         for span in spans {
-            meter.work(1)?;
+            budget.work(1)?;
             for binding in &view.checked.module_tables[index].bindings {
-                meter.work(1)?;
+                budget.work(1)?;
                 if binding.decl != *span {
                     continue;
                 }
                 let unused = Unused {
-                    name: copy_owned_text(meter, &binding.name)?,
+                    name: copy_owned_text(budget, &binding.name)?,
                     ty: projection.show(&binding.ty)?,
                     from: binding.visible_from,
                     over: binding.over,
                 };
-                meter.admit_retirement(1)?;
-                push_prepaid(meter, &mut found, &mut capacity, unused)?;
+                budget.admit_retirement(1)?;
+                push_prepaid(budget, &mut found, &mut capacity, unused)?;
                 break;
             }
         }
@@ -1583,8 +1585,8 @@ fn unused_bindings(
     match collected {
         Ok(()) => Ok(found),
         Err(error) => {
-            if meter.poll().is_ok() {
-                retire_unused(meter, found)?;
+            if budget.poll().is_ok() {
+                retire_unused(budget, found)?;
             }
             Err(error)
         }
@@ -1592,22 +1594,22 @@ fn unused_bindings(
 }
 
 fn visit_program_diagnostics(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     view: ProgramView<'_>,
     mut visit: impl FnMut(usize, &Diagnostic) -> Result<(), CompilerError>,
 ) -> Result<(), CompilerError> {
     if view.modules.len() > view.checked.module_tables.len() {
-        return Err(meter.stop_error(CompilerError::Invalidated));
+        return Err(budget.stop_error(CompilerError::Invalidated));
     }
     for (index, module) in view.modules.iter().enumerate() {
-        meter.work(1)?;
-        let syntax = module.syntax_diagnostics_with_budget(meter)?;
+        budget.work(1)?;
+        let syntax = module.syntax_diagnostics_with_budget(budget)?;
         let visited = syntax
             .iter()
             .try_for_each(|diagnostic| visit(index, diagnostic));
         let has_shell = syntax.capacity() != 0;
         crate::compiler_control::materialize::retire_collection(
-            meter,
+            budget,
             syntax.iter(),
             has_shell,
             retire_diagnostic,
@@ -1617,7 +1619,7 @@ fn visit_program_diagnostics(
             visit(index, diagnostic)?;
         }
     }
-    meter.poll()
+    budget.poll()
 }
 
 fn program_is_clean(

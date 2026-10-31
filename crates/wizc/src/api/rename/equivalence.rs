@@ -266,42 +266,44 @@ struct ErrorCounts {
 }
 
 fn error_counts(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     checked: &crate::check::Checked,
 ) -> Result<ErrorCounts, CompilerError> {
     let mut counts = ErrorCounts::default();
     for tables in &checked.module_tables {
-        meter.work(1)?;
+        budget.work(1)?;
         for diagnostic in &tables.diagnostics {
-            meter.work(1)?;
+            budget.work(1)?;
             if diagnostic.severity != Severity::Error {
                 continue;
             }
-            let key_bytes = u64_len(meter, diagnostic.code.len())?;
-            meter.lookup(key_bytes)?;
+            let key_bytes = u64_len(budget, diagnostic.code.len())?;
+            budget.lookup(key_bytes)?;
             if !counts.values.contains_key(diagnostic.code) {
-                let required = next_len(meter, counts.values.len())?;
-                admit_collection_growth(meter, counts.capacity, required)?;
-                meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-                reserve_map(meter, &mut counts.values, &mut counts.capacity, required)?;
-                meter.nodes(1)?;
-                meter.work(1)?;
+                let required = next_len(budget, counts.values.len())?;
+                admit_collection_growth(budget, counts.capacity, required)?;
+                budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+                reserve_map(budget, &mut counts.values, &mut counts.capacity, required)?;
+                budget.nodes(1)?;
+                budget.work(1)?;
                 counts.values.insert(diagnostic.code, 0);
             }
-            meter.lookup(key_bytes)?;
+            budget.lookup(key_bytes)?;
             let count = counts
                 .values
                 .get_mut(diagnostic.code)
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            *count = count.checked_add(1).ok_or_else(|| meter.overflow_error())?;
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            *count = count
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(counts)
 }
 
 fn virtual_project_entry(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     modules: &[project::ModuleData],
     inputs: &[Option<(String, String, String)>],
 ) -> Result<Option<usize>, CompilerError> {
@@ -310,22 +312,22 @@ fn virtual_project_entry(
     let selected = (|| -> Result<Option<usize>, CompilerError> {
         let mut key_bytes = 0u64;
         for (index, module) in modules.iter().enumerate() {
-            meter.work(1)?;
+            budget.work(1)?;
             if module.is_standard() {
                 continue;
             }
             key_bytes = key_bytes
                 .checked_add(u64_len(
-                    meter,
+                    budget,
                     inputs[index]
                         .as_ref()
                         .map_or(module.path.as_str(), |(_, path, _)| path)
                         .len(),
                 )?)
-                .ok_or_else(|| meter.overflow_error())?;
-            push_slot(meter, &mut candidates, &mut capacity, index)?;
+                .ok_or_else(|| budget.overflow_error())?;
+            push_slot(budget, &mut candidates, &mut capacity, index)?;
         }
-        meter.sort(u64_len(meter, candidates.len())?, key_bytes)?;
+        budget.sort(u64_len(budget, candidates.len())?, key_bytes)?;
         candidates.sort_by(|left, right| {
             let left = Path::new(
                 inputs[*left]
@@ -342,9 +344,9 @@ fn virtual_project_entry(
                 .then_with(|| left.cmp(right))
         });
         for index in &candidates {
-            meter.work(1)?;
+            budget.work(1)?;
             if text_eq(
-                meter,
+                budget,
                 inputs[*index]
                     .as_ref()
                     .map_or(modules[*index].name.as_str(), |(name, _, _)| name),
@@ -353,11 +355,11 @@ fn virtual_project_entry(
                 return Ok(Some(*index));
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(candidates.first().copied())
     })();
-    finish_owned(meter, candidates, selected, |meter, candidates| {
-        charge_collection_retirement_walk(meter, capacity, candidates.len())
+    finish_owned(budget, candidates, selected, |budget, candidates| {
+        charge_collection_retirement_walk(budget, capacity, candidates.len())
     })
 }
 
@@ -374,241 +376,259 @@ fn project_dir_rank(path: &Path) -> u8 {
 }
 
 fn same_semantics(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &crate::check::Checked,
     after: &crate::check::Checked,
 ) -> Result<bool, CompilerError> {
-    let errored = has_errors(meter, before)?;
-    if !same_scalar(meter, before.entry, after.entry)?
-        || !same_scalar(meter, before.main_fn(), after.main_fn())?
-        || !same_scalar(meter, before.module_tables.len(), after.module_tables.len())?
-        || !same_ty_slice(meter, &before.const_tys, &after.const_tys)?
-        || !same_scalar(meter, before.world.structs.len(), after.world.structs.len())?
-        || !same_scalar(meter, before.world.enums.len(), after.world.enums.len())?
-        || !same_scalar(meter, before.world.fns.len(), after.world.fns.len())?
-        || !same_scalar(meter, before.world.consts.len(), after.world.consts.len())?
-        || !same_scalar(meter, before.world.tests.len(), after.world.tests.len())?
+    let errored = has_errors(budget, before)?;
+    if !same_scalar(budget, before.entry, after.entry)?
+        || !same_scalar(budget, before.main_fn(), after.main_fn())?
+        || !same_scalar(
+            budget,
+            before.module_tables.len(),
+            after.module_tables.len(),
+        )?
+        || !same_ty_slice(budget, &before.const_tys, &after.const_tys)?
+        || !same_scalar(
+            budget,
+            before.world.structs.len(),
+            after.world.structs.len(),
+        )?
+        || !same_scalar(budget, before.world.enums.len(), after.world.enums.len())?
+        || !same_scalar(budget, before.world.fns.len(), after.world.fns.len())?
+        || !same_scalar(budget, before.world.consts.len(), after.world.consts.len())?
+        || !same_scalar(budget, before.world.tests.len(), after.world.tests.len())?
     {
         return Ok(false);
     }
     if !errored
-        && (!same_effect_summaries(meter, &before.effects.fns, &after.effects.fns)?
-            || !same_effect_summaries(meter, &before.effects.tests, &after.effects.tests)?)
+        && (!same_effect_summaries(budget, &before.effects.fns, &after.effects.fns)?
+            || !same_effect_summaries(budget, &before.effects.tests, &after.effects.tests)?)
     {
         return Ok(false);
     }
     for (before, after) in before.module_tables.iter().zip(&after.module_tables) {
-        meter.work(1)?;
+        budget.work(1)?;
         if !same_map(
-            meter,
+            budget,
             4,
             &before.name_res,
             &after.name_res,
-            |meter, before, after| same_scalar(meter, before, after),
-        )? || !same_calls(meter, &before.call_res, &after.call_res)?
+            |budget, before, after| same_scalar(budget, before, after),
+        )? || !same_calls(budget, &before.call_res, &after.call_res)?
             || !same_map(
-                meter,
+                budget,
                 4,
                 &before.marked_names,
                 &after.marked_names,
-                |meter, before, after| same_scalar(meter, before, after),
+                |budget, before, after| same_scalar(budget, before, after),
             )?
             || !same_map(
-                meter,
+                budget,
                 4,
                 &before.call_type_args,
                 &after.call_type_args,
-                |meter, before, after| same_ty_slice(meter, before, after),
+                |budget, before, after| same_ty_slice(budget, before, after),
             )?
             || !same_map(
-                meter,
+                budget,
                 4,
                 &before.dictionaries,
                 &after.dictionaries,
-                |meter, before, after| same_iter(meter, before.iter(), after.iter()),
+                |budget, before, after| same_iter(budget, before.iter(), after.iter()),
             )?
             || !same_map(
-                meter,
+                budget,
                 4,
                 &before.field_res,
                 &after.field_res,
-                |meter, before, after| same_scalar(meter, before, after),
+                |budget, before, after| same_scalar(budget, before, after),
             )?
-            || !same_patterns(meter, &before.pat_res, &after.pat_res)?
+            || !same_patterns(budget, &before.pat_res, &after.pat_res)?
             || !same_map(
-                meter,
+                budget,
                 4,
                 &before.index_kind,
                 &after.index_kind,
-                |meter, before, after| same_scalar(meter, before, after),
+                |budget, before, after| same_scalar(budget, before, after),
             )?
             || !same_map(
-                meter,
+                budget,
                 4,
                 &before.iter_slots,
                 &after.iter_slots,
-                |meter, before, after| same_scalar(meter, before, after),
+                |budget, before, after| same_scalar(budget, before, after),
             )?
             || !same_map(
-                meter,
+                budget,
                 4,
                 &before.opt_flatten,
                 &after.opt_flatten,
-                |meter, before, after| same_scalar(meter, before, after),
+                |budget, before, after| same_scalar(budget, before, after),
             )?
-            || !same_set(meter, 4, &before.float_exprs, &after.float_exprs)?
-            || !same_set(meter, 4, &before.hole_owed, &after.hole_owed)?
-            || !same_map(meter, 4, &before.linear_exprs, &after.linear_exprs, same_ty)?
-            || !same_map(meter, 4, &before.linear_pats, &after.linear_pats, same_ty)?
+            || !same_set(budget, 4, &before.float_exprs, &after.float_exprs)?
+            || !same_set(budget, 4, &before.hole_owed, &after.hole_owed)?
             || !same_map(
-                meter,
+                budget,
+                4,
+                &before.linear_exprs,
+                &after.linear_exprs,
+                same_ty,
+            )?
+            || !same_map(budget, 4, &before.linear_pats, &after.linear_pats, same_ty)?
+            || !same_map(
+                budget,
                 4,
                 &before.fn_flows,
                 &after.fn_flows,
-                |meter, before, after| {
-                    meter.work(before.work() as u64)?;
+                |budget, before, after| {
+                    budget.work(before.work() as u64)?;
                     Ok(before == after)
                 },
             )?
-            || !same_map(meter, 4, &before.expr_tys, &after.expr_tys, same_ty)?
-            || !same_map(meter, 4, &before.pat_tys, &after.pat_tys, same_ty)?
-            || !same_bodies(meter, &before.bodies, &after.bodies, errored)?
-            || !same_closures(meter, &before.closures, &after.closures)?
+            || !same_map(budget, 4, &before.expr_tys, &after.expr_tys, same_ty)?
+            || !same_map(budget, 4, &before.pat_tys, &after.pat_tys, same_ty)?
+            || !same_bodies(budget, &before.bodies, &after.bodies, errored)?
+            || !same_closures(budget, &before.closures, &after.closures)?
         {
             return Ok(false);
         }
     }
     for (before, after) in before.world.structs.iter().zip(&after.world.structs) {
-        meter.work(1)?;
-        if !same_scalar(meter, before.module, after.module)?
-            || !same_scalar(meter, before.generics, after.generics)?
-            || !same_trait_bounds(meter, &before.bounds, &after.bounds)?
-            || !same_fields(meter, &before.fields, &after.fields)?
-            || !same_scalar(meter, before.is_pub, after.is_pub)?
-            || !same_scalar(meter, before.is_opaque, after.is_opaque)?
-            || !same_scalar(meter, before.is_resource, after.is_resource)?
-            || !same_scalar(meter, before.close, after.close)?
+        budget.work(1)?;
+        if !same_scalar(budget, before.module, after.module)?
+            || !same_scalar(budget, before.generics, after.generics)?
+            || !same_trait_bounds(budget, &before.bounds, &after.bounds)?
+            || !same_fields(budget, &before.fields, &after.fields)?
+            || !same_scalar(budget, before.is_pub, after.is_pub)?
+            || !same_scalar(budget, before.is_opaque, after.is_opaque)?
+            || !same_scalar(budget, before.is_resource, after.is_resource)?
+            || !same_scalar(budget, before.close, after.close)?
         {
             return Ok(false);
         }
     }
     for (before, after) in before.world.enums.iter().zip(&after.world.enums) {
-        meter.work(1)?;
-        if !same_scalar(meter, before.module, after.module)?
-            || !same_scalar(meter, before.generics, after.generics)?
-            || !same_trait_bounds(meter, &before.bounds, &after.bounds)?
-            || !same_variants(meter, &before.variants, &after.variants)?
-            || !same_scalar(meter, before.is_pub, after.is_pub)?
-            || !same_scalar(meter, before.is_opaque, after.is_opaque)?
+        budget.work(1)?;
+        if !same_scalar(budget, before.module, after.module)?
+            || !same_scalar(budget, before.generics, after.generics)?
+            || !same_trait_bounds(budget, &before.bounds, &after.bounds)?
+            || !same_variants(budget, &before.variants, &after.variants)?
+            || !same_scalar(budget, before.is_pub, after.is_pub)?
+            || !same_scalar(budget, before.is_opaque, after.is_opaque)?
         {
             return Ok(false);
         }
     }
     for (before, after) in before.world.fns.iter().zip(&after.world.fns) {
-        meter.work(1)?;
-        if !same_scalar(meter, before.module, after.module)?
-            || !same_scalar(meter, before.site, after.site)?
-            || !same_scalar(meter, before.generics, after.generics)?
-            || !same_trait_bounds(meter, &before.bounds, &after.bounds)?
-            || !same_params(meter, &before.params, &after.params)?
-            || !same_ty(meter, &before.ret, &after.ret)?
-            || !same_effect_set(meter, &before.declared_effects, &after.declared_effects)?
+        budget.work(1)?;
+        if !same_scalar(budget, before.module, after.module)?
+            || !same_scalar(budget, before.site, after.site)?
+            || !same_scalar(budget, before.generics, after.generics)?
+            || !same_trait_bounds(budget, &before.bounds, &after.bounds)?
+            || !same_params(budget, &before.params, &after.params)?
+            || !same_ty(budget, &before.ret, &after.ret)?
+            || !same_effect_set(budget, &before.declared_effects, &after.declared_effects)?
             || !same_iter(
-                meter,
+                budget,
                 before.effect_params.iter(),
                 after.effect_params.iter(),
             )?
-            || !same_scalar(meter, before.body, after.body)?
-            || !same_scalar(meter, before.is_pub, after.is_pub)?
+            || !same_scalar(budget, before.body, after.body)?
+            || !same_scalar(budget, before.is_pub, after.is_pub)?
         {
             return Ok(false);
         }
     }
     for (before, after) in before.world.tests.iter().zip(&after.world.tests) {
-        meter.work(1)?;
-        if !same_scalar(meter, before.module, after.module)?
-            || !same_scalar(meter, before.body, after.body)?
+        budget.work(1)?;
+        if !same_scalar(budget, before.module, after.module)?
+            || !same_scalar(budget, before.body, after.body)?
         {
             return Ok(false);
         }
     }
     for (before, after) in before.world.consts.iter().zip(&after.world.consts) {
-        meter.work(1)?;
-        if !same_scalar(meter, before.module, after.module)?
-            || !same_optional_ty(meter, before.annotation.as_ref(), after.annotation.as_ref())?
-            || !same_scalar(meter, before.value, after.value)?
-            || !same_scalar(meter, before.is_pub, after.is_pub)?
+        budget.work(1)?;
+        if !same_scalar(budget, before.module, after.module)?
+            || !same_optional_ty(
+                budget,
+                before.annotation.as_ref(),
+                after.annotation.as_ref(),
+            )?
+            || !same_scalar(budget, before.value, after.value)?
+            || !same_scalar(budget, before.is_pub, after.is_pub)?
         {
             return Ok(false);
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(true)
 }
 
-fn has_errors(meter: &dyn Budget, checked: &crate::check::Checked) -> Result<bool, CompilerError> {
+fn has_errors(budget: &dyn Budget, checked: &crate::check::Checked) -> Result<bool, CompilerError> {
     for tables in &checked.module_tables {
-        meter.work(1)?;
+        budget.work(1)?;
         for diagnostic in &tables.diagnostics {
-            meter.work(1)?;
+            budget.work(1)?;
             if diagnostic.severity == Severity::Error {
                 return Ok(true);
             }
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(false)
 }
 
 fn same_bodies(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &HashMap<ExprId, crate::check::BodyInfo>,
     after: &HashMap<ExprId, crate::check::BodyInfo>,
     errored: bool,
 ) -> Result<bool, CompilerError> {
-    same_map(meter, 4, before, after, |meter, before, after| {
+    same_map(budget, 4, before, after, |budget, before, after| {
         let same_slots = if errored {
-            if !same_scalar(meter, before.slots <= after.slots, true)?
+            if !same_scalar(budget, before.slots <= after.slots, true)?
                 || before.slot_tys.len() > after.slot_tys.len()
             {
                 false
             } else {
                 same_ty_slice(
-                    meter,
+                    budget,
                     &before.slot_tys,
                     &after.slot_tys[..before.slot_tys.len()],
                 )?
             }
         } else {
-            same_scalar(meter, before.slots, after.slots)?
-                && same_ty_slice(meter, &before.slot_tys, &after.slot_tys)?
+            same_scalar(budget, before.slots, after.slots)?
+                && same_ty_slice(budget, &before.slot_tys, &after.slot_tys)?
         };
-        Ok(same_slots && same_set(meter, 4, &before.cells, &after.cells)?)
+        Ok(same_slots && same_set(budget, 4, &before.cells, &after.cells)?)
     })
 }
 
 fn same_closures(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &HashMap<ExprId, crate::check::ClosureInfo>,
     after: &HashMap<ExprId, crate::check::ClosureInfo>,
 ) -> Result<bool, CompilerError> {
-    same_map(meter, 4, before, after, |meter, before, after| {
-        Ok(same_scalar(meter, before.escaping, after.escaping)?
-            && same_iter(meter, before.captures.iter(), after.captures.iter())?
-            && same_set(meter, 4, &before.capture_cells, &after.capture_cells)?)
+    same_map(budget, 4, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.escaping, after.escaping)?
+            && same_iter(budget, before.captures.iter(), after.captures.iter())?
+            && same_set(budget, 4, &before.capture_cells, &after.capture_cells)?)
     })
 }
 
 fn same_calls(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &HashMap<ExprId, crate::check::CallRes>,
     after: &HashMap<ExprId, crate::check::CallRes>,
 ) -> Result<bool, CompilerError> {
-    same_map(meter, 4, before, after, |meter, before, after| {
-        Ok(same_scalar(meter, before.target, after.target)?
-            && same_iter(meter, before.args.iter(), after.args.iter())?
+    same_map(budget, 4, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.target, after.target)?
+            && same_iter(budget, before.args.iter(), after.args.iter())?
             && same_iter(
-                meter,
+                budget,
                 before.inout_sources.iter(),
                 after.inout_sources.iter(),
             )?)
@@ -616,14 +636,14 @@ fn same_calls(
 }
 
 fn same_patterns(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &HashMap<PatId, PatRes>,
     after: &HashMap<PatId, PatRes>,
 ) -> Result<bool, CompilerError> {
-    same_map(meter, 4, before, after, |meter, before, after| {
-        meter.work(1)?;
+    same_map(budget, 4, before, after, |budget, before, after| {
+        budget.work(1)?;
         match (before, after) {
-            (PatRes::Binding(before), PatRes::Binding(after)) => same_scalar(meter, before, after),
+            (PatRes::Binding(before), PatRes::Binding(after)) => same_scalar(budget, before, after),
             (
                 PatRes::Variant {
                     enm: before_enum,
@@ -635,9 +655,9 @@ fn same_patterns(
                     variant: after_variant,
                     fields: after_fields,
                 },
-            ) => Ok(same_scalar(meter, before_enum, after_enum)?
-                && same_scalar(meter, before_variant, after_variant)?
-                && same_iter(meter, before_fields.iter(), after_fields.iter())?),
+            ) => Ok(same_scalar(budget, before_enum, after_enum)?
+                && same_scalar(budget, before_variant, after_variant)?
+                && same_iter(budget, before_fields.iter(), after_fields.iter())?),
             (
                 PatRes::Struct {
                     id: before_id,
@@ -647,24 +667,24 @@ fn same_patterns(
                     id: after_id,
                     fields: after_fields,
                 },
-            ) => Ok(same_scalar(meter, before_id, after_id)?
-                && same_iter(meter, before_fields.iter(), after_fields.iter())?),
+            ) => Ok(same_scalar(budget, before_id, after_id)?
+                && same_iter(budget, before_fields.iter(), after_fields.iter())?),
             _ => Ok(false),
         }
     })
 }
 
 fn same_fields(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &[(String, Ty)],
     after: &[(String, Ty)],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(meter, before.len(), after.len())? {
+    if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
     for ((_, before), (_, after)) in before.iter().zip(after) {
-        meter.work(1)?;
-        if !same_ty(meter, before, after)? {
+        budget.work(1)?;
+        if !same_ty(budget, before, after)? {
             return Ok(false);
         }
     }
@@ -672,16 +692,16 @@ fn same_fields(
 }
 
 fn same_variants(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &[(String, Vec<Ty>)],
     after: &[(String, Vec<Ty>)],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(meter, before.len(), after.len())? {
+    if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
     for ((_, before), (_, after)) in before.iter().zip(after) {
-        meter.work(1)?;
-        if !same_ty_slice(meter, before, after)? {
+        budget.work(1)?;
+        if !same_ty_slice(budget, before, after)? {
             return Ok(false);
         }
     }
@@ -689,20 +709,20 @@ fn same_variants(
 }
 
 fn same_params(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &[crate::check::world::ParamSig],
     after: &[crate::check::world::ParamSig],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(meter, before.len(), after.len())? {
+    if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
     for (before, after) in before.iter().zip(after) {
-        meter.work(1)?;
-        if !same_scalar(meter, before.inout, after.inout)?
-            || !same_scalar(meter, before.read, after.read)?
-            || !same_ty(meter, &before.ty, &after.ty)?
-            || !same_scalar(meter, before.default, after.default)?
-            || !same_scalar(meter, before.nonescaping, after.nonescaping)?
+        budget.work(1)?;
+        if !same_scalar(budget, before.inout, after.inout)?
+            || !same_scalar(budget, before.read, after.read)?
+            || !same_ty(budget, &before.ty, &after.ty)?
+            || !same_scalar(budget, before.default, after.default)?
+            || !same_scalar(budget, before.nonescaping, after.nonescaping)?
         {
             return Ok(false);
         }
@@ -711,16 +731,16 @@ fn same_params(
 }
 
 fn same_trait_bounds(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &[crate::check::traits::TraitSet],
     after: &[crate::check::traits::TraitSet],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(meter, before.len(), after.len())? {
+    if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
     for (before, after) in before.iter().zip(after) {
-        meter.work(1)?;
-        if !same_iter(meter, before.iter(), after.iter())? {
+        budget.work(1)?;
+        if !same_iter(budget, before.iter(), after.iter())? {
             return Ok(false);
         }
     }
@@ -728,25 +748,25 @@ fn same_trait_bounds(
 }
 
 fn same_effect_summaries(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &[crate::check::effect_check::FnEffects],
     after: &[crate::check::effect_check::FnEffects],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(meter, before.len(), after.len())? {
+    if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
     for (before, after) in before.iter().zip(after) {
-        meter.work(1)?;
-        if !same_effect_set(meter, &before.ground, &after.ground)?
-            || !same_iter(meter, before.origins.iter(), after.origins.iter())?
-            || !same_iter(meter, before.params.iter(), after.params.iter())?
+        budget.work(1)?;
+        if !same_effect_set(budget, &before.ground, &after.ground)?
+            || !same_iter(budget, before.origins.iter(), after.origins.iter())?
+            || !same_iter(budget, before.params.iter(), after.params.iter())?
             || !same_iter(
-                meter,
+                budget,
                 before.cleanup_params.iter(),
                 after.cleanup_params.iter(),
             )?
-            || !same_iter(meter, before.facets.iter(), after.facets.iter())?
-            || !same_scalar(meter, before.unknown, after.unknown)?
+            || !same_iter(budget, before.facets.iter(), after.facets.iter())?
+            || !same_scalar(budget, before.unknown, after.unknown)?
         {
             return Ok(false);
         }
@@ -755,50 +775,50 @@ fn same_effect_summaries(
 }
 
 fn same_effect_set(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: &crate::check::effects::EffectSet,
     after: &crate::check::effects::EffectSet,
 ) -> Result<bool, CompilerError> {
-    same_iter(meter, before.iter(), after.iter())
+    same_iter(budget, before.iter(), after.iter())
 }
 
 fn same_optional_ty(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: Option<&Ty>,
     after: Option<&Ty>,
 ) -> Result<bool, CompilerError> {
-    meter.work(1)?;
+    budget.work(1)?;
     match (before, after) {
-        (Some(before), Some(after)) => same_ty(meter, before, after),
+        (Some(before), Some(after)) => same_ty(budget, before, after),
         (None, None) => Ok(true),
         _ => Ok(false),
     }
 }
 
-fn same_ty_slice(meter: &dyn Budget, before: &[Ty], after: &[Ty]) -> Result<bool, CompilerError> {
-    if !same_scalar(meter, before.len(), after.len())? {
+fn same_ty_slice(budget: &dyn Budget, before: &[Ty], after: &[Ty]) -> Result<bool, CompilerError> {
+    if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
     for (before, after) in before.iter().zip(after) {
-        meter.work(1)?;
-        if !same_ty(meter, before, after)? {
+        budget.work(1)?;
+        if !same_ty(budget, before, after)? {
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-fn same_ty(meter: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, CompilerError> {
+fn same_ty(budget: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, CompilerError> {
     let mut pending = Vec::new();
     let mut capacity = 0;
-    push_slot(meter, &mut pending, &mut capacity, (before, after))?;
+    push_slot(budget, &mut pending, &mut capacity, (before, after))?;
     let compared = (|| -> Result<bool, CompilerError> {
         while !pending.is_empty() {
-            meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+            budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
             let (before, after) = pending
                 .pop()
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            meter.work(1)?;
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            budget.work(1)?;
             match (before, after) {
                 (Ty::Fixed(before), Ty::Fixed(after)) if before == after => {}
                 (Ty::Raw(before), Ty::Raw(after)) if before == after => {}
@@ -810,43 +830,43 @@ fn same_ty(meter: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compiler
                 | (Ty::Never, Ty::Never)
                 | (Ty::Error, Ty::Error) => {}
                 (Ty::Param(before), Ty::Param(after)) | (Ty::Var(before), Ty::Var(after)) => {
-                    if !same_scalar(meter, before, after)? {
+                    if !same_scalar(budget, before, after)? {
                         return Ok(false);
                     }
                 }
                 (Ty::Tuple(before), Ty::Tuple(after)) => {
-                    if !schedule_ty_pairs(meter, &mut pending, &mut capacity, before, after)? {
+                    if !schedule_ty_pairs(budget, &mut pending, &mut capacity, before, after)? {
                         return Ok(false);
                     }
                 }
                 (Ty::Struct(before_id, before), Ty::Struct(after_id, after)) => {
-                    if !same_scalar(meter, before_id, after_id)? {
+                    if !same_scalar(budget, before_id, after_id)? {
                         return Ok(false);
                     }
-                    if !schedule_ty_pairs(meter, &mut pending, &mut capacity, before, after)? {
+                    if !schedule_ty_pairs(budget, &mut pending, &mut capacity, before, after)? {
                         return Ok(false);
                     }
                 }
                 (Ty::Enum(before_id, before), Ty::Enum(after_id, after)) => {
-                    if !same_scalar(meter, before_id, after_id)? {
+                    if !same_scalar(budget, before_id, after_id)? {
                         return Ok(false);
                     }
-                    if !schedule_ty_pairs(meter, &mut pending, &mut capacity, before, after)? {
+                    if !schedule_ty_pairs(budget, &mut pending, &mut capacity, before, after)? {
                         return Ok(false);
                     }
                 }
                 (Ty::Fn(before, before_ret, before_row), Ty::Fn(after, after_ret, after_row)) => {
-                    meter.work(before_row.work() as u64)?;
+                    budget.work(before_row.work() as u64)?;
                     if before_row != after_row {
                         return Ok(false);
                     }
                     push_slot(
-                        meter,
+                        budget,
                         &mut pending,
                         &mut capacity,
                         (before_ret.as_ref(), after_ret.as_ref()),
                     )?;
-                    if !schedule_ty_pairs(meter, &mut pending, &mut capacity, before, after)? {
+                    if !schedule_ty_pairs(budget, &mut pending, &mut capacity, before, after)? {
                         return Ok(false);
                     }
                 }
@@ -857,7 +877,7 @@ fn same_ty(meter: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compiler
                 | (Ty::Task(before), Ty::Task(after))
                 | (Ty::Chan(before), Ty::Chan(after)) => {
                     push_slot(
-                        meter,
+                        budget,
                         &mut pending,
                         &mut capacity,
                         (before.as_ref(), after.as_ref()),
@@ -865,13 +885,13 @@ fn same_ty(meter: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compiler
                 }
                 (Ty::Map(before_key, before_value), Ty::Map(after_key, after_value)) => {
                     push_slot(
-                        meter,
+                        budget,
                         &mut pending,
                         &mut capacity,
                         (before_value.as_ref(), after_value.as_ref()),
                     )?;
                     push_slot(
-                        meter,
+                        budget,
                         &mut pending,
                         &mut capacity,
                         (before_key.as_ref(), after_key.as_ref()),
@@ -880,26 +900,26 @@ fn same_ty(meter: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compiler
                 _ => return Ok(false),
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(true)
     })();
-    finish_owned(meter, pending, compared, |meter, pending| {
-        charge_collection_retirement_walk(meter, capacity, pending.len())
+    finish_owned(budget, pending, compared, |budget, pending| {
+        charge_collection_retirement_walk(budget, capacity, pending.len())
     })
 }
 
 fn schedule_ty_pairs<'a>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     pending: &mut Vec<(&'a Ty, &'a Ty)>,
     capacity: &mut u64,
     before: &'a [Ty],
     after: &'a [Ty],
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(meter, before.len(), after.len())? {
+    if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
     for (before, after) in before.iter().zip(after).rev() {
-        push_slot(meter, pending, capacity, (before, after))?;
+        push_slot(budget, pending, capacity, (before, after))?;
     }
     Ok(true)
 }
@@ -927,82 +947,82 @@ impl SemanticKey for u32 {
 }
 
 fn same_map<K: Eq + Hash + SemanticKey, V>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     key_bytes: u64,
     before: &HashMap<K, V>,
     after: &HashMap<K, V>,
     mut same_value: impl FnMut(&dyn Budget, &V, &V) -> Result<bool, CompilerError>,
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(meter, before.len(), after.len())? {
+    if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
     let mut ordered = Vec::new();
     let mut capacity = 0;
     for entry in before {
-        push_slot(meter, &mut ordered, &mut capacity, entry)?;
+        push_slot(budget, &mut ordered, &mut capacity, entry)?;
     }
-    meter.sort(
-        u64_len(meter, ordered.len())?,
-        u64_len(meter, ordered.len())?
+    budget.sort(
+        u64_len(budget, ordered.len())?,
+        u64_len(budget, ordered.len())?
             .checked_mul(key_bytes)
-            .ok_or_else(|| meter.overflow_error())?,
+            .ok_or_else(|| budget.overflow_error())?,
     )?;
     ordered.sort_by_key(|(key, _)| key.semantic_key());
-    charge_collection_retirement_walk(meter, capacity, ordered.len())?;
+    charge_collection_retirement_walk(budget, capacity, ordered.len())?;
     for (key, before) in ordered {
-        meter.work(1)?;
-        meter.lookup(key_bytes)?;
+        budget.work(1)?;
+        budget.lookup(key_bytes)?;
         let Some(after) = after.get(key) else {
             return Ok(false);
         };
-        if !same_value(meter, before, after)? {
+        if !same_value(budget, before, after)? {
             return Ok(false);
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(true)
 }
 
 fn same_set<T: Eq + Hash + SemanticKey>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     key_bytes: u64,
     before: &HashSet<T>,
     after: &HashSet<T>,
 ) -> Result<bool, CompilerError> {
-    if !same_scalar(meter, before.len(), after.len())? {
+    if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
     }
     let mut ordered = Vec::new();
     let mut capacity = 0;
     for value in before {
-        push_slot(meter, &mut ordered, &mut capacity, value)?;
+        push_slot(budget, &mut ordered, &mut capacity, value)?;
     }
-    meter.sort(
-        u64_len(meter, ordered.len())?,
-        u64_len(meter, ordered.len())?
+    budget.sort(
+        u64_len(budget, ordered.len())?,
+        u64_len(budget, ordered.len())?
             .checked_mul(key_bytes)
-            .ok_or_else(|| meter.overflow_error())?,
+            .ok_or_else(|| budget.overflow_error())?,
     )?;
     ordered.sort_by_key(|value| value.semantic_key());
-    charge_collection_retirement_walk(meter, capacity, ordered.len())?;
+    charge_collection_retirement_walk(budget, capacity, ordered.len())?;
     for value in ordered {
-        meter.work(1)?;
-        meter.lookup(key_bytes)?;
+        budget.work(1)?;
+        budget.lookup(key_bytes)?;
         if !after.contains(value) {
             return Ok(false);
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(true)
 }
 
 fn same_iter<T: PartialEq>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     mut before: impl Iterator<Item = T>,
     mut after: impl Iterator<Item = T>,
 ) -> Result<bool, CompilerError> {
     loop {
-        meter.work(1)?;
+        budget.work(1)?;
         match (before.next(), after.next()) {
             (Some(before), Some(after)) if before == after => {}
             (None, None) => return Ok(true),
@@ -1012,10 +1032,10 @@ fn same_iter<T: PartialEq>(
 }
 
 fn same_scalar<T: PartialEq>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     before: T,
     after: T,
 ) -> Result<bool, CompilerError> {
-    meter.work(1)?;
+    budget.work(1)?;
     Ok(before == after)
 }

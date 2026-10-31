@@ -169,35 +169,35 @@ pub fn charge_retirement_walk_with_request(
 }
 
 pub(crate) fn retire_diagnostic(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     diagnostic: &Diagnostic,
 ) -> Result<(), CompilerError> {
-    retire_aggregate_owner(meter)?;
-    retire_diagnostic_fields(meter, diagnostic)
+    retire_aggregate_owner(budget)?;
+    retire_diagnostic_fields(budget, diagnostic)
 }
 
 fn retire_diagnostic_fields(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     diagnostic: &Diagnostic,
 ) -> Result<(), CompilerError> {
-    retire_text(meter, &diagnostic.message)?;
+    retire_text(budget, &diagnostic.message)?;
     retire_collection(
-        meter,
+        budget,
         diagnostic.labels.iter(),
         !diagnostic.labels.is_empty(),
-        |meter, label| retire_text(meter, &label.message),
+        |budget, label| retire_text(budget, &label.message),
     )?;
     retire_collection(
-        meter,
+        budget,
         diagnostic.fixits.iter(),
         !diagnostic.fixits.is_empty(),
-        |meter, fixit| {
-            retire_text(meter, &fixit.message)?;
+        |budget, fixit| {
+            retire_text(budget, &fixit.message)?;
             retire_collection(
-                meter,
+                budget,
                 fixit.edits.iter(),
                 !fixit.edits.is_empty(),
-                |meter, edit| retire_text(meter, &edit.replacement),
+                |budget, edit| retire_text(budget, &edit.replacement),
             )
         },
     )
@@ -299,9 +299,9 @@ pub(crate) struct SourceIndex {
 }
 
 impl SourceIndex {
-    pub(crate) fn new(meter: &dyn Budget, source: &str) -> Result<Self, CompilerError> {
-        let length = u32::try_from(source.len()).map_err(|_| meter.overflow_error())?;
-        admit_aggregate_owner(meter)?;
+    pub(crate) fn new(budget: &dyn Budget, source: &str) -> Result<Self, CompilerError> {
+        let length = u32::try_from(source.len()).map_err(|_| budget.overflow_error())?;
+        admit_aggregate_owner(budget)?;
         let mut index = Self {
             length,
             newlines: Vec::new(),
@@ -312,24 +312,24 @@ impl SourceIndex {
         let mut excess_utf16 = 0u32;
         let mut excess_scalar = 0u32;
         let mut offset = 0;
-        while let Some(character) = scan::character(meter, source, offset)? {
-            let start = u32::try_from(offset).map_err(|_| meter.overflow_error())?;
+        while let Some(character) = scan::character(budget, source, offset)? {
+            let start = u32::try_from(offset).map_err(|_| budget.overflow_error())?;
             offset = offset
                 .checked_add(character.len_utf8())
-                .ok_or_else(|| meter.overflow_error())?;
-            let end = u32::try_from(offset).map_err(|_| meter.overflow_error())?;
+                .ok_or_else(|| budget.overflow_error())?;
+            let end = u32::try_from(offset).map_err(|_| budget.overflow_error())?;
             if character == '\n' {
-                push_index_entry(meter, &mut index.newlines, &mut newline_capacity, end)?;
+                push_index_entry(budget, &mut index.newlines, &mut newline_capacity, end)?;
             } else if !character.is_ascii() {
                 excess_utf16 = excess_utf16
                     .checked_add(character.len_utf8() as u32 - character.len_utf16() as u32)
-                    .ok_or_else(|| meter.overflow_error())?;
+                    .ok_or_else(|| budget.overflow_error())?;
                 excess_scalar = excess_scalar
                     .checked_add(character.len_utf8() as u32 - 1)
-                    .ok_or_else(|| meter.overflow_error())?;
-                meter.nodes(1)?;
+                    .ok_or_else(|| budget.overflow_error())?;
+                budget.nodes(1)?;
                 push_index_entry(
-                    meter,
+                    budget,
                     &mut index.wide,
                     &mut wide_capacity,
                     WideCharacter {
@@ -341,30 +341,30 @@ impl SourceIndex {
                 )?;
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(index)
     }
 
     pub(crate) fn at(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         offset: u32,
         columns: PositionColumns,
     ) -> Result<Option<SourcePosition>, CompilerError> {
-        meter.work(1)?;
+        budget.work(1)?;
         if offset > self.length {
             return Ok(None);
         }
-        let line = partition_index(meter, &self.newlines, |start| *start <= offset)?;
+        let line = partition_index(budget, &self.newlines, |start| *start <= offset)?;
         let start = line.checked_sub(1).map_or(0, |index| self.newlines[index]);
-        let before = partition_index(meter, &self.wide, |character| character.end <= offset)?;
+        let before = partition_index(budget, &self.wide, |character| character.end <= offset)?;
         if let Some(character) = self.wide.get(before) {
-            meter.work(1)?;
+            budget.work(1)?;
             if character.start < offset {
                 return Ok(None);
             }
         }
-        let line_before = partition_index(meter, &self.wide[..before], |character| {
+        let line_before = partition_index(budget, &self.wide[..before], |character| {
             character.end <= start
         })?;
         let excess = |count: usize| {
@@ -373,34 +373,34 @@ impl SourceIndex {
                 .map_or(0, |index| self.wide[index].excess(columns))
         };
         let column = offset - start - (excess(before) - excess(line_before));
-        let line = u32::try_from(line).map_err(|_| meter.overflow_error())?;
-        meter.work(1)?;
-        meter.nodes(1)?;
-        meter.poll()?;
+        let line = u32::try_from(line).map_err(|_| budget.overflow_error())?;
+        budget.work(1)?;
+        budget.nodes(1)?;
+        budget.poll()?;
         Ok(Some(SourcePosition { line, column }))
     }
 
     pub(crate) fn offset(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         line: u32,
         column: u32,
         columns: PositionColumns,
     ) -> Result<Option<u32>, CompilerError> {
-        meter.work(1)?;
-        let line = usize::try_from(line).map_err(|_| meter.overflow_error())?;
+        budget.work(1)?;
+        let line = usize::try_from(line).map_err(|_| budget.overflow_error())?;
         let Some(start) = line
             .checked_sub(1)
             .map_or(Some(0), |index| self.newlines.get(index).copied())
         else {
             return Ok(None);
         };
-        let first = partition_index(meter, &self.wide, |character| character.end <= start)?;
+        let first = partition_index(budget, &self.wide, |character| character.end <= start)?;
         let mut narrow = column;
         for character in &self.wide[first..] {
-            meter.work(1)?;
+            budget.work(1)?;
             let actual_line =
-                partition_index(meter, &self.newlines, |next| *next <= character.start)?;
+                partition_index(budget, &self.newlines, |next| *next <= character.start)?;
             if actual_line != line {
                 break;
             }
@@ -408,25 +408,25 @@ impl SourceIndex {
             if narrow > relative {
                 let extra = (character.end - character.start)
                     .checked_sub(character.width(columns))
-                    .ok_or_else(|| meter.overflow_error())?;
+                    .ok_or_else(|| budget.overflow_error())?;
                 narrow = narrow
                     .checked_add(extra)
-                    .ok_or_else(|| meter.overflow_error())?;
+                    .ok_or_else(|| budget.overflow_error())?;
             } else {
                 break;
             }
         }
         let offset = start
             .checked_add(narrow)
-            .ok_or_else(|| meter.overflow_error())?;
+            .ok_or_else(|| budget.overflow_error())?;
         if offset > self.length {
             return Ok(None);
         }
-        let actual_line = partition_index(meter, &self.newlines, |next| *next <= offset)?;
+        let actual_line = partition_index(budget, &self.newlines, |next| *next <= offset)?;
         if actual_line != line {
             return Ok(None);
         }
-        let character = partition_index(meter, &self.wide, |wide| wide.end <= offset)?;
+        let character = partition_index(budget, &self.wide, |wide| wide.end <= offset)?;
         if self
             .wide
             .get(character)
@@ -434,23 +434,23 @@ impl SourceIndex {
         {
             return Ok(None);
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(Some(offset))
     }
 
     fn line_range(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         line: u32,
     ) -> Result<Option<Range<u32>>, CompilerError> {
-        meter.work(1)?;
-        let line = usize::try_from(line).map_err(|_| meter.overflow_error())?;
+        budget.work(1)?;
+        let line = usize::try_from(line).map_err(|_| budget.overflow_error())?;
         if line > self.newlines.len() {
             return Ok(None);
         }
         let start = line.checked_sub(1).map_or(0, |index| self.newlines[index]);
         let end = self.newlines.get(line).copied().unwrap_or(self.length);
-        meter.poll()?;
+        budget.poll()?;
         Ok(Some(start..end))
     }
 
@@ -458,41 +458,38 @@ impl SourceIndex {
         self.wide.is_empty()
     }
 
-    pub(crate) fn charge_retirement_walk(&self, meter: &dyn Budget) -> Result<(), CompilerError> {
-        retire_aggregate_owner(meter)?;
+    pub(crate) fn charge_retirement_walk(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        retire_aggregate_owner(budget)?;
         retire_collection(
-            meter,
+            budget,
             self.newlines.iter(),
             !self.newlines.is_empty(),
             |_, _| Ok(()),
         )?;
-        retire_collection(
-            meter,
-            self.wide.iter(),
-            !self.wide.is_empty(),
-            |_, _| Ok(()),
-        )
+        retire_collection(budget, self.wide.iter(), !self.wide.is_empty(), |_, _| {
+            Ok(())
+        })
     }
 }
 
 fn push_index_entry<T>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: &mut Vec<T>,
     capacity: &mut u64,
     value: T,
 ) -> Result<(), CompilerError> {
-    push_prepaid(meter, values, capacity, value)
+    push_prepaid(budget, values, capacity, value)
 }
 
 fn partition_index<T>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: &[T],
     mut before: impl FnMut(&T) -> bool,
 ) -> Result<usize, CompilerError> {
     let mut left = 0;
     let mut right = values.len();
     while left < right {
-        meter.work(1)?;
+        budget.work(1)?;
         let middle = left + (right - left) / 2;
         if before(&values[middle]) {
             left = middle + 1;
@@ -500,7 +497,7 @@ fn partition_index<T>(
             right = middle;
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(left)
 }
 
@@ -580,14 +577,14 @@ impl<'a> Source<'a> {
     }
 
     fn new_controlled(
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         path: &'a str,
         text: &'a str,
     ) -> Result<Self, CompilerError> {
         Ok(Self {
             path,
             text,
-            index: SourceIndex::new(meter, text)?,
+            index: SourceIndex::new(budget, text)?,
         })
     }
 
@@ -721,33 +718,33 @@ struct Excerpt {
 }
 
 impl Excerpt {
-    fn new(meter: &dyn Budget, source: &Source<'_>, span: Span) -> Result<Self, CompilerError> {
-        let offset = clamped_with_budget(meter, source.text, span.start)?;
+    fn new(budget: &dyn Budget, source: &Source<'_>, span: Span) -> Result<Self, CompilerError> {
+        let offset = clamped_with_budget(budget, source.text, span.start)?;
         let position = source
             .index
-            .at(meter, offset, PositionColumns::Scalar)?
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+            .at(budget, offset, PositionColumns::Scalar)?
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         let range = source
             .index
-            .line_range(meter, position.line)?
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-        let line_start = usize::try_from(range.start).map_err(|_| meter.overflow_error())?;
-        let line = line_text_with_budget(meter, source.text, range)?;
+            .line_range(budget, position.line)?
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let line_start = usize::try_from(range.start).map_err(|_| budget.overflow_error())?;
+        let line = line_text_with_budget(budget, source.text, range)?;
         let byte_column = usize::try_from(offset)
-            .map_err(|_| meter.overflow_error())?
+            .map_err(|_| budget.overflow_error())?
             .saturating_sub(line_start)
             .min(line.len());
         let ascii = source.index.is_ascii();
-        let column = chars_in_with_budget(meter, line, byte_column, ascii)?;
+        let column = chars_in_with_budget(budget, line, byte_column, ascii)?;
         let rest = &line[byte_column..];
         let width = chars_in_with_budget(
-            meter,
+            budget,
             rest,
-            usize::try_from(span.len()).map_err(|_| meter.overflow_error())?,
+            usize::try_from(span.len()).map_err(|_| budget.overflow_error())?,
             ascii,
         )?
         .max(1);
-        let characters = chars_in_with_budget(meter, line, line.len(), ascii)?;
+        let characters = chars_in_with_budget(budget, line, line.len(), ascii)?;
         let (from, to, shown_column, shown_width) = if characters <= EXCERPT_WIDTH {
             (0, characters, column, width)
         } else {
@@ -764,32 +761,32 @@ impl Excerpt {
                 wanted.min(to.saturating_sub(column.min(to))).max(1),
             )
         };
-        let from_byte = byte_of_with_budget(meter, line, from, ascii)?;
-        let to_byte = byte_of_with_budget(meter, line, to, ascii)?;
+        let from_byte = byte_of_with_budget(budget, line, from, ascii)?;
+        let to_byte = byte_of_with_budget(budget, line, to, ascii)?;
         let mut shown = OwnedText::default();
         if from > 0 {
-            shown.append(meter, "...")?;
+            shown.append(budget, "...")?;
         }
-        shown.append(meter, &line[from_byte..to_byte])?;
+        shown.append(budget, &line[from_byte..to_byte])?;
         if to < characters {
-            shown.append(meter, "...")?;
+            shown.append(budget, "...")?;
         }
         let shown = shown.into_inner();
-        let before_end = byte_of_with_budget(meter, &shown, shown_column, ascii)?;
+        let before_end = byte_of_with_budget(budget, &shown, shown_column, ascii)?;
         let under_end = byte_of_with_budget(
-            meter,
+            budget,
             &shown,
             shown_column.saturating_add(shown_width),
             ascii,
         )?;
         let line_number = u64::from(position.line) + 1;
         let column_number = u64::try_from(column)
-            .map_err(|_| meter.overflow_error())?
+            .map_err(|_| budget.overflow_error())?
             .checked_add(1)
-            .ok_or_else(|| meter.overflow_error())?;
+            .ok_or_else(|| budget.overflow_error())?;
         let gutter_width = decimal_digits(line_number);
-        meter.work(u64::try_from(gutter_width).map_err(|_| meter.overflow_error())?)?;
-        meter.poll()?;
+        budget.work(u64::try_from(gutter_width).map_err(|_| budget.overflow_error())?)?;
+        budget.poll()?;
         Ok(Self {
             shown,
             before_end,
@@ -802,60 +799,60 @@ impl Excerpt {
 
     fn render(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         output: &mut CompilerAnswer<'_>,
     ) -> Result<(), CompilerError> {
         let before = &self.shown[..self.before_end];
         let under = &self.shown[self.before_end..self.under_end];
         let after = &self.shown[self.under_end..];
-        let caret_padding = visible_width(meter, before)?;
-        let carets = visible_width(meter, under)?.max(1);
-        push_decimal(meter, output, self.line_number)?;
+        let caret_padding = visible_width(budget, before)?;
+        let carets = visible_width(budget, under)?.max(1);
+        push_decimal(budget, output, self.line_number)?;
         output.push_str(" | ")?;
-        push_visible(meter, output, before)?;
-        push_visible(meter, output, under)?;
-        push_visible(meter, output, after)?;
+        push_visible(budget, output, before)?;
+        push_visible(budget, output, under)?;
+        push_visible(budget, output, after)?;
         output.push_str("\n")?;
-        push_repeated(meter, output, " ", self.gutter_width)?;
+        push_repeated(budget, output, " ", self.gutter_width)?;
         output.push_str(" | ")?;
-        push_repeated(meter, output, " ", caret_padding)?;
-        push_repeated(meter, output, "^", carets)?;
-        meter.poll()
+        push_repeated(budget, output, " ", caret_padding)?;
+        push_repeated(budget, output, "^", carets)?;
+        budget.poll()
     }
 
-    fn retire(self, meter: &dyn Budget) -> Result<(), CompilerError> {
-        retire_owned_text(meter, self.shown)
+    fn retire(self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        retire_owned_text(budget, self.shown)
     }
 }
 
 fn line_text_with_budget<'a>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     source: &'a str,
     range: Range<u32>,
 ) -> Result<&'a str, CompilerError> {
-    let start = usize::try_from(range.start).map_err(|_| meter.overflow_error())?;
-    let mut end = usize::try_from(range.end).map_err(|_| meter.overflow_error())?;
+    let start = usize::try_from(range.start).map_err(|_| budget.overflow_error())?;
+    let mut end = usize::try_from(range.end).map_err(|_| budget.overflow_error())?;
     if start > end || end > source.len() {
-        return Err(meter.stop_error(CompilerError::Invalidated));
+        return Err(budget.stop_error(CompilerError::Invalidated));
     }
     while end > start && matches!(source.as_bytes()[end - 1], b'\n' | b'\r') {
-        meter.work(1)?;
+        budget.work(1)?;
         end -= 1;
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(&source[start..end])
 }
 
 fn chars_in_with_budget(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     text: &str,
     bytes: usize,
     ascii: bool,
 ) -> Result<usize, CompilerError> {
-    meter.work(1)?;
+    budget.work(1)?;
     let mut bytes = bytes.min(text.len());
     while !text.is_char_boundary(bytes) {
-        meter.work(1)?;
+        budget.work(1)?;
         bytes -= 1;
     }
     if ascii {
@@ -864,70 +861,70 @@ fn chars_in_with_budget(
     let mut offset = 0;
     let mut characters = 0usize;
     while offset < bytes {
-        let character = scan::character(meter, text, offset)?
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+        let character = scan::character(budget, text, offset)?
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         offset = offset
             .checked_add(character.len_utf8())
-            .ok_or_else(|| meter.overflow_error())?;
+            .ok_or_else(|| budget.overflow_error())?;
         characters = characters
             .checked_add(1)
-            .ok_or_else(|| meter.overflow_error())?;
+            .ok_or_else(|| budget.overflow_error())?;
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(characters)
 }
 
 fn byte_of_with_budget(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     text: &str,
     character: usize,
     ascii: bool,
 ) -> Result<usize, CompilerError> {
-    meter.work(1)?;
+    budget.work(1)?;
     if ascii {
         return Ok(character.min(text.len()));
     }
     let mut offset = 0;
     for _ in 0..character {
-        let Some(found) = scan::character(meter, text, offset)? else {
+        let Some(found) = scan::character(budget, text, offset)? else {
             return Ok(text.len());
         };
         offset = offset
             .checked_add(found.len_utf8())
-            .ok_or_else(|| meter.overflow_error())?;
+            .ok_or_else(|| budget.overflow_error())?;
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(offset)
 }
 
 fn push_visible(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     output: &mut CompilerAnswer<'_>,
     text: &str,
 ) -> Result<(), CompilerError> {
     let mut start = 0;
     let mut offset = 0;
-    while let Some(character) = scan::character(meter, text, offset)? {
+    while let Some(character) = scan::character(budget, text, offset)? {
         let end = offset
             .checked_add(character.len_utf8())
-            .ok_or_else(|| meter.overflow_error())?;
+            .ok_or_else(|| budget.overflow_error())?;
         if character.is_control() && character != '\t' {
             output.push_str(&text[start..offset])?;
-            meter.work(1)?;
+            budget.work(1)?;
             output.push_format(format_args!("<U+{:04X}>", character as u32))?;
             start = end;
         }
         offset = end;
     }
     output.push_str(&text[start..])?;
-    meter.poll()
+    budget.poll()
 }
 
-fn visible_width(meter: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
+fn visible_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError> {
     let mut width = 0usize;
     let mut offset = 0;
-    while let Some(character) = scan::character(meter, text, offset)? {
-        meter.work(1)?;
+    while let Some(character) = scan::character(budget, text, offset)? {
+        budget.work(1)?;
         let character_width = if character.is_control() && character != '\t' {
             8
         } else {
@@ -935,21 +932,21 @@ fn visible_width(meter: &dyn Budget, text: &str) -> Result<usize, CompilerError>
         };
         width = width
             .checked_add(character_width)
-            .ok_or_else(|| meter.overflow_error())?;
+            .ok_or_else(|| budget.overflow_error())?;
         offset = offset
             .checked_add(character.len_utf8())
-            .ok_or_else(|| meter.overflow_error())?;
+            .ok_or_else(|| budget.overflow_error())?;
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(width)
 }
 
 fn push_decimal(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     output: &mut CompilerAnswer<'_>,
     value: u64,
 ) -> Result<(), CompilerError> {
-    meter.work(u64::try_from(decimal_digits(value)).map_err(|_| meter.overflow_error())?)?;
+    budget.work(u64::try_from(decimal_digits(value)).map_err(|_| budget.overflow_error())?)?;
     output.push_format(format_args!("{value}"))
 }
 
@@ -963,33 +960,33 @@ fn decimal_digits(mut value: u64) -> usize {
 }
 
 fn push_repeated(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     output: &mut CompilerAnswer<'_>,
     text: &'static str,
     count: usize,
 ) -> Result<(), CompilerError> {
     for _ in 0..count {
-        meter.work(1)?;
+        budget.work(1)?;
         output.push_str(text)?;
     }
-    meter.poll()
+    budget.poll()
 }
 
 fn clamped_with_budget(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     source: &str,
     offset: u32,
 ) -> Result<u32, CompilerError> {
-    meter.work(1)?;
+    budget.work(1)?;
     let mut offset = usize::try_from(offset)
-        .map_err(|_| meter.overflow_error())?
+        .map_err(|_| budget.overflow_error())?
         .min(source.len());
     while !source.is_char_boundary(offset) {
-        meter.work(1)?;
+        budget.work(1)?;
         offset -= 1;
     }
-    meter.poll()?;
-    u32::try_from(offset).map_err(|_| meter.overflow_error())
+    budget.poll()?;
+    u32::try_from(offset).map_err(|_| budget.overflow_error())
 }
 
 #[cfg(test)]

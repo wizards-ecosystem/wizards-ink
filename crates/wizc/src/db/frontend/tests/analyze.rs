@@ -105,13 +105,13 @@ fn budget_error(request: &CompilerRequest) -> CompilerError {
 }
 
 fn module(
-    owner: &CompilerRequest,
+    request: &CompilerRequest,
     db: &Database,
     path: &str,
     name: &str,
     text: &str,
 ) -> ModuleFile {
-    ModuleFile::new(owner, db, path, text, name).unwrap()
+    ModuleFile::new(request, db, path, text, name).unwrap()
 }
 
 fn role(purpose: AnalysisPurpose) -> AnalysisRole {

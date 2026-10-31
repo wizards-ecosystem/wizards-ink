@@ -482,25 +482,25 @@ fn atoms(
 }
 
 fn optional_text_eq(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     left: Option<&str>,
     right: Option<&str>,
 ) -> Result<bool, CompilerError> {
     match (left, right) {
-        (Some(left), Some(right)) => text_eq(meter, left, right),
+        (Some(left), Some(right)) => text_eq(budget, left, right),
         (None, None) => Ok(true),
         _ => Ok(false),
     }
 }
 
 fn nominal_eq(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     left: &NominalAuthority,
     right: &NominalAuthority,
 ) -> Result<bool, CompilerError> {
-    Ok(text_eq(meter, &left.module, &right.module)?
-        && optional_text_eq(meter, left.file.as_deref(), right.file.as_deref())?
-        && text_eq(meter, &left.effect, &right.effect)?)
+    Ok(text_eq(budget, &left.module, &right.module)?
+        && optional_text_eq(budget, left.file.as_deref(), right.file.as_deref())?
+        && text_eq(budget, &left.effect, &right.effect)?)
 }
 
 fn copy_atom(

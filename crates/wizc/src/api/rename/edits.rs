@@ -12,7 +12,7 @@ use crate::diagnostics::TextEdit;
 use crate::span::Span;
 
 pub(super) fn apply_edits(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     source: &str,
     edits: &[TextEdit],
 ) -> Result<Option<String>, CompilerError> {
@@ -20,7 +20,7 @@ pub(super) fn apply_edits(
     let mut capacity = 0;
     let mut copied = 0usize;
     for edit in edits {
-        meter.work(1)?;
+        budget.work(1)?;
         let start = edit.span.start as usize;
         let end = edit.span.end as usize;
         if start < copied
@@ -29,15 +29,15 @@ pub(super) fn apply_edits(
             || !source.is_char_boundary(start)
             || !source.is_char_boundary(end)
         {
-            retire_owned_text(meter, output)?;
+            retire_owned_text(budget, output)?;
             return Ok(None);
         }
-        append_owned_text(meter, &mut output, &mut capacity, &source[copied..start])?;
-        append_owned_text(meter, &mut output, &mut capacity, &edit.replacement)?;
+        append_owned_text(budget, &mut output, &mut capacity, &source[copied..start])?;
+        append_owned_text(budget, &mut output, &mut capacity, &edit.replacement)?;
         copied = end;
     }
-    append_owned_text(meter, &mut output, &mut capacity, &source[copied..])?;
-    meter.poll()?;
+    append_owned_text(budget, &mut output, &mut capacity, &source[copied..])?;
+    budget.poll()?;
     Ok(Some(output))
 }
 
@@ -45,165 +45,165 @@ pub(super) fn apply_edits(
 /// a bare import gains `as` only when its binding and path part ways, and an
 /// alias renamed to the segment it repeats is removed.
 pub(super) fn import_replacement(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     bucket: &[&Occurrence],
     all: &[Occurrence],
     changes: &HashMap<Identity, String>,
     span: Span,
 ) -> Result<Option<(Span, String)>, CompilerError> {
     for occurrence in bucket {
-        meter.work(1)?;
+        budget.work(1)?;
         match &occurrence.role {
             Role::ImplicitImport { segment } => {
                 let mut path = segment.as_str();
                 for other in bucket {
-                    meter.work(1)?;
+                    budget.work(1)?;
                     if other.role == Role::Token {
-                        meter.lookup(IDENTITY_KEY_BYTES)?;
+                        budget.lookup(IDENTITY_KEY_BYTES)?;
                         if let Some(name) = changes.get(&other.identity) {
                             path = name;
                         }
                     }
                 }
-                meter.lookup(IDENTITY_KEY_BYTES)?;
+                budget.lookup(IDENTITY_KEY_BYTES)?;
                 let bound = changes
                     .get(&occurrence.identity)
                     .map_or(segment.as_str(), String::as_str);
-                let replacement = if text_eq(meter, path, bound)? {
-                    copy_owned_text(meter, path)?
+                let replacement = if text_eq(budget, path, bound)? {
+                    copy_owned_text(budget, path)?
                 } else {
-                    format_owned_text(meter, format_args!("{path} as {bound}"))?
+                    format_owned_text(budget, format_args!("{path} as {bound}"))?
                 };
                 return Ok(Some((span, replacement)));
             }
             Role::Alias { segment, path } => {
-                meter.lookup(IDENTITY_KEY_BYTES)?;
+                budget.lookup(IDENTITY_KEY_BYTES)?;
                 let Some(bound) = changes.get(&occurrence.identity) else {
                     return Ok(None);
                 };
-                if !text_eq(meter, bound, segment)? {
+                if !text_eq(budget, bound, segment)? {
                     return Ok(None);
                 }
                 for other in all {
-                    meter.work(1)?;
+                    budget.work(1)?;
                     if other.module == occurrence.module
                         && other.span == Span::new(path.0, path.1)
                         && other.role == Role::Token
                     {
-                        meter.lookup(IDENTITY_KEY_BYTES)?;
+                        budget.lookup(IDENTITY_KEY_BYTES)?;
                         if changes.contains_key(&other.identity) {
                             return Ok(None);
                         }
                     }
                 }
-                let removed = copy_owned_text(meter, "")?;
+                let removed = copy_owned_text(budget, "")?;
                 return Ok(Some((Span::new(path.1, span.end), removed)));
             }
             _ => {}
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(None)
 }
 
 pub(super) fn insert_change(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: &mut HashMap<Identity, String>,
     capacity: &mut u64,
     key: Identity,
     value: String,
 ) -> Result<(), CompilerError> {
-    meter.lookup(IDENTITY_KEY_BYTES)?;
+    budget.lookup(IDENTITY_KEY_BYTES)?;
     if values.contains_key(&key) {
-        return retire_owned_text(meter, value);
+        return retire_owned_text(budget, value);
     }
-    let required = next_len(meter, values.len())?;
-    admit_collection_growth(meter, *capacity, required)?;
-    meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-    reserve_map(meter, values, capacity, required)?;
-    meter.nodes(1)?;
-    meter.work(1)?;
+    let required = next_len(budget, values.len())?;
+    admit_collection_growth(budget, *capacity, required)?;
+    budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+    reserve_map(budget, values, capacity, required)?;
+    budget.nodes(1)?;
+    budget.work(1)?;
     match values.entry(key) {
         std::collections::hash_map::Entry::Vacant(entry) => {
             entry.insert(value);
         }
         std::collections::hash_map::Entry::Occupied(_) => {
-            return Err(meter.stop_error(CompilerError::Invalidated));
+            return Err(budget.stop_error(CompilerError::Invalidated));
         }
     }
-    meter.poll()
+    budget.poll()
 }
 
 pub(super) fn ensure_bucket<K: Copy + Eq + Hash, V>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: &mut HashMap<K, Bucket<V>>,
     capacity: &mut u64,
     key: K,
     key_bytes: u64,
 ) -> Result<(), CompilerError> {
-    meter.lookup(key_bytes)?;
+    budget.lookup(key_bytes)?;
     if values.contains_key(&key) {
         return Ok(());
     }
-    let required = next_len(meter, values.len())?;
-    admit_collection_growth(meter, *capacity, required)?;
-    meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-    reserve_map(meter, values, capacity, required)?;
-    meter.nodes(1)?;
-    meter.work(1)?;
+    let required = next_len(budget, values.len())?;
+    admit_collection_growth(budget, *capacity, required)?;
+    budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+    reserve_map(budget, values, capacity, required)?;
+    budget.nodes(1)?;
+    budget.work(1)?;
     match values.entry(key) {
         std::collections::hash_map::Entry::Vacant(entry) => {
             entry.insert(Bucket::default());
         }
         std::collections::hash_map::Entry::Occupied(_) => {
-            return Err(meter.stop_error(CompilerError::Invalidated));
+            return Err(budget.stop_error(CompilerError::Invalidated));
         }
     }
-    meter.poll()
+    budget.poll()
 }
 
 pub(super) fn insert_replacement(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: &mut HashSet<String>,
     capacity: &mut u64,
     value: String,
 ) -> Result<(), CompilerError> {
-    meter.lookup(u64_len(meter, value.len())?)?;
+    budget.lookup(u64_len(budget, value.len())?)?;
     if values.contains(&value) {
-        return retire_owned_text(meter, value);
+        return retire_owned_text(budget, value);
     }
-    let required = next_len(meter, values.len())?;
-    admit_collection_growth(meter, *capacity, required)?;
-    meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-    reserve_set(meter, values, capacity, required)?;
-    meter.nodes(1)?;
-    meter.work(1)?;
+    let required = next_len(budget, values.len())?;
+    admit_collection_growth(budget, *capacity, required)?;
+    budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+    reserve_set(budget, values, capacity, required)?;
+    budget.nodes(1)?;
+    budget.work(1)?;
     if !values.insert(value) {
-        return Err(meter.stop_error(CompilerError::Invalidated));
+        return Err(budget.stop_error(CompilerError::Invalidated));
     }
-    meter.poll()
+    budget.poll()
 }
 
 pub(super) fn take_replacement(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: HashSet<String>,
     capacity: u64,
 ) -> Result<String, RenameError> {
     if values.len() != 1 {
         let result = Err(failure(
-            meter,
+            budget,
             "overlapping-renames",
             "two semantic renames require different text at the same token",
         ));
-        return finish_owned(meter, values, result, |meter, values| {
-            retire_collection(meter, values.iter(), capacity != 0, |meter, value| {
-                retire_text(meter, value)
+        return finish_owned(budget, values, result, |budget, values| {
+            retire_collection(budget, values.iter(), capacity != 0, |budget, value| {
+                retire_text(budget, value)
             })
         });
     }
-    retire_collection(meter, values.iter(), capacity != 0, |_, _| Ok(()))?;
+    retire_collection(budget, values.iter(), capacity != 0, |_, _| Ok(()))?;
     values
         .into_iter()
         .next()
-        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated).into())
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated).into())
 }

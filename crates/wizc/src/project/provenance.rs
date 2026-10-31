@@ -64,23 +64,23 @@ impl ModuleData {
         }
     }
 
-    pub(crate) fn validate_analysis(&self, meter: &dyn Budget) -> Result<(), CompilerError> {
-        meter.work(1)?;
+    pub(crate) fn validate_analysis(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        budget.work(1)?;
         let original = &self.execution_identity;
-        if !text_eq(meter, &self.name, &original.name)?
-            || !text_eq(meter, &self.path, &original.path)?
-            || !text_eq(meter, &self.source, &original.source)?
+        if !text_eq(budget, &self.name, &original.name)?
+            || !text_eq(budget, &self.path, &original.path)?
+            || !text_eq(budget, &self.source, &original.source)?
         {
-            return Err(meter.stop_error(CompilerError::Invalidated));
+            return Err(budget.stop_error(CompilerError::Invalidated));
         }
-        meter.work(3)?;
+        budget.work(3)?;
         let roots_match = Arc::ptr_eq(&self.lexed, &original.lexed)
             & Arc::ptr_eq(&self.parsed, &original.parsed)
             & Arc::ptr_eq(&self.lowered, &original.lowered);
         if !roots_match {
-            return Err(meter.stop_error(CompilerError::Invalidated));
+            return Err(budget.stop_error(CompilerError::Invalidated));
         }
-        meter.poll()
+        budget.poll()
     }
 }
 

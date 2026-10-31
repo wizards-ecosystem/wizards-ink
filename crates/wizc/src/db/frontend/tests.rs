@@ -12,8 +12,8 @@ fn request() -> CompilerRequest {
     CompilerRequest::new(CompilerLimits::default().validate().unwrap())
 }
 
-fn source(owner: &CompilerRequest, db: &Database, path: &str, text: &str) -> SourceFile {
-    SourceFile::new(owner, db, path.into(), text.into()).unwrap()
+fn source(request: &CompilerRequest, db: &Database, path: &str, text: &str) -> SourceFile {
+    SourceFile::new(request, db, path.into(), text.into()).unwrap()
 }
 
 fn limited_request(usage: CompilerUsage, work_under: u64, storage_under: u64) -> CompilerRequest {

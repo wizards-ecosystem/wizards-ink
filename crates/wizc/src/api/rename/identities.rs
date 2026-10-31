@@ -20,11 +20,11 @@ use crate::span::Span;
 impl Session {
     pub(super) fn identity_name<'a>(
         &'a self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         identity: Identity,
     ) -> Result<Option<(&'a str, NameClass)>, CompilerError> {
         let world = &self.checked.world;
-        meter.work(1)?;
+        budget.work(1)?;
         let value = match identity {
             Identity::Module(index) => self
                 .modules
@@ -32,7 +32,7 @@ impl Session {
                 .map(|module| (module.name.as_str(), NameClass::Snake)),
             Identity::ImportBinding(index, span) => Some((
                 span.text(&self.modules[index].source),
-                self.import_binding_class(meter, index, span)?,
+                self.import_binding_class(budget, index, span)?,
             )),
             Identity::Function(id) => Some((world.fn_info(id).name.as_str(), NameClass::Snake)),
             Identity::Constant(id) => Some((world.const_info(id).name.as_str(), NameClass::Snake)),
@@ -73,55 +73,55 @@ impl Session {
                 .map(|requirement| (requirement.name.as_str(), NameClass::Snake)),
             Identity::Effect(id) => {
                 let path = world.effects.path(id);
-                meter.work(
-                    u64_len(meter, path.len())?
+                budget.work(
+                    u64_len(budget, path.len())?
                         .checked_add(1)
-                        .ok_or_else(|| meter.overflow_error())?,
+                        .ok_or_else(|| budget.overflow_error())?,
                 )?;
                 path.rsplit('.').next().map(|name| (name, NameClass::Snake))
             }
         };
-        meter.poll()?;
+        budget.poll()?;
         Ok(value)
     }
 
     pub(super) fn name_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         resolution: NameRes,
         offset: u32,
     ) -> Result<Option<Identity>, CompilerError> {
-        meter.work(1)?;
+        budget.work(1)?;
         let identity = match resolution {
             NameRes::Local(_) | NameRes::Capture(_) => {
-                let Some(expr) = self.rename_expr_at(meter, index, offset)? else {
+                let Some(expr) = self.rename_expr_at(budget, index, offset)? else {
                     return Ok(None);
                 };
                 let ast::ExprKind::Name(name) = &self.modules[index].lowered.module.expr(expr).kind
                 else {
                     return Ok(None);
                 };
-                self.binding_identity(meter, index, name, offset)?
+                self.binding_identity(budget, index, name, offset)?
             }
             NameRes::Const(id) => Some(Identity::Constant(id)),
-            NameRes::Fn(id) => Some(self.function_identity(meter, id)?),
+            NameRes::Fn(id) => Some(self.function_identity(budget, id)?),
             NameRes::Variant(id, variant) => Some(Identity::Variant(id, variant)),
             NameRes::StructCtor(id) => Some(Identity::Struct(id)),
             NameRes::Builtin(_) => None,
         };
-        meter.poll()?;
+        budget.poll()?;
         Ok(identity)
     }
 
     /// What a call names: an implementation is renamed with its requirement.
     pub(super) fn target_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         target: CallTarget,
     ) -> Result<Option<Identity>, CompilerError> {
         Ok(match target {
-            CallTarget::Fn(id) => Some(self.function_identity(meter, id)?),
+            CallTarget::Fn(id) => Some(self.function_identity(budget, id)?),
             CallTarget::StructCtor(id) | CallTarget::StructUpdate(id) => Some(Identity::Struct(id)),
             CallTarget::Variant(id, variant) => Some(Identity::Variant(id, variant)),
             CallTarget::Requirement {
@@ -136,11 +136,11 @@ impl Session {
     /// A function, or the requirement it implements.
     pub(super) fn function_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         id: FnId,
     ) -> Result<Identity, CompilerError> {
         let world = &self.checked.world;
-        meter.work(1)?;
+        budget.work(1)?;
         let Some(conformance) = world.fn_info(id).conformance else {
             return Ok(Identity::Function(id));
         };
@@ -149,9 +149,9 @@ impl Session {
             return Ok(Identity::Function(id));
         };
         for (position, implementation) in info.implementations.iter().enumerate() {
-            meter.work(1)?;
+            budget.work(1)?;
             if *implementation == Some(id) {
-                let requirement = u32::try_from(position).map_err(|_| meter.overflow_error())?;
+                let requirement = u32::try_from(position).map_err(|_| budget.overflow_error())?;
                 return Ok(Identity::Requirement(interface, requirement));
             }
         }
@@ -161,12 +161,12 @@ impl Session {
     /// The registered interface an `interface` item of `module` declares.
     pub(super) fn declared_interface(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         module: ModuleId,
         def: &ast::InterfaceDef,
     ) -> Result<Option<InterfaceId>, CompilerError> {
         let world = &self.checked.world;
-        meter.lookup(u64_len(meter, def.name.text.len())?)?;
+        budget.lookup(u64_len(budget, def.name.text.len())?)?;
         Ok(world
             .module(module)
             .interfaces
@@ -180,22 +180,22 @@ impl Session {
 
     pub(super) fn binding_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
         offset: u32,
     ) -> Result<Option<Identity>, CompilerError> {
-        let name_len = u32::try_from(name.len()).map_err(|_| meter.overflow_error())?;
+        let name_len = u32::try_from(name.len()).map_err(|_| budget.overflow_error())?;
         let declaration = Span::new(
             offset,
             offset
                 .checked_add(name_len)
-                .ok_or_else(|| meter.overflow_error())?,
+                .ok_or_else(|| budget.overflow_error())?,
         );
         let mut best: Option<(Span, (u32, u32))> = None;
         for binding in &self.checked.module_tables[index].bindings {
-            meter.work(1)?;
-            if !text_eq(meter, &binding.name, name)?
+            budget.work(1)?;
+            if !text_eq(budget, &binding.name, name)?
                 || binding.over.start > offset
                 || offset > binding.over.end
                 || binding.decl != declaration && binding.visible_from > offset
@@ -207,13 +207,13 @@ impl Session {
                 best = Some((binding.decl, key));
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(best.map(|(span, _)| Identity::Binding(index, span)))
     }
 
     pub(super) fn generic_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
         offset: u32,
@@ -224,7 +224,7 @@ impl Session {
         // interface's in its requirements: the innermost scope comes first.
         let mut scopes: [Option<(Span, &[ast::GenericParam])>; 2] = [None, None];
         for item in module.written_items() {
-            meter.work(1)?;
+            budget.work(1)?;
             let candidate = match item {
                 ast::Item::Struct(def) if contains(def.span) => Some((def.span, &def.generics[..])),
                 ast::Item::Enum(def) if contains(def.span) => Some((def.span, &def.generics[..])),
@@ -234,7 +234,7 @@ impl Session {
                 }
                 ast::Item::Interface(def) if contains(def.span) => {
                     for requirement in &def.requirements {
-                        meter.work(1)?;
+                        budget.work(1)?;
                         if contains(requirement.span) {
                             nest(&mut scopes, (requirement.span, &requirement.generics));
                         }
@@ -249,25 +249,25 @@ impl Session {
         }
         for (_, generics) in scopes.into_iter().flatten() {
             for generic in generics {
-                meter.work(1)?;
-                if text_eq(meter, &generic.name.text, name)? {
+                budget.work(1)?;
+                if text_eq(budget, &generic.name.text, name)? {
                     return Ok(Some(Identity::Generic(index, generic.name.span)));
                 }
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(None)
     }
 
     pub(super) fn local_type_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
         let definition = map_get(
-            meter,
-            &self.checked.world.module(module_id(meter, index)?).types,
+            budget,
+            &self.checked.world.module(module_id(budget, index)?).types,
             name,
         )?;
         Ok(definition.map(|definition| type_identity(*definition)))
@@ -275,39 +275,39 @@ impl Session {
 
     pub(super) fn module_type_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         module: ModuleId,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
-        meter.lookup(u64_len(meter, name.len())?)?;
+        budget.lookup(u64_len(budget, name.len())?)?;
         let result = self
             .checked
             .world
             .declared_type(module, name)
             .map(type_identity);
-        meter.poll()?;
+        budget.poll()?;
         Ok(result)
     }
 
     pub(super) fn import_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
         for item in self.modules[index].lowered.module.written_items() {
-            meter.work(1)?;
+            budget.work(1)?;
             let ast::Item::Import(import) = item else {
                 continue;
             };
             let Some(binding) = import.bound_name() else {
                 continue;
             };
-            if text_eq(meter, &binding.text, name)? {
+            if text_eq(budget, &binding.text, name)? {
                 return Ok(Some(Identity::ImportBinding(index, binding.span)));
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(None)
     }
 
@@ -315,129 +315,129 @@ impl Session {
     /// reads the declaration.
     pub(super) fn local_interface(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
         for item in self.modules[index].lowered.module.written_items() {
-            meter.work(1)?;
+            budget.work(1)?;
             if let ast::Item::Interface(def) = item
                 && !def.name.text.is_empty()
-                && text_eq(meter, &def.name.text, name)?
+                && text_eq(budget, &def.name.text, name)?
             {
                 return Ok(Some(Identity::Interface(index, def.name.span)));
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(None)
     }
 
     /// The project module a path's first segment names.
     pub(super) fn project_module(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         name: &str,
     ) -> Result<Option<usize>, CompilerError> {
         for (index, data) in self.modules.iter().enumerate() {
-            meter.work(1)?;
-            if !data.is_standard() && text_eq(meter, &data.name, name)? {
+            budget.work(1)?;
+            if !data.is_standard() && text_eq(budget, &data.name, name)? {
                 return Ok(Some(index));
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(None)
     }
 
     /// `import shapes.Describe`, where `shapes` declares the interface.
     pub(super) fn imported_interface(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         import: &ast::Import,
     ) -> Result<Option<Identity>, CompilerError> {
         let [module, name] = import.path.as_slice() else {
             return Ok(None);
         };
         for (target, data) in self.modules.iter().enumerate() {
-            meter.work(1)?;
-            if !data.is_standard() && text_eq(meter, &data.name, &module.text)? {
-                return self.local_interface(meter, target, &name.text);
+            budget.work(1)?;
+            if !data.is_standard() && text_eq(budget, &data.name, &module.text)? {
+                return self.local_interface(budget, target, &name.text);
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(None)
     }
 
     /// The import binding a bound names when that import brings an interface in.
     pub(super) fn imported_interface_binding(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
         for item in self.modules[index].lowered.module.written_items() {
-            meter.work(1)?;
+            budget.work(1)?;
             let ast::Item::Import(import) = item else {
                 continue;
             };
             let Some(binding) = import.bound_name() else {
                 continue;
             };
-            if text_eq(meter, &binding.text, name)? {
-                let imported = self.imported_interface(meter, import)?;
+            if text_eq(budget, &binding.text, name)? {
+                let imported = self.imported_interface(budget, import)?;
                 return Ok(imported.map(|_| Identity::ImportBinding(index, binding.span)));
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(None)
     }
 
     pub(super) fn imported_type_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
     ) -> Result<Option<Identity>, CompilerError> {
-        if self.imported_type(meter, index, name)?.is_none() {
+        if self.imported_type(budget, index, name)?.is_none() {
             return Ok(None);
         }
-        self.import_identity(meter, index, name)
+        self.import_identity(budget, index, name)
     }
 
     pub(super) fn imported_type_identity_for(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
         expected: TypeDef,
     ) -> Result<Option<Identity>, CompilerError> {
-        if self.imported_type(meter, index, name)? != Some(expected) {
+        if self.imported_type(budget, index, name)? != Some(expected) {
             return Ok(None);
         }
-        self.import_identity(meter, index, name)
+        self.import_identity(budget, index, name)
     }
 
     pub(super) fn imported_type(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
     ) -> Result<Option<TypeDef>, CompilerError> {
         let mut imported = false;
         for item in self.modules[index].lowered.module.written_items() {
-            meter.work(1)?;
+            budget.work(1)?;
             let ast::Item::Import(import) = item else {
                 continue;
             };
             let Some(binding) = import.bound_name() else {
                 continue;
             };
-            if !text_eq(meter, &binding.text, name)? || import.path.len() < 2 {
+            if !text_eq(budget, &binding.text, name)? || import.path.len() < 2 {
                 continue;
             }
             let Some(segment) = import.path.last() else {
                 continue;
             };
-            if is_canonical_in(meter, &segment.text, NameClass::UpperCamel)? {
+            if is_canonical_in(budget, &segment.text, NameClass::UpperCamel)? {
                 imported = true;
                 break;
             }
@@ -446,8 +446,8 @@ impl Session {
             return Ok(None);
         }
         map_get(
-            meter,
-            &self.checked.world.module(module_id(meter, index)?).types,
+            budget,
+            &self.checked.world.module(module_id(budget, index)?).types,
             name,
         )
         .map(|definition| definition.copied())
@@ -455,12 +455,12 @@ impl Session {
 
     fn import_binding_class(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         span: Span,
     ) -> Result<NameClass, CompilerError> {
         for item in self.modules[index].lowered.module.written_items() {
-            meter.work(1)?;
+            budget.work(1)?;
             let ast::Item::Import(import) = item else {
                 continue;
             };
@@ -473,25 +473,25 @@ impl Session {
             let Some(segment) = import.path.last() else {
                 break;
             };
-            return if is_canonical_in(meter, &segment.text, NameClass::UpperCamel)? {
+            return if is_canonical_in(budget, &segment.text, NameClass::UpperCamel)? {
                 Ok(NameClass::UpperCamel)
             } else {
                 Ok(NameClass::Snake)
             };
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(NameClass::Snake)
     }
 
     pub(super) fn import_target(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         name: &str,
     ) -> Result<Option<ModuleId>, CompilerError> {
         map_get(
-            meter,
-            &self.checked.world.module(module_id(meter, index)?).imports,
+            budget,
+            &self.checked.world.module(module_id(budget, index)?).imports,
             name,
         )
         .map(|target| target.copied())
@@ -499,13 +499,13 @@ impl Session {
 
     pub(super) fn parameter_identity(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         function: FnId,
         parameter: usize,
     ) -> Result<Option<Identity>, CompilerError> {
-        meter.work(1)?;
+        budget.work(1)?;
         let info = self.checked.world.fn_info(function);
-        let Some(index) = module_index(meter, self.modules.len(), info.module)? else {
+        let Some(index) = module_index(budget, self.modules.len(), info.module)? else {
             return Ok(None);
         };
         let Some(param) = info.params.get(parameter) else {
@@ -522,17 +522,17 @@ impl Session {
         let [name] = segments.as_slice() else {
             return Ok(None);
         };
-        meter.poll()?;
+        budget.poll()?;
         Ok(Some(Identity::Binding(index, name.span)))
     }
 
     pub(super) fn receiver_struct(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         expr: ExprId,
     ) -> Result<Option<StructId>, CompilerError> {
-        meter.lookup(4)?;
+        budget.lookup(4)?;
         let Some(ty) = self.checked.module_tables[index].expr_tys.get(&expr) else {
             return Ok(None);
         };
@@ -546,43 +546,43 @@ impl Session {
             }
             _ => None,
         };
-        meter.poll()?;
+        budget.poll()?;
         Ok(result)
     }
 
     fn rename_expr_at(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         index: usize,
         offset: u32,
     ) -> Result<Option<ExprId>, CompilerError> {
         let mut best = None;
         for (item, expr) in self.modules[index].lowered.module.exprs.iter().enumerate() {
-            meter.work(1)?;
+            budget.work(1)?;
             let span = expr.span;
             if span.start > offset || span.end < offset || span.end == span.start {
                 continue;
             }
             let width = span.end - span.start;
             if best.is_none_or(|(_, best_width)| width <= best_width) {
-                let item = u32::try_from(item).map_err(|_| meter.overflow_error())?;
+                let item = u32::try_from(item).map_err(|_| budget.overflow_error())?;
                 best = Some((ExprId(item), width));
             }
         }
-        meter.poll()?;
+        budget.poll()?;
         Ok(best.map(|(id, _)| id))
     }
 }
 
 pub(super) fn target_at(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     occurrences: &[Occurrence],
     module: usize,
     offset: u32,
 ) -> Result<Option<Identity>, CompilerError> {
     let mut best = None;
     for occurrence in occurrences {
-        meter.work(1)?;
+        budget.work(1)?;
         if occurrence.module != module
             || occurrence.span.start > offset
             || offset > occurrence.span.end
@@ -598,7 +598,7 @@ pub(super) fn target_at(
             best = Some((occurrence.identity, key));
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(best.map(|(identity, _)| identity))
 }
 
@@ -610,113 +610,113 @@ pub(super) fn type_identity(definition: TypeDef) -> Identity {
 }
 
 pub(super) fn effect_lookup(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     effects: &crate::check::effects::Effects,
     owner: Option<ModuleId>,
     path: &str,
 ) -> Result<Option<EffectId>, CompilerError> {
     for id in effects.all() {
-        meter.work(1)?;
-        if effects.owner(id) == owner && text_eq(meter, effects.path(id), path)? {
+        budget.work(1)?;
+        if effects.owner(id) == owner && text_eq(budget, effects.path(id), path)? {
             return Ok(Some(id));
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(None)
 }
 
 pub(super) fn resolve_effect(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     world: &crate::check::world::World,
     module: ModuleId,
     segments: &[ast::Name],
     path: &str,
 ) -> Result<Option<EffectId>, CompilerError> {
-    if let Some(local) = effect_lookup(meter, &world.effects, Some(module), path)? {
+    if let Some(local) = effect_lookup(budget, &world.effects, Some(module), path)? {
         return Ok(Some(local));
     }
     if let Some((binding, rest)) = segments.split_first()
         && !rest.is_empty()
-        && let Some(target) = map_get(meter, &world.module(module).imports, &binding.text)?
+        && let Some(target) = map_get(budget, &world.module(module).imports, &binding.text)?
     {
         let mut relative = String::new();
         let mut capacity = 0;
         let resolved = (|| {
             for segment in rest {
-                meter.work(1)?;
+                budget.work(1)?;
                 if !relative.is_empty() {
-                    append_owned_text(meter, &mut relative, &mut capacity, ".")?;
+                    append_owned_text(budget, &mut relative, &mut capacity, ".")?;
                 }
-                append_owned_text(meter, &mut relative, &mut capacity, &segment.text)?;
+                append_owned_text(budget, &mut relative, &mut capacity, &segment.text)?;
             }
             if target.0 < crate::check::world::STD_MODULES as u32 {
                 let standard = format_owned_text(
-                    meter,
+                    budget,
                     format_args!("{}.{}", world.module(*target).name, relative),
                 )?;
-                let found = effect_lookup(meter, &world.effects, None, &standard);
-                finish_owned(meter, standard, found, |meter, standard| {
-                    retire_text(meter, standard)
+                let found = effect_lookup(budget, &world.effects, None, &standard);
+                finish_owned(budget, standard, found, |budget, standard| {
+                    retire_text(budget, standard)
                 })
             } else {
-                effect_lookup(meter, &world.effects, Some(*target), &relative)
+                effect_lookup(budget, &world.effects, Some(*target), &relative)
             }
         })();
-        let resolved = finish_owned(meter, relative, resolved, |meter, relative| {
-            retire_text(meter, relative)
+        let resolved = finish_owned(budget, relative, resolved, |budget, relative| {
+            retire_text(budget, relative)
         })?;
         if let Some(effect) = resolved {
             return Ok(Some(effect));
         }
     }
-    effect_lookup(meter, &world.effects, None, path)
+    effect_lookup(budget, &world.effects, None, path)
 }
 
 pub(super) fn map_get<'a, V>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: &'a HashMap<String, V>,
     key: &str,
 ) -> Result<Option<&'a V>, CompilerError> {
-    meter.lookup(u64_len(meter, key.len())?)?;
+    budget.lookup(u64_len(budget, key.len())?)?;
     let value = values.get(key);
-    meter.poll()?;
+    budget.poll()?;
     Ok(value)
 }
 
 /// A bare import binds its last segment, so renaming the module or type the
 /// segment names renames the binding and every use of it too.
 pub(super) fn follow_implicit_imports(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     occurrences: &[Occurrence],
     changes: &mut HashMap<Identity, String>,
     capacity: &mut u64,
 ) -> Result<(), CompilerError> {
     for binding in occurrences {
-        meter.work(1)?;
+        budget.work(1)?;
         if !matches!(binding.role, Role::ImplicitImport { .. }) {
             continue;
         }
-        meter.lookup(IDENTITY_KEY_BYTES)?;
+        budget.lookup(IDENTITY_KEY_BYTES)?;
         if changes.contains_key(&binding.identity) {
             continue;
         }
         for path in occurrences {
-            meter.work(1)?;
+            budget.work(1)?;
             if path.role != Role::Token
                 || path.module != binding.module
                 || path.span != binding.span
             {
                 continue;
             }
-            meter.lookup(IDENTITY_KEY_BYTES)?;
+            budget.lookup(IDENTITY_KEY_BYTES)?;
             if let Some(name) = changes.get(&path.identity) {
-                let name = copy_owned_text(meter, name)?;
-                insert_change(meter, changes, capacity, binding.identity, name)?;
+                let name = copy_owned_text(budget, name)?;
+                insert_change(budget, changes, capacity, binding.identity, name)?;
                 break;
             }
         }
     }
-    meter.poll()
+    budget.poll()
 }
 
 pub(super) fn identity_key(identity: Identity) -> (u8, u64, u32, u32) {

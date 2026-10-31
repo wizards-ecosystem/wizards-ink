@@ -3,14 +3,14 @@ use crate::compiler_control::{
     ACCOUNTING_VERSION, CompilerControl, CompilerError, CompilerLimits, CompilerUsage,
 };
 
-fn empty(meter: &dyn Budget) -> FResult<String> {
-    let mut arena = Arena::new(meter);
+fn empty(budget: &dyn Budget) -> FResult<String> {
+    let mut arena = Arena::new(budget);
     let root = arena.nil()?;
     arena.render(root, 90)
 }
 
-fn grouped(meter: &dyn Budget) -> FResult<String> {
-    let mut arena = Arena::new(meter);
+fn grouped(budget: &dyn Budget) -> FResult<String> {
+    let mut arena = Arena::new(budget);
     let text = arena.text("x")?;
     let root = arena.group(text)?;
     arena.render(root, 90)

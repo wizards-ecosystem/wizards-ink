@@ -1153,16 +1153,16 @@ fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
         "struct Token { value: Int }\nenum Choice { First }\nlet token = 1\n",
     )]);
     let world = &session.checked.world;
-    let run = |meter: &dyn Budget| {
-        let declarations = DeclarationIndex::new(meter, world)?;
+    let run = |budget: &dyn Budget| {
+        let declarations = DeclarationIndex::new(budget, world)?;
         let queried = declarations.get(
-            meter,
+            budget,
             DeclarationKind::Struct,
             ModuleId(u32::MAX),
             Span::new(0, 0),
         );
-        finish_owned(meter, declarations, queried, |meter, declarations| {
-            declarations.retire(meter)
+        finish_owned(budget, declarations, queried, |budget, declarations| {
+            declarations.retire(budget)
         })
     };
     let measured = DeclarationBoundary {

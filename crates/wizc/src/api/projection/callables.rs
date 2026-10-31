@@ -293,28 +293,28 @@ impl<'session, 'request> Projection<'session, 'request> {
 }
 
 pub(super) fn copy_callable_facts(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     facts: &CallableFacts,
 ) -> Result<CallableFacts, CompilerError> {
-    admit_aggregate_owner(meter)?;
-    let inferred = copy_selected_texts(meter, facts.inferred.iter().map(String::as_str))?;
+    admit_aggregate_owner(budget)?;
+    let inferred = copy_selected_texts(budget, facts.inferred.iter().map(String::as_str))?;
     let declared = facts
         .declared
         .as_ref()
-        .map(|names| copy_selected_texts(meter, names.iter().map(String::as_str)))
+        .map(|names| copy_selected_texts(budget, names.iter().map(String::as_str)))
         .transpose()?;
-    let behavior = copy_selected_texts(meter, facts.behavior.iter().map(String::as_str))?;
+    let behavior = copy_selected_texts(budget, facts.behavior.iter().map(String::as_str))?;
     let mut origins = Vec::new();
     let mut capacity = 0;
     for origin in &facts.origins {
-        meter.work(1)?;
-        admit_aggregate_owner(meter)?;
+        budget.work(1)?;
+        admit_aggregate_owner(budget)?;
         let copied = CaptureOrigin {
-            module: copy_owned_text(meter, &origin.module)?,
-            effect: copy_owned_text(meter, &origin.effect)?,
-            provenance: copy_owned_text(meter, &origin.provenance)?,
+            module: copy_owned_text(budget, &origin.module)?,
+            effect: copy_owned_text(budget, &origin.effect)?,
+            provenance: copy_owned_text(budget, &origin.provenance)?,
         };
-        push_prepaid(meter, &mut origins, &mut capacity, copied)?;
+        push_prepaid(budget, &mut origins, &mut capacity, copied)?;
     }
     Ok(CallableFacts {
         inferred,
@@ -322,41 +322,41 @@ pub(super) fn copy_callable_facts(
         behavior,
         unknown: facts.unknown,
         origins,
-        reserved: copy_selected_texts(meter, facts.reserved.iter().map(String::as_str))?,
-        forwards: copy_selected_texts(meter, facts.forwards.iter().map(String::as_str))?,
+        reserved: copy_selected_texts(budget, facts.reserved.iter().map(String::as_str))?,
+        forwards: copy_selected_texts(budget, facts.forwards.iter().map(String::as_str))?,
         cleanup_forwards: copy_selected_texts(
-            meter,
+            budget,
             facts.cleanup_forwards.iter().map(String::as_str),
         )?,
         row: match &facts.row {
-            Some(row) => Some(copy_owned_text(meter, row)?),
+            Some(row) => Some(copy_owned_text(budget, row)?),
             None => None,
         },
     })
 }
 
 fn difference_texts(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     left: &[String],
     right: &[String],
 ) -> Result<Vec<String>, CompilerError> {
     let mut output = Vec::new();
     let mut capacity = 0;
     for value in left {
-        meter.work(1)?;
+        budget.work(1)?;
         let mut present = false;
         for candidate in right {
-            meter.work(1)?;
-            if text_eq(meter, value, candidate)? {
+            budget.work(1)?;
+            if text_eq(budget, value, candidate)? {
                 present = true;
                 break;
             }
         }
         if !present {
-            let value = copy_owned_text(meter, value)?;
-            push_node(meter, &mut output, &mut capacity, value)?;
+            let value = copy_owned_text(budget, value)?;
+            push_node(budget, &mut output, &mut capacity, value)?;
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(output)
 }

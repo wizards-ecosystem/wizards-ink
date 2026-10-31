@@ -259,24 +259,24 @@ impl<'a> ProgramView<'a> {
 }
 
 fn project_diagnostic(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     lines: &Index,
     path: &str,
     diagnostic: Diagnostic,
 ) -> Result<FileDiagnostic, CompilerError> {
-    meter.work(1)?;
+    budget.work(1)?;
     if diagnostic.span.start > diagnostic.span.end {
-        return Err(meter.stop_error(CompilerError::Invalidated));
+        return Err(budget.stop_error(CompilerError::Invalidated));
     }
     let start = lines
-        .at(meter, diagnostic.span.start, Columns::Scalar)?
-        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+        .at(budget, diagnostic.span.start, Columns::Scalar)?
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     let end = lines
-        .at(meter, diagnostic.span.end, Columns::Scalar)?
-        .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-    admit_aggregate_owner(meter)?;
+        .at(budget, diagnostic.span.end, Columns::Scalar)?
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+    admit_aggregate_owner(budget)?;
     Ok(FileDiagnostic {
-        file: copy_owned_text(meter, path)?,
+        file: copy_owned_text(budget, path)?,
         start,
         end,
         diagnostic,

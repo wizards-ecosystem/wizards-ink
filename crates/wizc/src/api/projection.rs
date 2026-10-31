@@ -477,75 +477,75 @@ impl Session {
 fn display_owned_type(
     ty: &Ty,
     names: &dyn TypeNames,
-    meter: &dyn Budget,
+    budget: &dyn Budget,
 ) -> Result<String, CompilerError> {
     materialize_display(
         ty,
         names,
-        meter,
-        RetirementPermit::new(meter, TEXT_RETIREMENT_WORK)?,
+        budget,
+        RetirementPermit::new(budget, TEXT_RETIREMENT_WORK)?,
     )
 }
 
-fn admit_ty_container_owner(meter: &dyn Budget, containers: u64) -> Result<(), CompilerError> {
+fn admit_ty_container_owner(budget: &dyn Budget, containers: u64) -> Result<(), CompilerError> {
     let retirement = AGGREGATE_RETIREMENT_WORK
         .checked_add(containers)
-        .ok_or_else(|| meter.overflow_error())?;
-    meter.work(retirement)?;
-    meter.nodes(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    budget.work(retirement)?;
+    budget.nodes(1)
 }
 
-fn admit_ty_vector_owner<T>(meter: &dyn Budget, values: &[T]) -> Result<(), CompilerError> {
-    admit_ty_container_owner(meter, u64::from(values.is_empty()))
+fn admit_ty_vector_owner<T>(budget: &dyn Budget, values: &[T]) -> Result<(), CompilerError> {
+    admit_ty_container_owner(budget, u64::from(values.is_empty()))
 }
 
-pub(super) fn retire_ty(meter: &dyn Budget, ty: &Ty) -> Result<(), CompilerError> {
-    let work = type_retirement_work(meter, ty, None)?;
-    meter.work(work)
+pub(super) fn retire_ty(budget: &dyn Budget, ty: &Ty) -> Result<(), CompilerError> {
+    let work = type_retirement_work(budget, ty, None)?;
+    budget.work(work)
 }
 
-fn copy_owned_ty(meter: &dyn Budget, ty: &Ty) -> Result<Ty, CompilerError> {
-    let retirement = type_retirement_work(meter, ty, None)?;
-    meter.work(retirement)?;
-    ty.copy_in(meter)
+fn copy_owned_ty(budget: &dyn Budget, ty: &Ty) -> Result<Ty, CompilerError> {
+    let retirement = type_retirement_work(budget, ty, None)?;
+    budget.work(retirement)?;
+    ty.copy_in(budget)
 }
 
 fn instantiate_owned_ty(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     ty: &Ty,
     arguments: &[Ty],
 ) -> Result<Ty, CompilerError> {
-    let retirement = type_retirement_work(meter, ty, Some(arguments))?;
-    meter.work(retirement)?;
-    ty.instantiate_in(arguments, meter)
+    let retirement = type_retirement_work(budget, ty, Some(arguments))?;
+    budget.work(retirement)?;
+    ty.instantiate_in(arguments, budget)
 }
 
 fn type_retirement_work(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     ty: &Ty,
     arguments: Option<&[Ty]>,
 ) -> Result<u64, CompilerError> {
     let mut pending = Vec::new();
     let mut capacity = 0;
     push_slot(
-        meter,
+        budget,
         &mut pending,
         &mut capacity,
         (ty, arguments.is_some()),
     )?;
     let mut retirement = 0u64;
-    while let Some((ty, substitute)) = pop_slot(meter, &mut pending)? {
-        meter.work(1)?;
+    while let Some((ty, substitute)) = pop_slot(budget, &mut pending)? {
+        budget.work(1)?;
         if substitute && let Ty::Param(index) = ty {
             match arguments.and_then(|values| values.get(*index as usize)) {
                 Some(argument) => {
-                    push_slot(meter, &mut pending, &mut capacity, (argument, false))?;
+                    push_slot(budget, &mut pending, &mut capacity, (argument, false))?;
                     continue;
                 }
                 None => {
                     retirement = retirement
                         .checked_add(1)
-                        .ok_or_else(|| meter.overflow_error())?;
+                        .ok_or_else(|| budget.overflow_error())?;
                     continue;
                 }
             }
@@ -576,12 +576,12 @@ fn type_retirement_work(
         };
         retirement = retirement
             .checked_add(1 + containers)
-            .ok_or_else(|| meter.overflow_error())?;
+            .ok_or_else(|| budget.overflow_error())?;
         match ty {
             Ty::Tuple(values) | Ty::Struct(_, values) | Ty::Enum(_, values) => {
                 for value in values.iter().rev() {
-                    meter.work(1)?;
-                    push_slot(meter, &mut pending, &mut capacity, (value, substitute))?;
+                    budget.work(1)?;
+                    push_slot(budget, &mut pending, &mut capacity, (value, substitute))?;
                 }
             }
             Ty::List(value)
@@ -591,7 +591,7 @@ fn type_retirement_work(
             | Ty::Task(value)
             | Ty::Chan(value) => {
                 push_slot(
-                    meter,
+                    budget,
                     &mut pending,
                     &mut capacity,
                     (value.as_ref(), substitute),
@@ -599,13 +599,13 @@ fn type_retirement_work(
             }
             Ty::Map(key, value) => {
                 push_slot(
-                    meter,
+                    budget,
                     &mut pending,
                     &mut capacity,
                     (value.as_ref(), substitute),
                 )?;
                 push_slot(
-                    meter,
+                    budget,
                     &mut pending,
                     &mut capacity,
                     (key.as_ref(), substitute),
@@ -613,14 +613,14 @@ fn type_retirement_work(
             }
             Ty::Fn(parameters, result, _) => {
                 push_slot(
-                    meter,
+                    budget,
                     &mut pending,
                     &mut capacity,
                     (result.as_ref(), substitute),
                 )?;
                 for parameter in parameters.iter().rev() {
-                    meter.work(1)?;
-                    push_slot(meter, &mut pending, &mut capacity, (parameter, substitute))?;
+                    budget.work(1)?;
+                    push_slot(budget, &mut pending, &mut capacity, (parameter, substitute))?;
                 }
             }
             Ty::Error
@@ -636,62 +636,59 @@ fn type_retirement_work(
             | Ty::Var(_) => {}
         }
     }
-    retire_collection(
-        meter,
-        std::iter::empty::<()>(),
-        capacity != 0,
-        |_, _| Ok(()),
-    )?;
+    retire_collection(budget, std::iter::empty::<()>(), capacity != 0, |_, _| {
+        Ok(())
+    })?;
     Ok(retirement)
 }
 
 pub(super) fn push_slot<T>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: &mut Vec<T>,
     capacity: &mut u64,
     value: T,
 ) -> Result<(), CompilerError> {
-    meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-    push_prepaid(meter, values, capacity, value)
+    budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+    push_prepaid(budget, values, capacity, value)
 }
 
-fn pop_slot<T>(meter: &dyn Budget, values: &mut Vec<T>) -> Result<Option<T>, CompilerError> {
+fn pop_slot<T>(budget: &dyn Budget, values: &mut Vec<T>) -> Result<Option<T>, CompilerError> {
     if values.is_empty() {
         return Ok(None);
     }
-    meter.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+    budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
     Ok(values.pop())
 }
 
 fn push_node<T>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: &mut Vec<T>,
     capacity: &mut u64,
     value: T,
 ) -> Result<(), CompilerError> {
-    meter.nodes(1)?;
-    push_prepaid(meter, values, capacity, value)
+    budget.nodes(1)?;
+    push_prepaid(budget, values, capacity, value)
 }
 
-fn retire_scalar_collection<T>(meter: &dyn Budget, values: &[T]) -> Result<(), CompilerError> {
-    retire_collection(meter, values.iter(), !values.is_empty(), |_, _| Ok(()))
+fn retire_scalar_collection<T>(budget: &dyn Budget, values: &[T]) -> Result<(), CompilerError> {
+    retire_collection(budget, values.iter(), !values.is_empty(), |_, _| Ok(()))
 }
 
 pub(super) fn finish_scalar_buffer<T, U>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     values: Vec<U>,
     capacity: u64,
     result: Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
-    finish_collection(meter, values, capacity != 0, result, |_, _| Ok(()))
+    finish_collection(budget, values, capacity != 0, result, |_, _| Ok(()))
 }
 
 fn retire_hash_set_structure(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     capacity: u64,
     length: usize,
 ) -> Result<(), CompilerError> {
-    retire_collection(meter, 0..length, capacity != 0, |_, _| Ok(()))
+    retire_collection(budget, 0..length, capacity != 0, |_, _| Ok(()))
 }
 
 impl ProgramView<'_> {

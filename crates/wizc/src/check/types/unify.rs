@@ -17,9 +17,9 @@ pub(super) struct PrepaidMismatch {
 }
 
 impl PrepaidMismatch {
-    fn new<M: Producer>(materializer: &M, left: Ty, right: Ty) -> Result<Self, M::Error> {
-        materializer.nodes(1)?;
-        materializer.prepay_retirement(1)?;
+    fn new<M: Producer>(meter: &M, left: Ty, right: Ty) -> Result<Self, M::Error> {
+        meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
         Ok(Self { left, right })
     }
 
@@ -27,14 +27,14 @@ impl PrepaidMismatch {
         (self.left, self.right)
     }
 
-    fn discard<M: Producer>(self, materializer: &M) -> Result<(), M::Error> {
+    fn discard<M: Producer>(self, meter: &M) -> Result<(), M::Error> {
         let retirement = (|| {
-            let left = self.left.retirement_work_for(materializer)?;
-            let right = self.right.retirement_work_for(materializer)?;
-            let work = materializer.add(1, left)?;
-            let work = materializer.add(work, right)?;
-            materializer.work(work)?;
-            materializer.poll()
+            let left = self.left.retirement_work_for(meter)?;
+            let right = self.right.retirement_work_for(meter)?;
+            let work = meter.add(1, left)?;
+            let work = meter.add(work, right)?;
+            meter.work(work)?;
+            meter.poll()
         })();
         match retirement {
             Ok(()) => {
@@ -42,7 +42,7 @@ impl PrepaidMismatch {
                 Ok(())
             }
             Err(error) => {
-                let stopped = materializer.poll();
+                let stopped = meter.poll();
                 drop(self);
                 stopped?;
                 Err(error)
@@ -52,23 +52,20 @@ impl PrepaidMismatch {
 }
 
 impl UnifyOutcome {
-    fn publish<M: Materializer>(self, materializer: &M) -> Result<Result<(), (Ty, Ty)>, M::Error> {
-        materializer.poll()?;
+    fn publish<M: Materializer>(self, meter: &M) -> Result<Result<(), (Ty, Ty)>, M::Error> {
+        meter.poll()?;
         match self {
             Self::Compatible => Ok(Ok(())),
             Self::Mismatch(mismatch) => Ok(Err(mismatch.into_pair())),
         }
     }
 
-    pub(super) fn into_compatibility<M: Producer>(
-        self,
-        materializer: &M,
-    ) -> Result<bool, M::Error> {
-        materializer.poll()?;
+    pub(super) fn into_compatibility<M: Producer>(self, meter: &M) -> Result<bool, M::Error> {
+        meter.poll()?;
         match self {
             Self::Compatible => Ok(true),
             Self::Mismatch(mismatch) => {
-                mismatch.discard(materializer)?;
+                mismatch.discard(meter)?;
                 Ok(false)
             }
         }
@@ -147,34 +144,34 @@ impl Unifier {
         &mut self,
         left: &Ty,
         right: &Ty,
-        materializer: &M,
+        meter: &M,
         storage: &UnifierStorage,
     ) -> Result<Result<(), (Ty, Ty)>, M::Error> {
-        self.unify_owned_with(left, right, materializer, storage)?
-            .publish(materializer)
+        self.unify_owned_with(left, right, meter, storage)?
+            .publish(meter)
     }
 
     pub(super) fn unify_owned_with<M: Producer>(
         &mut self,
         left: &Ty,
         right: &Ty,
-        materializer: &M,
+        meter: &M,
         storage: &UnifierStorage,
     ) -> Result<UnifyOutcome, M::Error> {
-        let left = self.shallow_with(left, materializer)?;
-        let right = self.shallow_with(right, materializer)?;
-        materializer.work(2)?;
+        let left = self.shallow_with(left, meter)?;
+        let right = self.shallow_with(right, meter)?;
+        meter.work(2)?;
 
         // A variable meeting an error type settles to it: the error was reported
         // where it arose, and nothing the variable feeds reports it again.
         if let (Ty::Var(var), Ty::Error) | (Ty::Error, Ty::Var(var)) = (&left, &right) {
             let var = *var;
-            retire_shells(materializer, 1)?;
-            self.set_with(var, Some(Ty::Error), materializer, storage)?;
+            retire_shells(meter, 1)?;
+            self.set_with(var, Some(Ty::Error), meter, storage)?;
             return Ok(UnifyOutcome::Compatible);
         }
         if matches!(left, Ty::Error | Ty::Never) || matches!(right, Ty::Error | Ty::Never) {
-            retire_whole_pair(materializer, left, right)?;
+            retire_whole_pair(meter, left, right)?;
             return Ok(UnifyOutcome::Compatible);
         }
         if matches!((&left, &right), (Ty::Var(x), Ty::Var(y)) if x == y)
@@ -190,81 +187,80 @@ impl Unifier {
             || matches!((&left, &right), (Ty::Fixed(x), Ty::Fixed(y)) if x == y)
             || matches!((&left, &right), (Ty::Raw(x), Ty::Raw(y)) if x == y)
         {
-            retire_shells(materializer, 2)?;
+            retire_shells(meter, 2)?;
             drop(left);
             drop(right);
             return Ok(UnifyOutcome::Compatible);
         }
         if let Ty::Var(var) = &left {
             let var = *var;
-            if self.occurs_with(var, &right, materializer)? {
-                return PrepaidMismatch::new(materializer, left, right).map(UnifyOutcome::Mismatch);
+            if self.occurs_with(var, &right, meter)? {
+                return PrepaidMismatch::new(meter, left, right).map(UnifyOutcome::Mismatch);
             }
-            retire_owner(materializer, left)?;
-            self.set_with(var, Some(right), materializer, storage)?;
+            retire_owner(meter, left)?;
+            self.set_with(var, Some(right), meter, storage)?;
             return Ok(UnifyOutcome::Compatible);
         }
         if let Ty::Var(var) = &right {
             let var = *var;
-            if self.occurs_with(var, &left, materializer)? {
-                return PrepaidMismatch::new(materializer, left, right).map(UnifyOutcome::Mismatch);
+            if self.occurs_with(var, &left, meter)? {
+                return PrepaidMismatch::new(meter, left, right).map(UnifyOutcome::Mismatch);
             }
-            retire_owner(materializer, right)?;
-            self.set_with(var, Some(left), materializer, storage)?;
+            retire_owner(meter, right)?;
+            self.set_with(var, Some(left), meter, storage)?;
             return Ok(UnifyOutcome::Compatible);
         }
 
-        let mut pending = PrepaidWorkspace::new_for(materializer)?;
+        let mut pending = PrepaidWorkspace::new_for(meter)?;
         let result = (|| {
-            let left = walk::copy(&left, materializer)?;
-            let right = walk::copy(&right, materializer)?;
-            pending.frame(materializer, || OwnedPair { left, right })?;
+            let left = walk::copy(&left, meter)?;
+            let right = walk::copy(&right, meter)?;
+            pending.frame(meter, || OwnedPair { left, right })?;
             while !pending.is_empty() {
-                materializer.work(3)?;
-                let OwnedPair { left, right } = pending
-                    .pop(materializer)?
-                    .expect("a pending unification pair");
-                let left = self.shallow_owned_with(left, materializer)?;
-                let right = self.shallow_owned_with(right, materializer)?;
+                meter.work(3)?;
+                let OwnedPair { left, right } =
+                    pending.pop(meter)?.expect("a pending unification pair");
+                let left = self.shallow_owned_with(left, meter)?;
+                let right = self.shallow_owned_with(right, meter)?;
                 match (&left, &right) {
                     (Ty::Var(var), Ty::Error) | (Ty::Error, Ty::Var(var)) => {
                         let var = *var;
-                        retire_shells(materializer, 1)?;
-                        self.set_with(var, Some(Ty::Error), materializer, storage)?;
+                        retire_shells(meter, 1)?;
+                        self.set_with(var, Some(Ty::Error), meter, storage)?;
                     }
                     (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => {
-                        retire_whole_pair(materializer, left, right)?;
+                        retire_whole_pair(meter, left, right)?;
                     }
                     (Ty::Var(x), Ty::Var(y)) if x == y => {
-                        retire_shells(materializer, 2)?;
+                        retire_shells(meter, 2)?;
                         drop(left);
                         drop(right);
                     }
                     (Ty::Var(var), _) => {
                         let var = *var;
-                        if self.occurs_with(var, &right, materializer)? {
-                            retire_whole_pair(materializer, left, right)?;
+                        if self.occurs_with(var, &right, meter)? {
+                            retire_whole_pair(meter, left, right)?;
                             return Ok(false);
                         }
-                        retire_owner(materializer, left)?;
-                        self.set_with(var, Some(right), materializer, storage)?;
+                        retire_owner(meter, left)?;
+                        self.set_with(var, Some(right), meter, storage)?;
                     }
                     (_, Ty::Var(var)) => {
                         let var = *var;
-                        if self.occurs_with(var, &left, materializer)? {
-                            retire_whole_pair(materializer, left, right)?;
+                        if self.occurs_with(var, &left, meter)? {
+                            retire_whole_pair(meter, left, right)?;
                             return Ok(false);
                         }
-                        retire_owner(materializer, right)?;
-                        self.set_with(var, Some(left), materializer, storage)?;
+                        retire_owner(meter, right)?;
+                        self.set_with(var, Some(left), meter, storage)?;
                     }
                     (Ty::Fixed(x), Ty::Fixed(y)) if x == y => {
-                        retire_shells(materializer, 2)?;
+                        retire_shells(meter, 2)?;
                         drop(left);
                         drop(right);
                     }
                     (Ty::Raw(x), Ty::Raw(y)) if x == y => {
-                        retire_shells(materializer, 2)?;
+                        retire_shells(meter, 2)?;
                         drop(left);
                         drop(right);
                     }
@@ -273,25 +269,25 @@ impl Unifier {
                     | (Ty::Bool, Ty::Bool)
                     | (Ty::Str, Ty::Str)
                     | (Ty::Bytes, Ty::Bytes) => {
-                        retire_shells(materializer, 2)?;
+                        retire_shells(meter, 2)?;
                         drop(left);
                         drop(right);
                     }
                     (Ty::Param(x), Ty::Param(y)) if x == y => {
-                        retire_shells(materializer, 2)?;
+                        retire_shells(meter, 2)?;
                         drop(left);
                         drop(right);
                     }
                     (Ty::Tuple(left_items), Ty::Tuple(right_items))
                         if left_items.len() == right_items.len() =>
                     {
-                        retire_shells(materializer, 4)?;
+                        retire_shells(meter, 4)?;
                         let (TyParts::Tuple(left), TyParts::Tuple(right)) =
                             (TyParts::take(left), TyParts::take(right))
                         else {
                             unreachable!("matched tuple types")
                         };
-                        schedule_pairs(materializer, &mut pending, left, right)?;
+                        schedule_pairs(meter, &mut pending, left, right)?;
                     }
                     (Ty::List(_), Ty::List(_))
                     | (Ty::Set(_), Ty::Set(_))
@@ -299,7 +295,7 @@ impl Unifier {
                     | (Ty::Heap(_), Ty::Heap(_))
                     | (Ty::Task(_), Ty::Task(_))
                     | (Ty::Chan(_), Ty::Chan(_)) => {
-                        retire_shells(materializer, 4)?;
+                        retire_shells(meter, 4)?;
                         let ((TyParts::List(left), TyParts::List(right))
                         | (TyParts::Set(left), TyParts::Set(right))
                         | (TyParts::Deque(left), TyParts::Deque(right))
@@ -310,13 +306,13 @@ impl Unifier {
                         else {
                             unreachable!("matched unary types")
                         };
-                        pending.frame(materializer, || OwnedPair {
+                        pending.frame(meter, || OwnedPair {
                             left: *left,
                             right: *right,
                         })?;
                     }
                     (Ty::Map(_, _), Ty::Map(_, _)) => {
-                        retire_shells(materializer, 6)?;
+                        retire_shells(meter, 6)?;
                         let (
                             TyParts::Map(left_key, left_value),
                             TyParts::Map(right_key, right_value),
@@ -324,11 +320,11 @@ impl Unifier {
                         else {
                             unreachable!("matched map types")
                         };
-                        pending.frame(materializer, || OwnedPair {
+                        pending.frame(meter, || OwnedPair {
                             left: *left_value,
                             right: *right_value,
                         })?;
-                        pending.frame(materializer, || OwnedPair {
+                        pending.frame(meter, || OwnedPair {
                             left: *left_key,
                             right: *right_key,
                         })?;
@@ -337,11 +333,11 @@ impl Unifier {
                         if left_params.len() == right_params.len() =>
                     {
                         let (left_row, right_row) = (left_row.clone(), right_row.clone());
-                        if !self.unify_rows_with(&left_row, &right_row, materializer, storage)? {
-                            retire_whole_pair(materializer, left, right)?;
+                        if !self.unify_rows_with(&left_row, &right_row, meter, storage)? {
+                            retire_whole_pair(meter, left, right)?;
                             return Ok(false);
                         }
-                        retire_shells(materializer, 6)?;
+                        retire_shells(meter, 6)?;
                         let (
                             TyParts::Fn(left_params, left_result),
                             TyParts::Fn(right_params, right_result),
@@ -349,36 +345,36 @@ impl Unifier {
                         else {
                             unreachable!("matched function types")
                         };
-                        pending.frame(materializer, || OwnedPair {
+                        pending.frame(meter, || OwnedPair {
                             left: *left_result,
                             right: *right_result,
                         })?;
-                        schedule_pairs(materializer, &mut pending, left_params, right_params)?;
+                        schedule_pairs(meter, &mut pending, left_params, right_params)?;
                     }
                     (Ty::Struct(left_id, left_args), Ty::Struct(right_id, right_args))
                         if left_id == right_id && left_args.len() == right_args.len() =>
                     {
-                        retire_shells(materializer, 4)?;
+                        retire_shells(meter, 4)?;
                         let (TyParts::Struct(left_args), TyParts::Struct(right_args)) =
                             (TyParts::take(left), TyParts::take(right))
                         else {
                             unreachable!("matched struct types")
                         };
-                        schedule_pairs(materializer, &mut pending, left_args, right_args)?;
+                        schedule_pairs(meter, &mut pending, left_args, right_args)?;
                     }
                     (Ty::Enum(left_id, left_args), Ty::Enum(right_id, right_args))
                         if left_id == right_id && left_args.len() == right_args.len() =>
                     {
-                        retire_shells(materializer, 4)?;
+                        retire_shells(meter, 4)?;
                         let (TyParts::Enum(left_args), TyParts::Enum(right_args)) =
                             (TyParts::take(left), TyParts::take(right))
                         else {
                             unreachable!("matched enum types")
                         };
-                        schedule_pairs(materializer, &mut pending, left_args, right_args)?;
+                        schedule_pairs(meter, &mut pending, left_args, right_args)?;
                     }
                     _ => {
-                        retire_whole_pair(materializer, left, right)?;
+                        retire_whole_pair(meter, left, right)?;
                         return Ok(false);
                     }
                 }
@@ -386,51 +382,51 @@ impl Unifier {
             Ok(true)
         })();
         let result = match result {
-            Ok(false) => drain_pending(materializer, &mut pending).map(|()| false),
+            Ok(false) => drain_pending(meter, &mut pending).map(|()| false),
             result => result,
         };
-        let compatible = pending.finish(materializer, result)?;
+        let compatible = pending.finish(meter, result)?;
         if compatible {
-            retire_whole_pair(materializer, left, right)?;
+            retire_whole_pair(meter, left, right)?;
             Ok(UnifyOutcome::Compatible)
         } else {
-            PrepaidMismatch::new(materializer, left, right).map(UnifyOutcome::Mismatch)
+            PrepaidMismatch::new(meter, left, right).map(UnifyOutcome::Mismatch)
         }
     }
 
-    fn shallow_owned_with<M: Producer>(&self, ty: Ty, materializer: &M) -> Result<Ty, M::Error> {
+    fn shallow_owned_with<M: Producer>(&self, ty: Ty, meter: &M) -> Result<Ty, M::Error> {
         if !matches!(ty, Ty::Var(_)) {
             return Ok(ty);
         }
-        let shallow = self.shallow_ref_with(&ty, materializer)?;
+        let shallow = self.shallow_ref_with(&ty, meter)?;
         if ptr::eq(shallow, &ty) {
             return Ok(ty);
         }
-        let shallow = walk::copy(shallow, materializer)?;
-        retire_owner(materializer, ty)?;
+        let shallow = walk::copy(shallow, meter)?;
+        retire_owner(meter, ty)?;
         Ok(shallow)
     }
 }
 
-fn retire_owner<M: Materializer>(materializer: &M, owner: Ty) -> Result<(), M::Error> {
-    materializer.work(1)?;
-    materializer.poll()?;
+fn retire_owner<M: Materializer>(meter: &M, owner: Ty) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.poll()?;
     drop(owner);
     Ok(())
 }
 
-fn retire_shells<M: Materializer>(materializer: &M, work: usize) -> Result<(), M::Error> {
-    materializer.work(work)?;
-    materializer.poll()
+fn retire_shells<M: Materializer>(meter: &M, work: usize) -> Result<(), M::Error> {
+    meter.work(work)?;
+    meter.poll()
 }
 
-fn retire_whole_pair<M: Producer>(materializer: &M, left: Ty, right: Ty) -> Result<(), M::Error> {
+fn retire_whole_pair<M: Producer>(meter: &M, left: Ty, right: Ty) -> Result<(), M::Error> {
     let retirement = (|| {
-        let left = left.retirement_work_for(materializer)?;
-        let right = right.retirement_work_for(materializer)?;
-        let work = materializer.add(left, right)?;
-        materializer.work(work)?;
-        materializer.poll()
+        let left = left.retirement_work_for(meter)?;
+        let right = right.retirement_work_for(meter)?;
+        let work = meter.add(left, right)?;
+        meter.work(work)?;
+        meter.poll()
     })();
     match retirement {
         Ok(()) => {
@@ -439,7 +435,7 @@ fn retire_whole_pair<M: Producer>(materializer: &M, left: Ty, right: Ty) -> Resu
             Ok(())
         }
         Err(error) => {
-            let stopped = materializer.poll();
+            let stopped = meter.poll();
             drop(left);
             drop(right);
             stopped?;
@@ -449,26 +445,26 @@ fn retire_whole_pair<M: Producer>(materializer: &M, left: Ty, right: Ty) -> Resu
 }
 
 fn drain_pending<M: Producer>(
-    materializer: &M,
+    meter: &M,
     pending: &mut PrepaidWorkspace<OwnedPair>,
 ) -> Result<(), M::Error> {
-    while let Some(OwnedPair { left, right }) = pending.pop(materializer)? {
-        retire_whole_pair(materializer, left, right)?;
+    while let Some(OwnedPair { left, right }) = pending.pop(meter)? {
+        retire_whole_pair(meter, left, right)?;
     }
     Ok(())
 }
 
 fn schedule_pairs<M: Producer>(
-    materializer: &M,
+    meter: &M,
     pending: &mut PrepaidWorkspace<OwnedPair>,
     mut left: Vec<Ty>,
     mut right: Vec<Ty>,
 ) -> Result<(), M::Error> {
     assert_eq!(left.len(), right.len(), "matched type sequence lengths");
     while let Some(left) = left.pop() {
-        materializer.work(2)?;
+        meter.work(2)?;
         let right = right.pop().expect("a pending right type");
-        pending.frame(materializer, || OwnedPair { left, right })?;
+        pending.frame(meter, || OwnedPair { left, right })?;
     }
     Ok(())
 }

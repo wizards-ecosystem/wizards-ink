@@ -85,33 +85,33 @@ impl<'r> SourcePositions<'r> {
 pub(super) struct Index(SourceIndex);
 
 impl Index {
-    pub(super) fn new(meter: &dyn Budget, source: &str) -> Result<Self, CompilerError> {
-        SourceIndex::new(meter, source).map(Self)
+    pub(super) fn new(budget: &dyn Budget, source: &str) -> Result<Self, CompilerError> {
+        SourceIndex::new(budget, source).map(Self)
     }
 
     pub(super) fn at(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         offset: u32,
         columns: Columns,
     ) -> Result<Option<At>, CompilerError> {
         self.0
-            .at(meter, offset, columns)
+            .at(budget, offset, columns)
             .map(|position| position.map(at))
     }
 
     fn offset(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         line: u32,
         column: u32,
         columns: Columns,
     ) -> Result<Option<u32>, CompilerError> {
-        self.0.offset(meter, line, column, columns)
+        self.0.offset(budget, line, column, columns)
     }
 
-    pub(super) fn retire(self, meter: &dyn Budget) -> Result<(), CompilerError> {
-        self.0.charge_retirement_walk(meter)?;
+    pub(super) fn retire(self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        self.0.charge_retirement_walk(budget)?;
         drop(self);
         Ok(())
     }
@@ -139,57 +139,61 @@ pub(super) struct Ranges(Vec<RangeNode>);
 
 impl Ranges {
     fn new(
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         spans: impl ExactSizeIterator<Item = Span>,
         length: u32,
     ) -> Result<Self, CompilerError> {
         use crate::compiler_control::materialize::{admit_collection_growth, reserve_vec, u64_len};
-        admit_aggregate_owner(meter)?;
+        admit_aggregate_owner(budget)?;
         let mut values = Vec::new();
         let mut capacity = 0;
-        admit_collection_growth(meter, 0, spans.len())?;
-        reserve_vec(meter, &mut values, &mut capacity, spans.len())?;
+        admit_collection_growth(budget, 0, spans.len())?;
+        reserve_vec(budget, &mut values, &mut capacity, spans.len())?;
         for (item, span) in spans.enumerate() {
-            meter.work(1)?;
+            budget.work(1)?;
             if span.start > span.end || span.end > length {
-                return Err(meter.stop_error(CompilerError::Invalidated));
+                return Err(budget.stop_error(CompilerError::Invalidated));
             }
             if span.start == span.end {
                 continue;
             }
-            meter.admit_retirement(5)?;
-            meter.nodes(1)?;
+            budget.admit_retirement(5)?;
+            budget.nodes(1)?;
             values.push(RangeNode {
                 span,
-                item: u32::try_from(item).map_err(|_| meter.overflow_error())?,
+                item: u32::try_from(item).map_err(|_| budget.overflow_error())?,
                 end: span.end,
             });
         }
-        meter.sort(u64_len(meter, values.len())?, 8)?;
+        budget.sort(u64_len(budget, values.len())?, 8)?;
         values.sort_by_key(|node| (node.span.start, node.item));
-        fn ends(meter: &dyn Budget, values: &mut [RangeNode]) -> Result<u32, CompilerError> {
+        fn ends(budget: &dyn Budget, values: &mut [RangeNode]) -> Result<u32, CompilerError> {
             if values.is_empty() {
                 return Ok(0);
             }
-            meter.work(1)?;
+            budget.work(1)?;
             let middle = values.len() / 2;
             let (left, rest) = values.split_at_mut(middle);
             let (node, right) = rest.split_first_mut().expect("nonempty interval tree");
             node.end = node
                 .span
                 .end
-                .max(ends(meter, left)?)
-                .max(ends(meter, right)?);
+                .max(ends(budget, left)?)
+                .max(ends(budget, right)?);
             Ok(node.end)
         }
-        ends(meter, &mut values)?;
-        meter.poll()?;
+        ends(budget, &mut values)?;
+        budget.poll()?;
         Ok(Self(values))
     }
 
-    pub(super) fn at(&self, meter: &dyn Budget, offset: u32) -> Result<Option<u32>, CompilerError> {
+    pub(super) fn at(
+        &self,
+        budget: &dyn Budget,
+        offset: u32,
+    ) -> Result<Option<u32>, CompilerError> {
         fn search(
-            meter: &dyn Budget,
+            budget: &dyn Budget,
             values: &[RangeNode],
             offset: u32,
             best: &mut Option<(u32, u32)>,
@@ -197,13 +201,13 @@ impl Ranges {
             if values.is_empty() {
                 return Ok(());
             }
-            meter.work(1)?;
+            budget.work(1)?;
             let middle = values.len() / 2;
             let node = values[middle];
             if node.end < offset {
                 return Ok(());
             }
-            search(meter, &values[..middle], offset, best)?;
+            search(budget, &values[..middle], offset, best)?;
             if node.span.start <= offset {
                 if offset <= node.span.end {
                     let width = node.span.end - node.span.start;
@@ -213,22 +217,25 @@ impl Ranges {
                         *best = Some((node.item, width));
                     }
                 }
-                search(meter, &values[middle + 1..], offset, best)?;
+                search(budget, &values[middle + 1..], offset, best)?;
             }
             Ok(())
         }
         let mut best = None;
-        search(meter, &self.0, offset, &mut best)?;
-        meter.poll()?;
+        search(budget, &self.0, offset, &mut best)?;
+        budget.poll()?;
         Ok(best.map(|(item, _)| item))
     }
 
-    fn retire(&self, meter: &dyn Budget) -> Result<(), CompilerError> {
+    fn retire(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
         use crate::compiler_control::materialize::retire_collection;
-        retire_aggregate_owner(meter)?;
-        retire_collection(meter, self.0.iter(), self.0.capacity() != 0, |meter, _| {
-            meter.work(4)
-        })
+        retire_aggregate_owner(budget)?;
+        retire_collection(
+            budget,
+            self.0.iter(),
+            self.0.capacity() != 0,
+            |budget, _| budget.work(4),
+        )
     }
 }
 
@@ -242,17 +249,17 @@ pub(super) struct ModuleIndex {
 }
 
 pub(super) fn snapshot_text_eq(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     left: &str,
     right: &str,
 ) -> Result<bool, CompilerError> {
-    meter.work(1)?;
+    budget.work(1)?;
     if left.len() != right.len() {
         return Ok(false);
     }
     for (left, right) in left.as_bytes().chunks(64).zip(right.as_bytes().chunks(64)) {
-        meter.work((left.len() as u64) * 2)?;
-        meter.poll()?;
+        budget.work((left.len() as u64) * 2)?;
+        budget.poll()?;
         let difference = left
             .iter()
             .zip(right)
@@ -267,57 +274,57 @@ pub(super) fn snapshot_text_eq(
 impl ModuleIndex {
     fn matches(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         module: &crate::project::ModuleData,
     ) -> Result<bool, CompilerError> {
         use crate::compiler_control::materialize::text_eq;
         use std::sync::Arc;
-        meter.work(4)?;
+        budget.work(4)?;
         Ok(Arc::ptr_eq(&self.module.lowered, &module.lowered)
             && Arc::ptr_eq(&self.module.lexed, &module.lexed)
             && Arc::ptr_eq(&self.module.parsed, &module.parsed)
-            && snapshot_text_eq(meter, &self.module.source, &module.source)?
-            && text_eq(meter, &self.module.name, &module.name)?
-            && text_eq(meter, &self.module.path, &module.path)?
+            && snapshot_text_eq(budget, &self.module.source, &module.source)?
+            && text_eq(budget, &self.module.name, &module.name)?
+            && text_eq(budget, &self.module.path, &module.path)?
             && self.module.is_standard() == module.is_standard())
     }
 
     pub(super) fn validate_file(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         module: &crate::project::ModuleData,
     ) -> Result<(), CompilerError> {
         use crate::compiler_control::materialize::text_eq;
-        if text_eq(meter, &self.module.path, &module.path)?
-            && text_eq(meter, &self.module.name, &module.name)?
+        if text_eq(budget, &self.module.path, &module.path)?
+            && text_eq(budget, &self.module.name, &module.name)?
             && self.module.is_standard() == module.is_standard()
         {
             Ok(())
         } else {
-            Err(meter.stop_error(CompilerError::Invalidated))
+            Err(budget.stop_error(CompilerError::Invalidated))
         }
     }
 
     pub(super) fn validate(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         module: &crate::project::ModuleData,
     ) -> Result<(), CompilerError> {
-        if self.matches(meter, module)? {
+        if self.matches(budget, module)? {
             Ok(())
         } else {
-            Err(meter.stop_error(CompilerError::Invalidated))
+            Err(budget.stop_error(CompilerError::Invalidated))
         }
     }
 
-    pub(super) fn retire(&self, meter: &dyn Budget) -> Result<(), CompilerError> {
+    pub(super) fn retire(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
         use crate::compiler_control::materialize::retire_text;
-        meter.work(9)?;
-        retire_aggregate_owner(meter)?;
-        retire_text(meter, &self.file)?;
-        self.positions.0.charge_retirement_walk(meter)?;
-        self.expressions.retire(meter)?;
-        self.patterns.retire(meter)
+        budget.work(9)?;
+        retire_aggregate_owner(budget)?;
+        retire_text(budget, &self.file)?;
+        self.positions.0.charge_retirement_walk(budget)?;
+        self.expressions.retire(budget)?;
+        self.patterns.retire(budget)
     }
 }
 
@@ -330,44 +337,44 @@ pub(super) struct ProgramIndices {
 impl ProgramIndices {
     pub(super) fn validate_snapshot(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         modules: &[crate::project::ModuleData],
         checked: &crate::check::Checked,
     ) -> Result<(), CompilerError> {
-        self.validate(meter, checked)?;
-        meter.work(1)?;
+        self.validate(budget, checked)?;
+        budget.work(1)?;
         if self.values.len() != modules.len() {
-            return Err(meter.stop_error(CompilerError::Invalidated));
+            return Err(budget.stop_error(CompilerError::Invalidated));
         }
         for (index, module) in self.values.iter().zip(modules) {
-            meter.work(1)?;
-            index.validate(meter, module)?;
+            budget.work(1)?;
+            index.validate(budget, module)?;
         }
         Ok(())
     }
 
     pub(super) fn validate(
         &self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         checked: &crate::check::Checked,
     ) -> Result<(), CompilerError> {
-        meter.work(1)?;
+        budget.work(1)?;
         if std::ptr::eq(self.checked.as_ptr(), checked) {
             Ok(())
         } else {
-            Err(meter.stop_error(CompilerError::Invalidated))
+            Err(budget.stop_error(CompilerError::Invalidated))
         }
     }
-    pub(super) fn prepare_retirement(&self, meter: &dyn Budget) -> Result<(), CompilerError> {
+    pub(super) fn prepare_retirement(&self, budget: &dyn Budget) -> Result<(), CompilerError> {
         use crate::compiler_control::materialize::retire_collection;
-        meter.work(3)?;
+        budget.work(3)?;
         retire_collection(
-            meter,
+            budget,
             self.values.iter(),
             self.values.capacity() != 0,
-            |meter, index| {
-                meter.work(1)?;
-                index.retire(meter)
+            |budget, index| {
+                budget.work(1)?;
+                index.retire(budget)
             },
         )
     }
@@ -378,33 +385,33 @@ impl ProgramIndices {
 }
 
 pub(super) fn module_indices(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     modules: &[crate::project::ModuleData],
     previous: &[std::sync::Arc<ModuleIndex>],
     checked: &std::sync::Arc<crate::check::Checked>,
 ) -> Result<ProgramIndices, CompilerError> {
     use crate::compiler_control::materialize::{push_prepared, reserve_vec};
     use std::sync::Arc;
-    admit_aggregate_owner(meter)?;
+    admit_aggregate_owner(budget)?;
     if !modules.is_empty() {
-        meter.admit_retirement(1)?;
+        budget.admit_retirement(1)?;
     }
     let mut indices = Vec::new();
     let mut capacity = 0;
-    reserve_vec(meter, &mut indices, &mut capacity, modules.len())?;
+    reserve_vec(budget, &mut indices, &mut capacity, modules.len())?;
     for (index, module) in modules.iter().enumerate() {
         let reused = match previous.get(index) {
-            Some(old) => old.matches(meter, module)?,
+            Some(old) => old.matches(budget, module)?,
             None => false,
         };
         let prepared = if reused {
-            meter.admit_retirement(2)?;
+            budget.admit_retirement(2)?;
             Arc::clone(&previous[index])
         } else {
-            meter.admit_retirement(9)?;
-            let owned = module.copy_with_meter(meter)?;
-            let file = crate::project::file_key_with_budget(meter, &module.path)?;
-            let positions = Index::new(meter, &module.source)?;
+            budget.admit_retirement(9)?;
+            let owned = module.copy_with_meter(budget)?;
+            let file = crate::project::file_key_with_budget(budget, &module.path)?;
+            let positions = Index::new(budget, &module.source)?;
             // Derived source has no position in the file, so nothing indexes it.
             let ast = module.ast();
             let placed = |span: Span| match &ast.derived {
@@ -412,17 +419,17 @@ pub(super) fn module_indices(
                 _ => span,
             };
             let expressions = Ranges::new(
-                meter,
+                budget,
                 ast.exprs.iter().map(|expr| placed(expr.span)),
-                u32::try_from(module.source.len()).map_err(|_| meter.overflow_error())?,
+                u32::try_from(module.source.len()).map_err(|_| budget.overflow_error())?,
             )?;
             let patterns = Ranges::new(
-                meter,
+                budget,
                 ast.pats.iter().map(|pat| placed(pat.span)),
-                u32::try_from(module.source.len()).map_err(|_| meter.overflow_error())?,
+                u32::try_from(module.source.len()).map_err(|_| budget.overflow_error())?,
             )?;
-            admit_aggregate_owner(meter)?;
-            meter.admit_retirement(2)?;
+            admit_aggregate_owner(budget)?;
+            budget.admit_retirement(2)?;
             Arc::new(ModuleIndex {
                 module: owned,
                 file,
@@ -431,10 +438,10 @@ pub(super) fn module_indices(
                 patterns,
             })
         };
-        push_prepared(meter, &mut indices, &mut capacity, prepared)?;
+        push_prepared(budget, &mut indices, &mut capacity, prepared)?;
     }
-    meter.poll()?;
-    meter.admit_retirement(2)?;
+    budget.poll()?;
+    budget.admit_retirement(2)?;
     Ok(ProgramIndices {
         values: indices,
         checked: std::sync::Arc::downgrade(checked),

@@ -103,24 +103,24 @@ fn collect_machine_edits<'a>(
 }
 
 fn inspect_machine_edits(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     diagnostic: &Diagnostic,
     found: &mut bool,
 ) -> Result<(), CompilerError> {
     for fix in &diagnostic.fixits {
-        meter.work(1)?;
+        budget.work(1)?;
         if fix.applicability == Applicability::MachineApplicable {
             *found = true;
         }
     }
-    meter.poll()
+    budget.poll()
 }
 
-fn charge_owned_text_retirement(meter: &dyn Budget, text: &str) -> Result<(), CompilerError> {
+fn charge_owned_text_retirement(budget: &dyn Budget, text: &str) -> Result<(), CompilerError> {
     if text.is_empty() {
         Ok(())
     } else {
-        meter.work(1)
+        budget.work(1)
     }
 }
 

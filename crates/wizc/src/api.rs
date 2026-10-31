@@ -2052,24 +2052,24 @@ fn member_access_with_request(
     Ok(Some(access))
 }
 
-fn retire_member_access(meter: &dyn Budget, access: &MemberAccess) -> Result<(), CompilerError> {
-    retire_aggregate_owner(meter)?;
+fn retire_member_access(budget: &dyn Budget, access: &MemberAccess) -> Result<(), CompilerError> {
+    retire_aggregate_owner(budget)?;
     if let Some(qualifier) = &access.qualifier {
-        retire_aggregate_owner(meter)?;
+        retire_aggregate_owner(budget)?;
         if let Some(module) = &qualifier.module {
-            retire_text(meter, module)?;
+            retire_text(budget, module)?;
         }
-        retire_text(meter, &qualifier.name)?;
+        retire_text(budget, &qualifier.name)?;
     }
-    meter.poll()
+    budget.poll()
 }
 
 fn finish_member_access<T>(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     access: MemberAccess,
     result: Result<T, CompilerError>,
 ) -> Result<T, CompilerError> {
-    finish_owned(meter, access, result, retire_member_access)
+    finish_owned(budget, access, result, retire_member_access)
 }
 
 fn member_trivia(kind: TokenKind) -> bool {

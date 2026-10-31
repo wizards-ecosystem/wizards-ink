@@ -446,11 +446,11 @@ pub fn charge_module_data_collection_retirement_walk(
 }
 
 fn retire_module_data_collection(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     modules: &[ModuleData],
 ) -> Result<(), CompilerError> {
-    retire_collection(meter, modules.iter(), true, |meter, _| {
-        meter.work(MODULE_DATA_RETIREMENT_WORK)
+    retire_collection(budget, modules.iter(), true, |budget, _| {
+        budget.work(MODULE_DATA_RETIREMENT_WORK)
     })
 }
 

@@ -110,25 +110,25 @@ pub(super) fn file_key_for(file: &str, windows: bool) -> String {
 }
 
 pub(crate) fn file_key_with_budget(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     file: &str,
 ) -> Result<String, CompilerError> {
-    file_key_for_with_budget(meter, file, cfg!(windows))
+    file_key_for_with_budget(budget, file, cfg!(windows))
 }
 
 fn file_key_for_with_budget(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     file: &str,
     windows: bool,
 ) -> Result<String, CompilerError> {
-    meter.poll()?;
+    budget.poll()?;
     let key = normalize(
         file,
         windows,
-        |work| meter.work(work),
-        |output, capacity, text| append_owned_text(meter, output, capacity, text),
+        |work| budget.work(work),
+        |output, capacity, text| append_owned_text(budget, output, capacity, text),
     )?;
-    meter.poll()?;
+    budget.poll()?;
     Ok(key)
 }
 
@@ -164,12 +164,12 @@ pub fn is_virtual_uri_with_request(
 }
 
 pub(crate) fn is_virtual_uri_with_budget(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     text: &str,
 ) -> Result<bool, CompilerError> {
-    meter.poll()?;
-    let result = virtual_uri(text, &mut |work| meter.work(work))?;
-    meter.poll()?;
+    budget.poll()?;
+    let result = virtual_uri(text, &mut |work| budget.work(work))?;
+    budget.poll()?;
     Ok(result)
 }
 

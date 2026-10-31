@@ -60,9 +60,9 @@ enum Mode {
 }
 
 impl<'a> Arena<'a> {
-    pub(super) fn new(meter: &'a dyn Budget) -> Self {
+    pub(super) fn new(budget: &'a dyn Budget) -> Self {
         Self {
-            meter,
+            meter: budget,
             nodes: Buffer::new(),
             must_break: Buffer::new(),
         }
@@ -365,54 +365,54 @@ impl<'a> Arena<'a> {
 /// of 40 emoji measured as 81 and printed at 121, and broke a line of 30
 /// accented letters that would have fitted. The promise is one canonical style
 /// at 90 *columns* (UAX #11).
-fn width_of(meter: &dyn Budget, text: &str) -> FResult<usize> {
-    meter.work(text.len() as u64)?;
+fn width_of(budget: &dyn Budget, text: &str) -> FResult<usize> {
+    budget.work(text.len() as u64)?;
     let width = unicode_width::UnicodeWidthStr::width(text);
-    meter.poll()?;
+    budget.poll()?;
     Ok(width)
 }
 
-fn last_width(meter: &dyn Budget, text: &str) -> FResult<usize> {
+fn last_width(budget: &dyn Budget, text: &str) -> FResult<usize> {
     let mut start = text.len();
     while start > 0 {
-        meter.work(1)?;
+        budget.work(1)?;
         if text.as_bytes()[start - 1] == b'\n' {
             break;
         }
         start -= 1;
     }
-    width_of(meter, &text[start..])
+    width_of(budget, &text[start..])
 }
 
-fn ends_with(meter: &dyn Budget, text: &str, byte: u8) -> FResult<bool> {
+fn ends_with(budget: &dyn Budget, text: &str, byte: u8) -> FResult<bool> {
     if text.is_empty() {
-        meter.poll()?;
+        budget.poll()?;
         return Ok(false);
     }
-    meter.work(1)?;
+    budget.work(1)?;
     Ok(text.as_bytes()[text.len() - 1] == byte)
 }
 
 fn newline(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     out: &mut String,
     capacity: &mut u64,
     indent: usize,
     col: &mut usize,
 ) -> FResult<()> {
-    trim_spaces(meter, out)?;
-    append_text(meter, out, capacity, "\n")?;
+    trim_spaces(budget, out)?;
+    append_text(budget, out, capacity, "\n")?;
     for _ in 0..indent {
-        meter.work(1)?;
-        append_text(meter, out, capacity, " ")?;
+        budget.work(1)?;
+        append_text(budget, out, capacity, " ")?;
     }
     *col = indent;
     Ok(())
 }
 
-fn trim_spaces(meter: &dyn Budget, out: &mut String) -> FResult<()> {
-    while ends_with(meter, out, b' ')? {
-        meter.work(1)?;
+fn trim_spaces(budget: &dyn Budget, out: &mut String) -> FResult<()> {
+    while ends_with(budget, out, b' ')? {
+        budget.work(1)?;
         out.pop();
     }
     Ok(())

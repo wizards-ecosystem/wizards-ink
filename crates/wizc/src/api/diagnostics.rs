@@ -56,24 +56,24 @@ struct Bucket {
 impl Diagnostics {
     fn insert(
         &mut self,
-        meter: &dyn Budget,
+        budget: &dyn Budget,
         hash: u64,
         file: String,
         diagnostic: FileDiagnostic,
     ) -> Result<(), CompilerError> {
-        meter.lookup(8)?;
+        budget.lookup(8)?;
         if let Some(bucket) = self.buckets.get(&hash) {
             for index in &bucket.indices {
-                meter.work(1)?;
+                budget.work(1)?;
                 if same_identity(
-                    meter,
+                    budget,
                     &self.files[*index],
                     &self.values[*index],
                     &file,
                     &diagnostic,
                 )? {
-                    retire_owned_text(meter, file)?;
-                    let retirement = retire_file_diagnostic(meter, &diagnostic);
+                    retire_owned_text(budget, file)?;
+                    let retirement = retire_file_diagnostic(budget, &diagnostic);
                     drop(diagnostic);
                     retirement?;
                     return Ok(());
@@ -84,52 +84,52 @@ impl Diagnostics {
             .values
             .len()
             .checked_add(1)
-            .ok_or_else(|| meter.overflow_error())?;
-        admit_collection_growth(meter, self.value_capacity, required)?;
-        reserve_vec(meter, &mut self.values, &mut self.value_capacity, required)?;
-        admit_collection_growth(meter, self.file_capacity, required)?;
-        reserve_vec(meter, &mut self.files, &mut self.file_capacity, required)?;
-        meter.lookup(8)?;
+            .ok_or_else(|| budget.overflow_error())?;
+        admit_collection_growth(budget, self.value_capacity, required)?;
+        reserve_vec(budget, &mut self.values, &mut self.value_capacity, required)?;
+        admit_collection_growth(budget, self.file_capacity, required)?;
+        reserve_vec(budget, &mut self.files, &mut self.file_capacity, required)?;
+        budget.lookup(8)?;
         if !self.buckets.contains_key(&hash) {
             let required = self
                 .buckets
                 .len()
                 .checked_add(1)
-                .ok_or_else(|| meter.overflow_error())?;
-            admit_collection_growth(meter, self.bucket_capacity, required)?;
+                .ok_or_else(|| budget.overflow_error())?;
+            admit_collection_growth(budget, self.bucket_capacity, required)?;
             reserve_map(
-                meter,
+                budget,
                 &mut self.buckets,
                 &mut self.bucket_capacity,
                 required,
             )?;
-            meter.nodes(1)?;
-            meter.lookup(8)?;
-            let bucket = RetirementPermit::new(meter, 1)?.create(Bucket::default);
+            budget.nodes(1)?;
+            budget.lookup(8)?;
+            let bucket = RetirementPermit::new(budget, 1)?.create(Bucket::default);
             self.buckets.insert(hash, bucket.into_inner());
         }
-        meter.lookup(8)?;
+        budget.lookup(8)?;
         let bucket = self
             .buckets
             .get_mut(&hash)
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         let required = bucket
             .indices
             .len()
             .checked_add(1)
-            .ok_or_else(|| meter.overflow_error())?;
-        admit_collection_growth(meter, bucket.capacity, required)?;
-        reserve_vec(meter, &mut bucket.indices, &mut bucket.capacity, required)?;
+            .ok_or_else(|| budget.overflow_error())?;
+        admit_collection_growth(budget, bucket.capacity, required)?;
+        reserve_vec(budget, &mut bucket.indices, &mut bucket.capacity, required)?;
         let index = self.values.len();
-        let prepared = RetirementPermit::new(meter, 3)?.create(|| (file, diagnostic));
+        let prepared = RetirementPermit::new(budget, 3)?.create(|| (file, diagnostic));
         let (file, diagnostic) = prepared.into_inner();
         bucket.indices.push(index);
         self.files.push(file);
         self.values.push(diagnostic);
-        meter.poll()
+        budget.poll()
     }
 
-    fn finish(self, meter: &dyn Budget) -> Result<Vec<FileDiagnostic>, CompilerError> {
+    fn finish(self, budget: &dyn Budget) -> Result<Vec<FileDiagnostic>, CompilerError> {
         let Self {
             values,
             value_capacity: _,
@@ -139,25 +139,25 @@ impl Diagnostics {
             bucket_capacity,
         } = self;
         retire_collection(
-            meter,
+            budget,
             files.into_iter(),
             file_capacity != 0,
-            |meter, file| retire_owned_text(meter, file),
+            |budget, file| retire_owned_text(budget, file),
         )?;
         retire_collection(
-            meter,
+            budget,
             buckets.into_values(),
             bucket_capacity != 0,
-            |meter, bucket| {
+            |budget, bucket| {
                 retire_collection(
-                    meter,
+                    budget,
                     bucket.indices.into_iter(),
                     bucket.capacity != 0,
                     |_, _| Ok(()),
                 )
             },
         )?;
-        meter.poll()?;
+        budget.poll()?;
         Ok(values)
     }
 }
@@ -199,13 +199,13 @@ impl Fingerprint<'_> {
 }
 
 fn fingerprint(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     file: &str,
     found: &FileDiagnostic,
 ) -> Result<u64, CompilerError> {
-    meter.work(1)?;
+    budget.work(1)?;
     let mut hash = Fingerprint {
-        meter,
+        meter: budget,
         state: DefaultHasher::new(),
     };
     hash.text(file)?;
@@ -218,99 +218,97 @@ fn fingerprint(
     hash.text(&diagnostic.message)?;
     hash.count(diagnostic.labels.len())?;
     for label in &diagnostic.labels {
-        meter.work(1)?;
+        budget.work(1)?;
         hash.span(label.span)?;
         hash.text(&label.message)?;
     }
     hash.count(diagnostic.fixits.len())?;
     for fixit in &diagnostic.fixits {
-        meter.work(1)?;
+        budget.work(1)?;
         hash.text(&fixit.message)?;
         hash.number(fixit.applicability as u64)?;
         hash.count(fixit.edits.len())?;
         for edit in &fixit.edits {
-            meter.work(1)?;
+            budget.work(1)?;
             hash.span(edit.span)?;
             hash.text(&edit.replacement)?;
         }
     }
-    meter.work(1)?;
+    budget.work(1)?;
     let value = hash.state.finish();
-    meter.poll()?;
+    budget.poll()?;
     Ok(value)
 }
 
-fn same_scalar<T: Eq>(meter: &dyn Budget, left: T, right: T) -> Result<bool, CompilerError> {
-    meter.work(1)?;
+fn same_scalar<T: Eq>(budget: &dyn Budget, left: T, right: T) -> Result<bool, CompilerError> {
+    budget.work(1)?;
     Ok(left == right)
 }
 
-fn same_span(meter: &dyn Budget, left: Span, right: Span) -> Result<bool, CompilerError> {
-    Ok(same_scalar(meter, left.start, right.start)? && same_scalar(meter, left.end, right.end)?)
+fn same_span(budget: &dyn Budget, left: Span, right: Span) -> Result<bool, CompilerError> {
+    Ok(same_scalar(budget, left.start, right.start)? && same_scalar(budget, left.end, right.end)?)
 }
 
-fn same_at(meter: &dyn Budget, left: At, right: At) -> Result<bool, CompilerError> {
-    Ok(
-        same_scalar(meter, left.line, right.line)?
-            && same_scalar(meter, left.column, right.column)?,
-    )
+fn same_at(budget: &dyn Budget, left: At, right: At) -> Result<bool, CompilerError> {
+    Ok(same_scalar(budget, left.line, right.line)?
+        && same_scalar(budget, left.column, right.column)?)
 }
 
 fn same_identity(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     left_file: &str,
     left: &FileDiagnostic,
     right_file: &str,
     right: &FileDiagnostic,
 ) -> Result<bool, CompilerError> {
-    Ok(text_eq(meter, left_file, right_file)?
-        && same_at(meter, left.start, right.start)?
-        && same_at(meter, left.end, right.end)?
-        && same_diagnostic(meter, &left.diagnostic, &right.diagnostic)?)
+    Ok(text_eq(budget, left_file, right_file)?
+        && same_at(budget, left.start, right.start)?
+        && same_at(budget, left.end, right.end)?
+        && same_diagnostic(budget, &left.diagnostic, &right.diagnostic)?)
 }
 
 fn same_diagnostic(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     left: &Diagnostic,
     right: &Diagnostic,
 ) -> Result<bool, CompilerError> {
-    if !text_eq(meter, left.code, right.code)?
-        || !same_scalar(meter, left.severity, right.severity)?
-        || !same_span(meter, left.span, right.span)?
-        || !text_eq(meter, &left.message, &right.message)?
-        || !same_scalar(meter, left.labels.len(), right.labels.len())?
+    if !text_eq(budget, left.code, right.code)?
+        || !same_scalar(budget, left.severity, right.severity)?
+        || !same_span(budget, left.span, right.span)?
+        || !text_eq(budget, &left.message, &right.message)?
+        || !same_scalar(budget, left.labels.len(), right.labels.len())?
     {
         return Ok(false);
     }
     for (left, right) in left.labels.iter().zip(&right.labels) {
-        meter.work(1)?;
-        if !same_span(meter, left.span, right.span)?
-            || !text_eq(meter, &left.message, &right.message)?
+        budget.work(1)?;
+        if !same_span(budget, left.span, right.span)?
+            || !text_eq(budget, &left.message, &right.message)?
         {
             return Ok(false);
         }
     }
-    if !same_scalar(meter, left.fixits.len(), right.fixits.len())? {
+    if !same_scalar(budget, left.fixits.len(), right.fixits.len())? {
         return Ok(false);
     }
     for (left, right) in left.fixits.iter().zip(&right.fixits) {
-        meter.work(1)?;
-        if !text_eq(meter, &left.message, &right.message)?
-            || !same_scalar(meter, left.applicability, right.applicability)?
-            || !same_scalar(meter, left.edits.len(), right.edits.len())?
+        budget.work(1)?;
+        if !text_eq(budget, &left.message, &right.message)?
+            || !same_scalar(budget, left.applicability, right.applicability)?
+            || !same_scalar(budget, left.edits.len(), right.edits.len())?
         {
             return Ok(false);
         }
         for (left, right) in left.edits.iter().zip(&right.edits) {
-            meter.work(1)?;
-            if !same_span(meter, left.span, right.span)?
-                || !text_eq(meter, &left.replacement, &right.replacement)?
+            budget.work(1)?;
+            if !same_span(budget, left.span, right.span)?
+                || !text_eq(budget, &left.replacement, &right.replacement)?
             {
                 return Ok(false);
             }
         }
     }
-    meter.poll()?;
+    budget.poll()?;
     Ok(true)
 }
 

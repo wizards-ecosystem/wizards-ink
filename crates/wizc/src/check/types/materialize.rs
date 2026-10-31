@@ -14,16 +14,16 @@ use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES, logical_capacit
 pub(in crate::check) struct PrepaidText(String);
 
 impl PrepaidText {
-    pub(super) fn empty<M: Producer>(materializer: &M) -> Result<Self, M::Error> {
-        materializer.prepay_retirement(1)?;
+    pub(super) fn empty<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        meter.prepay_retirement(1)?;
         Ok(Self(String::new()))
     }
 
     pub(super) fn formatted<M: Producer>(
-        materializer: &M,
+        meter: &M,
         arguments: fmt::Arguments<'_>,
     ) -> Result<Self, M::Error> {
-        materializer.format_prepaid(arguments)
+        meter.format_prepaid(arguments)
     }
 
     pub(super) fn as_mut(&mut self) -> &mut String {
@@ -44,11 +44,11 @@ impl PrepaidText {
 
     pub(super) fn retire_with<M: Materializer, R>(
         self,
-        materializer: &M,
+        meter: &M,
         use_text: impl FnOnce(&str) -> Result<R, M::Error>,
     ) -> Result<R, M::Error> {
         let result = use_text(&self.0);
-        self.finish(materializer, result)
+        self.finish(meter, result)
     }
 
     pub(in crate::check) fn retire_in<R>(
@@ -61,22 +61,22 @@ impl PrepaidText {
 
     pub(super) fn finish<M: Materializer, R>(
         self,
-        materializer: &M,
+        meter: &M,
         result: Result<R, M::Error>,
     ) -> Result<R, M::Error> {
         match result {
             Ok(result) => {
                 let retirement = (|| {
-                    materializer.poll()?;
-                    materializer.work(1)?;
-                    materializer.poll()
+                    meter.poll()?;
+                    meter.work(1)?;
+                    meter.poll()
                 })();
                 drop(self);
                 retirement?;
                 Ok(result)
             }
             Err(error) => {
-                let stopped = materializer.poll();
+                let stopped = meter.poll();
                 drop(self);
                 stopped?;
                 Err(error)
@@ -164,9 +164,9 @@ pub(super) struct PrepaidWorkspace<T: WorkspaceEntry> {
 }
 
 impl<T: WorkspaceEntry> PrepaidWorkspace<T> {
-    pub(super) fn new_for<M: Producer>(materializer: &M) -> Result<Self, M::Error> {
-        materializer.nodes(1)?;
-        materializer.prepay_retirement(1)?;
+    pub(super) fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
+        meter.nodes(1)?;
+        meter.prepay_retirement(1)?;
         Ok(Self {
             values: Vec::new(),
             capacity: 0,
@@ -181,78 +181,78 @@ impl<T: WorkspaceEntry> PrepaidWorkspace<T> {
         self.values.len()
     }
 
-    pub(super) fn pop<M: Materializer>(&mut self, materializer: &M) -> Result<Option<T>, M::Error> {
+    pub(super) fn pop<M: Materializer>(&mut self, meter: &M) -> Result<Option<T>, M::Error> {
         if self.values.is_empty() {
             return Ok(None);
         }
-        materializer.work(1)?;
-        materializer.poll()?;
+        meter.work(1)?;
+        meter.poll()?;
         Ok(self.values.pop())
     }
 
     pub(super) fn frame<M: Producer>(
         &mut self,
-        materializer: &M,
+        meter: &M,
         make: impl FnOnce() -> T,
     ) -> Result<(), M::Error> {
-        materializer.nodes(1)?;
-        self.push_with(materializer, make)
+        meter.nodes(1)?;
+        self.push_with(meter, make)
     }
 
     pub(super) fn push_with<M: Producer>(
         &mut self,
-        materializer: &M,
+        meter: &M,
         make: impl FnOnce() -> T,
     ) -> Result<(), M::Error> {
-        materializer.grow(&mut self.values, &mut self.capacity, 1)?;
-        materializer.prepay_retirement(1)?;
+        meter.grow(&mut self.values, &mut self.capacity, 1)?;
+        meter.prepay_retirement(1)?;
         self.values.push(make());
         Ok(())
     }
 
     pub(super) fn finish<M: Materializer, R: Copy>(
         self,
-        materializer: &M,
+        meter: &M,
         result: Result<R, M::Error>,
     ) -> Result<R, M::Error> {
-        self.finish_inner(materializer, result)
+        self.finish_inner(meter, result)
     }
 
     pub(super) fn finish_prepaid_ty<M: Materializer>(
         self,
-        materializer: &M,
+        meter: &M,
         result: Result<PrepaidTy, M::Error>,
     ) -> Result<PrepaidTy, M::Error> {
-        self.finish_inner(materializer, result)
+        self.finish_inner(meter, result)
     }
 
     pub(super) fn finish_prepaid_text<M: Materializer>(
         self,
-        materializer: &M,
+        meter: &M,
         result: Result<PrepaidText, M::Error>,
     ) -> Result<PrepaidText, M::Error> {
-        self.finish_inner(materializer, result)
+        self.finish_inner(meter, result)
     }
 
     fn finish_inner<M: Materializer, R>(
         self,
-        materializer: &M,
+        meter: &M,
         result: Result<R, M::Error>,
     ) -> Result<R, M::Error> {
         let result = match result {
             Ok(result) => result,
             Err(error) => {
-                let stopped = materializer.poll();
+                let stopped = meter.poll();
                 drop(self);
                 stopped?;
                 return Err(error);
             }
         };
         let retirement = (|| {
-            materializer.poll()?;
-            materializer.work(1)?;
-            materializer.work(self.values.len())?;
-            materializer.poll()
+            meter.poll()?;
+            meter.work(1)?;
+            meter.work(self.values.len())?;
+            meter.poll()
         })();
         drop(self);
         retirement?;
@@ -263,17 +263,17 @@ impl<T: WorkspaceEntry> PrepaidWorkspace<T> {
 impl PrepaidWorkspace<PrepaidTy> {
     pub(super) fn push_prepaid_ty<M: Materializer>(
         &mut self,
-        materializer: &M,
+        meter: &M,
         value: PrepaidTy,
     ) -> Result<(), M::Error> {
-        materializer.grow(&mut self.values, &mut self.capacity, 1)?;
+        meter.grow(&mut self.values, &mut self.capacity, 1)?;
         self.values.push(value);
         Ok(())
     }
 
     pub(super) fn drain_from<'a, M: Materializer>(
         &'a mut self,
-        materializer: &M,
+        meter: &M,
         start: usize,
     ) -> Result<std::vec::Drain<'a, PrepaidTy>, M::Error> {
         let count = self
@@ -281,8 +281,8 @@ impl PrepaidWorkspace<PrepaidTy> {
             .len()
             .checked_sub(start)
             .expect("a completed type range");
-        materializer.work(count)?;
-        materializer.poll()?;
+        meter.work(count)?;
+        meter.poll()?;
         Ok(self.values.drain(start..))
     }
 }

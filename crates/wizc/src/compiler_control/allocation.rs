@@ -13,20 +13,20 @@ impl<T> BoxReservation<T> {
     }
 }
 
-pub(crate) fn prepare_box<T>(meter: &dyn Budget) -> Result<BoxReservation<T>, CompilerError> {
-    meter.poll()?;
+pub(crate) fn prepare_box<T>(budget: &dyn Budget) -> Result<BoxReservation<T>, CompilerError> {
+    budget.poll()?;
     let layout = Layout::new::<MaybeUninit<T>>();
     let pointer = if layout.size() == 0 {
         NonNull::<MaybeUninit<T>>::dangling()
     } else {
         // SAFETY: `Layout::new` is valid and this branch excludes zero size.
         let pointer = unsafe { alloc(layout) }.cast::<MaybeUninit<T>>();
-        NonNull::new(pointer).ok_or_else(|| meter.stop_error(CompilerError::AllocationFailed))?
+        NonNull::new(pointer).ok_or_else(|| budget.stop_error(CompilerError::AllocationFailed))?
     };
     // SAFETY: the pointer is uniquely owned, aligned, and either allocated with
     // this layout or the canonical dangling pointer for a zero-sized value.
     let reservation = BoxReservation(unsafe { Box::from_raw(pointer.as_ptr()) });
-    meter.poll()?;
+    budget.poll()?;
     Ok(reservation)
 }
 

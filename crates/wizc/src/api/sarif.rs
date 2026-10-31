@@ -211,22 +211,22 @@ struct OwnedVec<T> {
 }
 
 impl<T> OwnedVec<T> {
-    fn new(meter: &dyn Budget) -> Result<Self, CompilerError> {
-        admit_collection_shell(meter)?;
+    fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
+        admit_collection_shell(budget)?;
         Ok(Self {
             values: Vec::new(),
             capacity: 0,
         })
     }
 
-    fn reserve_slot(&mut self, meter: &dyn Budget) -> Result<(), CompilerError> {
+    fn reserve_slot(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
         let required = self
             .values
             .len()
             .checked_add(1)
-            .ok_or_else(|| meter.overflow_error())?;
-        meter.work(1)?;
-        reserve_vec(meter, &mut self.values, &mut self.capacity, required)
+            .ok_or_else(|| budget.overflow_error())?;
+        budget.work(1)?;
+        reserve_vec(budget, &mut self.values, &mut self.capacity, required)
     }
 
     fn push_reserved(&mut self, value: T) {
@@ -515,35 +515,40 @@ fn finish_files<'request>(
 }
 
 fn retire_sources(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     sources: OwnedVec<PreparedSource<'_>>,
 ) -> Result<(), CompilerError> {
-    retire_collection(meter, sources.values.into_iter(), true, |meter, source| {
-        retire_aggregate_owner(meter)?;
-        retire_owned_text(meter, source.key)
-    })
+    retire_collection(
+        budget,
+        sources.values.into_iter(),
+        true,
+        |budget, source| {
+            retire_aggregate_owner(budget)?;
+            retire_owned_text(budget, source.key)
+        },
+    )
 }
 
-fn retire_rules(meter: &dyn Budget, rules: OwnedVec<PreparedRule>) -> Result<(), CompilerError> {
-    retire_prepared_rules(meter, rules.values)
+fn retire_rules(budget: &dyn Budget, rules: OwnedVec<PreparedRule>) -> Result<(), CompilerError> {
+    retire_prepared_rules(budget, rules.values)
 }
 
 fn retire_prepared_rules(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     rules: Vec<PreparedRule>,
 ) -> Result<(), CompilerError> {
-    retire_collection(meter, rules.into_iter(), true, |meter, _rule| {
-        retire_aggregate_owner(meter)
+    retire_collection(budget, rules.into_iter(), true, |budget, _rule| {
+        retire_aggregate_owner(budget)
     })
 }
 
 fn retire_prepared_files(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     files: Vec<PreparedFile>,
 ) -> Result<(), CompilerError> {
-    retire_collection(meter, files.into_iter(), true, |meter, file| {
-        retire_aggregate_owner(meter)?;
-        retire_owned_text(meter, file.uri)
+    retire_collection(budget, files.into_iter(), true, |budget, file| {
+        retire_aggregate_owner(budget)?;
+        retire_owned_text(budget, file.uri)
     })
 }
 
@@ -566,32 +571,32 @@ fn retire_working_files(
 }
 
 fn retire_results(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     results: OwnedVec<PreparedResult>,
 ) -> Result<(), CompilerError> {
-    retire_prepared_results(meter, results.values)
+    retire_prepared_results(budget, results.values)
 }
 
 fn retire_prepared_results(
-    meter: &dyn Budget,
+    budget: &dyn Budget,
     results: Vec<PreparedResult>,
 ) -> Result<(), CompilerError> {
-    retire_collection(meter, results.into_iter(), true, |meter, result| {
-        retire_aggregate_owner(meter)?;
-        retire_fixes(meter, result.fixes)
+    retire_collection(budget, results.into_iter(), true, |budget, result| {
+        retire_aggregate_owner(budget)?;
+        retire_fixes(budget, result.fixes)
     })
 }
 
-fn retire_fixes(meter: &dyn Budget, fixes: Vec<PreparedFix>) -> Result<(), CompilerError> {
-    retire_collection(meter, fixes.into_iter(), true, |meter, fix| {
-        retire_aggregate_owner(meter)?;
-        retire_regions(meter, fix.regions)
+fn retire_fixes(budget: &dyn Budget, fixes: Vec<PreparedFix>) -> Result<(), CompilerError> {
+    retire_collection(budget, fixes.into_iter(), true, |budget, fix| {
+        retire_aggregate_owner(budget)?;
+        retire_regions(budget, fix.regions)
     })
 }
 
-fn retire_regions(meter: &dyn Budget, regions: Vec<SarifRegion>) -> Result<(), CompilerError> {
-    retire_collection(meter, regions.into_iter(), true, |meter, _| {
-        retire_aggregate_owner(meter)
+fn retire_regions(budget: &dyn Budget, regions: Vec<SarifRegion>) -> Result<(), CompilerError> {
+    retire_collection(budget, regions.into_iter(), true, |budget, _| {
+        retire_aggregate_owner(budget)
     })
 }
 
