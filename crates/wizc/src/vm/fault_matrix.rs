@@ -492,10 +492,42 @@ pub struct MatrixOutcome {
 }
 
 struct Stop {
+    interrupted: Option<CaseFacts>,
     target: Option<(u64, u64)>,
     reason: AggregateReason,
     phase: AggregatePhase,
     known_targets: Option<usize>,
+}
+
+impl Stop {
+    fn before_targets(
+        interrupted: Option<CaseFacts>,
+        reason: AggregateReason,
+        phase: AggregatePhase,
+    ) -> Self {
+        Self {
+            interrupted,
+            target: None,
+            reason,
+            phase,
+            known_targets: None,
+        }
+    }
+}
+
+struct VmRun {
+    failure: Option<crate::interp::Panic>,
+    quota: MatrixUsage,
+    refusal: Result<Option<(MatrixLimit, usize)>, AggregateReason>,
+    coverage: super::coverage::Report,
+}
+
+struct CaseParts {
+    replay_divergence: Option<String>,
+    publication_assessment: PublicationAssessment,
+    execution_replay_complete: bool,
+    incomplete_reasons: Vec<String>,
+    target: Option<crate::runtime::HostOccurrence>,
 }
 
 struct CaseOutcome {
@@ -530,6 +562,13 @@ impl CaseOutcome {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct MatrixProgram<'run> {
+    pub(crate) program: &'run super::code::Program,
+    pub(crate) checked: &'run crate::check::Checked,
+    pub(crate) units: &'run [crate::interp::ModuleUnit<'run>],
+}
+
 pub fn run(
     program: &super::code::Program,
     checked: &crate::check::Checked,
@@ -537,52 +576,34 @@ pub fn run(
     request: MatrixRequest<'_>,
 ) -> Result<MatrixOutcome, String> {
     let mut ledger = bounds::Ledger::new(request.options)?;
-    run_with_ledger(program, checked, units, request, &mut ledger, None)
+    let subject = MatrixProgram {
+        program,
+        checked,
+        units,
+    };
+    run_with_ledger(subject, request, &mut ledger, None)
 }
 
 pub(crate) fn run_with_ledger(
-    program: &super::code::Program,
-    checked: &crate::check::Checked,
-    units: &[crate::interp::ModuleUnit<'_>],
+    subject: MatrixProgram<'_>,
     request: MatrixRequest<'_>,
     ledger: &mut bounds::Ledger,
     test_name: Option<&str>,
 ) -> Result<MatrixOutcome, String> {
-    crate::interp::validate_execution(checked, units).map_err(|error| error.to_string())?;
-    if request.test >= checked.world.tests.len() || request.test >= program.tests.len() {
+    crate::interp::validate_execution(subject.checked, subject.units)
+        .map_err(|error| error.to_string())?;
+    if request.test >= subject.checked.world.tests.len()
+        || request.test >= subject.program.tests.len()
+    {
         return Err("matrix test index is outside the compiled program".to_string());
     }
     let options = request.options.validate()?;
     ledger.cleanup_incomplete = false;
     ledger.interrupted_bytes = 0;
     let start = ledger.usage.report_bytes;
-    let admitted = bounds::world_extra(request.world)
-        .and_then(|extra| {
-            let outer = test_name
-                .map_or(Some(0), |name| {
-                    (std::mem::size_of::<super::TestMatrix>() - std::mem::size_of::<MatrixReport>())
-                        .checked_add(name.len())
-                })
-                .ok_or(AggregateReason::ReportBytes)?;
-            std::mem::size_of::<MatrixReport>()
-                .checked_add(extra)
-                .and_then(|bytes| bytes.checked_add(outer))
-                .ok_or(AggregateReason::ReportBytes)
-        })
-        .and_then(|bytes| ledger.admit(bytes));
-    if let Err(reason) = admitted {
-        return Ok(stopped(
-            None,
-            None,
-            ledger,
-            request,
-            Stop {
-                target: None,
-                reason,
-                phase: AggregatePhase::ReportAdmission,
-                known_targets: None,
-            },
-        ));
+    if let Err(reason) = admit_world(request.world, test_name, ledger) {
+        let stop = Stop::before_targets(None, reason, AggregatePhase::ReportAdmission);
+        return Ok(stopped(None, ledger, request, stop));
     }
     let copied = copy_world(request.world).map_err(|_| WorldError::Allocation);
     let world = match copied.and_then(SimulationWorld::validate_owned) {
@@ -590,18 +611,12 @@ pub(crate) fn run_with_ledger(
         Err(WorldError::Invalid(message)) => return Err(message),
         Err(WorldError::Allocation) => {
             ledger.truncate(start);
-            return Ok(stopped(
+            let stop = Stop::before_targets(
                 None,
-                None,
-                ledger,
-                request,
-                Stop {
-                    target: None,
-                    reason: AggregateReason::ReportAllocation,
-                    phase: AggregatePhase::ReportAdmission,
-                    known_targets: None,
-                },
-            ));
+                AggregateReason::ReportAllocation,
+                AggregatePhase::ReportAdmission,
+            );
+            return Ok(stopped(None, ledger, request, stop));
         }
     };
     let original_world_bytes =
@@ -612,9 +627,7 @@ pub(crate) fn run_with_ledger(
     }
     let request = MatrixRequest { options, ..request };
     let baseline = match run_case(
-        program,
-        checked,
-        units,
+        subject,
         MatrixRequest {
             world: &world,
             ..request
@@ -633,24 +646,11 @@ pub(crate) fn run_with_ledger(
             stop: Some((reason, phase)),
         } => {
             retain_interrupted(ledger, start, bytes);
-            return Ok(stopped(
-                None,
-                facts,
-                ledger,
-                request,
-                Stop {
-                    target: None,
-                    reason,
-                    phase,
-                    known_targets: None,
-                },
-            ));
+            let stop = Stop::before_targets(facts, reason, phase);
+            return Ok(stopped(None, ledger, request, stop));
         }
         _ => unreachable!("matrix case has one outcome"),
     };
-    let known_targets = baseline
-        .execution_replay_complete
-        .then_some(baseline.facts.host_occurrences.len());
     let mut report = MatrixReport {
         seed: request.seed,
         max_call_depth: request.profile.max_call_depth(),
@@ -661,72 +661,11 @@ pub(crate) fn run_with_ledger(
         execution_replay_complete: false,
         complete: false,
     };
-    if report.baseline.execution_replay_complete && report.baseline.facts.failure.is_none() {
-        for index in 0..report.baseline.facts.host_occurrences.len() {
-            let target = &report.baseline.facts.host_occurrences[index];
-            let target_identity = (target.index, target.occurrence);
-            let start = ledger.usage.report_bytes;
-            let previous_cases = ledger.usage.admitted_cases;
-            let admitted = ledger
-                .case()
-                .and_then(|_| ledger.admit(std::mem::size_of::<CaseReport>()))
-                .and_then(|_| bounds::reserve(&mut report.cases, 1));
-            if let Err(reason) = admitted {
-                ledger.truncate(start);
-                ledger.usage.admitted_cases = previous_cases;
-                return Ok(stopped(
-                    Some(report),
-                    None,
-                    ledger,
-                    request,
-                    Stop {
-                        target: Some(target_identity),
-                        reason,
-                        phase: AggregatePhase::Case,
-                        known_targets,
-                    },
-                ));
-            }
-            let case_request = MatrixRequest {
-                world: &report.world,
-                ..request
-            };
-            match run_case(program, checked, units, case_request, Some(target), ledger)? {
-                CaseOutcome {
-                    report: Some(mut case),
-                    ..
-                } => {
-                    ledger.usage.completed_cases = ledger
-                        .usage
-                        .completed_cases
-                        .checked_add(1)
-                        .expect("bounded completed pairs");
-                    case.uncovered = uncovered(&report.baseline.facts, &case);
-                    report.cases.push(case);
-                }
-                CaseOutcome {
-                    report: None,
-                    facts,
-                    bytes,
-                    stop: Some((reason, phase)),
-                } => {
-                    retain_interrupted(ledger, start, bytes);
-                    return Ok(stopped(
-                        Some(report),
-                        facts,
-                        ledger,
-                        request,
-                        Stop {
-                            target: Some(target_identity),
-                            reason,
-                            phase,
-                            known_targets,
-                        },
-                    ));
-                }
-                _ => unreachable!("matrix case has one outcome"),
-            }
-        }
+    if report.baseline.execution_replay_complete
+        && report.baseline.facts.failure.is_none()
+        && let Some(stop) = run_fault_cases(subject, request, &mut report, ledger)?
+    {
+        return Ok(stopped(Some(report), ledger, request, stop));
     }
     report.execution_replay_complete = report.baseline.execution_replay_complete
         && report.baseline.facts.failure.is_none()
@@ -811,17 +750,17 @@ fn normalize_separators(path: String) -> String {
             *byte = b'/';
         }
     }
-    String::from_utf8(bytes).expect("ASCII replacement preserves UTF-8")
+    String::from_utf8(bytes).expect("UTF-8 after an ASCII replacement")
 }
 
 fn stopped(
     report: Option<MatrixReport>,
-    interrupted: Option<CaseFacts>,
     ledger: &bounds::Ledger,
     request: MatrixRequest<'_>,
     stop: Stop,
 ) -> MatrixOutcome {
     let Stop {
+        interrupted,
         target,
         reason,
         phase,
@@ -850,6 +789,25 @@ fn stopped(
     }
 }
 
+fn admit_world(
+    world: &SimulationWorld,
+    test_name: Option<&str>,
+    ledger: &mut bounds::Ledger,
+) -> Result<(), AggregateReason> {
+    let extra = bounds::world_extra(world)?;
+    let outer = test_name
+        .map_or(Some(0), |name| {
+            (std::mem::size_of::<super::TestMatrix>() - std::mem::size_of::<MatrixReport>())
+                .checked_add(name.len())
+        })
+        .ok_or(AggregateReason::ReportBytes)?;
+    let bytes = std::mem::size_of::<MatrixReport>()
+        .checked_add(extra)
+        .and_then(|bytes| bytes.checked_add(outer))
+        .ok_or(AggregateReason::ReportBytes)?;
+    ledger.admit(bytes)
+}
+
 fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReason> {
     let mut copy = SimulationWorld::default();
     for (path, contents) in &world.files {
@@ -875,9 +833,7 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
 }
 
 fn run_case(
-    program: &super::code::Program,
-    checked: &crate::check::Checked,
-    units: &[crate::interp::ModuleUnit<'_>],
+    subject: MatrixProgram<'_>,
     request: MatrixRequest<'_>,
     target: Option<&crate::runtime::HostOccurrence>,
     ledger: &mut bounds::Ledger,
@@ -889,8 +845,7 @@ fn run_case(
     };
     let mut driver = request.world.driver(request.seed, request.profile);
     inject(&mut driver, target)?;
-    let (facts, facts_bytes) = match execute(program, checked, units, request, &mut driver, ledger)?
-    {
+    let (facts, facts_bytes) = match execute(subject, request, &mut driver, ledger)? {
         Ok(facts) => facts,
         Err(reason) => {
             return Ok(CaseOutcome::stopped(
@@ -909,22 +864,8 @@ fn run_case(
             phase,
         ));
     }
-    let recording_bytes = match bounds::recording_extra(&facts).and_then(|bytes| {
-        ledger.admit(bytes)?;
-        Ok(bytes)
-    }) {
-        Ok(bytes) => bytes,
-        Err(reason) => {
-            return Ok(CaseOutcome::stopped(
-                Some(facts),
-                facts_bytes,
-                reason,
-                AggregatePhase::Replay,
-            ));
-        }
-    };
-    let recording = match recording(&facts, request.seed, request.profile) {
-        Ok(recording) => recording,
+    let (recording, recording_bytes) = match admit_recording(&facts, request, ledger) {
+        Ok(admitted) => admitted,
         Err(reason) => {
             return Ok(CaseOutcome::stopped(
                 Some(facts),
@@ -937,18 +878,17 @@ fn run_case(
     let mut replay_driver = request.world.replay(recording);
     ledger.release(recording_bytes);
     inject(&mut replay_driver, target)?;
-    let (replay, replay_bytes) =
-        match execute(program, checked, units, request, &mut replay_driver, ledger)? {
-            Ok(facts) => facts,
-            Err(reason) => {
-                return Ok(CaseOutcome::stopped(
-                    Some(facts),
-                    facts_bytes,
-                    reason,
-                    AggregatePhase::ReportAdmission,
-                ));
-            }
-        };
+    let (replay, replay_bytes) = match execute(subject, request, &mut replay_driver, ledger)? {
+        Ok(facts) => facts,
+        Err(reason) => {
+            return Ok(CaseOutcome::stopped(
+                Some(facts),
+                facts_bytes,
+                reason,
+                AggregatePhase::ReportAdmission,
+            ));
+        }
+    };
     if let Some(reason) = aggregate_stop(&replay) {
         return Ok(CaseOutcome::stopped(
             Some(replay),
@@ -958,110 +898,8 @@ fn run_case(
         ));
     }
     let divergence = replay_divergence(replay_driver.divergence(), &facts, &replay);
-    let admitted = (|| {
-        if let Some(target) = target {
-            ledger.admit(bounds::target_extra(target)?)?;
-        }
-        if let Some(divergence) = divergence {
-            ledger.admit(divergence.len())?;
-        }
-        Ok::<_, AggregateReason>(())
-    })();
-    if let Err(reason) = admitted {
-        return Ok(CaseOutcome::stopped(
-            Some(replay),
-            replay_bytes,
-            reason,
-            AggregatePhase::ReportAdmission,
-        ));
-    }
-    let replay_divergence = match divergence.map(bounds::text).transpose() {
-        Ok(divergence) => divergence,
-        Err(reason) => {
-            return Ok(CaseOutcome::stopped(
-                Some(replay),
-                replay_bytes,
-                reason,
-                AggregatePhase::ReportAdmission,
-            ));
-        }
-    };
-    let execution_replay_complete =
-        execution_replay_complete(target, &facts, &replay, replay_divergence.is_some());
-    let violations = if execution_replay_complete {
-        request
-            .assess_publication
-            .map_or_else(Vec::new, |assess| assess(&facts))
-    } else {
-        Vec::new()
-    };
-    if let Err(reason) = bounds::strings_extra(&violations).and_then(|bytes| ledger.admit(bytes)) {
-        return Ok(CaseOutcome::stopped(
-            Some(replay),
-            replay_bytes,
-            reason,
-            AggregatePhase::ReportAdmission,
-        ));
-    }
-    let publication_assessment = PublicationAssessment {
-        assessed: execution_replay_complete && request.assess_publication.is_some(),
-        violations,
-    };
-    let reasons = case_reasons(
-        target,
-        &facts,
-        &replay,
-        replay_divergence.is_some(),
-        !publication_assessment.violations.is_empty(),
-    );
-    let reason_values = || {
-        reasons
-            .iter()
-            .flatten()
-            .copied()
-            .chain(facts.coverage.origin_errors.iter().map(String::as_str))
-            .chain(replay.coverage.origin_errors.iter().map(String::as_str))
-    };
-    let reason_count = reason_values().count();
-    let mut reason_bytes = reason_count.checked_mul(std::mem::size_of::<String>());
-    for value in reason_values() {
-        reason_bytes = reason_bytes.and_then(|bytes| bytes.checked_add(value.len()));
-    }
-    let admission = reason_bytes
-        .ok_or(AggregateReason::ReportBytes)
-        .and_then(|bytes| ledger.admit(bytes));
-    if let Err(reason) = admission {
-        return Ok(CaseOutcome::stopped(
-            Some(replay),
-            replay_bytes,
-            reason,
-            AggregatePhase::ReportAdmission,
-        ));
-    }
-    let mut incomplete_reasons = Vec::new();
-    if let Err(reason) = bounds::reserve(&mut incomplete_reasons, reason_count) {
-        return Ok(CaseOutcome::stopped(
-            Some(replay),
-            replay_bytes,
-            reason,
-            AggregatePhase::ReportAdmission,
-        ));
-    }
-    for value in reason_values() {
-        match bounds::text(value) {
-            Ok(value) => incomplete_reasons.push(value),
-            Err(reason) => {
-                return Ok(CaseOutcome::stopped(
-                    Some(replay),
-                    replay_bytes,
-                    reason,
-                    AggregatePhase::ReportAdmission,
-                ));
-            }
-        }
-    }
-    let target = match target.map(copy_target).transpose() {
-        Ok(target) => target,
+    let parts = match case_parts(request, target, &facts, &replay, divergence, ledger) {
+        Ok(parts) => parts,
         Err(reason) => {
             return Ok(CaseOutcome::stopped(
                 Some(replay),
@@ -1072,14 +910,14 @@ fn run_case(
         }
     };
     Ok(CaseOutcome::complete(CaseReport {
-        complete: incomplete_reasons.is_empty(),
-        incomplete_reasons,
-        target,
+        complete: parts.incomplete_reasons.is_empty(),
+        incomplete_reasons: parts.incomplete_reasons,
+        target: parts.target,
         facts,
         replay,
-        replay_divergence,
-        publication_assessment,
-        execution_replay_complete,
+        replay_divergence: parts.replay_divergence,
+        publication_assessment: parts.publication_assessment,
+        execution_replay_complete: parts.execution_replay_complete,
         uncovered: false,
     }))
 }
@@ -1090,6 +928,74 @@ fn retain_interrupted(ledger: &mut bounds::Ledger, start: usize, bytes: usize) {
         .admit(bytes)
         .expect("partial facts fit their previously admitted owner");
     ledger.interrupted_bytes = bytes;
+}
+
+fn run_fault_cases(
+    subject: MatrixProgram<'_>,
+    request: MatrixRequest<'_>,
+    report: &mut MatrixReport,
+    ledger: &mut bounds::Ledger,
+) -> Result<Option<Stop>, String> {
+    let known_targets = report
+        .baseline
+        .execution_replay_complete
+        .then_some(report.baseline.facts.host_occurrences.len());
+    for index in 0..report.baseline.facts.host_occurrences.len() {
+        let target = &report.baseline.facts.host_occurrences[index];
+        let target_identity = Some((target.index, target.occurrence));
+        let start = ledger.usage.report_bytes;
+        let previous_cases = ledger.usage.admitted_cases;
+        let admitted = ledger
+            .case()
+            .and_then(|_| ledger.admit(std::mem::size_of::<CaseReport>()))
+            .and_then(|_| bounds::reserve(&mut report.cases, 1));
+        if let Err(reason) = admitted {
+            ledger.truncate(start);
+            ledger.usage.admitted_cases = previous_cases;
+            return Ok(Some(Stop {
+                interrupted: None,
+                target: target_identity,
+                reason,
+                phase: AggregatePhase::Case,
+                known_targets,
+            }));
+        }
+        let case_request = MatrixRequest {
+            world: &report.world,
+            ..request
+        };
+        match run_case(subject, case_request, Some(target), ledger)? {
+            CaseOutcome {
+                report: Some(mut case),
+                ..
+            } => {
+                ledger.usage.completed_cases = ledger
+                    .usage
+                    .completed_cases
+                    .checked_add(1)
+                    .expect("bounded completed pairs");
+                case.uncovered = uncovered(&report.baseline.facts, &case);
+                report.cases.push(case);
+            }
+            CaseOutcome {
+                report: None,
+                facts,
+                bytes,
+                stop: Some((reason, phase)),
+            } => {
+                retain_interrupted(ledger, start, bytes);
+                return Ok(Some(Stop {
+                    interrupted: facts,
+                    target: target_identity,
+                    reason,
+                    phase,
+                    known_targets,
+                }));
+            }
+            _ => unreachable!("matrix case has one outcome"),
+        }
+    }
+    Ok(None)
 }
 
 fn applied_fault_matches(
@@ -1123,124 +1029,148 @@ fn inject(
 }
 
 fn execute(
-    program: &super::code::Program,
-    checked: &crate::check::Checked,
-    units: &[crate::interp::ModuleUnit<'_>],
+    subject: MatrixProgram<'_>,
     request: MatrixRequest<'_>,
     driver: &mut SimulationDriver,
     ledger: &mut bounds::Ledger,
 ) -> Result<Result<(CaseFacts, usize), AggregateReason>, String> {
     use crate::runtime::RuntimeDriver;
-    let (ordinary, cleanup) = ledger.allowances();
-    let (failure, quota, refusal, coverage, admitted_refusal) = {
-        let mut vm = super::Vm::new_with_profile(program, checked, driver, request.profile)
-            .map_err(|error| error.to_string())?;
-        vm.enable_coverage()?;
-        vm.bound_matrix_aggregate(request.options, ordinary, cleanup)?;
-        let failure = vm.call_test(request.test).err().map(|failure| *failure);
-        let quota = vm.matrix_usage().expect("matrix quota");
-        ledger.steps(&quota);
-        let mut admitted_refusal = 0;
-        let refusal = vm
-            .matrix_refusal()
-            .map(|refusal| {
-                admitted_refusal = refusal
-                    .unfinished_bodies
-                    .len()
-                    .checked_mul(std::mem::size_of::<u32>())
-                    .ok_or(AggregateReason::ReportBytes)?;
-                ledger.admit(admitted_refusal)?;
-                let mut unfinished_bodies = Vec::new();
-                bounds::reserve(&mut unfinished_bodies, refusal.unfinished_bodies.len())?;
-                unfinished_bodies.extend_from_slice(&refusal.unfinished_bodies);
-                Ok::<_, AggregateReason>(MatrixLimit {
-                    code: refusal.code,
-                    limit: refusal.limit,
-                    cleanup_incomplete: refusal.cleanup_incomplete,
-                    unfinished_bodies,
-                })
-            })
-            .transpose();
-        (
-            failure,
-            quota,
-            refusal,
-            vm.take_coverage(units)
-                .map_err(|error| error.to_string())?
-                .expect("enabled coverage"),
-            admitted_refusal,
-        )
-    };
+    let run = run_in_vm(subject, request, driver, ledger)?;
     driver.finish();
-    ledger.cleanup_incomplete = !coverage.cleanup_complete;
-    let refusal = match refusal {
-        Ok(refusal) => refusal,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    let admitted = bounds::execution_extra(failure.as_ref(), refusal.as_ref(), &coverage, driver)
-        .and_then(|bytes| {
-            let owner_bytes = std::mem::size_of::<CaseFacts>()
-                .checked_add(bytes)
-                .ok_or(AggregateReason::ReportBytes)?;
-            ledger.admit(
-                bytes
-                    .checked_sub(admitted_refusal)
-                    .expect("admitted refusal inventory"),
-            )?;
-            Ok(owner_bytes)
-        });
-    let owner_bytes = match admitted {
-        Ok(bytes) => bytes,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    let mut post_fault_file_changes = Vec::new();
-    if let Some(before) = driver.fault_files() {
-        let count = bounds::changed_paths(before, &driver.files).count();
-        if let Err(reason) = bounds::reserve(&mut post_fault_file_changes, count) {
-            return Ok(Err(reason));
-        }
-        for path in bounds::changed_paths(before, &driver.files) {
-            let change = (|| {
-                Ok::<_, AggregateReason>(FileChange {
-                    path: bounds::text(path)?,
-                    before: before
-                        .get(path)
-                        .map(|value| bounds::file_text(value))
-                        .transpose()?,
-                    after: driver
-                        .files
-                        .get(path)
-                        .map(|value| bounds::file_text(value))
-                        .transpose()?,
-                })
-            })();
-            match change {
-                Ok(change) => post_fault_file_changes.push(change),
-                Err(reason) => return Ok(Err(reason)),
-            }
-        }
+    ledger.cleanup_incomplete = !run.coverage.cleanup_complete;
+    Ok(collect_facts(run, driver, ledger))
+}
+
+fn aggregate_stop(facts: &CaseFacts) -> Option<AggregateReason> {
+    match facts.refusal.as_ref()?.code {
+        "matrix-aggregate-ordinary-limit" => Some(AggregateReason::OrdinarySteps),
+        "matrix-aggregate-cleanup-limit" => Some(AggregateReason::CleanupSteps),
+        _ => None,
     }
+}
+
+fn admit_recording(
+    facts: &CaseFacts,
+    request: MatrixRequest<'_>,
+    ledger: &mut bounds::Ledger,
+) -> Result<(Recording, usize), AggregateReason> {
+    let bytes = bounds::recording_extra(facts)?;
+    ledger.admit(bytes)?;
+    Ok((recording(facts, request.seed, request.profile)?, bytes))
+}
+
+fn case_parts(
+    request: MatrixRequest<'_>,
+    target: Option<&crate::runtime::HostOccurrence>,
+    facts: &CaseFacts,
+    replay: &CaseFacts,
+    divergence: Option<&str>,
+    ledger: &mut bounds::Ledger,
+) -> Result<CaseParts, AggregateReason> {
+    if let Some(target) = target {
+        ledger.admit(bounds::target_extra(target)?)?;
+    }
+    if let Some(divergence) = divergence {
+        ledger.admit(divergence.len())?;
+    }
+    let replay_divergence = divergence.map(bounds::text).transpose()?;
+    let execution_replay_complete =
+        execution_replay_complete(target, facts, replay, replay_divergence.is_some());
+    let violations = if execution_replay_complete {
+        request
+            .assess_publication
+            .map_or_else(Vec::new, |assess| assess(facts))
+    } else {
+        Vec::new()
+    };
+    ledger.admit(bounds::strings_extra(&violations)?)?;
+    let publication_assessment = PublicationAssessment {
+        assessed: execution_replay_complete && request.assess_publication.is_some(),
+        violations,
+    };
+    let reasons = case_reasons(
+        target,
+        facts,
+        replay,
+        replay_divergence.is_some(),
+        !publication_assessment.violations.is_empty(),
+    );
+    let incomplete_reasons = admit_incomplete_reasons(&reasons, facts, replay, ledger)?;
+    Ok(CaseParts {
+        replay_divergence,
+        publication_assessment,
+        execution_replay_complete,
+        incomplete_reasons,
+        target: target.map(copy_target).transpose()?,
+    })
+}
+
+fn run_in_vm(
+    subject: MatrixProgram<'_>,
+    request: MatrixRequest<'_>,
+    driver: &mut SimulationDriver,
+    ledger: &mut bounds::Ledger,
+) -> Result<VmRun, String> {
+    let (ordinary, cleanup) = ledger.allowances();
+    let mut vm =
+        super::Vm::new_with_profile(subject.program, subject.checked, driver, request.profile)
+            .map_err(|error| error.to_string())?;
+    vm.enable_coverage()?;
+    vm.bound_matrix_aggregate(request.options, ordinary, cleanup)?;
+    let failure = vm.call_test(request.test).err().map(|failure| *failure);
+    let quota = vm.matrix_usage().expect("matrix quota");
+    ledger.steps(&quota);
+    let refusal = vm
+        .matrix_refusal()
+        .map(|refusal| admit_refusal(refusal, ledger))
+        .transpose();
+    let coverage = vm
+        .take_coverage(subject.units)
+        .map_err(|error| error.to_string())?
+        .expect("enabled coverage");
+    Ok(VmRun {
+        failure,
+        quota,
+        refusal,
+        coverage,
+    })
+}
+
+fn collect_facts(
+    run: VmRun,
+    driver: &mut SimulationDriver,
+    ledger: &mut bounds::Ledger,
+) -> Result<(CaseFacts, usize), AggregateReason> {
+    let VmRun {
+        failure,
+        quota,
+        refusal,
+        coverage,
+    } = run;
+    let (refusal, admitted_refusal) =
+        refusal?.map_or((None, 0), |(refusal, admitted)| (Some(refusal), admitted));
+    let bytes = bounds::execution_extra(failure.as_ref(), refusal.as_ref(), &coverage, driver)?;
+    let owner_bytes = std::mem::size_of::<CaseFacts>()
+        .checked_add(bytes)
+        .ok_or(AggregateReason::ReportBytes)?;
+    ledger.admit(
+        bytes
+            .checked_sub(admitted_refusal)
+            .expect("admitted refusal inventory"),
+    )?;
+    let post_fault_file_changes = post_fault_changes(driver)?;
     let mut stdin = Vec::new();
-    if let Err(reason) = bounds::reserve(&mut stdin, driver.stdin.len()) {
-        return Ok(Err(reason));
-    }
+    bounds::reserve(&mut stdin, driver.stdin.len())?;
     stdin.extend(driver.stdin.drain(..));
     let applied_faults = driver.applied_faults();
     let record = driver.take_matrix_record();
-    let files = match bounds::file_texts(&std::mem::take(&mut driver.files)) {
-        Ok(files) => files,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    let fault_files = match record
+    let files = bounds::file_texts(&std::mem::take(&mut driver.files))?;
+    let fault_files = record
         .fault_files
         .as_ref()
         .map(bounds::file_texts)
-        .transpose()
-    {
-        Ok(files) => files,
-        Err(reason) => return Ok(Err(reason)),
-    };
-    Ok(Ok((
+        .transpose()?;
+    Ok((
         CaseFacts {
             failure,
             stdout: std::mem::take(&mut driver.stdout),
@@ -1262,15 +1192,7 @@ fn execute(
             coverage,
         },
         owner_bytes,
-    )))
-}
-
-fn aggregate_stop(facts: &CaseFacts) -> Option<AggregateReason> {
-    match facts.refusal.as_ref()?.code {
-        "matrix-aggregate-ordinary-limit" => Some(AggregateReason::OrdinarySteps),
-        "matrix-aggregate-cleanup-limit" => Some(AggregateReason::CleanupSteps),
-        _ => None,
-    }
+    ))
 }
 
 fn case_reasons(
@@ -1290,6 +1212,34 @@ fn case_reasons(
         diverged.then_some("replay-divergence"),
         violated.then_some("publication-contract-violation"),
     ]
+}
+
+fn admit_incomplete_reasons(
+    reasons: &[Option<&'static str>],
+    facts: &CaseFacts,
+    replay: &CaseFacts,
+    ledger: &mut bounds::Ledger,
+) -> Result<Vec<String>, AggregateReason> {
+    let reason_values = || {
+        reasons
+            .iter()
+            .flatten()
+            .copied()
+            .chain(facts.coverage.origin_errors.iter().map(String::as_str))
+            .chain(replay.coverage.origin_errors.iter().map(String::as_str))
+    };
+    let reason_count = reason_values().count();
+    let mut reason_bytes = reason_count.checked_mul(std::mem::size_of::<String>());
+    for value in reason_values() {
+        reason_bytes = reason_bytes.and_then(|bytes| bytes.checked_add(value.len()));
+    }
+    ledger.admit(reason_bytes.ok_or(AggregateReason::ReportBytes)?)?;
+    let mut incomplete_reasons = Vec::new();
+    bounds::reserve(&mut incomplete_reasons, reason_count)?;
+    for value in reason_values() {
+        incomplete_reasons.push(bounds::text(value)?);
+    }
+    Ok(incomplete_reasons)
 }
 
 fn copy_target(
@@ -1330,6 +1280,54 @@ fn copy_target(
         injected: target.injected,
         error: target.error.as_deref().map(bounds::text).transpose()?,
     })
+}
+
+fn admit_refusal(
+    refusal: &MatrixLimit,
+    ledger: &mut bounds::Ledger,
+) -> Result<(MatrixLimit, usize), AggregateReason> {
+    let admitted = refusal
+        .unfinished_bodies
+        .len()
+        .checked_mul(std::mem::size_of::<u32>())
+        .ok_or(AggregateReason::ReportBytes)?;
+    ledger.admit(admitted)?;
+    let mut unfinished_bodies = Vec::new();
+    bounds::reserve(&mut unfinished_bodies, refusal.unfinished_bodies.len())?;
+    unfinished_bodies.extend_from_slice(&refusal.unfinished_bodies);
+    let copy = MatrixLimit {
+        code: refusal.code,
+        limit: refusal.limit,
+        cleanup_incomplete: refusal.cleanup_incomplete,
+        unfinished_bodies,
+    };
+    Ok((copy, admitted))
+}
+
+fn post_fault_changes(driver: &SimulationDriver) -> Result<Vec<FileChange>, AggregateReason> {
+    let mut changes = Vec::new();
+    let Some(before) = driver.fault_files() else {
+        return Ok(changes);
+    };
+    bounds::reserve(
+        &mut changes,
+        bounds::changed_paths(before, &driver.files).count(),
+    )?;
+    for path in bounds::changed_paths(before, &driver.files) {
+        changes.push(FileChange {
+            path: bounds::text(path)?,
+            before: before
+                .get(path)
+                .map(|value| bounds::file_text(value))
+                .transpose()?,
+            after: driver
+                .files
+                .get(path)
+                .map(|value| bounds::file_text(value))
+                .transpose()?,
+        });
+    }
+    Ok(changes)
 }
 
 fn unique_text_map<'de, D>(deserializer: D) -> Result<BTreeMap<String, String>, D::Error>

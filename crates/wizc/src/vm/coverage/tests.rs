@@ -11,7 +11,7 @@ fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {
         checked.drop_copy_plan();
     }
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = super::super::compile(&checked, &units).unwrap();
+    let program = crate::vm::compile(&checked, &units).unwrap();
     let pick = checked
         .world
         .fns
@@ -22,7 +22,7 @@ fn copy_call_report(copy: bool) -> (Report, Program, BodyId) {
     assert_eq!(program.copy_fns[pick].is_some(), copy);
     let mut driver = crate::runtime::SimulationDriver::new(1);
     let report = {
-        let mut vm = super::super::Vm::new(&program, &checked, &mut driver).unwrap();
+        let mut vm = crate::vm::Vm::new(&program, &checked, &mut driver).unwrap();
         vm.enable_coverage().unwrap();
         vm.call_test(0).unwrap();
         assert!(vm.call_test(1).is_err());
@@ -39,8 +39,7 @@ fn picked(program: &Program, general: BodyId, body: u32) -> bool {
         && !info.name.starts_with("test ")
 }
 
-/// Branch outcomes of `pick`'s bodies, keyed by body span and pc, which both
-/// programs share although their body ids differ.
+/// Branch outcomes of `pick`'s bodies, keyed by body span and pc, which both programs share.
 fn branch_outcomes(
     report: &Report,
     program: &Program,
@@ -268,27 +267,23 @@ fn missing_metadata_and_native_coverage_refuse_before_guest_execution() {
     .unwrap();
     let checked = crate::project::check_modules(&modules, 0).unwrap();
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let mut program = super::super::compile(&checked, &units).unwrap();
+    let mut program = crate::vm::compile(&checked, &units).unwrap();
     let mut driver = crate::runtime::SimulationDriver::new(1);
     #[cfg(not(target_family = "wasm"))]
     {
         let native = crate::native::NativeProgram::compile(&program).unwrap();
-        let mut vm =
-            super::super::Vm::new_native(&program, &checked, &mut driver, &native).unwrap();
+        let mut vm = crate::vm::Vm::new_native(&program, &checked, &mut driver, &native).unwrap();
         assert!(vm.enable_coverage().unwrap_err().contains("native"));
     }
     program.bodies[0].failure_metadata = None;
-    let mut vm = super::super::Vm::new(&program, &checked, &mut driver).unwrap();
+    let mut vm = crate::vm::Vm::new(&program, &checked, &mut driver).unwrap();
     assert!(vm.enable_coverage().unwrap_err().contains("metadata"));
     assert!(vm.take_coverage(&units).unwrap().is_none());
     drop(vm);
     assert!(driver.stdout.is_empty());
 }
 
-/// The run without Copy plans is the control: a Copy body declares no sites,
-/// and what runs there counts for the general body's sites. Callers are left
-/// out of the comparison, since a caller that enters a Copy body compiles its
-/// default arguments with the Copy plan's classes.
+/// A caller entering a Copy body compiles its defaults with the plan's classes, so callers stay out.
 #[test]
 fn a_copy_body_counts_for_its_general_body_and_declares_nothing() {
     let (copied, program, general) = copy_call_report(true);

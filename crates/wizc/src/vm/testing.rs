@@ -1,6 +1,7 @@
 use crate::check::Checked;
-use crate::interp::{ModuleUnit, TestOutcome, render_panic};
+use crate::interp::{ModuleUnit, TestOutcome, TestRun, render_panic};
 
+use super::fault_matrix::{self, MatrixOptions, MatrixProgram, SimulationWorld, bounds};
 use super::{Vm, compile};
 
 #[derive(Debug)]
@@ -8,19 +9,26 @@ pub struct ObservedTestOutcome {
     pub outcome: TestOutcome,
     pub coverage: super::coverage::Report,
     pub matrices: Vec<TestMatrix>,
-    pub matrix_refusal: Option<super::fault_matrix::AggregateRefusal>,
-    pub matrix_interrupted: Option<super::fault_matrix::CaseFacts>,
-    pub matrix_usage: Option<super::fault_matrix::AggregateUsage>,
+    pub matrix_refusal: Option<fault_matrix::AggregateRefusal>,
+    pub matrix_interrupted: Option<fault_matrix::CaseFacts>,
+    pub matrix_usage: Option<fault_matrix::AggregateUsage>,
+}
+
+#[derive(Default)]
+struct MatrixRuns {
+    matrices: Vec<TestMatrix>,
+    refusal: Option<fault_matrix::AggregateRefusal>,
+    interrupted: Option<fault_matrix::CaseFacts>,
+    usage: Option<fault_matrix::AggregateUsage>,
 }
 
 #[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestMatrix {
     pub test: String,
-    pub matrix: super::fault_matrix::MatrixReport,
+    pub matrix: fault_matrix::MatrixReport,
 }
 
-/// Runs the selected `test` blocks on the VM.
 pub fn run_tests(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
@@ -58,15 +66,7 @@ pub fn run_tests_with_profile(
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         let failure_detail = prepared?;
-        let failure = failure_detail
-            .as_ref()
-            .map(|failure| render_panic(failure, units));
-        tests.push(crate::interp::TestRun {
-            name,
-            output: String::from_utf8_lossy(&captured).into_owned(),
-            failure,
-            failure_detail,
-        });
+        tests.push(test_run(name, &captured, failure_detail, units));
     }
     Ok(TestOutcome { tests })
 }
@@ -77,10 +77,7 @@ pub fn run_tests_observed(
     seed: u64,
     filter: Option<&str>,
     profile: crate::execution::ExecutionProfile,
-    matrix: Option<(
-        &super::fault_matrix::SimulationWorld,
-        super::fault_matrix::MatrixOptions,
-    )>,
+    matrix: Option<(&SimulationWorld, MatrixOptions)>,
 ) -> Result<ObservedTestOutcome, String> {
     if let Some((world, options)) = matrix {
         options.validate()?;
@@ -111,88 +108,108 @@ pub fn run_tests_observed(
         crate::runtime::RuntimeDriver::finish(&mut driver);
         drop(driver);
         coverage.merge(report);
-        let failure = failure_detail
-            .as_ref()
-            .map(|failure| render_panic(failure, units));
-        tests.push(crate::interp::TestRun {
-            name,
-            output: String::from_utf8_lossy(&captured).into_owned(),
-            failure,
-            failure_detail,
-        });
+        tests.push(test_run(name, &captured, failure_detail, units));
     }
-    let mut matrices = Vec::new();
-    let mut matrix_refusal = None;
-    let mut matrix_interrupted = None;
-    let mut matrix_usage = None;
-    if let Some((world, options)) = matrix {
-        use super::fault_matrix::{self, bounds};
-        let mut ledger = bounds::Ledger::new(options)?;
-        for (position, &index) in selected.iter().enumerate() {
-            let start = ledger.usage.report_bytes;
-            let mut result = fault_matrix::run_with_ledger(
-                &program,
-                checked,
-                units,
-                fault_matrix::MatrixRequest {
-                    test: index,
-                    seed,
-                    profile,
-                    world,
-                    options,
-                    assess_publication: None,
-                },
-                &mut ledger,
-                Some(&checked.world.tests[index].name),
-            )?;
-            if let Some(report) = result.report.take() {
-                let prepared = bounds::reserve(&mut matrices, 1)
-                    .and_then(|_| bounds::text(&checked.world.tests[index].name));
-                match prepared {
-                    Ok(test) => matrices.push(TestMatrix {
-                        test,
-                        matrix: report,
-                    }),
-                    Err(reason) => {
-                        drop(report);
-                        let retained_interrupted = ledger.interrupted_bytes;
-                        ledger.truncate(start);
-                        ledger
-                            .admit(retained_interrupted)
-                            .expect("already admitted interrupted owner");
-                        result.refusal = Some(fault_matrix::AggregateRefusal {
-                            reason,
-                            phase: fault_matrix::AggregatePhase::ReportAdmission,
-                            test: index,
-                            seed,
-                            target_index: None,
-                            occurrence: None,
-                            options,
-                            usage: ledger.usage,
-                            known_targets: None,
-                            completed_pairs: 0,
-                            pending_tests: 0,
-                            cleanup_incomplete: ledger.cleanup_incomplete,
-                        });
-                    }
-                }
-            }
-            if let Some(mut refusal) = result.refusal {
-                refusal.pending_tests = selected.len() - position - 1;
-                refusal.usage = ledger.usage;
-                matrix_refusal = Some(refusal);
-                matrix_interrupted = result.interrupted;
-                break;
-            }
-        }
-        matrix_usage = Some(ledger.usage);
-    }
+    let subject = MatrixProgram {
+        program: &program,
+        checked,
+        units,
+    };
+    let matrix_runs = matrix
+        .map(|scenario| run_matrices(subject, &selected, seed, profile, scenario))
+        .transpose()?
+        .unwrap_or_default();
     Ok(ObservedTestOutcome {
         outcome: TestOutcome { tests },
         coverage,
-        matrices,
-        matrix_refusal,
-        matrix_interrupted,
-        matrix_usage,
+        matrices: matrix_runs.matrices,
+        matrix_refusal: matrix_runs.refusal,
+        matrix_interrupted: matrix_runs.interrupted,
+        matrix_usage: matrix_runs.usage,
     })
+}
+
+fn test_run(
+    name: String,
+    captured: &[u8],
+    failure_detail: Option<crate::interp::Panic>,
+    units: &[ModuleUnit<'_>],
+) -> TestRun {
+    let failure = failure_detail
+        .as_ref()
+        .map(|failure| render_panic(failure, units));
+    TestRun {
+        name,
+        output: String::from_utf8_lossy(captured).into_owned(),
+        failure,
+        failure_detail,
+    }
+}
+
+fn run_matrices(
+    subject: MatrixProgram<'_>,
+    selected: &[usize],
+    seed: u64,
+    profile: crate::execution::ExecutionProfile,
+    (world, options): (&SimulationWorld, MatrixOptions),
+) -> Result<MatrixRuns, String> {
+    let mut runs = MatrixRuns::default();
+    let mut ledger = bounds::Ledger::new(options)?;
+    for (position, &index) in selected.iter().enumerate() {
+        let name = &subject.checked.world.tests[index].name;
+        let start = ledger.usage.report_bytes;
+        let mut outcome = fault_matrix::run_with_ledger(
+            subject,
+            fault_matrix::MatrixRequest {
+                test: index,
+                seed,
+                profile,
+                world,
+                options,
+                assess_publication: None,
+            },
+            &mut ledger,
+            Some(name),
+        )?;
+        if let Some(report) = outcome.report.take() {
+            let prepared = bounds::reserve(&mut runs.matrices, 1).and_then(|_| bounds::text(name));
+            match prepared {
+                Ok(test) => runs.matrices.push(TestMatrix {
+                    test,
+                    matrix: report,
+                }),
+                Err(reason) => {
+                    drop(report);
+                    let retained_interrupted = ledger.interrupted_bytes;
+                    ledger.truncate(start);
+                    ledger
+                        .admit(retained_interrupted)
+                        .expect("already admitted interrupted owner");
+                    outcome.refusal = Some(fault_matrix::AggregateRefusal {
+                        reason,
+                        phase: fault_matrix::AggregatePhase::ReportAdmission,
+                        test: index,
+                        seed,
+                        target_index: None,
+                        occurrence: None,
+                        options,
+                        usage: ledger.usage,
+                        known_targets: None,
+                        completed_pairs: 0,
+                        pending_tests: 0,
+                        cleanup_incomplete: ledger.cleanup_incomplete,
+                    });
+                }
+            }
+        }
+        if let Some(mut refusal) = outcome.refusal {
+            refusal.pending_tests = selected.len() - position - 1;
+            refusal.usage = ledger.usage;
+            runs.refusal = Some(refusal);
+            runs.interrupted = outcome.interrupted;
+            break;
+        }
+    }
+    runs.usage = Some(ledger.usage);
+    Ok(runs)
 }

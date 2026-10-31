@@ -2,7 +2,7 @@ use crate::interp::ModuleUnit;
 use crate::span::Span;
 
 use super::code::{
-    BodyId, FailureOrigin, FailureProbePhase, FailureSite, FailureSiteKind, Op, Program,
+    Body, BodyId, FailureOrigin, FailureProbePhase, FailureSite, FailureSiteKind, Op, Program,
 };
 
 #[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize)]
@@ -11,6 +11,14 @@ pub struct Counts {
     pub executions: u64,
     pub taken: u64,
     pub not_taken: u64,
+}
+
+impl Counts {
+    fn add(&mut self, other: &Self) {
+        self.executions = self.executions.saturating_add(other.executions);
+        self.taken = self.taken.saturating_add(other.taken);
+        self.not_taken = self.not_taken.saturating_add(other.not_taken);
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -52,9 +60,20 @@ pub struct SemanticCounts {
 }
 
 impl SemanticCounts {
-    /// The site's failure path ran.
     pub fn failed(&self) -> bool {
         self.failed_attempts > 0 || self.failed_boundaries > 0 || self.signals > 0
+    }
+
+    fn add(&mut self, other: &Self) {
+        self.attempts = self.attempts.saturating_add(other.attempts);
+        self.signals = self.signals.saturating_add(other.signals);
+        self.consultations = self.consultations.saturating_add(other.consultations);
+        self.clear_attempts = self.clear_attempts.saturating_add(other.clear_attempts);
+        self.failed_attempts = self.failed_attempts.saturating_add(other.failed_attempts);
+        self.clear_boundaries = self.clear_boundaries.saturating_add(other.clear_boundaries);
+        self.failed_boundaries = self
+            .failed_boundaries
+            .saturating_add(other.failed_boundaries);
     }
 }
 
@@ -167,36 +186,10 @@ pub struct Report {
 impl Report {
     pub(crate) fn merge(&mut self, other: Self) {
         for (site, other) in self.sites.iter_mut().zip(other.sites) {
-            site.counts.executions = site
-                .counts
-                .executions
-                .saturating_add(other.counts.executions);
-            site.counts.taken = site.counts.taken.saturating_add(other.counts.taken);
-            site.counts.not_taken = site.counts.not_taken.saturating_add(other.counts.not_taken);
+            site.counts.add(&other.counts);
         }
         for (site, other) in self.failures.iter_mut().zip(other.failures) {
-            site.counts.attempts = site.counts.attempts.saturating_add(other.counts.attempts);
-            site.counts.signals = site.counts.signals.saturating_add(other.counts.signals);
-            site.counts.consultations = site
-                .counts
-                .consultations
-                .saturating_add(other.counts.consultations);
-            site.counts.clear_attempts = site
-                .counts
-                .clear_attempts
-                .saturating_add(other.counts.clear_attempts);
-            site.counts.failed_attempts = site
-                .counts
-                .failed_attempts
-                .saturating_add(other.counts.failed_attempts);
-            site.counts.clear_boundaries = site
-                .counts
-                .clear_boundaries
-                .saturating_add(other.counts.clear_boundaries);
-            site.counts.failed_boundaries = site
-                .counts
-                .failed_boundaries
-                .saturating_add(other.counts.failed_boundaries);
+            site.counts.add(&other.counts);
         }
         let offset = self.observations.len() as u64;
         self.observations
@@ -214,18 +207,9 @@ impl Report {
                 cleanup.id += offset;
                 cleanup
             }));
-        self.failure_kinds = summaries_flat(&self.failures.iter().collect::<Vec<_>>());
-        self.executed_instructions = self
-            .sites
-            .iter()
-            .filter(|site| site.counts.executions > 0)
-            .count();
-        self.exercised_branch_outcomes = self
-            .sites
-            .iter()
-            .filter(|site| site.branch)
-            .map(|site| usize::from(site.counts.taken > 0) + usize::from(site.counts.not_taken > 0))
-            .sum();
+        self.failure_kinds = summaries(&self.failures.iter().collect::<Vec<_>>());
+        self.executed_instructions = executed_instructions(&self.sites);
+        self.exercised_branch_outcomes = exercised_branch_outcomes(&self.sites);
     }
 }
 
@@ -249,51 +233,7 @@ impl Collector {
                 .bodies()
                 .iter()
                 .enumerate()
-                .map(|(body_index, body)| {
-                    let metadata = body
-                        .failure_metadata
-                        .as_ref()
-                        .expect("coverage metadata admitted");
-                    metadata
-                        .sites
-                        .iter()
-                        .enumerate()
-                        .map(|(id, site)| {
-                            let (module, span) = match site.origin {
-                                FailureOrigin::Source { module, span } => {
-                                    (Some(module.0), Some(span))
-                                }
-                                FailureOrigin::HostEntry => (None, None),
-                            };
-                            let mut bindings = Vec::new();
-                            if metadata
-                                .entry_probes
-                                .iter()
-                                .any(|probe| probe.site.0 as usize == id)
-                            {
-                                bindings.push(None);
-                            }
-                            bindings.extend(metadata.instructions.iter().enumerate().filter_map(
-                                |(pc, probes)| {
-                                    probes
-                                        .iter()
-                                        .any(|probe| probe.site.0 as usize == id)
-                                        .then_some(Some(pc as u32))
-                                },
-                            ));
-                            SemanticSite {
-                                program: 0,
-                                body: body_index as u32,
-                                site: id as u32,
-                                kind: kind(site.kind).to_string(),
-                                module,
-                                span,
-                                bindings,
-                                counts: SemanticCounts::default(),
-                            }
-                        })
-                        .collect()
-                })
+                .map(|(body_index, body)| failure_sites(body_index as u32, body))
                 .collect(),
             bindings: program
                 .bodies()
@@ -489,18 +429,9 @@ impl Collector {
                     source: unit.source.to_string(),
                 })
                 .collect(),
-            executed_instructions: sites
-                .iter()
-                .filter(|site| site.counts.executions > 0)
-                .count(),
+            executed_instructions: executed_instructions(&sites),
             total_instructions: sites.len(),
-            exercised_branch_outcomes: sites
-                .iter()
-                .filter(|site| site.branch)
-                .map(|site| {
-                    usize::from(site.counts.taken > 0) + usize::from(site.counts.not_taken > 0)
-                })
-                .sum(),
+            exercised_branch_outcomes: exercised_branch_outcomes(&sites),
             total_branch_outcomes: sites.iter().filter(|site| site.branch).count() * 2,
             sites,
             unfinished_bodies: Vec::new(),
@@ -509,7 +440,7 @@ impl Collector {
                 .iter()
                 .all(|cleanup| cleanup.entered && (cleanup.completed || cleanup.failed.is_some())),
             origin_errors: self.origin_errors,
-            failure_kinds: summaries(&self.failures),
+            failure_kinds: summaries(&self.failures.iter().flatten().collect::<Vec<_>>()),
             failures: self.failures.into_iter().flatten().collect(),
             observations: self.observations,
             host_outcomes: self.host_outcomes,
@@ -582,8 +513,7 @@ impl Collector {
         }
     }
 
-    /// Credits what ran in a Copy body to its general body's sites, and drops the Copy
-    /// body's own sites from the declared population.
+    /// Credits a Copy body's runs to its general body and undeclares the Copy body's sites.
     fn fold_copies(&mut self, homes: &[Option<Home>]) {
         for (copy, home) in homes.iter().enumerate() {
             let Some(home) = home else {
@@ -594,10 +524,7 @@ impl Collector {
                 .enumerate()
             {
                 if let Some(target) = home.pcs[pc] {
-                    let general = &mut self.counts[home.body as usize][target as usize];
-                    general.executions = general.executions.saturating_add(counts.executions);
-                    general.taken = general.taken.saturating_add(counts.taken);
-                    general.not_taken = general.not_taken.saturating_add(counts.not_taken);
+                    self.counts[home.body as usize][target as usize].add(&counts);
                 }
             }
             for (id, site) in std::mem::take(&mut self.failures[copy])
@@ -605,23 +532,9 @@ impl Collector {
                 .enumerate()
             {
                 if let Some(target) = home.sites[id] {
-                    let general = &mut self.failures[home.body as usize][target as usize].counts;
-                    let counts = site.counts;
-                    general.attempts = general.attempts.saturating_add(counts.attempts);
-                    general.signals = general.signals.saturating_add(counts.signals);
-                    general.consultations =
-                        general.consultations.saturating_add(counts.consultations);
-                    general.clear_attempts =
-                        general.clear_attempts.saturating_add(counts.clear_attempts);
-                    general.failed_attempts = general
-                        .failed_attempts
-                        .saturating_add(counts.failed_attempts);
-                    general.clear_boundaries = general
-                        .clear_boundaries
-                        .saturating_add(counts.clear_boundaries);
-                    general.failed_boundaries = general
-                        .failed_boundaries
-                        .saturating_add(counts.failed_boundaries);
+                    self.failures[home.body as usize][target as usize]
+                        .counts
+                        .add(&site.counts);
                 }
             }
         }
@@ -874,7 +787,22 @@ fn kind(value: FailureSiteKind) -> &'static str {
     }
 }
 
-fn summaries_flat(sites: &[&SemanticSite]) -> Vec<FailureSummary> {
+fn executed_instructions(sites: &[InstructionSite]) -> usize {
+    sites
+        .iter()
+        .filter(|site| site.counts.executions > 0)
+        .count()
+}
+
+fn exercised_branch_outcomes(sites: &[InstructionSite]) -> usize {
+    sites
+        .iter()
+        .filter(|site| site.branch)
+        .map(|site| usize::from(site.counts.taken > 0) + usize::from(site.counts.not_taken > 0))
+        .sum()
+}
+
+fn summaries(sites: &[&SemanticSite]) -> Vec<FailureSummary> {
     [
         "tryPropagation",
         "panic",
@@ -905,15 +833,60 @@ fn summaries_flat(sites: &[&SemanticSite]) -> Vec<FailureSummary> {
     .collect()
 }
 
-/// For each Copy body, its general body and the counterpart of each instruction and
-/// failure site: the one with the same source span and kind, in order of occurrence.
+fn failure_sites(body_index: u32, body: &Body) -> Vec<SemanticSite> {
+    let metadata = body
+        .failure_metadata
+        .as_ref()
+        .expect("coverage metadata admitted");
+    metadata
+        .sites
+        .iter()
+        .enumerate()
+        .map(|(id, site)| {
+            let (module, span) = match site.origin {
+                FailureOrigin::Source { module, span } => (Some(module.0), Some(span)),
+                FailureOrigin::HostEntry => (None, None),
+            };
+            let mut bindings = Vec::new();
+            if metadata
+                .entry_probes
+                .iter()
+                .any(|probe| probe.site.0 as usize == id)
+            {
+                bindings.push(None);
+            }
+            bindings.extend(
+                metadata
+                    .instructions
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(pc, probes)| {
+                        probes
+                            .iter()
+                            .any(|probe| probe.site.0 as usize == id)
+                            .then_some(Some(pc as u32))
+                    }),
+            );
+            SemanticSite {
+                program: 0,
+                body: body_index,
+                site: id as u32,
+                kind: kind(site.kind).to_string(),
+                module,
+                span,
+                bindings,
+                counts: SemanticCounts::default(),
+            }
+        })
+        .collect()
+}
+
+/// A Copy instruction or site pairs with the general one of the same span and kind, in order.
 fn homes(program: &Program) -> Vec<Option<Home>> {
     let mut homes: Vec<Option<Home>> = program.bodies().iter().map(|_| None).collect();
     for (copy, general) in &program.copy_of {
         let (from, to) = (program.body(*copy), program.body(*general));
-        let key = |body: &super::code::Body, pc: usize| {
-            (body.spans[pc], std::mem::discriminant(&body.code[pc]))
-        };
+        let key = |body: &Body, pc: usize| (body.spans[pc], std::mem::discriminant(&body.code[pc]));
         let mut targets = std::collections::HashMap::<_, std::collections::VecDeque<u32>>::new();
         for pc in 0..to.code.len() {
             targets.entry(key(to, pc)).or_default().push_back(pc as u32);
@@ -925,7 +898,7 @@ fn homes(program: &Program) -> Vec<Option<Home>> {
                     .and_then(|pcs| pcs.pop_front())
             })
             .collect();
-        let sites = |body: &super::code::Body| {
+        let sites = |body: &Body| {
             body.failure_metadata
                 .as_ref()
                 .map_or(&[][..], |metadata| metadata.sites.as_slice())
@@ -940,14 +913,7 @@ fn homes(program: &Program) -> Vec<Option<Home>> {
     homes
 }
 
-fn summaries(sites: &[Vec<SemanticSite>]) -> Vec<FailureSummary> {
-    summaries_flat(&sites.iter().flatten().collect::<Vec<_>>())
-}
-
-/// Each Copy site takes the first unclaimed general site with its kind and origin; one
-/// the general body has no more of shares the first such site, which source coverage
-/// reports by origin anyway. `None` means the general body has no site of that kind and
-/// origin.
+/// A Copy site takes the first unclaimed general site of its kind and origin, else shares the first.
 fn pair_sites(from: &[FailureSite], to: &[FailureSite]) -> Vec<Option<u32>> {
     let mut claimed = vec![false; to.len()];
     from.iter()

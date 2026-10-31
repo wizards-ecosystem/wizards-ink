@@ -25,8 +25,7 @@ pub enum AggregateReason {
     CleanupSteps,
     ReportBytes,
     ReportAllocation,
-    /// The matrix reports files as text, and a case left a file whose bytes
-    /// are not UTF-8.
+    /// A case left a file whose bytes are not UTF-8.
     BinaryFile,
 }
 
@@ -120,7 +119,10 @@ impl Ledger {
     }
 
     pub(crate) fn truncate(&mut self, bytes: usize) {
-        assert!(bytes <= self.usage.report_bytes);
+        assert!(
+            bytes <= self.usage.report_bytes,
+            "a truncation within the admitted report"
+        );
         self.usage.report_bytes = bytes;
     }
 
@@ -154,8 +156,14 @@ impl Ledger {
             .cleanup_steps
             .checked_add(usage.cleanup_steps)
             .expect("bounded aggregate cleanup");
-        assert!(self.usage.ordinary_steps <= self.options.aggregate_steps_per_phase);
-        assert!(self.usage.cleanup_steps <= self.options.aggregate_steps_per_phase);
+        assert!(
+            self.usage.ordinary_steps <= self.options.aggregate_steps_per_phase,
+            "ordinary steps within the aggregate quota"
+        );
+        assert!(
+            self.usage.cleanup_steps <= self.options.aggregate_steps_per_phase,
+            "cleanup steps within the aggregate quota"
+        );
     }
 }
 

@@ -12,7 +12,7 @@ fn uncovered_fixture_reports() -> Vec<MatrixReport> {
     .unwrap();
     let checked = crate::project::check_modules(&modules, 0).unwrap();
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = super::super::compile(&checked, &units).unwrap();
+    let program = crate::vm::compile(&checked, &units).unwrap();
     let world = SimulationWorld::default();
     (0..3)
         .map(|test| {
