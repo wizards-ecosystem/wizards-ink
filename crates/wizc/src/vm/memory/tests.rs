@@ -2,6 +2,7 @@ use super::*;
 use crate::check::types::ModuleId;
 use crate::span::Span;
 use crate::vm::code::Body;
+use crate::vm::code::{Callee, CleanupPlan, PlanKind, Writeback};
 
 fn body(registers: u32, code: Vec<Op>) -> Body {
     Body {

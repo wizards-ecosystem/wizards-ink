@@ -1,5 +1,6 @@
 use super::*;
 use crate::span::Span;
+use crate::vm::code::Writeback;
 use crate::vm::code::{FailureProbe, FailureProbePhase, ScalarType};
 
 #[cfg(test)]
