@@ -306,9 +306,9 @@ impl PartialEq<Vec<(String, ScopeBinding)>> for ScopeBindings {
     }
 }
 
-impl<'scope_bindings> IntoIterator for &'scope_bindings ScopeBindings {
-    type Item = &'scope_bindings (String, ScopeBinding);
-    type IntoIter = std::slice::Iter<'scope_bindings, (String, ScopeBinding)>;
+impl<'bindings> IntoIterator for &'bindings ScopeBindings {
+    type Item = &'bindings (String, ScopeBinding);
+    type IntoIter = std::slice::Iter<'bindings, (String, ScopeBinding)>;
     fn into_iter(self) -> Self::IntoIter {
         self.entries.iter()
     }

@@ -7,11 +7,11 @@ use crate::check::types::materialize::{Ordinary, ordinary};
 type Scoped<'ty> = (bool, &'ty Ty);
 type Bindings<'scoped> = HashMap<(bool, u32), Scoped<'scoped>>;
 
-fn settle<'here, M: Producer>(
+fn settle<'scoped, M: Producer>(
     meter: &M,
-    mut here: Scoped<'here>,
-    bound: &Bindings<'here>,
-) -> Result<Scoped<'here>, M::Error> {
+    mut here: Scoped<'scoped>,
+    bound: &Bindings<'scoped>,
+) -> Result<Scoped<'scoped>, M::Error> {
     while let Ty::Param(index) = here.1 {
         meter.work(1)?;
         match bound.get(&(here.0, *index)) {

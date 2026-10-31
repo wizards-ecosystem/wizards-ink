@@ -128,10 +128,10 @@ pub(super) fn with_diagnostic_batch<M: Policy, R>(
 impl Policy for Controlled<'_> {
     type Diagnostics = TableStorage;
     type DiagnosticStaging = TransferredVec<Diagnostic>;
-    type PreparedDiagnostics<'prepared_diagnostic_batch>
-        = PreparedDiagnosticBatch<'prepared_diagnostic_batch>
+    type PreparedDiagnostics<'batch>
+        = PreparedDiagnosticBatch<'batch>
     where
-        Self: 'prepared_diagnostic_batch;
+        Self: 'batch;
 
     fn diagnostic_staging(&self) -> Result<Self::DiagnosticStaging, Self::Error> {
         TransferredVec::new(self.0)
@@ -292,10 +292,10 @@ impl Policy for Controlled<'_> {
 impl Policy for Ordinary {
     type Diagnostics = ();
     type DiagnosticStaging = Vec<Diagnostic>;
-    type PreparedDiagnostics<'ordinary_diagnostic_batch>
-        = OrdinaryDiagnosticBatch<'ordinary_diagnostic_batch>
+    type PreparedDiagnostics<'batch>
+        = OrdinaryDiagnosticBatch<'batch>
     where
-        Self: 'ordinary_diagnostic_batch;
+        Self: 'batch;
 
     fn diagnostic_staging(&self) -> Result<Self::DiagnosticStaging, Self::Error> {
         Ok(Vec::new())

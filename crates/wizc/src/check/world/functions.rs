@@ -115,9 +115,9 @@ impl IntoIterator for FunctionSet {
     }
 }
 
-impl<'function_set> IntoIterator for &'function_set FunctionSet {
-    type Item = &'function_set FnId;
-    type IntoIter = std::slice::Iter<'function_set, FnId>;
+impl<'functions> IntoIterator for &'functions FunctionSet {
+    type Item = &'functions FnId;
+    type IntoIter = std::slice::Iter<'functions, FnId>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.ids.iter()

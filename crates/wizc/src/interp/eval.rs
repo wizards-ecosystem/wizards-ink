@@ -1004,7 +1004,7 @@ impl<'checked> Interp<'checked> {
         }
     }
 
-    fn project_byte<'place_value>(
+    fn project_byte<'place>(
         &self,
         bytes: &WzBytes,
         start: usize,
@@ -1012,7 +1012,7 @@ impl<'checked> Interp<'checked> {
         index: i64,
         module: ModuleId,
         span: Span,
-    ) -> Flow<PlaceValue<'place_value>> {
+    ) -> Flow<PlaceValue<'place>> {
         let len = end - start;
         match usize::try_from(index).ok().filter(|&index| index < len) {
             Some(index) => Ok(PlaceValue::Byte(bytes.as_slice()[start + index])),

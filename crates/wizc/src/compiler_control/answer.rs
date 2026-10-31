@@ -213,8 +213,8 @@ impl fmt::Write for CompilerAnswer<'_> {
     }
 }
 
-struct JsonWriter<'answer, 'compiler_answer> {
-    answer: &'answer mut CompilerAnswer<'compiler_answer>,
+struct JsonWriter<'answer, 'control> {
+    answer: &'answer mut CompilerAnswer<'control>,
     refusal: Option<CompilerError>,
 }
 

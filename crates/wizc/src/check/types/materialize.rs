@@ -271,11 +271,11 @@ impl PrepaidWorkspace<PrepaidTy> {
         Ok(())
     }
 
-    pub(super) fn drain_from<'prepaid_workspace, M: Materializer>(
-        &'prepaid_workspace mut self,
+    pub(super) fn drain_from<'workspace, M: Materializer>(
+        &'workspace mut self,
         meter: &M,
         start: usize,
-    ) -> Result<std::vec::Drain<'prepaid_workspace, PrepaidTy>, M::Error> {
+    ) -> Result<std::vec::Drain<'workspace, PrepaidTy>, M::Error> {
         let count = self
             .values
             .len()

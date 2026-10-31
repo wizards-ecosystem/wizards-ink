@@ -961,11 +961,11 @@ struct SarifFailureRun<'invocations> {
 }
 
 #[derive(serde::Serialize)]
-struct SarifInvocation<'tool_execution_notifications> {
+struct SarifInvocation<'notifications> {
     #[serde(rename = "executionSuccessful")]
     execution_successful: bool,
     #[serde(rename = "toolExecutionNotifications")]
-    tool_execution_notifications: [SarifNotification<'tool_execution_notifications>; 1],
+    tool_execution_notifications: [SarifNotification<'notifications>; 1],
 }
 
 #[derive(serde::Serialize)]
