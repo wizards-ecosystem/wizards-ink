@@ -282,7 +282,7 @@ pub struct TestRun {
 ///
 /// `seed` fixes every draw `std.random` makes. Scheduling is deterministic
 /// already, so a program with a seed is reproducible from it
-/// ([ADR-0030](../../../../docs/decisions/0030-deterministic-simulation.md)).
+/// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 pub fn run_main(
     checked: &Checked,
     units: &[ModuleUnit],

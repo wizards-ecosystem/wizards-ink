@@ -32,7 +32,6 @@ def repo(root: Path) -> None:
 class ModuleTests(unittest.TestCase):
     def test_source_files_map_to_module_paths(self):
         self.assertEqual(check.module_of(["check", "infer", "walk.rs"]), "check::infer::walk")
-        self.assertEqual(check.module_of(["check", "mod.rs"]), "check")
         self.assertEqual(check.module_of(["lib.rs"]), None)
         self.assertEqual(check.module_of(["main.rs"]), None)
         self.assertEqual(check.module_of(["prelude.wzi"]), None)
@@ -109,7 +108,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(self.plan("ROADMAP.md")[-1], (check.PY, "scripts/lanes.py", "--check"))
 
     def test_the_lockfile_runs_workspace_clippy_once(self):
-        plan = self.plan("Cargo.lock", "crates/wizc/src/vm/mod.rs")
+        plan = self.plan("Cargo.lock", "crates/wizc/src/vm.rs")
         self.assertIn(("cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"), plan)
         self.assertNotIn(CLIPPY_WIZC, plan)
 

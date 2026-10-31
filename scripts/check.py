@@ -123,8 +123,7 @@ def module_of(parts: list[str]) -> str | None:
     """The Rust module path of a source file under `src/`, or None for the crate root."""
     if not parts[-1].endswith(".rs"):
         return None
-    stem = parts[-1][:-3]
-    names = parts[:-1] if stem == "mod" else [*parts[:-1], stem]
+    names = [*parts[:-1], parts[-1][:-3]]
     if names in (["lib"], ["main"]):
         return None
     return "::".join(names)

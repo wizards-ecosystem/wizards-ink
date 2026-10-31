@@ -1126,7 +1126,7 @@ fn check_all(
     // report `pure` and `nothing` for a program that reads files and prints:
     // an understatement, which is the dangerous direction for a manifest, and
     // the wall a marked calculus rules out
-    // ([ADR-0029](../../../../docs/decisions/0029-marked-core.md)).
+    // ([ADR-0029](../../../docs/decisions/0029-marked-core.md)).
     //
     // What an unresolved call costs is honest and bounded: its effects are
     // unknown, so anything past it is missing. `authority::unsoundness` says
