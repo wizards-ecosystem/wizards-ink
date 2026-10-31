@@ -1227,3 +1227,6 @@ fn entry_instruction(op: Op) -> bool {
             )
     )
 }
+
+#[cfg(test)]
+mod tests;

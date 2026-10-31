@@ -149,7 +149,7 @@ class FilterTests(unittest.TestCase):
             [
                 "interp::heap::",
                 "interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing",
-                "check::types::unifier_tests::"
+                "check::types::unifier::tests::"
                 "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
                 "native::continuation::",
                 "native::helper_tests::",

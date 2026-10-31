@@ -235,7 +235,7 @@ guaranteed to be initialized afterward, because cleanup need not make a close ca
 possible close call clears a borrowed scratch fact. This does not check whether the plan lists every cleanup obligation
 or preserves its required order.
 
-The [fixtures](../../crates/wizc/src/vm/verify/initialization_tests.rs) pair valid bytecode
+The [fixtures](../../crates/wizc/src/vm/verify/initialization/tests.rs) pair valid bytecode
 with refusals for missing initialization across joins, backward edges, transfers,
 constructor windows, calls, captures, places and cleanup. They also cover cells,
 borrowed-slot transitions, unreachable operands, empty releases and register bitsets
@@ -340,7 +340,7 @@ validator follows operand order for paths, captures and aggregate construction a
 as calls. Refusal retains the existing body and instruction context, before malformed
 bytecode can execute.
 
-The [borrow fixtures](../../crates/wizc/src/vm/verify/borrow_tests.rs) pair stable owners
+The [borrow fixtures](../../crates/wizc/src/vm/verify/borrows/tests.rs) pair stable owners
 with stale, consumed, cyclic or escaping alternatives, including joins, loops, cells,
 cleanup and recursive call summaries. Five earlier initialization fixtures now
 materialize their final read before returning: their initialization assertions and
@@ -434,7 +434,7 @@ instruction must build a window at least that long. This is containment, not ari
 closure value that survives a REPL recompilation is dispatched through its source site to a
 body in a later `Program`, which one program's validation cannot see.
 
-The [place fixtures](../../crates/wizc/src/vm/verify/place_tests.rs) pair valid bytecode with
+The [place fixtures](../../crates/wizc/src/vm/verify/places/tests.rs) pair valid bytecode with
 refusals across disjoint and repeated fields, walks through a hole, joins, backward edges,
 consuming-iteration cursors, `inout` writebacks, dynamic indices, tuple-assignment sources,
 capture holes, capture windows including inherited captures, cell holes and cleanup. A

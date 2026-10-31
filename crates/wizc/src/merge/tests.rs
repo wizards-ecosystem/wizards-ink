@@ -1,0 +1,117 @@
+use super::*;
+
+fn merged(base: &str, ours: &str, theirs: &str) -> String {
+    match merge(base, ours, theirs).unwrap() {
+        Outcome::Merged(text) => text,
+        Outcome::Conflict(why) => panic!("expected a merge, got a conflict: {why}"),
+    }
+}
+
+fn conflicted(base: &str, ours: &str, theirs: &str) -> &'static str {
+    match merge(base, ours, theirs).unwrap() {
+        Outcome::Merged(text) => panic!("expected a conflict, got:\n{text}"),
+        Outcome::Conflict(why) => why,
+    }
+}
+
+const BASE: &str = "fn work() {\n    let x = 1\n}\n";
+
+#[test]
+fn one_side_gained_an_effect() {
+    let ours = "fn work() uses io {\n    let x = 1\n}\n";
+    assert_eq!(merged(BASE, ours, BASE), ours);
+    assert_eq!(merged(BASE, BASE, ours), ours);
+}
+
+#[test]
+fn both_sides_gained_a_different_one() {
+    let ours = "fn work() uses io {\n    let x = 1\n}\n";
+    let theirs = "fn work() uses fs.read {\n    let x = 1\n}\n";
+    assert_eq!(
+        merged(BASE, ours, theirs),
+        "fn work() uses fs.read, io {\n    let x = 1\n}\n"
+    );
+}
+
+#[test]
+fn a_removal_is_not_resurrected_by_the_unchanged_side() {
+    let base = "fn work() uses io {\n    let x = 1\n}\n";
+    assert_eq!(merged(base, BASE, base), BASE);
+    assert_eq!(merged(base, base, BASE), BASE);
+}
+
+#[test]
+fn independent_removals_are_combined() {
+    let base = "fn work() uses fs.read, io {\n    let x = 1\n}\n";
+    let ours = "fn work() uses io {\n    let x = 1\n}\n";
+    let theirs = "fn work() uses fs.read {\n    let x = 1\n}\n";
+    assert_eq!(merged(base, ours, theirs), BASE);
+}
+
+#[test]
+fn divergent_public_headroom_is_a_conflict() {
+    let base = "pub fn work() {\n    let x = 1\n}\n";
+    let ours = "pub fn work() uses io {\n    let x = 1\n}\n";
+    let theirs = "pub fn work() uses fs.read {\n    let x = 1\n}\n";
+    assert_eq!(
+        conflicted(base, ours, theirs),
+        "both sides added different public effect headroom"
+    );
+}
+
+#[test]
+fn public_headroom_one_side_already_approved_can_merge() {
+    let base = "pub fn work() {\n    let x = 1\n}\n";
+    let ours = "pub fn work() uses io {\n    let x = 1\n}\n";
+    let theirs = "pub fn work() uses fs.read, io {\n    let x = 1\n}\n";
+    assert_eq!(merged(base, ours, theirs), theirs);
+}
+
+#[test]
+fn a_clause_that_only_reordered_merges_to_the_same_thing() {
+    let ours = "fn work() uses fs.read, io {\n    let x = 1\n}\n";
+    let theirs = "fn work() uses io, fs.read {\n    let x = 1\n}\n";
+    assert_eq!(merged(BASE, ours, theirs), ours);
+}
+
+#[test]
+fn every_function_is_merged_independently() {
+    let base = "fn a() {\n    let x = 1\n}\n\nfn b() {\n    let y = 2\n}\n";
+    let ours = "fn a() uses io {\n    let x = 1\n}\n\nfn b() {\n    let y = 2\n}\n";
+    let theirs = "fn a() {\n    let x = 1\n}\n\nfn b() uses fs.read {\n    let y = 2\n}\n";
+    assert_eq!(
+        merged(base, ours, theirs),
+        "fn a() uses io {\n    let x = 1\n}\n\nfn b() uses fs.read {\n    let y = 2\n}\n"
+    );
+}
+
+#[test]
+fn real_code_is_left_to_git() {
+    let ours = "fn work() uses io {\n    let x = 2\n}\n";
+    let theirs = "fn work() {\n    let x = 3\n}\n";
+    assert_eq!(
+        conflicted(BASE, ours, theirs),
+        "the two sides changed more than effect clauses"
+    );
+}
+
+#[test]
+fn a_new_function_is_left_to_git() {
+    let ours = "fn work() {\n    let x = 1\n}\n\nfn extra() {\n}\n";
+    assert_eq!(
+        conflicted(BASE, ours, BASE),
+        "the two sides changed more than effect clauses"
+    );
+}
+
+#[test]
+fn identical_sides_need_no_thought() {
+    assert_eq!(merged(BASE, BASE, BASE), BASE);
+}
+
+#[test]
+fn a_return_type_or_generics_do_not_confuse_the_clause() {
+    let base = "fn work<T: Show>(x: T) -> Int {\n    1\n}\n";
+    let ours = "fn work<T: Show>(x: T) -> Int uses io {\n    1\n}\n";
+    assert_eq!(merged(base, ours, base), ours);
+}

@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+use super::super::retirement::retire_location;
 use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
 

@@ -888,3 +888,6 @@ impl Places {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

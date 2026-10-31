@@ -6,17 +6,6 @@ mod ownership;
 mod places;
 mod representations;
 
-#[cfg(test)]
-mod borrow_tests;
-#[cfg(test)]
-mod failure_tests;
-#[cfg(test)]
-mod ownership_tests;
-#[cfg(test)]
-mod place_tests;
-#[cfg(test)]
-mod representation_tests;
-
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use crate::interp::ExecutionError;
@@ -1267,6 +1256,3 @@ impl BodyVerifier<'_> {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod initialization_tests;

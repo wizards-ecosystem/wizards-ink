@@ -1,0 +1,75 @@
+use super::*;
+use crate::compiler_control::{CompilerControl, CompilerLimits};
+
+fn append(module: &mut ast::Module, kind: ExprKind) -> ExprId {
+    let id = ExprId(module.exprs.len() as u32);
+    module.exprs.push(ast::Expr {
+        kind,
+        span: Span::new(0, 0),
+    });
+    id
+}
+
+fn deep_scopes() -> (ast::Module, ModuleTables, ExprId) {
+    let mut module = ast::Module::default();
+    let mut body = append(
+        &mut module,
+        ExprKind::Int(crate::numeric::Exact::from_i64(0)),
+    );
+    for _ in 0..20_000 {
+        body = append(
+            &mut module,
+            ExprKind::Scope {
+                body,
+                deterministic: false,
+            },
+        );
+    }
+    let mut tables = ModuleTables::default();
+    tables.bodies.insert(body, Default::default());
+    (module, tables, body)
+}
+
+#[test]
+fn deep_scopes_fit_the_ordinary_thread_stack_and_stop_on_budget() {
+    std::thread::spawn(|| {
+        let (module, tables, body) = deep_scopes();
+        let world = World::new();
+        let budget = CompilerControl::new(Default::default());
+        let mut diagnostics = TransferredVec::new(&budget).unwrap();
+        check_body(
+            &budget,
+            &world,
+            ModuleId(crate::check::world::STD_MODULES as u32),
+            &module,
+            &tables,
+            body,
+            &mut diagnostics,
+        )
+        .unwrap();
+        assert!(diagnostics.as_slice().is_empty());
+
+        let stopped = CompilerControl::new(
+            CompilerLimits {
+                work: 1_000,
+                ..CompilerLimits::V1
+            }
+            .validate()
+            .unwrap(),
+        );
+        let mut diagnostics = TransferredVec::new(&stopped).unwrap();
+        let error = check_body(
+            &stopped,
+            &world,
+            ModuleId(crate::check::world::STD_MODULES as u32),
+            &module,
+            &tables,
+            body,
+            &mut diagnostics,
+        )
+        .unwrap_err();
+        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    })
+    .join()
+    .expect("the handle walk fits the ordinary thread stack");
+}

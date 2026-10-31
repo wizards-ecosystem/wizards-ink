@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 
 use super::positions::{Columns, Index};
-#[cfg(test)]
-use super::retirement::retire_location;
 use super::retirement::{retire_callable, retire_definition, retire_symbol};
 use super::*;
 use crate::check::effects::EffectSet;

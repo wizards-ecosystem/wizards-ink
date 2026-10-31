@@ -1,0 +1,438 @@
+use super::*;
+use crate::compiler_control::CompilerUsage;
+
+fn probe_session() -> Session {
+    let module = project::analyze_source("main", "main.wzi", String::new()).unwrap();
+    Session::from_modules(vec![module], 0).unwrap()
+}
+
+fn exact_limits(usage: CompilerUsage) -> crate::compiler_control::CompilerLimits {
+    crate::compiler_control::CompilerLimits {
+        source_bytes: usage.operation_source_bytes,
+        operation_source_bytes: usage.operation_source_bytes,
+        modules: usage.modules,
+        import_edges: usage.import_edges,
+        program_targets: usage.program_targets,
+        work: usage.work,
+        storage: usage.storage,
+        diagnostics: usage.diagnostics,
+        answer_bytes: usage.answer_bytes,
+    }
+}
+
+#[test]
+fn ordinary_format_publishes_diagnostics_and_preserves_compiler_failures() {
+    let module = project::analyze_source("main", "main.wzi", "fn main() {".into()).unwrap();
+    let session = Session::from_modules(vec![module], 0).unwrap();
+
+    let request = CompilerRequest::new(CompilerProfile::default());
+    let formatted = session.format_with_request(&request, "main.wzi");
+    assert!(matches!(
+        &formatted,
+        Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
+    ));
+    assert!(matches!(
+        publish_default_format(&request, formatted),
+        Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
+    ));
+    assert_eq!(
+        request.try_publish(),
+        Err(CompilerError::Invalidated),
+        "the recoverable diagnostic result must publish its request"
+    );
+    assert!(matches!(
+        session.format("main.wzi"),
+        Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
+    ));
+
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    let formatted = session.format_with_request(&cancelled, "main.wzi");
+    assert!(matches!(
+        &formatted,
+        Err(crate::fmt::FormatError::Diagnostics(diagnostics)) if !diagnostics.is_empty()
+    ));
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        publish_default_format(&cancelled, formatted),
+        Err(crate::fmt::FormatError::Compiler(CompilerError::Cancelled))
+    );
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+    let refused = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            work: 0,
+            ..crate::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let error = publish_default_format(&refused, session.format_with_request(&refused, "main.wzi"))
+        .unwrap_err();
+    let crate::fmt::FormatError::Compiler(error) = error else {
+        panic!("formatting did not preserve the compiler refusal");
+    };
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(refused.try_publish(), Err(error));
+}
+
+#[test]
+fn temporary_source_input_owners_have_exact_and_abnormal_boundaries() {
+    const PATH: &str = "main.wzi";
+    const SOURCE: &str = "value.member";
+
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let (path, source) = copy_temporary_source_inputs(measured.control(), PATH, SOURCE).unwrap();
+    let construction_usage = measured.usage();
+    retire_owned_text(measured.control(), path).unwrap();
+    retire_owned_text(measured.control(), source).unwrap();
+    let total_usage = measured.usage();
+    assert_eq!(total_usage.work, construction_usage.work + 2);
+    measured.try_publish().unwrap();
+
+    let exact = CompilerRequest::new(exact_limits(total_usage).validate().unwrap());
+    let (path, source) = copy_temporary_source_inputs(exact.control(), PATH, SOURCE).unwrap();
+    assert_eq!(exact.usage(), construction_usage);
+    retire_owned_text(exact.control(), path).unwrap();
+    retire_owned_text(exact.control(), source).unwrap();
+    assert_eq!(exact.usage(), total_usage);
+    exact.try_publish().unwrap();
+
+    let cancelled = CompilerRequest::new(exact_limits(construction_usage).validate().unwrap());
+    let inputs = copy_temporary_source_inputs(cancelled.control(), PATH, SOURCE).unwrap();
+    assert!(cancelled.cancel_handle().cancel());
+    drop(inputs);
+    assert_eq!(cancelled.usage(), construction_usage);
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+    let one_under = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            work: construction_usage.work - 1,
+            ..exact_limits(construction_usage)
+        }
+        .validate()
+        .unwrap(),
+    );
+    let error = copy_temporary_source_inputs(one_under.control(), PATH, SOURCE).unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(
+        one_under.usage().work,
+        u64::try_from(PATH.len()).unwrap() + 1
+    );
+    assert_eq!(one_under.try_publish(), Err(error));
+
+    let already_cancelled = CompilerRequest::new(CompilerProfile::default());
+    assert!(already_cancelled.cancel_handle().cancel());
+    let error =
+        copy_temporary_source_inputs(already_cancelled.control(), PATH, SOURCE).unwrap_err();
+    assert_eq!(error, CompilerError::Cancelled);
+    assert_eq!(already_cancelled.usage(), CompilerUsage::default());
+    assert_eq!(already_cancelled.try_publish(), Err(error));
+}
+
+#[test]
+fn member_access_owners_have_exact_and_abnormal_boundaries() {
+    const HEAD: &str = "module.item.";
+    let lexed = crate::syntax::lex(HEAD).unwrap();
+
+    let recoverable = CompilerRequest::new(CompilerProfile::default());
+    let access = member_access_with_request(&recoverable, HEAD, &lexed)
+        .unwrap()
+        .unwrap();
+    let qualifier = access.qualifier.as_ref().unwrap();
+    assert_eq!(qualifier.name, "item");
+    assert_eq!(qualifier.module.as_deref(), Some("module"));
+    let construction = recoverable.usage();
+    let result: Result<(), CompilerError> = finish_member_access(
+        recoverable.control(),
+        access,
+        Err(CompilerError::Invalidated),
+    );
+    assert_eq!(result, Err(CompilerError::Invalidated));
+    assert!(recoverable.usage().work > construction.work);
+    recoverable.try_publish().unwrap();
+
+    let cancelled = CompilerRequest::new(exact_limits(construction).validate().unwrap());
+    let access = member_access_with_request(&cancelled, HEAD, &lexed)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cancelled.usage(), construction);
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        finish_member_access(cancelled.control(), access, Ok(())),
+        Err(CompilerError::Cancelled)
+    );
+    assert_eq!(cancelled.usage(), construction);
+
+    let one_under = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            work: construction.work - 1,
+            ..exact_limits(construction)
+        }
+        .validate()
+        .unwrap(),
+    );
+    let error = member_access_with_request(&one_under, HEAD, &lexed)
+        .err()
+        .expect("one unit below member access construction");
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(one_under.try_publish(), Err(error));
+}
+
+#[test]
+fn inserted_probe_owners_have_an_exact_success_bill() {
+    let session = probe_session();
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        session.with_inserted(&measured, "main.wzi", 0, " ", |_, _, _| Ok(Some(7))),
+        Ok(Some(7))
+    );
+    let usage = measured.usage();
+    measured.try_publish().unwrap();
+
+    let session = probe_session();
+    let exact = CompilerRequest::new(exact_limits(usage).validate().unwrap());
+    assert_eq!(
+        session.with_inserted(&exact, "main.wzi", 0, " ", |_, _, _| Ok(Some(7))),
+        Ok(Some(7))
+    );
+    assert_eq!(exact.usage(), usage);
+    exact.try_publish().unwrap();
+}
+
+#[test]
+fn inserted_source_retirement_precedes_role_refusal_and_cancellation() {
+    let session = probe_session();
+    let index = session.index_of("main.wzi").unwrap().unwrap();
+
+    let empty = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        materialize_probe_source(empty.control(), "", 0, ""),
+        Ok(String::new())
+    );
+    assert_eq!(empty.usage(), CompilerUsage::default());
+    empty.try_publish().unwrap();
+
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let probed = materialize_probe_source(measured.control(), "", 0, "x").unwrap();
+    let string_usage = measured.usage();
+    assert_eq!(string_usage.work, 2);
+    assert_eq!(string_usage.storage, 4);
+    let usage = measured.usage();
+    assert_eq!(usage, string_usage);
+    retire_owned_text(measured.control(), probed).unwrap();
+    assert_eq!(
+        measured.usage(),
+        CompilerUsage {
+            work: 3,
+            storage: 4,
+            ..CompilerUsage::default()
+        }
+    );
+    measured.try_publish().unwrap();
+
+    let exact = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            work: usage.work,
+            storage: usage.storage,
+            ..crate::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let probed = materialize_probe_source(exact.control(), "", 0, "x").unwrap();
+    let error = session
+        .speculation_role_with_request(&exact, index, 0, "x")
+        .unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    drop(probed);
+    assert_eq!(exact.usage(), usage);
+    assert_eq!(exact.try_publish(), Err(error));
+
+    let one_under = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            work: string_usage.work - 1,
+            storage: string_usage.storage,
+            ..crate::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let error = materialize_probe_source(one_under.control(), "", 0, "x").unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(one_under.usage(), CompilerUsage::default());
+    assert_eq!(one_under.try_publish(), Err(error));
+
+    let storage_under = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            work: string_usage.work,
+            storage: string_usage.storage - 1,
+            ..crate::compiler_control::CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    );
+    let error = materialize_probe_source(storage_under.control(), "", 0, "x").unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(storage_under.usage(), CompilerUsage::default());
+    assert_eq!(storage_under.try_publish(), Err(error));
+
+    let cancelled = CompilerRequest::new(CompilerProfile::default());
+    let probed = materialize_probe_source(cancelled.control(), "", 0, "x").unwrap();
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        session.speculation_role_with_request(&cancelled, index, 0, "x"),
+        Err(CompilerError::Cancelled)
+    );
+    drop(probed);
+    assert_eq!(cancelled.usage(), usage);
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+}
+
+fn cancel_second_probe_analysis(
+    request: &CompilerRequest,
+    role: &AnalysisRole,
+    originals: &[ModuleData],
+    calls: &std::cell::Cell<usize>,
+    second_entry_work: &std::cell::Cell<u64>,
+) -> Result<Vec<ModuleData>, CompilerError> {
+    let db = RootDatabase::default();
+    collect_probe_modules(
+        request,
+        originals,
+        originals.len() - 1,
+        String::new(),
+        |module, source| {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                second_entry_work.set(request.usage().work);
+                assert!(request.cancel_handle().cancel());
+                return Err(request.poll().unwrap_err());
+            }
+            project::reanalyze_source(
+                request,
+                &db,
+                role,
+                module,
+                &module.name,
+                &module.path,
+                source,
+            )
+        },
+    )
+}
+
+#[test]
+fn inserted_module_owners_precede_analyzer_cancellation_and_refusal() {
+    let originals = [
+        project::analyze_source("a", "a.wzi", "fn a() {}\n".into()).unwrap(),
+        project::analyze_source("b", "b.wzi", "fn b() {}\n".into()).unwrap(),
+        project::analyze_source("c", "c.wzi", String::new()).unwrap(),
+    ];
+    let role = AnalysisRole {
+        root: Arc::from("probe"),
+        purpose: AnalysisPurpose::Check,
+    };
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    let calls = std::cell::Cell::new(0);
+    let boundary = std::cell::Cell::new(0);
+    assert!(matches!(
+        cancel_second_probe_analysis(&measured, &role, &originals, &calls, &boundary),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(calls.get(), 2);
+    let boundary = boundary.get();
+    assert_eq!(measured.usage().work, boundary);
+    assert_eq!(measured.try_publish(), Err(CompilerError::Cancelled));
+
+    let exact = CompilerRequest::new(exact_limits(measured.usage()).validate().unwrap());
+    let calls = std::cell::Cell::new(0);
+    let exact_boundary = std::cell::Cell::new(0);
+    assert!(matches!(
+        cancel_second_probe_analysis(&exact, &role, &originals, &calls, &exact_boundary),
+        Err(CompilerError::Cancelled)
+    ));
+    assert_eq!(calls.get(), 2);
+    assert_eq!(exact_boundary.get(), boundary);
+    assert_eq!(exact.usage(), measured.usage());
+    assert_eq!(exact.try_publish(), Err(CompilerError::Cancelled));
+
+    let one_under = CompilerRequest::new(
+        crate::compiler_control::CompilerLimits {
+            work: boundary - 1,
+            ..exact_limits(measured.usage())
+        }
+        .validate()
+        .unwrap(),
+    );
+    let calls = std::cell::Cell::new(0);
+    let refused_boundary = std::cell::Cell::new(0);
+    let error = match cancel_second_probe_analysis(
+        &one_under,
+        &role,
+        &originals,
+        &calls,
+        &refused_boundary,
+    ) {
+        Ok(_) => panic!("second probe module did not require its retirement permit"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(calls.get(), 1);
+    assert_eq!(refused_boundary.get(), 0);
+    assert_eq!(
+        one_under.usage().work,
+        boundary - project::MODULE_DATA_RETIREMENT_WORK
+    );
+    assert_eq!(one_under.try_publish(), Err(error));
+}
+
+#[test]
+fn ordinary_queries_do_not_apply_the_v1_profile() {
+    let value = publish_unbounded(|request| {
+        request
+            .control()
+            .charge_work(crate::compiler_control::CompilerLimits::V1.work + 1)?;
+        Ok(7)
+    });
+    assert_eq!(value, Ok(7));
+}
+
+#[test]
+fn ordinary_queries_propagate_work_and_publication_refusal() {
+    assert_eq!(
+        publish_unbounded::<()>(|request| { Err(request.fail(CompilerError::AllocationFailed)) }),
+        Err(CompilerError::AllocationFailed)
+    );
+    assert_eq!(
+        publish_unbounded(|request| {
+            assert!(request.cancel_handle().cancel());
+            Ok(7)
+        }),
+        Err(CompilerError::Cancelled)
+    );
+}
+
+#[test]
+fn ordinary_queries_do_not_intercept_panics() {
+    let panic = std::panic::catch_unwind(|| {
+        let _ = publish_unbounded::<()>(|_| panic!("query panic"));
+    });
+    assert!(panic.is_err());
+}
+
+#[test]
+fn deeply_nested_referenced_types_fit_a_small_host_stack() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let expected = StructId(7);
+            let mut ty = Ty::Struct(expected, Vec::new());
+            for _ in 0..100_000 {
+                ty = Ty::List(Box::new(ty));
+            }
+            assert_eq!(referenced_types(&ty), vec![expected]);
+        })
+        .expect("small-stack API worker starts")
+        .join()
+        .expect("type reference discovery stays off the host stack");
+}

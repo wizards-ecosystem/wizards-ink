@@ -23,8 +23,6 @@ pub use conformances::{
 use conformances::{ConformanceUpdate, InterfaceUpdate};
 pub use declarations::key_of;
 pub use functions::FunctionSet;
-#[cfg(test)]
-use overlap::overlaps;
 use overlap::overlaps_with;
 use policy::{Policy, with_diagnostic_batch};
 pub(crate) use receiver::{UfcsCandidates, UfcsSelection};

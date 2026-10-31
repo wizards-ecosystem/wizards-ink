@@ -1,0 +1,217 @@
+use super::*;
+
+mod metering;
+
+fn world() -> World {
+    World::new()
+}
+
+#[test]
+fn scalars_derive_everything_except_a_float_hash() {
+    let world = world();
+    for t in ALL {
+        assert!(holds(&world, &Ty::Int, t, &[]));
+        assert!(holds(&world, &Ty::Str, t, &[]));
+    }
+    assert!(holds(&world, &Ty::Float, Trait::Ord, &[]));
+    assert!(!holds(&world, &Ty::Float, Trait::Hash, &[]));
+}
+
+#[test]
+fn a_container_is_only_as_good_as_its_contents() {
+    let world = world();
+    let floats = Ty::List(Box::new(Ty::Float));
+    assert!(holds(&world, &floats, Trait::Show, &[]));
+    assert!(!holds(&world, &floats, Trait::Hash, &[]));
+    assert_eq!(
+        blame(&world, &floats, Trait::Hash, &[]),
+        Some(Ty::Float),
+        "the diagnostic should point at the Float, not the List"
+    );
+}
+
+#[test]
+fn functions_have_only_copy() {
+    let world = world();
+    let f = Ty::Fn(
+        vec![Ty::Int],
+        Box::new(Ty::Int),
+        crate::check::types::Row::free(),
+    );
+    for t in ALL.into_iter().filter(|trait_| *trait_ != Trait::Copy) {
+        assert!(!holds(&world, &f, t, &[]));
+    }
+    assert!(holds(&world, &f, Trait::Copy, &[]));
+}
+
+#[test]
+fn identity_handles_are_not_data() {
+    let world = world();
+    assert!(!holds(
+        &world,
+        &Ty::Task(Box::new(Ty::Int)),
+        Trait::Data,
+        &[]
+    ));
+    assert!(holds(
+        &world,
+        &Ty::Task(Box::new(Ty::Int)),
+        Trait::Copy,
+        &[]
+    ));
+    assert!(!holds(
+        &world,
+        &Ty::Chan(Box::new(Ty::Int)),
+        Trait::Data,
+        &[]
+    ));
+    assert!(holds(
+        &world,
+        &Ty::Chan(Box::new(Ty::Int)),
+        Trait::Copy,
+        &[]
+    ));
+    assert!(holds(
+        &world,
+        &Ty::List(Box::new(Ty::Int)),
+        Trait::Data,
+        &[]
+    ));
+    assert!(!holds(
+        &world,
+        &Ty::List(Box::new(Ty::Chan(Box::new(Ty::Int)))),
+        Trait::Data,
+        &[]
+    ));
+}
+
+#[test]
+fn a_type_parameter_has_exactly_its_bounds() {
+    let world = world();
+    let bounds = [close([Trait::Ord])];
+    assert!(holds(&world, &Ty::Param(0), Trait::Ord, &bounds));
+    assert!(
+        holds(&world, &Ty::Param(0), Trait::Eq, &bounds),
+        "Ord induces Eq"
+    );
+    assert!(!holds(&world, &Ty::Param(0), Trait::Hash, &bounds));
+    assert!(!holds(&world, &Ty::Param(0), Trait::Show, &bounds));
+    assert!(!holds(&world, &Ty::Param(0), Trait::Data, &bounds));
+    assert!(!holds(&world, &Ty::Param(0), Trait::Copy, &bounds));
+
+    let data = [close([Trait::Data])];
+    assert!(holds(&world, &Ty::Param(0), Trait::Copy, &data));
+}
+
+#[test]
+fn option_of_float_follows_its_payload() {
+    let world = world();
+    let opt_float = Ty::Enum(world.option, vec![Ty::Float]);
+    assert!(holds(&world, &opt_float, Trait::Ord, &[]));
+    assert!(!holds(&world, &opt_float, Trait::Hash, &[]));
+    let opt_int = Ty::Enum(world.option, vec![Ty::Int]);
+    assert!(holds(&world, &opt_int, Trait::Hash, &[]));
+}
+
+#[test]
+fn desc_has_exactly_its_payloads_traits() {
+    let world = world();
+    let desc_int = Ty::Enum(world.desc, vec![Ty::Int]);
+    for derived in ALL {
+        assert!(holds(&world, &desc_int, derived, &[]), "{derived:?}");
+    }
+
+    let desc_float = Ty::Enum(world.desc, vec![Ty::Float]);
+    assert!(holds(&world, &desc_float, Trait::Ord, &[]));
+    assert!(!holds(&world, &desc_float, Trait::Hash, &[]));
+
+    let function = Ty::Fn(
+        vec![Ty::Int],
+        Box::new(Ty::Int),
+        crate::check::types::Row::free(),
+    );
+    let desc_function = Ty::Enum(world.desc, vec![function]);
+    for derived in ALL.into_iter().filter(|trait_| *trait_ != Trait::Copy) {
+        assert!(!holds(&world, &desc_function, derived, &[]), "{derived:?}");
+    }
+    assert!(holds(&world, &desc_function, Trait::Copy, &[]));
+}
+
+#[test]
+fn maps_are_never_ordered() {
+    let world = world();
+    let map = Ty::Map(Box::new(Ty::Str), Box::new(Ty::Int));
+    assert!(holds(&world, &map, Trait::Hash, &[]));
+    assert!(!holds(&world, &map, Trait::Ord, &[]));
+}
+
+#[test]
+fn sets_are_unordered_and_deques_follow_their_elements() {
+    let world = world();
+    let set = Ty::Set(Box::new(Ty::Int));
+    assert!(holds(&world, &set, Trait::Hash, &[]));
+    assert!(!holds(&world, &set, Trait::Ord, &[]));
+
+    let deque = Ty::Deque(Box::new(Ty::Int));
+    assert!(holds(&world, &deque, Trait::Ord, &[]));
+    assert!(holds(&world, &deque, Trait::Hash, &[]));
+}
+
+#[test]
+fn deeply_nested_trait_solving_and_blame_fit_a_small_host_stack() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let world = world();
+            let leaf = Ty::Fn(
+                Vec::new(),
+                Box::new(Ty::Int),
+                crate::check::types::Row::free(),
+            );
+            let mut ty = leaf.clone();
+            for _ in 0..100_000 {
+                ty = Ty::List(Box::new(ty));
+            }
+
+            assert!(!holds(&world, &ty, Trait::Data, &[]));
+            assert_eq!(blame(&world, &ty, Trait::Data, &[]), Some(leaf));
+        })
+        .expect("small-stack trait worker starts")
+        .join()
+        .expect("trait solving stays off the host stack");
+}
+
+#[test]
+fn opacity_replaces_structural_traits_with_the_public_copy_contract() {
+    let mut world = world();
+    let desc = world.desc;
+    world.enums[desc.0 as usize].is_opaque = true;
+    world
+        .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
+            Default::default(),
+        ))
+        .unwrap();
+    let ty = Ty::Enum(desc, vec![Ty::Int]);
+
+    for trait_ in ALL.into_iter().filter(|trait_| *trait_ != Trait::Copy) {
+        assert!(!holds(&world, &ty, trait_, &[]), "{trait_:?}");
+    }
+    assert!(holds(&world, &ty, Trait::Copy, &[]));
+    assert_eq!(blame(&world, &ty, Trait::Show, &[]), Some(ty.clone()));
+
+    let owner = world.enum_info(desc).module;
+    for trait_ in ALL {
+        assert!(holds_at(&world, owner, &ty, trait_, &[]), "{trait_:?}");
+    }
+
+    let range = world.range;
+    world.structs[range.0 as usize].is_opaque = true;
+    world.structs[range.0 as usize].is_resource = true;
+    world
+        .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
+            Default::default(),
+        ))
+        .unwrap();
+    let resource = Ty::Struct(range, Vec::new());
+    assert!(!holds(&world, &resource, Trait::Copy, &[]));
+}

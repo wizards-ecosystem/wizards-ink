@@ -28,8 +28,6 @@ pub mod types;
 pub mod world;
 
 #[cfg(test)]
-mod binding_tests;
-#[cfg(test)]
 mod interfaces;
 
 use std::collections::{HashMap, HashSet};
@@ -1393,3 +1391,6 @@ mod control_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -92,3 +92,6 @@ pub(super) struct Summary {
     pub(super) returned: BTreeSet<Reg>,
     pub(super) owned: BTreeSet<Reg>,
 }
+
+#[cfg(test)]
+mod tests;

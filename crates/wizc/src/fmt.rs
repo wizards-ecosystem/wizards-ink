@@ -1615,7 +1615,4 @@ fn is_pattern(kind: K) -> bool {
 }
 
 #[cfg(test)]
-mod metering_tests;
-
-#[cfg(test)]
 mod tests;

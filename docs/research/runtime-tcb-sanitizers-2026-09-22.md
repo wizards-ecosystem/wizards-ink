@@ -130,7 +130,7 @@ gate for the day it does. The 26 are the 24 the scope analysis counted plus the 
 `WzList` detaches a shared list before it calls `make_mut`, so the interpreter's own
 paths never reached `make_mut`'s copy-on-write arm, and the two reads that copy the
 source node's `drain` and `reset` hooks into the detached node had no test.
-[`crates/wizc/src/interp/heap/cow_tests.rs`](../../crates/wizc/src/interp/heap/cow_tests.rs)
+[`crates/wizc/src/interp/heap/tests/cow.rs`](../../crates/wizc/src/interp/heap/tests/cow.rs)
 adds two, both in the Miri set:
 
 - `make_mut_on_a_shared_handle_detaches_a_counted_copy_and_records_the_clone`: a handle

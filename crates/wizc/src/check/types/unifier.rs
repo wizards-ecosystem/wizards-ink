@@ -893,3 +893,6 @@ fn schedule_read_children<'a, M: Producer>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

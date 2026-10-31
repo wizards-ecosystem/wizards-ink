@@ -8,6 +8,8 @@ use crate::project;
 use crate::span::Span;
 use crate::vm::code::{CleanupDrop, Writeback};
 
+mod failure;
+
 fn program(code: Vec<Op>) -> Program {
     Program {
         bodies: vec![Body {

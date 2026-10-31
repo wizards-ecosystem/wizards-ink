@@ -482,3 +482,6 @@ pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

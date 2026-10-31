@@ -6,6 +6,8 @@ use crate::compiler_control::{
 use crate::db::Database;
 use crate::db::{AnalysisPurpose, AnalysisRole};
 
+mod analyze;
+
 fn request() -> CompilerRequest {
     CompilerRequest::new(CompilerLimits::default().validate().unwrap())
 }

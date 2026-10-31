@@ -1,5 +1,7 @@
 use super::*;
 
+mod metering;
+
 fn fmt(source: &str) -> String {
     format(source).expect("formats cleanly")
 }

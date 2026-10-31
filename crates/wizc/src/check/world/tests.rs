@@ -1,3 +1,4 @@
+use super::overlap::overlaps;
 use super::*;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer};
 use crate::compiler_control::materialize::Budget;

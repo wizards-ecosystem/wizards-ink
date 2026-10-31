@@ -1,0 +1,58 @@
+use crate::compiler_control::{CompilerLimits, CompilerProfile};
+
+use super::*;
+
+fn request(work: u64, storage: u64) -> CompilerRequest {
+    CompilerRequest::new(
+        CompilerLimits {
+            work,
+            storage,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap(),
+    )
+}
+
+#[test]
+fn confined_file_open_and_retirement_have_exact_limits() {
+    let root = std::env::temp_dir().join(format!(
+        "wizzy-confined-source-open-accounting-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("main.wzi");
+    std::fs::write(&path, []).unwrap();
+    let confined = crate::project::ConfinedSourceRoot::open(&root).unwrap();
+
+    let measured = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        confined
+            .read_source(&measured, &path, LoadFailure::Stop)
+            .unwrap(),
+        ""
+    );
+    let usage = measured.usage();
+    measured.try_publish().unwrap();
+
+    let exact = request(usage.work, usage.storage);
+    assert_eq!(
+        confined
+            .read_source(&exact, &path, LoadFailure::Stop)
+            .unwrap(),
+        ""
+    );
+    assert_eq!(exact.usage(), usage);
+    exact.try_publish().unwrap();
+
+    let limited = request(usage.work - 1, usage.storage);
+    let error = confined
+        .read_source(&limited, &path, LoadFailure::Stop)
+        .unwrap_err();
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(limited.poll(), Err(error));
+
+    drop(confined);
+    std::fs::remove_dir_all(root).unwrap();
+}

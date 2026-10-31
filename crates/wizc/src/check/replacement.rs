@@ -11,8 +11,6 @@ use super::{
 };
 
 #[cfg(test)]
-mod metering_tests;
-#[cfg(test)]
 mod tests;
 
 type Result<T> = std::result::Result<T, CompilerError>;
