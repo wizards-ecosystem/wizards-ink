@@ -654,7 +654,7 @@ impl Machine<'_, '_> {
             ast::ExprKind::Block(block) => self.next_block(block, 0, span),
             ast::ExprKind::Closure { .. } => {
                 let frame = self.frames.last().expect("active frame");
-                Action::Value(self.interp.make_closure(frame, expr))
+                Action::Value(self.interp.materialize_closure(frame, expr))
             }
             ast::ExprKind::Hole => Action::Signal(*self.interp.panic_at(
                 module,

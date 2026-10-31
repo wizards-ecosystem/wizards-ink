@@ -269,7 +269,7 @@ pub(in crate::project) fn inspect_path_follow(
     }
     // SAFETY: `CreateFileW` returned a fresh valid owned handle.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
-    let information = handle_information(request, &file)?;
+    let information = file_information(request, &file)?;
     Ok(kind_from_attributes(information.dwFileAttributes))
 }
 
@@ -283,7 +283,7 @@ pub(in crate::project) fn open_directory_nofollow(
         FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ | FILE_SHARE_WRITE,
     )?;
-    let information = handle_information(request, &file)?;
+    let information = file_information(request, &file)?;
     if kind_from_attributes(information.dwFileAttributes) != PathKind::Directory {
         return Err(EntryError::Io(std::io::ErrorKind::NotADirectory.into()));
     }
@@ -300,7 +300,7 @@ pub(in crate::project) fn open_directory_follow(
         FILE_FLAG_BACKUP_SEMANTICS,
         FILE_SHARE_READ | FILE_SHARE_WRITE,
     )?;
-    let information = handle_information(request, &file)?;
+    let information = file_information(request, &file)?;
     if kind_from_attributes(information.dwFileAttributes) != PathKind::Directory {
         return Err(EntryError::Io(std::io::ErrorKind::NotADirectory.into()));
     }
@@ -330,7 +330,7 @@ pub(in crate::project) fn open_file_nofollow(
         FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
     )?;
-    let information = handle_information(request, &file)?;
+    let information = file_information(request, &file)?;
     if kind_from_attributes(information.dwFileAttributes) != PathKind::Regular {
         return Err(EntryError::Io(std::io::ErrorKind::InvalidInput.into()));
     }
@@ -341,7 +341,7 @@ pub(in crate::project) fn file_is_regular(
     request: &CompilerRequest,
     file: &cap_std::fs::File,
 ) -> Result<bool, EntryError> {
-    let information = handle_information(request, file)?;
+    let information = file_information(request, file)?;
     Ok(kind_from_attributes(information.dwFileAttributes) == PathKind::Regular)
 }
 
@@ -561,7 +561,7 @@ fn kind_from_attributes(attributes: u32) -> PathKind {
     }
 }
 
-fn handle_information(
+fn file_information(
     request: &CompilerRequest,
     file: &(impl AsRawHandle + ?Sized),
 ) -> Result<BY_HANDLE_FILE_INFORMATION, EntryError> {

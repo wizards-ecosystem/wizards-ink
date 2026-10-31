@@ -188,7 +188,7 @@ impl ModuleCoordinates {
         Ok(())
     }
 
-    fn build_nodes<I: Copy + Retirement>(
+    fn collect_nodes<I: Copy + Retirement>(
         &self,
         budget: &dyn Budget,
         spans: impl ExactSizeIterator<Item = (I, Span)>,
@@ -392,14 +392,14 @@ impl Coordinates {
                     }
                 }
                 let ast = sources[index].ast;
-                let (expressions, expression_ids) = module.build_nodes(
+                let (expressions, expression_ids) = module.collect_nodes(
                     budget,
                     ast.exprs
                         .iter()
                         .enumerate()
                         .map(|(index, expr)| (ExprId(index as u32), expr.span)),
                 )?;
-                let (patterns, pattern_ids) = module.build_nodes(
+                let (patterns, pattern_ids) = module.collect_nodes(
                     budget,
                     ast.pats
                         .iter()

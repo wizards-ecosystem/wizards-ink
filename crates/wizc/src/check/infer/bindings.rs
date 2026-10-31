@@ -79,7 +79,7 @@ impl Checker<'_> {
                 .observe_use(body, local, self.budget, &mut self.resources.probes)?;
         }
         let budget = self.budget;
-        self.bodies.update_in(
+        self.bodies.modify_in(
             move |bodies| &mut bodies[body].locals[local].used,
             |used| {
                 budget.work(2)?;
@@ -578,7 +578,7 @@ impl Checker<'_> {
             is_param: true,
         })?;
         let budget = self.budget;
-        self.bodies.update_in(
+        self.bodies.modify_in(
             move |bodies| &mut bodies.last_mut().expect("body").locals[slot as usize].binding,
             |current| {
                 budget.work(2)?;

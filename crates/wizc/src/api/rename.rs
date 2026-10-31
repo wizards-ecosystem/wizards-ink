@@ -372,7 +372,7 @@ impl Session {
                 identity,
                 copy_owned_text(meter, new_name)?,
             )?;
-            self.build_change(
+            self.materialize_change(
                 request,
                 &role,
                 &occurrences.values,
@@ -458,7 +458,7 @@ impl Session {
                 root: Arc::clone(&self.role.root),
                 purpose: AnalysisPurpose::Speculation { selection },
             };
-            self.build_change(
+            self.materialize_change(
                 request,
                 &role,
                 &occurrences.values,
@@ -482,7 +482,7 @@ impl Session {
         }
     }
 
-    fn build_change(
+    fn materialize_change(
         &self,
         request: &CompilerRequest,
         role: &AnalysisRole,

@@ -242,7 +242,7 @@ fn slot_summaries_grow_once_per_key() {
 
     assert!(slots.absorb_in(&budget, KEY, &found).unwrap());
     assert!(!slots.absorb_in(&budget, KEY, &found).unwrap());
-    assert_eq!(slots.get_in(&budget, &KEY).unwrap(), Some(&found));
+    assert_eq!(slots.effects_in(&budget, &KEY).unwrap(), Some(&found));
     assert_eq!(slots.entries.len(), 1);
 }
 

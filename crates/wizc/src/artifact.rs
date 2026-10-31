@@ -119,7 +119,7 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
     let reachable = reachable_bodies(&program, entry)?;
     refuse_domains(checked, units, &program, &reachable)?;
     let signatures = portable_signatures(checked, &program, &reachable)?;
-    build_program(&program, entry, reachable, signatures)
+    encode_program(&program, entry, reachable, signatures)
 }
 
 fn reachable_bodies(program: &crate::vm::Program, entry: BodyId) -> Result<Vec<usize>, BuildError> {
@@ -295,7 +295,7 @@ fn portable_signatures(
     Ok(signatures)
 }
 
-fn build_program(
+fn encode_program(
     program: &crate::vm::Program,
     entry: BodyId,
     reachable: Vec<usize>,

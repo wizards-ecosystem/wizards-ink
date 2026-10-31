@@ -124,14 +124,14 @@ fn artifact_bytes_ignore_body_string_and_duplicate_pool_allocation() {
     };
     let first_reachable = reachable_bodies(&first, first_entry).unwrap();
     let second_reachable = reachable_bodies(&second, second_entry).unwrap();
-    let first = build_program(
+    let first = encode_program(
         &first,
         first_entry,
         first_reachable,
         signatures(first.bodies.len()),
     )
     .unwrap();
-    let second = build_program(
+    let second = encode_program(
         &second,
         second_entry,
         second_reachable,

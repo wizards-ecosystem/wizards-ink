@@ -700,7 +700,7 @@ fn a_stopped_update_keeps_the_registered_beforeimage_until_restoration() {
     let mut journal = Journal::new(false);
     let mut retained = JournalStorage::new(&journal);
     let marker = journal.open(journal.prepare_in(&budget).unwrap());
-    let result = journal.update_in(
+    let result = journal.modify_in(
         |value| value,
         |value| {
             budget.work(1)?;
@@ -845,7 +845,7 @@ fn selected_metadata_does_not_dereference_targets_removed_by_later_inverses() {
     let mut storage = JournalStorage::new(&journal);
     let saved = journal.open(journal.prepare_in(&budget).unwrap());
     journal
-        .update_in(
+        .modify_in(
             |rows| &mut rows[0][0],
             |value| {
                 let discarded = value.retirement_work_in(&budget)?;
@@ -918,7 +918,7 @@ fn selected_disposal_refusal_keeps_the_live_inverse_available_for_cleanup() {
     let mut storage = JournalStorage::new(&journal);
     let saved = journal.open(journal.prepare_in(&budget).unwrap());
     journal
-        .update_in(
+        .modify_in(
             |value| value,
             |value| {
                 budget.work(1)?;

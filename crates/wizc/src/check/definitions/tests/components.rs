@@ -236,8 +236,7 @@ fn namespace_proofs_preserve_constant_versions_and_unbound_fallback() {
         })
         .collect::<Vec<_>>();
     let mut bound =
-        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
-            .unwrap();
+        outline::Catalog::new_bound(&budget, &checked.world, &sources, &checked.const_tys).unwrap();
     let capture = |catalog: &outline::Catalog| {
         let recorder = LookupRecorder::new(&budget).unwrap();
         recorder.value(&budget, checked.entry, "value").unwrap();
@@ -278,7 +277,7 @@ fn namespace_proofs_preserve_constant_versions_and_unbound_fallback() {
     );
     assert!(fallback.usage().work > reuse.usage().work);
     bound
-        .update_constant(&budget, checked.world(), 0, &crate::check::types::Ty::Int)
+        .replace_constant(&budget, checked.world(), 0, &crate::check::types::Ty::Int)
         .unwrap();
     assert!(
         bound
@@ -341,8 +340,7 @@ fn namespace_proofs_revalidate_negative_lookups_on_a_new_world() {
                 text: &module.source,
             })
             .collect::<Vec<_>>();
-        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
-            .unwrap()
+        outline::Catalog::new_bound(&budget, &checked.world, &sources, &checked.const_tys).unwrap()
     };
     let before = catalog(&old_modules, &old);
     let after = catalog(&new_modules, &new);
@@ -390,8 +388,7 @@ fn namespace_weak_owners_have_exact_and_abnormal_boundaries() {
         })
         .collect::<Vec<_>>();
     let bound =
-        outline::Catalog::create_bound(&setup, &checked.world, &sources, &checked.const_tys)
-            .unwrap();
+        outline::Catalog::new_bound(&setup, &checked.world, &sources, &checked.const_tys).unwrap();
     let exercise = |budget: &dyn Budget| {
         let original = outline::bind_namespace(budget, Some(&checked.world))?;
         let empty = outline::bind_namespace(budget, None)?;
@@ -551,8 +548,7 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
         .collect::<Vec<_>>();
     let budget = CompilerControl::new(CompilerProfile::default());
     let catalog =
-        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
-            .unwrap();
+        outline::Catalog::new_bound(&budget, &checked.world, &sources, &checked.const_tys).unwrap();
     let coordinates =
         Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
     let identity = Projection::identity_bindings(&budget, checked.world(), &coordinates).unwrap();
@@ -638,7 +634,7 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
     assert_eq!(copy(&absent), checked.module_tables()[0]);
     let fresh = project::check_modules(&modules, 0).unwrap();
     let fresh_catalog =
-        outline::Catalog::create_bound(&budget, &fresh.world, &sources, &fresh.const_tys).unwrap();
+        outline::Catalog::new_bound(&budget, &fresh.world, &sources, &fresh.const_tys).unwrap();
     let fresh_coordinates =
         Coordinates::create(&budget, fresh.world(), &fresh_catalog.keys, &sources).unwrap();
     let fresh_identity =
@@ -713,8 +709,7 @@ fn projection_weak_capture_and_borrowed_or_owned_carriers_have_exact_abnormal_bo
         .collect::<Vec<_>>();
     let setup = CompilerControl::new(CompilerProfile::default());
     let catalog =
-        outline::Catalog::create_bound(&setup, &checked.world, &sources, &checked.const_tys)
-            .unwrap();
+        outline::Catalog::new_bound(&setup, &checked.world, &sources, &checked.const_tys).unwrap();
     let coordinates =
         Coordinates::create(&setup, checked.world(), &catalog.keys, &sources).unwrap();
     let identity = Projection::identity_bindings(&setup, checked.world(), &coordinates).unwrap();

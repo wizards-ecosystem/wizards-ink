@@ -158,7 +158,7 @@ fn push_pop_and_retire(
     Ok(value)
 }
 
-fn create_optional_none(
+fn admit_optional_none(
     budget: &dyn Budget,
 ) -> Result<Transferred<Option<Diagnostic>>, CompilerError> {
     prepare_optional_diagnostic(budget)?.try_create(|| Ok(None))
@@ -745,7 +745,7 @@ fn optional_diagnostic_producer_has_exact_and_one_under_shell_accounting() {
         .validate()
         .unwrap(),
     );
-    create_optional_none(&exact)
+    admit_optional_none(&exact)
         .unwrap()
         .retire_in(&exact)
         .unwrap();
@@ -769,7 +769,7 @@ fn optional_diagnostic_producer_has_exact_and_one_under_shell_accounting() {
         .unwrap(),
     );
     assert!(matches!(
-        create_optional_none(&work_one_under)
+        admit_optional_none(&work_one_under)
             .and_then(|diagnostic| diagnostic.retire_in(&work_one_under)),
         Err(CompilerError::BudgetExceeded { .. })
     ));
@@ -793,7 +793,7 @@ fn optional_diagnostic_producer_has_exact_and_one_under_shell_accounting() {
         .unwrap(),
     );
     assert!(matches!(
-        create_optional_none(&storage_one_under),
+        admit_optional_none(&storage_one_under),
         Err(CompilerError::BudgetExceeded { .. })
     ));
     assert_eq!(
@@ -809,7 +809,7 @@ fn optional_diagnostic_producer_has_exact_and_one_under_shell_accounting() {
 fn optional_diagnostic_final_poll_owns_error_cancel_and_panic() {
     for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
         let budget = StopAtPollBudget::new(2, stop);
-        let result = catch_unwind(AssertUnwindSafe(|| create_optional_none(&budget)));
+        let result = catch_unwind(AssertUnwindSafe(|| admit_optional_none(&budget)));
         match (stop, result) {
             (PollStop::Error, Ok(result)) => {
                 assert!(matches!(result, Err(CompilerError::Invalidated)));

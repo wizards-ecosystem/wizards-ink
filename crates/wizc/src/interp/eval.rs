@@ -690,7 +690,7 @@ impl<'checked> Interp<'checked> {
     }
 
     /// Calls a function value: closure, named function, constructor, builtin.
-    fn make_closure(&mut self, frame: &Frame, expr: ExprId) -> Value {
+    fn materialize_closure(&mut self, frame: &Frame, expr: ExprId) -> Value {
         let module = frame.module;
         let info = &self.tables(module).closures[&expr];
         let captures = info

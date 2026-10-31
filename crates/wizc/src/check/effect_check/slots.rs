@@ -64,15 +64,15 @@ impl SlotEffects {
         Ok(result)
     }
 
-    pub(crate) fn get_in(
+    pub(crate) fn effects_in(
         &self,
         budget: &dyn Budget,
         key: &SlotKey,
     ) -> Result<Option<&FnEffects>, CompilerError> {
-        self.get_for(&Controlled(budget), key)
+        self.effects_for(&Controlled(budget), key)
     }
 
-    pub(super) fn get_for<M: Materializer>(
+    pub(super) fn effects_for<M: Materializer>(
         &self,
         meter: &M,
         key: &SlotKey,

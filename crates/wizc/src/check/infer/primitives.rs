@@ -486,7 +486,7 @@ impl Checker<'_> {
 
     pub(super) fn set_loop_depth(&mut self, depth: u32) -> CheckResult<()> {
         let budget = self.budget;
-        self.bodies.update_in(
+        self.bodies.modify_in(
             |bodies| &mut bodies.last_mut().expect("body").loop_depth,
             |current| {
                 budget.work(2)?;

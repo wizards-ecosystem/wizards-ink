@@ -291,7 +291,7 @@ fn assert_released_and_usable(store: &ArenaStore) {
         (0, 0, 0, 0, 0, 0, 0)
     );
     let control = CompilerControl::new(CompilerProfile::default());
-    let root = store.create_root(&control).unwrap();
+    let root = store.open_root(&control).unwrap();
     store.release_root(root);
 }
 

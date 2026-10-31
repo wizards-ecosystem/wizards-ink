@@ -815,7 +815,7 @@ fn check_all(
             };
             match reused {
                 Some(catalog) => Ok(catalog),
-                None => definitions::outline::Catalog::create_bound(
+                None => definitions::outline::Catalog::new_bound(
                     budget,
                     &world,
                     request.sources,
@@ -922,7 +922,7 @@ fn check_all(
         };
         output::replace_const_type(budget, &mut const_tys.as_mut()[i], ty)?;
         if let Some(catalog) = &mut catalog {
-            catalog.update_constant(budget, &world, i, &const_tys.as_ref()[i])?;
+            catalog.replace_constant(budget, &world, i, &const_tys.as_ref()[i])?;
         }
         // A module-level binding lives forever and may be read repeatedly.
         if world.is_linear_in(budget, module_id, &const_tys.as_ref()[i], &[])? {

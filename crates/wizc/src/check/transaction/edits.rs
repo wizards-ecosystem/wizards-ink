@@ -213,12 +213,12 @@ where
 
 impl<T: 'static> Journal<T> {
     #[cfg(test)]
-    pub(in crate::check) fn update<U: Clone + 'static>(
+    pub(in crate::check) fn modify<U: Clone + 'static>(
         &mut self,
         at: impl Fn(&mut T) -> &mut U + 'static,
         update: impl FnOnce(&mut U),
     ) {
-        super::materialize::ordinary(self.update_with(
+        super::materialize::ordinary(self.modify_with(
             at,
             |value| {
                 update(value);
@@ -233,14 +233,14 @@ impl<T: 'static> Journal<T> {
         ));
     }
 
-    pub(in crate::check) fn update_in<U: BeforeImage + Retirement + 'static>(
+    pub(in crate::check) fn modify_in<U: BeforeImage + Retirement + 'static>(
         &mut self,
         at: impl Fn(&mut T) -> &mut U + 'static,
         update: impl FnOnce(&mut U) -> Result<(), CompilerError>,
         budget: &dyn Budget,
         storage: &mut JournalStorage,
     ) -> Result<(), CompilerError> {
-        self.update_with(
+        self.modify_with(
             at,
             update,
             |value| value.copy_in(budget),
@@ -498,7 +498,7 @@ impl<T: 'static> Journal<T> {
         )
     }
 
-    fn update_with<U: 'static, F: Fn(&mut T) -> &mut U + 'static, M: Measure<U>>(
+    fn modify_with<U: 'static, F: Fn(&mut T) -> &mut U + 'static, M: Measure<U>>(
         &mut self,
         at: F,
         update: impl FnOnce(&mut U) -> Result<(), M::Error>,

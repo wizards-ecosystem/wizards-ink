@@ -21,7 +21,7 @@ use crate::syntax::lexer::Lexed;
 use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{Child, Node, NodeId, SyntaxTree, is_trivia};
 
-use metering::{build_tree, next_len};
+use metering::{materialize_tree, next_len};
 
 /// Shared budget for nested constructs and left-associated expression chains.
 const MAX_NESTING: u32 = 256;
@@ -1187,7 +1187,7 @@ pub(crate) fn parse_with_meter(
         reported_too_deep: false,
     };
     parser.module()?;
-    let tree = build_tree(lexed, &mut parser.events, meter)?;
+    let tree = materialize_tree(lexed, &mut parser.events, meter)?;
     #[cfg(debug_assertions)]
     assert!(
         super::invariants::tree(source, lexed, &tree, meter)?,

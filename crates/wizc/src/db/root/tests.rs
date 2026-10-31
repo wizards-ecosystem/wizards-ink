@@ -96,7 +96,7 @@ struct Reentrant<'control> {
 impl Budget for Reentrant<'_> {
     fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
         if self.observed.borrow().is_none() {
-            *self.observed.borrow_mut() = Some(self.store.create_root(&self.inner));
+            *self.observed.borrow_mut() = Some(self.store.open_root(&self.inner));
         }
         self.control.charge(usage)
     }
@@ -525,13 +525,13 @@ fn a_panic_inside_a_store_operation_keeps_the_store_usable_and_releases_what_it_
 fn a_release_on_the_leasing_thread_fails_loudly() {
     let store = ArenaStore::default();
     let control = generous();
-    let other = store.create_root(&control).unwrap();
+    let other = store.open_root(&control).unwrap();
     let releasing = Releasing {
         control: &control,
         store: &store,
         root: Cell::new(Some(other)),
     };
-    let payload = catch_unwind(AssertUnwindSafe(|| store.create_root(&releasing)))
+    let payload = catch_unwind(AssertUnwindSafe(|| store.open_root(&releasing)))
         .expect_err("the release panics instead of waiting");
     assert_eq!(
         payload.downcast_ref::<String>().map(String::as_str),
@@ -539,7 +539,7 @@ fn a_release_on_the_leasing_thread_fails_loudly() {
     );
     assert_eq!(store.counts().roots, 1);
     store.release_root(other);
-    let root = store.create_root(&control).unwrap();
+    let root = store.open_root(&control).unwrap();
     assert_eq!(store.counts().roots, 1);
     store.release_root(root);
     assert_eq!(store.counts().roots, 0);
@@ -581,7 +581,7 @@ fn a_store_operation_inside_another_is_refused_as_invalidated() {
         store: &store,
         observed: RefCell::new(None),
     };
-    let root = store.create_root(&reentrant).unwrap();
+    let root = store.open_root(&reentrant).unwrap();
     assert_eq!(
         reentrant.observed.borrow().clone(),
         Some(Err(CompilerError::Invalidated))
@@ -603,7 +603,7 @@ fn a_refused_lease_stops_its_budget_with_the_store_mutex_unlocked() {
         store: &store,
         observed: RefCell::new(None),
     };
-    let root = store.create_root(&reentrant).unwrap();
+    let root = store.open_root(&reentrant).unwrap();
     assert_eq!(
         reentrant.observed.borrow().clone(),
         Some(Err(CompilerError::Invalidated))

@@ -47,22 +47,22 @@ fn request(work: u64, storage: u64) -> CompilerRequest {
 }
 
 #[cfg(unix)]
-fn create_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+fn symlink_file(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
 #[cfg(windows)]
-fn create_file_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+fn symlink_file(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_file(target, link)
 }
 
 #[cfg(unix)]
-fn create_directory_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+fn symlink_directory(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(target, link)
 }
 
 #[cfg(windows)]
-fn create_directory_symlink(target: &Path, link: &Path) -> std::io::Result<()> {
+fn symlink_directory(target: &Path, link: &Path) -> std::io::Result<()> {
     std::os::windows::fs::symlink_dir(target, link)
 }
 
@@ -231,7 +231,7 @@ fn explicitly_named_source_link_keeps_its_spelling() {
     let target = fixture.path.join("target.wzi");
     let link = fixture.path.join("alias.wzi");
     fs::write(&target, "linked").unwrap();
-    if create_file_symlink(&target, &link).is_err() {
+    if symlink_file(&target, &link).is_err() {
         return;
     }
 
@@ -252,7 +252,7 @@ fn explicit_spelling_wins_over_a_lexically_earlier_recursive_alias() {
     let target = fixture.path.join("a_target.wzi");
     let link = fixture.path.join("z_alias.wzi");
     fs::write(&target, "linked").unwrap();
-    if create_file_symlink(&target, &link).is_err() {
+    if symlink_file(&target, &link).is_err() {
         return;
     }
 
@@ -273,7 +273,7 @@ fn explicitly_named_directory_link_is_traversed_once() {
     let link = fixture.path.join("linked_sources");
     fs::create_dir(&real).unwrap();
     fs::write(real.join("main.wzi"), "main").unwrap();
-    if create_directory_symlink(&real, &link).is_err() {
+    if symlink_directory(&real, &link).is_err() {
         return;
     }
 
@@ -294,7 +294,7 @@ fn recursive_directory_links_are_not_followed() {
     let link = fixture.path.join("alias");
     fs::create_dir(&real).unwrap();
     fs::write(real.join("main.wzi"), "main").unwrap();
-    if create_directory_symlink(&real, &link).is_err() {
+    if symlink_directory(&real, &link).is_err() {
         return;
     }
 

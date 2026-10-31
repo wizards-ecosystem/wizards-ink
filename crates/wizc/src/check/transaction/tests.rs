@@ -39,7 +39,7 @@ fn a_panicking_field_update_keeps_its_before_image() {
     let mut journal = Journal::new((1, 2));
     let saved = journal.save();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        journal.update(
+        journal.modify(
             |pair| &mut pair.1,
             |value| {
                 *value = 3;

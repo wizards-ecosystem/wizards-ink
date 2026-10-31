@@ -726,7 +726,7 @@ impl Catalog {
         result
     }
 
-    pub(in crate::check) fn update_constant(
+    pub(in crate::check) fn replace_constant(
         &mut self,
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -799,16 +799,16 @@ impl Catalog {
         sources: &[SourceModule<'_>],
         const_tys: &[Ty],
     ) -> Result<Self, CompilerError> {
-        Self::create_in(budget, world, sources, const_tys, None)
+        Self::new_in(budget, world, sources, const_tys, None)
     }
 
-    pub(in crate::check) fn create_bound(
+    pub(in crate::check) fn new_bound(
         budget: &dyn Budget,
         world: &Arc<crate::check::world::World>,
         sources: &[SourceModule<'_>],
         const_tys: &[Ty],
     ) -> Result<Self, CompilerError> {
-        Self::create_in(budget, world, sources, const_tys, Some(world))
+        Self::new_in(budget, world, sources, const_tys, Some(world))
     }
 
     pub(in crate::check) fn capture_initial(
@@ -990,7 +990,7 @@ impl Catalog {
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
     }
 
-    fn create_in(
+    fn new_in(
         budget: &dyn Budget,
         world: &crate::check::world::World,
         sources: &[SourceModule<'_>],

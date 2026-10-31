@@ -185,7 +185,7 @@ impl Workspaces {
         mut fill: impl FnMut(&mut [u8; 16]) -> Result<(), QueryError>,
     ) -> Result<String, QueryError> {
         for _ in 0..4 {
-            let candidate_retirement = handle_retirement_work(request)?;
+            let candidate_retirement = retirement_work_for_handle(request)?;
             request.work(candidate_retirement)?;
             request.work(1)?;
             let mut bytes = [0_u8; 16];
@@ -390,7 +390,7 @@ fn add_work(request: &CompilerRequest, left: u64, right: u64) -> Result<u64, Com
         .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
 }
 
-fn handle_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
+fn retirement_work_for_handle(request: &CompilerRequest) -> Result<u64, CompilerError> {
     request.work(1)?;
     Ok(1)
 }

@@ -650,7 +650,7 @@ impl<'world> Solver<'world> {
         Ok(Some(shape))
     }
 
-    fn build_output(
+    fn materialize_output(
         &self,
         budget: &dyn Budget,
         world: &World,
@@ -863,7 +863,7 @@ pub(super) fn solve(
         Ok(output) => output,
         Err(error) => return retire::finish(budget, solver, Err(error)),
     };
-    let built = solver.build_output(budget, world, &mut output);
+    let built = solver.materialize_output(budget, world, &mut output);
     match retire::finish(budget, solver, built) {
         Ok(()) => output
             .prepare(budget)?

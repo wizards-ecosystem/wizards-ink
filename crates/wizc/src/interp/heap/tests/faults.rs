@@ -328,7 +328,7 @@ fn spawn_child(test: &str) -> Output {
         .expect("fault child process")
 }
 
-fn classify(output: &Output) -> Exit {
+fn exit_of(output: &Output) -> Exit {
     let stderr = String::from_utf8_lossy(&output.stderr);
     if aborted(output.status) {
         return match boundary_report(&stderr) {
@@ -404,7 +404,7 @@ fn fails_at_the_boundary(test: &str, site: Site) {
     }
     let output = spawn_child(test);
     assert_eq!(
-        classify(&output),
+        exit_of(&output),
         Exit::AllocationFailure {
             allocation: site.allocations(),
             bytes: site.node_bytes(),
@@ -422,7 +422,7 @@ fn unreached_failure_is_reported(test: &str, site: Site) {
     }
     let output = spawn_child(test);
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(classify(&output), Exit::Panicked, "{}", describe(&output));
+    assert_eq!(exit_of(&output), Exit::Panicked, "{}", describe(&output));
     assert!(
         stderr.contains("fault: constructed\n")
             && !stderr.contains("fault: injected")

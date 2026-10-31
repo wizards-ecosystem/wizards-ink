@@ -621,7 +621,7 @@ impl<'budget> Walker<'budget> {
         }
         self.budget.work(1)?;
         let key = (self.scopes[scope].body, slot);
-        match self.slots.get_in(self.budget, &key)? {
+        match self.slots.effects_in(self.budget, &key)? {
             Some(found) if captured => found.captured_in(self.budget),
             Some(found) => found.copy_in(self.budget),
             None => {

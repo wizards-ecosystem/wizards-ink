@@ -1826,7 +1826,7 @@ impl<'program> Vm<'program> {
                 );
             }
             Op::Closure(dst, body, captures) => {
-                let value = self.make_closure(index, body, captures);
+                let value = self.materialize_closure(index, body, captures);
                 self.set_reg(base, dst, value);
             }
 

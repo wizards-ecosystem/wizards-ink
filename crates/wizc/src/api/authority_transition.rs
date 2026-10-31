@@ -244,7 +244,7 @@ impl Session {
             } else {
                 None
             };
-            classify(request, source_pair, before, after, reason, correspondence)
+            analyze_transition(request, source_pair, before, after, reason, correspondence)
         })();
         drop(candidate);
         headers.retire(meter)?;
@@ -413,7 +413,7 @@ fn difference<T>(
     Ok(output)
 }
 
-fn classify(
+fn analyze_transition(
     request: &CompilerRequest,
     source_pair: TransitionSourcePair,
     before: TransitionSnapshot,

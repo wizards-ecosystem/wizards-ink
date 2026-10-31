@@ -436,7 +436,7 @@ fn a_closure_summary_returns_to_its_binding_before_a_later_call() {
     assert_eq!(
         walker
             .slots
-            .get_in(&budget, &(None, 7))
+            .effects_in(&budget, &(None, 7))
             .unwrap()
             .unwrap()
             .ground,

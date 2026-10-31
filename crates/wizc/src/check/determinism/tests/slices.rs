@@ -9,7 +9,7 @@ fn slice_place_check(source: &str) -> Checked {
     crate::project::check_modules(&modules, 0).unwrap()
 }
 
-fn update_slice_place(budget: &dyn Budget, fixture: &Fixture) -> Result<(), CompilerError> {
+fn assign_slice_place(budget: &dyn Budget, fixture: &Fixture) -> Result<(), CompilerError> {
     let info = fixture
         .world
         .fns
@@ -188,22 +188,22 @@ fn slice_place_publication_handles_limits_and_every_abnormal_exit() {
     let fixture =
         Fixture::new("fn main() {\n var items = [1, 2, 3, 4]\n items[0..4][1..3] = [5, 6]\n}\n");
     let measured = CompilerControl::new(CompilerProfile::default());
-    update_slice_place(&measured, &fixture).unwrap();
+    assign_slice_place(&measured, &fixture).unwrap();
     let usage = measured.usage();
     let exact = limited(usage.work, usage.storage, 0);
-    update_slice_place(&exact, &fixture).unwrap();
+    assign_slice_place(&exact, &fixture).unwrap();
     assert_eq!(exact.usage(), usage);
     for budget in [
         limited(usage.work - 1, usage.storage, 0),
         limited(usage.work, usage.storage - 1, 0),
     ] {
         assert!(matches!(
-            update_slice_place(&budget, &fixture),
+            assign_slice_place(&budget, &fixture),
             Err(CompilerError::BudgetExceeded { .. })
         ));
     }
     let admissions = AdmissionBudget::new(None);
-    update_slice_place(&admissions, &fixture).unwrap();
+    assign_slice_place(&admissions, &fixture).unwrap();
     for target in 1..=admissions.seen.get() {
         for stop in [
             InjectedStop::Error,
@@ -211,12 +211,12 @@ fn slice_place_publication_handles_limits_and_every_abnormal_exit() {
             InjectedStop::Panic,
         ] {
             let budget = AdmissionBudget::new(Some((target, stop)));
-            assert_stop(stop, || update_slice_place(&budget, &fixture));
+            assert_stop(stop, || assign_slice_place(&budget, &fixture));
             assert_eq!(budget.seen.get(), target);
         }
     }
     let polls = PollBudget::new();
-    update_slice_place(&polls, &fixture).unwrap();
+    assign_slice_place(&polls, &fixture).unwrap();
     for target in 1..=polls.polls.get() {
         for stop in [
             InjectedStop::Error,
@@ -225,7 +225,7 @@ fn slice_place_publication_handles_limits_and_every_abnormal_exit() {
         ] {
             let budget = PollBudget::new();
             budget.reset(Some((target, stop)));
-            assert_stop(stop, || update_slice_place(&budget, &fixture));
+            assert_stop(stop, || assign_slice_place(&budget, &fixture));
             assert!(budget.triggered.get());
         }
     }

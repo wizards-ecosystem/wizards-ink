@@ -81,7 +81,7 @@ impl Parser<'_, '_, '_> {
     }
 }
 
-pub(super) fn build_tree(
+pub(super) fn materialize_tree(
     lexed: &Lexed,
     events: &mut [Event],
     meter: &PhaseMeter<'_>,

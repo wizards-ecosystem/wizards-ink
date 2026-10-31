@@ -237,7 +237,12 @@ impl Vm<'_> {
         Heap::from_values((0..count).map(|offset| self.take_reg(base, start + offset)))
     }
 
-    pub(super) fn make_closure(&mut self, frame: usize, body: BodyId, captures: u32) -> Value {
+    pub(super) fn materialize_closure(
+        &mut self,
+        frame: usize,
+        body: BodyId,
+        captures: u32,
+    ) -> Value {
         let info = self.program.body(body);
         let (module, site) = info.site.expect("a closure body knows its site");
         let sources = self.program.captures[captures as usize].clone();

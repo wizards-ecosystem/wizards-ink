@@ -94,7 +94,7 @@ impl<'paths> Workspace<'paths> {
     }
 
     #[cfg(test)]
-    pub(crate) fn build_canonical_formula(
+    pub(crate) fn emit_canonical_formula(
         &mut self,
         budget: &dyn Budget,
         always: bool,

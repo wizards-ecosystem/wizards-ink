@@ -471,12 +471,12 @@ impl<'slots> State<'slots> {
 
     pub(super) fn contains(&self, budget: &dyn Budget, slot: u32) -> Result<bool> {
         budget.lookup(4)?;
-        Ok(self.get_raw(slot).is_some())
+        Ok(self.raw_status(slot).is_some())
     }
 
     pub(super) fn get(&self, budget: &dyn Budget, slot: u32) -> Result<Option<&Status<'slots>>> {
         budget.lookup(4)?;
-        Ok(self.get_raw(slot))
+        Ok(self.raw_status(slot))
     }
 
     pub(super) fn get_mut(
@@ -485,7 +485,7 @@ impl<'slots> State<'slots> {
         slot: u32,
     ) -> Result<Option<&mut Status<'slots>>> {
         budget.lookup(4)?;
-        Ok(self.get_mut_raw(slot))
+        Ok(self.raw_status_mut(slot))
     }
 
     pub(super) fn insert(
@@ -504,7 +504,7 @@ impl<'slots> State<'slots> {
     }
 
     pub(super) fn remove(&mut self, budget: &dyn Budget, slot: u32) -> Result<()> {
-        let Some(status) = self.get_raw(slot) else {
+        let Some(status) = self.raw_status(slot) else {
             budget.poll()?;
             return Ok(());
         };
@@ -539,11 +539,11 @@ impl<'slots> State<'slots> {
         retire::finish(budget, self.slots, Ok(()))
     }
 
-    fn get_raw(&self, slot: u32) -> Option<&Status<'slots>> {
+    fn raw_status(&self, slot: u32) -> Option<&Status<'slots>> {
         self.slots.get(slot as usize).and_then(Option::as_ref)
     }
 
-    fn get_mut_raw(&mut self, slot: u32) -> Option<&mut Status<'slots>> {
+    fn raw_status_mut(&mut self, slot: u32) -> Option<&mut Status<'slots>> {
         self.slots.get_mut(slot as usize).and_then(Option::as_mut)
     }
 }

@@ -249,20 +249,20 @@ fn the_tree_pass_is_charged_and_observes_cancellation() {
         ]
     };
     let (result, usage) = with_test_meter(limits(6, 384), "", |meter, _| {
-        build_tree(&lexed, &mut events(), meter)
+        materialize_tree(&lexed, &mut events(), meter)
     });
     assert_eq!(result.unwrap().nodes.len(), 1);
     assert_eq!(usage.work, 6);
     assert_eq!(usage.storage, 384);
     let limited = limits(5, 384);
     let (result, _) = with_test_meter(limited, "", |meter, _| {
-        build_tree(&lexed, &mut events(), meter)
+        materialize_tree(&lexed, &mut events(), meter)
     });
     assert_eq!(result.unwrap_err(), budget(limited));
 
     let (result, usage) = with_test_meter(limits(6, 384), "", |meter, control| {
         assert!(control.cancel_handle().cancel());
-        build_tree(&lexed, &mut events(), meter)
+        materialize_tree(&lexed, &mut events(), meter)
     });
     assert_eq!(result.unwrap_err(), CompilerError::Cancelled);
     assert_eq!(usage, CompilerUsage::default());
@@ -283,7 +283,7 @@ fn forward_parents_open_the_outermost_wrapper_first() {
             parser.advance()?;
             closed = parser.close(field, FieldExpr)?;
         }
-        build_tree(&lexed, &mut parser.events, meter)
+        materialize_tree(&lexed, &mut parser.events, meter)
     });
     let tree = result.unwrap();
     let root = &tree.nodes[tree.root.0 as usize];

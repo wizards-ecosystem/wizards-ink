@@ -772,7 +772,7 @@ impl ArenaStore {
             .counts
     }
 
-    pub(super) fn create_root(&self, budget: &dyn Budget) -> Result<RootHandle, CompilerError> {
+    pub(super) fn open_root(&self, budget: &dyn Budget) -> Result<RootHandle, CompilerError> {
         self.lease(budget)?.roots.create(budget)
     }
 

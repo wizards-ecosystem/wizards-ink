@@ -95,7 +95,7 @@ fn capture_evaluation_transaction(
     assert!(Arc::ptr_eq(first.lookup_owner(1), second.lookup_owner(1)));
     assert!(first.valid(budget, checked.world(), &catalog)?);
     assert!(second.valid(budget, checked.world(), &catalog)?);
-    catalog.update_constant(budget, checked.world(), 0, &crate::check::types::Ty::Int)?;
+    catalog.replace_constant(budget, checked.world(), 0, &crate::check::types::Ty::Int)?;
     assert!(!first.valid(budget, checked.world(), &catalog)?);
     assert!(!second.valid(budget, checked.world(), &catalog)?);
     retire::finish(budget, first, Ok(()))?;
@@ -154,7 +154,7 @@ fn request_evaluations_compare_colliding_full_keys_and_reset_constant_proofs() {
         })
         .unwrap();
     catalog
-        .update_constant(&budget, checked.world(), 0, &crate::check::types::Ty::Int)
+        .replace_constant(&budget, checked.world(), 0, &crate::check::types::Ty::Int)
         .unwrap();
     assert!(weak.upgrade().is_none());
     let current = outline::Version::share(
@@ -438,7 +438,7 @@ fn request_catalog_mapping_follows_constant_replacement_and_collision_checks() {
     )
     .unwrap();
     catalog
-        .update_constant(&budget, checked.world(), 0, &crate::check::types::Ty::Int)
+        .replace_constant(&budget, checked.world(), 0, &crate::check::types::Ty::Int)
         .unwrap();
     let current = catalog.find_shared(&budget, &key).unwrap().unwrap();
     assert!(!Arc::ptr_eq(&previous, current));
@@ -534,8 +534,7 @@ fn initial_catalogs_reuse_only_live_world_coordinates_and_complete_initial_types
         .collect::<Vec<_>>();
     let budget = CompilerControl::new(CompilerProfile::default());
     let mut catalog =
-        outline::Catalog::create_bound(&budget, &checked.world, &sources, &checked.const_tys)
-            .unwrap();
+        outline::Catalog::new_bound(&budget, &checked.world, &sources, &checked.const_tys).unwrap();
     let coordinates =
         Coordinates::create(&budget, checked.world(), &catalog.keys, &sources).unwrap();
     let data = coordinates.share_data(&budget).unwrap();
@@ -556,7 +555,7 @@ fn initial_catalogs_reuse_only_live_world_coordinates_and_complete_initial_types
     )
     .unwrap();
     catalog
-        .update_constant(&budget, checked.world(), constant, &Ty::Int)
+        .replace_constant(&budget, checked.world(), constant, &Ty::Int)
         .unwrap();
     assert!(
         !original
@@ -577,7 +576,7 @@ fn initial_catalogs_reuse_only_live_world_coordinates_and_complete_initial_types
         reused.find_shared(&budget, &key).unwrap().unwrap()
     ));
     reused
-        .update_constant(&budget, checked.world(), constant, &Ty::Int)
+        .replace_constant(&budget, checked.world(), constant, &Ty::Int)
         .unwrap();
     assert!(!Arc::ptr_eq(
         &original,
@@ -691,13 +690,13 @@ fn initial_catalog_construction_capture_and_reuse_have_exact_abnormal_boundaries
     let world = Arc::new(crate::check::world::World::default());
     let setup = CompilerControl::new(CompilerProfile::default());
     let types = vec![Ty::Bool, Ty::List(Box::new(Ty::Int))];
-    let original = outline::Catalog::create_bound(&setup, &world, &[], &types).unwrap();
+    let original = outline::Catalog::new_bound(&setup, &world, &[], &types).unwrap();
     let coordinates = Coordinates::create(&setup, &world, &original.keys, &[]).unwrap();
     let data = coordinates.share_data(&setup).unwrap();
     for bound in [true, false] {
         let exercise = |budget: &dyn Budget| {
             let catalog = if bound {
-                outline::Catalog::create_bound(budget, &world, &[], &types)?
+                outline::Catalog::new_bound(budget, &world, &[], &types)?
             } else {
                 outline::Catalog::create(budget, &world, &[], &types)?
             };
@@ -792,8 +791,7 @@ fn initial_catalog_request_replacements_preserve_versions_on_all_abnormal_exits(
         .collect::<Vec<_>>();
     let setup = CompilerControl::new(CompilerProfile::default());
     let catalog =
-        outline::Catalog::create_bound(&setup, &checked.world, &sources, &checked.const_tys)
-            .unwrap();
+        outline::Catalog::new_bound(&setup, &checked.world, &sources, &checked.const_tys).unwrap();
     let coordinates =
         Coordinates::create(&setup, checked.world(), &catalog.keys, &sources).unwrap();
     let data = coordinates.share_data(&setup).unwrap();
@@ -813,7 +811,7 @@ fn initial_catalog_request_replacements_preserve_versions_on_all_abnormal_exits(
         let mut request = captured
             .reuse(budget, checked.world(), &data, &checked.const_tys)?
             .unwrap();
-        request.update_constant(budget, checked.world(), constant, &Ty::Int)?;
+        request.replace_constant(budget, checked.world(), constant, &Ty::Int)?;
         assert!(!Arc::ptr_eq(
             original,
             request.find_shared(budget, key)?.unwrap()
@@ -823,7 +821,7 @@ fn initial_catalog_request_replacements_preserve_versions_on_all_abnormal_exits(
                 .outline
                 .same(budget, &request.find_shared(budget, key)?.unwrap().outline)?
         );
-        request.update_constant(budget, checked.world(), constant, &Ty::Bool)?;
+        request.replace_constant(budget, checked.world(), constant, &Ty::Bool)?;
         assert!(
             original
                 .outline

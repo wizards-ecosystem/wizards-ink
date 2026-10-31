@@ -125,7 +125,7 @@ pub(super) struct ScopedRoot {
 
 impl ScopedRoot {
     pub(super) fn new(store: Arc<ArenaStore>, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        let root = store.create_root(budget)?;
+        let root = store.open_root(budget)?;
         Ok(Self { store, root })
     }
 

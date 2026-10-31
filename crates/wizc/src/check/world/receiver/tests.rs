@@ -282,7 +282,7 @@ fn builtin_id(world: &World, kind: Builtin) -> BuiltinId {
     BuiltinId(u32::try_from(index).expect("builtin index"))
 }
 
-fn build_and_retire_set_bounds(
+fn resolve_and_retire_set_bounds(
     world: &World,
     budget: &dyn Budget,
 ) -> std::result::Result<(), CompilerError> {
@@ -353,7 +353,7 @@ fn candidate_owners_prepay_cancellation_during_allocation() {
 fn builtin_bounds_own_every_construction_and_retirement_abnormal_exit() {
     let world = World::new();
     let trace = StopBudget::new(None);
-    assert_eq!(build_and_retire_set_bounds(&world, &trace), Ok(()));
+    assert_eq!(resolve_and_retire_set_bounds(&world, &trace), Ok(()));
     assert_eq!(trace.admitted.borrow().as_slice(), &[1; 10]);
     assert_eq!(trace.polls.get(), 23);
     assert_eq!(trace.control.usage().work, 71);
@@ -364,7 +364,7 @@ fn builtin_bounds_own_every_construction_and_retirement_abnormal_exit() {
             let world = World::new();
             let budget = StopBudget::new(Some((target, stop)));
             assert_unit_stopped(&budget, stop, || {
-                build_and_retire_set_bounds(&world, &budget)
+                resolve_and_retire_set_bounds(&world, &budget)
             });
         }
     }

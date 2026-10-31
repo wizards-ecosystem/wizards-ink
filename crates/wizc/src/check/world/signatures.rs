@@ -599,7 +599,7 @@ impl World {
         for update in &conformances {
             self.report_missing_implementations(meter, update, diagnostics)?;
         }
-        let (variants, variant_storage) = build_bare_variants(meter, bare_variants)?;
+        let (variants, variant_storage) = prepare_bare_variants(meter, bare_variants)?;
         for (id, _) in &structs {
             prepare_field_vector_drop(&self.structs[id.0 as usize].fields, meter)?;
         }
@@ -764,7 +764,7 @@ fn prepare_signature_checks_drop<M: Materializer>(
     Ok(())
 }
 
-fn build_bare_variants<M: Producer>(
+fn prepare_bare_variants<M: Producer>(
     meter: &M,
     mut entries: Vec<BareVariantEntry>,
 ) -> Result<PreparedBareVariants, M::Error> {

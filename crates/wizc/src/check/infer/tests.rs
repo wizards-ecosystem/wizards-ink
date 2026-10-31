@@ -177,7 +177,7 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
                 .unwrap();
             checker
                 .bodies
-                .update_in(
+                .modify_in(
                     |bodies| &mut bodies[0].loop_depth,
                     |depth| {
                         *depth += 1;

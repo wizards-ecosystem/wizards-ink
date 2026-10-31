@@ -524,7 +524,7 @@ impl<'budget> Walk<'budget> {
         self.diagnostics.push(self.budget, diagnostic)
     }
 
-    fn make_drop(&self, slot: u32, status: &Status<'budget>) -> Result<Drop> {
+    fn admit_drop(&self, slot: u32, status: &Status<'budget>) -> Result<Drop> {
         let moved = match &status.ownership {
             Ownership::Live { moved } => moved.copied_paths(self.budget)?,
             Ownership::Borrowed => empty_path_list(self.budget)?,
@@ -720,7 +720,7 @@ impl<'budget> Walk<'budget> {
             if !matches!(status.ownership, Ownership::Live { .. }) {
                 continue;
             }
-            push_drop(self.budget, &mut drops, self.make_drop(*slot, status)?)?;
+            push_drop(self.budget, &mut drops, self.admit_drop(*slot, status)?)?;
         }
         reverse(self.budget, &mut drops)?;
         if !drops.is_empty() {
@@ -784,7 +784,7 @@ impl<'budget> Walk<'budget> {
                         .state
                         .get(self.budget, *slot)?
                         .expect("known live slot");
-                    push_drop(self.budget, &mut live, self.make_drop(*slot, status)?)?;
+                    push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
                     push_scalar(self.budget, &mut covered, &mut covered_capacity, || *slot)?;
                 }
                 Some(Ownership::Maybe { at }) => {
@@ -852,7 +852,7 @@ impl<'budget> Walk<'budget> {
                 status.ownership,
                 Ownership::Live { .. } | Ownership::Borrowed
             ) {
-                push_drop(self.budget, &mut live, self.make_drop(*slot, status)?)?;
+                push_drop(self.budget, &mut live, self.admit_drop(*slot, status)?)?;
             }
         }
         reverse(self.budget, &mut live)?;
@@ -1858,7 +1858,7 @@ impl<'budget> Walk<'budget> {
                 }
                 if self.linear_parts_moved(moved, status.ty, path)? {
                     if moved.has_strict_descendant(self.budget, path)? {
-                        let residue = self.make_drop(slot, status)?;
+                        let residue = self.admit_drop(slot, status)?;
                         let mut drops = empty_drop_list(self.budget)?;
                         push_drop(self.budget, &mut drops, residue)?;
                         self.drops.set(self.budget, span, drops)?;

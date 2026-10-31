@@ -127,7 +127,7 @@ fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
         assert_eq!(facts.channels.len, 2);
         assert_eq!(facts.unknown.len, 1);
 
-        let formula = workspace.build_canonical_formula(budget, false, &[1, 2])?;
+        let formula = workspace.emit_canonical_formula(budget, false, &[1, 2])?;
         assert_eq!(workspace.formula_params(workspace.formula(formula)), [1, 2]);
         Ok(())
     })();
