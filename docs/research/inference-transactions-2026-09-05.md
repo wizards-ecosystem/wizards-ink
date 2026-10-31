@@ -49,7 +49,7 @@ they require after the transaction has closed.
 
 ## Retained checks
 
-The [checker transaction tests](../../crates/wizc/src/check/infer_tests.rs) compare every
+The [checker transaction tests](../../crates/wizc/src/check/infer/tests.rs) compare every
 declared checker field with a separately initialized checker. The comparison is generated
 from the state declaration, and complete `ModuleTables` values compare structurally,
 including diagnostics, inferred and resolved types, bindings, bodies, closures, and

@@ -3,11 +3,13 @@ use std::path::PathBuf;
 use crate::compiler_control::CompilerError;
 
 #[cfg(unix)]
-#[path = "directory/unix.rs"]
-mod platform;
+mod unix;
+#[cfg(unix)]
+use unix as platform;
 #[cfg(windows)]
-#[path = "directory/windows.rs"]
-mod platform;
+mod windows;
+#[cfg(windows)]
+use windows as platform;
 
 #[cfg(not(any(unix, windows)))]
 compile_error!("source directory access requires a Unix or Windows target");

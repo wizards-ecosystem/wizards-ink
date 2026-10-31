@@ -1,4 +1,3 @@
-#[path = "reference.rs"]
 mod reference;
 
 use crate::vm::code::{Mode as OperandMode, Operand, Place};

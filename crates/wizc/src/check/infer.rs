@@ -66,10 +66,6 @@ use crate::compiler_control::materialize::{
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
-#[cfg(test)]
-#[path = "infer_tests.rs"]
-mod tests;
-
 pub fn check_fn_body(
     request: &CompilerRequest,
     world: &World,
@@ -1276,3 +1272,6 @@ impl<'a> Checker<'a> {
         Ok(values.into_inner())
     }
 }
+
+#[cfg(test)]
+mod tests;
