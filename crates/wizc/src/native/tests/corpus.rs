@@ -1,6 +1,5 @@
 use super::*;
 
-/// The module function index of every helper call on a cycle of `function`.
 fn helper_calls_in_loops(function: &cranelift::codegen::ir::Function) -> Vec<u32> {
     use cranelift::codegen::flowgraph::ControlFlowGraph;
     use cranelift::codegen::ir::{ExternalName, InstructionData};

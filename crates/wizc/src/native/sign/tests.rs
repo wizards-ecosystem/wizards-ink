@@ -80,8 +80,7 @@ fn scalar_results(code: &[Op]) -> Vec<Option<ScalarType>> {
         .collect()
 }
 
-/// A body over the integer subset: `params` leading registers are incoming,
-/// `bools` hold `Bool`, every other register holds `Int`.
+/// `params` leading registers are incoming, `bools` hold `Bool`, every other register holds `Int`.
 pub(super) fn integer_program(
     code: Vec<Op>,
     registers: u32,
@@ -195,9 +194,7 @@ fn divide(lhs: i64, rhs: i64, remainder: bool) -> Result<i64, Exit> {
     Ok(if remainder { lhs % rhs } else { lhs / rhs })
 }
 
-/// One instruction of the integer subset with the VM's trapping semantics: a
-/// trap completes the execution, and a `Call` is handed back so the caller can
-/// fork over what it may write.
+/// A trap completes the execution; a `Call` is handed back so the caller can fork over what it may write.
 pub(super) fn step(op: Op, machine: &mut Machine) -> Result<Option<(Reg, Reg, u32, u32)>, Exit> {
     let regs = &mut machine.regs;
     let mut next = machine.pc + 1;

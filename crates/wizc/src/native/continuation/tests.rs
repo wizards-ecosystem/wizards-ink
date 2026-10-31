@@ -21,9 +21,7 @@ const LINEAR_TEMPLATE: &str = include_str!(
     "../../../tests/fixtures/embedded/templates/memory/a_tree_loop_that_outlives_its_quantum_stays_linear-01.wzi"
 );
 
-/// What a run through the VM shows, and the capacity of the largest tree
-/// arena buffer its native program got back. Without the arena handoff every
-/// resume starts a fresh arena, so no arena outgrows one quantum's trees.
+/// Without the arena handoff every resume starts a fresh arena, so no arena outgrows one quantum's trees.
 #[derive(PartialEq, Eq, Debug)]
 struct Run {
     stdout: String,
@@ -234,8 +232,6 @@ fn agreed(source: &str, profile: ExecutionProfile) -> Run {
     native
 }
 
-/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
-/// calls `run` there.
 #[inline(never)]
 fn below(stop: usize, run: &mut dyn FnMut()) {
     let pad = [0_u8; 4096];
@@ -445,8 +441,7 @@ fn native_traps_export_current_register_ownership() {
     };
     assert_eq!(value.as_slice().as_ptr(), storage);
     assert!(matches!(value.as_slice(), [GuestValue::Int(11)]));
-    // Nothing resumes at a trap, so its scalar operand and its destination
-    // stay unpublished; only owners reach the unwind.
+    // Nothing resumes at a trap; only owners reach the unwind.
     assert!(matches!(frame.slots[2], NativeSlot::Uninit));
     assert!(matches!(frame.slots[3], NativeSlot::Uninit));
     depth.retire(root);
@@ -1005,14 +1000,11 @@ fn a_cancelled_task_with_a_suspended_tree_loop_unwinds_in_its_arena() {
         failure.starts_with("panic: child failed after 199990000\n"),
         "{failure}"
     );
-    // Without the handoff one quantum's links fit a 4,096-field buffer, and a
-    // finished chain needs 2,000,001 fields.
+    // Without the handoff one quantum's links fit a 4,096-field buffer; a finished chain needs 2,000,001.
     assert!((8_000..2_000_000).contains(&run.arena_capacity), "{run:?}");
 }
 
-/// A spawn a zero allowance refuses: a host entry with a transferred resource
-/// is refused, its exempt close runs a native spawning loop, and the loop's
-/// first spawn refuses the prepared child's root before anything is published.
+/// A host entry's exempt close runs a spawning loop whose first spawn refuses the child's root.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
@@ -1101,10 +1093,6 @@ fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
     assert_eq!(transitions.spawn_exits, 1, "{transitions:?}");
 }
 
-/// Staging checks both windows a direct call hands over. A callee window
-/// outside the entry's direct-call windows fails the chunk before any permit
-/// is taken or any frame changes; a window inside them stages the call and
-/// admits its one permit.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
@@ -1161,13 +1149,7 @@ fn stage_call_refuses_a_window_outside_the_direct_call_windows() {
     assert_eq!(depth.active(), 0);
 }
 
-/// A captured variable lives in a cell register that a native region carries
-/// from its entry to the VM: a resume entry keeps the cell's own tag, not the
-/// scalar kind of what the cell holds, so the VM reads the callback's update.
-/// Every native entry of `main` lies after its call to `run`, and the native run
-/// starts one region and exports one state to a VM frame. Only `main`'s region
-/// exports here (`first`'s returns owning nothing, and `run` and the callback
-/// have no entry), so compiled code resumed `main` after the callback.
+/// A resume entry keeps the cell's own tag, so the VM reads the callback's update; only `main`'s region exports here.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_cell_register_keeps_its_cell_across_a_native_region() {
@@ -1218,11 +1200,7 @@ fn a_cell_register_keeps_its_cell_across_a_native_region() {
     );
 }
 
-/// The VM runs a `match` whose value is a call's argument and native code
-/// starts at the call, so the argument comes from the VM's frame; the callee
-/// then overflows on the selected arm's value and traps as on the VM. Typed by
-/// the match's unreachable last write, the argument reached the callee as 0,
-/// which does not overflow.
+/// Typed by the match's unreachable last write, the argument would reach the callee as 0 and not overflow.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_matched_call_argument_that_overflows_traps_like_the_vm() {
@@ -1238,14 +1216,7 @@ fn a_matched_call_argument_that_overflows_traps_like_the_vm() {
     assert_eq!((natively.stdout, natively.failure), (vm.stdout, vm.failure));
 }
 
-/// The helpers a direct frame calls run at the stack floor with room to spare:
-/// tree construction, field projection, variant tests and releases in a
-/// recursive build and sum, and `stage_call` when a 297-deep chain yields in its
-/// innermost loop. Each program starts ever closer to the thread's low bound
-/// plus the reserve, 2 KiB at a time, until its direct calls stop; the last run
-/// that still made direct calls made them down to the floor, and each run
-/// matches the VM. A reserve without its guard and helper headroom overflows
-/// here instead (the evidence's `c7-headroom` control).
+/// Each program starts 2 KiB closer to the low bound plus the reserve until its direct calls stop.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn helpers_called_at_the_stack_floor_fit_in_the_reserve() {

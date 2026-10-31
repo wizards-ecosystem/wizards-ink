@@ -1,7 +1,6 @@
 use super::*;
 
-/// `for r0 in 0..5 { body }` with `r2` free for the body; writeback table 1
-/// writes the index back and table 2 the limit.
+/// `for r0 in 0..5 { body }`; writeback table 1 writes the index back and table 2 the limit.
 fn counting_loop(body: Vec<Op>) -> Program {
     let mut code = vec![Op::Int(0, 0), Op::Int(1, 5), Op::JumpIfIntGe(0, 1, 0)];
     code.extend(body);

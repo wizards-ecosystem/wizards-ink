@@ -42,8 +42,6 @@ use super::registers::{abnormal_cleanup_publication, initialized_registers, pres
 use super::sign::SignFacts;
 use super::tasks::{NativeScalarClosure, NativeTaskArena};
 
-/// Programs whose loops existing tests run with unchecked list accesses,
-/// relative to this crate.
 pub(super) const ELIDING_PROGRAMS: [&str; 4] = [
     "../../benchmarks/memory/cow_unique.wzi",
     "tests/fixtures/embedded/programs/vm/native_regions_mutate_unique_integer_lists_with_exact_counters-01.wzi",

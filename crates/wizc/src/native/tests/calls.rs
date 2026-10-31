@@ -1,9 +1,6 @@
 use super::*;
 
-/// What one loop header of a generated function carries across its back
-/// edges: every block parameter, and those among them that are the same on
-/// every back edge, the same constant on every edge, or never read inside
-/// the loop.
+/// Each block parameter of a loop header, and those the same on every back edge, constant, or unread.
 #[derive(PartialEq, Eq, Debug)]
 struct Carried {
     params: usize,
@@ -301,9 +298,7 @@ fn a_hot_native_loop_carries_only_what_it_uses() {
     }
 }
 
-/// A body with 1,000 values live across its recursive call has a direct
-/// frame of several KiB: the reserve covers it, and under a smaller frame
-/// bound the body stops being direct instead.
+/// 1,000 values live across the recursive call make a direct frame of several KiB.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_direct_frame_over_the_bound_leaves_its_body_indirect() {
@@ -333,9 +328,7 @@ fn a_direct_frame_over_the_bound_leaves_its_body_indirect() {
     assert!(bounded.stack_reserve <= NATIVE_STACK_GUARD + NATIVE_HELPER_HEADROOM + 4 * 1024);
 }
 
-/// A direct call reaches its callee by absolute address: the JIT puts each
-/// function's code wherever it allocates memory, which can lie farther than
-/// a near call's 2 GiB reach once a process has compiled many programs.
+/// JIT code can lie farther than a near call's 2 GiB reach once a process has compiled many programs.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn direct_calls_reach_their_callees_at_any_distance() {
@@ -363,9 +356,6 @@ fn direct_calls_reach_their_callees_at_any_distance() {
     assert!(references > 0);
 }
 
-/// The floor is the higher of the entry's budget and the thread's reserve;
-/// a thread whose reserve does not fit below the entry, or whose bounds are
-/// unknown, makes no direct call.
 #[test]
 fn the_direct_stack_floor_keeps_the_budget_and_the_thread_reserve() {
     let low = 0x10_0000;
@@ -1546,10 +1536,15 @@ fn counted_parameter_frontiers_use_original_dictionary_erasure() {
     let checked = compile_file(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
             "tests/fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi",
         ));
-    assert!(checked.dictionary_calls.iter().any(|decl| {
-        decl.params
+    assert!(checked.dictionary_calls.iter().any(|declaration| {
+        declaration
+            .params
             .iter()
-            .zip(&checked.body(checked.fn_body(decl.function).unwrap()).params)
+            .zip(
+                &checked
+                    .body(checked.fn_body(declaration.function).unwrap())
+                    .params,
+            )
             .any(|(erased, concrete)| {
                 erased.ownership == OwnershipClass::Counted
                     && concrete.ownership == OwnershipClass::None

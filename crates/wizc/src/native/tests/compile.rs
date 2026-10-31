@@ -669,8 +669,7 @@ fn compiles_an_integer_loop() {
     );
 }
 
-/// `node` projects its struct's tree field into a register whose last
-/// assignment was an `Int`; the projection has no scalar result.
+/// `node` projects a tree field into a register last assigned an `Int`; the projection has no scalar result.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {

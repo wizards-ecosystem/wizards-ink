@@ -6,7 +6,6 @@ fn list_guards_of(program: &Program, index: usize) -> ListGuards {
     native_list_guards(body, program, &native, &SignFacts::analyze(body, program))
 }
 
-/// The native list reads and writes through an index inside a loop.
 fn loop_list_accesses(program: &Program, index: usize, guards: &ListGuards) -> Vec<usize> {
     let body = &program.bodies[index];
     let native = native_instructions(program, index);
@@ -55,9 +54,7 @@ fn loop_list_accesses(program: &Program, index: usize, guards: &ListGuards) -> V
         .collect()
 }
 
-/// Follows every native path from a resume point, tracking whether the
-/// access's guard has run since the owner was last invalidated, and returns
-/// an unchecked access some path reaches without it.
+/// An unchecked access some native path reaches without the guard since the owner was last invalidated.
 fn unguarded_access(program: &Program, compiled: &NativeProgram, index: usize) -> Option<usize> {
     let body = &program.bodies[index];
     let entries = &compiled.bodies[index].as_ref()?.entries;

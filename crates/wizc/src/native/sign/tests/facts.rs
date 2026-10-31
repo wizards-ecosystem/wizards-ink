@@ -1,7 +1,6 @@
 use super::*;
 
-/// Four arms set `r3` and meet at pc 10, arriving in reverse postorder with
-/// 1, 2, 3 and 4.
+/// Four arms set `r3` and meet at pc 10, arriving in reverse postorder with 1, 2, 3 and 4.
 fn four_arm_merge() -> Program {
     integer_program(
         vec![
