@@ -1,9 +1,10 @@
 use crate::check::types::{EnumId, StructId};
 use crate::vm::Program;
-use crate::vm::code::{Body, Callee, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+use crate::vm::code::{Body, Callee, Mode as OperandMode, Op, Reg};
 
 use super::aggregates::{PackedKind, TreeAggregate, TreeSchema};
-use super::eligibility::{DirectAbstract, fallthrough_only, selected_field};
+use super::dataflow::{local_operand, local_place};
+use super::eligibility::{fallthrough_only, selected_field};
 use super::helpers::construction_tags;
 use super::preparation::scalar_kind_at;
 use super::{NativeValue, SLOT_TREE_OBJECT, ScalarKind};
@@ -41,6 +42,30 @@ pub(super) struct FusedTreeWrapper {
     pub(super) start: Reg,
     pub(super) count: u32,
     pub(super) schema: u32,
+}
+
+#[derive(Clone, Copy)]
+enum DirectAbstract {
+    Unknown,
+    Param(u32),
+    Scalar(NativeValue),
+    EmptyTree(u32),
+    Predicate(DirectPredicate),
+}
+
+pub(super) struct AggregateConstruction {
+    dst: Reg,
+    start: Reg,
+    fields: u32,
+    kind: PackedKind,
+}
+
+#[derive(Clone)]
+struct GuardedPath {
+    pc: usize,
+    registers: Vec<DirectAbstract>,
+    locals: Vec<DirectAbstract>,
+    conditions: Vec<DirectCondition>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -82,65 +107,38 @@ pub(super) fn fused_aggregate_pairs(
     entries: &[bool],
     covered: &mut [bool],
 ) -> (Vec<Option<FusedAggregatePair>>, Vec<bool>) {
-    fn unary(op: Op) -> Option<(Reg, Reg, PackedKind)> {
-        match op {
-            Op::Call(dst, Callee::Struct(id), start, 1, 0) => {
-                Some((dst, start, PackedKind::Struct(id)))
-            }
-            Op::Call(dst, Callee::Variant(id, variant), start, 1, 0) => {
-                Some((dst, start, PackedKind::Enum(id, variant)))
-            }
-            _ => None,
-        }
-    }
-
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(2) {
-        let Some((first_dst, source, first)) = unary(body.code[pc]) else {
+        let Some(first) = unary_construction(body.code[pc]) else {
             continue;
         };
-        let Op::Assign(
-            intermediate,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(moved),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) = body.code[pc + 1]
+        let Op::Assign(intermediate, local_operand!(moved, OperandMode::Move)) = body.code[pc + 1]
         else {
             continue;
         };
-        let Some((final_dst, second_source, second)) = unary(body.code[pc + 2]) else {
+        let Some(second) = unary_construction(body.code[pc + 2]) else {
             continue;
         };
-        let mut registers = [first_dst, intermediate, final_dst, source];
+        let mut registers = [first.dst, intermediate, second.dst, first.start];
         registers.sort_unstable();
-        if moved != first_dst
-            || second_source != intermediate
+        if moved != first.dst
+            || second.start != intermediate
             || registers.windows(2).any(|pair| pair[0] == pair[1])
-            || (pc..=pc + 2).any(|at| !native[at] || covered[at])
-            || entries[pc + 1]
-            || entries[pc + 2]
-            || !fallthrough_only(body, pc + 1)
-            || !fallthrough_only(body, pc + 2)
+            || !run_can_fuse(body, native, entries, covered, pc)
         {
             continue;
         }
         fused[pc] = Some(FusedAggregatePair {
-            first_dst,
+            first_dst: first.dst,
             intermediate,
-            final_dst,
-            source,
-            first,
-            second,
+            final_dst: second.dst,
+            source: first.start,
+            first: first.kind,
+            second: second.kind,
         });
         covered[pc..=pc + 2].fill(true);
-        skipped[pc + 1] = true;
-        skipped[pc + 2] = true;
+        skipped[pc + 1..=pc + 2].fill(true);
     }
     (fused, skipped)
 }
@@ -153,48 +151,44 @@ pub(super) fn collect_tree_schemas(
     let mut schema_tags = Vec::new();
     for (body, kinds) in program.bodies.iter().zip(body_kinds) {
         for (pc, op) in body.code.iter().copied().enumerate() {
-            let Some((_, start, fields, kind)) = aggregate_construction(op, program) else {
+            let Some(construction) = aggregate_construction(op, program) else {
                 continue;
             };
-            let tags = construction_tags(body, program, kinds, pc, start, fields);
-            if TreeAggregate::simple_schema(&schemas, &schema_tags, kind, &tags).is_none() {
-                schemas.push(TreeSchema::simple(kind, &tags).expect("field count fits"));
+            let tags = construction_tags(
+                body,
+                program,
+                kinds,
+                pc,
+                construction.start,
+                construction.fields,
+            );
+            if TreeAggregate::simple_schema(&schemas, &schema_tags, construction.kind, &tags)
+                .is_none()
+            {
+                schemas
+                    .push(TreeSchema::simple(construction.kind, &tags).expect("field count fits"));
                 schema_tags.push(tags);
             }
         }
     }
     for (body, kinds) in program.bodies.iter().zip(body_kinds) {
         for (pc, ops) in body.code.windows(3).enumerate() {
-            let Some((inner_dst, inner_start, inner_fields, inner_kind)) =
-                aggregate_construction(ops[0], program)
-            else {
+            let Some(inner) = aggregate_construction(ops[0], program) else {
                 continue;
             };
-            let Op::Assign(
-                intermediate,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(moved),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            ) = ops[1]
-            else {
+            let Op::Assign(intermediate, local_operand!(moved, OperandMode::Move)) = ops[1] else {
                 continue;
             };
-            let Some((_, outer_start, 1, outer_kind)) = aggregate_construction(ops[2], program)
-            else {
+            let Some(outer) = aggregate_construction(ops[2], program) else {
                 continue;
             };
-            if moved != inner_dst || outer_start != intermediate {
+            if outer.fields != 1 || moved != inner.dst || outer.start != intermediate {
                 continue;
             }
-            let tags = construction_tags(body, program, kinds, pc, inner_start, inner_fields);
-            let inner = TreeAggregate::simple_schema(&schemas, &schema_tags, inner_kind, &tags)
+            let tags = construction_tags(body, program, kinds, pc, inner.start, inner.fields);
+            let simple = TreeAggregate::simple_schema(&schemas, &schema_tags, inner.kind, &tags)
                 .expect("simple tree schema was collected first");
-            let schema = TreeSchema::wrapper(outer_kind, inner);
+            let schema = TreeSchema::wrapper(outer.kind, simple);
             if !schemas.contains(&schema) {
                 schemas.push(schema);
                 schema_tags.push(vec![SLOT_TREE_OBJECT as u8]);
@@ -221,84 +215,62 @@ pub(super) fn fused_tree_wrappers(
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len().saturating_sub(2) {
-        let Some((inner_dst, start, count, inner_kind)) =
-            aggregate_construction(body.code[pc], program)
+        let Some(inner) = aggregate_construction(body.code[pc], program) else {
+            continue;
+        };
+        let Op::Assign(intermediate, local_operand!(moved, OperandMode::Move)) = body.code[pc + 1]
         else {
             continue;
         };
-        let Op::Assign(
-            intermediate,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(moved),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) = body.code[pc + 1]
-        else {
+        let Some(outer) = aggregate_construction(body.code[pc + 2], program) else {
             continue;
         };
-        let Some((final_dst, outer_start, 1, outer_kind)) =
-            aggregate_construction(body.code[pc + 2], program)
-        else {
-            continue;
-        };
-        let outputs = [inner_dst, intermediate, final_dst];
-        if moved != inner_dst
-            || outer_start != intermediate
+        let outputs = [inner.dst, intermediate, outer.dst];
+        if outer.fields != 1
+            || moved != inner.dst
+            || outer.start != intermediate
             || outputs[0] == outputs[1]
             || outputs[0] == outputs[2]
             || outputs[1] == outputs[2]
-            || (start..start + count).any(|reg| outputs.contains(&reg))
-            || (pc..=pc + 2).any(|at| !native[at] || covered[at])
-            || entries[pc + 1]
-            || entries[pc + 2]
-            || !fallthrough_only(body, pc + 1)
-            || !fallthrough_only(body, pc + 2)
+            || (inner.start..inner.start + inner.fields).any(|reg| outputs.contains(&reg))
+            || !run_can_fuse(body, native, entries, covered, pc)
         {
             continue;
         }
-        let tags = construction_tags(body, program, kinds, pc, start, count);
-        let inner = TreeAggregate::simple_schema(schemas, schema_tags, inner_kind, &tags)
+        let tags = construction_tags(body, program, kinds, pc, inner.start, inner.fields);
+        let simple = TreeAggregate::simple_schema(schemas, schema_tags, inner.kind, &tags)
             .expect("inner tree schema exists");
-        let expected = TreeSchema::wrapper(outer_kind, inner);
+        let expected = TreeSchema::wrapper(outer.kind, simple);
         let schema = schemas
             .iter()
             .position(|candidate| *candidate == expected)
             .and_then(|schema| u32::try_from(schema).ok())
             .expect("fused tree schema exists");
         fused[pc] = Some(FusedTreeWrapper {
-            inner_dst,
+            inner_dst: inner.dst,
             intermediate,
-            final_dst,
-            start,
-            count,
+            final_dst: outer.dst,
+            start: inner.start,
+            count: inner.fields,
             schema,
         });
         covered[pc..=pc + 2].fill(true);
-        skipped[pc + 1] = true;
-        skipped[pc + 2] = true;
+        skipped[pc + 1..=pc + 2].fill(true);
     }
     (fused, skipped)
 }
 
-pub(super) fn aggregate_construction(
-    op: Op,
-    program: &Program,
-) -> Option<(Reg, Reg, u32, PackedKind)> {
+pub(super) fn aggregate_construction(op: Op, program: &Program) -> Option<AggregateConstruction> {
     match op {
-        Op::Call(dst, Callee::Struct(id), start, count, 0) => {
-            Some((dst, start, count, PackedKind::Struct(id)))
-        }
-        Op::Call(dst, Callee::Variant(id, variant), start, count, 0) => {
-            Some((dst, start, count, PackedKind::Enum(id, variant)))
-        }
         Op::VariantRef(dst, id, variant) if program.enum_variant_arity(id, variant) == Some(0) => {
-            Some((dst, 0, 0, PackedKind::Enum(id, variant)))
+            Some(AggregateConstruction {
+                dst,
+                start: 0,
+                fields: 0,
+                kind: PackedKind::Enum(id, variant),
+            })
         }
-        _ => None,
+        _ => call_construction(op),
     }
 }
 
@@ -308,29 +280,11 @@ pub(super) fn direct_guarded_returns(
     schemas: &[TreeSchema],
     schema_tags: &[Vec<u8>],
 ) -> Vec<DirectGuardedReturn> {
-    #[derive(Clone)]
-    struct State {
-        pc: usize,
-        registers: Vec<DirectAbstract>,
-        locals: Vec<DirectAbstract>,
-        conditions: Vec<DirectCondition>,
-    }
-
-    fn scalar_eq(a: DirectAbstract, b: DirectAbstract) -> Option<DirectPredicate> {
-        match (a, b) {
-            (DirectAbstract::Param(param), DirectAbstract::Scalar(value))
-            | (DirectAbstract::Scalar(value), DirectAbstract::Param(param)) => {
-                Some(DirectPredicate::ScalarEq { param, value })
-            }
-            _ => None,
-        }
-    }
-
     let mut registers = vec![DirectAbstract::Unknown; body.registers as usize];
     for param in 0..body.param_count() {
         registers[param as usize] = DirectAbstract::Param(param);
     }
-    let mut pending = vec![State {
+    let mut pending = vec![GuardedPath {
         pc: 0,
         registers,
         locals: vec![DirectAbstract::Unknown; body.registers as usize],
@@ -347,135 +301,6 @@ pub(super) fn direct_guarded_returns(
             }
             let next = state.pc + 1;
             match op {
-                Op::Int(dst, value) => {
-                    state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Int(value));
-                }
-                Op::Bool(dst, value) => {
-                    state.registers[dst as usize] =
-                        DirectAbstract::Scalar(NativeValue::Bool(value));
-                }
-                Op::Unit(dst) => {
-                    state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Unit);
-                }
-                Op::VariantRef(dst, id, variant)
-                    if program.enum_variant_arity(id, variant) == Some(0) =>
-                {
-                    let schema = TreeAggregate::simple_schema(
-                        schemas,
-                        schema_tags,
-                        PackedKind::Enum(id, variant),
-                        &[],
-                    )
-                    .expect("zero-field enum has a tree schema");
-                    state.registers[dst as usize] = DirectAbstract::EmptyTree(schema);
-                }
-                Op::Assign(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    },
-                ) => {
-                    state.registers[dst as usize] = state.registers[src as usize];
-                }
-                Op::Load(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    },
-                ) => {
-                    state.registers[dst as usize] = state.locals[src as usize];
-                }
-                Op::Assign(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    },
-                ) => {
-                    state.registers[dst as usize] = state.registers[src as usize];
-                    state.registers[src as usize] = DirectAbstract::Unknown;
-                }
-                Op::Store(
-                    Place {
-                        root: Root::Local(dst),
-                        path: 0,
-                    },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    },
-                ) => {
-                    state.locals[dst as usize] = state.registers[src as usize];
-                }
-                Op::Store(
-                    Place {
-                        root: Root::Local(dst),
-                        path: 0,
-                    },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    },
-                ) => {
-                    state.locals[dst as usize] = state.registers[src as usize];
-                    state.registers[src as usize] = DirectAbstract::Unknown;
-                }
-                Op::Load(
-                    dst,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    },
-                ) => {
-                    state.registers[dst as usize] = state.locals[src as usize];
-                    state.locals[src as usize] = DirectAbstract::Unknown;
-                }
-                Op::Eq(dst, a, b) => {
-                    state.registers[dst as usize] =
-                        scalar_eq(state.registers[a as usize], state.registers[b as usize])
-                            .map_or(DirectAbstract::Unknown, DirectAbstract::Predicate);
-                }
-                Op::IsVariant(dst, src, id, variant) => {
-                    state.registers[dst as usize] = match state.registers[src as usize] {
-                        DirectAbstract::Param(param) => {
-                            DirectAbstract::Predicate(DirectPredicate::Variant {
-                                param,
-                                id,
-                                variant,
-                            })
-                        }
-                        _ => DirectAbstract::Unknown,
-                    };
-                }
-                Op::Release(reg) => {
-                    state.registers[reg as usize] = DirectAbstract::Unknown;
-                }
                 Op::Jump(target) => {
                     state.pc = target as usize;
                     continue;
@@ -500,66 +325,19 @@ pub(super) fn direct_guarded_returns(
                     });
                 }
                 Op::Return(reg) => {
-                    let result = match state.registers[reg as usize] {
-                        DirectAbstract::Scalar(value) => DirectConstant::Scalar(value),
-                        DirectAbstract::EmptyTree(schema) => DirectConstant::EmptyTree(schema),
-                        _ => break,
-                    };
-                    let path_conditions = state.conditions.clone();
-                    let positive_variants = state
-                        .conditions
-                        .iter()
-                        .filter_map(
-                            |condition| match (&condition.predicate, condition.expected) {
-                                (DirectPredicate::Variant { param, id, variant }, true) => {
-                                    Some((*param, *id, *variant))
-                                }
-                                _ => None,
-                            },
-                        )
-                        .collect::<Vec<_>>();
-                    state.conditions.retain(|condition| {
-                        condition.expected
-                            || !matches!(
-                                &condition.predicate,
-                                DirectPredicate::Variant { param, id, variant }
-                                    if positive_variants.iter().any(
-                                        |(positive_param, positive_id, positive_variant)| {
-                                            param == positive_param
-                                                && id == positive_id
-                                                && variant != positive_variant
-                                        }
-                                    )
-                            )
-                    });
-                    let summary = DirectGuardedReturn {
-                        conditions: state.conditions,
-                        path_conditions,
-                        result,
-                    };
-                    let safe_negative_variants = summary.conditions.iter().all(|condition| {
-                        condition.expected
-                            || !matches!(condition.predicate, DirectPredicate::Variant { .. })
-                            || summary.conditions.iter().any(|positive| {
-                                positive.expected
-                                    && matches!(
-                                        (&condition.predicate, &positive.predicate),
-                                        (
-                                            DirectPredicate::Variant { param, .. },
-                                            DirectPredicate::Variant {
-                                                param: positive,
-                                                ..
-                                            }
-                                        ) if param == positive
-                                    )
-                            })
-                    });
-                    if safe_negative_variants && !summaries.contains(&summary) {
+                    if let Some(summary) =
+                        guarded_summary(state.registers[reg as usize], state.conditions)
+                        && !summaries.contains(&summary)
+                    {
                         summaries.push(summary);
                     }
                     break;
                 }
-                _ => break,
+                _ => {
+                    if !interpret_constant_op(&mut state, op, program, schemas, schema_tags) {
+                        break;
+                    }
+                }
             }
             state.pc = next;
         }
@@ -575,59 +353,6 @@ pub(super) fn fused_struct_projects(
     entries: &[bool],
     covered: &mut [bool],
 ) -> (Vec<Option<FusedStruct>>, Vec<bool>) {
-    fn scalar_shuffle(
-        body: &Body,
-        program: &Program,
-        kinds: &[Option<ScalarKind>],
-        pc: usize,
-        forbidden: [Reg; 2],
-    ) -> bool {
-        let (Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )
-        | Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )) = body.code[pc]
-        else {
-            return false;
-        };
-        !forbidden.contains(&dst)
-            && !forbidden.contains(&src)
-            && !body.cells.contains(&dst)
-            && !body.cells.contains(&src)
-            && scalar_kind_at(body, program, kinds, pc, src).is_some()
-    }
-
     let mut fused = vec![None; body.code.len()];
     let mut skipped = vec![false; body.code.len()];
     for pc in 0..body.code.len() {
@@ -640,20 +365,8 @@ pub(super) fn fused_struct_projects(
         let Some(store_pc) = pc.checked_add(1) else {
             continue;
         };
-        let Some(Op::Store(
-            Place {
-                root: Root::Local(local),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(stored),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )) = body.code.get(store_pc).copied()
+        let Some(Op::Store(local_place!(local), local_operand!(stored, OperandMode::Move))) =
+            body.code.get(store_pc).copied()
         else {
             continue;
         };
@@ -663,17 +376,8 @@ pub(super) fn fused_struct_projects(
 
         for middle in 0..=1 {
             let project_pc = pc + 2 + middle;
-            let Some(Op::Load(
-                project,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(source),
-                            path,
-                        },
-                    mode: OperandMode::Move,
-                },
-            )) = body.code.get(project_pc).copied()
+            let Some(Op::Load(project, local_operand!(source, path, OperandMode::Move))) =
+                body.code.get(project_pc).copied()
             else {
                 continue;
             };
@@ -685,8 +389,8 @@ pub(super) fn fused_struct_projects(
                 || field >= count
                 || body.code.get(release_pc) != Some(&Op::Release(local))
                 || [construct, local].contains(&project)
-                || (pc..=release_pc).any(|at| !native[at] || covered[at])
-                || (store_pc..=release_pc).any(|at| entries[at] || !fallthrough_only(body, at))
+                || (pc..=release_pc).any(|pc| !native[pc] || covered[pc])
+                || (store_pc..=release_pc).any(|pc| entries[pc] || !fallthrough_only(body, pc))
                 || (middle == 1 && !scalar_shuffle(body, program, kinds, pc + 2, [local, project]))
             {
                 continue;
@@ -708,4 +412,201 @@ pub(super) fn fused_struct_projects(
         }
     }
     (fused, skipped)
+}
+
+fn unary_construction(op: Op) -> Option<AggregateConstruction> {
+    call_construction(op).filter(|construction| construction.fields == 1)
+}
+
+fn run_can_fuse(
+    body: &Body,
+    native: &[bool],
+    entries: &[bool],
+    covered: &[bool],
+    pc: usize,
+) -> bool {
+    !((pc..=pc + 2).any(|pc| !native[pc] || covered[pc])
+        || entries[pc + 1]
+        || entries[pc + 2]
+        || !fallthrough_only(body, pc + 1)
+        || !fallthrough_only(body, pc + 2))
+}
+
+fn call_construction(op: Op) -> Option<AggregateConstruction> {
+    let Op::Call(dst, callee, start, fields, 0) = op else {
+        return None;
+    };
+    let kind = match callee {
+        Callee::Struct(id) => PackedKind::Struct(id),
+        Callee::Variant(id, variant) => PackedKind::Enum(id, variant),
+        _ => return None,
+    };
+    Some(AggregateConstruction {
+        dst,
+        start,
+        fields,
+        kind,
+    })
+}
+
+fn guarded_summary(
+    value: DirectAbstract,
+    mut conditions: Vec<DirectCondition>,
+) -> Option<DirectGuardedReturn> {
+    let result = match value {
+        DirectAbstract::Scalar(value) => DirectConstant::Scalar(value),
+        DirectAbstract::EmptyTree(schema) => DirectConstant::EmptyTree(schema),
+        _ => return None,
+    };
+    let path_conditions = conditions.clone();
+    let positive_variants = conditions
+        .iter()
+        .filter_map(
+            |condition| match (&condition.predicate, condition.expected) {
+                (DirectPredicate::Variant { param, id, variant }, true) => {
+                    Some((*param, *id, *variant))
+                }
+                _ => None,
+            },
+        )
+        .collect::<Vec<_>>();
+    conditions.retain(|condition| {
+        condition.expected
+            || !matches!(
+                &condition.predicate,
+                DirectPredicate::Variant { param, id, variant }
+                    if positive_variants.iter().any(
+                        |(positive_param, positive_id, positive_variant)| {
+                            param == positive_param
+                                && id == positive_id
+                                && variant != positive_variant
+                        }
+                    )
+            )
+    });
+    let summary = DirectGuardedReturn {
+        conditions,
+        path_conditions,
+        result,
+    };
+    let safe_negative_variants = summary.conditions.iter().all(|condition| {
+        condition.expected
+            || !matches!(condition.predicate, DirectPredicate::Variant { .. })
+            || summary.conditions.iter().any(|positive| {
+                positive.expected
+                    && matches!(
+                        (&condition.predicate, &positive.predicate),
+                        (
+                            DirectPredicate::Variant { param, .. },
+                            DirectPredicate::Variant {
+                                param: positive,
+                                ..
+                            }
+                        ) if param == positive
+                    )
+            })
+    });
+    safe_negative_variants.then_some(summary)
+}
+
+fn interpret_constant_op(
+    state: &mut GuardedPath,
+    op: Op,
+    program: &Program,
+    schemas: &[TreeSchema],
+    schema_tags: &[Vec<u8>],
+) -> bool {
+    match op {
+        Op::Int(dst, value) => {
+            state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Int(value));
+        }
+        Op::Bool(dst, value) => {
+            state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Bool(value));
+        }
+        Op::Unit(dst) => {
+            state.registers[dst as usize] = DirectAbstract::Scalar(NativeValue::Unit);
+        }
+        Op::VariantRef(dst, id, variant) if program.enum_variant_arity(id, variant) == Some(0) => {
+            let schema = TreeAggregate::simple_schema(
+                schemas,
+                schema_tags,
+                PackedKind::Enum(id, variant),
+                &[],
+            )
+            .expect("zero-field enum has a tree schema");
+            state.registers[dst as usize] = DirectAbstract::EmptyTree(schema);
+        }
+        Op::Assign(dst, local_operand!(src, OperandMode::Copy)) => {
+            state.registers[dst as usize] = state.registers[src as usize];
+        }
+        Op::Load(dst, local_operand!(src, OperandMode::Copy)) => {
+            state.registers[dst as usize] = state.locals[src as usize];
+        }
+        Op::Assign(dst, local_operand!(src, OperandMode::Move)) => {
+            state.registers[dst as usize] = state.registers[src as usize];
+            state.registers[src as usize] = DirectAbstract::Unknown;
+        }
+        Op::Store(local_place!(dst), local_operand!(src, OperandMode::Copy)) => {
+            state.locals[dst as usize] = state.registers[src as usize];
+        }
+        Op::Store(local_place!(dst), local_operand!(src, OperandMode::Move)) => {
+            state.locals[dst as usize] = state.registers[src as usize];
+            state.registers[src as usize] = DirectAbstract::Unknown;
+        }
+        Op::Load(dst, local_operand!(src, OperandMode::Move)) => {
+            state.registers[dst as usize] = state.locals[src as usize];
+            state.locals[src as usize] = DirectAbstract::Unknown;
+        }
+        Op::Eq(dst, left, right) => {
+            state.registers[dst as usize] = scalar_eq(
+                state.registers[left as usize],
+                state.registers[right as usize],
+            )
+            .map_or(DirectAbstract::Unknown, DirectAbstract::Predicate);
+        }
+        Op::IsVariant(dst, src, id, variant) => {
+            state.registers[dst as usize] = match state.registers[src as usize] {
+                DirectAbstract::Param(param) => {
+                    DirectAbstract::Predicate(DirectPredicate::Variant { param, id, variant })
+                }
+                _ => DirectAbstract::Unknown,
+            };
+        }
+        Op::Release(reg) => {
+            state.registers[reg as usize] = DirectAbstract::Unknown;
+        }
+        _ => return false,
+    }
+    true
+}
+
+fn scalar_shuffle(
+    body: &Body,
+    program: &Program,
+    kinds: &[Option<ScalarKind>],
+    pc: usize,
+    forbidden: [Reg; 2],
+) -> bool {
+    let (Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
+    | Op::Load(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
+    | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Copy | OperandMode::Move))) =
+        body.code[pc]
+    else {
+        return false;
+    };
+    !forbidden.contains(&dst)
+        && !forbidden.contains(&src)
+        && !body.cells.contains(&dst)
+        && !body.cells.contains(&src)
+        && scalar_kind_at(body, program, kinds, pc, src).is_some()
+}
+
+fn scalar_eq(left: DirectAbstract, right: DirectAbstract) -> Option<DirectPredicate> {
+    match (left, right) {
+        (DirectAbstract::Param(param), DirectAbstract::Scalar(value))
+        | (DirectAbstract::Scalar(value), DirectAbstract::Param(param)) => {
+            Some(DirectPredicate::ScalarEq { param, value })
+        }
+        _ => None,
+    }
 }

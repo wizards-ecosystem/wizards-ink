@@ -1,7 +1,7 @@
 use crate::vm::Program;
-use crate::vm::code::{Body, Callee, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+use crate::vm::code::{Body, Callee, Mode as OperandMode, Op, Reg};
 
-use super::dataflow::{kills, op_successors};
+use super::dataflow::{kills, local_operand, local_place, op_successors};
 use super::eligibility::list_index;
 use super::preparation::borrowed_list_origin;
 use super::regions::loop_regions;
@@ -14,9 +14,7 @@ pub(super) struct ListGuard {
     pub(super) minimum_len: u64,
 }
 
-/// The unchecked list accesses of a body and the guards that license them.
-/// A loop region is a strongly connected component of the body; native code
-/// runs a region's guards wherever it enters the region.
+/// The unchecked list accesses of a body and the loop-region guards that license them.
 pub(super) struct ListGuards {
     pub(super) regions: Vec<usize>,
     /// Indexed by region.
@@ -27,9 +25,7 @@ pub(super) struct ListGuards {
     pub(super) borrows: Vec<bool>,
 }
 
-/// An access skips its checks only inside a loop region where no native
-/// instruction invalidates its owner; instructions the VM runs leave native
-/// code, which comes back only through a guarded entry.
+/// An access skips its checks only inside a loop region where no native instruction invalidates its owner.
 pub(super) fn native_list_guards(
     body: &Body,
     program: &Program,
@@ -50,40 +46,19 @@ pub(super) fn native_list_guards(
             continue;
         }
         let (owner, path, borrow) = match op {
-            Op::ReadPath(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path,
-                        },
-                    mode: OperandMode::Copy,
-                },
-            ) => {
-                let Some((at, owner)) = borrowed_list_origin(body, program, pc, src) else {
+            Op::ReadPath(_, local_operand!(src, path, OperandMode::Copy)) => {
+                let Some((borrow_pc, owner)) = borrowed_list_origin(body, program, pc, src) else {
                     continue;
                 };
-                (owner, path, Some(at))
+                (owner, path, Some(borrow_pc))
             }
-            Op::WritePath(
-                Place {
-                    root: Root::Local(owner),
-                    path,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(_),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            ) => (owner, path, None),
+            Op::WritePath(local_place!(owner, path), local_operand!(_, OperandMode::Move)) => {
+                (owner, path, None)
+            }
             _ => continue,
         };
         let region = regions[pc];
-        if members[region] < 2 || borrow.is_some_and(|at| regions[at] != region) {
+        if members[region] < 2 || borrow.is_some_and(|borrow_pc| regions[borrow_pc] != region) {
             continue;
         }
         let Some(index) = list_index(program, path) else {
@@ -95,8 +70,10 @@ pub(super) fn native_list_guards(
         else {
             continue;
         };
-        let invalidated = body.code.iter().enumerate().any(|(at, candidate)| {
-            regions[at] == region && native[at] && invalidates_list_root(*candidate, owner, program)
+        let invalidated = body.code.iter().enumerate().any(|(other_pc, candidate)| {
+            regions[other_pc] == region
+                && native[other_pc]
+                && invalidates_list_root(*candidate, owner, program)
         });
         if invalidated {
             continue;
@@ -107,8 +84,8 @@ pub(super) fn native_list_guards(
             guards[region].push(ListGuard { owner, minimum_len });
         }
         lists[pc] = Some(owner);
-        if let Some(at) = borrow {
-            borrows[at] = true;
+        if let Some(borrow_pc) = borrow {
+            borrows[borrow_pc] = true;
         }
     }
     ListGuards {
@@ -119,67 +96,40 @@ pub(super) fn native_list_guards(
     }
 }
 
-/// Whether `op` may leave `owner` other than the unique integer list its guard
-/// checked. A borrow, a place check and an element store through a list index
-/// keep the guard; any other instruction naming the owner ends it.
+/// Whether `op` may leave `owner` other than the unique integer list its guard checked.
 pub(super) fn invalidates_list_root(op: Op, owner: Reg, program: &Program) -> bool {
     match op {
-        Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Borrow,
-            },
-        ) if src == owner => dst == owner,
+        Op::Load(dst, local_operand!(src, OperandMode::Borrow)) if src == owner => dst == owner,
         Op::CheckPlace(..) => false,
-        Op::WritePath(
-            Place {
-                root: Root::Local(root),
-                path,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(value),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        ) if root == owner => {
+        Op::WritePath(local_place!(root, path), local_operand!(value, OperandMode::Move))
+            if root == owner =>
+        {
             value == owner || list_index(program, path).is_none_or(|index| index == owner)
         }
         _ => kills(op, program).contains(&owner) || native_regs(op, program).contains(&owner),
     }
 }
 
-/// Where native execution can resume: an entry, the continuation of a native
-/// call or spawn, and the target of a native jump.
+/// Where native execution can resume: entries, continuations of native calls and spawns, native jump targets.
 pub(super) fn native_resume_points(body: &Body, native: &[bool], entries: &[bool]) -> Vec<bool> {
     let mut resumable = entries.to_vec();
     for (pc, op) in body.code.iter().enumerate() {
-        if native[pc]
-            && matches!(
-                op,
-                Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0)
-            )
-        {
+        if !native[pc] {
+            continue;
+        }
+        let call = matches!(
+            op,
+            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0)
+        );
+        if call {
             resumable[pc] = true;
         }
-        if native[pc]
-            && matches!(
-                op,
-                Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..)
-            )
+        if (call || matches!(op, Op::Spawn(..)))
             && let Some(continuation) = resumable.get_mut(pc + 1)
         {
             *continuation = true;
         }
-        if native[pc]
-            && let Op::Jump(target) | Op::IncrementInt(_, target) = *op
+        if let Op::Jump(target) | Op::IncrementInt(_, target) = *op
             && let Some(target) = resumable.get_mut(target as usize)
         {
             *target = true;
@@ -188,8 +138,7 @@ pub(super) fn native_resume_points(body: &Body, native: &[bool], entries: &[bool
     resumable
 }
 
-/// The instructions where native code enters a guarded loop region: a resume
-/// point inside it, or the target of a native edge from outside it.
+/// Where native code enters a guarded loop region: a resume point inside it or a native edge from outside it.
 pub(super) fn guarded_loop_entries(
     body: &Body,
     native: &[bool],

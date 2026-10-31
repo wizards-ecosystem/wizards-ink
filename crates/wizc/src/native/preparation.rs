@@ -1,10 +1,13 @@
 use std::collections::HashSet;
 
 use crate::vm::Program;
-use crate::vm::code::{Body, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+use crate::vm::code::{Body, Mode as OperandMode, Op, Reg};
 
 use super::ScalarKind;
-use super::dataflow::{entry_reaches_without_write, reaching_writes, unique_reaching_assignment};
+use super::dataflow::{
+    entry_reaches_without_write, local_operand, local_place, reaching_writes,
+    unique_reaching_assignment,
+};
 
 type Query = (usize, Reg);
 
@@ -20,10 +23,7 @@ enum ScalarStep {
     Merge(ScalarFrame),
 }
 
-/// Each register's lifetime scalar kind as native code relies on it: the
-/// compiler's register-wide type, dropped where a copy's source is not proven
-/// to hold that kind at the copy, since the latest write in program order
-/// proves nothing where branches join (ADR-0107).
+/// Each register's scalar kind: the compiler's type, dropped where a copy's source is not proven to hold it (ADR-0107).
 pub(super) fn register_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarKind>> {
     let mut kinds: Vec<_> = body
         .scalar_types
@@ -57,10 +57,7 @@ pub(super) fn register_kinds(body: &Body, program: &Program) -> Vec<Option<Scala
     }
 }
 
-/// The scalar kind `reg` holds before `before`, from the writes that reach it or
-/// from `kinds`, register-wide kinds that `register_kinds` checked. A reaching
-/// write that does not assign `reg`, such as a consuming move or a writeback,
-/// proves nothing.
+/// The scalar kind `reg` holds before `before`; a reaching write that does not assign `reg` proves nothing.
 pub(super) fn scalar_kind_at(
     body: &Body,
     program: &Program,
@@ -76,12 +73,9 @@ pub(super) fn scalar_kind_at(
     while let Some(step) = pending.pop() {
         match step {
             ScalarStep::Enter(query @ (before, reg)) => {
-                let shape_changes = body.code.iter().copied().any(|op| {
-                    matches!(op, Op::VariantRef(dst, _, _)
-                        | Op::Call(dst, _, _, _, _) if dst == reg)
-                        || matches!(op, Op::Load(dst, Operand { place: Place { path, .. }, .. }) if dst == reg && path != 0)
-                });
-                if !shape_changes && let Some(kind) = kinds[reg as usize] {
+                if !shape_changes(body, reg)
+                    && let Some(kind) = kinds[reg as usize]
+                {
                     result = Some(kind);
                     continue;
                 }
@@ -104,7 +98,7 @@ pub(super) fn scalar_kind_at(
                 }));
             }
             ScalarStep::Definitions(mut frame) => {
-                let Some((at, op)) = frame.definitions.next() else {
+                let Some((pc, op)) = frame.definitions.next() else {
                     visiting.remove(&frame.query);
                     result = frame.found;
                     continue;
@@ -113,46 +107,13 @@ pub(super) fn scalar_kind_at(
                     return None;
                 }
                 pending.push(ScalarStep::Merge(frame));
-                result = if let Some(kind) = body.scalar_results[at] {
+                result = if let Some(kind) = body.scalar_results[pc] {
                     Some(kind.into())
                 } else if let Some((_, src)) = copied_register(op) {
-                    pending.push(ScalarStep::Enter((at, src)));
+                    pending.push(ScalarStep::Enter((pc, src)));
                     None
                 } else {
-                    match op {
-                        Op::Int(..)
-                        | Op::AddInt(..)
-                        | Op::SubInt(..)
-                        | Op::MulInt(..)
-                        | Op::DivInt(..)
-                        | Op::RemInt(..)
-                        | Op::AddIntImm(..)
-                        | Op::SubIntImm(..)
-                        | Op::MulIntImm(..)
-                        | Op::DivIntImm(..)
-                        | Op::RemIntImm(..)
-                        | Op::NegInt(..)
-                        | Op::IncrementInt(..)
-                        | Op::IterLen(..) => Some(ScalarKind::Int),
-                        Op::Float(..)
-                        | Op::AddFloat(..)
-                        | Op::SubFloat(..)
-                        | Op::MulFloat(..)
-                        | Op::DivFloat(..)
-                        | Op::RemFloat(..)
-                        | Op::NegFloat(..) => Some(ScalarKind::Float),
-                        Op::Bool(..)
-                        | Op::Not(..)
-                        | Op::Eq(..)
-                        | Op::Ne(..)
-                        | Op::Lt(..)
-                        | Op::Le(..)
-                        | Op::Gt(..)
-                        | Op::Ge(..)
-                        | Op::IsVariant(..) => Some(ScalarKind::Bool),
-                        Op::Unit(..) => Some(ScalarKind::Unit),
-                        _ => return None,
-                    }
+                    Some(produced_kind(op)?)
                 };
             }
             ScalarStep::Merge(mut frame) => {
@@ -168,50 +129,6 @@ pub(super) fn scalar_kind_at(
     result
 }
 
-/// The register a copy writes and the one it reads. The compiler types the
-/// destination by the latest write to the source in program order.
-pub(super) fn copied_register(op: Op) -> Option<(Reg, Reg)> {
-    match op {
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )
-        | Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
-            },
-        )
-        | Op::Store(
-            Place {
-                root: Root::Local(dst),
-                path: 0,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        ) => Some((dst, src)),
-        _ => None,
-    }
-}
-
 pub(super) fn borrowed_list_origin(
     body: &Body,
     program: &Program,
@@ -225,35 +142,79 @@ pub(super) fn borrowed_list_origin(
         if !visiting.insert((before, reg)) {
             return None;
         }
-        let (at, op) = unique_reaching_assignment(body, program, before, reg)?;
+        let (pc, op) = unique_reaching_assignment(body, program, before, reg)?;
         match op {
-            Op::Load(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(owner),
-                            path: 0,
-                        },
-                    mode: OperandMode::Borrow,
-                },
-            ) => return Some((at, owner)),
-            Op::Assign(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            ) => {
-                before = at;
+            Op::Load(_, local_operand!(owner, OperandMode::Borrow)) => return Some((pc, owner)),
+            Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
+                before = pc;
                 reg = src;
             }
             _ => return None,
         }
+    }
+}
+
+/// The register a copy writes and the one it reads.
+fn copied_register(op: Op) -> Option<(Reg, Reg)> {
+    match op {
+        Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
+        | Op::Load(
+            dst,
+            local_operand!(
+                src,
+                OperandMode::Copy | OperandMode::Borrow | OperandMode::Move
+            ),
+        )
+        | Op::Store(
+            local_place!(dst),
+            local_operand!(src, OperandMode::Copy | OperandMode::Move),
+        ) => Some((dst, src)),
+        _ => None,
+    }
+}
+
+fn shape_changes(body: &Body, reg: Reg) -> bool {
+    body.code.iter().any(|op| match *op {
+        Op::VariantRef(dst, _, _) | Op::Call(dst, _, _, _, _) => dst == reg,
+        Op::Load(dst, operand) => dst == reg && operand.place.path != 0,
+        _ => false,
+    })
+}
+
+fn produced_kind(op: Op) -> Option<ScalarKind> {
+    match op {
+        Op::Int(..)
+        | Op::AddInt(..)
+        | Op::SubInt(..)
+        | Op::MulInt(..)
+        | Op::DivInt(..)
+        | Op::RemInt(..)
+        | Op::AddIntImm(..)
+        | Op::SubIntImm(..)
+        | Op::MulIntImm(..)
+        | Op::DivIntImm(..)
+        | Op::RemIntImm(..)
+        | Op::NegInt(..)
+        | Op::IncrementInt(..)
+        | Op::IterLen(..) => Some(ScalarKind::Int),
+        Op::Float(..)
+        | Op::AddFloat(..)
+        | Op::SubFloat(..)
+        | Op::MulFloat(..)
+        | Op::DivFloat(..)
+        | Op::RemFloat(..)
+        | Op::NegFloat(..) => Some(ScalarKind::Float),
+        Op::Bool(..)
+        | Op::Not(..)
+        | Op::Eq(..)
+        | Op::Ne(..)
+        | Op::Lt(..)
+        | Op::Le(..)
+        | Op::Gt(..)
+        | Op::Ge(..)
+        | Op::IsVariant(..) => Some(ScalarKind::Bool),
+        Op::Unit(..) => Some(ScalarKind::Unit),
+        _ => None,
     }
 }
 

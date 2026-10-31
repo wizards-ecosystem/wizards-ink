@@ -7,7 +7,7 @@ use crate::native::{
     NativeChunk, NativeProgram, NativeTransitions, reset_transitions, transitions,
 };
 use crate::span::Span;
-use crate::vm::code::{BodyId, Mode as OperandMode, Operand, Place, Proj, ScalarType};
+use crate::vm::code::{BodyId, Mode as OperandMode, Operand, Place, Proj, Root, ScalarType};
 
 pub(crate) const SHORT_WITH_BRANCH: &str = "\
 fn main() uses io {
@@ -252,8 +252,7 @@ fn run(
     }
 }
 
-/// Compiles `source`, lowers it natively, and requires that every loop `main`
-/// reaches runs natively.
+/// The native program of `source`, requiring that every loop `main` reaches runs natively.
 fn native_hot(source: &str) -> (crate::check::Checked, Program, NativeProgram) {
     let (checked, program) = compile(source);
     let native = NativeProgram::compile(&program).expect("the fixture lowers natively");
@@ -264,9 +263,7 @@ fn native_hot(source: &str) -> (crate::check::Checked, Program, NativeProgram) {
     (checked, program, native)
 }
 
-/// Runs `main` on the VM, then natively with the transition counters reset, and
-/// returns the VM's outcome and the native run's transitions once the two agree
-/// on the output and on any trap's message and site.
+/// The VM's outcome and the native run's transitions, once both agree on the output and any trap.
 pub(crate) fn compare(
     program: &Program,
     checked: &crate::check::Checked,
@@ -280,8 +277,7 @@ pub(crate) fn compare(
     (vm, transitions)
 }
 
-/// Runs `main` on the VM and with its loops native, and returns the VM's outcome
-/// once the two agree on the output and on any trap's message and site.
+/// The VM's outcome, once it and native `main` agree on the output and any trap.
 fn agree(source: &str) -> Outcome {
     let (checked, program, native) = native_hot(source);
     compare(&program, &checked, &native).0
@@ -355,12 +351,7 @@ fn guarded_accesses_agree_with_the_vm_across_yields_and_both_loop_entries() {
     assert_eq!(agree(IN_BOUNDS).stdout, "9546189 2858 2859\n");
 }
 
-/// Native code builds `xs` and copies it into `ys`, which makes the list
-/// shared, so the write loop's guard accepts a shared list. The loop's first
-/// write finds the owner's tag shared and copies the list, as the VM's
-/// copy-on-write does, so `ys` keeps every element. One region runs from the
-/// build loop through the copy and the write loop, yielding once per
-/// 4,000-unit quantum, and falls back at `print`.
+/// One region runs from the build loop through the copy and the write loop, and falls back at `print`.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_guarded_write_copies_a_list_native_code_shared_like_the_vm() {
@@ -379,38 +370,14 @@ fn a_guarded_write_copies_a_list_native_code_shared_like_the_vm() {
     );
 }
 
-/// A copy of a borrow shares its owner's list, so a write through the owner
-/// must copy the list first, as the VM's copy-on-write does, and the copy keeps
-/// every element. The helper that copies retags the owner in memory; compiled
-/// code must reload the owner's tag rather than trust the unique tag it cached.
-/// No compiled program copies a borrow, so the body is built by hand. It ends in
-/// a loop that reads both lists' lengths, and stops at that loop's back edge
-/// with its fuel spent, which keeps both lists in the state.
+/// No compiled program copies a borrow, so the body is built by hand; its final loop keeps both lists in the state.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone() {
     let mut program = crate::native::tests::program(
         vec![
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Borrow,
-                },
-            ),
-            Op::Load(
-                2,
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Load(1, Operand::local(0, OperandMode::Borrow)),
+            Op::Load(2, Operand::local(1, OperandMode::Copy)),
             Op::Release(1),
             Op::Int(3, 0),
             Op::Int(4, 99),
@@ -419,13 +386,7 @@ fn a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone() {
                     root: Root::Local(0),
                     path: 1,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(4),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
+                Operand::local(4, OperandMode::Move),
             ),
             Op::IterLen(5, 0),
             Op::IterLen(5, 2),
@@ -472,10 +433,7 @@ fn a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone() {
     depth.retire(root);
 }
 
-/// A list of five fails its read loop's guard, which needs eight. Native code
-/// starts one region at the build loop, fails the guard where the build loop
-/// falls into the read loop, and exports once; the VM runs the read loop for
-/// the rest of the activation and traps at index 5, as it does alone.
+/// A list of five fails its read loop's guard of eight, so the VM runs that loop and traps at index 5.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_trap_in_a_refused_loop_region_matches_the_vm() {
@@ -493,12 +451,7 @@ fn a_trap_in_a_refused_loop_region_matches_the_vm() {
     );
 }
 
-/// `xs.len()` copies `xs` while the read's borrow of it is live, which makes the
-/// list shared, and compiled code leaves for the VM at `len` in the loop's first
-/// turn, exporting that borrow beside its owner. The VM computes index -1 and
-/// traps through the exported borrow, as it does alone. The loop's call to
-/// `len` keeps it off the native hot path, so only the build loop's region
-/// starts, and it exports once.
+/// `len` keeps the loop off the hot path and exports the read's borrow, through which the VM traps.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_trap_through_a_borrow_exported_across_a_copy_of_its_owner_matches_the_vm() {

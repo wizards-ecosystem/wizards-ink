@@ -1,7 +1,9 @@
 use super::*;
 
 use crate::native::tests::program;
-use crate::vm::code::{BodyId, Callee, Mode as OperandMode, Operand, Place, Proj};
+use crate::vm::code::{
+    BodyId, Callee, CaptureSrc, Mode as OperandMode, Operand, Place, Proj, Root,
+};
 
 struct Rng(u64);
 
@@ -73,8 +75,7 @@ fn written(body: &Body) -> Fixpoint<Vec<bool>> {
     )
 }
 
-/// Visits every instruction in pc order each round, reporting an edge as
-/// retreating by the same reverse-postorder test as `forward`.
+/// Visits every instruction in pc order each round, with `forward`'s test for a retreating edge.
 pub(in crate::native) fn round_robin<D: Clone>(
     body: &Body,
     entry: D,
@@ -152,8 +153,7 @@ fn nested_loops() -> Body {
     )
 }
 
-/// A body whose jumps go anywhere, so it has retreating edges, cycles entered
-/// in the middle, unreachable code and jumps past its end.
+/// A body whose jumps go anywhere, so it has retreating edges, unreachable code and jumps past its end.
 fn random_body(rng: &mut Rng) -> Body {
     let len = 2 + rng.below(23);
     let target = |rng: &mut Rng| rng.below(len + 1) as u32;
@@ -174,9 +174,7 @@ fn random_body(rng: &mut Rng) -> Body {
     body(code, 4)
 }
 
-/// Whether the body has a retreating edge by the test `forward` uses, and
-/// whether one of them enters a cycle at an instruction that does not
-/// dominate the edge's source.
+/// Whether the body has a retreating edge, and whether one enters a cycle at a non-dominating instruction.
 fn cycle_shape(body: &Body) -> (bool, bool) {
     let len = body.code.len();
     let order = reverse_postorder(body);
@@ -188,7 +186,7 @@ fn cycle_shape(body: &Body) -> (bool, bool) {
     let mut dominators: Vec<Vec<bool>> = (0..len)
         .map(|pc| {
             if pc == 0 {
-                (0..len).map(|at| at == 0).collect()
+                (0..len).map(|pc| pc == 0).collect()
             } else {
                 reachable.clone()
             }
@@ -226,8 +224,7 @@ fn cycle_shape(body: &Body) -> (bool, bool) {
     (retreating, irreducible)
 }
 
-/// Checks `forward` on one body and one lattice: it terminates within the
-/// lattice height, equals the round-robin solver, and is a fixed point.
+/// That `forward` terminates within the lattice height, equals round robin and is a fixed point.
 fn check_lattice<D: Clone + PartialEq + std::fmt::Debug>(
     body: &Body,
     entry: D,
@@ -267,8 +264,8 @@ fn check_lattice<D: Clone + PartialEq + std::fmt::Debug>(
                 continue;
             }
             let mut current = states[successor].clone().expect("a successor is reached");
-            let out = transfer(pc, successor, state);
-            assert!(!join(&mut current, &out), "{:?} at {pc}", body.code);
+            let outgoing = transfer(pc, successor, state);
+            assert!(!join(&mut current, &outgoing), "{:?} at {pc}", body.code);
         }
     }
 }
@@ -280,7 +277,12 @@ fn reverse_postorder_visits_every_reachable_instruction_once_with_headers_first(
     let mut sorted = order.clone();
     sorted.sort_unstable();
     assert_eq!(sorted, (0..10).collect::<Vec<_>>());
-    let position = |pc: usize| order.iter().position(|at| *at == pc).expect("reachable");
+    let position = |pc: usize| {
+        order
+            .iter()
+            .position(|visited| *visited == pc)
+            .expect("reachable")
+    };
     assert_eq!(order[0], 0);
     assert!(position(3) < position(4));
     assert!(position(4) < position(8));
@@ -308,9 +310,12 @@ fn states_are_kept_at_block_entries_and_replayed_inside_a_block() {
     assert_eq!(fixpoint.entries.iter().flatten().count(), 1);
     let states = fixpoint.states(initialized_transfer(&body));
     assert!(states.iter().all(Option::is_some));
-    let at = |pc: usize| states[pc].clone().expect("reachable");
-    assert_eq!(at(500).iter().filter(|written| **written).count(), 500);
-    assert!(at(1_000).iter().all(|written| *written));
+    let state_at = |pc: usize| states[pc].clone().expect("reachable");
+    assert_eq!(
+        state_at(500).iter().filter(|written| **written).count(),
+        500
+    );
+    assert!(state_at(1_000).iter().all(|written| *written));
 }
 
 #[test]
@@ -319,10 +324,10 @@ fn unreachable_code_has_no_state() {
     let states = initialized(&body).states(initialized_transfer(&body));
     assert!(states[10].is_none());
     assert!(states[..10].iter().all(Option::is_some));
-    let at = |pc: usize| states[pc].clone().expect("reachable");
-    assert_eq!(at(9), vec![true, true, false, true]);
-    assert_eq!(at(8), vec![true, true, false, true]);
-    assert_eq!(at(6), vec![true, true, true, true]);
+    let state_at = |pc: usize| states[pc].clone().expect("reachable");
+    assert_eq!(state_at(9), vec![true, true, false, true]);
+    assert_eq!(state_at(8), vec![true, true, false, true]);
+    assert_eq!(state_at(6), vec![true, true, true, true]);
 }
 
 #[test]
@@ -415,13 +420,10 @@ fn kills_cover_every_written_register_of_every_instruction() {
             Writeback {
                 param: 1,
                 ownership: crate::vm::code::OwnershipClass::Counted,
-                source: crate::vm::code::Operand {
-                    place: crate::vm::code::Place {
-                        root: Root::Capture(0),
-                        path: 0,
-                    },
-                    mode: crate::vm::code::Mode::Move,
-                },
+                source: crate::vm::code::Operand::new(
+                    crate::vm::code::Root::Capture(0),
+                    crate::vm::code::Mode::Move,
+                ),
                 span: Span::new(0, 0),
                 return_plan: 0,
             },
@@ -446,28 +448,10 @@ fn kills_cover_every_written_register_of_every_instruction() {
         },
     ];
     program.captures = vec![vec![
-        CaptureSrc::Snapshot(Operand {
-            place: Place {
-                root: Root::Local(4),
-                path: 0,
-            },
-            mode: OperandMode::Move,
-        }),
-        CaptureSrc::Snapshot(Operand {
-            place: Place {
-                root: Root::Local(5),
-                path: 0,
-            },
-            mode: OperandMode::Copy,
-        }),
+        CaptureSrc::Snapshot(Operand::local(4, OperandMode::Move)),
+        CaptureSrc::Snapshot(Operand::local(5, OperandMode::Copy)),
         CaptureSrc::Shared(Root::Local(6)),
-        CaptureSrc::Snapshot(Operand {
-            place: Place {
-                root: Root::Capture(0),
-                path: 0,
-            },
-            mode: OperandMode::Move,
-        }),
+        CaptureSrc::Snapshot(Operand::new(Root::Capture(0), OperandMode::Move)),
     ]];
     let cases: Vec<(Op, Vec<Reg>)> = vec![
         (Op::Int(1, 0), vec![1]),
@@ -475,30 +459,9 @@ fn kills_cover_every_written_register_of_every_instruction() {
         (Op::Bool(1, true), vec![1]),
         (Op::Str(1, 0), vec![1]),
         (Op::Unit(1), vec![1]),
+        (Op::Assign(1, Operand::local(2, OperandMode::Copy)), vec![1]),
         (
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            vec![1],
-        ),
-        (
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(1, Operand::local(2, OperandMode::Move)),
             vec![1, 2],
         ),
         (Op::Release(2), vec![2]),
@@ -507,69 +470,18 @@ fn kills_cover_every_written_register_of_every_instruction() {
         (Op::StructCtorRef(1, StructId(0)), vec![1]),
         (Op::VariantRef(1, EnumId(0), 0), vec![1]),
         (Op::ConstRef(1, ConstId(0)), vec![1]),
+        (Op::Load(1, Operand::local(2, OperandMode::Copy)), vec![1]),
         (
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Load(1, Operand::new(Root::Capture(0), OperandMode::Copy)),
             vec![1],
         ),
+        (Op::Load(1, Operand::local(2, OperandMode::Borrow)), vec![1]),
         (
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Capture(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            vec![1],
-        ),
-        (
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Borrow,
-                },
-            ),
-            vec![1],
-        ),
-        (
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Load(1, Operand::local(2, OperandMode::Move)),
             vec![1, 2],
         ),
         (
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Capture(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Load(1, Operand::new(Root::Capture(0), OperandMode::Move)),
             vec![1],
         ),
         (
@@ -578,13 +490,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
                     root: Root::Local(2),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
+                Operand::local(1, OperandMode::Copy),
             ),
             vec![2],
         ),
@@ -594,13 +500,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
                     root: Root::Capture(0),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
+                Operand::local(1, OperandMode::Copy),
             ),
             vec![],
         ),
@@ -610,13 +510,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
                     root: Root::Local(2),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
+                Operand::local(1, OperandMode::Move),
             ),
             vec![1, 2],
         ),
@@ -626,13 +520,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
                     root: Root::Capture(0),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
+                Operand::local(1, OperandMode::Move),
             ),
             vec![1],
         ),
@@ -674,57 +562,21 @@ fn kills_cover_every_written_register_of_every_instruction() {
         (Op::MapLit(1, 2, 2, false), vec![1, 2, 3, 4, 5]),
         (Op::Closure(1, BodyId(0), 0), vec![1, 4]),
         (
-            Op::ReadPath(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::ReadPath(1, Operand::local(2, OperandMode::Copy)),
             vec![1],
         ),
         (
-            Op::ReadPath(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::ReadPath(1, Operand::local(2, OperandMode::Move)),
             vec![1, 2],
         ),
-        (
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            vec![1],
-        ),
+        (Op::Load(1, Operand::local(2, OperandMode::Copy)), vec![1]),
         (
             Op::WritePath(
                 Place {
                     root: Root::Local(2),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
+                Operand::local(1, OperandMode::Copy),
             ),
             vec![2],
         ),
@@ -734,13 +586,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
                     root: Root::Capture(0),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
+                Operand::local(1, OperandMode::Copy),
             ),
             vec![],
         ),
@@ -750,13 +596,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
                     root: Root::Local(2),
                     path: 0,
                 },
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
+                Operand::local(1, OperandMode::Move),
             ),
             vec![1, 2],
         ),
@@ -772,16 +612,7 @@ fn kills_cover_every_written_register_of_every_instruction() {
         ),
         (Op::CheckPlace(Root::Local(2), 0), vec![]),
         (
-            Op::Load(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Load(1, Operand::local(2, OperandMode::Move)),
             vec![1, 2],
         ),
         (
@@ -816,61 +647,20 @@ fn kills_cover_every_written_register_of_every_instruction() {
         (Op::Concat(1, 2, 2), vec![1, 2, 3]),
         (Op::Format(1, 2, 0), vec![1]),
         (Op::IsVariant(1, 2, EnumId(0), 0), vec![1]),
+        (Op::Some(1, Operand::local(2, OperandMode::Copy)), vec![1]),
         (
-            Op::Some(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
-            vec![1],
-        ),
-        (
-            Op::Some(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Some(1, Operand::local(2, OperandMode::Move)),
             vec![1, 2],
         ),
         (Op::None(1), vec![1]),
         (Op::IterLen(1, 2), vec![1]),
         (Op::IterAdvance(1, 2), vec![1]),
         (
-            Op::IterElem(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-                3,
-            ),
+            Op::IterElem(1, Operand::local(2, OperandMode::Copy), 3),
             vec![1],
         ),
         (
-            Op::IterElem(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(2),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-                3,
-            ),
+            Op::IterElem(1, Operand::local(2, OperandMode::Move), 3),
             vec![1, 2],
         ),
         (Op::Panic(1), vec![1]),
@@ -895,7 +685,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
     use crate::check::types::FnId;
     use crate::span::Span;
     use crate::vm::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
-    let at = |writes: Vec<(usize, Op)>| writes.into_iter().map(|(pc, _)| pc).collect::<Vec<_>>();
+    let pcs = |writes: Vec<(usize, Op)>| writes.into_iter().map(|(pc, _)| pc).collect::<Vec<_>>();
     let mut with_writeback = program(
         vec![
             Op::Int(0, 5),
@@ -910,20 +700,14 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
         vec![Writeback {
             param: 0,
             ownership: crate::vm::code::OwnershipClass::Counted,
-            source: crate::vm::code::Operand {
-                place: crate::vm::code::Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: crate::vm::code::Mode::Move,
-            },
+            source: crate::vm::code::Operand::local(0, crate::vm::code::Mode::Move),
             span: Span::new(0, 0),
             return_plan: 0,
         }],
     ];
     let body = &with_writeback.bodies[0];
-    assert_eq!(at(reaching_writes(body, &with_writeback, 1, 0)), [0]);
-    assert_eq!(at(reaching_writes(body, &with_writeback, 2, 0)), [1]);
+    assert_eq!(pcs(reaching_writes(body, &with_writeback, 1, 0)), [0]);
+    assert_eq!(pcs(reaching_writes(body, &with_writeback, 2, 0)), [1]);
     assert_eq!(
         unique_reaching_assignment(body, &with_writeback, 1, 0),
         Some((0, Op::Int(0, 5)))
@@ -936,16 +720,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
     assert!(entry_reaches_without_write(body, &with_writeback, 0, 0));
 
     for write in [
-        Op::Load(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
+        Op::Load(1, Operand::local(0, OperandMode::Move)),
         Op::TupleWrite(
             Root::Local(0),
             0,
@@ -954,16 +729,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
             crate::vm::code::OwnershipClass::Counted,
         ),
         Op::Release(0),
-        Op::Assign(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Move,
-            },
-        ),
+        Op::Assign(1, Operand::local(0, OperandMode::Move)),
         Op::Cleanup(1, 1),
     ] {
         let mut fixture = program(vec![Op::Int(0, 5), write, Op::Return(0)], 2);
@@ -981,7 +747,7 @@ fn reaching_writes_include_every_kill_and_only_a_producer_is_unique() {
             },
         ];
         let body = &fixture.bodies[0];
-        assert_eq!(at(reaching_writes(body, &fixture, 2, 0)), [1], "{write:?}");
+        assert_eq!(pcs(reaching_writes(body, &fixture, 2, 0)), [1], "{write:?}");
         assert_eq!(
             unique_reaching_assignment(body, &fixture, 2, 0),
             None,
@@ -995,16 +761,7 @@ fn producer_tracing_stops_at_a_consumed_register() {
     let mut program = program(
         vec![
             Op::Int(0, 5),
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(1, Operand::local(0, OperandMode::Move)),
             Op::Int(2, 1),
             Op::Load(
                 0,
@@ -1024,19 +781,7 @@ fn producer_tracing_stops_at_a_consumed_register() {
     let body = &program.bodies[0];
     assert_eq!(
         reaching_writes(body, &program, 3, 0),
-        vec![(
-            1,
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0
-                    },
-                    mode: OperandMode::Move
-                }
-            )
-        )]
+        vec![(1, Op::Assign(1, Operand::local(0, OperandMode::Move)))]
     );
     assert_eq!(unique_reaching_assignment(body, &program, 3, 0), None);
 }
@@ -1079,10 +824,11 @@ fn the_fixed_point_agrees_with_round_robin_on_random_control_flow() {
             .map(|_| std::array::from_fn(|_| rng.below(3) as u8))
             .collect();
         let count = |pc: usize, _: usize, input: &[u8; COUNTERS]| -> [u8; COUNTERS] {
-            std::array::from_fn(|at| input[at].saturating_add(steps[pc][at]).min(CAP))
+            std::array::from_fn(|index| input[index].saturating_add(steps[pc][index]).min(CAP))
         };
         let highest = |current: &mut [u8; COUNTERS], incoming: &[u8; COUNTERS]| {
-            let next: [u8; COUNTERS] = std::array::from_fn(|at| current[at].max(incoming[at]));
+            let next: [u8; COUNTERS] =
+                std::array::from_fn(|index| current[index].max(incoming[index]));
             std::mem::replace(current, next) != next
         };
         check_lattice(
@@ -1116,7 +862,10 @@ fn the_fixed_point_agrees_with_round_robin_on_random_control_flow() {
             let Some(state) = state else {
                 continue;
             };
-            for successor in op_successors(&body, pc).into_iter().filter(|at| *at < len) {
+            for successor in op_successors(&body, pc)
+                .into_iter()
+                .filter(|successor| *successor < len)
+            {
                 let reached = states[successor].expect("a successor is reached");
                 assert!(grow(pc, successor, state) <= reached, "{:?}", body.code);
             }

@@ -1,28 +1,19 @@
 use crate::vm::Program;
-use crate::vm::code::{Body, BodyId, Callee, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+use crate::vm::code::{
+    Body, BodyId, Callee, Mode as OperandMode, Op, OwnershipClass, ParamMode, Reg,
+};
 
-use super::dataflow::{kills, op_successors, unique_reaching_assignment};
+use super::dataflow::{
+    kills, local_operand, local_place, op_successors, unique_reaching_assignment,
+};
 use super::eligibility::path_is_empty;
 
 pub(super) fn native_cycle_entries(body: &Body, supported: &[bool]) -> Vec<bool> {
-    let mut cycle = vec![false; supported.len()];
-    for start in 0..supported.len() {
-        if !supported[start] {
-            continue;
-        }
-        let mut seen = vec![false; supported.len()];
-        let mut work = op_successors(body, start);
-        while let Some(pc) = work.pop() {
-            if pc == start {
-                cycle[start] = true;
-                break;
-            }
-            if pc >= supported.len() || !supported[pc] || std::mem::replace(&mut seen[pc], true) {
-                continue;
-            }
-            work.extend(op_successors(body, pc));
-        }
-    }
+    let cycle: Vec<_> = (0..supported.len())
+        .map(|start| {
+            supported[start] && on_cycle(body, start, |pc| supported.get(pc) == Some(&true))
+        })
+        .collect();
     let mut entries = vec![false; supported.len()];
     for (pc, &is_supported) in supported.iter().enumerate() {
         if !is_supported {
@@ -57,105 +48,19 @@ pub(super) fn native_computation_entries(
             predecessors[successor].push(pc);
         }
     }
-    let mut reachable = vec![false; body.code.len()];
-    let mut work = vec![0];
-    while let Some(pc) = work.pop() {
-        if std::mem::replace(&mut reachable[pc], true) {
-            continue;
-        }
-        work.extend(&successors[pc]);
-    }
-    let staging = |pc: usize, op| match op {
-        Op::Int(..)
-        | Op::Float(..)
-        | Op::Bool(..)
-        | Op::Unit(..)
-        | Op::Release(..)
-        | Op::Jump(..)
-        | Op::Return(..) => true,
-        Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
-            use crate::vm::code::{OwnershipClass, ParamMode};
-            let params = match callee {
-                Callee::Fn(_) => program
-                    .call_body(body, pc, callee)
-                    .map(|target| program.body(target).params.as_slice()),
-                _ => program.call_params(callee),
-            };
-            let Some(params) = params else {
-                return true;
-            };
-            if params.len() != count as usize {
-                return true;
-            }
-            let mut counted = false;
-            for (i, param) in params.iter().enumerate() {
-                if param.mode == ParamMode::ByValue && param.ownership == OwnershipClass::Counted {
-                    counted = true;
-                    let source = u32::try_from(i).ok().and_then(|i| start.checked_add(i));
-                    if source.and_then(|source| body.params.get(source as usize)) != Some(param) {
-                        return true;
-                    }
-                }
-            }
-            !counted
-        }
-        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _) => true,
-        Op::Load(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path,
-                    },
-                mode: OperandMode::Borrow,
-            },
-        ) if path_is_empty(program, path) => false,
-        Op::Assign(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path,
-                    },
-                ..
-            },
-        )
-        | Op::Load(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path,
-                    },
-                ..
-            },
-        ) => path_is_empty(program, path),
-        Op::Store(
-            Place {
-                root: Root::Local(_),
-                path: destination,
-            },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: source,
-                    },
-                ..
-            },
-        ) => path_is_empty(program, destination) && path_is_empty(program, source),
-        _ => false,
-    };
+    let reachable = reachable_instructions(&successors);
     let mut computation: Vec<_> = body
         .code
         .iter()
         .enumerate()
-        .map(|(pc, op)| reachable[pc] && native[pc] && pc >= capture_prefix && !staging(pc, *op))
+        .map(|(pc, op)| {
+            reachable[pc]
+                && native[pc]
+                && pc >= capture_prefix
+                && !staging_op(body, program, pc, *op)
+        })
         .collect();
-    work.extend((0..body.code.len()).filter(|pc| computation[*pc]));
+    let mut work: Vec<_> = (0..body.code.len()).filter(|pc| computation[*pc]).collect();
     while let Some(pc) = work.pop() {
         for &predecessor in &predecessors[pc] {
             if reachable[predecessor]
@@ -182,22 +87,9 @@ pub(super) fn native_computation_entries(
 }
 
 pub(super) fn cyclic_instructions(body: &Body) -> Vec<bool> {
-    let mut cycle = vec![false; body.code.len()];
-    for (start, is_cyclic) in cycle.iter_mut().enumerate() {
-        let mut seen = vec![false; body.code.len()];
-        let mut work = op_successors(body, start);
-        while let Some(pc) = work.pop() {
-            if pc == start {
-                *is_cyclic = true;
-                break;
-            }
-            if pc >= body.code.len() || std::mem::replace(&mut seen[pc], true) {
-                continue;
-            }
-            work.extend(op_successors(body, pc));
-        }
-    }
-    cycle
+    (0..body.code.len())
+        .map(|start| on_cycle(body, start, |pc| pc < body.code.len()))
+        .collect()
 }
 
 pub(super) fn function_recurses(program: &Program, start: BodyId) -> bool {
@@ -233,31 +125,11 @@ pub(super) fn guaranteed_tree_value(
         match op {
             Op::VariantRef(..)
             | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, 0) => return true,
-            Op::Assign(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            ) => {
+            Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
                 before = pc;
                 reg = src;
             }
-            Op::Load(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(local),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            ) => {
+            Op::Load(_, local_operand!(local, OperandMode::Copy | OperandMode::Move)) => {
                 let Some((store_pc, store)) = unique_reaching_assignment(body, program, pc, local)
                 else {
                     return false;
@@ -266,18 +138,8 @@ pub(super) fn guaranteed_tree_value(
                     return false;
                 }
                 let Op::Store(
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(source),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
+                    local_place!(_),
+                    local_operand!(source, OperandMode::Copy | OperandMode::Move),
                 ) = store
                 else {
                     return false;
@@ -344,6 +206,61 @@ pub(super) fn loop_regions(body: &Body) -> Vec<usize> {
     regions
 }
 
+fn on_cycle(body: &Body, start: usize, passable: impl Fn(usize) -> bool) -> bool {
+    let mut seen = vec![false; body.code.len()];
+    let mut work = op_successors(body, start);
+    while let Some(pc) = work.pop() {
+        if pc == start {
+            return true;
+        }
+        if !passable(pc) || std::mem::replace(&mut seen[pc], true) {
+            continue;
+        }
+        work.extend(op_successors(body, pc));
+    }
+    false
+}
+
+fn reachable_instructions(successors: &[Vec<usize>]) -> Vec<bool> {
+    let mut reachable = vec![false; successors.len()];
+    let mut work = vec![0];
+    while let Some(pc) = work.pop() {
+        if std::mem::replace(&mut reachable[pc], true) {
+            continue;
+        }
+        work.extend(&successors[pc]);
+    }
+    reachable
+}
+
+fn staging_op(body: &Body, program: &Program, pc: usize, op: Op) -> bool {
+    match op {
+        Op::Int(..)
+        | Op::Float(..)
+        | Op::Bool(..)
+        | Op::Unit(..)
+        | Op::Release(..)
+        | Op::Jump(..)
+        | Op::Return(..) => true,
+        Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+            call_only_stages(body, program, pc, callee, start, count)
+        }
+        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _) => true,
+        Op::Load(_, local_operand!(_, path, OperandMode::Borrow))
+            if path_is_empty(program, path) =>
+        {
+            false
+        }
+        Op::Assign(_, local_operand!(_, path, _)) | Op::Load(_, local_operand!(_, path, _)) => {
+            path_is_empty(program, path)
+        }
+        Op::Store(local_place!(_, destination), local_operand!(_, source, _)) => {
+            path_is_empty(program, destination) && path_is_empty(program, source)
+        }
+        _ => false,
+    }
+}
+
 fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
     let caller = program.body(body);
     caller
@@ -359,8 +276,7 @@ fn function_callees(program: &Program, body: BodyId) -> Vec<BodyId> {
         .collect()
 }
 
-/// Whether a path from `producer` to `before` that keeps `reg` passes a native
-/// region entry: native code entered there holds `reg` as the VM passed it.
+/// Whether a path from `producer` to `before` keeping `reg` enters native code, which holds it as the VM passed it.
 fn entry_intervenes(
     body: &Body,
     program: &Program,
@@ -394,4 +310,39 @@ fn entry_intervenes(
         );
     }
     false
+}
+
+fn call_only_stages(
+    body: &Body,
+    program: &Program,
+    pc: usize,
+    callee: Callee,
+    start: Reg,
+    count: u32,
+) -> bool {
+    let params = match callee {
+        Callee::Fn(_) => program
+            .call_body(body, pc, callee)
+            .map(|target| program.body(target).params.as_slice()),
+        _ => program.call_params(callee),
+    };
+    let Some(params) = params else {
+        return true;
+    };
+    if params.len() != count as usize {
+        return true;
+    }
+    let mut counted = false;
+    for (index, param) in params.iter().enumerate() {
+        if param.mode == ParamMode::ByValue && param.ownership == OwnershipClass::Counted {
+            counted = true;
+            let source = u32::try_from(index)
+                .ok()
+                .and_then(|index| start.checked_add(index));
+            if source.and_then(|source| body.params.get(source as usize)) != Some(param) {
+                return true;
+            }
+        }
+    }
+    !counted
 }

@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::native::tests::program;
-use crate::vm::code::{Mode as OperandMode, Operand, Place, Proj, ScalarType};
+use crate::vm::code::{Mode as OperandMode, Operand, Place, Proj, Root, ScalarType};
 
 fn without_scalar_annotations(code: Vec<Op>, registers: u32) -> Program {
     let mut program = program(code, registers);
@@ -18,81 +18,24 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
         let mut code = vec![Op::Int(0, 5)];
         for reg in 1..=DEPTH {
             code.push(match reg % 7 {
-                0 => Op::Assign(
-                    reg,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(reg - 1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
-                1 => Op::Assign(
-                    reg,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(reg - 1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Move,
-                    },
-                ),
-                2 => Op::Load(
-                    reg,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(reg - 1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                ),
-                3 => Op::Load(
-                    reg,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(reg - 1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Borrow,
-                    },
-                ),
-                4 => Op::Load(
-                    reg,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(reg - 1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Move,
-                    },
-                ),
+                0 => Op::Assign(reg, Operand::local(reg - 1, OperandMode::Copy)),
+                1 => Op::Assign(reg, Operand::local(reg - 1, OperandMode::Move)),
+                2 => Op::Load(reg, Operand::local(reg - 1, OperandMode::Copy)),
+                3 => Op::Load(reg, Operand::local(reg - 1, OperandMode::Borrow)),
+                4 => Op::Load(reg, Operand::local(reg - 1, OperandMode::Move)),
                 5 => Op::Store(
                     Place {
                         root: Root::Local(reg),
                         path: 0,
                     },
-                    Operand {
-                        place: Place {
-                            root: Root::Local(reg - 1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
+                    Operand::local(reg - 1, OperandMode::Copy),
                 ),
                 _ => Op::Store(
                     Place {
                         root: Root::Local(reg),
                         path: 0,
                     },
-                    Operand {
-                        place: Place {
-                            root: Root::Local(reg - 1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Move,
-                    },
+                    Operand::local(reg - 1, OperandMode::Move),
                 ),
             });
         }
@@ -103,39 +46,12 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
         let kinds = register_kinds(body, &program);
         assert!(scalar_kind_at(body, &program, &kinds, before, DEPTH) == Some(ScalarKind::Int));
 
-        let mut code = vec![Op::Load(
-            1,
-            Operand {
-                place: Place {
-                    root: Root::Local(0),
-                    path: 0,
-                },
-                mode: OperandMode::Borrow,
-            },
-        )];
+        let mut code = vec![Op::Load(1, Operand::local(0, OperandMode::Borrow))];
         for reg in 2..=DEPTH {
             code.push(if reg % 2 == 0 {
-                Op::Assign(
-                    reg,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(reg - 1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Copy,
-                    },
-                )
+                Op::Assign(reg, Operand::local(reg - 1, OperandMode::Copy))
             } else {
-                Op::Assign(
-                    reg,
-                    Operand {
-                        place: Place {
-                            root: Root::Local(reg - 1),
-                            path: 0,
-                        },
-                        mode: OperandMode::Move,
-                    },
-                )
+                Op::Assign(reg, Operand::local(reg - 1, OperandMode::Move))
             });
         }
         let before = code.len();
@@ -173,16 +89,7 @@ fn shared_dependencies_are_revisited_after_each_predecessor() {
     let mut program = without_scalar_annotations(
         vec![
             Op::Int(0, 2),
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Copy,
-                },
-            ),
+            Op::Assign(1, Operand::local(0, OperandMode::Copy)),
             Op::Bool(3, true),
             Op::JumpIfTrue(3, 6),
             Op::AddIntImm(2, 1, 1),
@@ -201,23 +108,12 @@ fn shared_dependencies_are_revisited_after_each_predecessor() {
     assert!(scalar_kind_at(body, &program, &kinds, 7, 2).is_none());
 }
 
-/// A register an instruction consumed holds nothing, so the kind it carried
-/// before proves nothing about it; the register it moved to keeps the kind.
 #[test]
 fn a_kind_proof_stops_at_a_consumed_register() {
     let mut program = without_scalar_annotations(
         vec![
             Op::Int(0, 5),
-            Op::Assign(
-                1,
-                Operand {
-                    place: Place {
-                        root: Root::Local(0),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(1, Operand::local(0, OperandMode::Move)),
             Op::Int(2, 1),
             Op::Load(
                 0,
@@ -240,13 +136,7 @@ fn a_kind_proof_stops_at_a_consumed_register() {
     assert!(scalar_kind_at(body, &program, &kinds, 3, 0).is_none());
 }
 
-/// The compiler types a copy by the latest write to its source in program
-/// order. A `match` ends with an unreachable `Unit` write to its result after
-/// the last arm's jump, so the copy that passes the result to a call is typed
-/// `Unit` though every arm writes an `Int`. That type is not the register's:
-/// the arms reach the copy, and the copy's source has no one kind there. A
-/// straight-line copy of a reused register keeps the type of the write that
-/// reaches it.
+/// A `match` ends with an unreachable `Unit` write, so its result's copy is typed `Unit` though every arm writes an `Int`.
 #[test]
 fn a_copy_keeps_its_register_wide_kind_only_where_its_source_proves_it() {
     let mut joined = program(
@@ -258,16 +148,7 @@ fn a_copy_keeps_its_register_wide_kind_only_where_its_source_proves_it() {
             Op::Int(1, 0),
             Op::Jump(7),
             Op::Unit(1),
-            Op::Assign(
-                2,
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(2, Operand::local(1, OperandMode::Move)),
             Op::Return(2),
         ],
         3,
@@ -293,27 +174,9 @@ fn a_copy_keeps_its_register_wide_kind_only_where_its_source_proves_it() {
     let mut straight = program(
         vec![
             Op::Int(1, 5),
-            Op::Assign(
-                2,
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(2, Operand::local(1, OperandMode::Move)),
             Op::Bool(1, true),
-            Op::Assign(
-                3,
-                Operand {
-                    place: Place {
-                        root: Root::Local(1),
-                        path: 0,
-                    },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Assign(3, Operand::local(1, OperandMode::Move)),
             Op::Return(2),
         ],
         4,

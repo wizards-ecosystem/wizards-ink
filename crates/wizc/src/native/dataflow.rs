@@ -1,12 +1,54 @@
-use crate::vm::Program;
-use crate::vm::code::{Body, CaptureSrc, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+macro_rules! local_operand {
+    ($reg:pat, $mode:pat) => {
+        $crate::vm::code::Operand {
+            place: $crate::vm::code::Place {
+                root: $crate::vm::code::Root::Local($reg),
+                path: 0,
+            },
+            mode: $mode,
+        }
+    };
+    ($reg:pat, $path:pat, $mode:pat) => {
+        $crate::vm::code::Operand {
+            place: $crate::vm::code::Place {
+                root: $crate::vm::code::Root::Local($reg),
+                path: $path,
+            },
+            mode: $mode,
+        }
+    };
+}
 
-/// States are kept at block entries only; inside a block each state is the
-/// transfer of the one before it, which `replay` recomputes.
+macro_rules! local_place {
+    ($reg:pat) => {
+        $crate::vm::code::Place {
+            root: $crate::vm::code::Root::Local($reg),
+            path: 0,
+        }
+    };
+    ($reg:pat, $path:pat) => {
+        $crate::vm::code::Place {
+            root: $crate::vm::code::Root::Local($reg),
+            path: $path,
+        }
+    };
+}
+
+mod kills;
+
+pub(super) use kills::kills;
+pub(super) use local_operand;
+pub(super) use local_place;
+
+use crate::vm::Program;
+use crate::vm::code::{Body, Op, Reg};
+
+use kills::each_kill;
+
+/// States at block entries only; `replay` recomputes the states inside a block.
 pub(super) struct Fixpoint<D> {
     pub(super) leader: Vec<bool>,
-    /// The state before each block's first instruction, `None` inside a block
-    /// and where pc 0 cannot reach.
+    /// The state before each block's first instruction; `None` inside a block and where pc 0 cannot reach.
     pub(super) entries: Vec<Option<D>>,
     #[cfg(test)]
     pub(super) sweeps: usize,
@@ -44,17 +86,7 @@ impl<D: Clone> Fixpoint<D> {
     }
 }
 
-/// Every register whose value the instruction may change: destinations,
-/// writeback roots, place roots, consumed sources and cleanup slots. The VM
-/// only reads `Spawn`'s thunk and `Concat`'s window; they are killed anyway.
-pub(super) fn kills(op: Op, program: &Program) -> Vec<Reg> {
-    let mut killed = Vec::new();
-    each_kill(op, program, |reg| killed.push(reg));
-    killed
-}
-
-/// The one write reaching `before`, and only when it produces `reg`: the
-/// producer of the live value, which a consumed register no longer has.
+/// The one write reaching `before`, only when it produces `reg`; a consumed register has no producer.
 pub(super) fn unique_reaching_assignment(
     body: &Body,
     program: &Program,
@@ -65,10 +97,10 @@ pub(super) fn unique_reaching_assignment(
         return None;
     }
     let writes = reaching_writes(body, program, before, reg);
-    let [(at, op)] = writes.as_slice() else {
+    let [(pc, op)] = writes.as_slice() else {
         return None;
     };
-    (op.assigned_reg() == Some(reg)).then_some((*at, *op))
+    (op.assigned_reg() == Some(reg)).then_some((*pc, *op))
 }
 
 pub(super) fn entry_reaches_without_write(
@@ -80,8 +112,7 @@ pub(super) fn entry_reaches_without_write(
     reaches_without(body, 0, before, &|op| writes(op, program, reg))
 }
 
-/// Every write of `reg`, producer or not, with a path to `before` that
-/// writes it no further.
+/// Every write of `reg`, producer or not, with a path to `before` that writes it no further.
 pub(super) fn reaching_writes(
     body: &Body,
     program: &Program,
@@ -91,10 +122,7 @@ pub(super) fn reaching_writes(
     reaching(body, before, &|op| writes(op, program, reg))
 }
 
-/// Every outgoing state of a block is computed before any is joined, so a
-/// block that is its own successor reads its own old state. `join` learns
-/// whether its edge is retreating: its target does not come after its source
-/// in reverse postorder. Every cycle has such an edge.
+/// A block's outgoing states are computed before any join, so its edge to itself reads the old state.
 pub(super) fn forward<D: Clone + PartialEq>(
     body: &Body,
     entry: D,
@@ -143,13 +171,13 @@ pub(super) fn forward<D: Clone + PartialEq>(
                 .filter(|successor| *successor < len)
                 .map(|successor| (successor, transfer(last, successor, &state)))
                 .collect();
-            for (successor, out) in outgoing {
+            for (successor, incoming) in outgoing {
                 let retreating = position[successor] <= position[last];
                 let changed = match &mut fixpoint.entries[successor] {
                     Some(current) => {
                         #[cfg(debug_assertions)]
                         let before = current.clone();
-                        let changed = join(successor, retreating, current, &out);
+                        let changed = join(successor, retreating, current, &incoming);
                         #[cfg(debug_assertions)]
                         assert!(
                             changed == (*current != before),
@@ -158,7 +186,7 @@ pub(super) fn forward<D: Clone + PartialEq>(
                         changed
                     }
                     slot @ None => {
-                        *slot = Some(out);
+                        *slot = Some(incoming);
                         true
                     }
                 };
@@ -254,314 +282,6 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
     }
 }
 
-fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
-    match op {
-        Op::Decompose(
-            dst,
-            Operand {
-                place: Place { root, .. },
-                ..
-            },
-            _,
-        ) => {
-            if let Some(reg) = local(root) {
-                kill(reg);
-            }
-            kill(dst);
-        }
-        Op::Load(
-            dst,
-            Operand {
-                place: Place { root, path },
-                mode,
-            },
-        ) if path != 0 => {
-            if mode == OperandMode::Move
-                && let Some(reg) = local(root)
-            {
-                kill(reg);
-            }
-            kill(dst);
-        }
-        Op::Int(dst, _)
-        | Op::Float(dst, _)
-        | Op::Number(dst, _)
-        | Op::Bool(dst, _)
-        | Op::Str(dst, _)
-        | Op::Unit(dst)
-        | Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::FnRef(dst, _)
-        | Op::BuiltinRef(dst, _)
-        | Op::StructCtorRef(dst, _)
-        | Op::VariantRef(dst, _, _)
-        | Op::ConstRef(dst, _)
-        | Op::Load(
-            dst,
-            Operand {
-                place: Place { root: _, path: 0 },
-                mode: OperandMode::Copy | OperandMode::Borrow,
-            },
-        )
-        | Op::AddInt(dst, _, _)
-        | Op::SubInt(dst, _, _)
-        | Op::MulInt(dst, _, _)
-        | Op::DivInt(dst, _, _)
-        | Op::RemInt(dst, _, _)
-        | Op::AddIntImm(dst, _, _)
-        | Op::SubIntImm(dst, _, _)
-        | Op::MulIntImm(dst, _, _)
-        | Op::DivIntImm(dst, _, _)
-        | Op::RemIntImm(dst, _, _)
-        | Op::NegInt(dst, _)
-        | Op::AddFloat(dst, _, _)
-        | Op::SubFloat(dst, _, _)
-        | Op::MulFloat(dst, _, _)
-        | Op::DivFloat(dst, _, _)
-        | Op::RemFloat(dst, _, _)
-        | Op::Numeric(dst, _, _, _)
-        | Op::NegFloat(dst, _)
-        | Op::NumericUnary(dst, _, _)
-        | Op::Not(dst, _)
-        | Op::Eq(dst, _, _)
-        | Op::Ne(dst, _, _)
-        | Op::Lt(dst, _, _)
-        | Op::Le(dst, _, _)
-        | Op::Gt(dst, _, _)
-        | Op::Ge(dst, _, _)
-        | Op::IncrementInt(dst, _)
-        | Op::Set(dst)
-        | Op::Deque(dst)
-        | Op::ReadPath(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: _,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::CallDefault(dst, _)
-        | Op::Format(dst, _, _)
-        | Op::IsVariant(dst, _, _, _)
-        | Op::Some(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::None(dst)
-        | Op::IterLen(dst, _)
-        | Op::IterAdvance(dst, _)
-        | Op::IterElem(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-            _,
-        ) => kill(dst),
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::ReadPath(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: _,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::Some(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::IterElem(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-            _,
-        )
-        | Op::Spawn(dst, src) => {
-            kill(dst);
-            kill(src);
-        }
-        Op::Release(reg) | Op::Return(reg) | Op::Panic(reg) => kill(reg),
-        Op::Load(
-            dst,
-            Operand {
-                place: Place { root, path: 0 },
-                mode: OperandMode::Move,
-            },
-        ) => {
-            kill(dst);
-            if let Some(reg) = local(root) {
-                kill(reg);
-            }
-        }
-        Op::Store(
-            Place { root, path: 0 },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        )
-        | Op::WritePath(
-            Place { root, path: _ },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) => {
-            if let Some(reg) = local(root) {
-                kill(reg);
-            }
-        }
-        Op::Store(
-            Place { root, path: 0 },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::WritePath(
-            Place { root, path: _ },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Move,
-            },
-        )
-        | Op::TupleWrite(root, _, src, _, _) => {
-            kill(src);
-            if let Some(reg) = local(root) {
-                kill(reg);
-            }
-        }
-        Op::Cleanup(reg, plan) => {
-            kill(reg);
-            for drop in &program.cleanups[plan as usize].entries {
-                kill(drop.slot);
-            }
-        }
-        Op::List(dst, start, count)
-        | Op::Tuple(dst, start, count)
-        | Op::Concat(dst, start, count) => {
-            kill(dst);
-            for reg in start..start + count {
-                kill(reg);
-            }
-        }
-        Op::MapLit(dst, start, pairs, _) => {
-            kill(dst);
-            for reg in start..start + pairs * 2 {
-                kill(reg);
-            }
-        }
-        Op::Closure(dst, _, captures) => {
-            kill(dst);
-            for source in &program.captures[captures as usize] {
-                if let CaptureSrc::Snapshot(Operand {
-                    place:
-                        Place {
-                            root: Root::Local(reg),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                }) = *source
-                {
-                    kill(reg);
-                }
-            }
-        }
-        Op::Call(dst, _, start, count, writebacks) => {
-            kill(dst);
-            for reg in start..start + count {
-                kill(reg);
-            }
-            for writeback in &program.writebacks[writebacks as usize] {
-                if let Some(reg) = local(writeback.source.place.root) {
-                    kill(reg);
-                }
-            }
-        }
-        Op::Jump(_)
-        | Op::JumpIfFalse(_, _)
-        | Op::JumpIfTrue(_, _)
-        | Op::JumpIfIntGe(_, _, _)
-        | Op::CheckPlace(_, _)
-        | Op::ScopeEnter
-        | Op::ScopeExit
-        | Op::Unreachable => {}
-        Op::Assign(..)
-        | Op::Load(..)
-        | Op::Store(..)
-        | Op::WritePath(..)
-        | Op::ReadPath(..)
-        | Op::Some(..)
-        | Op::IterElem(..) => unreachable!("verified operand domain"),
-    }
-}
-
 fn writes(op: Op, program: &Program, reg: Reg) -> bool {
     let mut hit = false;
     each_kill(op, program, |killed| hit |= killed == reg);
@@ -591,17 +311,16 @@ fn reaching(body: &Body, before: usize, blocks: &dyn Fn(Op) -> bool) -> Vec<(usi
         .iter()
         .copied()
         .enumerate()
-        .filter(|(at, op)| {
+        .filter(|(pc, op)| {
             blocks(*op)
-                && op_successors(body, *at)
+                && op_successors(body, *pc)
                     .into_iter()
                     .any(|successor| reaches_without(body, successor, before, blocks))
         })
         .collect()
 }
 
-/// Whether each instruction starts a block: pc 0, every jump target, and
-/// every instruction after one that does more than fall through.
+/// Whether each instruction starts a block: pc 0, a jump target, or after one that does more than fall through.
 fn leaders(body: &Body) -> Vec<bool> {
     let len = body.code.len();
     let mut leader = vec![false; len];
@@ -643,13 +362,6 @@ fn reverse_postorder(body: &Body) -> Vec<usize> {
     }
     order.reverse();
     order
-}
-
-fn local(root: Root) -> Option<Reg> {
-    match root {
-        Root::Local(reg) => Some(reg),
-        Root::Capture(_) => None,
-    }
 }
 
 #[cfg(test)]
