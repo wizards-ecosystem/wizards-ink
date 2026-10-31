@@ -62,13 +62,16 @@ one immutable commit. Nothing about Gate 1 is a public action.
 
 - [x] No 256 MiB stack wrapper remains.
 - [x] Speculative inference has one auditable transaction invariant.
-- [ ] Fuzzing and resource-exhaustion gates are green.
-- [ ] Unsafe runtime paths pass the expanded evidence matrix.
+- [x] Fuzzing and resource-exhaustion gates are green: G-024 and G-025 are held
+  ([declaration](../research/milestone-declarations-2026-10-29.md)).
+- [x] Unsafe runtime paths pass the expanded evidence matrix: G-026 is held
+  ([declaration](../research/milestone-declarations-2026-10-29.md)).
 - [ ] Compiler service scale meets the Tier B thresholds at 1M lines published in
   [benchmarks/scale/README.md](../../benchmarks/scale/README.md#thresholds); Tier A at
   100K lines is G-028's own acceptance and opens the M1 surface batch.
-- [ ] Independent semantic-preservation checks cover every active lowering boundary
-  under the pass contracts G-023 names.
+- [x] Independent semantic-preservation checks cover every active lowering boundary
+  under the pass contracts G-023 names: G-023 is held
+  ([declaration](../research/milestone-declarations-2026-10-29.md)).
 
 ### Authority packages and interop
 

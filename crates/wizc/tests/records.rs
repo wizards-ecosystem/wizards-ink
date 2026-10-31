@@ -259,24 +259,9 @@ fn row_defect(line: &str, declarations: &BTreeSet<String>) -> Option<String> {
 /// The rows a `Depends on` cell names. A start edge is a bare id and a hold edge
 /// carries `(hold)` (ADR-0149); both must be held before the row is, so the
 /// marker is refused in any other spelling and then set aside.
-fn dependencies(
-    cell: &str,
-    milestone_items: &BTreeMap<String, Vec<String>>,
-) -> Result<BTreeSet<String>, String> {
+fn dependencies(cell: &str) -> Result<BTreeSet<String>, String> {
     if cell == "none" {
         return Ok(BTreeSet::new());
-    }
-    if cell == "every M1 and M2 item" {
-        return Ok(["M1", "M2"]
-            .into_iter()
-            .flat_map(|milestone| {
-                milestone_items
-                    .get(milestone)
-                    .into_iter()
-                    .flatten()
-                    .cloned()
-            })
-            .collect());
     }
     cell.split(',')
         .map(|edge| {
@@ -345,13 +330,7 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
         .collect();
 
     let mut rows = BTreeMap::<String, (String, BTreeSet<String>)>::new();
-    let mut milestone_items = BTreeMap::<String, Vec<String>>::new();
-    let mut milestone = None;
     for line in roadmap.lines() {
-        if let Some(rest) = line.strip_prefix("### M") {
-            milestone = rest.chars().next().map(|number| format!("M{number}"));
-            continue;
-        }
         if !line.starts_with("| G-") {
             continue;
         }
@@ -361,19 +340,12 @@ fn every_godfile_change_has_one_acyclic_roadmap_home() {
             .map(|field| field.trim_matches('|').trim())
             .collect();
         let id = fields[0].to_owned();
-        let deps = dependencies(fields[3], &milestone_items)
-            .unwrap_or_else(|defect| panic!("{id}: {defect}"));
+        let deps = dependencies(fields[3]).unwrap_or_else(|defect| panic!("{id}: {defect}"));
         assert!(
             rows.insert(id.clone(), (fields[1].to_owned(), deps))
                 .is_none(),
             "duplicate {id}"
         );
-        if let Some(milestone) = &milestone {
-            milestone_items
-                .entry(milestone.clone())
-                .or_default()
-                .push(id);
-        }
     }
 
     let source_set: BTreeSet<_> = source_ids.iter().cloned().collect();
@@ -457,10 +429,9 @@ fn the_status_checker_catches_a_held_row_on_an_open_dependency() {
 
 #[test]
 fn the_dependency_reader_accepts_only_the_hold_marker() {
-    let items = BTreeMap::new();
     let ids = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
     assert_eq!(
-        dependencies("G-020, G-023 (hold)", &items),
+        dependencies("G-020, G-023 (hold)"),
         Ok(ids(&["G-020", "G-023"]))
     );
     for refused in [
@@ -472,7 +443,7 @@ fn the_dependency_reader_accepts_only_the_hold_marker() {
         "(hold)",
     ] {
         assert!(
-            dependencies(refused, &items).is_err(),
+            dependencies(refused).is_err(),
             "{refused:?} was read as a dependency"
         );
     }
@@ -480,7 +451,6 @@ fn the_dependency_reader_accepts_only_the_hold_marker() {
 
 #[test]
 fn the_status_checker_catches_a_held_row_on_an_open_hold_edge() {
-    let items = BTreeMap::new();
     let rows = |status: &str| {
         BTreeMap::from([
             ("G-900".to_owned(), (status.to_owned(), BTreeSet::new())),
@@ -488,7 +458,7 @@ fn the_status_checker_catches_a_held_row_on_an_open_hold_edge() {
                 "G-901".to_owned(),
                 (
                     "held".to_owned(),
-                    dependencies("G-900 (hold)", &items).expect("a hold edge"),
+                    dependencies("G-900 (hold)").expect("a hold edge"),
                 ),
             ),
         ])

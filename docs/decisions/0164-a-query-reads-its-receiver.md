@@ -59,6 +59,12 @@ The prelude queries whose receiver may hold a resource read that receiver: `len`
 `Option`; and `is_ok` and `is_err` on `Result`. Consuming operations remain by value.
 `read` is contextual before a parameter type and remains an ordinary name elsewhere.
 
+> **Citation note, 2026-10-31.** `read` is parameter syntax added after the syntax faucet
+> closed, so this record is the exception
+> [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) and G-055 require: a
+> superseding owner decision with an accepted program. This note changes nothing this record
+> decides.
+
 ## Rejected
 
 - **Keep the move and warn.** It keeps resource teardown in ordinary direct queries after

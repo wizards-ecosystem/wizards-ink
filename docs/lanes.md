@@ -100,6 +100,7 @@ left unaccounted for.
 | G-081, G-082, G-098 | Host, OS-seam and benchmark rows whose first evidence run is an owner-operated qualification rather than a contributor task |
 | G-029, G-092, G-110 | Standing rows whose M1 stages are declared; each later stage arrives with the row the [later-stages table](../ROADMAP.md#later-stages-of-m1-obligations) names, and none has a lane before one of those starts |
 | G-120 | Extending Core before a construct ships is a standing duty of the row that ships it, not a lane of its own |
+| G-121 | The theory track takes no lane; G-120's M1 stage gives it the Core it starts from |
 | G-136 | The six-reader study needs six independent experienced readers, whom the owner recruits; it is a Gate 2 item under [ADR-0166](decisions/0166-the-reader-study-gates-the-public-preview.md) |
 | G-123, G-130, G-131 | Launch copy waits on the content it describes; the launch lane above activates when it does |
 

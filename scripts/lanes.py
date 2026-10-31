@@ -125,12 +125,7 @@ def edges(cell: str) -> tuple[frozenset[str], frozenset[str]]:
 
 def read_roadmap(text: str) -> dict[str, Row]:
     rows: dict[str, Row] = {}
-    milestone_items: dict[str, list[str]] = {}
-    milestone = None
     for line in text.split("\n"):
-        if line.startswith("### M"):
-            milestone = f"M{line[5]}"
-            continue
         if not line.startswith("| G-"):
             continue
         field = cells(line)
@@ -141,16 +136,11 @@ def read_roadmap(text: str) -> dict[str, Row]:
             raise RegistryError(f"{identifier} carries an unknown status {status!r}")
         if depends == "none":
             starts, holds = frozenset(), frozenset()
-        elif depends == "every M1 and M2 item":
-            starts = frozenset(milestone_items.get("M1", []) + milestone_items.get("M2", []))
-            holds = frozenset()
         else:
             starts, holds = edges(depends)
         if identifier in rows:
             raise RegistryError(f"{identifier} appears twice in the roadmap")
         rows[identifier] = Row(status, starts, holds)
-        if milestone:
-            milestone_items.setdefault(milestone, []).append(identifier)
     if not rows:
         raise RegistryError("the roadmap has no milestone rows")
     return rows
