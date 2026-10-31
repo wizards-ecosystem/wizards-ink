@@ -210,8 +210,7 @@ impl<'budget> Walk<'budget> {
             restores,
         };
         work.push(|| Frame::LoopFinish(state))?;
-        work.push(|| Frame::Consume(body))?;
-        work.push(|| Frame::Expr(body, Use::Value))?;
+        work.consumed(body)?;
         Ok(())
     }
 
@@ -248,73 +247,14 @@ impl<'budget> Walk<'budget> {
         let mut post = zero_run.then(|| before.copy_in(self.budget)).transpose()?;
         let mut flagged = owned_vec(self.budget)?;
         let mut flagged_capacity = 0;
-        for index in 0..before.len() {
-            self.budget.work(1)?;
-            let Some(status) = before.status_at(index) else {
-                continue;
-            };
-            let budget = self.budget;
-            let passes = ends
-                .then_some(&self.state)
-                .into_iter()
-                .chain(&continues.states);
-            match &status.ownership {
-                Ownership::Live {
-                    moved: before_moved,
-                } => {
-                    let mut moved = None;
-                    for pass in passes {
-                        budget.work(1)?;
-                        moved = match pass.status_at(index).map(|status| &status.ownership) {
-                            Some(Ownership::Moved { at }) | Some(Ownership::Maybe { at }) => {
-                                Some(*at)
-                            }
-                            Some(Ownership::Live { moved }) => {
-                                moved.change_from(budget, before_moved, status.name)?
-                            }
-                            _ => None,
-                        };
-                        if moved.is_some() {
-                            break;
-                        }
-                    }
-                    let Some(moved) = moved else {
-                        continue;
-                    };
-                    let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                    push_scalar(self.budget, &mut flagged, &mut flagged_capacity, || {
-                        (slot, moved)
-                    })?;
-                    self.report_fixit(
-                        "resource-moved-in-loop",
-                        moved,
-                        "this linear value is moved inside a loop, so the next turn would move it again",
-                        "move it after the loop, or create it inside the loop",
-                    )?;
-                }
-                Ownership::Moved { .. } => {
-                    let mut given_back = false;
-                    for pass in passes {
-                        budget.work(1)?;
-                        given_back |= matches!(
-                            pass.status_at(index).map(|status| &status.ownership),
-                            Some(Ownership::Live { .. } | Ownership::Maybe { .. })
-                        );
-                    }
-                    let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                    // An inner loop that reported this place already took its restores.
-                    if given_back && let Some(at) = self.take_restore(restores, slot)? {
-                        self.report_fixit(
-                            "resource-overwritten",
-                            at,
-                            "this gives a value back to a place moved before the loop, so the next turn would overwrite it",
-                            "give the value back after the loop, or move it out again before the turn ends",
-                        )?;
-                    }
-                }
-                _ => {}
-            }
-        }
+        self.check_loop_slots(
+            &before,
+            ends,
+            &continues,
+            restores,
+            &mut flagged,
+            &mut flagged_capacity,
+        )?;
         while let Some(mut break_state) = breaks.pop(self.budget)? {
             for index in 0..break_state.len() {
                 self.budget.work(1)?;
@@ -362,6 +302,108 @@ impl<'budget> Walk<'budget> {
             self.leave_block(Flow::Normal, span, None)?;
         }
         Ok(if exits { Flow::Normal } else { Flow::Diverged })
+    }
+
+    fn check_loop_slots(
+        &mut self,
+        before: &State<'budget>,
+        ends: bool,
+        continues: &StateList<'budget>,
+        restores: usize,
+        flagged: &mut Vec<(u32, Span)>,
+        flagged_capacity: &mut u64,
+    ) -> Result<()> {
+        for index in 0..before.len() {
+            self.budget.work(1)?;
+            let Some(status) = before.status_at(index) else {
+                continue;
+            };
+            match &status.ownership {
+                Ownership::Live {
+                    moved: before_moved,
+                } => {
+                    let Some(moved) =
+                        self.moved_in_loop(index, status.name, before_moved, ends, continues)?
+                    else {
+                        continue;
+                    };
+                    let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                    push_scalar(self.budget, flagged, flagged_capacity, || (slot, moved))?;
+                    self.report_fixit(
+                        "resource-moved-in-loop",
+                        moved,
+                        "this linear value is moved inside a loop, so the next turn would move it again",
+                        "move it after the loop, or create it inside the loop",
+                    )?;
+                }
+                Ownership::Moved { .. } => {
+                    self.check_given_back_in_loop(index, ends, continues, restores)?
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn moved_in_loop(
+        &self,
+        index: usize,
+        name: Span,
+        before_moved: &MovedPaths,
+        ends: bool,
+        continues: &StateList<'budget>,
+    ) -> Result<Option<Span>> {
+        let budget = self.budget;
+        let passes = ends
+            .then_some(&self.state)
+            .into_iter()
+            .chain(&continues.states);
+        let mut moved = None;
+        for pass in passes {
+            budget.work(1)?;
+            moved = match pass.status_at(index).map(|status| &status.ownership) {
+                Some(Ownership::Moved { at }) | Some(Ownership::Maybe { at }) => Some(*at),
+                Some(Ownership::Live { moved }) => moved.change_from(budget, before_moved, name)?,
+                _ => None,
+            };
+            if moved.is_some() {
+                break;
+            }
+        }
+        Ok(moved)
+    }
+
+    fn check_given_back_in_loop(
+        &mut self,
+        index: usize,
+        ends: bool,
+        continues: &StateList<'budget>,
+        restores: usize,
+    ) -> Result<()> {
+        let budget = self.budget;
+        let passes = ends
+            .then_some(&self.state)
+            .into_iter()
+            .chain(&continues.states);
+        let mut given_back = false;
+        for pass in passes {
+            budget.work(1)?;
+            given_back |= matches!(
+                pass.status_at(index).map(|status| &status.ownership),
+                Some(Ownership::Live { .. } | Ownership::Maybe { .. })
+            );
+        }
+        let slot = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+        // An inner loop that reported this place already took its restores.
+        if given_back && let Some(at) = self.take_restore(restores, slot)? {
+            self.report_fixit(
+                            "resource-overwritten",
+                            at,
+                            "this gives a value back to a place moved before the loop, so the next turn would overwrite it",
+                            "give the value back after the loop, or move it out again before the turn ends",
+                        )?;
+        }
+        Ok(())
     }
 
     fn push_loop_exits(&mut self, group: LoopExits<'budget>) -> Result<()> {

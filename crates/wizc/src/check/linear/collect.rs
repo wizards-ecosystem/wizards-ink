@@ -255,8 +255,7 @@ fn schedule_children(
     pending: &mut Pending<ExprId>,
     parent: ExprId,
 ) -> Result<()> {
-    let (ast, tables, module) = (context.ast, context.tables, context.module);
-    let bodies = &mut *context.bodies;
+    let ast = context.ast;
     budget.work(1)?;
     match &ast.expr(expr).kind {
         ExprKind::Hole
@@ -266,26 +265,10 @@ fn schedule_children(
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
         | ExprKind::Name(_) => {}
-        ExprKind::Closure { body, .. } => {
-            if published_closure_body(budget, tables, expr)? {
-                bodies.push(budget, || BodyTask {
-                    module,
-                    key: expr,
-                    body: *body,
-                    spawned_from: None,
-                })?;
-            }
-        }
+        ExprKind::Closure { body, .. } => schedule_body(budget, context, expr, *body, None)?,
         ExprKind::Spawn(thunk) if matches!(ast.expr(*thunk).kind, ExprKind::Closure { .. }) => {
-            if let ExprKind::Closure { body, .. } = &ast.expr(*thunk).kind
-                && published_closure_body(budget, tables, *thunk)?
-            {
-                bodies.push(budget, || BodyTask {
-                    module,
-                    key: *thunk,
-                    body: *body,
-                    spawned_from: Some(parent),
-                })?;
+            if let ExprKind::Closure { body, .. } = &ast.expr(*thunk).kind {
+                schedule_body(budget, context, *thunk, *body, Some(parent))?;
             }
         }
         ExprKind::Return(value) => {
@@ -340,13 +323,7 @@ fn schedule_children(
             cond,
             then_branch,
             else_branch,
-        } => {
-            if let Some(branch) = else_branch {
-                pending.push(budget, || *branch)?;
-            }
-            pending.push(budget, || *then_branch)?;
-            pending.push(budget, || *cond)?;
-        }
+        } => schedule_if(budget, *cond, *then_branch, *else_branch, pending)?,
         ExprKind::Match {
             scrutinee, arms, ..
         } => {
@@ -359,37 +336,7 @@ fn schedule_children(
             }
             pending.push(budget, || *scrutinee)?;
         }
-        ExprKind::Block(block) => {
-            if let Some(tail) = block.tail {
-                pending.push(budget, || tail)?;
-            }
-            for stmt in block.stmts.iter().rev() {
-                budget.work(1)?;
-                match &stmt.kind {
-                    StmtKind::RejectedFunction(_) => {}
-                    StmtKind::Let { value, .. }
-                    | StmtKind::Assign { value, .. }
-                    | StmtKind::Expr(value) => pending.push(budget, || *value)?,
-                    StmtKind::Loop(loop_) => match loop_ {
-                        ast::LoopKind::Iter { iterable, body, .. } => {
-                            pending.push(budget, || *body)?;
-                            pending.push(budget, || *iterable)?;
-                        }
-                        ast::LoopKind::While { condition, body } => {
-                            pending.push(budget, || *body)?;
-                            pending.push(budget, || *condition)?;
-                        }
-                        ast::LoopKind::Infinite { body } => pending.push(budget, || *body)?,
-                    },
-                    StmtKind::Assert { cond, message } => {
-                        if let Some(message) = message {
-                            pending.push(budget, || *message)?;
-                        }
-                        pending.push(budget, || *cond)?;
-                    }
-                }
-            }
-        }
+        ExprKind::Block(block) => schedule_block(budget, block, pending)?,
         ExprKind::Missing(items) | ExprKind::List(items) | ExprKind::Tuple(items) => {
             for item in items.iter().rev() {
                 budget.work(1)?;
@@ -402,6 +349,86 @@ fn schedule_children(
                 pending.push(budget, || *value)?;
                 pending.push(budget, || *key)?;
             }
+        }
+    }
+    Ok(())
+}
+
+fn schedule_body(
+    budget: &dyn Budget,
+    context: &mut BodyContext<'_, '_>,
+    key: ExprId,
+    body: ExprId,
+    spawned_from: Option<ExprId>,
+) -> Result<()> {
+    let (tables, module) = (context.tables, context.module);
+    if published_closure_body(budget, tables, key)? {
+        context.bodies.push(budget, || BodyTask {
+            module,
+            key,
+            body,
+            spawned_from,
+        })?;
+    }
+    Ok(())
+}
+
+fn schedule_if(
+    budget: &dyn Budget,
+    cond: ExprId,
+    then_branch: ExprId,
+    else_branch: Option<ExprId>,
+    pending: &mut Pending<ExprId>,
+) -> Result<()> {
+    if let Some(branch) = else_branch {
+        pending.push(budget, || branch)?;
+    }
+    pending.push(budget, || then_branch)?;
+    pending.push(budget, || cond)?;
+    Ok(())
+}
+
+fn schedule_block(
+    budget: &dyn Budget,
+    block: &ast::Block,
+    pending: &mut Pending<ExprId>,
+) -> Result<()> {
+    if let Some(tail) = block.tail {
+        pending.push(budget, || tail)?;
+    }
+    for statement in block.stmts.iter().rev() {
+        budget.work(1)?;
+        schedule_statement(budget, statement, pending)?;
+    }
+    Ok(())
+}
+
+fn schedule_statement(
+    budget: &dyn Budget,
+    statement: &ast::Stmt,
+    pending: &mut Pending<ExprId>,
+) -> Result<()> {
+    match &statement.kind {
+        StmtKind::RejectedFunction(_) => {}
+        StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } | StmtKind::Expr(value) => {
+            pending.push(budget, || *value)?
+        }
+        StmtKind::Loop(loop_) => match loop_ {
+            ast::LoopKind::Iter { iterable, body, .. } => {
+                pending.push(budget, || *body)?;
+                pending.push(budget, || *iterable)?;
+            }
+            ast::LoopKind::While { condition, body } => {
+                pending.push(budget, || *body)?;
+                pending.push(budget, || *condition)?;
+            }
+            ast::LoopKind::Infinite { body } => pending.push(budget, || *body)?,
+        },
+        StmtKind::Assert { cond, message } => {
+            if let Some(message) = message {
+                pending.push(budget, || *message)?;
+            }
+            pending.push(budget, || *cond)?;
         }
     }
     Ok(())

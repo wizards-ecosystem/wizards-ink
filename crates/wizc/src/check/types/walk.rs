@@ -231,25 +231,24 @@ pub(super) fn rebuild_nominals<'ty, M: Producer>(
                     let retirement = PrepaidTy::reserve(meter)?;
                     let value = match original {
                         Ty::Tuple(_) => Ty::Tuple(split_completed(meter, &mut completed, start)?),
-                        Ty::List(_) => Ty::List(
-                            meter.box_prepaid_ty(completed.pop(meter)?.expect("list element"))?,
-                        ),
-                        Ty::Set(_) => Ty::Set(
-                            meter.box_prepaid_ty(completed.pop(meter)?.expect("set element"))?,
-                        ),
-                        Ty::Deque(_) => Ty::Deque(
-                            meter.box_prepaid_ty(completed.pop(meter)?.expect("deque element"))?,
-                        ),
-                        Ty::Heap(_) => Ty::Heap(
-                            meter.box_prepaid_ty(completed.pop(meter)?.expect("heap element"))?,
-                        ),
-                        Ty::Task(_) => Ty::Task(
-                            meter.box_prepaid_ty(completed.pop(meter)?.expect("task result"))?,
-                        ),
-                        Ty::Chan(_) => Ty::Chan(
-                            meter
-                                .box_prepaid_ty(completed.pop(meter)?.expect("channel element"))?,
-                        ),
+                        Ty::List(_) => {
+                            Ty::List(boxed_completed(meter, &mut completed, "list element")?)
+                        }
+                        Ty::Set(_) => {
+                            Ty::Set(boxed_completed(meter, &mut completed, "set element")?)
+                        }
+                        Ty::Deque(_) => {
+                            Ty::Deque(boxed_completed(meter, &mut completed, "deque element")?)
+                        }
+                        Ty::Heap(_) => {
+                            Ty::Heap(boxed_completed(meter, &mut completed, "heap element")?)
+                        }
+                        Ty::Task(_) => {
+                            Ty::Task(boxed_completed(meter, &mut completed, "task result")?)
+                        }
+                        Ty::Chan(_) => {
+                            Ty::Chan(boxed_completed(meter, &mut completed, "channel element")?)
+                        }
                         Ty::Map(_, _) => {
                             let value = completed.pop(meter)?.expect("map value");
                             let key = completed.pop(meter)?.expect("map key");
@@ -257,15 +256,11 @@ pub(super) fn rebuild_nominals<'ty, M: Producer>(
                         }
                         Ty::Fn(_, _, row) => {
                             let row = rows(row)?;
-                            meter.work(row.work())?;
-                            if row.retirement_work() != 0 {
-                                meter.nodes(1)?;
-                                meter.prepay_retirement(row.retirement_work())?;
-                            }
-                            let ret = completed.pop(meter)?.expect("function result");
+                            charge_row(&row, meter)?;
+                            let result_ty = completed.pop(meter)?.expect("function result");
                             Ty::Fn(
                                 split_completed(meter, &mut completed, start)?,
-                                meter.box_prepaid_ty(ret)?,
+                                meter.box_prepaid_ty(result_ty)?,
                                 row,
                             )
                         }
@@ -357,16 +352,7 @@ pub(super) fn write_to<M: Producer>(
                 Ty::Error => meter.append(out.as_mut(), &mut text_capacity, "{error}")?,
                 Ty::Var(_) => meter.append(out.as_mut(), &mut text_capacity, "_")?,
                 Ty::Param(index) => {
-                    meter.work(1)?;
-                    match names.param_name(*index) {
-                        Some(name) => meter.append(out.as_mut(), &mut text_capacity, name)?,
-                        None => {
-                            let name = anonymous_param(*index, meter)?;
-                            let appended =
-                                meter.append(out.as_mut(), &mut text_capacity, name.as_str());
-                            name.finish(meter, appended)?;
-                        }
-                    }
+                    print_param(*index, names, meter, &mut out, &mut text_capacity)?
                 }
                 Ty::Tuple(items) => {
                     meter.append(out.as_mut(), &mut text_capacity, "(")?;
@@ -379,19 +365,7 @@ pub(super) fn write_to<M: Producer>(
                 | Ty::Heap(inner)
                 | Ty::Task(inner)
                 | Ty::Chan(inner) => {
-                    meter.append(
-                        out.as_mut(),
-                        &mut text_capacity,
-                        match ty {
-                            Ty::List(_) => "List<",
-                            Ty::Set(_) => "Set<",
-                            Ty::Deque(_) => "Deque<",
-                            Ty::Heap(_) => "Heap<",
-                            Ty::Task(_) => "Task<",
-                            Ty::Chan(_) => "Channel<",
-                            _ => unreachable!("unary type"),
-                        },
-                    )?;
+                    meter.append(out.as_mut(), &mut text_capacity, unary_opening(ty))?;
                     pending.frame(meter, || Print::Text(">"))?;
                     pending.frame(meter, || Print::Type(inner))?;
                 }
@@ -418,24 +392,22 @@ pub(super) fn write_to<M: Producer>(
                     pending.frame(meter, || Print::Text(")"))?;
                     separated(meter, &mut pending, params)?;
                 }
-                Ty::Struct(id, args) => {
-                    meter.work(1)?;
-                    meter.append(out.as_mut(), &mut text_capacity, names.struct_name(*id))?;
-                    if !args.is_empty() {
-                        meter.append(out.as_mut(), &mut text_capacity, "<")?;
-                        pending.frame(meter, || Print::Text(">"))?;
-                        separated(meter, &mut pending, args)?;
-                    }
-                }
-                Ty::Enum(id, args) => {
-                    meter.work(1)?;
-                    meter.append(out.as_mut(), &mut text_capacity, names.enum_name(*id))?;
-                    if !args.is_empty() {
-                        meter.append(out.as_mut(), &mut text_capacity, "<")?;
-                        pending.frame(meter, || Print::Text(">"))?;
-                        separated(meter, &mut pending, args)?;
-                    }
-                }
+                Ty::Struct(id, args) => print_nominal(
+                    names.struct_name(*id),
+                    args,
+                    meter,
+                    &mut out,
+                    &mut text_capacity,
+                    &mut pending,
+                )?,
+                Ty::Enum(id, args) => print_nominal(
+                    names.enum_name(*id),
+                    args,
+                    meter,
+                    &mut out,
+                    &mut text_capacity,
+                    &mut pending,
+                )?,
             }
         }
         meter.poll()?;
@@ -663,6 +635,72 @@ fn separated<'pending, M: Producer>(
         if index > 0 {
             pending.frame(meter, || Print::Text(", "))?;
         }
+    }
+    Ok(())
+}
+
+fn charge_row<M: Producer>(row: &Row, meter: &M) -> Result<(), M::Error> {
+    meter.work(row.work())?;
+    if row.retirement_work() != 0 {
+        meter.nodes(1)?;
+        meter.prepay_retirement(row.retirement_work())?;
+    }
+    Ok(())
+}
+
+fn boxed_completed<M: Producer>(
+    meter: &M,
+    completed: &mut PrepaidWorkspace<PrepaidTy>,
+    what: &'static str,
+) -> Result<Box<Ty>, M::Error> {
+    meter.box_prepaid_ty(completed.pop(meter)?.expect(what))
+}
+
+fn unary_opening(ty: &Ty) -> &'static str {
+    match ty {
+        Ty::List(_) => "List<",
+        Ty::Set(_) => "Set<",
+        Ty::Deque(_) => "Deque<",
+        Ty::Heap(_) => "Heap<",
+        Ty::Task(_) => "Task<",
+        Ty::Chan(_) => "Channel<",
+        _ => unreachable!("a unary type"),
+    }
+}
+
+fn print_param<M: Producer>(
+    index: u32,
+    names: &dyn TypeNames,
+    meter: &M,
+    out: &mut PrepaidText,
+    text_capacity: &mut u64,
+) -> Result<(), M::Error> {
+    meter.work(1)?;
+    match names.param_name(index) {
+        Some(name) => meter.append(out.as_mut(), text_capacity, name)?,
+        None => {
+            let name = anonymous_param(index, meter)?;
+            let appended = meter.append(out.as_mut(), text_capacity, name.as_str());
+            name.finish(meter, appended)?;
+        }
+    }
+    Ok(())
+}
+
+fn print_nominal<'ty, M: Producer>(
+    name: &str,
+    args: &'ty [Ty],
+    meter: &M,
+    out: &mut PrepaidText,
+    text_capacity: &mut u64,
+    pending: &mut PrepaidWorkspace<Print<'ty>>,
+) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.append(out.as_mut(), text_capacity, name)?;
+    if !args.is_empty() {
+        meter.append(out.as_mut(), text_capacity, "<")?;
+        pending.frame(meter, || Print::Text(">"))?;
+        separated(meter, pending, args)?;
     }
     Ok(())
 }

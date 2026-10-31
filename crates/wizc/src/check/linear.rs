@@ -1017,11 +1017,7 @@ impl<'budget> Walk<'budget> {
                  cleanup would hand it back to this `close`",
                 "take it apart with the resource's own constructor pattern in a `match` or `let`",
             )?;
-            let next = Ownership::moved(self.budget, span)?;
-            self.state
-                .get_mut(self.budget, slot)?
-                .expect("known linear slot")
-                .replace_ownership(self.budget, next)?;
+            self.mark_moved(slot, span)?;
             return path.finish(self.budget);
         }
         self.budget.work(1)?;
@@ -1065,35 +1061,14 @@ impl<'budget> Walk<'budget> {
             )?;
             return path.finish(self.budget);
         }
-        let conflict = match self
-            .state
-            .get(self.budget, slot)?
-            .map(|status| &status.ownership)
-        {
-            Some(Ownership::Moved { at }) => Some(("this linear value was already moved", *at)),
-            Some(Ownership::Maybe { at }) => {
-                Some(("this linear value may already have been moved", *at))
-            }
-            Some(Ownership::Live { moved }) => moved
-                .first_conflict(self.budget, path.as_slice())?
-                .map(|at| ("this part of the value was already moved", at)),
-            Some(Ownership::Borrowed | Ownership::Read) | None => None,
-        };
+        let conflict = self.move_conflict(slot, path.as_slice())?;
         if let Some((message, at)) = conflict {
             self.move_error(span, at, message)?;
-            let next = Ownership::moved(self.budget, span)?;
-            self.state
-                .get_mut(self.budget, slot)?
-                .expect("known linear slot")
-                .replace_ownership(self.budget, next)?;
+            self.mark_moved(slot, span)?;
             return path.finish(self.budget);
         }
         if path.is_empty() {
-            let next = Ownership::moved(self.budget, span)?;
-            self.state
-                .get_mut(self.budget, slot)?
-                .expect("known live slot")
-                .replace_ownership(self.budget, next)?;
+            self.mark_moved(slot, span)?;
             path.finish(self.budget)
         } else {
             let status = self
@@ -1105,6 +1080,33 @@ impl<'budget> Walk<'budget> {
             };
             moved.insert(self.budget, path, span)
         }
+    }
+
+    fn mark_moved(&mut self, slot: u32, span: Span) -> Result<()> {
+        let next = Ownership::moved(self.budget, span)?;
+        self.state
+            .get_mut(self.budget, slot)?
+            .expect("known linear slot")
+            .replace_ownership(self.budget, next)
+    }
+
+    fn move_conflict(&self, slot: u32, path: &[u32]) -> Result<Option<(&'static str, Span)>> {
+        Ok(
+            match self
+                .state
+                .get(self.budget, slot)?
+                .map(|status| &status.ownership)
+            {
+                Some(Ownership::Moved { at }) => Some(("this linear value was already moved", *at)),
+                Some(Ownership::Maybe { at }) => {
+                    Some(("this linear value may already have been moved", *at))
+                }
+                Some(Ownership::Live { moved }) => moved
+                    .first_conflict(self.budget, path)?
+                    .map(|at| ("this part of the value was already moved", at)),
+                Some(Ownership::Borrowed | Ownership::Read) | None => None,
+            },
+        )
     }
 
     fn check_comparison_path(&mut self, slot: u32, path: &[u32], span: Span) -> Result<()> {
@@ -2272,135 +2274,147 @@ fn publish(
     let mut output = output.into_iter();
     for (table, storage) in tables.iter_mut().zip(storage) {
         budget.work(1)?;
-        let ModuleOutput {
-            temps,
-            diagnostics,
-            drops,
-            unwind_drops,
-            pre_call_drops,
-            writeback_drops,
-        } = output
+        let module = output
             .next()
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let ModuleTables {
-            diagnostics: target_diagnostics,
-            linear_temps: target_temps,
-            drops: target_drops,
-            unwind_drops: target_unwind,
-            pre_call_drops: target_pre_call,
-            writeback_drops: target_writeback,
-            bodies: target_bodies,
-            ..
-        } = table;
-        validate_body_patch_keys(budget, &temps.bodies)?;
-        let temp_entries = prepare_entries(budget, &temps.values, target_temps, 4)?;
-        let drop_entries = prepare_entries(budget, &drops.values, target_drops, 8)?;
-        let unwind_entries = prepare_entries(budget, &unwind_drops.values, target_unwind, 8)?;
-        let pre_call_entries = prepare_entries(budget, &pre_call_drops.values, target_pre_call, 4)?;
-        let writeback_entries =
-            prepare_entries(budget, &writeback_drops.values, target_writeback, 8)?;
-        let writeback_capacity = storage.writeback_drops.prepare_reserve_insertions(
-            budget,
-            target_writeback,
-            writeback_entries.additional,
-        )?;
-        let temp_capacity = storage.linear_temps.prepare_reserve_insertions(
-            budget,
-            target_temps,
-            temp_entries.additional,
-        )?;
-        let drop_capacity = storage.drops.prepare_reserve_insertions(
-            budget,
-            target_drops,
-            drop_entries.additional,
-        )?;
-        let unwind_capacity = storage.unwind_drops.prepare_reserve_insertions(
-            budget,
-            target_unwind,
-            unwind_entries.additional,
-        )?;
-        let pre_call_capacity = storage.pre_call_drops.prepare_reserve_insertions(
-            budget,
-            target_pre_call,
-            pre_call_entries.additional,
-        )?;
-        let body_work = prepare_body_capacity(budget, target_bodies, &temps.bodies)?;
-        let mut terminal_work = fixed_terminal_work(budget)?;
-        for entries in [
-            &temp_entries,
-            &drop_entries,
-            &unwind_entries,
-            &pre_call_entries,
-            &writeback_entries,
-        ] {
-            terminal_work = add(budget, terminal_work, entries.terminal_work)?;
-        }
-        terminal_work = add(budget, terminal_work, body_work)?;
-        let diagnostic_permit = RetirementPermit::new(budget, 1)?;
-        let diagnostics =
-            storage.prepare_diagnostic_batch(budget, target_diagnostics, diagnostics.finish())?;
-        budget.work(1)?;
-        budget.nodes(1)?;
-        let module = diagnostic_permit
-            .create(|| PreparedModule {
-                diagnostics,
-                temp_capacity,
-                drop_capacity,
-                unwind_capacity,
-                pre_call_capacity,
-                writeback_capacity,
-                target_temps,
-                target_drops,
-                target_unwind,
-                target_pre_call,
-                target_writeback,
-                target_bodies,
-                temps,
-                drops,
-                unwind: unwind_drops,
-                pre_call: pre_call_drops,
-                writeback: writeback_drops,
-            })
-            .into_inner();
-        budget.work(terminal_work)?;
-        budget.poll()?;
-        prepared.push(module);
+        prepared.push(prepare_module(budget, table, storage, module)?);
     }
     budget.work(2)?;
     budget.poll()?;
     drop(output);
     budget.poll()?;
-    for mut module in prepared {
-        module.diagnostics.commit_after_poll();
-        module.temp_capacity.commit();
-        module.drop_capacity.commit();
-        module.unwind_capacity.commit();
-        module.pre_call_capacity.commit();
-        module.writeback_capacity.commit();
-        module.target_temps.extend(module.temps.values.drain());
-        for (key, drops) in module.drops.values.drain() {
-            module.target_drops.insert(key, drops.into_values());
-        }
-        for (key, drops) in module.unwind.values.drain() {
-            module.target_unwind.insert(key, drops.into_values());
-        }
-        for (key, drops) in module.pre_call.values.drain() {
-            module.target_pre_call.insert(key, drops.into_values());
-        }
-        for (key, drops) in module.writeback.values.drain() {
-            module.target_writeback.insert(key, drops.into_values());
-        }
-        for mut patch in module.temps.bodies.drain(..) {
-            let body = module
-                .target_bodies
-                .get_mut(&patch.key)
-                .expect("prepared linear body");
-            body.slots += patch.slots.len() as u32;
-            body.slot_tys.append(&mut patch.slots);
-            body.entry_captures.append(&mut patch.captures);
-        }
+    for module in prepared {
+        commit_module(module);
     }
     Ok(())
+}
+
+fn prepare_module<'diagnostics>(
+    budget: &'diagnostics dyn Budget,
+    table: &'diagnostics mut ModuleTables,
+    storage: &'diagnostics TableStorage,
+    output: ModuleOutput,
+) -> Result<PreparedModule<'diagnostics>> {
+    let ModuleOutput {
+        temps,
+        diagnostics,
+        drops,
+        unwind_drops,
+        pre_call_drops,
+        writeback_drops,
+    } = output;
+    let ModuleTables {
+        diagnostics: target_diagnostics,
+        linear_temps: target_temps,
+        drops: target_drops,
+        unwind_drops: target_unwind,
+        pre_call_drops: target_pre_call,
+        writeback_drops: target_writeback,
+        bodies: target_bodies,
+        ..
+    } = table;
+    validate_body_patch_keys(budget, &temps.bodies)?;
+    let temp_entries = prepare_entries(budget, &temps.values, target_temps, 4)?;
+    let drop_entries = prepare_entries(budget, &drops.values, target_drops, 8)?;
+    let unwind_entries = prepare_entries(budget, &unwind_drops.values, target_unwind, 8)?;
+    let pre_call_entries = prepare_entries(budget, &pre_call_drops.values, target_pre_call, 4)?;
+    let writeback_entries = prepare_entries(budget, &writeback_drops.values, target_writeback, 8)?;
+    let writeback_capacity = storage.writeback_drops.prepare_reserve_insertions(
+        budget,
+        target_writeback,
+        writeback_entries.additional,
+    )?;
+    let temp_capacity = storage.linear_temps.prepare_reserve_insertions(
+        budget,
+        target_temps,
+        temp_entries.additional,
+    )?;
+    let drop_capacity =
+        storage
+            .drops
+            .prepare_reserve_insertions(budget, target_drops, drop_entries.additional)?;
+    let unwind_capacity = storage.unwind_drops.prepare_reserve_insertions(
+        budget,
+        target_unwind,
+        unwind_entries.additional,
+    )?;
+    let pre_call_capacity = storage.pre_call_drops.prepare_reserve_insertions(
+        budget,
+        target_pre_call,
+        pre_call_entries.additional,
+    )?;
+    let body_work = prepare_body_capacity(budget, target_bodies, &temps.bodies)?;
+    let mut terminal_work = fixed_terminal_work(budget)?;
+    for entries in [
+        &temp_entries,
+        &drop_entries,
+        &unwind_entries,
+        &pre_call_entries,
+        &writeback_entries,
+    ] {
+        terminal_work = add(budget, terminal_work, entries.terminal_work)?;
+    }
+    terminal_work = add(budget, terminal_work, body_work)?;
+    let diagnostic_permit = RetirementPermit::new(budget, 1)?;
+    let diagnostics =
+        storage.prepare_diagnostic_batch(budget, target_diagnostics, diagnostics.finish())?;
+    budget.work(1)?;
+    budget.nodes(1)?;
+    let module = diagnostic_permit
+        .create(|| PreparedModule {
+            diagnostics,
+            temp_capacity,
+            drop_capacity,
+            unwind_capacity,
+            pre_call_capacity,
+            writeback_capacity,
+            target_temps,
+            target_drops,
+            target_unwind,
+            target_pre_call,
+            target_writeback,
+            target_bodies,
+            temps,
+            drops,
+            unwind: unwind_drops,
+            pre_call: pre_call_drops,
+            writeback: writeback_drops,
+        })
+        .into_inner();
+    budget.work(terminal_work)?;
+    budget.poll()?;
+    Ok(module)
+}
+
+fn commit_module(mut module: PreparedModule<'_>) {
+    module.diagnostics.commit_after_poll();
+    module.temp_capacity.commit();
+    module.drop_capacity.commit();
+    module.unwind_capacity.commit();
+    module.pre_call_capacity.commit();
+    module.writeback_capacity.commit();
+    module.target_temps.extend(module.temps.values.drain());
+    for (key, drops) in module.drops.values.drain() {
+        module.target_drops.insert(key, drops.into_values());
+    }
+    for (key, drops) in module.unwind.values.drain() {
+        module.target_unwind.insert(key, drops.into_values());
+    }
+    for (key, drops) in module.pre_call.values.drain() {
+        module.target_pre_call.insert(key, drops.into_values());
+    }
+    for (key, drops) in module.writeback.values.drain() {
+        module.target_writeback.insert(key, drops.into_values());
+    }
+    for mut patch in module.temps.bodies.drain(..) {
+        let body = module
+            .target_bodies
+            .get_mut(&patch.key)
+            .expect("prepared linear body");
+        body.slots += patch.slots.len() as u32;
+        body.slot_tys.append(&mut patch.slots);
+        body.entry_captures.append(&mut patch.captures);
+    }
 }
 
 fn merge_replacement(

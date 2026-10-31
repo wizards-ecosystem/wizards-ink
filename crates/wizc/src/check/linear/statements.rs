@@ -2,19 +2,19 @@ use super::driver::{Frame, Use, Work};
 use super::*;
 
 impl<'budget> Walk<'budget> {
-    pub(super) fn start_stmt(
+    pub(super) fn start_statement(
         &mut self,
-        stmt: &'budget ast::Stmt,
+        statement: &'budget ast::Stmt,
         work: &mut Work<'budget>,
     ) -> Result<()> {
-        match &stmt.kind {
+        match &statement.kind {
             StmtKind::RejectedFunction(_) => {}
             StmtKind::Let { target, value, .. } => {
                 let usage = self.destructuring_use(*value, std::iter::once(*target))?;
                 work.push(|| Frame::Let {
                     target: *target,
                     value: *value,
-                    span: stmt.span,
+                    span: statement.span,
                 })?;
                 work.push(|| Frame::Expr(*value, usage))?;
             }
@@ -24,7 +24,7 @@ impl<'budget> Walk<'budget> {
                 work.push(|| Frame::Assignment {
                     target: *target,
                     value: *value,
-                    span: stmt.span,
+                    span: statement.span,
                 })?;
                 let source = if matches!(self.expr_kind(*target)?, ExprKind::Tuple(_)) {
                     Some((*value, Path::new(self.budget)?))
@@ -39,15 +39,15 @@ impl<'budget> Walk<'budget> {
                 work.push(|| Frame::Expr(*value, Use::Value))?;
             }
             StmtKind::Expr(expr) => {
-                work.push(|| Frame::Discard(*expr, stmt.span))?;
+                work.push(|| Frame::Discard(*expr, statement.span))?;
                 work.push(|| Frame::Expr(*expr, Use::Value))?;
             }
             StmtKind::Loop(kind) => work.push(|| Frame::Loop {
                 kind,
-                span: stmt.span,
+                span: statement.span,
             })?,
             StmtKind::Assert { cond, message } => {
-                work.push(|| Frame::Unwind(stmt.span))?;
+                work.push(|| Frame::Unwind(statement.span))?;
                 if let Some(message) = message {
                     work.push(|| Frame::Maybe(*message, Use::Value))?;
                 }

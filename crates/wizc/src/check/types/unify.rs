@@ -174,22 +174,9 @@ impl Unifier {
             retire_whole_pair(meter, left, right)?;
             return Ok(UnifyOutcome::Compatible);
         }
-        if matches!((&left, &right), (Ty::Var(x), Ty::Var(y)) if x == y)
-            || matches!(
-                (&left, &right),
-                (Ty::Int, Ty::Int)
-                    | (Ty::Float, Ty::Float)
-                    | (Ty::Bool, Ty::Bool)
-                    | (Ty::Str, Ty::Str)
-                    | (Ty::Bytes, Ty::Bytes)
-            )
-            || matches!((&left, &right), (Ty::Param(x), Ty::Param(y)) if x == y)
-            || matches!((&left, &right), (Ty::Fixed(x), Ty::Fixed(y)) if x == y)
-            || matches!((&left, &right), (Ty::Raw(x), Ty::Raw(y)) if x == y)
+        if matches!((&left, &right), (Ty::Var(x), Ty::Var(y)) if x == y) || same_leaf(&left, &right)
         {
-            retire_shells(meter, 2)?;
-            drop(left);
-            drop(right);
+            retire_leaf_pair(meter, left, right)?;
             return Ok(UnifyOutcome::Compatible);
         }
         if let Ty::Var(var) = &left {
@@ -212,175 +199,7 @@ impl Unifier {
         }
 
         let mut pending = PrepaidWorkspace::new_for(meter)?;
-        let result = (|| {
-            let left = walk::copy(&left, meter)?;
-            let right = walk::copy(&right, meter)?;
-            pending.frame(meter, || OwnedPair { left, right })?;
-            while !pending.is_empty() {
-                meter.work(3)?;
-                let OwnedPair { left, right } =
-                    pending.pop(meter)?.expect("a pending unification pair");
-                let left = self.shallow_owned_with(left, meter)?;
-                let right = self.shallow_owned_with(right, meter)?;
-                match (&left, &right) {
-                    (Ty::Var(var), Ty::Error) | (Ty::Error, Ty::Var(var)) => {
-                        let var = *var;
-                        retire_shells(meter, 1)?;
-                        self.set_with(var, Some(Ty::Error), meter, storage)?;
-                    }
-                    (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => {
-                        retire_whole_pair(meter, left, right)?;
-                    }
-                    (Ty::Var(x), Ty::Var(y)) if x == y => {
-                        retire_shells(meter, 2)?;
-                        drop(left);
-                        drop(right);
-                    }
-                    (Ty::Var(var), _) => {
-                        let var = *var;
-                        if self.occurs_with(var, &right, meter)? {
-                            retire_whole_pair(meter, left, right)?;
-                            return Ok(false);
-                        }
-                        retire_owner(meter, left)?;
-                        self.set_with(var, Some(right), meter, storage)?;
-                    }
-                    (_, Ty::Var(var)) => {
-                        let var = *var;
-                        if self.occurs_with(var, &left, meter)? {
-                            retire_whole_pair(meter, left, right)?;
-                            return Ok(false);
-                        }
-                        retire_owner(meter, right)?;
-                        self.set_with(var, Some(left), meter, storage)?;
-                    }
-                    (Ty::Fixed(x), Ty::Fixed(y)) if x == y => {
-                        retire_shells(meter, 2)?;
-                        drop(left);
-                        drop(right);
-                    }
-                    (Ty::Raw(x), Ty::Raw(y)) if x == y => {
-                        retire_shells(meter, 2)?;
-                        drop(left);
-                        drop(right);
-                    }
-                    (Ty::Int, Ty::Int)
-                    | (Ty::Float, Ty::Float)
-                    | (Ty::Bool, Ty::Bool)
-                    | (Ty::Str, Ty::Str)
-                    | (Ty::Bytes, Ty::Bytes) => {
-                        retire_shells(meter, 2)?;
-                        drop(left);
-                        drop(right);
-                    }
-                    (Ty::Param(x), Ty::Param(y)) if x == y => {
-                        retire_shells(meter, 2)?;
-                        drop(left);
-                        drop(right);
-                    }
-                    (Ty::Tuple(left_items), Ty::Tuple(right_items))
-                        if left_items.len() == right_items.len() =>
-                    {
-                        retire_shells(meter, 4)?;
-                        let (TyParts::Tuple(left), TyParts::Tuple(right)) =
-                            (TyParts::take(left), TyParts::take(right))
-                        else {
-                            unreachable!("matched tuple types")
-                        };
-                        schedule_pairs(meter, &mut pending, left, right)?;
-                    }
-                    (Ty::List(_), Ty::List(_))
-                    | (Ty::Set(_), Ty::Set(_))
-                    | (Ty::Deque(_), Ty::Deque(_))
-                    | (Ty::Heap(_), Ty::Heap(_))
-                    | (Ty::Task(_), Ty::Task(_))
-                    | (Ty::Chan(_), Ty::Chan(_)) => {
-                        retire_shells(meter, 4)?;
-                        let ((TyParts::List(left), TyParts::List(right))
-                        | (TyParts::Set(left), TyParts::Set(right))
-                        | (TyParts::Deque(left), TyParts::Deque(right))
-                        | (TyParts::Heap(left), TyParts::Heap(right))
-                        | (TyParts::Task(left), TyParts::Task(right))
-                        | (TyParts::Chan(left), TyParts::Chan(right))) =
-                            (TyParts::take(left), TyParts::take(right))
-                        else {
-                            unreachable!("matched unary types")
-                        };
-                        pending.frame(meter, || OwnedPair {
-                            left: *left,
-                            right: *right,
-                        })?;
-                    }
-                    (Ty::Map(_, _), Ty::Map(_, _)) => {
-                        retire_shells(meter, 6)?;
-                        let (
-                            TyParts::Map(left_key, left_value),
-                            TyParts::Map(right_key, right_value),
-                        ) = (TyParts::take(left), TyParts::take(right))
-                        else {
-                            unreachable!("matched map types")
-                        };
-                        pending.frame(meter, || OwnedPair {
-                            left: *left_value,
-                            right: *right_value,
-                        })?;
-                        pending.frame(meter, || OwnedPair {
-                            left: *left_key,
-                            right: *right_key,
-                        })?;
-                    }
-                    (Ty::Fn(left_params, _, left_row), Ty::Fn(right_params, _, right_row))
-                        if left_params.len() == right_params.len() =>
-                    {
-                        let (left_row, right_row) = (left_row.clone(), right_row.clone());
-                        if !self.unify_rows_with(&left_row, &right_row, meter, storage)? {
-                            retire_whole_pair(meter, left, right)?;
-                            return Ok(false);
-                        }
-                        retire_shells(meter, 6)?;
-                        let (
-                            TyParts::Fn(left_params, left_result),
-                            TyParts::Fn(right_params, right_result),
-                        ) = (TyParts::take(left), TyParts::take(right))
-                        else {
-                            unreachable!("matched function types")
-                        };
-                        pending.frame(meter, || OwnedPair {
-                            left: *left_result,
-                            right: *right_result,
-                        })?;
-                        schedule_pairs(meter, &mut pending, left_params, right_params)?;
-                    }
-                    (Ty::Struct(left_id, left_args), Ty::Struct(right_id, right_args))
-                        if left_id == right_id && left_args.len() == right_args.len() =>
-                    {
-                        retire_shells(meter, 4)?;
-                        let (TyParts::Struct(left_args), TyParts::Struct(right_args)) =
-                            (TyParts::take(left), TyParts::take(right))
-                        else {
-                            unreachable!("matched struct types")
-                        };
-                        schedule_pairs(meter, &mut pending, left_args, right_args)?;
-                    }
-                    (Ty::Enum(left_id, left_args), Ty::Enum(right_id, right_args))
-                        if left_id == right_id && left_args.len() == right_args.len() =>
-                    {
-                        retire_shells(meter, 4)?;
-                        let (TyParts::Enum(left_args), TyParts::Enum(right_args)) =
-                            (TyParts::take(left), TyParts::take(right))
-                        else {
-                            unreachable!("matched enum types")
-                        };
-                        schedule_pairs(meter, &mut pending, left_args, right_args)?;
-                    }
-                    _ => {
-                        retire_whole_pair(meter, left, right)?;
-                        return Ok(false);
-                    }
-                }
-            }
-            Ok(true)
-        })();
+        let result = self.unify_pending(&left, &right, &mut pending, meter, storage);
         let result = match result {
             Ok(false) => drain_pending(meter, &mut pending).map(|()| false),
             result => result,
@@ -392,6 +211,119 @@ impl Unifier {
         } else {
             PrepaidMismatch::new(meter, left, right).map(UnifyOutcome::Mismatch)
         }
+    }
+
+    fn unify_pending<M: Producer>(
+        &mut self,
+        left: &Ty,
+        right: &Ty,
+        pending: &mut PrepaidWorkspace<OwnedPair>,
+        meter: &M,
+        storage: &UnifierStorage,
+    ) -> Result<bool, M::Error> {
+        let left = walk::copy(left, meter)?;
+        let right = walk::copy(right, meter)?;
+        pending.frame(meter, || OwnedPair { left, right })?;
+        while !pending.is_empty() {
+            meter.work(3)?;
+            let OwnedPair { left, right } =
+                pending.pop(meter)?.expect("a pending unification pair");
+            let left = self.shallow_owned_with(left, meter)?;
+            let right = self.shallow_owned_with(right, meter)?;
+            if !self.unify_step(left, right, pending, meter, storage)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn unify_step<M: Producer>(
+        &mut self,
+        left: Ty,
+        right: Ty,
+        pending: &mut PrepaidWorkspace<OwnedPair>,
+        meter: &M,
+        storage: &UnifierStorage,
+    ) -> Result<bool, M::Error> {
+        match (&left, &right) {
+            (Ty::Var(var), Ty::Error) | (Ty::Error, Ty::Var(var)) => {
+                let var = *var;
+                retire_shells(meter, 1)?;
+                self.set_with(var, Some(Ty::Error), meter, storage)?;
+            }
+            (Ty::Error | Ty::Never, _) | (_, Ty::Error | Ty::Never) => {
+                retire_whole_pair(meter, left, right)?;
+            }
+            (Ty::Var(x), Ty::Var(y)) if x == y => retire_leaf_pair(meter, left, right)?,
+            (Ty::Var(var), _) => {
+                let var = *var;
+                if self.occurs_with(var, &right, meter)? {
+                    retire_whole_pair(meter, left, right)?;
+                    return Ok(false);
+                }
+                retire_owner(meter, left)?;
+                self.set_with(var, Some(right), meter, storage)?;
+            }
+            (_, Ty::Var(var)) => {
+                let var = *var;
+                if self.occurs_with(var, &left, meter)? {
+                    retire_whole_pair(meter, left, right)?;
+                    return Ok(false);
+                }
+                retire_owner(meter, right)?;
+                self.set_with(var, Some(left), meter, storage)?;
+            }
+            _ if same_leaf(&left, &right) => retire_leaf_pair(meter, left, right)?,
+            (Ty::Tuple(left_items), Ty::Tuple(right_items))
+                if left_items.len() == right_items.len() =>
+            {
+                schedule_item_pairs(meter, pending, left, right)?;
+            }
+            (Ty::List(_), Ty::List(_))
+            | (Ty::Set(_), Ty::Set(_))
+            | (Ty::Deque(_), Ty::Deque(_))
+            | (Ty::Heap(_), Ty::Heap(_))
+            | (Ty::Task(_), Ty::Task(_))
+            | (Ty::Chan(_), Ty::Chan(_)) => schedule_unary_pair(meter, pending, left, right)?,
+            (Ty::Map(_, _), Ty::Map(_, _)) => schedule_map_pairs(meter, pending, left, right)?,
+            (Ty::Fn(left_params, _, left_row), Ty::Fn(right_params, _, right_row))
+                if left_params.len() == right_params.len() =>
+            {
+                let (left_row, right_row) = (left_row.clone(), right_row.clone());
+                if !self.unify_rows_with(&left_row, &right_row, meter, storage)? {
+                    retire_whole_pair(meter, left, right)?;
+                    return Ok(false);
+                }
+                retire_shells(meter, 6)?;
+                let (
+                    TyParts::Fn(left_params, left_result),
+                    TyParts::Fn(right_params, right_result),
+                ) = (TyParts::take(left), TyParts::take(right))
+                else {
+                    unreachable!("matched function types")
+                };
+                pending.frame(meter, || OwnedPair {
+                    left: *left_result,
+                    right: *right_result,
+                })?;
+                schedule_pairs(meter, pending, left_params, right_params)?;
+            }
+            (Ty::Struct(left_id, left_args), Ty::Struct(right_id, right_args))
+                if left_id == right_id && left_args.len() == right_args.len() =>
+            {
+                schedule_item_pairs(meter, pending, left, right)?;
+            }
+            (Ty::Enum(left_id, left_args), Ty::Enum(right_id, right_args))
+                if left_id == right_id && left_args.len() == right_args.len() =>
+            {
+                schedule_item_pairs(meter, pending, left, right)?;
+            }
+            _ => {
+                retire_whole_pair(meter, left, right)?;
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn shallow_owned_with<M: Producer>(&self, ty: Ty, meter: &M) -> Result<Ty, M::Error> {
@@ -441,6 +373,91 @@ fn retire_owner<M: Materializer>(meter: &M, owner: Ty) -> Result<(), M::Error> {
     meter.work(1)?;
     meter.poll()?;
     drop(owner);
+    Ok(())
+}
+
+fn same_leaf(left: &Ty, right: &Ty) -> bool {
+    match (left, right) {
+        (Ty::Fixed(left), Ty::Fixed(right)) => left == right,
+        (Ty::Raw(left), Ty::Raw(right)) => left == right,
+        (Ty::Param(left), Ty::Param(right)) => left == right,
+        _ => matches!(
+            (left, right),
+            (Ty::Int, Ty::Int)
+                | (Ty::Float, Ty::Float)
+                | (Ty::Bool, Ty::Bool)
+                | (Ty::Str, Ty::Str)
+                | (Ty::Bytes, Ty::Bytes)
+        ),
+    }
+}
+
+fn retire_leaf_pair<M: Materializer>(meter: &M, left: Ty, right: Ty) -> Result<(), M::Error> {
+    retire_shells(meter, 2)?;
+    drop(left);
+    drop(right);
+    Ok(())
+}
+
+fn schedule_item_pairs<M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidWorkspace<OwnedPair>,
+    left: Ty,
+    right: Ty,
+) -> Result<(), M::Error> {
+    retire_shells(meter, 4)?;
+    let ((TyParts::Tuple(left), TyParts::Tuple(right))
+    | (TyParts::Struct(left), TyParts::Struct(right))
+    | (TyParts::Enum(left), TyParts::Enum(right))) = (TyParts::take(left), TyParts::take(right))
+    else {
+        unreachable!("matched types with item lists")
+    };
+    schedule_pairs(meter, pending, left, right)
+}
+
+fn schedule_unary_pair<M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidWorkspace<OwnedPair>,
+    left: Ty,
+    right: Ty,
+) -> Result<(), M::Error> {
+    retire_shells(meter, 4)?;
+    let ((TyParts::List(left), TyParts::List(right))
+    | (TyParts::Set(left), TyParts::Set(right))
+    | (TyParts::Deque(left), TyParts::Deque(right))
+    | (TyParts::Heap(left), TyParts::Heap(right))
+    | (TyParts::Task(left), TyParts::Task(right))
+    | (TyParts::Chan(left), TyParts::Chan(right))) = (TyParts::take(left), TyParts::take(right))
+    else {
+        unreachable!("matched unary types")
+    };
+    pending.frame(meter, || OwnedPair {
+        left: *left,
+        right: *right,
+    })?;
+    Ok(())
+}
+
+fn schedule_map_pairs<M: Producer>(
+    meter: &M,
+    pending: &mut PrepaidWorkspace<OwnedPair>,
+    left: Ty,
+    right: Ty,
+) -> Result<(), M::Error> {
+    retire_shells(meter, 6)?;
+    let (TyParts::Map(left_key, left_value), TyParts::Map(right_key, right_value)) =
+        (TyParts::take(left), TyParts::take(right))
+    else {
+        unreachable!("matched map types")
+    };
+    pending.frame(meter, || OwnedPair {
+        left: *left_value,
+        right: *right_value,
+    })?;
+    pending.frame(meter, || OwnedPair {
+        left: *left_key,
+        right: *right_key,
+    })?;
     Ok(())
 }
 

@@ -12,25 +12,7 @@ impl<'budget> Walk<'budget> {
         let span = self.expr_span(expr)?;
         let as_place = matches!(usage, Use::Place);
         if let Some((slot, path)) = self.linear_place(expr)? {
-            if matches!(usage, Use::Value | Use::Retire) {
-                self.take_path(
-                    slot,
-                    path,
-                    span,
-                    self.has_resource_ancestor(expr)?,
-                    matches!(usage, Use::Retire),
-                )?;
-            } else {
-                if !as_place {
-                    self.read_path(slot, path.as_slice(), span)?;
-                }
-                path.finish(self.budget)?;
-            }
-            self.record_unwind(span)?;
-            if matches!(usage, Use::Value | Use::Retire) {
-                self.own_result(expr, Flow::Normal)?;
-            }
-            return Ok(());
+            return self.take_or_read_place(expr, usage, slot, path, span);
         }
         work.push(|| {
             Frame::AfterExpr(
@@ -50,75 +32,14 @@ impl<'budget> Walk<'budget> {
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::Name(_) => {}
-            ExprKind::Str(parts) => {
-                for part in parts.iter().rev() {
-                    self.budget.work(1)?;
-                    if let ast::StrPart::Hole { expr, .. } = part {
-                        work.push(|| Frame::Consume(*expr))?;
-                        work.push(|| Frame::Expr(*expr, Use::Value))?;
-                    }
-                }
-            }
-            ExprKind::Field { base, .. } => {
-                let place = self.place(expr)?;
-                let linear = self.linear_ty(expr)?.is_some();
-                work.push(|| Frame::Discard(*base, span))?;
-                match place {
-                    Some((PlaceRoot::Local(slot), path)) => {
-                        if !as_place {
-                            self.read_path(slot, path.as_slice(), span)?;
-                        }
-                        path.finish(self.budget)?;
-                    }
-                    Some((PlaceRoot::Capture, path)) => {
-                        path.finish(self.budget)?;
-                        work.push(|| {
-                            Frame::Expr(*base, if as_place { Use::Place } else { Use::Borrow })
-                        })?;
-                    }
-                    None => {
-                        if linear && !as_place {
-                            self.report_fixit(
-                                "linear-element-copy",
-                                span,
-                                "this field access cannot transfer its linear result out of the containing value",
-                                "bind the containing value, then move a direct field, or decompose it with a pattern",
-                            )?;
-                        }
-                        work.push(|| {
-                            Frame::Expr(*base, if as_place { Use::Place } else { Use::Borrow })
-                        })?;
-                    }
-                }
-            }
+            ExprKind::Str(parts) => self.start_string(parts, work)?,
+            ExprKind::Field { base, .. } => self.start_field(expr, *base, span, as_place, work)?,
             ExprKind::MethodCall {
                 base,
                 args,
                 optional,
                 ..
-            } => {
-                self.lint_send(expr)?;
-                work.push(|| Frame::Method {
-                    expr,
-                    base: *base,
-                    args,
-                    optional: *optional,
-                })?;
-                let usage = if self.receiver_borrows(expr)? {
-                    if self.receiver_mutates(expr)? {
-                        self.check_comparison_mutation(*base)?;
-                    }
-                    Use::Place
-                } else if self.receiver_reads(expr)? {
-                    if self.read_loan(*base)? {
-                        work.push(|| Frame::ReadLoan(*base))?;
-                    }
-                    Use::Borrow
-                } else {
-                    Use::Value
-                };
-                work.push(|| Frame::Expr(*base, usage))?;
-            }
+            } => self.start_method_call(expr, *base, args, *optional, work)?,
             ExprKind::Call { callee, args, .. } => {
                 self.lint_send(expr)?;
                 work.push(|| Frame::Writebacks(expr))?;
@@ -127,74 +48,14 @@ impl<'budget> Walk<'budget> {
                 work.push(|| Frame::Expr(*callee, Use::Borrow))?;
             }
             ExprKind::Index { base, index } => {
-                let linear = self.linear_ty(expr)?.is_some();
-                self.budget.lookup(4)?;
-                let consuming = linear
-                    && matches!(
-                        self.tables.index_kind.get(&expr),
-                        Some(crate::check::IndexKind::ListSlice)
-                    );
-                if linear && !consuming && !as_place {
-                    self.report_fixit(
-                        "linear-element-copy",
-                        span,
-                        "indexing would copy a linear element",
-                        "consume it with `pop`, `remove`, or linear iteration",
-                    )?;
-                }
-                if !consuming {
-                    work.push(|| Frame::Discard(*base, span))?;
-                }
-                work.push(|| Frame::Consume(*index))?;
-                work.push(|| Frame::Expr(*index, Use::Value))?;
-                let base_use = match (consuming, as_place) {
-                    (true, _) => Use::Value,
-                    (false, true) => Use::Place,
-                    (false, false) => Use::Borrow,
-                };
-                work.push(|| Frame::Expr(*base, base_use))?;
+                self.start_index(expr, *base, *index, span, as_place, work)?
             }
             ExprKind::Range { start, end, .. } => work.aggregate(&[*start, *end])?,
             ExprKind::Unary { operand, .. } => {
-                work.push(|| Frame::Consume(*operand))?;
-                work.push(|| Frame::Expr(*operand, Use::Value))?;
+                work.consumed(*operand)?;
             }
-            ExprKind::Binary { op, lhs, rhs } => {
-                if op.is_comparison() {
-                    work.push(|| Frame::Discard(*rhs, span))?;
-                    work.push(|| Frame::Discard(*lhs, span))?;
-                    work.push(|| Frame::EndComparisonLoan)?;
-                    work.push(|| Frame::Expr(*rhs, Use::Borrow))?;
-                    work.push(|| Frame::ComparisonLoan(*lhs))?;
-                    work.push(|| Frame::Expr(*lhs, Use::Borrow))?;
-                } else {
-                    work.push(|| Frame::Consume(*rhs))?;
-                    work.push(|| Frame::Consume(*lhs))?;
-                    if matches!(op, ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse) {
-                        work.push(|| Frame::Maybe(*rhs, Use::Value))?;
-                    } else {
-                        work.push(|| Frame::Expr(*rhs, Use::Value))?;
-                    }
-                    work.push(|| Frame::Expr(*lhs, Use::Value))?;
-                }
-            }
-            ExprKind::Chain { operands, .. } => {
-                for operand in operands.iter().rev() {
-                    self.budget.work(1)?;
-                    work.push(|| Frame::Discard(*operand, span))?;
-                }
-                for (index, operand) in operands.iter().enumerate().skip(1).rev() {
-                    self.budget.work(1)?;
-                    work.push(|| Frame::EndComparisonLoan)?;
-                    if index == 1 {
-                        work.push(|| Frame::Expr(*operand, Use::Borrow))?;
-                    } else {
-                        work.push(|| Frame::Maybe(*operand, Use::Borrow))?;
-                    }
-                    work.push(|| Frame::ComparisonLoan(operands[index - 1]))?;
-                }
-                work.push(|| Frame::Expr(operands[0], Use::Borrow))?;
-            }
+            ExprKind::Binary { op, lhs, rhs } => start_binary(*op, *lhs, *rhs, span, work)?,
+            ExprKind::Chain { operands, .. } => self.start_chain(operands, span, work)?,
             ExprKind::If {
                 cond,
                 then_branch,
@@ -213,158 +74,22 @@ impl<'budget> Walk<'budget> {
                 work.push(|| Frame::Match(*scrutinee, arms))?;
                 work.push(|| Frame::Expr(*scrutinee, usage))?;
             }
-            ExprKind::Block(block) => {
-                self.open_block()?;
-                work.push(|| {
-                    Frame::BlockNext(BlockState {
-                        span,
-                        stmts: &block.stmts,
-                        next: 0,
-                        tail: block.tail,
-                    })
-                })?;
-            }
+            ExprKind::Block(block) => self.start_block(block, span, work)?,
             ExprKind::Closure { params, body, .. } => {
-                if !published_closure_body(self.budget, self.tables, expr)? {
-                    return Ok(());
-                }
-                let spawned = std::mem::replace(&mut self.in_spawn, false);
-                self.budget.lookup(4)?;
-                let captures = &self.tables.closures[&expr].captures;
-                self.budget.lookup(4)?;
-                let base = self
-                    .tables
-                    .bodies
-                    .get(&expr)
-                    .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
-                    .slots;
-                for (index, source) in captures.iter().enumerate() {
-                    self.budget.work(1)?;
-                    let slot = match *source {
-                        crate::check::CaptureSource::Local(slot) => Some(slot),
-                        crate::check::CaptureSource::Capture(outer) => {
-                            self.entry_slot(outer)?.map(|(slot, _)| slot)
-                        }
-                    };
-                    let Some(slot) = slot else {
-                        continue;
-                    };
-                    if !self.state.contains(self.budget, slot)? {
-                        continue;
-                    }
-                    if !spawned {
-                        self.report_fixit(
-                            "resource-captured",
-                            span,
-                            "a closure cannot capture a linear value",
-                            "pass it in as an argument instead, so the move is written down",
-                        )?;
-                        continue;
-                    }
-                    let capture = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                    let Some((_, ty)) = self.entry_capture(expr, base, capture)? else {
-                        return Err(self.budget.stop_error(CompilerError::Invalidated));
-                    };
-                    if crate::check::traits::holds_from_in(
-                        self.budget,
-                        self.world,
-                        self.module,
-                        ty,
-                        crate::check::traits::Trait::Transfer,
-                        &self.tables.bodies[&expr].param_bounds,
-                    )? {
-                        self.take_path(slot, Path::new(self.budget)?, span, false, false)?;
-                    } else {
-                        self.report_task_bound(expr, span, ty)?;
-                    }
-                }
-                let state = State::new(self.budget)?;
-                let block_starts = owned_vec(self.budget)?;
-                let block_slots = owned_vec(self.budget)?;
-                let loop_floors = owned_vec(self.budget)?;
-                let loop_exits = owned_vec(self.budget)?;
-                let restores = owned_vec(self.budget)?;
-                let comparison_loans = owned_vec(self.budget)?;
-                let read_loans = owned_vec(self.budget)?;
-                let outer = ClosureState {
-                    comparison_loans: std::mem::replace(
-                        &mut self.comparison_loans,
-                        comparison_loans,
-                    ),
-                    comparison_loan_capacity: std::mem::replace(
-                        &mut self.comparison_loan_capacity,
-                        0,
-                    ),
-                    read_loans: std::mem::replace(&mut self.read_loans, read_loans),
-                    read_loan_capacity: std::mem::replace(&mut self.read_loan_capacity, 0),
-                    state: std::mem::replace(&mut self.state, state),
-                    block_starts: std::mem::replace(&mut self.block_starts, block_starts),
-                    block_start_capacity: std::mem::replace(&mut self.block_start_capacity, 0),
-                    block_slots: std::mem::replace(&mut self.block_slots, block_slots),
-                    block_slot_capacity: std::mem::replace(&mut self.block_slot_capacity, 0),
-                    loop_floors: std::mem::replace(&mut self.loop_floors, loop_floors),
-                    loop_floor_capacity: std::mem::replace(&mut self.loop_floor_capacity, 0),
-                    loop_exits: std::mem::replace(&mut self.loop_exits, loop_exits),
-                    loop_exit_capacity: std::mem::replace(&mut self.loop_exit_capacity, 0),
-                    open_loops: std::mem::replace(&mut self.open_loops, 0),
-                    restores: std::mem::replace(&mut self.restores, restores),
-                    restore_capacity: std::mem::replace(&mut self.restore_capacity, 0),
-                    closing: self.closing.take(),
-                    spawned: std::mem::replace(&mut self.spawned, spawned.then_some((expr, base))),
-                    body: std::mem::replace(&mut self.body, self.ast.expr(*body).span),
-                };
-                self.open_block()?;
-                for param in params {
-                    self.budget.work(1)?;
-                    self.bind_pattern(param.pattern)?;
-                    self.discard_pattern(param.pattern, self.ast.pat(param.pattern).span)?;
-                }
-                if spawned {
-                    for (index, _) in captures.iter().enumerate() {
-                        self.budget.work(1)?;
-                        let capture =
-                            u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                        if let Some((slot, ty)) = self.entry_slot(capture)? {
-                            self.declare(slot, span, ty)?;
-                        }
-                    }
-                }
-                let flow = std::mem::replace(&mut work.flow, Flow::Normal);
-                work.push(|| Frame::Closure {
-                    body: *body,
-                    outer: Box::new(outer),
-                    flow,
-                })?;
-                work.push(|| Frame::Expr(*body, Use::Value))?;
+                self.start_closure(expr, params, *body, span, work)?
             }
-            kind @ (ExprKind::Break | ExprKind::Continue) => {
-                let floors = self.loop_floors.last().copied().unwrap_or((0, 0));
-                let breaks = matches!(kind, ExprKind::Break);
-                self.record_drops(span, if breaks { floors.0 } else { floors.1 })?;
-                if !self.loop_exits.is_empty() {
-                    let state = self.state.copy_in(self.budget)?;
-                    let exits = self.loop_exits.last_mut().expect("an enclosing loop");
-                    let states = if breaks {
-                        &mut exits.breaks
-                    } else {
-                        &mut exits.continues
-                    };
-                    states.push(self.budget, state)?;
-                }
-                work.flow = Flow::Diverged;
-            }
+            ExprKind::Break => self.start_loop_exit(true, span, work)?,
+            ExprKind::Continue => self.start_loop_exit(false, span, work)?,
             ExprKind::Return(value) => {
                 work.push(|| Frame::Flow(Flow::Diverged))?;
                 work.push(|| Frame::Drops(span))?;
                 if let Some(value) = value {
-                    work.push(|| Frame::Consume(*value))?;
-                    work.push(|| Frame::Expr(*value, Use::Value))?;
+                    work.consumed(*value)?;
                 }
             }
             ExprKind::Try(inner) => {
                 work.push(|| Frame::Drops(span))?;
-                work.push(|| Frame::Consume(*inner))?;
-                work.push(|| Frame::Expr(*inner, Use::Value))?;
+                work.consumed(*inner)?;
             }
             ExprKind::Spawn(thunk) => {
                 let outer = std::mem::replace(&mut self.in_spawn, true);
@@ -374,23 +99,403 @@ impl<'budget> Walk<'budget> {
             ExprKind::Scope { body, .. } => {
                 let drops = self.live_drops(&[])?;
                 self.pre_call_drops.set(self.budget, expr, drops)?;
-                work.push(|| Frame::Consume(*body))?;
-                work.push(|| Frame::Expr(*body, Use::Value))?;
+                work.consumed(*body)?;
             }
             ExprKind::List(items) | ExprKind::Tuple(items) => work.aggregate(items)?,
-            ExprKind::MapLit(pairs) => {
-                for (key, value) in pairs.iter().rev() {
-                    self.budget.work(1)?;
-                    work.push(|| Frame::Consume(*value))?;
-                    work.push(|| Frame::Consume(*key))?;
-                }
-                for (key, value) in pairs.iter().rev() {
-                    self.budget.work(1)?;
-                    work.push(|| Frame::Expr(*value, Use::Value))?;
-                    work.push(|| Frame::Expr(*key, Use::Value))?;
-                }
+            ExprKind::MapLit(pairs) => self.start_map_literal(pairs, work)?,
+        }
+        Ok(())
+    }
+
+    fn start_string(&mut self, parts: &[ast::StrPart], work: &mut Work<'budget>) -> Result<()> {
+        for part in parts.iter().rev() {
+            self.budget.work(1)?;
+            if let ast::StrPart::Hole { expr, .. } = part {
+                work.consumed(*expr)?;
             }
         }
         Ok(())
     }
+
+    fn start_block(
+        &mut self,
+        block: &'budget ast::Block,
+        span: Span,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        self.open_block()?;
+        work.push(|| {
+            Frame::BlockNext(BlockState {
+                span,
+                statements: &block.stmts,
+                next: 0,
+                tail: block.tail,
+            })
+        })?;
+        Ok(())
+    }
+
+    fn start_map_literal(
+        &mut self,
+        pairs: &[(ExprId, ExprId)],
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        for (key, value) in pairs.iter().rev() {
+            self.budget.work(1)?;
+            work.push(|| Frame::Consume(*value))?;
+            work.push(|| Frame::Consume(*key))?;
+        }
+        for (key, value) in pairs.iter().rev() {
+            self.budget.work(1)?;
+            work.push(|| Frame::Expr(*value, Use::Value))?;
+            work.push(|| Frame::Expr(*key, Use::Value))?;
+        }
+        Ok(())
+    }
+
+    fn take_or_read_place(
+        &mut self,
+        expr: ExprId,
+        usage: Use,
+        slot: u32,
+        path: Path,
+        span: Span,
+    ) -> Result<()> {
+        let as_place = matches!(usage, Use::Place);
+        if matches!(usage, Use::Value | Use::Retire) {
+            self.take_path(
+                slot,
+                path,
+                span,
+                self.has_resource_ancestor(expr)?,
+                matches!(usage, Use::Retire),
+            )?;
+        } else {
+            if !as_place {
+                self.read_path(slot, path.as_slice(), span)?;
+            }
+            path.finish(self.budget)?;
+        }
+        self.record_unwind(span)?;
+        if matches!(usage, Use::Value | Use::Retire) {
+            self.own_result(expr, Flow::Normal)?;
+        }
+        Ok(())
+    }
+
+    fn start_field(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        span: Span,
+        as_place: bool,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        let place = self.place(expr)?;
+        let linear = self.linear_ty(expr)?.is_some();
+        work.push(|| Frame::Discard(base, span))?;
+        match place {
+            Some((PlaceRoot::Local(slot), path)) => {
+                if !as_place {
+                    self.read_path(slot, path.as_slice(), span)?;
+                }
+                path.finish(self.budget)?;
+            }
+            Some((PlaceRoot::Capture, path)) => {
+                path.finish(self.budget)?;
+                work.push(|| Frame::Expr(base, if as_place { Use::Place } else { Use::Borrow }))?;
+            }
+            None => {
+                if linear && !as_place {
+                    self.report_fixit(
+                                "linear-element-copy",
+                                span,
+                                "this field access cannot transfer its linear result out of the containing value",
+                                "bind the containing value, then move a direct field, or decompose it with a pattern",
+                            )?;
+                }
+                work.push(|| Frame::Expr(base, if as_place { Use::Place } else { Use::Borrow }))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn start_method_call(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        args: &'budget [ast::Arg],
+        optional: bool,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        self.lint_send(expr)?;
+        work.push(|| Frame::Method {
+            expr,
+            base,
+            args,
+            optional,
+        })?;
+        let usage = if self.receiver_borrows(expr)? {
+            if self.receiver_mutates(expr)? {
+                self.check_comparison_mutation(base)?;
+            }
+            Use::Place
+        } else if self.receiver_reads(expr)? {
+            if self.read_loan(base)? {
+                work.push(|| Frame::ReadLoan(base))?;
+            }
+            Use::Borrow
+        } else {
+            Use::Value
+        };
+        work.push(|| Frame::Expr(base, usage))?;
+        Ok(())
+    }
+
+    fn start_index(
+        &mut self,
+        expr: ExprId,
+        base: ExprId,
+        index: ExprId,
+        span: Span,
+        as_place: bool,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        let linear = self.linear_ty(expr)?.is_some();
+        self.budget.lookup(4)?;
+        let consuming = linear
+            && matches!(
+                self.tables.index_kind.get(&expr),
+                Some(crate::check::IndexKind::ListSlice)
+            );
+        if linear && !consuming && !as_place {
+            self.report_fixit(
+                "linear-element-copy",
+                span,
+                "indexing would copy a linear element",
+                "consume it with `pop`, `remove`, or linear iteration",
+            )?;
+        }
+        if !consuming {
+            work.push(|| Frame::Discard(base, span))?;
+        }
+        work.consumed(index)?;
+        let base_use = match (consuming, as_place) {
+            (true, _) => Use::Value,
+            (false, true) => Use::Place,
+            (false, false) => Use::Borrow,
+        };
+        work.push(|| Frame::Expr(base, base_use))?;
+        Ok(())
+    }
+
+    fn start_chain(
+        &mut self,
+        operands: &[ExprId],
+        span: Span,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        for operand in operands.iter().rev() {
+            self.budget.work(1)?;
+            work.push(|| Frame::Discard(*operand, span))?;
+        }
+        for (index, operand) in operands.iter().enumerate().skip(1).rev() {
+            self.budget.work(1)?;
+            work.push(|| Frame::EndComparisonLoan)?;
+            if index == 1 {
+                work.push(|| Frame::Expr(*operand, Use::Borrow))?;
+            } else {
+                work.push(|| Frame::Maybe(*operand, Use::Borrow))?;
+            }
+            work.push(|| Frame::ComparisonLoan(operands[index - 1]))?;
+        }
+        work.push(|| Frame::Expr(operands[0], Use::Borrow))?;
+        Ok(())
+    }
+
+    fn start_closure(
+        &mut self,
+        expr: ExprId,
+        params: &'budget [ast::ClosureParam],
+        body: ExprId,
+        span: Span,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        if !published_closure_body(self.budget, self.tables, expr)? {
+            return Ok(());
+        }
+        let spawned = std::mem::replace(&mut self.in_spawn, false);
+        self.budget.lookup(4)?;
+        let captures = &self.tables.closures[&expr].captures;
+        self.budget.lookup(4)?;
+        let base = self
+            .tables
+            .bodies
+            .get(&expr)
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?
+            .slots;
+        self.move_closure_captures(expr, captures, base, spawned, span)?;
+        let outer = self.enter_closure_state(expr, base, body, spawned)?;
+        self.open_block()?;
+        for param in params {
+            self.budget.work(1)?;
+            self.bind_pattern(param.pattern)?;
+            self.discard_pattern(param.pattern, self.ast.pat(param.pattern).span)?;
+        }
+        if spawned {
+            for (index, _) in captures.iter().enumerate() {
+                self.budget.work(1)?;
+                let capture = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                if let Some((slot, ty)) = self.entry_slot(capture)? {
+                    self.declare(slot, span, ty)?;
+                }
+            }
+        }
+        let flow = std::mem::replace(&mut work.flow, Flow::Normal);
+        work.push(|| Frame::Closure {
+            body,
+            outer: Box::new(outer),
+            flow,
+        })?;
+        work.push(|| Frame::Expr(body, Use::Value))?;
+        Ok(())
+    }
+
+    fn move_closure_captures(
+        &mut self,
+        expr: ExprId,
+        captures: &[crate::check::CaptureSource],
+        base: u32,
+        spawned: bool,
+        span: Span,
+    ) -> Result<()> {
+        for (index, source) in captures.iter().enumerate() {
+            self.budget.work(1)?;
+            let slot = match *source {
+                crate::check::CaptureSource::Local(slot) => Some(slot),
+                crate::check::CaptureSource::Capture(outer) => {
+                    self.entry_slot(outer)?.map(|(slot, _)| slot)
+                }
+            };
+            let Some(slot) = slot else {
+                continue;
+            };
+            if !self.state.contains(self.budget, slot)? {
+                continue;
+            }
+            if !spawned {
+                self.report_fixit(
+                    "resource-captured",
+                    span,
+                    "a closure cannot capture a linear value",
+                    "pass it in as an argument instead, so the move is written down",
+                )?;
+                continue;
+            }
+            let capture = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+            let Some((_, ty)) = self.entry_capture(expr, base, capture)? else {
+                return Err(self.budget.stop_error(CompilerError::Invalidated));
+            };
+            if crate::check::traits::holds_from_in(
+                self.budget,
+                self.world,
+                self.module,
+                ty,
+                crate::check::traits::Trait::Transfer,
+                &self.tables.bodies[&expr].param_bounds,
+            )? {
+                self.take_path(slot, Path::new(self.budget)?, span, false, false)?;
+            } else {
+                self.report_task_bound(expr, span, ty)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn enter_closure_state(
+        &mut self,
+        expr: ExprId,
+        base: u32,
+        body: ExprId,
+        spawned: bool,
+    ) -> Result<ClosureState<'budget>> {
+        let state = State::new(self.budget)?;
+        let block_starts = owned_vec(self.budget)?;
+        let block_slots = owned_vec(self.budget)?;
+        let loop_floors = owned_vec(self.budget)?;
+        let loop_exits = owned_vec(self.budget)?;
+        let restores = owned_vec(self.budget)?;
+        let comparison_loans = owned_vec(self.budget)?;
+        let read_loans = owned_vec(self.budget)?;
+        Ok(ClosureState {
+            comparison_loans: std::mem::replace(&mut self.comparison_loans, comparison_loans),
+            comparison_loan_capacity: std::mem::replace(&mut self.comparison_loan_capacity, 0),
+            read_loans: std::mem::replace(&mut self.read_loans, read_loans),
+            read_loan_capacity: std::mem::replace(&mut self.read_loan_capacity, 0),
+            state: std::mem::replace(&mut self.state, state),
+            block_starts: std::mem::replace(&mut self.block_starts, block_starts),
+            block_start_capacity: std::mem::replace(&mut self.block_start_capacity, 0),
+            block_slots: std::mem::replace(&mut self.block_slots, block_slots),
+            block_slot_capacity: std::mem::replace(&mut self.block_slot_capacity, 0),
+            loop_floors: std::mem::replace(&mut self.loop_floors, loop_floors),
+            loop_floor_capacity: std::mem::replace(&mut self.loop_floor_capacity, 0),
+            loop_exits: std::mem::replace(&mut self.loop_exits, loop_exits),
+            loop_exit_capacity: std::mem::replace(&mut self.loop_exit_capacity, 0),
+            open_loops: std::mem::replace(&mut self.open_loops, 0),
+            restores: std::mem::replace(&mut self.restores, restores),
+            restore_capacity: std::mem::replace(&mut self.restore_capacity, 0),
+            closing: self.closing.take(),
+            spawned: std::mem::replace(&mut self.spawned, spawned.then_some((expr, base))),
+            body: std::mem::replace(&mut self.body, self.ast.expr(body).span),
+        })
+    }
+
+    fn start_loop_exit(
+        &mut self,
+        breaks: bool,
+        span: Span,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
+        let floors = self.loop_floors.last().copied().unwrap_or((0, 0));
+        self.record_drops(span, if breaks { floors.0 } else { floors.1 })?;
+        if !self.loop_exits.is_empty() {
+            let state = self.state.copy_in(self.budget)?;
+            let exits = self.loop_exits.last_mut().expect("an enclosing loop");
+            let states = if breaks {
+                &mut exits.breaks
+            } else {
+                &mut exits.continues
+            };
+            states.push(self.budget, state)?;
+        }
+        work.flow = Flow::Diverged;
+        Ok(())
+    }
+}
+
+fn start_binary(
+    op: ast::BinOp,
+    lhs: ExprId,
+    rhs: ExprId,
+    span: Span,
+    work: &mut Work<'_>,
+) -> Result<()> {
+    if op.is_comparison() {
+        work.push(|| Frame::Discard(rhs, span))?;
+        work.push(|| Frame::Discard(lhs, span))?;
+        work.push(|| Frame::EndComparisonLoan)?;
+        work.push(|| Frame::Expr(rhs, Use::Borrow))?;
+        work.push(|| Frame::ComparisonLoan(lhs))?;
+        work.push(|| Frame::Expr(lhs, Use::Borrow))?;
+    } else {
+        work.push(|| Frame::Consume(rhs))?;
+        work.push(|| Frame::Consume(lhs))?;
+        if matches!(op, ast::BinOp::And | ast::BinOp::Or | ast::BinOp::OrElse) {
+            work.push(|| Frame::Maybe(rhs, Use::Value))?;
+        } else {
+            work.push(|| Frame::Expr(rhs, Use::Value))?;
+        }
+        work.push(|| Frame::Expr(lhs, Use::Value))?;
+    }
+    Ok(())
 }

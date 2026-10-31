@@ -49,100 +49,109 @@ impl fmt::Debug for Ty {
                             items.iter().map(Value::Ty),
                         )?;
                     }
-                    Value::Ty(ty) => match ty {
-                        Self::Int => formatter.write_str("Int")?,
-                        Self::Float => formatter.write_str("Float")?,
-                        Self::Fixed(kind) => write!(formatter, "Fixed({kind:?})")?,
-                        Self::Raw(kind) => write!(formatter, "Raw({kind:?})")?,
-                        Self::Bool => formatter.write_str("Bool")?,
-                        Self::Str => formatter.write_str("Str")?,
-                        Self::Bytes => formatter.write_str("Bytes")?,
-                        Self::Never => formatter.write_str("Never")?,
-                        Self::Error => formatter.write_str("Error")?,
-                        Self::Tuple(items) => fields(
-                            formatter,
-                            &mut pending,
-                            depth,
-                            ("Tuple(", ")"),
-                            [Value::List(items)].into_iter(),
-                        )?,
-                        Self::List(inner)
-                        | Self::Set(inner)
-                        | Self::Deque(inner)
-                        | Self::Heap(inner)
-                        | Self::Task(inner)
-                        | Self::Chan(inner) => {
-                            let start = match ty {
-                                Self::List(_) => "List(",
-                                Self::Set(_) => "Set(",
-                                Self::Deque(_) => "Deque(",
-                                Self::Heap(_) => "Heap(",
-                                Self::Task(_) => "Task(",
-                                Self::Chan(_) => "Chan(",
-                                _ => unreachable!(),
-                            };
-                            fields(
-                                formatter,
-                                &mut pending,
-                                depth,
-                                (start, ")"),
-                                [Value::Ty(inner)].into_iter(),
-                            )?;
-                        }
-                        Self::Map(key, value) => fields(
-                            formatter,
-                            &mut pending,
-                            depth,
-                            ("Map(", ")"),
-                            [Value::Ty(key), Value::Ty(value)].into_iter(),
-                        )?,
-                        Self::Fn(args, result, row) if *row == Row::free() => fields(
-                            formatter,
-                            &mut pending,
-                            depth,
-                            ("Fn(", ")"),
-                            [Value::List(args), Value::Ty(result)].into_iter(),
-                        )?,
-                        Self::Fn(args, result, row) => fields(
-                            formatter,
-                            &mut pending,
-                            depth,
-                            ("Fn(", ")"),
-                            [Value::List(args), Value::Ty(result), Value::Row(row)].into_iter(),
-                        )?,
-                        Self::Struct(id, args) => fields(
-                            formatter,
-                            &mut pending,
-                            depth,
-                            ("Struct(", ")"),
-                            [Value::Id("StructId(", id.0), Value::List(args)].into_iter(),
-                        )?,
-                        Self::Enum(id, args) => fields(
-                            formatter,
-                            &mut pending,
-                            depth,
-                            ("Enum(", ")"),
-                            [Value::Id("EnumId(", id.0), Value::List(args)].into_iter(),
-                        )?,
-                        Self::Param(number) | Self::Var(number) => {
-                            let start = if matches!(ty, Self::Param(_)) {
-                                "Param("
-                            } else {
-                                "Var("
-                            };
-                            fields(
-                                formatter,
-                                &mut pending,
-                                depth,
-                                (start, ")"),
-                                [Value::Number(*number)].into_iter(),
-                            )?;
-                        }
-                    },
+                    Value::Ty(ty) => write_ty(formatter, &mut pending, ty, depth)?,
                 },
             }
         }
         Ok(())
+    }
+}
+
+fn write_ty<'ty>(
+    formatter: &mut fmt::Formatter<'_>,
+    pending: &mut Vec<Step<'ty>>,
+    ty: &'ty Ty,
+    depth: usize,
+) -> fmt::Result {
+    match ty {
+        Ty::Int => formatter.write_str("Int"),
+        Ty::Float => formatter.write_str("Float"),
+        Ty::Fixed(kind) => write!(formatter, "Fixed({kind:?})"),
+        Ty::Raw(kind) => write!(formatter, "Raw({kind:?})"),
+        Ty::Bool => formatter.write_str("Bool"),
+        Ty::Str => formatter.write_str("Str"),
+        Ty::Bytes => formatter.write_str("Bytes"),
+        Ty::Never => formatter.write_str("Never"),
+        Ty::Error => formatter.write_str("Error"),
+        Ty::Tuple(items) => fields(
+            formatter,
+            pending,
+            depth,
+            ("Tuple(", ")"),
+            [Value::List(items)].into_iter(),
+        ),
+        Ty::List(inner)
+        | Ty::Set(inner)
+        | Ty::Deque(inner)
+        | Ty::Heap(inner)
+        | Ty::Task(inner)
+        | Ty::Chan(inner) => {
+            let start = match ty {
+                Ty::List(_) => "List(",
+                Ty::Set(_) => "Set(",
+                Ty::Deque(_) => "Deque(",
+                Ty::Heap(_) => "Heap(",
+                Ty::Task(_) => "Task(",
+                Ty::Chan(_) => "Chan(",
+                _ => unreachable!("a single-element type"),
+            };
+            fields(
+                formatter,
+                pending,
+                depth,
+                (start, ")"),
+                [Value::Ty(inner)].into_iter(),
+            )
+        }
+        Ty::Map(key, value) => fields(
+            formatter,
+            pending,
+            depth,
+            ("Map(", ")"),
+            [Value::Ty(key), Value::Ty(value)].into_iter(),
+        ),
+        Ty::Fn(args, result, row) if *row == Row::free() => fields(
+            formatter,
+            pending,
+            depth,
+            ("Fn(", ")"),
+            [Value::List(args), Value::Ty(result)].into_iter(),
+        ),
+        Ty::Fn(args, result, row) => fields(
+            formatter,
+            pending,
+            depth,
+            ("Fn(", ")"),
+            [Value::List(args), Value::Ty(result), Value::Row(row)].into_iter(),
+        ),
+        Ty::Struct(id, args) => fields(
+            formatter,
+            pending,
+            depth,
+            ("Struct(", ")"),
+            [Value::Id("StructId(", id.0), Value::List(args)].into_iter(),
+        ),
+        Ty::Enum(id, args) => fields(
+            formatter,
+            pending,
+            depth,
+            ("Enum(", ")"),
+            [Value::Id("EnumId(", id.0), Value::List(args)].into_iter(),
+        ),
+        Ty::Param(number) | Ty::Var(number) => {
+            let start = if matches!(ty, Ty::Param(_)) {
+                "Param("
+            } else {
+                "Var("
+            };
+            fields(
+                formatter,
+                pending,
+                depth,
+                (start, ")"),
+                [Value::Number(*number)].into_iter(),
+            )
+        }
     }
 }
 
