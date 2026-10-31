@@ -1,6 +1,9 @@
 use super::*;
 
-use crate::vm::code::Root;
+use crate::ast::ExprKind;
+use crate::check::CallTarget;
+use crate::vm::code::{Callee, OwnershipClass, Place, PlanKind, Root};
+use crate::vm::compile::compile;
 
 #[test]
 fn defaults_and_named_arguments_keep_source_acquisition_order() {

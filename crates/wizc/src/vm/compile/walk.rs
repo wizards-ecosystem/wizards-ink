@@ -1,4 +1,8 @@
-use super::*;
+use crate::ast::{ExprId, ExprKind};
+use crate::span::Span;
+use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
+
+use super::{Compiler, scalar_type};
 
 pub(super) type Continuation<'compiler, T = ()> =
     Box<dyn FnOnce(&mut Compiler<'compiler>, T) + 'compiler>;
@@ -103,33 +107,32 @@ impl<'checked> Compiler<'checked> {
         next: impl FnOnce(&mut Self) + 'checked,
     ) {
         if self.source_mode(expr) == OperandMode::Move && self.binding_place(expr) {
-            let span = self.ast(self.module()).expr(expr).span;
-            let ty = &self.tables(self.module()).expr_tys[&expr];
-            let class = self.ownership_class(
-                self.module(),
-                ty,
-                &self.frames.last().expect("an expression body").param_bounds,
-            );
-            self.note_ownership(dst, class);
-            self.place_of(
-                expr,
-                Box::new(move |this, (root, path)| {
-                    this.emit(
-                        Op::Load(
-                            dst,
-                            Operand {
-                                place: Place { root, path },
-                                mode: OperandMode::Borrow,
-                            },
-                        ),
-                        span,
-                    );
-                    next(this);
-                }),
-            );
+            self.borrow_place(expr, dst, next);
         } else {
             self.after_expr(expr, dst, next);
         }
+    }
+
+    pub(super) fn borrow_place(
+        &mut self,
+        expr: ExprId,
+        dst: Reg,
+        next: impl FnOnce(&mut Self) + 'checked,
+    ) {
+        let span = self.expr_span(expr);
+        let ty = &self.tables(self.module()).expr_tys[&expr];
+        let class = self.ownership_class(self.module(), ty, &self.current_frame().param_bounds);
+        self.note_ownership(dst, class);
+        self.place_of(
+            expr,
+            Box::new(move |this, (root, path)| {
+                this.emit(
+                    Op::Load(dst, Operand::at(root, path, OperandMode::Borrow)),
+                    span,
+                );
+                next(this);
+            }),
+        );
     }
 
     pub(super) fn after_read(

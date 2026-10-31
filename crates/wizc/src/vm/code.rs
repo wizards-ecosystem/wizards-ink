@@ -90,6 +90,13 @@ impl Operand {
         }
     }
 
+    pub(crate) const fn at(root: Root, path: u32, mode: Mode) -> Self {
+        Self {
+            place: Place { root, path },
+            mode,
+        }
+    }
+
     pub const fn local(reg: Reg, mode: Mode) -> Self {
         Self::new(Root::Local(reg), mode)
     }
@@ -135,6 +142,15 @@ pub struct CleanupDrop {
     pub moved: Vec<Vec<u32>>,
 }
 
+impl CleanupDrop {
+    pub(crate) const fn intact(slot: u32) -> Self {
+        Self {
+            slot,
+            moved: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PlanKind {
     Scope,
@@ -166,6 +182,24 @@ impl CleanupPlan {
         kind: PlanKind::Scope,
         retiring: None,
     };
+
+    pub(crate) const fn scope(entries: Vec<CleanupDrop>) -> Self {
+        Self {
+            retiring: None,
+            vacancies: Vec::new(),
+            entries,
+            kind: PlanKind::Scope,
+        }
+    }
+
+    pub(crate) const fn pending_call(entries: Vec<CleanupDrop>, resume: u32) -> Self {
+        Self {
+            retiring: None,
+            vacancies: Vec::new(),
+            entries,
+            kind: PlanKind::PendingCall { resume },
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

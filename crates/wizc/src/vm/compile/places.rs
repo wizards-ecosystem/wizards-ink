@@ -1,5 +1,10 @@
+use crate::ast::{ExprId, ExprKind};
+use crate::check::{IndexKind, NameRes};
+use crate::span::Span;
+use crate::vm::code::{Mode as OperandMode, Op, Operand, Proj, Reg, Root};
+
+use super::Compiler;
 use super::walk::Continuation;
-use super::*;
 
 impl<'checked> Compiler<'checked> {
     pub(super) fn intern_path(&mut self, path: Vec<Proj>) -> u32 {
@@ -14,13 +19,7 @@ impl<'checked> Compiler<'checked> {
 
     pub(super) fn field_operand(&mut self, source: Reg, mode: OperandMode, field: u32) -> Operand {
         let path = self.intern_path(vec![Proj::Field(field)]);
-        Operand {
-            place: Place {
-                root: Root::Local(source),
-                path,
-            },
-            mode,
-        }
+        Operand::at(Root::Local(source), path, mode)
     }
 
     pub(super) fn emit_field(

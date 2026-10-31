@@ -1,6 +1,12 @@
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use crate::ast::{self, BinOp, ExprId, ExprKind};
+use crate::check::types::Ty;
+use crate::span::Span;
+use crate::vm::code::{
+    FailureProbePhase, FailureSiteKind, Mode as OperandMode, Numeric, Op, Operand, OwnershipClass,
+    Place, Proj, Reg, Root,
+};
 
-use super::*;
+use super::Compiler;
 
 impl Compiler<'_> {
     pub(super) fn stmt(&mut self, stmt: ast::Stmt) {
@@ -59,24 +65,12 @@ impl Compiler<'_> {
                     this.note_ownership(current, OwnershipClass::Counted);
                     if direct {
                         this.emit(
-                            Op::Load(
-                                current,
-                                Operand {
-                                    place: Place { root, path: 0 },
-                                    mode: OperandMode::Copy,
-                                },
-                            ),
+                            Op::Load(current, Operand::at(root, 0, OperandMode::Copy)),
                             span,
                         );
                     } else {
                         this.emit(
-                            Op::Load(
-                                current,
-                                Operand {
-                                    place: Place { root, path },
-                                    mode: OperandMode::Copy,
-                                },
-                            ),
+                            Op::Load(current, Operand::at(root, path, OperandMode::Copy)),
                             span,
                         );
                     }
@@ -169,11 +163,8 @@ impl Compiler<'_> {
                         };
                         ty = &parts[*field as usize];
                     }
-                    let ownership = this.ownership_class(
-                        this.module(),
-                        ty,
-                        &this.frames.last().expect("assignment body").param_bounds,
-                    );
+                    let ownership =
+                        this.ownership_class(this.module(), ty, &this.current_frame().param_bounds);
                     let source_path = this.intern_path(source_path);
                     let span = this.ast(this.module()).expr(target).span;
                     this.abandon_residue(target, root, path);
@@ -192,7 +183,7 @@ impl Compiler<'_> {
     /// A replacement of a value whose linear parts were all moved abandons what
     /// is left of the old value first, as the checker planned at `target`.
     fn abandon_residue(&mut self, target: ExprId, root: Root, path: u32) {
-        let span = self.ast(self.module()).expr(target).span;
+        let span = self.expr_span(target);
         let Root::Local(slot) = root else {
             return;
         };
@@ -224,13 +215,7 @@ impl Compiler<'_> {
         let part = self.temp();
         self.note_ownership(part, OwnershipClass::Linear);
         self.emit(
-            Op::Load(
-                part,
-                Operand {
-                    place: Place { root, path },
-                    mode: OperandMode::Move,
-                },
-            ),
+            Op::Load(part, Operand::at(root, path, OperandMode::Move)),
             span,
         );
         self.dispose_residue(part, moved, span);

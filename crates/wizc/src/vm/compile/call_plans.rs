@@ -1,6 +1,8 @@
-use crate::vm::code::{Mode as OperandMode, Operand};
+use crate::ast::ExprId;
+use crate::span::Span;
+use crate::vm::code::{CleanupDrop, CleanupPlan, Mode as OperandMode, Op, Operand, Reg};
 
-use super::*;
+use super::Compiler;
 
 impl Compiler<'_> {
     pub(super) fn call_plan(&self, expr: ExprId) -> Vec<CleanupDrop> {
@@ -29,12 +31,7 @@ impl Compiler<'_> {
             None if ownership.pre_call_drops(expr).is_none() => Vec::new(),
             None => panic!("checked writeback delivery state"),
         };
-        self.intern_plan(CleanupPlan {
-            retiring: None,
-            vacancies: Vec::new(),
-            entries,
-            kind: PlanKind::Scope,
-        })
+        self.intern_plan(CleanupPlan::scope(entries))
     }
 
     pub(super) fn intern_plan(&mut self, plan: CleanupPlan) -> u32 {
@@ -61,12 +58,7 @@ impl Compiler<'_> {
                         moved: drop.moved.clone(),
                     })
                     .collect();
-                self.intern_plan(CleanupPlan {
-                    retiring: None,
-                    vacancies: Vec::new(),
-                    entries,
-                    kind: PlanKind::Scope,
-                })
+                self.intern_plan(CleanupPlan::scope(entries))
             }
             None => 0,
         };
@@ -76,12 +68,7 @@ impl Compiler<'_> {
 
     pub(super) fn emit_pending(&mut self, op: Op, span: Span, pending: &[CleanupDrop]) -> usize {
         let resume = self.scope_plan(span);
-        let plan = self.intern_plan(CleanupPlan {
-            retiring: None,
-            vacancies: Vec::new(),
-            entries: pending.to_vec(),
-            kind: PlanKind::PendingCall { resume },
-        });
+        let plan = self.intern_plan(CleanupPlan::pending_call(pending.to_vec(), resume));
         self.emit_planned(op, span, plan)
     }
 
