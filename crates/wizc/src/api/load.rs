@@ -58,7 +58,7 @@ impl Session {
     }
 
     /// Opens a program with editor-held source taking precedence over disk.
-    pub fn open_with_sources(
+    pub fn open_from_sources(
         entry: &Path,
         sources: &[(String, String)],
     ) -> Result<Self, CompilerError> {
@@ -84,7 +84,7 @@ impl Session {
 
     /// Opens a program through a retained source-directory capability.
     #[cfg(not(target_family = "wasm"))]
-    pub fn open_confined_with_sources(
+    pub fn open_confined_from_sources(
         root: &project::ConfinedSourceRoot,
         entry: &Path,
         sources: &[(String, String)],
@@ -127,7 +127,7 @@ impl Session {
     }
 
     /// Opens a project with editor-held source taking precedence over disk.
-    pub fn open_project_with_sources(
+    pub fn open_project_from_sources(
         root: &Path,
         sources: &[(String, String)],
     ) -> Result<Self, CompilerError> {
@@ -155,7 +155,7 @@ impl Session {
 
     /// Opens a project through a retained source-directory capability.
     #[cfg(not(target_family = "wasm"))]
-    pub fn open_project_confined_with_sources(
+    pub fn open_project_confined_from_sources(
         confined: &project::ConfinedSourceRoot,
         root: &Path,
         sources: &[(String, String)],

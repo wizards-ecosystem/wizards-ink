@@ -359,7 +359,7 @@ fn context_agrees_with_the_summary_spine_and_the_linear_checker_on_the_truncated
         .find(|file| file.ends_with("pipeline.wzi"))
         .unwrap();
     let reopen = |source: String| {
-        Session::open_project_with_sources(&root, &[(file.clone(), source)]).unwrap()
+        Session::open_project_from_sources(&root, &[(file.clone(), source)]).unwrap()
     };
     let source = project.source(&file).unwrap().unwrap().to_string();
     for needle in [

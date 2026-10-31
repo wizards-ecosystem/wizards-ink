@@ -1568,7 +1568,7 @@ fn a_truncated_rehearsal_module_has_a_witness_that_checks_with_its_project() {
         );
         let completed = format!("{}{}", &source[..at], answer.witness.unwrap());
         let checked =
-            Session::open_project_with_sources(&root, &[(file.clone(), completed)]).unwrap();
+            Session::open_project_from_sources(&root, &[(file.clone(), completed)]).unwrap();
         assert!(checked.diagnostics().unwrap().is_empty());
         assert!(checked.holes().unwrap().is_empty());
         assert_eq!(answer.scope.sources.len(), project.files().unwrap().len());

@@ -277,12 +277,7 @@ impl Service {
         let target_retirement = program_target_retirement_work(request)?;
         request.work(target_retirement)?;
         let target = ProgramTarget::Project(PathBuf::from(request.copy_text(root)?));
-        self.open_target_prepared_with_request(
-            request,
-            target,
-            ProjectLoadFailure::Recover,
-            prepare,
-        )
+        self.open_target_prepared_with_request(request, target, ProjectLoadMode::Recover, prepare)
     }
 
     pub(crate) fn call_prepared_with_request<'request, R>(
@@ -338,7 +333,7 @@ impl Service {
                 self.open_target_prepared_with_request(
                     request,
                     target,
-                    ProjectLoadFailure::Stop,
+                    ProjectLoadMode::Stop,
                     prepare,
                 )
             }
@@ -459,7 +454,7 @@ impl Service {
         &mut self,
         request: &'request CompilerRequest,
         target: ProgramTarget,
-        failure: ProjectLoadFailure,
+        failure: ProjectLoadMode,
         prepare: impl FnOnce(&QueryAnswer<'request>) -> Result<R, QueryError>,
     ) -> Result<R, QueryError> {
         if let Some(root) = &self.root {
@@ -823,7 +818,7 @@ impl Service {
         &self,
         request: &CompilerRequest,
         target: &ProgramTarget,
-        failure: ProjectLoadFailure,
+        failure: ProjectLoadMode,
     ) -> Result<Session, CompilerError> {
         target.load_confined_with_failure(request, &self.buffers, self.root.as_deref(), failure)
     }
@@ -1027,7 +1022,7 @@ impl ProgramTarget {
         sources: &[(String, String)],
         confined: Option<&wizc::project::ConfinedSourceRoot>,
     ) -> Result<Session, CompilerError> {
-        self.load_confined_with_failure(request, sources, confined, ProjectLoadFailure::Stop)
+        self.load_confined_with_failure(request, sources, confined, ProjectLoadMode::Stop)
     }
 
     fn load_confined_with_failure(
@@ -1035,7 +1030,7 @@ impl ProgramTarget {
         request: &CompilerRequest,
         sources: &[(String, String)],
         confined: Option<&wizc::project::ConfinedSourceRoot>,
-        failure: ProjectLoadFailure,
+        failure: ProjectLoadMode,
     ) -> Result<Session, CompilerError> {
         match self {
             Self::File(file) => match confined {
@@ -1048,7 +1043,7 @@ impl ProgramTarget {
                 Some(root) => Session::open_project_confined_from_sources_with_request(
                     request, root, project, sources,
                 ),
-                None if failure == ProjectLoadFailure::Recover => {
+                None if failure == ProjectLoadMode::Recover => {
                     Session::open_project_recoverable_from_sources_with_request(
                         request, project, sources,
                     )
@@ -1116,7 +1111,7 @@ impl ProgramTarget {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ProjectLoadFailure {
+enum ProjectLoadMode {
     Stop,
     Recover,
 }

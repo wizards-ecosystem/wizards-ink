@@ -1045,7 +1045,7 @@ fn buffer_open_and_close(project: &Project, cycles: usize) -> Measurement {
                 .expect("a closed buffer")
                 .commit();
             let buffer = OUTSIDE_BUFFERS[cycle % 8].to_owned();
-            let anchored = Session::open_with_sources(&outside, &[(outside_key.clone(), buffer)])
+            let anchored = Session::open_from_sources(&outside, &[(outside_key.clone(), buffer)])
                 .expect("a buffer outside the project");
             let _ = anchored.diagnostics().unwrap().len();
             drop(anchored);
