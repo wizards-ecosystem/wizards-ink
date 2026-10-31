@@ -41,7 +41,7 @@ in and written back when the call returns; the implementation passes a pointer.
 
 ## Why the copies are cheap
 
-The copy is semantic, not physical. Storage is shared until a mutation actually needs a
+The copy is semantic, not physical. Storage is shared until a mutation needs a
 private copy, and the compiler's uniqueness analysis removes even that copy when it can
 prove that only one name holds the value. The same analysis turns a last use into a move
 and a rebuild-after-update into an in-place update. None of this changes what a program

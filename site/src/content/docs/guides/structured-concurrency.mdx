@@ -47,7 +47,7 @@ parallel. Programs that need the same result under every schedule use
 `scope deterministic`, which the compiler checks
 ([specification chapter 11](../../reference/spec/11-concurrency/)).
 
-To see where tasks actually waited, run the program with
+To see where tasks waited, run the program with
 `wzi run examples/site/concurrency.wzi --observations obs`: the reports record each park,
 wake, ready-queue interval and cancellation checkpoint with its source line
 ([runtime observations](../../reference/cli/#runtime-observations)). Hover shows the
