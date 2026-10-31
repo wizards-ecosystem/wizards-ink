@@ -1,7 +1,9 @@
 //! The revision-bound position facts `contextFor` carries beside the hole.
 
 use super::*;
+use crate::api::retirement::retire_callable;
 use crate::check::linear::{self, ObservedOwnership};
+use crate::compiler_control::materialize::{admit_aggregate_owner, copy_owned_text};
 
 const OUTSIDE_BODY: &str = "the position is not inside a function or test body";
 const PROGRAM_ERRORS: &str = "a mark in the program leaves linear checking incomplete";

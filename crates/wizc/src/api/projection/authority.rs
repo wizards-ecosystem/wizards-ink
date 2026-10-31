@@ -1,0 +1,384 @@
+use super::texts::add_len;
+use super::{Projection, push_node};
+use crate::api::retirement::RetireWithRequest;
+use crate::api::{CallableFacts, FnEffects};
+use crate::check::effects::EffectSet;
+use crate::check::types::FnId;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{
+    Budget, admit_aggregate_owner, copy_owned_text, format_owned_text, push_prepaid,
+    retire_aggregate_owner, retire_text, text_eq, u64_len,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum ManifestKind {
+    Program,
+    Package,
+    Tests,
+}
+
+impl<'session, 'request> Projection<'session, 'request> {
+    pub(super) fn authority_unsoundness(&self) -> Result<Option<String>, CompilerError> {
+        let meter = self.meter();
+        let diagnostics = self.session.diagnostics_with_request(self.request)?;
+        let mut first = None;
+        let mut count = 0u64;
+        for entry in &diagnostics {
+            meter.work(1)?;
+            if entry.diagnostic.severity == crate::diagnostics::Severity::Error
+                && !crate::authority::leaves_inference_complete(entry.diagnostic.code)
+            {
+                first.get_or_insert(entry.diagnostic.code);
+                count = count.checked_add(1).ok_or_else(|| meter.overflow_error())?;
+            }
+        }
+        diagnostics.retire_with_request(self.request)?;
+        if let Some(first) = first {
+            let tail = if count > 1 {
+                format_owned_text(meter, format_args!(" and {} more", count - 1))?
+            } else {
+                copy_owned_text(meter, "")?
+            };
+            let reason = format_owned_text(
+                meter,
+                format_args!(
+                    "this program does not check ({first}{tail}), so a call the compiler could not resolve may reach an effect that is not listed here"
+                ),
+            )?;
+            retire_text(meter, &tail)?;
+            return Ok(Some(reason));
+        }
+        let world = &self.session.checked.world;
+        let main = world
+            .module(self.session.checked.entry)
+            .values
+            .get("main")
+            .and_then(|def| def.sole_fn());
+        for (index, info) in world.fns.iter().enumerate() {
+            meter.work(1)?;
+            if info.is_pub || main.is_some_and(|id| id.0 as usize == index) {
+                let found = self
+                    .session
+                    .checked
+                    .effects
+                    .fns
+                    .get(index)
+                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                if found.unknown {
+                    return copy_owned_text(meter, "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here").map(Some);
+                }
+            }
+        }
+        for found in &self.session.checked.effects.tests {
+            meter.work(1)?;
+            if found.unknown {
+                return copy_owned_text(meter, "the capture summary is incomplete (a hole or unresolved call), so code past it may reach an effect that is not listed here").map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    fn authority_declaration(
+        &mut self,
+        id: FnId,
+    ) -> Result<crate::authority::ManifestDeclaration, CompilerError> {
+        let meter = self.request.control();
+        let info = self
+            .session
+            .checked
+            .world
+            .fns
+            .get(id.0 as usize)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+        let index = self
+            .session
+            .module_index(info.module)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+        let declared_at = self.locate(index, info.name_span)?;
+        admit_aggregate_owner(meter)?;
+        Ok(crate::authority::ManifestDeclaration {
+            module: copy_owned_text(meter, &self.session.checked.world.module(info.module).name)?,
+            name: copy_owned_text(meter, &info.name)?,
+            declared_at,
+            callable: self.function_facts(id)?,
+        })
+    }
+
+    fn authority_requirements(
+        &self,
+        ground: &EffectSet,
+        tests: bool,
+    ) -> Result<Vec<crate::authority::Requirement>, CompilerError> {
+        let meter = self.meter();
+        let world = &self.session.checked.world;
+        let canonical = world.effects.canonical_in(meter, ground)?;
+        let mut rows = Vec::new();
+        let mut capacity = 0;
+        for id in canonical.iter() {
+            meter.work(1)?;
+            let mut reached_by: Vec<String> = Vec::new();
+            let mut reached_capacity = 0;
+            let count = if tests {
+                world.tests.len()
+            } else {
+                world.fns.len()
+            };
+            for index in 0..count {
+                meter.work(1)?;
+                if !tests && !world.fns[index].is_pub {
+                    continue;
+                }
+                let found = if tests {
+                    self.session.checked.effects.tests.get(index)
+                } else {
+                    self.session.checked.effects.fns.get(index)
+                }
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                let mut reached = false;
+                for effect in found.ground.iter() {
+                    meter.work(1)?;
+                    if world.effects.covers_with_budget(meter, id, effect)? {
+                        reached = true;
+                        break;
+                    }
+                }
+                if !reached {
+                    continue;
+                }
+                let name = if tests {
+                    format_owned_text(meter, format_args!("test \"{}\"", world.tests[index].name))?
+                } else {
+                    let info = &world.fns[index];
+                    format_owned_text(
+                        meter,
+                        format_args!("{}.{}", world.module(info.module).name, info.name),
+                    )?
+                };
+                let mut duplicate = false;
+                for existing in &reached_by {
+                    meter.work(1)?;
+                    if text_eq(meter, existing, &name)? {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if duplicate {
+                    retire_text(meter, &name)?;
+                } else {
+                    push_node(meter, &mut reached_by, &mut reached_capacity, name)?;
+                }
+            }
+            let mut key_bytes = 0;
+            for name in &reached_by {
+                meter.work(1)?;
+                add_len(meter, &mut key_bytes, name.len())?;
+            }
+            meter.sort(u64_len(meter, reached_by.len())?, key_bytes)?;
+            reached_by.sort();
+            let path = world.effects.path(id);
+            meter.work(u64_len(meter, path.len())?)?;
+            admit_aggregate_owner(meter)?;
+            let row = crate::authority::Requirement {
+                effect: copy_owned_text(meter, path)?,
+                full_authority: crate::authority::is_full_authority(path),
+                reached_by,
+            };
+            push_prepaid(meter, &mut rows, &mut capacity, row)?;
+        }
+        canonical.retire_in(meter)?;
+        let mut bytes = 0;
+        for row in &rows {
+            meter.work(1)?;
+            add_len(meter, &mut bytes, row.effect.len())?;
+        }
+        meter.sort(u64_len(meter, rows.len())?, bytes)?;
+        rows.sort_by(|a, b| a.effect.cmp(&b.effect));
+        Ok(rows)
+    }
+
+    pub(super) fn authority_category(
+        &mut self,
+        kind: ManifestKind,
+    ) -> Result<crate::authority::ManifestCategory, CompilerError> {
+        let meter = self.request.control();
+        let world = &self.session.checked.world;
+        let main = world
+            .module(self.session.checked.entry)
+            .values
+            .get("main")
+            .and_then(|def| def.sole_fn());
+        let mut ground = EffectSet::new_in(meter)?;
+        let mut declarations = Vec::new();
+        let mut capacity = 0;
+        if matches!(kind, ManifestKind::Tests) {
+            for (index, info) in world.tests.iter().enumerate() {
+                meter.work(1)?;
+                let summary = self
+                    .session
+                    .checked
+                    .effects
+                    .tests
+                    .get(index)
+                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                ground.extend_in(meter, &summary.ground)?;
+                let source = self
+                    .session
+                    .module_index(info.module)
+                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                let declared_at = self.locate(source, info.span)?;
+                admit_aggregate_owner(meter)?;
+                let row = crate::authority::ManifestDeclaration {
+                    module: copy_owned_text(meter, &world.module(info.module).name)?,
+                    name: copy_owned_text(meter, &info.name)?,
+                    declared_at,
+                    callable: self.summary_facts(summary, None)?,
+                };
+                push_prepaid(meter, &mut declarations, &mut capacity, row)?;
+            }
+        } else {
+            for (index, info) in world.fns.iter().enumerate() {
+                meter.work(1)?;
+                if if matches!(kind, ManifestKind::Program) {
+                    !main.is_some_and(|id| id.0 as usize == index)
+                } else {
+                    !info.is_pub
+                } {
+                    continue;
+                }
+                let summary = self
+                    .session
+                    .checked
+                    .effects
+                    .fns
+                    .get(index)
+                    .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+                ground.extend_in(meter, &summary.ground)?;
+                let row = self.authority_declaration(FnId(
+                    u32::try_from(index).map_err(|_| meter.overflow_error())?,
+                ))?;
+                push_prepaid(meter, &mut declarations, &mut capacity, row)?;
+            }
+        }
+        let inferred = self.authority_requirements(&ground, matches!(kind, ManifestKind::Tests))?;
+        ground.retire_in(meter)?;
+        let mut bytes = 0;
+        for row in &declarations {
+            meter.work(1)?;
+            for text in [&row.module, &row.name, &row.declared_at.file] {
+                add_len(meter, &mut bytes, text.len())?;
+            }
+            add_len(meter, &mut bytes, 8)?;
+        }
+        meter.sort(u64_len(meter, declarations.len())?, bytes)?;
+        declarations.sort_by(|a, b| {
+            (
+                &a.module,
+                &a.declared_at.file,
+                a.declared_at.span.start,
+                a.declared_at.span.end,
+                &a.name,
+            )
+                .cmp(&(
+                    &b.module,
+                    &b.declared_at.file,
+                    b.declared_at.span.start,
+                    b.declared_at.span.end,
+                    &b.name,
+                ))
+        });
+        admit_aggregate_owner(meter)?;
+        Ok(crate::authority::ManifestCategory {
+            inferred,
+            declarations,
+        })
+    }
+
+    pub(super) fn authority_manifest(
+        &mut self,
+    ) -> Result<crate::authority::Manifest, CompilerError> {
+        let unsound = self.authority_unsoundness()?;
+        let program = self.authority_category(ManifestKind::Program)?;
+        let package = self.authority_category(ManifestKind::Package)?;
+        let tests = self.authority_category(ManifestKind::Tests)?;
+        let mut full_authority = false;
+        for row in program
+            .inferred
+            .iter()
+            .chain(&package.inferred)
+            .chain(&tests.inferred)
+        {
+            self.meter().work(1)?;
+            full_authority |= row.full_authority;
+        }
+        admit_aggregate_owner(self.meter())?;
+        Ok(crate::authority::Manifest {
+            program,
+            package,
+            tests,
+            full_authority,
+            unsound,
+        })
+    }
+
+    pub(super) fn effects(&mut self) -> Result<Vec<FnEffects>, CompilerError> {
+        let meter = self.request.control();
+        let world = &self.session.checked.world;
+        if world.fns.len() > self.session.checked.effects.fns.len() {
+            return Err(meter.stop_error(CompilerError::Invalidated));
+        }
+        let mut rows = Vec::new();
+        let mut rows_capacity = 0;
+        for (index, info) in world.fns.iter().enumerate() {
+            meter.work(1)?;
+            let id = FnId(u32::try_from(index).map_err(|_| meter.overflow_error())?);
+            if world.is_standard_module(info.module) || world.is_derived(id) {
+                continue;
+            }
+            let CallableFacts {
+                inferred,
+                declared,
+                behavior,
+                unknown,
+                origins,
+                reserved,
+                forwards,
+                cleanup_forwards,
+                row: _,
+            } = self.function_facts(FnId(
+                u32::try_from(index).map_err(|_| meter.overflow_error())?,
+            ))?;
+            retire_aggregate_owner(meter)?;
+            admit_aggregate_owner(meter)?;
+            let row = FnEffects {
+                module: copy_owned_text(meter, &world.module(info.module).name)?,
+                function: copy_owned_text(meter, &info.name)?,
+                is_pub: info.is_pub,
+                inferred,
+                declared,
+                behavior,
+                unknown,
+                origins,
+                reserved,
+                forwards,
+                cleanup_forwards,
+            };
+            push_prepaid(meter, &mut rows, &mut rows_capacity, row)?;
+        }
+        let mut key_bytes = 0u64;
+        for row in &rows {
+            meter.work(1)?;
+            add_len(meter, &mut key_bytes, row.module.len())?;
+            add_len(meter, &mut key_bytes, row.function.len())?;
+        }
+        meter.sort(u64_len(meter, rows.len())?, key_bytes)?;
+        rows.sort_by(|left, right| {
+            (&left.module, &left.function, left.inferred.len()).cmp(&(
+                &right.module,
+                &right.function,
+                right.inferred.len(),
+            ))
+        });
+        meter.poll()?;
+        Ok(rows)
+    }
+}
