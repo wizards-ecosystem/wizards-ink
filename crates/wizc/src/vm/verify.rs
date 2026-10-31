@@ -72,7 +72,7 @@ mod ownership;
 mod places;
 mod representations;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::check::types::ModuleId;
 use crate::check::world::{builtin_first_inout, builtin_first_read};
@@ -1127,9 +1127,16 @@ fn copy_functions(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
+// A failure names the first bad entry by key, never this process's hash order.
+fn in_key_order<K: Ord, V>(map: &HashMap<K, V>) -> Vec<(&K, &V)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_unstable_by(|left, right| left.0.cmp(right.0));
+    entries
+}
+
 fn default_bodies(program: &Program) -> Result<(), ExecutionError> {
     let site = Site::default();
-    for (default, &function) in &program.default_fns {
+    for (default, &function) in in_key_order(&program.default_fns) {
         let general = site.get(
             &program.fns,
             function.0,
@@ -1154,7 +1161,7 @@ fn default_bodies(program: &Program) -> Result<(), ExecutionError> {
 
 fn copy_closures(program: &Program) -> Result<(), ExecutionError> {
     let site = Site::default();
-    for (&(module, closure), body) in &program.copy_closure_bodies {
+    for (&(module, closure), body) in in_key_order(&program.copy_closure_bodies) {
         let copy = site.get(
             &program.bodies,
             body.0,
@@ -1175,7 +1182,7 @@ fn copy_closures(program: &Program) -> Result<(), ExecutionError> {
 
 fn copy_bodies(program: &Program) -> Result<(), ExecutionError> {
     let site = Site::default();
-    for (copy, general) in &program.copy_of {
+    for (copy, general) in in_key_order(&program.copy_of) {
         site.require(
             !program.copy_of.contains_key(general),
             "a Copy body is planned from a general body",
@@ -1248,7 +1255,7 @@ fn argumentless_bodies(program: &Program) -> Result<(), ExecutionError> {
 
 fn closure_maps(program: &Program) -> Result<(), ExecutionError> {
     let site = Site::default();
-    for (&(module, closure), body) in &program.closure_bodies {
+    for (&(module, closure), body) in in_key_order(&program.closure_bodies) {
         let body = site.get(
             &program.bodies,
             body.0,

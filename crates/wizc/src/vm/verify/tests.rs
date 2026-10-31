@@ -1069,6 +1069,23 @@ fn a_closure_and_a_default_run_the_plan_of_their_creator() {
 }
 
 #[test]
+fn a_map_failure_names_the_first_bad_entry_in_key_order() {
+    for _ in 0..32 {
+        let mut program = compile_source(COPY_PLANS);
+        program
+            .default_fns
+            .insert(BodyId(0), crate::check::types::FnId(u32::MAX));
+        program
+            .default_fns
+            .insert(BodyId(u32::MAX), crate::check::types::FnId(0));
+        assert_eq!(
+            refused(&program),
+            "a default body names an existing function"
+        );
+    }
+}
+
+#[test]
 fn a_default_is_received_by_a_call_of_its_function_under_its_plan() {
     let program = compile_source(COPY_PLANS);
     let (wrap, pc, dst, general) = general_default(&program, "wrap");

@@ -21,7 +21,7 @@ pub struct TypeId(pub u32);
 
 /// A closure's identity within one module, stable while an item or `main`
 /// grows by appending source after what was already there.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct ClosureId {
     owner: ItemId,
     ordinal: u32,
@@ -33,7 +33,7 @@ impl ClosureId {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum ItemId {
     Main,
     Item(u32),

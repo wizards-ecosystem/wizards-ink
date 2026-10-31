@@ -29,7 +29,7 @@ use crate::span::Span;
 /// A register: an index into the current frame's window.
 pub type Reg = u32;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct BodyId(pub u32);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
