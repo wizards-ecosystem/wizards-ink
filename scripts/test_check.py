@@ -47,6 +47,7 @@ class PlanTests(unittest.TestCase):
             "crates/wizc/src/lib.rs",
             "crates/wzi/src/main.rs",
             "crates/wizc/tests/support/mod.rs",
+            "crates/wizc/tests/vm.rs",
             "crates/wzi/tests/cli/main.rs",
             "scripts/test_lanes.py",
         )
@@ -95,6 +96,14 @@ class PlanTests(unittest.TestCase):
         plan = self.plan("crates/wizc/README.md")
         self.assertNotIn(FMT, plan)
         self.assertNotIn(CLIPPY_WIZC, plan)
+
+    def test_a_test_or_crate_that_is_gone_is_not_a_target(self):
+        tree(self.root, "crates/wizc/tests/kept.rs")
+        plan = self.plan(
+            "crates/wizc/tests/gone.rs", "crates/wizc/tests/kept.rs", "crates/old/src/lib.rs"
+        )
+        self.assertIn(("cargo", "test", "-p", "wizc", "--locked", "--test", "kept"), plan)
+        self.assertFalse(any("old" in argv for argv in plan))
 
     def test_the_roadmap_also_checks_the_lanes(self):
         self.assertEqual(self.plan("ROADMAP.md")[-1], (check.PY, "scripts/lanes.py", "--check"))
@@ -223,15 +232,17 @@ class ExecuteTests(unittest.TestCase):
         self.assertIsNone(manifest["revision"])
         self.assertEqual(manifest["status"], "fail")
 
-    def test_a_rename_names_both_paths_and_the_merge_tier_reads_only_tracked_ones(self):
+    def test_a_merge_candidate_reads_tracked_paths_and_both_sides_of_a_rename(self):
+        tree(self.root, "HANDOFF.md")
+        plan, scope = check.candidate("merge", self.root, "HEAD")
+        self.assertEqual(plan, list(check.MERGE))
+        self.assertNotIn("kind", scope)
         (self.root / "docs").mkdir()
         subprocess.run(["git", "mv", "README.md", "docs/README.md"], cwd=self.root, check=True)
-        tree(self.root, "HANDOFF.md")
-        self.assertEqual(
-            check.changed_paths(self.root, "HEAD", untracked=False),
-            ["README.md", "docs/README.md"],
-        )
-        self.assertIn("HANDOFF.md", check.changed_paths(self.root, "HEAD"))
+        plan, scope = check.candidate("merge", self.root, "HEAD")
+        self.assertEqual(scope["changed_paths"], ["README.md", "docs/README.md"])
+        self.assertEqual(scope["kind"], "merge-scoped")
+        self.assertNotIn(check.FULL_TEST, plan)
 
     def test_an_empty_plan_runs_nothing(self):
         self.assertEqual(self.execute(self.runner(), plan=()), 0)

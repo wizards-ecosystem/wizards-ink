@@ -3,10 +3,10 @@
 `commit` (the default) derives the checks from the paths changed since the base:
 formatting, Clippy on each touched crate, and only the tests that cover the change.
 `merge` runs once, on the day's combined tree before `main` moves to it (ADR-0150), and
-what it runs follows the committed paths (ADR-0173): the full suite for a source change,
-the site workflow's blocking steps for a documentation or site change, with the
-documentation tests when the full suite does not run, and the script tests, lane check
-and agent reference check every time. The full suite's WebAssembly Clippy pass needs the
+what it runs follows the tracked paths changed since the base (ADR-0173): the full suite
+for a source change, the site workflow's blocking steps for a documentation or site
+change, with the documentation tests when the full suite does not run, and the script
+tests, lane check and agent reference check every time. The full suite's WebAssembly Clippy pass needs the
 `wasm32-unknown-unknown` target installed, which rustup does from `rust-toolchain.toml`.
 
 A pass is stamped against the exact tree state, so running the same tier again on an
@@ -51,15 +51,20 @@ LANE_CHECK = (PY, "scripts/lanes.py", "--check")
 AGENT_REFERENCE_CHECK = ("node", "scripts/generate_agent_reference.mjs", "--check")
 FULL_TEST = ("cargo", "test", "--locked")
 SITE_INSTALL = ("pnpm", "--dir", "site", "install", "--frozen-lockfile")
+RELEASE_WZI = ("cargo", "build", "--release", "--locked", "-p", "wzi")
+EXAMPLES_VERIFY = ("pnpm", "--dir", "site", "examples:verify")
 SITE = (
     SITE_INSTALL,
-    ("cargo", "build", "--release", "--locked", "-p", "wzi"),
-    ("pnpm", "--dir", "site", "examples:verify"),
+    RELEASE_WZI,
+    EXAMPLES_VERIFY,
     ("pnpm", "--dir", "site", "format:check"),
     ("pnpm", "--dir", "site", "check"),
     ("pnpm", "--dir", "site", "build"),
     ("pnpm", "--dir", "site", "links:internal"),
-    ("pnpm", "--dir", "site", "dlx", "wrangler@4.129.0", "deploy", "--dry-run"),
+    (
+        "pnpm", "--dir", "site", "dlx", "wrangler@4.129.0", "deploy", "--dry-run",
+        "--config", "site/wrangler.jsonc",
+    ),
 )
 MERGE = (
     SITE_INSTALL,
@@ -77,6 +82,8 @@ MERGE = (
     SCRIPT_TESTS,
     LANE_CHECK,
     AGENT_REFERENCE_CHECK,
+    RELEASE_WZI,
+    EXAMPLES_VERIFY,
     ("pnpm", "--dir", "site", "check"),
 )
 
@@ -132,10 +139,12 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
         if path in ("Cargo.toml", "Cargo.lock"):
             rust = workspace = True
         elif parts[0] == "crates" and len(parts) > 2 and not path.endswith(".md"):
+            crate = root / "crates" / parts[1]
+            if not crate.exists():
+                continue
             rust = True
             scope = crates.setdefault(parts[1], Scope())
             scope.clippy = True
-            crate = root / "crates" / parts[1]
             if parts[2] == "src":
                 module = module_of(parts[3:])
                 if not (crate / "src" / "lib.rs").exists():
@@ -145,7 +154,8 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
                 else:
                     scope.lib.add(module)
             elif parts[2] == "tests" and len(parts) == 4 and path.endswith(".rs"):
-                scope.tests.add(parts[3][:-3])
+                if (root / path).exists():
+                    scope.tests.add(parts[3][:-3])
             elif parts[2] == "tests" and (crate / "tests" / parts[3] / "main.rs").exists():
                 scope.tests.add(parts[3])
             elif parts[2] == "tests":
@@ -223,6 +233,18 @@ def merge_plan(paths: list[str]) -> list[tuple[str, ...]]:
         plan.extend(SITE)
     plan.extend((SCRIPT_TESTS, LANE_CHECK, AGENT_REFERENCE_CHECK))
     return list(dict.fromkeys(plan))
+
+
+def candidate(tier: str, root: Path, base: str) -> tuple[list[tuple[str, ...]], dict]:
+    """The plan a tier runs from a base, and what its report says about that scope."""
+    base = git(root, "rev-parse", base).decode().strip()
+    merging = tier == "merge"
+    paths = changed_paths(root, base, untracked=not merging)
+    plan = merge_plan(paths) if merging else commit_plan(paths, root)
+    scope = {"base": base, "changed_paths": paths}
+    if merging and FULL_TEST not in plan:
+        scope["kind"] = "merge-scoped"
+    return plan, scope
 
 
 def tree_state(root: Path) -> str:
@@ -317,13 +339,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", type=Path, help="write a manifest.json into this directory")
     args = parser.parse_args(argv)
     try:
-        base = git(ROOT, "rev-parse", args.base or default_base(ROOT)).decode().strip()
-        merging = args.tier == "merge"
-        paths = changed_paths(ROOT, base, untracked=not merging)
-        plan = merge_plan(paths) if merging else commit_plan(paths, ROOT)
-        scope = {"base": base, "changed_paths": paths}
-        if merging and FULL_TEST not in plan:
-            scope["kind"] = "merge-scoped"
+        plan, scope = candidate(args.tier, ROOT, args.base or default_base(ROOT))
         if args.dry_run:
             for argv in plan:
                 print(" ".join(argv))

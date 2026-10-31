@@ -4,7 +4,7 @@
 - Date: 2026-10-23
 - Amends: [ADR-0003](0003-value-semantics-inout.md) in the set of parameter modes, and [spec 12](../spec/12-resources.md) in what does not move a resource
 - Extends: [ADR-0145](0145-wir-m-states-every-move.md), whose `borrow` operand the new mode lowers to
-- Excepts: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) under G-055: `read` is parameter syntax added after the syntax faucet closed, by owner decision with an accepted program
+- Supersedes: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) in part: `read` is parameter syntax added after the syntax faucet closed, the owner decision with an accepted program that G-055 requires of an exception
 
 ## Problem
 
