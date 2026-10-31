@@ -411,8 +411,7 @@ impl World {
         lowering.finish(meter)
     }
 
-    /// A function type's written row, held to the one canonical spelling a
-    /// `uses` clause has.
+    /// A function type's written row, held to the one canonical spelling a `uses` clause has.
     fn lower_row_with<M: BootstrapProducer, D: TypeLoweringDiagnostics<M>>(
         &self,
         meter: &M,
@@ -479,8 +478,6 @@ impl World {
         };
         let culprit = traits::blame_from_ordinary(self, from, key, missing, bounds)
             .unwrap_or_else(|| key.clone());
-        // A type parameter is an index in the IR and a name in the source; the
-        // author has to be able to recognise the one being complained about.
         let named = crate::check::types::WithParams {
             names: self,
             params: names,
@@ -707,8 +704,7 @@ impl World {
         Ok((signature.into_inner(), diagnostics.finish()))
     }
 
-    /// TypeRef to Ty within a module and a generic scope; `bare_row` is the
-    /// row of a function type written without one.
+    /// `bare_row` is the row of a function type written without one.
     #[expect(clippy::too_many_arguments)]
     pub(in crate::check) fn lower_type(
         &self,
@@ -774,9 +770,7 @@ impl World {
         )
     }
 
-    /// A declared parameter's type: a bare function type at its top
-    /// forwards whatever the argument does. An `inout` parameter's is a
-    /// place the caller keeps, so its row is fixed like any stored one.
+    /// A bare function type at the top of a parameter forwards what the argument does; an `inout` parameter's row is fixed like any stored one.
     #[expect(clippy::too_many_arguments)]
     pub(super) fn lower_parameter_type<
         M: bootstrap::materialize::BootstrapProducer,

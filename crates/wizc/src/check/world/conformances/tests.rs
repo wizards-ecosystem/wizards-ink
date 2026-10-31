@@ -126,7 +126,6 @@ fn ask(
         .unwrap()
 }
 
-/// A program's enum named `name`, with no type parameters.
 fn program_enum(world: &mut World, name: &str) -> EnumId {
     let id = EnumId(world.enums.len() as u32);
     world.enums.push(EnumInfo {
@@ -602,8 +601,7 @@ fn interface_arguments_that_could_be_equal_make_one_pair() {
     let found = |id| world.first_overlap(&Ordinary, id).unwrap();
     assert_eq!(found(to_param), None);
     assert_eq!(found(to_int), Some(to_param));
-    // `List<T> to Into<List<T>>` meets `List<T> to Into<T>` only where
-    // `T = List<T>`, which no finite type is.
+    // `T = List<T>` is the only way these meet, and no finite type is that.
     assert_eq!(found(to_list), None);
     assert_eq!(found(other_head), None);
     assert_eq!(found(other_interface), None);
@@ -612,8 +610,6 @@ fn interface_arguments_that_could_be_equal_make_one_pair() {
     assert_eq!(found(int_to_str_again), Some(int_to_str));
 }
 
-/// `interface Iterator<Item> { fn next(items: inout Self) -> Option<Item> }`,
-/// conformed to by `List<T>` as `Iterator<T>`.
 #[test]
 fn an_implementation_matches_its_requirement_with_self_and_arguments_substituted() {
     let mut world = World::new();

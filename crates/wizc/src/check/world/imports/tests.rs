@@ -382,8 +382,6 @@ fn ordinary_alias_admission_precedes_target_failure_and_namespace_collisions() {
     }
 }
 
-/// Without `as` an import binds its last segment, and only a target that
-/// fails to resolve leaves its binding a mark ([ADR-0136], [ADR-0119]).
 #[test]
 fn an_implicit_binding_is_ordinary_and_only_a_failed_target_is_marked() {
     let (mut resolved, main, users) = world();
@@ -548,8 +546,6 @@ fn implicit_import_admits_every_owner_before_abnormal_exit() {
     assert_fresh_import_admission_stops(&ast, &ADMISSIONS);
 }
 
-/// A failed target's mark is admitted whole or not at all: an abnormal stop
-/// at any admission leaves no mark and no charged key bytes.
 #[test]
 fn a_marked_import_admits_its_mark_before_abnormal_exit() {
     let ast = module([import(&["z"], None, 0)]);

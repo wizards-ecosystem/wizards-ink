@@ -1,15 +1,13 @@
 use crate::check::traits::Trait;
 use crate::numeric::{Family, IntOp, Target};
 
-/// Every effect the standard library declares, so that a program that imports
-/// nothing still sees a complete effect forest.
+/// Every effect the standard library declares, so a program that imports nothing sees the whole forest.
 pub const STD_EFFECTS: &[&str] = &["env", "fs.read", "fs.write", "io", "proc", "random", "time"];
 
 /// `std`, then one entry per std module. User modules are numbered after these.
 pub const STD_MODULES: usize = 6;
 
-/// The compiler-owned enums, which lead `World::enums`. Program enums are
-/// numbered after these.
+/// The compiler-owned enums, which lead `World::enums`.
 pub const PRELUDE_ENUMS: usize = 5;
 
 pub const RESERVED_TYPE_NAMES: &[&str] = &[
@@ -105,9 +103,7 @@ pub enum Builtin {
     BitNot,
     Shl,
     Shr,
-    /// `T(x)` and its `checked_` partner: a conversion into `to` from the
-    /// argument's domain, which traps or answers `None` when `to` cannot hold
-    /// the value ([ADR-0134]).
+    /// `T(x)` and its `checked_` partner, which traps or answers `None` when `to` cannot hold the value ([ADR-0134]).
     Convert {
         to: Target,
         checked: bool,
@@ -423,13 +419,12 @@ pub fn builtin_crosses_driver(kind: Builtin) -> bool {
     builtin_metadata(kind).crosses_driver
 }
 
-/// The primitive effects a builtin performs. Standard modules own these names.
+/// The primitive effects a builtin performs, whose names standard modules own.
 pub fn builtin_effects(kind: Builtin) -> &'static [&'static str] {
     builtin_metadata(kind).effects
 }
 
-/// A call through a function value passes a `read` argument by value, so that
-/// call cleans what the argument may hold.
+/// A call through a function value passes a `read` argument by value, so that call cleans what it may hold.
 pub fn builtin_value_cleanup_params(kind: Builtin) -> &'static [u32] {
     use Builtin as B;
     match kind {
@@ -448,8 +443,7 @@ pub fn builtin_normal_cleanup_params(kind: Builtin) -> &'static [u32] {
     builtin_metadata(kind).normal_cleanup_params
 }
 
-/// Bounds a builtin's type parameters carry: `sort` needs an order, `contains`
-/// needs equality. Everything else is what every type supports.
+/// Bounds a builtin's type parameters carry.
 pub fn builtin_bounds(kind: Builtin) -> &'static [(u32, Trait)] {
     builtin_metadata(kind).bounds
 }

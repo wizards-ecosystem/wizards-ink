@@ -1,10 +1,5 @@
 //! The JSON codecs the compiler derives
 //! ([ADR-0159](../../../../../docs/decisions/0159-json-preserves-optional-states.md)).
-//! Lowering writes a `conform` block to `std.json`'s `Json` after every
-//! struct and enum; this registers the blocks of the types whose every field
-//! and payload has a codec, read with the type's parameters bounded by `Json`.
-//! A type that refers to itself holds unless something else refuses it, so
-//! the answer is the greatest set that agrees with itself.
 
 use super::*;
 
@@ -159,8 +154,7 @@ impl World {
                     }
                     _ => continue,
                 };
-                // A second declaration of one name has a block of its own,
-                // and the type the name registered already has the first.
+                // A second declaration of one name has a block of its own, and the registered type has the first.
                 meter.work(candidates.len())?;
                 if candidates
                     .iter()
@@ -180,9 +174,7 @@ impl World {
         Ok(candidates)
     }
 
-    /// The conformance a candidate has if every part of its type has a codec:
-    /// each of the type's parameters bounded by `Json` as well as by its own
-    /// declared bounds.
+    /// The conformance a candidate has if every part has a codec: its parameters bounded by `Json` and by their own bounds.
     fn provisional_conformance(
         &self,
         meter: &Controlled<'_>,
@@ -232,8 +224,7 @@ impl World {
         })
     }
 
-    /// Whether every field or payload of the conformance's type has a codec
-    /// where the conformance's bounds hold.
+    /// Whether every field or payload of the conformance's type has a codec where its bounds hold.
     fn parts_have_codecs(
         &self,
         meter: &Controlled<'_>,
@@ -275,8 +266,7 @@ impl World {
         Ok(true)
     }
 
-    /// The four functions after a derived block, each with its requirement's
-    /// signature read for the conforming type.
+    /// The four functions after a derived block, each with its requirement's signature read for the conforming type.
     fn register_codec_functions(
         &mut self,
         meter: &Controlled<'_>,
@@ -411,9 +401,7 @@ impl World {
         Ok(())
     }
 
-    /// A derived codec's type: its parameters' names and bounds, and its
-    /// declaration, which a codec's identity and locations read since the
-    /// generated source has no text of the program's own.
+    /// A derived codec's type: its parameters' names and bounds, and its declaration, which the generated source has no text for.
     fn declaration_of(&self, head: Head) -> (&[String], &[TraitSet], Span) {
         match head {
             Head::Struct(id) => {

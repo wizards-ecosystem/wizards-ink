@@ -4,9 +4,7 @@ use crate::check::types::materialize::{Ordinary, ordinary};
 
 use super::policy::Policy;
 
-/// The derived traits each of `generics` is bounded by, closed under
-/// implication. A bound that names no derived trait is an interface bound,
-/// which signature lowering reads once imports resolve.
+/// The derived traits each of `generics` is bounded by; any other bound is an interface bound for signature lowering.
 pub(super) fn resolve_bounds_with<M: Policy>(
     meter: &M,
     module: &ast::Module,
@@ -74,17 +72,7 @@ pub(super) fn resolve_bounds_after_with<M: Policy>(
     Ok(result)
 }
 
-/// The key an item is registered under.
-///
-/// Normally its name. An item whose name the parser could not read still has a
-/// body, and that body still has mistakes in it worth reporting (ADR-0029 says
-/// the tree elaborates) so it is registered too, under a key no identifier can
-/// spell. Nothing resolves to it, and two of them are not duplicates of each
-/// other, because the key is where the missing name would have been.
-///
-/// Dropping the item instead meant `fn (a: Int) { let b = zzz }` reported only
-/// the missing name: the body was never checked at all, which is the common
-/// case while someone is typing.
+/// The key an item is registered under: its name, or for a name the parser could not read, a key no identifier can spell (ADR-0029).
 pub fn key_of(name: &ast::Name) -> String {
     ordinary(key_of_with(&Ordinary, name))
 }

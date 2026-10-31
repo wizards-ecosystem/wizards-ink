@@ -42,8 +42,7 @@ impl World {
                     for earlier in &set[..at] {
                         meter.work(1)?;
                         let (a, b) = (&self.fns[earlier.0 as usize], &self.fns[later.0 as usize]);
-                        // Two functions one block names alike are reported as a
-                        // duplicate implementation of their requirement.
+                        // Two functions one block names alike are reported as a duplicate implementation.
                         if a.conformance.is_some() && a.conformance == b.conformance {
                             continue;
                         }

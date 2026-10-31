@@ -239,8 +239,7 @@ fn diagnostic_module() -> ast::Module {
     module
 }
 
-/// `interface Describe { fn describe(...) }` and a conformance of
-/// `shapes.Point` to it whose block declares `describe`.
+/// An interface `Describe` and a conformance of `shapes.Point` whose block declares `describe`.
 fn interface_module() -> ast::Module {
     let mut module = functions(&[]);
     module.types.push(ast::TypeRef {
@@ -775,9 +774,6 @@ fn registration_preserves_diagnostic_prefixes_and_malformed_type_identities() {
     assert_ne!(info.types["\u{0}20"], info.types["\u{0}24"]);
 }
 
-/// An interface, a conformance and the function its block declares register
-/// together at an exact boundary, the function leading with the conformance;
-/// a stop at the last admission publishes none of them.
 #[test]
 fn an_interface_and_a_conformance_register_with_their_function() {
     let module = interface_module();
@@ -887,8 +883,6 @@ fn an_interface_and_a_conformance_register_with_their_function() {
     }
 }
 
-/// An interface never takes a derived trait's name, and an interface and a
-/// type never share one.
 #[test]
 fn an_interface_name_is_neither_a_trait_nor_a_type_already_declared() {
     let mut module = functions(&[]);

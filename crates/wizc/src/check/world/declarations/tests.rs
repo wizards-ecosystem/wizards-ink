@@ -130,9 +130,6 @@ fn generic_bound_resolution_owns_output_scratch_and_closed_members() {
     }
 }
 
-/// A bound that names no derived trait, with a path or arguments or under
-/// another name, is an interface bound that signature lowering reads once
-/// imports resolve; a bound the parser already refused says nothing more.
 #[test]
 fn bounds_other_than_derived_traits_are_left_to_signature_lowering() {
     let mut module = ast::Module::default();

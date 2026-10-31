@@ -88,17 +88,11 @@ pub struct World {
     pub conformances: Vec<ConformanceInfo>,
     pub builtins: Vec<BuiltinSig>,
     pub prelude_values: HashMap<String, ValueDef>,
-    /// What the prelude module itself defines, beside the builtins in
-    /// `prelude_values`. Two shelves because a `ValueDef` is either builtins or
-    /// functions, and a name could one day be both: no name is today, so
-    /// merging them would mean inventing a variant for a case that does not
-    /// exist.
+    /// What the prelude module itself defines, beside the builtins in `prelude_values`.
     pub prelude_fns: HashMap<String, FunctionSet>,
-    /// The prelude's own module, which is part of every program and part of
-    /// nobody's program: tools report on what was written, not on this.
+    /// The prelude's own module, which tools leave out of what a program wrote.
     pub prelude_module: Option<ModuleId>,
-    /// `std.json`, when the program imports it: standard source like the
-    /// prelude, and the module `import std.json` names.
+    /// `std.json`, when the program imports it.
     pub json_module: Option<ModuleId>,
     pub range: StructId,
     pub caps: StructId,
@@ -186,13 +180,10 @@ impl World {
         }
     }
 
-    /// Whether this type is a resource: linear, non-copyable, must be
-    /// consumed ([crate::check::linear]).
     pub fn is_resource(&self, ty: &Ty) -> bool {
         self.resource_of(ty).is_some()
     }
 
-    /// The resource this type *is*, if it is one.
     pub fn resource_of(&self, ty: &Ty) -> Option<StructId> {
         match ty {
             Ty::Struct(id, _) if self.struct_info(*id).resource => Some(*id),
@@ -293,8 +284,7 @@ impl World {
         &self.modules[id.0 as usize]
     }
 
-    /// Searches only the compiler-owned block: this answers on every
-    /// `Name.member`. `fs.Error` is in that block but belongs to `fs`.
+    /// Searches only the compiler-owned block, because this answers on every `Name.member`.
     pub fn prelude_enum(&self, name: &str) -> Option<EnumId> {
         self.enums[..PRELUDE_ENUMS]
             .iter()
@@ -358,8 +348,7 @@ impl World {
             .get(name)
             .cloned()
             .unwrap_or_default();
-        // An enum imported by name is in scope the way a local one is
-        // ([ADR-0093]); its own module's variants are already above.
+        // An enum imported by name is in scope the way a local one is ([ADR-0093]).
         for def in self.modules[module.0 as usize].types.values() {
             let TypeDef::Enum(id) = def else { continue };
             let info = self.enum_info(*id);
@@ -394,8 +383,6 @@ impl World {
         Ty::Enum(self.result, vec![ok, err])
     }
 
-    /// Publishes the prelude module's public functions, so they are in scope
-    /// everywhere without an import: the same standing as `Some` or `print`.
     /// The row a set of effects gives a function type: its canonical form.
     pub(crate) fn declared_row_in(
         &self,
@@ -426,7 +413,6 @@ impl World {
         Ok(false)
     }
 
-    /// The row of a builtin used as a value: the effects it carries.
     pub(crate) fn builtin_row_in(
         &self,
         budget: &dyn Budget,
@@ -448,8 +434,7 @@ impl World {
         self.prelude_module == Some(module)
     }
 
-    /// Whether the compiler supplied `module` from its standard sources: the
-    /// prelude or `std.json`. Tools report on what the program wrote.
+    /// Whether the compiler supplied `module` from its standard sources: the prelude or `std.json`.
     pub fn is_standard_module(&self, module: ModuleId) -> bool {
         self.is_prelude(module) || self.json_module == Some(module)
     }
@@ -513,13 +498,9 @@ pub struct ModuleInfo {
     pub values: HashMap<String, ValueDef>,
     pub variants: HashMap<String, Vec<(EnumId, u32)>>,
     pub imports: HashMap<String, ModuleId>,
-    /// Names an import whose path did not resolve would have bound: one mark
-    /// per name, answering in the value and the type namespace alike and kept
-    /// apart so nothing reading `imports` or `types` mistakes it for a
-    /// binding ([ADR-0119]).
+    /// Names an unresolved import would have bound, kept out of `imports` and `types` ([ADR-0119]).
     pub marked_imports: HashSet<String>,
-    /// Interfaces declared here or imported by name. An interface is not a
-    /// type, so it never sits in `types`.
+    /// Interfaces declared here or imported by name, which never sit in `types`.
     pub interfaces: HashMap<String, InterfaceId>,
     storage: ModuleStorage,
 }
@@ -574,9 +555,6 @@ pub enum ValueDef {
 
 impl ValueDef {
     /// The function this name means, when it means exactly one.
-    ///
-    /// A name that carries several is resolved on its first argument, which
-    /// only a call site can do: every other caller wants the sole one.
     pub fn sole_fn(&self) -> Option<FnId> {
         match self {
             Self::Fns(set) if set.len() == 1 => Some(set[0]),
@@ -596,23 +574,17 @@ impl ValueDef {
 pub struct StructInfo {
     pub module: ModuleId,
     pub name: String,
-    /// Where the name itself is written, which is where a jump should land.
     pub name_span: Span,
-    /// The `///` lines written above it.
     pub docs: String,
     pub generics: u32,
     pub generic_names: Vec<String>,
-    /// One entry per type parameter: the traits it is bounded by, closed under
-    /// implication.
+    /// One entry per type parameter: its traits, closed under implication.
     pub bounds: Vec<TraitSet>,
     pub fields: Vec<(String, Ty)>,
     pub public: bool,
     pub opaque: bool,
-    /// Declared `resource`: linear, non-copyable, must be consumed
-    /// ([crate::check::linear]).
     pub resource: bool,
-    /// The `close` a resource is abandoned to when a path leaves without
-    /// consuming it.
+    /// The `close` a resource is abandoned to when a path leaves without consuming it.
     pub close: Option<FnId>,
     pub span: Span,
 }
@@ -636,16 +608,13 @@ impl StructInfo {
 pub struct EnumInfo {
     pub module: ModuleId,
     pub name: String,
-    /// Where the name itself is written, which is where a jump should land.
     pub name_span: Span,
-    /// The `///` lines written above it.
     pub docs: String,
     pub generics: u32,
     pub generic_names: Vec<String>,
     pub bounds: Vec<TraitSet>,
     pub variants: Vec<(String, Vec<Ty>)>,
-    /// Each variant's payload labels, in variant order; empty when no variant
-    /// of the enum is labeled.
+    /// Each variant's payload labels, in variant order; empty when no variant is labeled.
     pub labels: Vec<Vec<String>>,
     pub public: bool,
     pub opaque: bool,
@@ -660,7 +629,6 @@ impl EnumInfo {
             .map(|i| i as u32)
     }
 
-    /// The labels of a labeled variant, or nothing for a positional one.
     pub fn variant_labels(&self, variant: u32) -> &[String] {
         self.labels.get(variant as usize).map_or(&[], Vec::as_slice)
     }
@@ -691,29 +659,23 @@ pub struct FnInfo {
     pub module: ModuleId,
     pub site: ast::ItemId,
     pub name: String,
-    /// Where the name itself is written, which is where a jump should land.
     pub name_span: Span,
-    /// The `///` lines written above it.
     pub docs: String,
     pub generics: u32,
-    /// What the author called them, in order: the IR uses indices, and a
-    /// diagnostic that says `T0` is one the author cannot read.
     pub generic_names: Vec<String>,
     pub bounds: Vec<TraitSet>,
-    /// Its interface bounds in order, each a dictionary the function takes.
-    /// An implementation's begin with its conformance's.
+    /// Its interface bounds in order, each a dictionary it takes; an implementation's begin with its conformance's.
     pub witnesses: Vec<BoundWitness>,
     /// The conformance whose `conform` block declares it.
     pub conformance: Option<ConformanceId>,
     pub params: Vec<ParamSig>,
     pub ret: Ty,
-    /// What the `uses` clause claims, resolved. A bare signature claims nothing.
+    /// What the `uses` clause claims, resolved.
     pub declared_effects: EffectSet,
     pub uses_span: Option<Span>,
     /// Where a machine-written `uses` clause is inserted or replaced from.
     pub sig_end: u32,
-    /// Parameters of function type: bare `fn` in parameter position is
-    /// effect-polymorphic, so whatever is passed carries its effects to us.
+    /// Parameters of function type: bare `fn` in parameter position is effect-polymorphic.
     pub effect_params: Vec<u32>,
     pub body: ast::ExprId,
     pub public: bool,
@@ -749,8 +711,7 @@ pub struct ParamSig {
     pub ty: Ty,
     pub default: Option<ast::ExprId>,
     pub span: Span,
-    /// Whether a closure written here can outlive the call
-    /// ([escape](super::escape)). Only a `fn`-typed parameter is ever asked.
+    /// Only a `fn`-typed parameter is ever asked ([escape](super::escape)).
     pub nonescaping: bool,
 }
 
@@ -773,9 +734,7 @@ impl ParamSig {
 pub struct ConstInfo {
     pub module: ModuleId,
     pub name: String,
-    /// Where the name itself is written, which is where a jump should land.
     pub name_span: Span,
-    /// The `///` lines written above it.
     pub docs: String,
     pub annotation: Option<Ty>,
     pub value: ast::ExprId,

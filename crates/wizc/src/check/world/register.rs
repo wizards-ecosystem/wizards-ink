@@ -10,8 +10,7 @@ use super::*;
 
 struct FunctionRegistration<'conformance, D> {
     module_id: ModuleId,
-    /// The conformance whose block declares the function: its parameters
-    /// and bounds lead the function's own.
+    /// The conformance whose block declares the function: its parameters and bounds lead the function's own.
     conformance: Option<(ConformanceId, &'conformance ConformanceInfo)>,
     info: &'conformance mut ModuleInfo,
     functions: &'conformance mut Vec<FnInfo>,
@@ -25,7 +24,7 @@ struct FunctionRegistration<'conformance, D> {
 }
 
 impl World {
-    /// Registers one user module's item names (pass 1: types and value names).
+    /// One user module's item names registered (pass 1: types and value names).
     pub fn register_module(
         &mut self,
         name: &str,
@@ -218,10 +217,7 @@ impl World {
                             }
                         }
                     }
-                    // A name may carry several functions; whether they can be
-                    // told apart is a question about their first parameters,
-                    // and those are not lowered yet. `check_overloads` asks it
-                    // once signatures exist.
+                    // `check_overloads` tells a name's several functions apart once signatures exist.
                     self.register_function(
                         meter,
                         module,
@@ -535,8 +531,7 @@ impl World {
         let site_entry = record(meter, || Ok((site, id)))?;
         push_staged(meter, sites, site_capacity, site_entry)?;
         meter.work(1)?;
-        // `std.json`'s conformances are codecs, reached only through their
-        // conformances: several of them share each requirement's signature.
+        // `std.json`'s conformance functions share each requirement's signature and are reached only through their conformances.
         if conformance.is_some() && self.json_module == Some(module_id) {
             drop(key);
             push_staged(meter, functions, function_capacity, value)?;
@@ -663,8 +658,7 @@ fn declare_effect<M: Policy>(
     Ok(())
 }
 
-/// An interface never takes a derived trait's name, so `T: Ord` always means
-/// the trait.
+/// An interface never takes a derived trait's name, so `T: Ord` always means the trait.
 fn check_interface_name<M: Policy>(
     meter: &M,
     name: &ast::Name,
@@ -686,8 +680,7 @@ fn check_interface_name<M: Policy>(
     check_type_name(meter, name, info, diagnostics)
 }
 
-/// An interface as registration knows it: its requirements' signatures are
-/// lowered with the module's, once imports resolve.
+/// An interface as registration knows it: its requirements' signatures are lowered once imports resolve.
 fn interface_record<M: Policy>(
     meter: &M,
     module_id: ModuleId,

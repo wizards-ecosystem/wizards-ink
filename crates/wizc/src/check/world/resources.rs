@@ -401,14 +401,7 @@ impl World {
 }
 
 impl World {
-    /// Lowers signatures (pass 3): field types, variant payloads, fn params and returns.
-    /// Every resource needs a `close(r: T)` in the module that declares it:
-    /// it is what a `return`, a failing `try`, or a `break` abandons the value
-    /// to, and there is no sensible default for a thing the world holds once.
-    ///
-    /// One name is one function per module, so `close` also means one resource
-    /// per module. That is a real restriction, and the diagnostic says so
-    /// rather than suggesting a definition the language would reject.
+    /// Every resource needs a `close(r: T)` in its module: what a `return`, a failing `try` or a `break` abandons the value to.
     pub fn resolve_resource_cleanups(&mut self, diagnostics: &mut [Vec<Diagnostic>]) {
         for (slot, diagnostics) in diagnostics.iter_mut().enumerate() {
             let module_id = ModuleId((slot + STD_MODULES) as u32);

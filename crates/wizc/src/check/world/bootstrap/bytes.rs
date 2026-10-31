@@ -3,8 +3,7 @@ use crate::numeric::{IntKind, Target};
 
 use super::*;
 
-/// `Bytes`: construction, `Byte` access, the encoded numbers at every width
-/// and order, and checked UTF-8 in both directions ([ADR-0134]).
+/// `Bytes`: construction, `Byte` access, encoded numbers and checked UTF-8 ([ADR-0134]).
 pub(super) fn append<M: BootstrapProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,

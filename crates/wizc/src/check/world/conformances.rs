@@ -1,10 +1,5 @@
 //! Interfaces and conformances as nominal facts
 //! ([ADR-0133](../../../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
-//!
-//! A conformance is a fact about a type constructor and an interface instance,
-//! the same in every module that can ask. Every module of one program is one
-//! package until packages land (G-073), so ownership asks only whether the
-//! program declared the type or the interface.
 
 use super::type_lowering::{
     BoundRequirement, LoweredTypePath, TypeBoundScope, TypeCheckMode, TypeLoweringDiagnostics,
@@ -12,14 +7,12 @@ use super::type_lowering::{
 };
 use super::*;
 
-/// A declared interface. Its own type parameters are `Param(0..generics)`, and
-/// inside a requirement `Self` is `Param(generics)`.
+/// Its own type parameters are `Param(0..generics)`; inside a requirement `Self` is `Param(generics)`.
 #[derive(Debug)]
 pub struct InterfaceInfo {
     pub module: ModuleId,
     pub name: String,
     pub name_span: Span,
-    /// The `///` lines written above it.
     pub docs: String,
     pub generics: u32,
     pub generic_names: Vec<String>,
@@ -47,7 +40,6 @@ impl InterfaceInfo {
 pub struct RequirementInfo {
     pub name: String,
     pub name_span: Span,
-    /// The `///` lines written above it.
     pub docs: String,
     pub params: Vec<ParamSig>,
     pub ret: Ty,
@@ -72,8 +64,7 @@ impl RequirementInfo {
     }
 }
 
-/// The names a requirement's signature reads with: the interface's own
-/// parameters, then `Self`.
+/// The names a requirement's signature reads with: the interface's own parameters, then `Self`.
 #[derive(Debug)]
 pub struct RequirementNames<'world> {
     pub world: &'world World,
@@ -104,8 +95,7 @@ impl TypeNames for RequirementNames<'_> {
     }
 }
 
-/// The type constructor a conformance is declared for, applied to the
-/// conformance's own parameters in order.
+/// The type constructor a conformance is declared for, applied to its own parameters in order.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Head {
     Int,
@@ -147,8 +137,7 @@ impl Head {
         })
     }
 
-    /// The module that declared the type, or `None` for an intrinsic type,
-    /// which the standard library owns.
+    /// The module that declared the type, or `None` for an intrinsic type.
     pub(crate) fn owner(self, world: &World) -> Option<ModuleId> {
         match self {
             Self::Struct(id) => Some(world.struct_info(id).module),
@@ -157,8 +146,7 @@ impl Head {
         }
     }
 
-    /// The head applied to `Param(0..count)`: the conforming type as its own
-    /// conformance sees it.
+    /// The head applied to `Param(0..count)`: the conforming type as its own conformance sees it.
     pub(in crate::check) fn applied_to_params<M: Producer>(
         self,
         meter: &M,
@@ -200,8 +188,7 @@ impl Head {
 #[derive(Debug)]
 pub struct ConformanceInfo {
     pub module: ModuleId,
-    /// The `conform` item's index among its module's items, which its
-    /// functions name.
+    /// The `conform` item's index among its module's items, which its functions name.
     pub item: u32,
     /// The header, from the conforming type to the interface.
     pub span: Span,
@@ -209,8 +196,7 @@ pub struct ConformanceInfo {
     pub generic_names: Vec<String>,
     pub bounds: Vec<TraitSet>,
     pub witnesses: Vec<BoundWitness>,
-    /// Absent when the written type cannot conform; the conformance then
-    /// takes part in nothing.
+    /// Absent when the written type cannot conform; the conformance then takes part in nothing.
     pub head: Option<Head>,
     pub interface: Option<InterfaceId>,
     pub args: Vec<Ty>,
@@ -238,8 +224,7 @@ impl ConformanceInfo {
     }
 }
 
-/// One interface bound on a type parameter, which is also one dictionary the
-/// generic receives.
+/// One interface bound on a type parameter, and one dictionary the generic receives.
 #[derive(Clone, PartialEq, Debug)]
 pub struct BoundWitness {
     pub param: u32,
@@ -257,8 +242,7 @@ impl BoundWitness {
     }
 }
 
-/// A conformance's header as signature lowering reads it, with the
-/// implementations its block supplies.
+/// A conformance's header as signature lowering reads it, with the implementations its block supplies.
 pub(super) struct ConformanceUpdate {
     pub(super) id: ConformanceId,
     pub(super) head: Option<Head>,
@@ -293,9 +277,7 @@ enum NamedBound {
     Missing,
 }
 
-/// One step of how a type meets an interface bound. An answer lists them in
-/// preorder: a conformance is followed by the evidence for each of its own
-/// interface bounds, in order.
+/// One step of how a type meets a bound, listed in preorder: a conformance, then the evidence for each of its own bounds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Evidence {
     /// The asking generic's own bound, by its index among its witnesses.
@@ -334,8 +316,7 @@ pub(crate) enum Mismatch {
     Result(Ty),
 }
 
-/// Where a bound name is read, which decides what a name that is not an
-/// interface is told.
+/// Where a bound name is read, which decides what a name that is not an interface is told.
 #[derive(Clone, Copy)]
 enum BoundSite {
     Bound,
@@ -343,9 +324,7 @@ enum BoundSite {
 }
 
 impl World {
-    /// Where `implementation` parts from `requirement`, read with `Self` as
-    /// the conformance's head and the interface's parameters as its
-    /// arguments, if it does.
+    /// Where `implementation` parts from `requirement`, read with `Self` as the head and the interface's parameters as its arguments.
     pub(in crate::check) fn implementation_mismatch<M: Producer>(
         &self,
         meter: &M,
@@ -387,8 +366,7 @@ impl World {
                     return Ok(Some(Mismatch::Default(index)));
                 }
                 let expected = wanted.ty.instantiate_for(meter, &substitution)?;
-                // A bare function parameter forwards whatever it is passed, so
-                // it accepts any row the requirement's parameter has.
+                // A bare function parameter forwards whatever it is passed, so it accepts any row.
                 let agrees = match (&expected, &given.ty) {
                     (
                         Ty::Fn(wanted_params, wanted_ret, _),
@@ -434,8 +412,7 @@ impl World {
         &self.conformances[id.0 as usize]
     }
 
-    /// Whether the program itself declared this module, rather than the
-    /// standard library or the prelude.
+    /// Whether the program itself declared this module, rather than the standard library or the prelude.
     pub(crate) fn declared_by_program(&self, module: ModuleId) -> bool {
         module.0 as usize >= STD_MODULES && !self.is_prelude(module)
     }
@@ -549,9 +526,7 @@ impl World {
         self.module(prelude).interfaces.get("ConvertsTo").copied()
     }
 
-    /// A conformance other than `chosen` that also applies to `ty` and
-    /// `interface<args>`. Overlap is refused where conformances are declared;
-    /// a use that reaches two names both rather than picking one.
+    /// A conformance other than `chosen` that also applies: a use that reaches two names both rather than picking one.
     pub(crate) fn competing_conformance_in(
         &self,
         budget: &dyn Budget,
@@ -599,8 +574,7 @@ impl World {
         Ok(found)
     }
 
-    /// The arguments `ty`'s head is applied to: the type arguments a call of a
-    /// conformance's function takes for it.
+    /// The type arguments a call of a conformance's function takes for `ty`'s head.
     pub(crate) fn head_arguments_in(
         &self,
         budget: &dyn Budget,
@@ -648,10 +622,7 @@ impl World {
         Ok(text)
     }
 
-    /// The conformance that comes before `id` for the same type and interface
-    /// pair, if any: two conformances are one pair when their interface
-    /// arguments could be equal. A conformance in a module that `id`'s module
-    /// imports from comes first; otherwise the module and source order decide.
+    /// The conformance before `id` for the same type and interface pair: one in a module `id`'s imports from first, then module and source order.
     pub(in crate::check) fn first_overlap<M: Producer>(
         &self,
         meter: &M,
@@ -693,10 +664,7 @@ impl World {
         Ok(None)
     }
 
-    /// The conformance of `ty`'s head to `interface<args>`, when one exists
-    /// and the derived bounds it was declared with hold for `ty`'s arguments.
-    /// Those bounds are judged where the conformance is declared, so an opaque
-    /// type answers the same to every module that asks.
+    /// The conformance of `ty`'s head to `interface<args>`, its bounds judged where it is declared so every module gets one answer.
     fn conformance_for<M: Policy>(
         &self,
         meter: &M,
@@ -774,9 +742,7 @@ impl World {
 }
 
 impl World {
-    /// The interface bounds written on `generics`, the first of them type
-    /// parameter `offset`. Where `allowed` is false an interface bound is
-    /// refused: only a call goes through one.
+    /// The interface bounds written on `generics`, the first of them type parameter `offset`.
     #[expect(clippy::too_many_arguments)]
     pub(super) fn interface_bounds(
         &self,
@@ -898,8 +864,7 @@ impl World {
         Ok(witnesses)
     }
 
-    /// Each requirement's signature, read with `Self` as the type parameter
-    /// after the interface's own.
+    /// Each requirement's signature, read with `Self` as the type parameter after the interface's own.
     #[expect(clippy::too_many_arguments)]
     pub(super) fn interface_signatures(
         &self,
@@ -975,8 +940,7 @@ impl World {
         bootstrap::materialize::record(meter, || Ok(InterfaceUpdate { id, requirements }))
     }
 
-    /// The conforming type's head, the interface instance, and the bounds a
-    /// conformance's header declares.
+    /// The conforming type's head, the interface instance, and the bounds a conformance's header declares.
     #[expect(clippy::too_many_arguments)]
     pub(super) fn conformance_header(
         &self,
@@ -1152,8 +1116,7 @@ impl World {
         })
     }
 
-    /// Records `id` as its conformance's implementation of the requirement
-    /// it is named for.
+    /// `id` recorded as its conformance's implementation of the requirement it is named for.
     pub(super) fn match_implementation(
         &self,
         meter: &Controlled<'_>,
@@ -1200,7 +1163,6 @@ impl World {
         }
     }
 
-    /// Reports each requirement a conformance's block supplies no function for.
     pub(super) fn report_missing_implementations(
         &self,
         meter: &Controlled<'_>,
@@ -1258,8 +1220,7 @@ impl World {
         Ok(copied)
     }
 
-    /// What `segments` name where a bound or a conformance's interface goes,
-    /// or `None` for a path no bound has.
+    /// What `segments` name where a bound or a conformance's interface goes, or `None` for a path no bound has.
     fn named_bound(
         &self,
         meter: &Controlled<'_>,
@@ -1483,8 +1444,7 @@ impl World {
                     "a requirement takes no type parameters of its own: give the interface the parameter, as in `interface Decode<T>`, and each conformance and bound supplies it"
                 ),
             )?;
-            // The refused parameters stay in scope, so the signature that
-            // names them draws nothing more.
+            // The refused parameters stay in scope, so the signature that names them draws nothing more.
             let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
             let count = meter.add(scope.generics.len(), written.generics.len())?;
             meter.grow(&mut names, &mut 0, count)?;
@@ -1661,9 +1621,7 @@ impl World {
 }
 
 impl World {
-    /// Checks each conformance a module declares: that the program owns its
-    /// type or its interface, that no earlier conformance covers the same
-    /// pair, and that every implementation has its requirement's signature.
+    /// The checks on each conformance a module declares: ownership, no earlier cover of the pair, and each implementation's signature.
     pub(crate) fn check_conformances_in(
         &self,
         budget: &dyn Budget,
@@ -1767,8 +1725,7 @@ impl World {
         })
     }
 
-    /// The conforming type and the interface instance, as the conformance
-    /// writes them.
+    /// The conforming type and the interface instance, as the conformance writes them.
     fn pair_text<M: Policy>(
         &self,
         meter: &M,
@@ -1805,10 +1762,7 @@ impl World {
         Ok((shown, instance))
     }
 
-    /// Whether the program declares a nominal type written directly as one of
-    /// the interface's arguments: such a type owns the conformance as the
-    /// interface would. A type parameter, or a standard container holding a
-    /// program's type, owns nothing.
+    /// Whether the program declares a nominal type written directly as an interface argument: a type parameter or a container owns nothing.
     fn owns_an_argument<M: Producer>(&self, meter: &M, args: &[Ty]) -> Result<bool, M::Error> {
         for arg in args {
             meter.work(1)?;
@@ -1985,9 +1939,7 @@ fn equal_tys<M: Producer>(meter: &M, left: &[Ty], right: &[Ty]) -> Result<bool, 
     Ok(true)
 }
 
-/// Whether a type or arguments still hold a part inference has not settled,
-/// or one that already failed: no conformance can be ruled out for them yet.
-/// `Never` is settled: it conforms to nothing.
+/// Whether a type or arguments hold a part inference has not settled or that failed; `Never` is settled.
 fn unsettled<M: Producer>(meter: &M, ty: Option<&Ty>, args: &[Ty]) -> Result<bool, M::Error> {
     meter.nodes(1)?;
     meter.prepay_retirement(1)?;
@@ -2014,7 +1966,6 @@ fn unsettled<M: Producer>(meter: &M, ty: Option<&Ty>, args: &[Ty]) -> Result<boo
     Ok(false)
 }
 
-/// The arguments `ty`'s head is applied to, in order.
 fn arguments_of<'ty, M: Producer>(meter: &M, ty: &'ty Ty) -> Result<Vec<&'ty Ty>, M::Error> {
     let mut values = bootstrap::materialize::vector(meter)?;
     let mut capacity = 0;
@@ -2053,8 +2004,7 @@ fn instantiate_tys<M: Producer>(
     Ok(instantiated)
 }
 
-/// The head's own parameters, followed by the interface arguments: the shape
-/// two conformances of one head and interface are compared by.
+/// The head's own parameters, then the interface arguments: the shape two conformances are compared by.
 fn applied<M: Producer>(meter: &M, generics: u32, args: &[Ty]) -> Result<Ty, M::Error> {
     let mut parts = Vec::new();
     let mut capacity = 0;

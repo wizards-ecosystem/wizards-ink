@@ -2,8 +2,7 @@ use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
 
 use super::*;
 
-/// The fixed-width and raw IEEE surface: one signature per domain, so the
-/// argument's type selects the overload ([ADR-0134]).
+/// The fixed-width and raw IEEE surface: one signature per domain, so the argument selects the overload ([ADR-0134]).
 pub(super) fn append<M: BootstrapProducer>(
     meter: &M,
     output: &mut Vec<BuiltinSig>,

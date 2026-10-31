@@ -305,7 +305,7 @@ impl World {
 }
 
 impl World {
-    /// Resolves a written `uses` clause against the declared effect forest.
+    /// A written `uses` clause, resolved against the declared effect forest.
     pub(super) fn resolve_uses_with<M: Producer, D: TypeLoweringDiagnostics<M>>(
         &self,
         meter: &M,

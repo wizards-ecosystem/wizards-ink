@@ -11,9 +11,7 @@ use super::policy::{Policy, with_diagnostic_batch};
 use super::{STD_MODULES, TypeDef, ValueDef, World, bootstrap, joined_text};
 
 impl World {
-    /// An ordinary opaque type publicly promises `Copy` without exposing its
-    /// representation. Make that promise true where the representation is
-    /// known instead of letting opacity hide a linear component.
+    /// An ordinary opaque type publicly promises `Copy`, so that promise is checked where the representation is known.
     pub fn validate_opaque_copy_contracts(&self, diagnostics: &mut [Vec<Diagnostic>]) {
         for (slot, diagnostics) in diagnostics.iter_mut().enumerate() {
             let module_id = ModuleId((slot + STD_MODULES) as u32);

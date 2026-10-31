@@ -8,8 +8,6 @@ use crate::compiler_control::{
 
 use super::overlap::overlaps;
 
-/// An interface, a struct whose fields repeat a name, and a conformance:
-/// signature lowering reads all three.
 const LATE_SIGNATURES: &str = "interface Describe {
     fn describe(value: Self) -> String
 }
@@ -26,7 +24,6 @@ conform Record to Describe {
 }
 ";
 
-/// A conformance whose implementation returns the wrong type.
 const LATE_CONFORMANCES: &str = "interface Describe {
     fn describe(value: Self) -> String
 }
@@ -40,7 +37,6 @@ conform Point to Describe {
 }
 ";
 
-/// A bound that names a trait with arguments, and a conformance to a trait.
 const REFUSED_BOUNDS: &str = "interface Describe {
     fn describe(value: Self) -> String
 }
@@ -486,8 +482,7 @@ enum PassStop {
     Panic,
 }
 
-/// Counts admissions and polls, and stops at one of them when armed, keeping
-/// the bill at the stop.
+/// Counts admissions and polls, and stops at one of them when armed, keeping the bill at the stop.
 struct PassStopBudget {
     control: CompilerControl,
     target: Option<(bool, usize, PassStop)>,
@@ -686,10 +681,7 @@ fn late_boundary_usage(
     Ok(usage)
 }
 
-/// Runs `run` on a fresh `setup()` to count its admissions and polls, then
-/// stops it at each with an error, a cancellation and a panic: each stop comes
-/// back as itself, nothing is charged after it, and `unchanged` holds of what
-/// the stopped run left.
+/// Stops `run` at each admission and poll with an error, a cancellation and a panic: each comes back as itself, with nothing charged after.
 fn sweep_stops<S>(
     setup: impl Fn() -> S,
     run: impl Fn(&mut S, &PassStopBudget) -> Result<(), CompilerError>,
@@ -1291,9 +1283,6 @@ fn late_world_boundaries_publish_only_after_the_final_poll() {
     }
 }
 
-/// The conformance pass, an implementation's signature match and its report
-/// among it, stops at any admission or poll with that error, cancellation or
-/// panic, publishing nothing and charging nothing after the stop.
 #[test]
 fn the_conformance_pass_stops_cleanly_at_every_admission_and_poll() {
     sweep_stops(
@@ -1304,9 +1293,6 @@ fn the_conformance_pass_stops_cleanly_at_every_admission_and_poll() {
     );
 }
 
-/// Signature lowering that refuses a bound and a conformance's interface stops
-/// at any admission or poll with that error, cancellation or panic, publishing
-/// nothing and charging nothing after the stop.
 #[test]
 fn lowering_refused_bounds_stops_cleanly_at_every_admission_and_poll() {
     let module = late_source(REFUSED_BOUNDS);
