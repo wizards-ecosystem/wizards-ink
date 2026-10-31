@@ -28,14 +28,14 @@ fn failed_writeback_ordinal_keeps_the_restored_prefix_only() {
         Writeback {
             param: 0,
             ownership: Class::Linear,
-            source: Operand::local(0, OperandMode::Move),
+            source: Operand::local(0, Mode::Move),
             span: Span::new(0, 0),
             return_plan: 0,
         },
         Writeback {
             param: 1,
             ownership: Class::Linear,
-            source: Operand::local(1, OperandMode::Move),
+            source: Operand::local(1, Mode::Move),
             span: Span::new(0, 0),
             return_plan: prefix,
         },
@@ -98,7 +98,7 @@ fn copy_field_seating_preserves_the_nominal_caller_owner_on_failure() {
                 root: Root::Local(0),
                 path: 1,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         },
         span: Span::new(0, 0),
         return_plan: retained,
@@ -228,21 +228,21 @@ fn scalar_writeback_ordinals_do_not_shift_the_restored_linear_prefix() {
     program.writebacks.push(vec![
         Writeback {
             param: 0,
-            source: Operand::local(0, OperandMode::Copy),
+            source: Operand::local(0, Mode::Copy),
             ownership: Class::None,
             span: Span::new(0, 0),
             return_plan: 0,
         },
         Writeback {
             param: 1,
-            source: Operand::local(1, OperandMode::Move),
+            source: Operand::local(1, Mode::Move),
             ownership: Class::Linear,
             span: Span::new(0, 0),
             return_plan: 0,
         },
         Writeback {
             param: 2,
-            source: Operand::local(2, OperandMode::Move),
+            source: Operand::local(2, Mode::Move),
             ownership: Class::Linear,
             span: Span::new(0, 0),
             return_plan: prefix,
@@ -307,11 +307,11 @@ fn map_delivery_handoff_checks_transferred_window_and_retained_owners() {
     let input = owner_plan(&mut program, &[(1, vec![]), (2, vec![])]);
     let retained = owner_plan(&mut program, &[(2, vec![])]);
     let after = owner_plan(&mut program, &[(2, vec![]), (3, vec![])]);
-    let result = owner_plan(&mut program, &[(3, vec![])]);
+    let result_plan = owner_plan(&mut program, &[(3, vec![])]);
     let delivery = pending_plan(&mut program, input, retained);
-    let cleanup = pending_plan(&mut program, after, result);
+    let cleanup = pending_plan(&mut program, after, result_plan);
     program.bodies[0].code[1] = Op::Cleanup(4, retained);
-    program.bodies[0].unwind = vec![delivery, cleanup, result];
+    program.bodies[0].unwind = vec![delivery, cleanup, result_plan];
     assert_eq!(ownership::verify(&program), Ok(()));
     program.cleanups[delivery as usize].kind = PlanKind::PendingCall { resume: input };
     refusal(
@@ -354,10 +354,10 @@ fn default_delivery_preserves_exact_caller_owners_before_result_publication() {
     program.bodies[0].code[1] = Op::Cleanup(2, owner);
     program.bodies[0].unwind = vec![delivery, cleanup, 0];
     assert_eq!(ownership::verify(&program), Ok(()));
-    assert_eq!(super::super::super::verify(&program), Ok(()));
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
     program.cleanups[delivery as usize].kind = PlanKind::PendingCall { resume: 0 };
     assert_eq!(ownership::verify(&program), Ok(()));
-    assert_eq!(super::super::super::verify(&program), Ok(()));
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
     program.cleanups[delivery as usize].entries.clear();
     refusal(
         &program,
@@ -406,7 +406,7 @@ fn ordinary_call_materializes_only_non_linear_borrowed_window_values() {
     for class in [Class::Counted, Class::Linear] {
         let mut program = fixture(
             vec![
-                Op::Load(1, Operand::local(0, OperandMode::Borrow)),
+                Op::Load(1, Operand::local(0, Mode::Borrow)),
                 Op::Call(2, Callee::Fn(crate::check::types::FnId(0)), 1, 1, 0),
                 Op::Return(2),
             ],
@@ -433,8 +433,8 @@ fn moving_a_borrowed_argument_alias_does_not_transfer_its_source_owner() {
     for class in [Class::Counted, Class::Linear] {
         let mut program = fixture(
             vec![
-                Op::Load(1, Operand::local(0, OperandMode::Borrow)),
-                Op::Assign(2, Operand::local(1, OperandMode::Move)),
+                Op::Load(1, Operand::local(0, Mode::Borrow)),
+                Op::Assign(2, Operand::local(1, Mode::Move)),
                 Op::Call(3, Callee::Fn(crate::check::types::FnId(0)), 2, 1, 0),
                 Op::Return(3),
             ],
@@ -461,9 +461,9 @@ fn copying_a_non_linear_alias_produces_a_fresh_movable_payload() {
     for class in [Class::Counted, Class::Linear] {
         let mut program = fixture(
             vec![
-                Op::Load(1, Operand::local(0, OperandMode::Borrow)),
-                Op::Assign(2, Operand::local(1, OperandMode::Copy)),
-                Op::Assign(3, Operand::local(2, OperandMode::Move)),
+                Op::Load(1, Operand::local(0, Mode::Borrow)),
+                Op::Assign(2, Operand::local(1, Mode::Copy)),
+                Op::Assign(3, Operand::local(2, Mode::Move)),
                 Op::Return(3),
             ],
             vec![class, class, class, Class::None],
@@ -487,7 +487,7 @@ fn copying_a_non_linear_alias_produces_a_fresh_movable_payload() {
 fn borrowed_partial_move_materializes_residue_without_moving_the_external_owner() {
     let mut program = fixture(
         vec![
-            Op::Load(1, Operand::local(0, OperandMode::Borrow)),
+            Op::Load(1, Operand::local(0, Mode::Borrow)),
             Op::Load(
                 2,
                 Operand {
@@ -495,7 +495,7 @@ fn borrowed_partial_move_materializes_residue_without_moving_the_external_owner(
                         root: Root::Local(1),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Load(
@@ -505,11 +505,11 @@ fn borrowed_partial_move_materializes_residue_without_moving_the_external_owner(
                         root: Root::Local(1),
                         path: 2,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Cleanup(4, 0),
-            Op::Assign(4, Operand::local(0, OperandMode::Copy)),
+            Op::Assign(4, Operand::local(0, Mode::Copy)),
             Op::Return(4),
         ],
         vec![
@@ -541,7 +541,7 @@ fn borrowed_partial_move_materializes_residue_without_moving_the_external_owner(
                 root: Root::Local(1),
                 path: 1,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         },
     );
     refusal(&program, 2, "ownership reads an available place");
@@ -551,10 +551,10 @@ fn borrowed_partial_move_materializes_residue_without_moving_the_external_owner(
 fn borrowed_whole_readpath_materializes_the_result_and_moves_out_the_alias_payload() {
     let mut program = fixture(
         vec![
-            Op::Load(1, Operand::local(0, OperandMode::Borrow)),
-            Op::ReadPath(2, Operand::local(1, OperandMode::Move)),
+            Op::Load(1, Operand::local(0, Mode::Borrow)),
+            Op::ReadPath(2, Operand::local(1, Mode::Move)),
             Op::Cleanup(3, 0),
-            Op::Assign(3, Operand::local(0, OperandMode::Copy)),
+            Op::Assign(3, Operand::local(0, Mode::Copy)),
             Op::Return(3),
         ],
         vec![
@@ -575,7 +575,7 @@ fn borrowed_whole_readpath_materializes_the_result_and_moves_out_the_alias_paylo
     program.bodies[0].code[2] = Op::Cleanup(3, materialized);
     program.bodies[0].unwind[2] = pending;
     assert_eq!(ownership::verify(&program), Ok(()));
-    program.bodies[0].code[3] = Op::Assign(3, Operand::local(1, OperandMode::Copy));
+    program.bodies[0].code[3] = Op::Assign(3, Operand::local(1, Mode::Copy));
     refusal(&program, 3, "ownership reads an available place");
 }
 

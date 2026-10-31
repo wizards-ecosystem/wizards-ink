@@ -2,10 +2,9 @@ use crate::ast::{ClosureId, ItemId};
 use crate::check::types::{FnId, ModuleId};
 use crate::project;
 use crate::span::Span;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use crate::vm::code::{CleanupDrop, CleanupPlan, Mode, Operand, Place, PlanKind, Writeback};
+use crate::vm::verify::*;
 
-use super::super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
-use super::super::*;
 use super::{CURSOR, HOLE, SHARED};
 
 const WINDOW: &str = "a closure capture window covers every capture its body uses";
@@ -105,7 +104,7 @@ fn consuming_loop(exit: Op) -> Program {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
                 1,
             ),
@@ -140,7 +139,7 @@ fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
                             root: Root::Capture(index),
                             path: 0,
                         },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             )
             | Op::WritePath(
@@ -154,7 +153,7 @@ fn closure_program(window: Vec<CaptureSrc>, closure: Vec<Op>) -> Program {
                             root: Root::Local(_),
                             path: 0,
                         },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ) => Some(*index as usize + 1),
             _ => None,
@@ -189,7 +188,7 @@ fn compile_source(source: &str) -> Result<Program, ExecutionError> {
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors());
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    super::super::super::compile(&checked, &units)
+    crate::vm::compile(&checked, &units)
 }
 
 #[test]
@@ -206,7 +205,7 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
                             root: Root::Local(0),
                             path: 1,
                         },
-                        mode: OperandMode::Move,
+                        mode: Mode::Move,
                     },
                 ),
                 Op::ReadPath(
@@ -216,7 +215,7 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
                             root: Root::Local(0),
                             path: 1,
                         },
-                        mode: OperandMode::Copy,
+                        mode: Mode::Copy,
                     },
                 ),
                 Op::WritePath(
@@ -229,7 +228,7 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
                             root: Root::Local(1),
                             path: 0,
                         },
-                        mode: OperandMode::Copy,
+                        mode: Mode::Copy,
                     },
                 ),
                 Op::Return(0),
@@ -247,7 +246,7 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
                 root: Root::Local(0),
                 path: 1,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         },
     );
     refuses(&same_field, 0, 1, HOLE);
@@ -274,7 +273,7 @@ fn a_taken_field_is_readable_only_through_disjoint_fields_until_refilled() {
                 root: Root::Local(1),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         },
     );
     refuses(&through_hole, 0, 2, HOLE);
@@ -293,7 +292,7 @@ fn a_join_refills_a_hole_only_when_every_incoming_path_refilled_it() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::JumpIfFalse(1, 4),
@@ -307,7 +306,7 @@ fn a_join_refills_a_hole_only_when_every_incoming_path_refilled_it() {
                         root: Root::Local(2),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Jump(5),
@@ -321,7 +320,7 @@ fn a_join_refills_a_hole_only_when_every_incoming_path_refilled_it() {
                         root: Root::Local(2),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(0),
@@ -353,7 +352,7 @@ fn a_backward_edge_carries_an_unfilled_hole_to_the_next_take() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::WritePath(
@@ -366,7 +365,7 @@ fn a_backward_edge_carries_an_unfilled_hole_to_the_next_take() {
                         root: Root::Local(2),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::JumpIfTrue(1, 0),
@@ -401,7 +400,7 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
                             root: Root::Local(0),
                             path: 1,
                         },
-                        mode: OperandMode::Move,
+                        mode: Mode::Move,
                     },
                 ),
                 Op::WritePath(
@@ -414,7 +413,7 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
                             root: Root::Local(3),
                             path: 0,
                         },
-                        mode: OperandMode::Copy,
+                        mode: Mode::Copy,
                     },
                 ),
                 Op::Return(0),
@@ -435,7 +434,7 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
                 root: Root::Local(3),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         },
     );
     refuses(&other_register, 0, 2, HOLE);
@@ -453,7 +452,7 @@ fn dynamic_indices_refill_only_through_the_same_unchanged_register() {
                 root: Root::Local(0),
                 path: 2,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         },
     );
     refuses(&possibly_same_element, 0, 1, HOLE);
@@ -502,7 +501,7 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Call(3, Callee::Fn(FnId(1)), 1, 1, 1),
@@ -516,7 +515,7 @@ fn an_inout_writeback_cannot_hand_a_hole_to_its_callee() {
                         root: Root::Local(2),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(0),
@@ -608,7 +607,7 @@ fn a_capture_hole_must_be_refilled_before_other_code_can_run() {
                     root: Root::Capture(0),
                     path: 1,
                 },
-                mode: OperandMode::Move,
+                mode: Mode::Move,
             },
         ),
         Op::WritePath(
@@ -621,7 +620,7 @@ fn a_capture_hole_must_be_refilled_before_other_code_can_run() {
                     root: Root::Local(1),
                     path: 0,
                 },
-                mode: OperandMode::Copy,
+                mode: Mode::Copy,
             },
         ),
         Op::ScopeExit,
@@ -633,7 +632,7 @@ fn a_capture_hole_must_be_refilled_before_other_code_can_run() {
             root: Root::Local(0),
             path: 0,
         },
-        mode: OperandMode::Copy,
+        mode: Mode::Copy,
     })];
     assert_eq!(
         check(&closure_program(window.clone(), valid.clone())),
@@ -654,7 +653,7 @@ fn a_closure_window_covers_every_capture_its_body_uses() {
                     root: Root::Capture(1),
                     path: 0,
                 },
-                mode: OperandMode::Copy,
+                mode: Mode::Copy,
             },
         ),
         Op::Return(1),
@@ -665,14 +664,14 @@ fn a_closure_window_covers_every_capture_its_body_uses() {
                 root: Root::Local(0),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         }),
         CaptureSrc::Snapshot(Operand {
             place: Place {
                 root: Root::Local(0),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         }),
     ];
     assert_eq!(
@@ -686,7 +685,7 @@ fn a_closure_window_covers_every_capture_its_body_uses() {
                     root: Root::Local(0),
                     path: 0,
                 },
-                mode: OperandMode::Copy,
+                mode: Mode::Copy,
             })],
             code,
         ),
@@ -703,14 +702,14 @@ fn a_closure_window_covers_every_capture_its_body_uses() {
                 root: Root::Capture(1),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         }),
         CaptureSrc::Snapshot(Operand {
             place: Place {
                 root: Root::Capture(0),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         }),
     ]);
     assert_eq!(check(&inherited), Ok(()));
@@ -719,7 +718,7 @@ fn a_closure_window_covers_every_capture_its_body_uses() {
             root: Root::Capture(1),
             path: 0,
         },
-        mode: OperandMode::Copy,
+        mode: Mode::Copy,
     })];
     refuses(&inherited, 1, 0, WINDOW);
 }
@@ -737,7 +736,7 @@ fn a_cell_hole_must_be_refilled_before_other_code_can_run() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::ScopeExit,
@@ -751,7 +750,7 @@ fn a_cell_hole_must_be_refilled_before_other_code_can_run() {
                         root: Root::Local(2),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(0),
@@ -776,7 +775,7 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Cleanup(3, 1),
@@ -807,7 +806,7 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::WritePath(
@@ -820,7 +819,7 @@ fn cleanup_disposes_a_holed_owner_but_its_closes_cannot_observe_a_cell_hole() {
                         root: Root::Local(2),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Cleanup(3, 1),
@@ -868,7 +867,7 @@ fn production_place_holes_are_refilled_before_they_are_read() {
                 Op::Load(
                     _,
                     Operand {
-                        mode: OperandMode::Move,
+                        mode: Mode::Move,
                         ..
                     }
                 )
@@ -879,7 +878,7 @@ fn production_place_holes_are_refilled_before_they_are_read() {
                 Op::IterElem(
                     _,
                     Operand {
-                        mode: OperandMode::Move,
+                        mode: Mode::Move,
                         ..
                     },
                     _

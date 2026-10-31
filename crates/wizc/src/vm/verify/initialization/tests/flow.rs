@@ -38,7 +38,7 @@ fn backward_edge_can_remove_an_entry_initialization_fact() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Bool(0, true),
@@ -73,7 +73,7 @@ fn unreachable_reads_still_require_structurally_valid_operands() {
                         root: Root::Local(1),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
         ],
@@ -86,7 +86,7 @@ fn unreachable_reads_still_require_structurally_valid_operands() {
                 root: Root::Local(2),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         },
     );
     assert_eq!(
@@ -113,7 +113,7 @@ fn moves_consume_plain_sources_and_allow_self_moves_and_reinitialization() {
                             root: Root::Local(0),
                             path: 0
                         },
-                        mode: OperandMode::Move
+                        mode: Mode::Move
                     }
                 ),
                 Op::Return(1)
@@ -133,7 +133,7 @@ fn moves_consume_plain_sources_and_allow_self_moves_and_reinitialization() {
                             root: Root::Local(0),
                             path: 0,
                         },
-                        mode: OperandMode::Move,
+                        mode: Mode::Move,
                     },
                 ),
                 Op::Return(0),
@@ -153,7 +153,7 @@ fn moves_consume_plain_sources_and_allow_self_moves_and_reinitialization() {
                             root: Root::Local(0),
                             path: 0
                         },
-                        mode: OperandMode::Move
+                        mode: Mode::Move
                     }
                 ),
                 Op::Return(0)
@@ -173,7 +173,7 @@ fn moves_consume_plain_sources_and_allow_self_moves_and_reinitialization() {
                             root: Root::Local(0),
                             path: 0
                         },
-                        mode: OperandMode::Move
+                        mode: Mode::Move
                     }
                 ),
                 Op::Unit(0),
@@ -229,7 +229,7 @@ fn root_stores_create_cells_but_register_assignments_do_not() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Assign(
@@ -239,7 +239,7 @@ fn root_stores_create_cells_but_register_assignments_do_not() {
                         root: Root::Local(1),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Release(1),
@@ -261,7 +261,7 @@ fn root_stores_create_cells_but_register_assignments_do_not() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Return(0),
@@ -288,7 +288,7 @@ fn a_join_preserves_a_cell_only_when_every_incoming_path_created_it() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Jump(4),
@@ -302,7 +302,7 @@ fn a_join_preserves_a_cell_only_when_every_incoming_path_created_it() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Assign(
@@ -312,7 +312,7 @@ fn a_join_preserves_a_cell_only_when_every_incoming_path_created_it() {
                         root: Root::Local(1),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Return(1),
@@ -346,7 +346,7 @@ fn initialization_bits_distinguish_registers_across_machine_words() {
                         root: Root::Local(64),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Assign(
@@ -356,7 +356,7 @@ fn initialization_bits_distinguish_registers_across_machine_words() {
                         root: Root::Local(129),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(1),

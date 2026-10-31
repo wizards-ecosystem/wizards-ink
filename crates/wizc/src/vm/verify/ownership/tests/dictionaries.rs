@@ -44,7 +44,7 @@ fn dictionary_ownership_fixture(inout: bool) -> Program {
     if inout {
         program.writebacks.push(vec![Writeback {
             param: 0,
-            source: Operand::local(0, OperandMode::Move),
+            source: Operand::local(0, Mode::Move),
             ownership: Class::Linear,
             span: Span::new(0, 0),
             return_plan: 0,
@@ -60,7 +60,7 @@ fn dictionary_ownership_fixture(inout: bool) -> Program {
 fn dictionary_erasure_preserves_the_caller_until_actual_transfer() {
     use crate::check::types::FnId;
     let mut program = dictionary_ownership_fixture(false);
-    assert_eq!(super::super::super::verify(&program), Ok(()));
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
     program.bodies[0].code[0] = Op::Call(1, Callee::Fn(FnId(1)), 0, 1, 0);
     refusal(
         &program,
@@ -90,7 +90,7 @@ fn dictionary_declarations_validate_target_arity_modes_and_index() {
     let mut program = dictionary_ownership_fixture(false);
     program.dictionary_calls[0].function = FnId(u32::MAX);
     assert!(matches!(
-        super::super::super::verify(&program),
+        crate::vm::verify::verify(&program),
         Err(ExecutionError::InvalidBytecode {
             invariant: "a dictionary declaration names an existing function",
             ..
@@ -102,7 +102,7 @@ fn dictionary_declarations_validate_target_arity_modes_and_index() {
         ownership: Class::Counted,
     });
     assert!(matches!(
-        super::super::super::verify(&program),
+        crate::vm::verify::verify(&program),
         Err(ExecutionError::InvalidBytecode {
             invariant: "a dictionary declaration supplies its target's total arity",
             ..
@@ -111,7 +111,7 @@ fn dictionary_declarations_validate_target_arity_modes_and_index() {
     program.dictionary_calls[0].params.pop();
     program.dictionary_calls[0].params[0].mode = ParamMode::Inout;
     assert!(matches!(
-        super::super::super::verify(&program),
+        crate::vm::verify::verify(&program),
         Err(ExecutionError::InvalidBytecode {
             invariant: "dictionary parameter modes match the target",
             ..
@@ -120,7 +120,7 @@ fn dictionary_declarations_validate_target_arity_modes_and_index() {
     program.dictionary_calls[0].params[0].mode = ParamMode::ByValue;
     program.bodies[0].code[0] = Op::Call(1, Callee::Dictionary(u32::MAX), 0, 1, 0);
     assert!(matches!(
-        super::super::super::verify(&program),
+        crate::vm::verify::verify(&program),
         Err(ExecutionError::InvalidBytecode {
             body: Some(0),
             pc: Some(0),
@@ -132,10 +132,10 @@ fn dictionary_declarations_validate_target_arity_modes_and_index() {
 #[test]
 fn dictionary_inout_checks_the_same_copy_and_delivery_obligations() {
     let mut program = dictionary_ownership_fixture(true);
-    assert_eq!(super::super::super::verify(&program), Ok(()));
-    program.writebacks[1][0].source.mode = OperandMode::Copy;
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
+    program.writebacks[1][0].source.mode = Mode::Copy;
     refusal(&program, 0, "a linear payload is never copied");
-    program.writebacks[1][0].source.mode = OperandMode::Move;
+    program.writebacks[1][0].source.mode = Mode::Move;
     let owner = owner_plan(&mut program, &[(0, vec![])]);
     program.writebacks[1][0].return_plan = owner;
     refusal(

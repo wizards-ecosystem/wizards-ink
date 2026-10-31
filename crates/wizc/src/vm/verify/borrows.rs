@@ -31,17 +31,16 @@ impl Provenance {
 
     #[must_use]
     pub(super) fn borrow(&self, owner: Reg, path: u32) -> Self {
-        let mut result = self.clone();
-        result.locals.entry(owner).or_default().insert(path);
-        result
+        let mut loaned = self.clone();
+        loaned.locals.entry(owner).or_default().insert(path);
+        loaned
     }
 
     pub(super) fn invalidate(&mut self, owner: Reg) {
         self.stale |= self.locals.contains_key(&owner);
     }
 
-    /// A write to one part of `owner` leaves loans of statically disjoint
-    /// fields intact.
+    /// A write to one part of `owner` leaves loans of statically disjoint fields intact.
     pub(super) fn invalidate_part(&mut self, owner: Reg, part: &[Proj], paths: &[Vec<Proj>]) {
         self.stale |= self.locals.get(&owner).is_some_and(|loans| {
             loans

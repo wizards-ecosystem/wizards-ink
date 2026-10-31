@@ -1,8 +1,14 @@
 use std::collections::VecDeque;
 
-use crate::vm::code::{Mode, Operand, OwnershipClass as Class, ParamMode, Place, Proj};
+use crate::vm::code::{
+    BodyId, Mode, Operand, OwnershipClass as Class, ParamDecl, ParamMode, Place, Proj, resume_plan,
+};
 
-use super::{Body, Callee, CaptureSrc, ExecutionError, Op, Program, Reg, Root, Site};
+use super::places::Cursor;
+use super::{
+    Body, Callee, CaptureSrc, ExecutionError, Op, Program, Reg, Root, Site, block_starts,
+    successors,
+};
 
 const READ: &str = "ownership reads an available place";
 const COPY: &str = "a linear payload is never copied";
@@ -16,13 +22,6 @@ const CLASS: &str = "ownership declarations agree with transferred payloads";
 thread_local! {
     #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
     static BLOCK_SLOT_CELLS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Cursor {
-    Before(Reg),
-    Through(Reg),
-    Unknown,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -54,6 +53,46 @@ impl Payload {
 
     fn linear(&self) -> bool {
         self.class == Class::Linear && !self.borrowed
+    }
+
+    fn meet(&mut self, other: &Self, site: Site) -> Result<bool, ExecutionError> {
+        site.require(
+            (!self.linear() && !other.linear())
+                || (self.class == other.class
+                    && self.borrowed == other.borrowed
+                    && self.holes.len() == other.holes.len()
+                    && self
+                        .holes
+                        .iter()
+                        .all(|hole| other.holes.iter().any(|theirs| theirs.path == hole.path))),
+            JOIN,
+        )?;
+        let old = self.clone();
+        if self.class != other.class {
+            self.class = if self.class == Class::Linear || other.class == Class::Linear {
+                Class::Linear
+            } else {
+                Class::Counted
+            };
+        }
+        self.borrowed |= other.borrowed;
+        for hole in &other.holes {
+            if let Some(existing) = self
+                .holes
+                .iter_mut()
+                .find(|existing| existing.path == hole.path)
+            {
+                existing.stable &= hole.stable;
+            } else {
+                self.holes.push(hole.clone());
+            }
+        }
+        self.cursor = match (self.cursor, other.cursor) {
+            (None, cursor) | (cursor, None) => cursor,
+            (Some(left), Some(right)) if left == right => Some(left),
+            _ => Some(Cursor::Unknown),
+        };
+        Ok(*self != old)
     }
 }
 
@@ -120,7 +159,7 @@ impl State {
         self.read_carrying(root, path, &[], site)
     }
 
-    /// Reads the part at `path`, whose `carried` holes move out with it.
+    /// The payload at `path`, whose `carried` holes move out with it.
     fn read_carrying(
         &self,
         root: Root,
@@ -142,8 +181,7 @@ impl State {
         Ok(payload)
     }
 
-    /// The stable holes strictly below `path`, which a move of that part
-    /// carries with it.
+    /// The stable holes strictly below `path`, which a move of that part carries with it.
     fn holes_below(&self, root: Root, path: &[Proj]) -> Vec<Hole> {
         self.slot(root).as_ref().map_or_else(Vec::new, |payload| {
             payload
@@ -290,17 +328,12 @@ impl State {
         &mut self,
         program: &Program,
         reg: Reg,
-        payload: Payload,
+        mut payload: Payload,
         op: Op,
         site: Site,
     ) -> Result<(), ExecutionError> {
         self.changing(program, reg, site)?;
-        site.require(
-            !self.locals[reg as usize]
-                .as_ref()
-                .is_some_and(Payload::linear),
-            DISPOSE,
-        )?;
+        site.require(!self.local_is_linear(reg), DISPOSE)?;
         match op {
             Op::IncrementInt(_, _) => {
                 for value in self.locals.iter_mut().chain(&mut self.captures).flatten() {
@@ -312,7 +345,6 @@ impl State {
             Op::IterAdvance(..) => {}
             _ => self.invalidate_cursor(reg),
         }
-        let mut payload = payload;
         if self.possible_cells[reg as usize] {
             site.require(!payload.borrowed || payload.class != Class::Linear, COPY)?;
             payload.borrowed = false;
@@ -327,7 +359,7 @@ impl State {
         program: &Program,
         body: &Body,
         place: Place,
-        payload: Payload,
+        mut payload: Payload,
         site: Site,
     ) -> Result<(), ExecutionError> {
         let path = &program.paths[place.path as usize];
@@ -344,7 +376,6 @@ impl State {
                 self.invalidate_cursor(reg);
             }
             site.require(!self.slot(place.root).is_some_and(Payload::linear), DISPOSE)?;
-            let mut payload = payload;
             if let Root::Local(reg) = place.root {
                 if body.cells.contains(&reg) {
                     self.cells[reg as usize] = true;
@@ -394,10 +425,8 @@ impl State {
         site: Site,
     ) -> Result<(), ExecutionError> {
         let plan = &program.cleanups[plan as usize];
-        let mut entries = Vec::new();
-        entries.extend(plan.entries.iter());
         let mut named = Vec::new();
-        for drop in entries {
+        for drop in &plan.entries {
             site.require(!named.contains(&drop.slot), CLAIM)?;
             named.push(drop.slot);
             let payload = self.locals[drop.slot as usize].as_ref();
@@ -453,6 +482,191 @@ impl State {
         )
     }
 
+    fn local_is_linear(&self, reg: Reg) -> bool {
+        self.locals[reg as usize]
+            .as_ref()
+            .is_some_and(Payload::linear)
+    }
+
+    fn holds_linear(&self) -> bool {
+        self.locals
+            .iter()
+            .chain(&self.captures)
+            .flatten()
+            .any(Payload::linear)
+    }
+
+    fn release(&mut self, program: &Program, reg: Reg, site: Site) -> Result<(), ExecutionError> {
+        if self.cells[reg as usize] {
+            return Ok(());
+        }
+        self.changing(program, reg, site)?;
+        let payload = self.locals[reg as usize].as_ref();
+        site.require(
+            (payload.is_some() || !self.occupied[reg as usize])
+                && !payload.is_some_and(Payload::linear),
+            DISPOSE,
+        )?;
+        self.locals[reg as usize] = None;
+        Ok(())
+    }
+
+    fn tuple_write(
+        &mut self,
+        program: &Program,
+        body: &Body,
+        target: Place,
+        source: Place,
+        selected: Class,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        let source_path = &program.paths[source.path as usize];
+        let source_class = self.read(source.root, source_path, site)?.class;
+        site.require(
+            if source_path.is_empty() {
+                source_class == selected
+            } else {
+                selected != Class::Linear || source_class == Class::Linear
+            },
+            CLASS,
+        )?;
+        let mut value = self.take(program, source.root, source_path, &[], site)?;
+        value.class = selected;
+        self.write(program, body, target, value, site)
+    }
+
+    fn run_cleanup(
+        &mut self,
+        program: &Program,
+        scratch: Reg,
+        plan: u32,
+        unwind: u32,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        let may_close = program.cleanups[plan as usize]
+            .entries
+            .iter()
+            .any(|drop| self.local_is_linear(drop.slot));
+        self.cleanup(program, plan, site)?;
+        if may_close {
+            self.changing(program, scratch, site)?;
+            site.require(!self.local_is_linear(scratch), DISPOSE)?;
+            self.locals[scratch as usize] = None;
+            self.occupied[scratch as usize] = true;
+        }
+        self.claims(program, resume_plan(&program.cleanups, unwind), true, site)
+    }
+
+    fn returned(
+        &mut self,
+        program: &Program,
+        body: &Body,
+        reg: Reg,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        if body
+            .params
+            .get(reg as usize)
+            .is_some_and(|parameter| parameter.mode == ParamMode::Inout)
+        {
+            site.require(self.local(reg, site)?.class != Class::Linear, COPY)?;
+        } else {
+            self.take(program, Root::Local(reg), &[], &[], site)?;
+        }
+        for (reg, parameter) in body.params.iter().enumerate() {
+            if parameter.mode == ParamMode::Inout {
+                site.require(
+                    compatible(self.local(reg as Reg, site)?.class, parameter.ownership),
+                    CLASS,
+                )?;
+                self.locals[reg] = None;
+            }
+        }
+        site.require(!self.holds_linear(), DISPOSE)
+    }
+
+    fn take_product(
+        &mut self,
+        program: &Program,
+        start: Reg,
+        count: u32,
+        site: Site,
+    ) -> Result<Class, ExecutionError> {
+        let mut product = Class::Counted;
+        for reg in start..start + count {
+            let value = self.take(program, Root::Local(reg), &[], &[], site)?;
+            if value.class == Class::Linear {
+                product = Class::Linear;
+            }
+        }
+        Ok(product)
+    }
+
+    fn closure(
+        &mut self,
+        program: &Program,
+        target: BodyId,
+        captures: u32,
+        class: Class,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        let declarations = &program.bodies[target.0 as usize].captures;
+        let carries = declarations
+            .iter()
+            .any(|capture| capture.ownership == Class::Linear);
+        site.require(
+            class
+                == if carries {
+                    Class::Linear
+                } else {
+                    Class::Counted
+                },
+            CLASS,
+        )?;
+        for (source, declaration) in program.captures[captures as usize].iter().zip(declarations) {
+            match source {
+                CaptureSrc::Snapshot(source) => {
+                    let value = self.operand(program, *source, declaration.ownership, site)?;
+                    site.require(value.class == declaration.ownership, CLASS)?;
+                }
+                CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => {
+                    let value = self.read(*root, &[], site)?;
+                    site.require(
+                        value.class == declaration.ownership && !value.linear(),
+                        CLASS,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn iterate(
+        &mut self,
+        source: Operand,
+        index: Reg,
+        class: Class,
+        site: Site,
+    ) -> Result<(), ExecutionError> {
+        self.local(index, site)?;
+        let root = self.slot_mut(source.place.root).as_mut();
+        site.require(root.is_some(), READ)?;
+        let root = root.expect("iteration root");
+        site.require(class != Class::Linear || root.class == Class::Linear, CLASS)?;
+        let available = root.holes.is_empty()
+            && root
+                .cursor
+                .is_none_or(|cursor| cursor == Cursor::Before(index));
+        if source.mode == Mode::Copy {
+            site.require(class != Class::Linear, COPY)?;
+            site.require(available, READ)?;
+        } else if source.mode == Mode::Move {
+            site.require(!root.borrowed && available, READ)?;
+            root.cursor = Some(Cursor::Through(index));
+        }
+        Ok(())
+    }
+
     fn cleanup(&mut self, program: &Program, plan: u32, site: Site) -> Result<(), ExecutionError> {
         self.claims(program, plan, false, site)?;
         if let Some(reg) = program.cleanups[plan as usize].retiring {
@@ -501,45 +715,7 @@ impl State {
                 continue;
             }
             match (left.as_mut(), right.as_ref()) {
-                (Some(left), Some(right)) => {
-                    site.require(
-                        (!left.linear() && !right.linear())
-                            || (left.class == right.class
-                                && left.borrowed == right.borrowed
-                                && left.holes.len() == right.holes.len()
-                                && left.holes.iter().all(|hole| {
-                                    right.holes.iter().any(|other| other.path == hole.path)
-                                })),
-                        JOIN,
-                    )?;
-                    let old = left.clone();
-                    if left.class != right.class {
-                        left.class = if left.class == Class::Linear || right.class == Class::Linear
-                        {
-                            Class::Linear
-                        } else {
-                            Class::Counted
-                        };
-                    }
-                    left.borrowed |= right.borrowed;
-                    for hole in &right.holes {
-                        if let Some(existing) = left
-                            .holes
-                            .iter_mut()
-                            .find(|existing| existing.path == hole.path)
-                        {
-                            existing.stable &= hole.stable;
-                        } else {
-                            left.holes.push(hole.clone());
-                        }
-                    }
-                    left.cursor = match (left.cursor, right.cursor) {
-                        (None, cursor) | (cursor, None) => cursor,
-                        (Some(a), Some(b)) if a == b => Some(a),
-                        _ => Some(Cursor::Unknown),
-                    };
-                    changed |= *left != old;
-                }
+                (Some(left), Some(right)) => changed |= left.meet(right, site)?,
                 (Some(value), None) => {
                     site.require(!value.linear(), JOIN)?;
                     *left = None;
@@ -556,17 +732,17 @@ impl State {
 #[cfg(test)]
 pub(super) fn block_state_slot_cells(program: &Program) -> Result<usize, ExecutionError> {
     BLOCK_SLOT_CELLS.set(Some(0));
-    let result = verify(program);
+    let verdict = verify(program);
     let peak = BLOCK_SLOT_CELLS
         .replace(None)
         .expect("active block-state observation");
-    result.map(|()| peak)
+    verdict.map(|()| peak)
 }
 
 pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
     for (left, right) in left.iter().zip(right) {
         match (left, right) {
-            (Proj::Field(a), Proj::Field(b)) if a != b => return false,
+            (Proj::Field(left), Proj::Field(right)) if left != right => return false,
             (Proj::Field(_), Proj::Field(_)) => {}
             _ => return true,
         }
@@ -577,31 +753,16 @@ pub(super) fn overlaps(left: &[Proj], right: &[Proj]) -> bool {
 pub(super) fn verify(program: &Program) -> Result<(), ExecutionError> {
     let mut returned = Vec::with_capacity(program.bodies.len());
     for (index, body) in program.bodies.iter().enumerate() {
-        Site {
-            body: Some(index as u32),
-            pc: None,
-        }
-        .require(
+        Site::in_body(index).require(
             moves_linear_captures_first(body),
             "a linear capture moves into a register before the body runs",
         )?;
-        returned.push(verify_body(
-            program,
-            body,
-            Site {
-                body: Some(index as u32),
-                pc: None,
-            },
-        )?);
+        returned.push(verify_body(program, body, Site::in_body(index))?);
     }
     for (index, body) in program.bodies.iter().enumerate() {
         for (pc, op) in body.code.iter().enumerate() {
             if let Op::CallDefault(_, default) = *op {
-                Site {
-                    body: Some(index as u32),
-                    pc: Some(pc as u32),
-                }
-                .require(
+                Site::in_body(index).at(pc).require(
                     returned
                         .get(default.0 as usize)
                         .is_some_and(|classes: &Vec<Class>| {
@@ -626,7 +787,7 @@ fn step(
 ) -> Result<(), ExecutionError> {
     let op = body.code[pc];
     let class = body.result_ownership[pc];
-    let mut result = Payload::new(class);
+    let mut produced = Payload::new(class);
     match op {
         Op::Assign(_, source)
             if source.mode == Mode::Move
@@ -636,48 +797,37 @@ fn step(
             let value = state.read(source.place.root, &[], site)?.clone();
             site.require(value.class != Class::Linear, COPY)?;
             site.require(value.class == class, CLASS)?;
-            result = state.take(program, source.place.root, &[], &[], site)?;
+            produced = state.take(program, source.place.root, &[], &[], site)?;
         }
-        Op::Assign(_, source)
-        | Op::Load(_, source)
-        | Op::ReadPath(_, source)
-        | Op::Some(_, source)
-        | Op::Decompose(_, source, _) => {
+        Op::Assign(_, source) | Op::Load(_, source) | Op::ReadPath(_, source) => {
             let value = state.operand(program, source, class, site)?;
-            if matches!(op, Op::Assign(..) | Op::Load(..) | Op::ReadPath(..)) {
-                site.require(value.class == class, CLASS)?;
-                result = value;
-                if matches!(
-                    op,
-                    Op::ReadPath(
-                        _,
-                        Operand {
-                            mode: Mode::Move,
-                            ..
-                        }
-                    )
-                ) {
-                    result.borrowed = false;
-                }
-            } else if let Op::Decompose(_, _, declaration) = op {
-                site.require(value.class == Class::Linear && !value.borrowed, CLASS)?;
-                site.require(
-                    program.decompositions[declaration as usize].product() == class,
-                    CLASS,
-                )?;
-            } else {
-                site.require(
-                    compatible(
-                        if value.class == Class::Linear {
-                            Class::Linear
-                        } else {
-                            Class::Counted
-                        },
-                        class,
-                    ),
-                    CLASS,
-                )?;
+            site.require(value.class == class, CLASS)?;
+            produced = value;
+            if matches!(op, Op::ReadPath(..)) && source.mode == Mode::Move {
+                produced.borrowed = false;
             }
+        }
+        Op::Some(_, source) => {
+            let value = state.operand(program, source, class, site)?;
+            site.require(
+                compatible(
+                    if value.class == Class::Linear {
+                        Class::Linear
+                    } else {
+                        Class::Counted
+                    },
+                    class,
+                ),
+                CLASS,
+            )?;
+        }
+        Op::Decompose(_, source, declaration) => {
+            let value = state.operand(program, source, class, site)?;
+            site.require(value.class == Class::Linear && !value.borrowed, CLASS)?;
+            site.require(
+                program.decompositions[declaration as usize].product() == class,
+                CLASS,
+            )?;
         }
         Op::Store(target, source) | Op::WritePath(target, source) => {
             let selected = state
@@ -694,173 +844,38 @@ fn step(
             return Ok(());
         }
         Op::TupleWrite(root, path, source, source_path, selected) => {
-            let source_path = &program.paths[source_path as usize];
-            let source_class = state.read(Root::Local(source), source_path, site)?.class;
-            site.require(
-                if source_path.is_empty() {
-                    source_class == selected
-                } else {
-                    selected != Class::Linear || source_class == Class::Linear
-                },
-                CLASS,
-            )?;
-            let mut value = state.take(program, Root::Local(source), source_path, &[], site)?;
-            value.class = selected;
-            state.write(program, body, Place { root, path }, value, site)?;
+            let target = Place { root, path };
+            let source = Place {
+                root: Root::Local(source),
+                path: source_path,
+            };
+            state.tuple_write(program, body, target, source, selected, site)?;
         }
-        Op::Release(reg) => {
-            if state.cells[reg as usize] {
-                return Ok(());
-            }
-            state.changing(program, reg, site)?;
-            let payload = state.locals[reg as usize].as_ref();
-            site.require(
-                (payload.is_some() || !state.occupied[reg as usize])
-                    && !payload.is_some_and(Payload::linear),
-                DISPOSE,
-            )?;
-            state.locals[reg as usize] = None;
-        }
+        Op::Release(reg) => state.release(program, reg, site)?,
         Op::Cleanup(scratch, plan) => {
-            let may_close = program.cleanups[plan as usize].entries.iter().any(|drop| {
-                state.locals[drop.slot as usize]
-                    .as_ref()
-                    .is_some_and(Payload::linear)
-            });
-            state.cleanup(program, plan, site)?;
-            if may_close {
-                state.changing(program, scratch, site)?;
-                site.require(
-                    !state.locals[scratch as usize]
-                        .as_ref()
-                        .is_some_and(Payload::linear),
-                    DISPOSE,
-                )?;
-                state.locals[scratch as usize] = None;
-                state.occupied[scratch as usize] = true;
-            }
+            state.run_cleanup(program, scratch, plan, body.unwind[pc], site)?;
+        }
+        Op::Return(reg) => state.returned(program, body, reg, site)?,
+        Op::List(_, start, count) | Op::Tuple(_, start, count) => {
+            let product = state.take_product(program, start, count, site)?;
+            site.require(compatible(product, class), CLASS)?;
+        }
+        Op::MapLit(_, start, pairs, _) => {
+            let product = state.take_product(program, start, pairs * 2, site)?;
+            site.require(compatible(product, class), CLASS)?;
             state.claims(
                 program,
-                super::super::code::resume_plan(&program.cleanups, body.unwind[pc]),
+                resume_plan(&program.cleanups, body.unwind[pc]),
                 true,
                 site,
             )?;
         }
-        Op::Return(reg) => {
-            if body
-                .params
-                .get(reg as usize)
-                .is_some_and(|parameter| parameter.mode == ParamMode::Inout)
-            {
-                site.require(state.local(reg, site)?.class != Class::Linear, COPY)?;
-            } else {
-                state.take(program, Root::Local(reg), &[], &[], site)?;
-            }
-            for (reg, parameter) in body.params.iter().enumerate() {
-                if parameter.mode == ParamMode::Inout {
-                    site.require(
-                        compatible(state.local(reg as Reg, site)?.class, parameter.ownership),
-                        CLASS,
-                    )?;
-                    state.locals[reg] = None;
-                }
-            }
-            site.require(
-                !state
-                    .locals
-                    .iter()
-                    .chain(&state.captures)
-                    .flatten()
-                    .any(Payload::linear),
-                DISPOSE,
-            )?;
-            return Ok(());
-        }
-        Op::List(_, start, count) | Op::Tuple(_, start, count) | Op::MapLit(_, start, count, _) => {
-            let count = if matches!(op, Op::MapLit(..)) {
-                count * 2
-            } else {
-                count
-            };
-            let mut product = Class::Counted;
-            for reg in start..start + count {
-                let value = state.take(program, Root::Local(reg), &[], &[], site)?;
-                if value.class == Class::Linear {
-                    product = Class::Linear;
-                }
-            }
-            site.require(compatible(product, class), CLASS)?;
-            if matches!(op, Op::MapLit(..)) {
-                state.claims(
-                    program,
-                    super::super::code::resume_plan(&program.cleanups, body.unwind[pc]),
-                    true,
-                    site,
-                )?;
-            }
-        }
         Op::Closure(_, target, captures) => {
-            let carries = program.bodies[target.0 as usize]
-                .captures
-                .iter()
-                .any(|capture| capture.ownership == Class::Linear);
-            site.require(
-                class
-                    == if carries {
-                        Class::Linear
-                    } else {
-                        Class::Counted
-                    },
-                CLASS,
-            )?;
-            for (source, declaration) in program.captures[captures as usize]
-                .iter()
-                .zip(&program.bodies[target.0 as usize].captures)
-            {
-                match source {
-                    CaptureSrc::Snapshot(source) => {
-                        let value = state.operand(program, *source, declaration.ownership, site)?;
-                        site.require(value.class == declaration.ownership, CLASS)?;
-                    }
-                    CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => {
-                        let value = state.read(*root, &[], site)?;
-                        site.require(
-                            value.class == declaration.ownership && !value.linear(),
-                            CLASS,
-                        )?;
-                    }
-                }
-            }
+            state.closure(program, target, captures, class, site)?;
         }
         Op::Call(..) => call(program, body, body.unwind[pc], state, op, class, site)?,
         Op::CallDefault(..) => {}
-        Op::IterElem(_, source, index) => {
-            state.local(index, site)?;
-            let root = state.slot_mut(source.place.root).as_mut();
-            site.require(root.is_some(), READ)?;
-            let root = root.expect("iteration root");
-            site.require(class != Class::Linear || root.class == Class::Linear, CLASS)?;
-            if source.mode == Mode::Copy {
-                site.require(class != Class::Linear, COPY)?;
-                site.require(
-                    root.holes.is_empty()
-                        && root
-                            .cursor
-                            .is_none_or(|cursor| cursor == Cursor::Before(index)),
-                    READ,
-                )?;
-            } else if source.mode == Mode::Move {
-                site.require(
-                    !root.borrowed
-                        && root.holes.is_empty()
-                        && root
-                            .cursor
-                            .is_none_or(|cursor| cursor == Cursor::Before(index)),
-                    READ,
-                )?;
-                root.cursor = Some(Cursor::Through(index));
-            }
-        }
+        Op::IterElem(_, source, index) => state.iterate(source, index, class, site)?,
         Op::CheckPlace(root, path) => {
             state.selectors(&program.paths[path as usize], site)?;
             if path != 0 {
@@ -887,63 +902,25 @@ fn step(
             state.local(index, site)?;
             site.require(state.locals[reg as usize].is_some(), READ)?;
         }
-        Op::Format(_, reg, _)
-        | Op::NegInt(_, reg)
-        | Op::NegFloat(_, reg)
-        | Op::NumericUnary(_, reg, _)
-        | Op::Not(_, reg)
-        | Op::AddIntImm(_, reg, _)
-        | Op::SubIntImm(_, reg, _)
-        | Op::MulIntImm(_, reg, _)
-        | Op::DivIntImm(_, reg, _)
-        | Op::RemIntImm(_, reg, _) => {
+        Op::Format(_, reg, _) | unary!(_, reg) => {
             state.local(reg, site)?;
         }
-        Op::AddInt(_, a, b)
-        | Op::SubInt(_, a, b)
-        | Op::MulInt(_, a, b)
-        | Op::DivInt(_, a, b)
-        | Op::RemInt(_, a, b)
-        | Op::AddFloat(_, a, b)
-        | Op::SubFloat(_, a, b)
-        | Op::MulFloat(_, a, b)
-        | Op::DivFloat(_, a, b)
-        | Op::RemFloat(_, a, b)
-        | Op::Numeric(_, a, b, _)
-        | Op::Eq(_, a, b)
-        | Op::Ne(_, a, b)
-        | Op::Lt(_, a, b)
-        | Op::Le(_, a, b)
-        | Op::Gt(_, a, b)
-        | Op::Ge(_, a, b)
-        | Op::JumpIfIntGe(a, b, _) => {
-            state.local(a, site)?;
-            state.local(b, site)?;
+        binary!(_, left, right) | Op::JumpIfIntGe(left, right, _) => {
+            state.local(left, site)?;
+            state.local(right, site)?;
         }
         Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::IncrementInt(reg, _) => {
             state.local(reg, site)?;
         }
-        Op::Int(..)
-        | Op::Float(..)
-        | Op::Number(..)
-        | Op::Bool(..)
-        | Op::Str(..)
-        | Op::Unit(..)
-        | Op::FnRef(..)
-        | Op::BuiltinRef(..)
-        | Op::StructCtorRef(..)
-        | Op::VariantRef(..)
+        constant!(_)
         | Op::ConstRef(..)
-        | Op::Set(..)
-        | Op::Deque(..)
-        | Op::None(..)
         | Op::Jump(..)
         | Op::Unreachable
         | Op::ScopeEnter
         | Op::ScopeExit => {}
     }
     if let Some(dst) = op.assigned_reg() {
-        state.assign(program, dst, result, op, site)?;
+        state.assign(program, dst, produced, op, site)?;
     }
     Ok(())
 }
@@ -954,8 +931,7 @@ fn compatible(actual: Class, declared: Class) -> bool {
         || actual == Class::None && declared == Class::Counted
 }
 
-/// A body may declare linear captures only as a spawned body does: its first
-/// instructions move each of them, in order, into a register.
+/// Whether the first instructions move each linear capture, in order, into a register, as a spawned body does.
 fn moves_linear_captures_first(body: &Body) -> bool {
     let linear = body
         .captures
@@ -969,50 +945,19 @@ fn moves_linear_captures_first(body: &Body) -> bool {
             code.next(),
             Some(Op::Load(
                 _,
-                Operand {
-                    place: Place {
-                        root: Root::Capture(capture),
-                        path: 0,
-                    },
-                    mode: Mode::Move,
-                },
+                operand!(Root::Capture(capture), 0, Mode::Move),
             )) if *capture == index
         )
     })
 }
 
-/// The class of each value the body returns.
 fn verify_body(program: &Program, body: &Body, site: Site) -> Result<Vec<Class>, ExecutionError> {
     if body.code.is_empty() {
-        site.require(
-            !body
-                .params
-                .iter()
-                .any(crate::vm::code::ParamDecl::owns_linear),
-            DISPOSE,
-        )?;
+        site.require(!body.params.iter().any(ParamDecl::owns_linear), DISPOSE)?;
         return Ok(Vec::new());
     }
     let mut returned = Vec::new();
-    let mut starts = vec![0, body.code.len()];
-    for (pc, &op) in body.code.iter().enumerate() {
-        if matches!(
-            op,
-            Op::Jump(_)
-                | Op::IncrementInt(..)
-                | Op::JumpIfFalse(..)
-                | Op::JumpIfTrue(..)
-                | Op::JumpIfIntGe(..)
-                | Op::Return(_)
-                | Op::Panic(_)
-                | Op::Unreachable
-        ) {
-            starts.push(pc + 1);
-            starts.extend(successors(op, pc + 1).into_iter().flatten());
-        }
-    }
-    starts.sort_unstable();
-    starts.dedup();
+    let starts = block_starts(body);
     let mut incoming = vec![None; starts.len() - 1];
     incoming[0] = Some(State::entry(body));
     let mut queued = vec![false; incoming.len()];
@@ -1036,10 +981,7 @@ fn verify_body(program: &Program, body: &Body, site: Site) -> Result<Vec<Class>,
         });
         let end = starts[block + 1];
         for pc in starts[block]..end {
-            let site = Site {
-                pc: Some(pc as u32),
-                ..site
-            };
+            let site = site.at(pc);
             if !state.entry || !entry_instruction(body.code[pc]) {
                 state.claims(program, body.unwind[pc], true, site)?;
             }
@@ -1051,26 +993,12 @@ fn verify_body(program: &Program, body: &Body, site: Site) -> Result<Vec<Class>,
         }
         for next in successors(body.code[end - 1], end).into_iter().flatten() {
             if next == body.code.len() {
-                site.require(
-                    !state
-                        .locals
-                        .iter()
-                        .chain(&state.captures)
-                        .flatten()
-                        .any(Payload::linear),
-                    DISPOSE,
-                )?;
+                site.require(!state.holds_linear(), DISPOSE)?;
                 continue;
             }
             let target = starts.binary_search(&next).expect("ownership block target");
             let changed = if let Some(previous) = &mut incoming[target] {
-                previous.meet(
-                    &state,
-                    Site {
-                        pc: Some(next as u32),
-                        ..site
-                    },
-                )?
+                previous.meet(&state, site.at(next))?
             } else {
                 incoming[target] = Some(state.clone());
                 true
@@ -1158,12 +1086,7 @@ fn call(
     if matches!(callee, Callee::Struct(_) | Callee::Variant(..)) {
         site.require(compatible(product, result), CLASS)?;
     }
-    seated.claims(
-        program,
-        super::super::code::resume_plan(&program.cleanups, plan),
-        true,
-        site,
-    )?;
+    seated.claims(program, resume_plan(&program.cleanups, plan), true, site)?;
     for (writeback, value) in finals {
         seated.claims(program, writeback.return_plan, true, site)?;
         let place = writeback.source.place;
@@ -1179,17 +1102,6 @@ fn call(
     Ok(())
 }
 
-fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
-    match op {
-        Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
-        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
-            [Some(next), Some(target as usize)]
-        }
-        Op::Return(_) | Op::Panic(_) | Op::Unreachable => [None, None],
-        _ => [Some(next), None],
-    }
-}
-
 fn entry_instruction(op: Op) -> bool {
     matches!(
         op,
@@ -1203,26 +1115,8 @@ fn entry_instruction(op: Op) -> bool {
             | Op::BuiltinRef(..)
             | Op::StructCtorRef(..)
             | Op::VariantRef(..)
-            | Op::Assign(
-                _,
-                Operand {
-                    place: Place {
-                        root: Root::Local(_),
-                        path: 0
-                    },
-                    ..
-                }
-            )
-            | Op::Store(
-                Place { path: 0, .. },
-                Operand {
-                    place: Place {
-                        root: Root::Local(_),
-                        path: 0
-                    },
-                    ..
-                }
-            )
+            | Op::Assign(_, operand!(Root::Local(_), 0, _))
+            | Op::Store(Place { path: 0, .. }, operand!(Root::Local(_), 0, _))
     )
 }
 

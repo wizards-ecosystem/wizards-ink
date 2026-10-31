@@ -10,7 +10,7 @@ fn sliced_owner_fixture() -> Program {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Release(1),
@@ -33,10 +33,10 @@ fn sliced_owner_fixture() -> Program {
     program.paths.push(vec![Proj::Slice(1)]);
     let root = owner_plan(&mut program, &[(0, vec![])]);
     let both = owner_plan(&mut program, &[(0, vec![]), (2, vec![])]);
-    let result = owner_plan(&mut program, &[(2, vec![])]);
-    let handoff = pending_plan(&mut program, both, result);
+    let result_plan = owner_plan(&mut program, &[(2, vec![])]);
+    let handoff = pending_plan(&mut program, both, result_plan);
     program.bodies[0].code[2] = Op::Cleanup(3, root);
-    program.bodies[0].unwind = vec![root, both, handoff, result];
+    program.bodies[0].unwind = vec![root, both, handoff, result_plan];
     program
 }
 
@@ -52,7 +52,7 @@ fn selected_dynamic_transfer_requires_an_exact_stable_vacancy() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Cleanup(3, 0),
@@ -112,7 +112,7 @@ fn consuming_cursor_retains_its_linear_residue_until_cleanup() {
     let mut program = fixture(
         vec![
             Op::Int(1, 0),
-            Op::IterElem(2, Operand::local(0, OperandMode::Move), 1),
+            Op::IterElem(2, Operand::local(0, Mode::Move), 1),
             Op::Cleanup(3, 0),
             Op::Return(2),
         ],
@@ -142,8 +142,8 @@ fn capture_payload_moves_do_not_confuse_refillable_storage_with_ownership() {
     for storage in [CaptureStorage::Cell, CaptureStorage::Snapshot] {
         let mut program = fixture(
             vec![
-                Op::Load(0, Operand::new(Root::Capture(0), OperandMode::Move)),
-                Op::Load(1, Operand::new(Root::Capture(0), OperandMode::Copy)),
+                Op::Load(0, Operand::new(Root::Capture(0), Mode::Move)),
+                Op::Load(1, Operand::new(Root::Capture(0), Mode::Copy)),
                 Op::Return(0),
             ],
             vec![Class::Counted, Class::Counted, Class::None],
@@ -160,11 +160,11 @@ fn capture_payload_moves_do_not_confuse_refillable_storage_with_ownership() {
                 root: Root::Capture(0),
                 path: 0,
             },
-            Operand::local(0, OperandMode::Copy),
+            Operand::local(0, Mode::Copy),
         );
         assert_eq!(ownership::verify(&program), Ok(()));
         program.bodies[0].captures[0].ownership = Class::Linear;
-        program.bodies[0].code[0] = Op::Load(0, Operand::new(Root::Capture(0), OperandMode::Copy));
+        program.bodies[0].code[0] = Op::Load(0, Operand::new(Root::Capture(0), Mode::Copy));
         assert!(matches!(
             ownership::verify(&program),
             Err(ExecutionError::InvalidBytecode {
@@ -187,7 +187,7 @@ fn refilling_a_constant_hole_restores_only_that_component() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::WritePath(
@@ -195,7 +195,7 @@ fn refilling_a_constant_hole_restores_only_that_component() {
                     root: Root::Local(0),
                     path: 1,
                 },
-                Operand::local(1, OperandMode::Move),
+                Operand::local(1, Mode::Move),
             ),
             Op::Cleanup(2, 0),
             Op::Unit(2),
@@ -225,7 +225,7 @@ fn refilling_a_constant_hole_restores_only_that_component() {
                 root: Root::Local(0),
                 path: 1,
             },
-            mode: OperandMode::Borrow,
+            mode: Mode::Borrow,
         },
     );
     program.bodies[0].result_ownership[1] = Class::Linear;
@@ -239,7 +239,7 @@ fn consuming_iteration_backedge_preserves_the_collection_obligation() {
             Op::Int(1, 0),
             Op::Int(2, 2),
             Op::JumpIfIntGe(1, 2, 7),
-            Op::IterElem(3, Operand::local(0, OperandMode::Move), 1),
+            Op::IterElem(3, Operand::local(0, Mode::Move), 1),
             Op::Cleanup(4, 0),
             Op::IncrementInt(1, 2),
             Op::Jump(2),
@@ -295,10 +295,10 @@ fn overwritten_consuming_cursor_cannot_authorize_another_take() {
     let mut program = fixture(
         vec![
             Op::Int(1, 0),
-            Op::IterElem(2, Operand::local(0, OperandMode::Move), 1),
+            Op::IterElem(2, Operand::local(0, Mode::Move), 1),
             Op::Release(2),
             Op::Int(1, 0),
-            Op::IterElem(2, Operand::local(0, OperandMode::Move), 1),
+            Op::IterElem(2, Operand::local(0, Mode::Move), 1),
             Op::Return(2),
         ],
         vec![
@@ -333,10 +333,10 @@ fn exact_dynamic_refill_removes_the_vacancy_and_consumes_the_selected_owner() {
                 2,
                 Operand {
                     place: selected,
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
-            Op::WritePath(selected, Operand::local(2, OperandMode::Move)),
+            Op::WritePath(selected, Operand::local(2, Mode::Move)),
             Op::Cleanup(3, 0),
             Op::Unit(3),
             Op::Return(3),
@@ -375,10 +375,10 @@ fn exact_dynamic_refill_removes_the_vacancy_and_consumes_the_selected_owner() {
 fn a_slice_selector_can_expire_before_its_linear_residue_is_cleaned() {
     let mut program = sliced_owner_fixture();
     assert_eq!(ownership::verify(&program), Ok(()));
-    assert_eq!(super::super::super::verify(&program), Ok(()));
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
     crate::vm::memory::optimize(&mut program);
     assert_eq!(ownership::verify(&program), Ok(()));
-    assert_eq!(super::super::super::verify(&program), Ok(()));
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
 }
 
 #[test]
@@ -392,7 +392,7 @@ fn an_invalidated_slice_selector_cannot_reidentify_or_read_a_hole() {
                     root: Root::Local(0),
                     path: 1,
                 },
-                Operand::local(2, OperandMode::Move),
+                Operand::local(2, Mode::Move),
             )
         } else {
             Op::Load(
@@ -402,7 +402,7 @@ fn an_invalidated_slice_selector_cannot_reidentify_or_read_a_hole() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             )
         };
@@ -433,7 +433,7 @@ fn an_abstract_slice_hole_preserves_disjoint_constant_prefixes() {
                     root: Root::Local(0),
                     path: 2,
                 },
-                mode: OperandMode::Copy,
+                mode: Mode::Copy,
             },
         ),
     );
@@ -443,10 +443,10 @@ fn an_abstract_slice_hole_preserves_disjoint_constant_prefixes() {
     program.bodies[0].spans.push(Span::new(0, 0));
     program.bodies[0].scalar_results.push(None);
     assert_eq!(ownership::verify(&program), Ok(()));
-    assert_eq!(super::super::super::verify(&program), Ok(()));
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
     crate::vm::memory::optimize(&mut program);
     assert_eq!(ownership::verify(&program), Ok(()));
-    assert_eq!(super::super::super::verify(&program), Ok(()));
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
 }
 
 #[test]
@@ -460,7 +460,7 @@ fn joining_dynamic_holes_intersects_selector_stability() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::JumpIfFalse(2, 4),
@@ -498,12 +498,12 @@ fn joining_dynamic_holes_intersects_selector_stability() {
     program.paths.push(vec![Proj::Slice(1)]);
     let root = owner_plan(&mut program, &[(0, vec![])]);
     let both = owner_plan(&mut program, &[(0, vec![]), (3, vec![])]);
-    let result = owner_plan(&mut program, &[(3, vec![])]);
-    let handoff = pending_plan(&mut program, both, result);
+    let result_plan = owner_plan(&mut program, &[(3, vec![])]);
+    let handoff = pending_plan(&mut program, both, result_plan);
     program.bodies[0].code[5] = Op::Cleanup(4, root);
-    program.bodies[0].unwind = vec![root, both, both, both, both, handoff, result];
+    program.bodies[0].unwind = vec![root, both, both, both, both, handoff, result_plan];
     assert_eq!(ownership::verify(&program), Ok(()));
-    assert_eq!(super::super::super::verify(&program), Ok(()));
+    assert_eq!(crate::vm::verify::verify(&program), Ok(()));
 }
 
 #[test]
@@ -526,7 +526,7 @@ fn stale_slice_identity_is_refused_after_the_ownership_pass() {
                     root: Root::Local(0),
                     path: 1,
                 },
-                Operand::local(2, OperandMode::Move),
+                Operand::local(2, Mode::Move),
             )
         } else {
             Op::Load(
@@ -536,7 +536,7 @@ fn stale_slice_identity_is_refused_after_the_ownership_pass() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             )
         };

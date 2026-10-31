@@ -3,10 +3,7 @@ use super::*;
 #[test]
 fn independently_rejects_copy_of_a_linear_parameter() {
     let mut program = fixture(
-        vec![
-            Op::Assign(1, Operand::local(0, OperandMode::Copy)),
-            Op::Return(1),
-        ],
+        vec![Op::Assign(1, Operand::local(0, Mode::Copy)), Op::Return(1)],
         vec![Class::Linear, Class::None],
         vec![ParamDecl {
             mode: ParamMode::ByValue,
@@ -38,10 +35,7 @@ fn independently_rejects_copy_of_a_linear_parameter() {
 #[test]
 fn whole_transfer_changes_the_independent_unwind_owner() {
     let mut program = fixture(
-        vec![
-            Op::Assign(1, Operand::local(0, OperandMode::Move)),
-            Op::Return(1),
-        ],
+        vec![Op::Assign(1, Operand::local(0, Mode::Move)), Op::Return(1)],
         vec![Class::Linear, Class::None],
         linear_parameter(),
         2,
@@ -67,10 +61,7 @@ fn whole_transfer_changes_the_independent_unwind_owner() {
 #[test]
 fn a_retiring_argument_is_claimed_only_as_retiring() {
     let mut program = fixture(
-        vec![
-            Op::Assign(1, Operand::local(0, OperandMode::Move)),
-            Op::Return(1),
-        ],
+        vec![Op::Assign(1, Operand::local(0, Mode::Move)), Op::Return(1)],
         vec![Class::Linear, Class::None],
         linear_parameter(),
         2,
@@ -117,7 +108,7 @@ fn constant_partial_move_keeps_an_exact_linear_root_obligation() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Cleanup(2, 0),
@@ -138,7 +129,7 @@ fn constant_partial_move_keeps_an_exact_linear_root_obligation() {
     assert_eq!(ownership::verify(&program), Ok(()));
     let valid = program.bodies[0].code[0];
     if let Op::Load(_, source) = &mut program.bodies[0].code[0] {
-        source.mode = OperandMode::Copy;
+        source.mode = Mode::Copy;
     }
     refusal(&program, 0, "a linear payload is never copied");
     program.bodies[0].code[0] = valid;
@@ -156,8 +147,8 @@ fn moved_scalar_is_distinct_from_an_initialized_none_payload() {
     let mut program = fixture(
         vec![
             Op::Unit(0),
-            Op::Assign(1, Operand::local(0, OperandMode::Move)),
-            Op::Assign(2, Operand::local(0, OperandMode::Copy)),
+            Op::Assign(1, Operand::local(0, Mode::Move)),
+            Op::Assign(2, Operand::local(0, Mode::Copy)),
             Op::Return(1),
         ],
         vec![Class::None; 4],
@@ -175,7 +166,7 @@ fn branch_cannot_hide_a_linear_transfer() {
         vec![
             Op::Bool(1, true),
             Op::JumpIfFalse(1, 4),
-            Op::Assign(2, Operand::local(0, OperandMode::Move)),
+            Op::Assign(2, Operand::local(0, Mode::Move)),
             Op::Jump(4),
             Op::Unit(3),
             Op::Return(3),
@@ -251,7 +242,7 @@ fn retained_block_state_slots_do_not_scale_with_straight_line_instruction_count(
 fn nominal_decomposition_consumes_a_linear_owner_and_uses_declared_product_class() {
     let mut program = fixture(
         vec![
-            Op::Decompose(1, Operand::local(0, OperandMode::Move), 0),
+            Op::Decompose(1, Operand::local(0, Mode::Move), 0),
             Op::Return(1),
         ],
         vec![Class::Counted, Class::None],
@@ -325,7 +316,7 @@ fn moving_every_constant_sibling_still_leaves_a_structural_cleanup_obligation() 
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Load(
@@ -335,7 +326,7 @@ fn moving_every_constant_sibling_still_leaves_a_structural_cleanup_obligation() 
                         root: Root::Local(0),
                         path: 2,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Cleanup(3, 0),
@@ -388,11 +379,11 @@ fn a_linear_field_write_requires_prior_transfer_of_its_old_owner() {
                 2,
                 Operand {
                     place: field,
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Cleanup(3, 0),
-            Op::WritePath(field, Operand::local(1, OperandMode::Move)),
+            Op::WritePath(field, Operand::local(1, Mode::Move)),
             Op::Return(0),
         ],
         vec![Class::Linear, Class::None, Class::None, Class::None],
@@ -419,7 +410,7 @@ fn a_linear_field_write_requires_prior_transfer_of_its_old_owner() {
     program.bodies[0].unwind = vec![initial, handoff, remaining, restored];
     assert_eq!(ownership::verify(&program), Ok(()));
     program.bodies[0].code = vec![
-        Op::WritePath(field, Operand::local(1, OperandMode::Move)),
+        Op::WritePath(field, Operand::local(1, Mode::Move)),
         Op::Return(0),
     ];
     program.bodies[0].result_ownership = vec![Class::None; 2];
@@ -437,10 +428,10 @@ fn a_join_cannot_weaken_a_borrowed_linear_payload_to_counted() {
         vec![
             Op::Bool(1, true),
             Op::JumpIfFalse(1, 4),
-            Op::Load(2, Operand::local(0, OperandMode::Borrow)),
+            Op::Load(2, Operand::local(0, Mode::Borrow)),
             Op::Jump(5),
             Op::Str(2, 0),
-            Op::Assign(3, Operand::local(2, OperandMode::Copy)),
+            Op::Assign(3, Operand::local(2, Mode::Copy)),
             Op::Cleanup(4, 0),
             Op::Return(3),
         ],
@@ -481,7 +472,7 @@ fn a_whole_capture_load_uses_its_declared_class() {
                         root: Root::Capture(0),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(0),

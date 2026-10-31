@@ -1,8 +1,7 @@
 use crate::check::types::ModuleId;
 use crate::span::Span;
-use crate::vm::code::{OwnershipClass, ScalarType};
-
-use super::super::*;
+use crate::vm::code::{Operand, OwnershipClass, ScalarType};
+use crate::vm::verify::*;
 
 fn program(code: Vec<Op>, registers: usize) -> Program {
     Program {
@@ -40,7 +39,7 @@ fn copy(dst: Reg, src: Reg) -> Op {
                 root: Root::Local(src),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         },
     )
 }
@@ -56,7 +55,7 @@ fn admitted_overlapping_producers_seat_their_native_owner_after_consuming_inputs
         Op::List(0, 0, 2),
         Op::Tuple(0, 0, 2),
         Op::MapLit(0, 0, 1, true),
-        Op::Some(0, Operand::local(0, OperandMode::Move)),
+        Op::Some(0, Operand::local(0, Mode::Move)),
     ] {
         let mut case = program(
             vec![Op::Int(0, 1), Op::Int(1, 2), producer, Op::Return(0)],
@@ -81,10 +80,7 @@ fn admitted_overlapping_producers_seat_their_native_owner_after_consuming_inputs
     closure.bodies.push(target);
     closure
         .captures
-        .push(vec![CaptureSrc::Snapshot(Operand::local(
-            0,
-            OperandMode::Move,
-        ))]);
+        .push(vec![CaptureSrc::Snapshot(Operand::local(0, Mode::Move))]);
     closure
         .closure_bodies
         .insert((0, ClosureId::new(crate::ast::ItemId::Main, 0)), BodyId(1));
@@ -221,10 +217,10 @@ fn legacy_empty_tuples_do_not_claim_the_unit_representation() {
     assert_eq!(verify(&legacy), Ok(()));
     let mut driver = crate::runtime::SimulationDriver::new(0);
     let mut vm = crate::vm::Vm::new(&legacy, &checked, &mut driver).unwrap();
-    let result = vm
+    let outcome = vm
         .call_named_fn(crate::check::types::FnId(id as u32))
         .unwrap();
-    assert!(matches!(result, crate::interp::value::Value::Tuple(ref values) if values.is_empty()));
+    assert!(matches!(outcome, crate::interp::value::Value::Tuple(ref values) if values.is_empty()));
 }
 
 #[test]
@@ -232,7 +228,7 @@ fn scalar_borrow_candidates_still_require_the_actual_known_producer() {
     let mut valid = program(
         vec![
             Op::Int(0, 1),
-            Op::Load(1, Operand::local(0, OperandMode::Borrow)),
+            Op::Load(1, Operand::local(0, Mode::Borrow)),
             Op::NegInt(2, 1),
             Op::Int(0, 2),
             Op::Return(2),
@@ -267,7 +263,7 @@ fn assignments_do_not_admit_borrow_operands_as_owner_copies() {
     let borrowed = program(
         vec![
             Op::Int(0, 1),
-            Op::Assign(1, Operand::local(0, OperandMode::Borrow)),
+            Op::Assign(1, Operand::local(0, Mode::Borrow)),
             Op::Return(1),
         ],
         2,
@@ -416,7 +412,7 @@ fn inout_types_follow_taken_places_instead_of_stale_argument_window_values() {
         valid.fns.push(BodyId(1));
         valid.writebacks.push(vec![Writeback {
             param: 0,
-            source: Operand::local(0, OperandMode::Copy),
+            source: Operand::local(0, Mode::Copy),
             ownership: OwnershipClass::None,
             span: Span::new(0, 0),
             return_plan: 0,
@@ -486,7 +482,7 @@ fn sequential_inout_seating_checks_later_sources_and_ordinary_arguments() {
                 valid.fns.push(BodyId(1));
                 let writeback = |param, reg| Writeback {
                     param,
-                    source: Operand::local(reg, OperandMode::Copy),
+                    source: Operand::local(reg, Mode::Copy),
                     ownership: OwnershipClass::None,
                     span: Span::new(0, 0),
                     return_plan: 0,

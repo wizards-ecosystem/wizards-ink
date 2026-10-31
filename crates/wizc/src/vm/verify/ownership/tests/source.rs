@@ -16,7 +16,7 @@ fn source_lowering_is_checked_on_both_sides_of_optimization() {
             .collect::<Vec<_>>()
     );
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    let program = super::super::super::super::compile(&checked, &units).unwrap();
+    let program = crate::vm::compile(&checked, &units).unwrap();
     assert_eq!(ownership::verify(&program), Ok(()));
 }
 
@@ -28,7 +28,7 @@ fn prelude_declarations_have_preoperation_cleanup_claims() {
     let checked = crate::project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors());
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    super::super::super::super::compile(&checked, &units).unwrap();
+    crate::vm::compile(&checked, &units).unwrap();
 }
 
 #[test]
@@ -63,7 +63,7 @@ fn main() {
         .enumerate()
         .find_map(|(pc, op)| match op {
             Op::Load(_, source)
-                if source.mode == OperandMode::Move
+                if source.mode == Mode::Move
                     && source.place.path != 0
                     && program.bodies[body_index].result_ownership[pc] == Class::Linear =>
             {
@@ -75,7 +75,7 @@ fn main() {
     let Op::Load(dst, mut source) = program.bodies[body_index].code[pc] else {
         unreachable!()
     };
-    source.mode = OperandMode::Copy;
+    source.mode = Mode::Copy;
     program.bodies[body_index].code[pc] = Op::Load(dst, source);
     let expected = Err(ExecutionError::InvalidBytecode {
         body: Some(body_index as u32),
@@ -83,7 +83,7 @@ fn main() {
         invariant: "a linear payload is never copied",
     });
     assert_eq!(ownership::verify(&program), expected);
-    assert_eq!(super::super::super::verify(&program), expected);
+    assert_eq!(crate::vm::verify::verify(&program), expected);
 }
 
 #[test]
@@ -127,7 +127,7 @@ fn source_combine_second_open_cannot_omit_its_live_resource() {
         invariant: "cleanup claims equal independently derived linear ownership",
     });
     assert_eq!(ownership::verify(&program), expected);
-    assert_eq!(super::super::super::verify(&program), expected);
+    assert_eq!(crate::vm::verify::verify(&program), expected);
 }
 
 #[test]
@@ -153,8 +153,7 @@ fn main() {
         .find_map(|(body_index, body)| {
             body.code.iter().enumerate().find_map(|(pc, op)| match op {
                 Op::Decompose(_, source, _)
-                    if source.mode == OperandMode::Move
-                        && body.result_ownership[pc] == Class::Linear =>
+                    if source.mode == Mode::Move && body.result_ownership[pc] == Class::Linear =>
                 {
                     Some((body_index, pc))
                 }
@@ -165,7 +164,7 @@ fn main() {
     let Op::Decompose(dst, mut source, declaration) = program.bodies[body_index].code[pc] else {
         unreachable!()
     };
-    source.mode = OperandMode::Copy;
+    source.mode = Mode::Copy;
     program.bodies[body_index].code[pc] = Op::Decompose(dst, source, declaration);
     let expected = Err(ExecutionError::InvalidBytecode {
         body: Some(body_index as u32),
@@ -174,7 +173,7 @@ fn main() {
     });
     assert_eq!(ownership::verify(&program), expected);
     assert_eq!(
-        super::super::super::verify(&program),
+        crate::vm::verify::verify(&program),
         Err(ExecutionError::InvalidBytecode {
             body: Some(body_index as u32),
             pc: Some(pc as u32),
@@ -222,8 +221,7 @@ fn source_postcall_release_cannot_reuse_the_inflight_caller_resume() {
     let Root::Local(restored_slot) = restored.root else {
         unreachable!()
     };
-    let stale =
-        super::super::super::super::code::resume_plan(&program.cleanups, body.unwind[call_pc]);
+    let stale = crate::vm::code::resume_plan(&program.cleanups, body.unwind[call_pc]);
     let correct = body.unwind[release_pc];
     assert!(
         !program.cleanups[stale as usize]
@@ -244,5 +242,5 @@ fn source_postcall_release_cannot_reuse_the_inflight_caller_resume() {
         invariant: "cleanup claims equal independently derived linear ownership",
     });
     assert_eq!(ownership::verify(&program), expected);
-    assert_eq!(super::super::super::verify(&program), expected);
+    assert_eq!(crate::vm::verify::verify(&program), expected);
 }

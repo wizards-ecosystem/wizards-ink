@@ -7,9 +7,8 @@ mod source;
 
 use crate::check::types::ModuleId;
 use crate::span::Span;
-use crate::vm::code::{CleanupDrop, OwnershipClass as Class, ParamDecl};
-
-use super::super::*;
+use crate::vm::code::{CleanupDrop, Mode, Operand, OwnershipClass as Class, ParamDecl, Place};
+use crate::vm::verify::*;
 
 pub(super) fn fixture(
     code: Vec<Op>,
@@ -102,5 +101,5 @@ pub(super) fn source_program(source: &str) -> Program {
             .collect::<Vec<_>>()
     );
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    super::super::super::compile(&checked, &units).unwrap()
+    crate::vm::compile(&checked, &units).unwrap()
 }

@@ -15,7 +15,7 @@ fn program_with_iteration_and_later_snapshot() -> Program {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::IterElem(
@@ -25,7 +25,7 @@ fn program_with_iteration_and_later_snapshot() -> Program {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
                 2,
             ),
@@ -36,7 +36,7 @@ fn program_with_iteration_and_later_snapshot() -> Program {
                         root: Root::Local(3),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(5),
@@ -58,23 +58,21 @@ fn a_resolved_dynamic_place_borrow_keeps_its_original_owner() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Borrow,
+                    mode: Mode::Borrow,
                 },
             ),
-            Op::Assign(3, Operand::local(0, OperandMode::Copy)),
+            Op::Assign(3, Operand::local(0, Mode::Copy)),
             Op::IterLen(3, 2),
             Op::Return(3),
         ],
     )]);
     candidate.paths.push(vec![Proj::Index(1)]);
-    candidate.bodies[0].scalar_results[0] = Some(super::super::super::super::code::ScalarType::Int);
-    candidate.bodies[0].result_ownership[0] =
-        super::super::super::super::code::OwnershipClass::None;
-    candidate.bodies[0].scalar_results[3] = Some(super::super::super::super::code::ScalarType::Int);
-    candidate.bodies[0].result_ownership[3] =
-        super::super::super::super::code::OwnershipClass::None;
+    candidate.bodies[0].scalar_results[0] = Some(crate::vm::code::ScalarType::Int);
+    candidate.bodies[0].result_ownership[0] = crate::vm::code::OwnershipClass::None;
+    candidate.bodies[0].scalar_results[3] = Some(crate::vm::code::ScalarType::Int);
+    candidate.bodies[0].result_ownership[3] = crate::vm::code::OwnershipClass::None;
     assert_eq!(check(&candidate), Ok(()));
-    candidate.bodies[0].code[2] = Op::Assign(3, Operand::local(0, OperandMode::Move));
+    candidate.bodies[0].code[2] = Op::Assign(3, Operand::local(0, Mode::Move));
     refuses(&candidate, 0, 3, STALE);
 }
 
@@ -91,7 +89,7 @@ fn moving_one_field_keeps_borrows_of_disjoint_fields() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Borrow,
+                    mode: Mode::Borrow,
                 },
             ),
             Op::Load(
@@ -101,10 +99,10 @@ fn moving_one_field_keeps_borrows_of_disjoint_fields() {
                         root: Root::Local(0),
                         path: 2,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
-            Op::Assign(3, Operand::local(1, OperandMode::Copy)),
+            Op::Assign(3, Operand::local(1, Mode::Copy)),
             Op::Return(3),
         ],
     )]);
@@ -120,10 +118,10 @@ fn moving_one_field_keeps_borrows_of_disjoint_fields() {
     candidate.bodies[0].code.insert(0, Op::Int(3, 0));
     candidate.bodies[0]
         .scalar_results
-        .insert(0, Some(super::super::super::super::code::ScalarType::Int));
+        .insert(0, Some(crate::vm::code::ScalarType::Int));
     candidate.bodies[0]
         .result_ownership
-        .insert(0, super::super::super::super::code::OwnershipClass::None);
+        .insert(0, crate::vm::code::OwnershipClass::None);
     candidate.bodies[0].unwind.push(0);
     candidate.bodies[0].spans.push(Span::new(0, 0));
     refuses(&candidate, 0, 3, STALE);
@@ -144,7 +142,7 @@ fn replacing_an_owner_invalidates_a_borrow_even_after_reinitialization() {
                             root: Root::Local(0),
                             path: 0,
                         },
-                        mode: OperandMode::Borrow,
+                        mode: Mode::Borrow,
                     },
                 ),
                 Op::Unit(3),
@@ -155,7 +153,7 @@ fn replacing_an_owner_invalidates_a_borrow_even_after_reinitialization() {
                             root: Root::Local(1),
                             path: 0,
                         },
-                        mode: OperandMode::Copy,
+                        mode: Mode::Copy,
                     },
                 ),
                 Op::Return(2),
@@ -191,7 +189,7 @@ fn dead_stale_borrows_can_be_released_or_overwritten() {
                                 root: Root::Local(0),
                                 path: 0
                             },
-                            mode: OperandMode::Borrow
+                            mode: Mode::Borrow
                         }
                     ),
                     Op::Assign(
@@ -201,7 +199,7 @@ fn dead_stale_borrows_can_be_released_or_overwritten() {
                                 root: Root::Local(1),
                                 path: 0
                             },
-                            mode: OperandMode::Copy
+                            mode: Mode::Copy
                         }
                     ),
                     Op::Int(0, 2),
@@ -231,7 +229,7 @@ fn repeating_the_same_writer_does_not_restore_an_earlier_borrow() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Bool(2, false),
@@ -242,7 +240,7 @@ fn repeating_the_same_writer_does_not_restore_an_earlier_borrow() {
                         root: Root::Local(1),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Jump(2),
@@ -256,7 +254,7 @@ fn repeating_the_same_writer_does_not_restore_an_earlier_borrow() {
                 root: Root::Local(0),
                 path: 0,
             },
-            mode: OperandMode::Borrow,
+            mode: Mode::Borrow,
         },
     );
     refuses(&program, 0, 6, STALE);
@@ -276,7 +274,7 @@ fn local_borrows_cannot_escape_the_retiring_frame() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Borrow,
+                    mode: Mode::Borrow,
                 },
             ),
             Op::Assign(
@@ -286,7 +284,7 @@ fn local_borrows_cannot_escape_the_retiring_frame() {
                         root: Root::Local(1),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(2),
@@ -319,7 +317,7 @@ fn cleanup_and_pending_cleanup_require_owned_slots() {
                             root: Root::Local(0),
                             path: 0,
                         },
-                        mode: OperandMode::Copy,
+                        mode: Mode::Copy,
                     },
                 ),
                 if pending {
@@ -352,7 +350,7 @@ fn cleanup_and_pending_cleanup_require_owned_slots() {
                     root: Root::Local(0),
                     path: 0,
                 },
-                mode: OperandMode::Borrow,
+                mode: Mode::Borrow,
             },
         );
         refuses(&program, 0, 2, OWNED);
@@ -375,7 +373,7 @@ fn consuming_iteration_requires_an_owner_and_invalidates_existing_borrows() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::IterElem(
@@ -385,7 +383,7 @@ fn consuming_iteration_requires_an_owner_and_invalidates_existing_borrows() {
                         root: Root::Local(3),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
                 2,
             ),
@@ -400,7 +398,7 @@ fn consuming_iteration_requires_an_owner_and_invalidates_existing_borrows() {
                 root: Root::Local(0),
                 path: 0,
             },
-            mode: OperandMode::Borrow,
+            mode: Mode::Borrow,
         },
     );
     refuses(&program, 0, 4, OWNED);
@@ -414,7 +412,7 @@ fn consuming_iteration_requires_an_owner_and_invalidates_existing_borrows() {
                 root: Root::Local(0),
                 path: 0,
             },
-            mode: OperandMode::Borrow,
+            mode: Mode::Borrow,
         },
     );
     refuses(&program, 0, 5, STALE);

@@ -28,7 +28,7 @@ fn consuming_an_iterator_element_keeps_the_collection_slot_initialized() {
                             root: Root::Local(0),
                             path: 0
                         },
-                        mode: OperandMode::Move
+                        mode: Mode::Move
                     },
                     1
                 ),
@@ -50,7 +50,7 @@ fn consuming_an_iterator_element_keeps_the_collection_slot_initialized() {
                             root: Root::Local(0),
                             path: 0,
                         },
-                        mode: OperandMode::Move,
+                        mode: Mode::Move,
                     },
                     1,
                 ),
@@ -75,7 +75,7 @@ fn projected_reads_require_every_dynamic_path_operand() {
                             root: Root::Local(0),
                             path: 1,
                         },
-                        mode: OperandMode::Copy,
+                        mode: Mode::Copy,
                     },
                 ),
                 Op::Return(2),
@@ -109,7 +109,7 @@ fn empty_place_checks_do_not_read_the_root_but_place_writes_do() {
                 root: Root::Local(1),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         },
     );
     program.bodies[0].params = vec![
@@ -143,7 +143,7 @@ fn taking_a_place_retains_the_initialized_whole_slot() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Load(
@@ -153,7 +153,7 @@ fn taking_a_place_retains_the_initialized_whole_slot() {
                         root: Root::Local(0),
                         path: 2,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(1),
@@ -185,7 +185,7 @@ fn consuming_projection_operands_cannot_be_read_later_in_the_instruction() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Return(1),
@@ -208,7 +208,7 @@ fn consuming_projection_operands_cannot_be_read_later_in_the_instruction() {
                         root: Root::Local(1),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Return(0),
@@ -228,7 +228,7 @@ fn consuming_projection_operands_cannot_be_read_later_in_the_instruction() {
                 root: Root::Local(1),
                 path: 0,
             },
-            mode: OperandMode::Move,
+            mode: Mode::Move,
         },
     );
     refuses(&write, 0);
@@ -250,7 +250,7 @@ fn place_writes_take_the_root_before_reading_dynamic_path_operands() {
                         root: Root::Local(1),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(0),
@@ -289,7 +289,7 @@ fn taking_a_projection_from_a_borrow_preserves_its_source_slot() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Borrow,
+                    mode: Mode::Borrow,
                 },
             ),
             Op::ReadPath(
@@ -299,7 +299,7 @@ fn taking_a_projection_from_a_borrow_preserves_its_source_slot() {
                         root: Root::Local(1),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Assign(
@@ -309,7 +309,7 @@ fn taking_a_projection_from_a_borrow_preserves_its_source_slot() {
                         root: Root::Local(1),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(3),

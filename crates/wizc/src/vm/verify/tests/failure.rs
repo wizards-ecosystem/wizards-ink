@@ -1,6 +1,5 @@
 use crate::vm::code::{FailureOrigin, FailureProbePhase, FailureSiteId, FailureSiteKind};
-
-use super::super::*;
+use crate::vm::verify::*;
 
 fn compiled() -> Program {
     let source = include_str!("../../../../../../examples/v0.2/resources.wzi");
@@ -14,7 +13,7 @@ fn compiled() -> Program {
         .iter()
         .map(|module| module.unit())
         .collect::<Vec<_>>();
-    super::super::super::compile(&checked, &units).unwrap()
+    crate::vm::compile(&checked, &units).unwrap()
 }
 
 #[test]

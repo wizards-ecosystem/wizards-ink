@@ -1,7 +1,6 @@
 use super::*;
 
-/// Body 0 writes parameter zero of body 1 back to local zero; each such call
-/// runs under the empty pending-call plan at index 1.
+/// Body 0 writes parameter zero of body 1 back to local zero, under the pending-call plan at index 1.
 fn inout_program(code: Vec<Op>) -> Program {
     let mut program = program(4, 1, code);
     let caller = &mut program.bodies[0];
@@ -91,7 +90,7 @@ fn direct_call_writeback_parameters_remain_initialized_at_body_exit() {
                     root: Root::Local(0),
                     path: 0,
                 },
-                mode: OperandMode::Copy,
+                mode: Mode::Copy,
             },
         )];
         if explicit_return {
@@ -107,7 +106,7 @@ fn direct_call_writeback_parameters_remain_initialized_at_body_exit() {
                     root: Root::Local(0),
                     path: 0,
                 },
-                mode: OperandMode::Move,
+                mode: Mode::Move,
             },
         );
         assert!(matches!(
@@ -162,7 +161,7 @@ fn closure_capture_sources_are_read_and_moves_are_consumed_in_order() {
                 root: Root::Local(0),
                 path: 0,
             },
-            mode: OperandMode::Copy,
+            mode: Mode::Copy,
         }),
         CaptureSrc::Boxed(Root::Local(0)),
     ] {
@@ -184,7 +183,7 @@ fn closure_capture_sources_are_read_and_moves_are_consumed_in_order() {
                     root: Root::Local(0),
                     path: 0
                 },
-                mode: OperandMode::Move
+                mode: Mode::Move
             })],
             1
         )),
@@ -197,7 +196,7 @@ fn closure_capture_sources_are_read_and_moves_are_consumed_in_order() {
                     root: Root::Local(0),
                     path: 0,
                 },
-                mode: OperandMode::Move,
+                mode: Mode::Move,
             })],
             0,
         ),
@@ -211,14 +210,14 @@ fn closure_capture_sources_are_read_and_moves_are_consumed_in_order() {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 }),
                 CaptureSrc::Snapshot(Operand {
                     place: Place {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 }),
             ],
             1,
@@ -240,6 +239,6 @@ fn repeated_local_arguments_survive_ownership_optimization() {
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors());
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    super::super::super::super::compile(&checked, &units)
+    crate::vm::compile(&checked, &units)
         .expect("repeated channel arguments keep their owner initialized through optimization");
 }

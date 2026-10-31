@@ -5,10 +5,8 @@ mod owners;
 
 use crate::check::types::{FnId, ModuleId};
 use crate::span::Span;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
-use super::super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
-use super::super::*;
+use crate::vm::code::{CleanupDrop, CleanupPlan, Mode, Operand, Place, PlanKind, Writeback};
+use crate::vm::verify::*;
 
 pub(super) const STALE: &str = "a borrowed slot retains its original live owner";
 pub(super) const OWNED: &str = "an owning operation has an owned slot";
@@ -107,7 +105,7 @@ pub(super) fn returning_caller(target: u32) -> Body {
                         root: Root::Local(0),
                         path: 0,
                     },
-                    mode: OperandMode::Borrow,
+                    mode: Mode::Borrow,
                 },
             ),
             Op::Call(2, Callee::Fn(FnId(target)), 1, 1, 0),
@@ -119,7 +117,7 @@ pub(super) fn returning_caller(target: u32) -> Body {
                         root: Root::Local(2),
                         path: 0,
                     },
-                    mode: OperandMode::Copy,
+                    mode: Mode::Copy,
                 },
             ),
             Op::Return(3),

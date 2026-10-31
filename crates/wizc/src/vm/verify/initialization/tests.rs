@@ -7,10 +7,8 @@ mod places;
 use crate::ast::{ClosureId, ItemId};
 use crate::check::types::{FnId, ModuleId};
 use crate::span::Span;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
-use super::super::super::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
-use super::super::*;
+use crate::vm::code::{CleanupDrop, CleanupPlan, Mode, Operand, Place, PlanKind, Writeback};
+use crate::vm::verify::*;
 
 pub(super) fn body(registers: u32, params: u32, code: Vec<Op>) -> Body {
     Body {

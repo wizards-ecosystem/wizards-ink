@@ -7,8 +7,7 @@ use crate::check::types::{BuiltinId, ModuleId, StructId};
 use crate::check::world::Builtin;
 use crate::project;
 use crate::span::Span;
-use crate::vm::code::{CleanupDrop, Writeback};
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use crate::vm::code::{CleanupDrop, Mode, Operand, Place, Writeback};
 
 const COPY_PLANS: &str = "fn pick<T>(xs: List<T>, extra: T? = None) -> Int {\n\
      let count = fn(ys: List<T>) -> Int { ys.len() }\n\
@@ -77,7 +76,7 @@ fn compile_source(source: &str) -> Program {
             .collect::<Vec<_>>()
     );
     let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
-    super::super::compile(&checked, &units).expect("checked source has structural bytecode")
+    crate::vm::compile(&checked, &units).expect("checked source has structural bytecode")
 }
 
 fn verify_program(program: &Program) -> Result<(), ExecutionError> {
@@ -105,8 +104,7 @@ fn pending_plan(resume: u32) -> CleanupPlan {
     }
 }
 
-/// One builtin call writing parameter zero back to local zero, under the
-/// pending-call plan at index 1: the smallest program with a return plan.
+/// The smallest program with a return plan: one builtin call writing parameter zero back to local zero.
 fn writeback_program() -> Program {
     let mut program = program(vec![
         Op::Call(1, Callee::Builtin(BuiltinId(0)), 1, 1, 1),
@@ -663,14 +661,14 @@ fn existing_checked_programs_preserve_structural_contracts() {
                             root: Root::Capture(_),
                             path: 0
                         },
-                        mode: OperandMode::Copy
+                        mode: Mode::Copy
                     })
                     | CaptureSrc::Snapshot(Operand {
                         place: Place {
                             root: Root::Capture(_),
                             path: 0
                         },
-                        mode: OperandMode::Move
+                        mode: Mode::Move
                     })
             )
         });
@@ -758,7 +756,7 @@ fn inout_return_initialization_is_declared_without_any_caller() {
                     root: Root::Local(0),
                     path: 0,
                 },
-                mode: OperandMode::Move,
+                mode: Mode::Move,
             },
         ),
         Op::Return(1),
@@ -805,11 +803,11 @@ fn direct_writebacks_equal_the_declared_inout_set() {
 
 #[test]
 fn operand_domains_accept_actual_places_and_reject_invalid_modes() {
-    let copy = Operand::local(0, OperandMode::Copy);
+    let copy = Operand::local(0, Mode::Copy);
     for valid in [Op::Assign(0, copy), Op::Some(0, copy), Op::Load(0, copy)] {
         assert!(valid.operand_domain());
     }
-    let borrowed = Operand::local(0, OperandMode::Borrow);
+    let borrowed = Operand::local(0, Mode::Borrow);
     let projected = Operand {
         place: Place {
             root: Root::Local(0),
@@ -818,7 +816,7 @@ fn operand_domains_accept_actual_places_and_reject_invalid_modes() {
         ..copy
     };
     assert!(Op::Load(0, projected).operand_domain());
-    let capture = Operand::new(Root::Capture(0), OperandMode::Copy);
+    let capture = Operand::new(Root::Capture(0), Mode::Copy);
     for invalid in [
         Op::Assign(0, borrowed),
         Op::Some(0, borrowed),
@@ -855,7 +853,7 @@ fn operand_domains_accept_actual_places_and_reject_invalid_modes() {
 
 #[test]
 fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
-    let source = Operand::local(0, OperandMode::Move);
+    let source = Operand::local(0, Mode::Move);
     let mut candidate = program(vec![
         Op::ReadPath(0, source),
         Op::Load(
@@ -865,7 +863,7 @@ fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
                     root: Root::Local(0),
                     path: 1,
                 },
-                mode: OperandMode::Copy,
+                mode: Mode::Copy,
             },
         ),
         Op::CheckPlace(Root::Local(0), 2),
@@ -876,7 +874,7 @@ fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
                     root: Root::Local(0),
                     path: 0,
                 },
-                mode: OperandMode::Move,
+                mode: Mode::Move,
             },
         ),
         Op::WritePath(
@@ -938,7 +936,7 @@ fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
                         root: Root::Local(0),
                         path: 2
                     },
-                    mode: OperandMode::Copy
+                    mode: Mode::Copy
                 }
             ),
             Op::CheckPlace(Root::Local(0), 3),
@@ -949,7 +947,7 @@ fn leading_empty_path_preserves_nonzero_empty_and_all_legacy_references() {
                         root: Root::Local(0),
                         path: 0
                     },
-                    mode: OperandMode::Move
+                    mode: Mode::Move
                 }
             ),
             Op::WritePath(
@@ -1005,7 +1003,7 @@ fn snapshots_refuse_borrow_and_nonempty_source_places() {
         if nonempty {
             capture.place.path = 1;
         } else {
-            capture.mode = OperandMode::Borrow;
+            capture.mode = Mode::Borrow;
         }
         assert!(matches!(
             verify(&candidate),

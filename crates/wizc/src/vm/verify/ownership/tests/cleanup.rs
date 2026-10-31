@@ -69,7 +69,7 @@ fn normal_cleanup_preserves_a_vacancy_on_a_retained_root() {
                 2,
                 Operand {
                     place: vacancy,
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Cleanup(3, 0),
@@ -142,7 +142,7 @@ fn raw_entry_parameter_protection_does_not_exempt_later_or_trapping_instructions
 fn optional_counted_cleanup_requires_an_owned_present_payload() {
     let mut program = fixture(
         vec![
-            Op::Load(1, Operand::local(0, OperandMode::Copy)),
+            Op::Load(1, Operand::local(0, Mode::Copy)),
             Op::Cleanup(2, 0),
             Op::Unit(2),
             Op::Return(2),
@@ -159,7 +159,7 @@ fn optional_counted_cleanup_requires_an_owned_present_payload() {
     let pending = pending_plan(&mut program, owner, 0);
     program.bodies[0].unwind[1] = pending;
     assert_eq!(ownership::verify(&program), Ok(()));
-    program.bodies[0].code[0] = Op::Load(1, Operand::local(0, OperandMode::Borrow));
+    program.bodies[0].code[0] = Op::Load(1, Operand::local(0, Mode::Borrow));
     refusal(
         &program,
         1,
@@ -178,7 +178,7 @@ fn optional_counted_cleanup_requires_an_owned_present_payload() {
 fn persistent_cell_storage_is_distinct_from_a_moved_plain_payload() {
     let mut program = fixture(
         vec![
-            Op::Assign(1, Operand::local(0, OperandMode::Move)),
+            Op::Assign(1, Operand::local(0, Mode::Move)),
             Op::Release(0),
             Op::Unit(0),
             Op::Return(0),
@@ -253,7 +253,7 @@ fn optional_counted_cleanup_states_the_exact_moved_field_paths() {
                         root: Root::Local(0),
                         path: 1,
                     },
-                    mode: OperandMode::Move,
+                    mode: Mode::Move,
                 },
             ),
             Op::Cleanup(2, 0),
