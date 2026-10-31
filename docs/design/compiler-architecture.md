@@ -203,7 +203,7 @@ assembly, portable everywhere including Wasm. Every blocking instruction is writ
 be **restartable**: parking rewinds the program counter by one, so a wake-up needs no
 resume point and a spurious one costs nothing. There is no host-stack edge left: the
 higher-order library functions are Wizzy source in the prelude, so nothing calls back
-from Rust into a guest body. Native stackful coroutines appear only at host-reentrancy edges. Scheduler
+from Rust into a guest body. A native stackful coroutine would be needed only at a host-reentrancy edge, and none exists. Scheduler
 slots are **recycled**: a `Task<T>` handle owns the answer, so the moment a thread
 retires its slot goes back on a free list, and a program that spawns forever does not
 grow forever. Channels are reference-counted like any other value.

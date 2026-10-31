@@ -72,8 +72,8 @@ site explicitly update the caller's variable; the compiler infers moves and reus
 an `Err` to the caller; panics are for bugs and are never caught.
 
 **Checked effects.** The compiler infers what functions may do across calls and checks
-their `uses` clauses. `wzi fix` writes those clauses. Effect rows in stored function
-types are not built yet.
+their `uses` clauses. `wzi fix` writes those clauses. Stored and returned function
+types carry effect rows.
 
 **Scoped concurrency.** `spawn` starts a green task, a runtime-managed task, inside
 `scope`; leaving the scope waits for its tasks. Any function may suspend, without

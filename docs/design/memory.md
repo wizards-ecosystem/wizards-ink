@@ -105,8 +105,9 @@ value-semantic copies to reclamation accounting, are a decision point in
 confinement, not OS-thread confinement: a green thread's objects travel with it when
 the scheduler migrates it, and the scheduler's release/acquire fence at every
 park/steal/resume is a load-bearing memory-model obligation, verified by a TSan stress
-suite that forces migration. **Biased RC is rejected** (bias keys on OS-thread
-identity, so every post-migration op would hit the slow path).
+suite that forces migration. This binds the multicore scheduler; today's scheduler uses one
+OS thread. **Biased RC is rejected** (bias keys on OS-thread identity, so every
+post-migration op would hit the slow path).
 
 **The allocator is part of the model.** Migration makes alloc-thread ≠ free-thread
 routine; the engine requires mimalloc-style cross-thread delayed free (mimalloc is
@@ -138,7 +139,8 @@ updates).
 **Drop is iterative.** The committed memory engine makes Drop iterative from its first
 checkpoint, because recursive drop overflows the stack at real-world
 depths (Rust's ~300k-node lesson). The worklist is the freed objects themselves
-(pointer-reversal links in dead memory): O(1) auxiliary space. Large drops above a
+(pointer-reversal links in dead memory): O(1) auxiliary space. Today's worklist is still a
+`Vec<Value>`, so its worst case stays O(n) until that lands. Large drops above a
 threshold go to a per-green-thread deferred-free queue drained by budget per scheduler
 tick; small drops stay eager so garbage-free promptness and reuse tokens survive.
 
