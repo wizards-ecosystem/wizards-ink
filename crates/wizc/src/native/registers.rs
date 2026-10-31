@@ -25,12 +25,10 @@ pub(super) struct NativeRegisters {
     tags: Vec<Variable>,
     fuel: Variable,
     pub(super) body_id: BodyId,
-    /// The registers an exit at each instruction publishes: every live register
-    /// and every register that may own a value.
+    /// Per instruction: every live register and every register that may own a value.
     pub(super) published: Vec<Vec<bool>>,
     pub(super) unwind: Vec<Vec<bool>>,
-    /// Whether this is a direct call's entry, which returns its result in
-    /// machine registers and marks every other exit with an opaque tag.
+    /// A direct entry returns its result in machine registers and marks every other exit with an opaque tag.
     pub(super) direct_entry: bool,
     pub(super) handoffs: RefCell<Vec<usize>>,
 }
@@ -117,7 +115,6 @@ impl NativeRegisters {
         }
     }
 
-    /// Hands a direct call's frame to its body's resumable entry at `pc`.
     pub(super) fn handoff_if(
         &self,
         builder: &mut FunctionBuilder<'_>,
@@ -238,7 +235,7 @@ impl NativeRegisters {
         }
     }
 
-    /// Returns a direct call's result with its tag, and the fuel left above it.
+    /// The fuel left travels above the tag.
     pub(super) fn return_value(&self, builder: &mut FunctionBuilder<'_>, value: Value, tag: Value) {
         debug_assert!(self.direct_entry);
         let fuel = self.fuel(builder);
@@ -304,8 +301,6 @@ pub(super) struct NativeRegisterInit<'direct_entry> {
     pub(super) direct_entry: Option<DirectEntry<'direct_entry>>,
 }
 
-/// What a direct call passes its callee: the remaining fuel and each
-/// parameter's value, with its tag unless the parameter's kind fixes it.
 pub(super) struct DirectEntry<'arguments> {
     pub(super) fuel: Value,
     pub(super) arguments: &'arguments [Value],
@@ -314,6 +309,13 @@ pub(super) struct DirectEntry<'arguments> {
 
 pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
+        Op::Assign(..)
+        | Op::Load(..)
+        | Op::Store(..)
+        | Op::CheckPlace(..)
+        | Op::ReadPath(..)
+        | Op::WritePath(..) => place_op_regs(op, program),
+        Op::Call(..) => call_regs(op, program),
         Op::Cleanup(dst, plan) => std::iter::once(dst)
             .chain(
                 program.cleanups[plan as usize]
@@ -322,6 +324,185 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
                     .map(|drop| drop.slot),
             )
             .collect(),
+        Op::Int(dst, _) | Op::Float(dst, _) | Op::Bool(dst, _) | Op::Unit(dst) => vec![dst],
+        Op::AddIntImm(dst, src, _)
+        | Op::SubIntImm(dst, src, _)
+        | Op::MulIntImm(dst, src, _)
+        | Op::DivIntImm(dst, src, _)
+        | Op::RemIntImm(dst, src, _)
+        | Op::NegInt(dst, src)
+        | Op::NegFloat(dst, src)
+        | Op::NumericUnary(dst, src, _)
+        | Op::Not(dst, src) => vec![dst, src],
+        Op::Release(reg) => vec![reg],
+        Op::List(dst, _, 0) => vec![dst],
+        Op::Closure(dst, _, captures) => std::iter::once(dst)
+            .chain(closure_snapshot_regs(program, captures))
+            .collect(),
+        Op::Spawn(dst, src) => vec![dst, src],
+        Op::IterLen(dst, src) => vec![dst, src],
+        Op::IterElem(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            },
+            at,
+        ) => vec![dst, src, at],
+        Op::VariantRef(dst, _, _) => vec![dst],
+        Op::IsVariant(dst, src, _, _) => vec![dst, src],
+        Op::AddInt(dst, a, b)
+        | Op::SubInt(dst, a, b)
+        | Op::MulInt(dst, a, b)
+        | Op::DivInt(dst, a, b)
+        | Op::RemInt(dst, a, b)
+        | Op::AddFloat(dst, a, b)
+        | Op::SubFloat(dst, a, b)
+        | Op::MulFloat(dst, a, b)
+        | Op::DivFloat(dst, a, b)
+        | Op::Numeric(dst, a, b, _)
+        | Op::Eq(dst, a, b)
+        | Op::Ne(dst, a, b)
+        | Op::Lt(dst, a, b)
+        | Op::Le(dst, a, b)
+        | Op::Gt(dst, a, b)
+        | Op::Ge(dst, a, b) => vec![dst, a, b],
+        Op::Jump(_) => Vec::new(),
+        Op::JumpIfFalse(reg, _)
+        | Op::JumpIfTrue(reg, _)
+        | Op::IncrementInt(reg, _)
+        | Op::Return(reg) => vec![reg],
+        Op::JumpIfIntGe(value, limit, _) => vec![value, limit],
+        _ => Vec::new(),
+    }
+}
+
+pub(super) fn is_builtin(program: &Program, id: BuiltinId, kind: &Builtin) -> bool {
+    program
+        .builtins
+        .get(id.0 as usize)
+        .map(|builtin| &builtin.kind)
+        == Some(kind)
+}
+
+pub(super) fn list_push_writeback(program: &Program, writebacks: u32) -> Option<Reg> {
+    let [writeback] = program.writebacks.get(writebacks as usize)?.as_slice() else {
+        return None;
+    };
+    let Root::Local(root) = writeback.source.place.root else {
+        return None;
+    };
+    (writeback.param == 0
+        && writeback.source.mode == OperandMode::Move
+        && path_is_empty(program, writeback.source.place.path))
+    .then_some(root)
+}
+
+pub(super) fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
+    let registers = body.registers as usize;
+    let mut entry = vec![false; registers];
+    for (slot, scalar) in entry
+        .iter_mut()
+        .zip(&body.scalar)
+        .take(body.param_count() as usize)
+    {
+        *slot = !*scalar;
+    }
+    for &reg in &body.cells {
+        entry[reg as usize] = true;
+    }
+    let step = |pc: usize, _: usize, input: &Vec<bool>| {
+        preserved_after(body, program, body.code[pc], input)
+    };
+    let fixpoint = forward(body, entry, step, |_, _, current, incoming| {
+        let mut changed = false;
+        for (slot, incoming) in current.iter_mut().zip(incoming) {
+            changed |= *incoming && !*slot;
+            *slot |= *incoming;
+        }
+        changed
+    });
+    let mut states: Vec<Vec<bool>> = fixpoint
+        .states(step)
+        .into_iter()
+        .map(|state| state.unwrap_or_else(|| vec![false; registers]))
+        .collect();
+    for state in &mut states {
+        for &reg in &body.cells {
+            state[reg as usize] = true;
+        }
+    }
+    states
+}
+
+/// Parameters and assignments, less what an instruction consumes.
+pub(super) fn initialized_registers(body: &Body, program: &Program) -> Vec<Option<Vec<bool>>> {
+    let mut entry = vec![false; body.registers as usize];
+    entry[..body.param_count() as usize].fill(true);
+    let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
+        let op = body.code[pc];
+        let mut output = input.clone();
+        for reg in kills(op, program) {
+            output[reg as usize] = false;
+        }
+        if let Some(dst) = op.assigned_reg() {
+            output[dst as usize] = true;
+        }
+        output
+    };
+    let join = |_: usize, _: bool, current: &mut Vec<bool>, incoming: &Vec<bool>| {
+        let mut changed = false;
+        for (current, incoming) in current.iter_mut().zip(incoming) {
+            changed |= *current && !*incoming;
+            *current &= *incoming;
+        }
+        changed
+    };
+    forward(body, entry, transfer, join).states(transfer)
+}
+
+pub(super) fn abnormal_cleanup_publication(
+    body: &Body,
+    program: &Program,
+    owners: &[Vec<bool>],
+    initialized: &[Option<Vec<bool>>],
+) -> Result<Vec<Vec<bool>>, String> {
+    let mut publication = owners.to_vec();
+    for (pc, state) in initialized.iter().enumerate() {
+        let Some(state) = state else { continue };
+        let plan = body
+            .unwind
+            .get(pc)
+            .and_then(|&plan| program.cleanups.get(plan as usize))
+            .ok_or_else(|| format!("instruction {pc} has no declared unwind plan"))?;
+        for vacancy in &plan.vacancies {
+            let path = program
+                .paths
+                .get(vacancy.path as usize)
+                .ok_or_else(|| format!("instruction {pc} has no declared vacancy path"))?;
+            for projection in path {
+                let reg = match *projection {
+                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => reg as usize,
+                    Proj::Field(_) => continue,
+                };
+                if state.get(reg) != Some(&true) {
+                    return Err(format!(
+                        "instruction {pc} vacancy operand {reg} is not initialized"
+                    ));
+                }
+                publication[pc][reg] = true;
+            }
+        }
+    }
+    Ok(publication)
+}
+
+fn place_op_regs(op: Op, program: &Program) -> Vec<Reg> {
+    match op {
         Op::Load(
             dst,
             Operand {
@@ -336,7 +517,6 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
             .chain(std::iter::once(src))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::Int(dst, _) | Op::Float(dst, _) | Op::Bool(dst, _) | Op::Unit(dst) => vec![dst],
         Op::Assign(
             dst,
             Operand {
@@ -347,17 +527,7 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
                     },
                 mode: OperandMode::Copy | OperandMode::Move,
             },
-        )
-        | Op::AddIntImm(dst, src, _)
-        | Op::SubIntImm(dst, src, _)
-        | Op::MulIntImm(dst, src, _)
-        | Op::DivIntImm(dst, src, _)
-        | Op::RemIntImm(dst, src, _)
-        | Op::NegInt(dst, src)
-        | Op::NegFloat(dst, src)
-        | Op::NumericUnary(dst, src, _)
-        | Op::Not(dst, src) => vec![dst, src],
-        Op::Release(reg) => vec![reg],
+        ) => vec![dst, src],
         Op::Load(
             dst,
             Operand {
@@ -428,51 +598,12 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
             .chain(std::iter::once(value))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::List(dst, _, 0) => vec![dst],
-        Op::Closure(dst, _, captures) => std::iter::once(dst)
-            .chain(
-                program
-                    .captures
-                    .get(captures as usize)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|source| match source {
-                        CaptureSrc::Snapshot(Operand {
-                            place:
-                                Place {
-                                    root: Root::Local(reg),
-                                    path: 0,
-                                },
-                            mode: OperandMode::Copy,
-                        })
-                        | CaptureSrc::Snapshot(Operand {
-                            place:
-                                Place {
-                                    root: Root::Local(reg),
-                                    path: 0,
-                                },
-                            mode: OperandMode::Move,
-                        }) => Some(*reg),
-                        _ => None,
-                    }),
-            )
-            .collect(),
-        Op::Spawn(dst, src) => vec![dst, src],
-        Op::IterLen(dst, src) => vec![dst, src],
-        Op::IterElem(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy,
-            },
-            at,
-        ) => vec![dst, src, at],
-        Op::VariantRef(dst, _, _) => vec![dst],
-        Op::IsVariant(dst, src, _, _) => vec![dst, src],
+        _ => Vec::new(),
+    }
+}
+
+fn call_regs(op: Op, program: &Program) -> Vec<Reg> {
+    match op {
         Op::Call(dst, Callee::Struct(_), start, count, 0) => {
             std::iter::once(dst).chain(start..start + count).collect()
         }
@@ -480,11 +611,7 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
             std::iter::once(dst).chain(start..start + count).collect()
         }
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
-            if program
-                .builtins
-                .get(id.0 as usize)
-                .map(|builtin| &builtin.kind)
-                == Some(&Builtin::ListPush) =>
+            if is_builtin(program, id, &Builtin::ListPush) =>
         {
             std::iter::once(dst)
                 .chain(start.checked_add(1))
@@ -495,339 +622,47 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
             .chain(start..start + count)
             .chain(list_push_writeback(program, writebacks))
             .collect(),
-        Op::AddInt(dst, a, b)
-        | Op::SubInt(dst, a, b)
-        | Op::MulInt(dst, a, b)
-        | Op::DivInt(dst, a, b)
-        | Op::RemInt(dst, a, b)
-        | Op::AddFloat(dst, a, b)
-        | Op::SubFloat(dst, a, b)
-        | Op::MulFloat(dst, a, b)
-        | Op::DivFloat(dst, a, b)
-        | Op::Numeric(dst, a, b, _)
-        | Op::Eq(dst, a, b)
-        | Op::Ne(dst, a, b)
-        | Op::Lt(dst, a, b)
-        | Op::Le(dst, a, b)
-        | Op::Gt(dst, a, b)
-        | Op::Ge(dst, a, b) => vec![dst, a, b],
-        Op::Jump(_) => Vec::new(),
-        Op::JumpIfFalse(reg, _)
-        | Op::JumpIfTrue(reg, _)
-        | Op::IncrementInt(reg, _)
-        | Op::Return(reg) => vec![reg],
-        Op::JumpIfIntGe(value, limit, _) => vec![value, limit],
         _ => Vec::new(),
     }
 }
 
-pub(super) fn is_builtin(program: &Program, id: BuiltinId, kind: &Builtin) -> bool {
+fn closure_snapshot_regs(program: &Program, captures: u32) -> impl Iterator<Item = Reg> + '_ {
     program
-        .builtins
-        .get(id.0 as usize)
-        .map(|builtin| &builtin.kind)
-        == Some(kind)
-}
-
-pub(super) fn list_push_writeback(program: &Program, writebacks: u32) -> Option<Reg> {
-    let [writeback] = program.writebacks.get(writebacks as usize)?.as_slice() else {
-        return None;
-    };
-    let Root::Local(root) = writeback.source.place.root else {
-        return None;
-    };
-    (writeback.param == 0
-        && writeback.source.mode == OperandMode::Move
-        && path_is_empty(program, writeback.source.place.path))
-    .then_some(root)
-}
-
-pub(super) fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
-    fn transfer(body: &Body, program: &Program, op: Op, input: &[bool]) -> Vec<bool> {
-        let result = op.assigned_reg().map(|dst| {
-            let owned = match op {
-                Op::Int(..)
-                | Op::Float(..)
-                | Op::Bool(..)
-                | Op::Unit(..)
-                | Op::AddInt(..)
-                | Op::SubInt(..)
-                | Op::MulInt(..)
-                | Op::DivInt(..)
-                | Op::RemInt(..)
-                | Op::AddIntImm(..)
-                | Op::SubIntImm(..)
-                | Op::MulIntImm(..)
-                | Op::DivIntImm(..)
-                | Op::RemIntImm(..)
-                | Op::NegInt(..)
-                | Op::AddFloat(..)
-                | Op::SubFloat(..)
-                | Op::MulFloat(..)
-                | Op::DivFloat(..)
-                | Op::RemFloat(..)
-                | Op::NegFloat(..)
-                | Op::Numeric(..)
-                | Op::NumericUnary(..)
-                | Op::Not(..)
-                | Op::Eq(..)
-                | Op::Ne(..)
-                | Op::Lt(..)
-                | Op::Le(..)
-                | Op::Gt(..)
-                | Op::Ge(..)
-                | Op::IncrementInt(..)
-                | Op::IterLen(..) => false,
-                Op::Assign(
-                    _,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
-                )
-                | Op::Load(
-                    _,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
-                )
-                | Op::Store(
-                    _,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(src),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy | OperandMode::Move,
-                    },
-                ) => input[src as usize],
-                Op::Load(
-                    _,
-                    Operand {
-                        place: Place { path: 0, .. },
-                        mode: OperandMode::Borrow,
-                    },
-                ) => false,
-                _ => !body.scalar[dst as usize],
-            };
-            (dst, owned)
-        });
-        let mut state = input.to_vec();
-        match op {
-            Op::Assign(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            )
-            | Op::Load(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            )
-            | Op::Store(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            ) => state[src as usize] = false,
-            Op::Release(reg) => state[reg as usize] = false,
-            Op::List(_, start, count) | Op::Tuple(_, start, count) => {
-                for reg in start..start + count {
-                    state[reg as usize] = false;
-                }
-            }
-            Op::MapLit(_, start, count, _) => {
-                for reg in start..start + count * 2 {
-                    state[reg as usize] = false;
-                }
-            }
-            Op::Closure(_, _, captures) => {
-                for source in &program.captures[captures as usize] {
-                    if let CaptureSrc::Snapshot(Operand {
-                        place:
-                            Place {
-                                root: Root::Local(reg),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    }) = *source
-                    {
-                        state[reg as usize] = false;
-                    }
-                }
-            }
-            Op::Spawn(_, src) => state[src as usize] = false,
-            Op::Some(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            ) => {
-                state[src as usize] = false;
-            }
-            Op::WritePath(
-                Place { root: _, path: _ },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Move,
-                },
-            ) => state[src as usize] = false,
-            Op::Call(_, Callee::Builtin(id), _, 1, 0)
-                if program
-                    .builtins
-                    .get(id.0 as usize)
-                    .map(|builtin| &builtin.kind)
-                    == Some(&Builtin::TaskJoin) => {}
-            Op::Call(_, _, start, count, writebacks) => {
-                for reg in start..start + count {
-                    state[reg as usize] = false;
-                }
-                for writeback in &program.writebacks[writebacks as usize] {
-                    if let Root::Local(root) = writeback.source.place.root {
-                        state[root as usize] = !body.scalar[root as usize];
-                    }
-                }
-            }
-            _ => {}
-        }
-        if let Some((dst, owned)) = result {
-            state[dst as usize] = owned;
-        }
-        state
-    }
-
-    let registers = body.registers as usize;
-    let mut entry = vec![false; registers];
-    for (slot, scalar) in entry
-        .iter_mut()
-        .zip(&body.scalar)
-        .take(body.param_count() as usize)
-    {
-        *slot = !*scalar;
-    }
-    for &reg in &body.cells {
-        entry[reg as usize] = true;
-    }
-    let step =
-        |pc: usize, _: usize, input: &Vec<bool>| transfer(body, program, body.code[pc], input);
-    let fixpoint = forward(body, entry, step, |_, _, current, incoming| {
-        let mut changed = false;
-        for (slot, incoming) in current.iter_mut().zip(incoming) {
-            changed |= *incoming && !*slot;
-            *slot |= *incoming;
-        }
-        changed
-    });
-    let mut states: Vec<Vec<bool>> = fixpoint
-        .states(step)
+        .captures
+        .get(captures as usize)
         .into_iter()
-        .map(|state| state.unwrap_or_else(|| vec![false; registers]))
-        .collect();
-    for state in &mut states {
-        for &reg in &body.cells {
-            state[reg as usize] = true;
-        }
-    }
-    states
+        .flatten()
+        .filter_map(|source| match source {
+            CaptureSrc::Snapshot(Operand {
+                place:
+                    Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy,
+            })
+            | CaptureSrc::Snapshot(Operand {
+                place:
+                    Place {
+                        root: Root::Local(reg),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            }) => Some(*reg),
+            _ => None,
+        })
 }
 
-/// The registers every path from entry to each instruction leaves holding a
-/// value: parameters and assignments, less what an instruction consumes.
-pub(super) fn initialized_registers(body: &Body, program: &Program) -> Vec<Option<Vec<bool>>> {
-    let mut entry = vec![false; body.registers as usize];
-    entry[..body.param_count() as usize].fill(true);
-    let transfer = |pc: usize, _: usize, input: &Vec<bool>| {
-        let op = body.code[pc];
-        let mut output = input.clone();
-        for reg in kills(op, program) {
-            output[reg as usize] = false;
-        }
-        if let Some(dst) = op.assigned_reg() {
-            output[dst as usize] = true;
-        }
-        output
-    };
-    let join = |_: usize, _: bool, current: &mut Vec<bool>, incoming: &Vec<bool>| {
-        let mut changed = false;
-        for (current, incoming) in current.iter_mut().zip(incoming) {
-            changed |= *current && !*incoming;
-            *current &= *incoming;
-        }
-        changed
-    };
-    forward(body, entry, transfer, join).states(transfer)
-}
-
-pub(super) fn abnormal_cleanup_publication(
-    body: &Body,
-    program: &Program,
-    owners: &[Vec<bool>],
-    initialized: &[Option<Vec<bool>>],
-) -> Result<Vec<Vec<bool>>, String> {
-    let mut publication = owners.to_vec();
-    for (pc, state) in initialized.iter().enumerate() {
-        let Some(state) = state else { continue };
-        let plan = body
-            .unwind
-            .get(pc)
-            .and_then(|&plan| program.cleanups.get(plan as usize))
-            .ok_or_else(|| format!("instruction {pc} has no declared unwind plan"))?;
-        for vacancy in &plan.vacancies {
-            let path = program
-                .paths
-                .get(vacancy.path as usize)
-                .ok_or_else(|| format!("instruction {pc} has no declared vacancy path"))?;
-            for projection in path {
-                let reg = match *projection {
-                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => reg as usize,
-                    Proj::Field(_) => continue,
-                };
-                if state.get(reg) != Some(&true) {
-                    return Err(format!(
-                        "instruction {pc} vacancy operand {reg} is not initialized"
-                    ));
-                }
-                publication[pc][reg] = true;
-            }
-        }
+fn preserved_after(body: &Body, program: &Program, op: Op, input: &[bool]) -> Vec<bool> {
+    let result = op
+        .assigned_reg()
+        .map(|dst| (dst, assignment_owns(body, op, dst, input)));
+    let mut state = input.to_vec();
+    release_consumed(body, program, op, &mut state);
+    if let Some((dst, owned)) = result {
+        state[dst as usize] = owned;
     }
-    Ok(publication)
+    state
 }
 
 fn path_regs(program: &Program, path: u32) -> Option<Vec<Reg>> {
@@ -838,4 +673,184 @@ fn path_regs(program: &Program, path: u32) -> Option<Vec<Reg>> {
             Proj::Field(_) => None,
         })
         .collect()
+}
+
+fn assignment_owns(body: &Body, op: Op, dst: Reg, input: &[bool]) -> bool {
+    match op {
+        Op::Int(..)
+        | Op::Float(..)
+        | Op::Bool(..)
+        | Op::Unit(..)
+        | Op::AddInt(..)
+        | Op::SubInt(..)
+        | Op::MulInt(..)
+        | Op::DivInt(..)
+        | Op::RemInt(..)
+        | Op::AddIntImm(..)
+        | Op::SubIntImm(..)
+        | Op::MulIntImm(..)
+        | Op::DivIntImm(..)
+        | Op::RemIntImm(..)
+        | Op::NegInt(..)
+        | Op::AddFloat(..)
+        | Op::SubFloat(..)
+        | Op::MulFloat(..)
+        | Op::DivFloat(..)
+        | Op::RemFloat(..)
+        | Op::NegFloat(..)
+        | Op::Numeric(..)
+        | Op::NumericUnary(..)
+        | Op::Not(..)
+        | Op::Eq(..)
+        | Op::Ne(..)
+        | Op::Lt(..)
+        | Op::Le(..)
+        | Op::Gt(..)
+        | Op::Ge(..)
+        | Op::IncrementInt(..)
+        | Op::IterLen(..) => false,
+        Op::Assign(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        ) => input[src as usize],
+        Op::Load(
+            _,
+            Operand {
+                place: Place { path: 0, .. },
+                mode: OperandMode::Borrow,
+            },
+        ) => false,
+        _ => !body.scalar[dst as usize],
+    }
+}
+
+fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) {
+    match op {
+        Op::Assign(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => state[src as usize] = false,
+        Op::Release(reg) => state[reg as usize] = false,
+        Op::List(_, start, count) | Op::Tuple(_, start, count) => {
+            for reg in start..start + count {
+                state[reg as usize] = false;
+            }
+        }
+        Op::MapLit(_, start, count, _) => {
+            for reg in start..start + count * 2 {
+                state[reg as usize] = false;
+            }
+        }
+        Op::Closure(_, _, captures) => {
+            for source in &program.captures[captures as usize] {
+                if let CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Local(reg),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                }) = *source
+                {
+                    state[reg as usize] = false;
+                }
+            }
+        }
+        Op::Spawn(_, src) => state[src as usize] = false,
+        Op::Some(
+            _,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => {
+            state[src as usize] = false;
+        }
+        Op::WritePath(
+            Place { root: _, path: _ },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Move,
+            },
+        ) => state[src as usize] = false,
+        Op::Call(_, Callee::Builtin(id), _, 1, 0)
+            if is_builtin(program, id, &Builtin::TaskJoin) => {}
+        Op::Call(_, _, start, count, writebacks) => {
+            for reg in start..start + count {
+                state[reg as usize] = false;
+            }
+            for writeback in &program.writebacks[writebacks as usize] {
+                if let Root::Local(root) = writeback.source.place.root {
+                    state[root as usize] = !body.scalar[root as usize];
+                }
+            }
+        }
+        _ => {}
+    }
 }

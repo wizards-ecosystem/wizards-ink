@@ -12,7 +12,7 @@ pub(super) use trees::{direct_scalar_kind_at, direct_static_tree_body, emit_dire
 use std::collections::HashMap;
 
 use cranelift::codegen::ir::{FuncRef, MemFlagsData};
-use cranelift::prelude::{Block, FloatCC, FunctionBuilder, InstBuilder, IntCC, Value, types};
+use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
 use crate::vm::Program;
 use crate::vm::code::{Body, Mode as OperandMode, Op, Operand, Place, Reg, Root};
@@ -27,10 +27,7 @@ use super::{
     EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_SUCCESS, NativeTrapKind, STATUS_FINISHED,
     STATUS_VM_FALLBACK, ScalarKind,
 };
-use arithmetic::{
-    CheckedOp, FloatOp, emit_checked_imm, emit_checked_int, emit_div, emit_div_imm, emit_equality,
-    emit_float, emit_int_negate, emit_numeric, emit_ordering_op,
-};
+use arithmetic::emit_arithmetic_op;
 use collections::{emit_cleanup, emit_release_register};
 use constructs::{emit_call_op, emit_fused_pair, emit_fused_tree_wrapper, emit_variant_construct};
 use control::{
@@ -50,8 +47,6 @@ pub(super) struct EmitContext<'regs> {
     pub(super) body: &'regs Body,
     pub(super) guarded_lists: &'regs [Option<Reg>],
     pub(super) guarded_borrows: &'regs [bool],
-    /// Registers that can hold the same compact object as another register: a
-    /// parameter, a borrow, or the local a borrow names.
     pub(super) aliasable: &'regs [bool],
     pub(super) sign: &'regs SignFacts,
     pub(super) guards: &'regs RangeGuards,
@@ -68,7 +63,6 @@ pub(super) struct EmitContext<'regs> {
     pub(super) fused_pairs: &'regs [Option<FusedAggregatePair>],
     pub(super) fused_tree_wrappers: &'regs [Option<FusedTreeWrapper>],
     pub(super) fused_list_reads: &'regs [bool],
-    /// Each direct body's direct call entry.
     pub(super) direct_functions: &'regs [Option<FuncRef>],
     /// In a direct call entry, the calls it may still admit inline.
     pub(super) allowance: Option<Value>,
@@ -77,11 +71,7 @@ pub(super) struct EmitContext<'regs> {
     pub(super) direct: bool,
 }
 
-/// Where native control lands: a loop region's guarded entry when the edge
-/// enters that region from outside it, a loop header's preheader when the edge
-/// runs forward to it, and the target's own block otherwise. Every way into a
-/// loop except its back edges meets in the preheader, so the header carries
-/// only what the loop changes.
+/// Every way into a loop except its back edges meets in the preheader, so the header carries only what the loop changes.
 #[derive(Clone, Copy)]
 pub(super) struct Targets<'blocks> {
     pub(super) blocks: &'blocks [Block],
@@ -174,6 +164,75 @@ pub(super) fn emit_op(
     }
 }
 
+pub(super) fn emit_vm_fallback(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    exit: Value,
+    pc: usize,
+) {
+    emit_vm_exit(builder, regs, exit, pc, STATUS_VM_FALLBACK);
+}
+
+pub(super) fn fallback_if(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    condition: Value,
+    exit: Value,
+    pc: usize,
+) {
+    exit_if(builder, regs, condition, exit, pc, STATUS_VM_FALLBACK);
+}
+
+pub(super) fn load_reg(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    reg: Reg,
+) -> Value {
+    regs.value(builder, reg)
+}
+
+pub(super) fn load_tag(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    reg: Reg,
+) -> Value {
+    regs.tag(builder, reg)
+}
+
+pub(super) fn store_tagged(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    reg: Reg,
+    value: Value,
+    tag: Value,
+) {
+    regs.set(builder, reg, value, tag);
+}
+
+pub(super) fn clear_reg(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) {
+    regs.clear(builder, reg);
+}
+
+pub(super) fn store_exit(
+    builder: &mut FunctionBuilder<'_>,
+    exit: Value,
+    offset: i32,
+    value: Value,
+) {
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), value, exit, offset);
+}
+
+pub(super) fn initialized_offset(reg: Reg) -> i32 {
+    register_offset(reg) + size_of::<i64>() as i32
+}
+
+pub(super) fn register_offset(reg: Reg) -> i32 {
+    i32::try_from(reg as i64 * size_of::<i64>() as i64 * 2)
+        .expect("a body register offset fits i32")
+}
+
 fn emit_value_op(
     builder: &mut FunctionBuilder<'_>,
     op: Op,
@@ -263,185 +322,72 @@ fn emit_value_op(
         Op::IsVariant(dst, src, id, variant) => {
             emit_is_variant(builder, context, pc, dst, src, id, variant);
         }
-        Op::AddInt(dst, a, b) => {
-            emit_checked_int(builder, context, pc, dst, (a, b), CheckedOp::Add)
-        }
-        Op::SubInt(dst, a, b) => {
-            emit_checked_int(builder, context, pc, dst, (a, b), CheckedOp::Sub)
-        }
-        Op::MulInt(dst, a, b) => {
-            emit_checked_int(builder, context, pc, dst, (a, b), CheckedOp::Mul)
-        }
-        Op::AddIntImm(dst, src, immediate) => {
-            emit_checked_imm(builder, context, pc, dst, (src, immediate), CheckedOp::Add);
-        }
-        Op::SubIntImm(dst, src, immediate) => {
-            emit_checked_imm(builder, context, pc, dst, (src, immediate), CheckedOp::Sub);
-        }
-        Op::MulIntImm(dst, src, immediate) => {
-            emit_checked_imm(builder, context, pc, dst, (src, immediate), CheckedOp::Mul);
-        }
-        Op::DivInt(dst, a, b) => emit_div(builder, context, pc, dst, (a, b), false),
-        Op::RemInt(dst, a, b) => emit_div(builder, context, pc, dst, (a, b), true),
-        Op::DivIntImm(dst, src, value) => {
-            emit_div_imm(builder, context, pc, dst, (src, value), false);
-        }
-        Op::RemIntImm(dst, src, value) => {
-            emit_div_imm(builder, context, pc, dst, (src, value), true);
-        }
-        Op::NegInt(dst, src) => emit_int_negate(builder, context, pc, dst, src),
-        Op::AddFloat(dst, a, b) => emit_float(builder, context, pc, dst, (a, b), FloatOp::Add),
-        Op::SubFloat(dst, a, b) => emit_float(builder, context, pc, dst, (a, b), FloatOp::Sub),
-        Op::MulFloat(dst, a, b) => emit_float(builder, context, pc, dst, (a, b), FloatOp::Mul),
-        Op::DivFloat(dst, a, b) => emit_float(builder, context, pc, dst, (a, b), FloatOp::Div),
-        Op::NegFloat(dst, src) => {
-            let value = load_float(builder, regs, src);
-            let value = builder.ins().fneg(value);
-            store_float(builder, regs, dst, value);
-        }
-        Op::Numeric(dst, a, b, numeric) => {
-            emit_numeric(builder, context, pc, dst, (a, Some(b)), numeric);
-        }
-        Op::NumericUnary(dst, src, numeric) => {
-            emit_numeric(builder, context, pc, dst, (src, None), numeric);
-        }
-        Op::Not(dst, src) => {
-            let value = load_reg(builder, regs, src);
-            let value = builder.ins().icmp_imm_s(IntCC::Equal, value, 0);
-            store_condition(builder, regs, dst, value);
-        }
-        Op::Eq(dst, a, b) | Op::Ne(dst, a, b) => {
-            let value = emit_equality(builder, context, pc, a, b, matches!(op, Op::Ne(..)));
-            store_condition(builder, regs, dst, value);
-        }
-        Op::Lt(dst, a, b) => emit_ordering_op(
-            builder,
-            context,
-            pc,
-            dst,
-            (a, b),
-            (IntCC::SignedLessThan, FloatCC::LessThan),
-        ),
-        Op::Le(dst, a, b) => emit_ordering_op(
-            builder,
-            context,
-            pc,
-            dst,
-            (a, b),
-            (IntCC::SignedLessThanOrEqual, FloatCC::LessThanOrEqual),
-        ),
-        Op::Gt(dst, a, b) => emit_ordering_op(
-            builder,
-            context,
-            pc,
-            dst,
-            (a, b),
-            (IntCC::SignedGreaterThan, FloatCC::GreaterThan),
-        ),
-        Op::Ge(dst, a, b) => emit_ordering_op(
-            builder,
-            context,
-            pc,
-            dst,
-            (a, b),
-            (IntCC::SignedGreaterThanOrEqual, FloatCC::GreaterThanOrEqual),
-        ),
-        _ => return Err(lost_scalar_eligibility(pc)),
+        _ => return emit_arithmetic_op(builder, op, pc, context),
     }
     Ok(())
 }
 
-fn lost_scalar_eligibility(pc: usize) -> String {
-    format!("instruction {pc} lost scalar eligibility")
-}
-
-pub(super) fn emit_vm_fallback(
+fn emit_vm_exit(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
     exit: Value,
     pc: usize,
+    status: u32,
 ) {
-    emit_vm_exit(builder, regs, exit, pc, STATUS_VM_FALLBACK);
+    regs.spill_published(builder, pc);
+    regs.spill_fuel(builder, exit);
+    let pc = builder.ins().iconst(types::I32, pc as i64);
+    store_exit(builder, exit, EXIT_PC, pc);
+    let status = builder.ins().iconst(types::I32, status as i64);
+    store_exit(builder, exit, EXIT_STATUS, status);
+    regs.return_control(builder);
 }
 
-pub(super) fn fallback_if(
+fn exit_if(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
     condition: Value,
     exit: Value,
     pc: usize,
+    status: u32,
 ) {
-    exit_if(builder, regs, condition, exit, pc, STATUS_VM_FALLBACK);
+    let fallback = builder.create_block();
+    let continued = builder.create_block();
+    builder.ins().brif(condition, fallback, &[], continued, &[]);
+    builder.switch_to_block(fallback);
+    emit_vm_exit(builder, regs, exit, pc, status);
+    builder.switch_to_block(continued);
 }
 
-pub(super) fn load_reg(
+fn store_constant(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
     reg: Reg,
-) -> Value {
-    regs.value(builder, reg)
-}
-
-pub(super) fn load_tag(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    reg: Reg,
-) -> Value {
-    regs.tag(builder, reg)
-}
-
-pub(super) fn store_tagged(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    reg: Reg,
-    value: Value,
-    tag: Value,
+    value: i64,
+    kind: ScalarKind,
 ) {
-    regs.set(builder, reg, value, tag);
+    let value = builder.ins().iconst(types::I64, value);
+    store_reg(builder, regs, reg, value, kind);
 }
 
-pub(super) fn clear_reg(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) {
-    regs.clear(builder, reg);
-}
-
-pub(super) fn store_exit(
+fn emit_state_helper_call(
     builder: &mut FunctionBuilder<'_>,
-    exit: Value,
-    offset: i32,
-    value: Value,
-) {
-    builder
-        .ins()
-        .store(MemFlagsData::trusted(), value, exit, offset);
-}
-
-pub(super) fn initialized_offset(reg: Reg) -> i32 {
-    register_offset(reg) + size_of::<i64>() as i32
-}
-
-pub(super) fn register_offset(reg: Reg) -> i32 {
-    i32::try_from(reg as i64 * size_of::<i64>() as i64 * 2)
-        .expect("a body register offset fits i32")
-}
-
-/// Calls a helper that works on the state's own register window. A direct
-/// call's frame lives in its machine window, so there it hands itself to the
-/// resumable entry before anything changes.
-fn emit_helper_call(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
+    context: EmitContext<'_>,
+    pc: usize,
     affected: &[Reg],
     helper: FuncRef,
-    args: &[Value],
-    exit: Value,
-    pc: usize,
+    operands: &[i64],
 ) {
-    if regs.direct_entry {
-        let always = builder.ins().iconst(types::I8, 1);
-        regs.handoff_if(builder, always, exit, pc);
-        return;
-    }
-    emit_register_helper_call(builder, regs, affected, helper, args, exit, pc);
+    let args = helper_args(builder, context.state, operands);
+    emit_helper_call(
+        builder,
+        context.regs,
+        affected,
+        helper,
+        &args,
+        context.exit,
+        pc,
+    );
 }
 
 fn store_reg(
@@ -465,36 +411,45 @@ fn helper_args(builder: &mut FunctionBuilder<'_>, state: Value, operands: &[i64]
     args
 }
 
-/// Calls a helper whose arguments after the state are all `i32` operands.
-fn emit_state_helper_call(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    affected: &[Reg],
-    helper: FuncRef,
-    operands: &[i64],
-) {
-    let args = helper_args(builder, context.state, operands);
-    emit_helper_call(
-        builder,
-        context.regs,
-        affected,
-        helper,
-        &args,
-        context.exit,
-        pc,
-    );
-}
-
-fn store_constant(
+/// A direct call's frame lives in its machine window, so there it hands itself to the resumable entry instead.
+fn emit_helper_call(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
-    reg: Reg,
-    value: i64,
-    kind: ScalarKind,
+    affected: &[Reg],
+    helper: FuncRef,
+    args: &[Value],
+    exit: Value,
+    pc: usize,
 ) {
-    let value = builder.ins().iconst(types::I64, value);
-    store_reg(builder, regs, reg, value, kind);
+    if regs.direct_entry {
+        let always = builder.ins().iconst(types::I8, 1);
+        regs.handoff_if(builder, always, exit, pc);
+        return;
+    }
+    emit_register_helper_call(builder, regs, affected, helper, args, exit, pc);
+}
+
+fn emit_register_helper_call(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    affected: &[Reg],
+    helper: FuncRef,
+    args: &[Value],
+    exit: Value,
+    pc: usize,
+) {
+    regs.spill(builder, affected.iter().copied());
+    let call = builder.ins().call(helper, args);
+    let status = builder.inst_results(call)[0];
+    let failed = builder
+        .ins()
+        .icmp_imm_s(IntCC::NotEqual, status, HELPER_SUCCESS as i64);
+    fallback_if(builder, regs, failed, exit, pc);
+    regs.reload(builder, affected.iter().copied());
+}
+
+fn lost_scalar_eligibility(pc: usize) -> String {
+    format!("instruction {pc} lost scalar eligibility")
 }
 
 fn store_condition(
@@ -543,56 +498,4 @@ fn store_float(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: R
         .ins()
         .bitcast(types::I64, MemFlagsData::new(), value);
     store_reg(builder, regs, reg, bits, ScalarKind::Float);
-}
-
-/// Leaves compiled code for the VM to run `pc`, with `status` saying why.
-fn emit_vm_exit(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
-    pc: usize,
-    status: u32,
-) {
-    regs.spill_published(builder, pc);
-    regs.spill_fuel(builder, exit);
-    let pc = builder.ins().iconst(types::I32, pc as i64);
-    store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, status as i64);
-    store_exit(builder, exit, EXIT_STATUS, status);
-    regs.return_control(builder);
-}
-
-fn exit_if(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    condition: Value,
-    exit: Value,
-    pc: usize,
-    status: u32,
-) {
-    let fallback = builder.create_block();
-    let continued = builder.create_block();
-    builder.ins().brif(condition, fallback, &[], continued, &[]);
-    builder.switch_to_block(fallback);
-    emit_vm_exit(builder, regs, exit, pc, status);
-    builder.switch_to_block(continued);
-}
-
-fn emit_register_helper_call(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    affected: &[Reg],
-    helper: FuncRef,
-    args: &[Value],
-    exit: Value,
-    pc: usize,
-) {
-    regs.spill(builder, affected.iter().copied());
-    let call = builder.ins().call(helper, args);
-    let status = builder.inst_results(call)[0];
-    let failed = builder
-        .ins()
-        .icmp_imm_s(IntCC::NotEqual, status, HELPER_SUCCESS as i64);
-    fallback_if(builder, regs, failed, exit, pc);
-    regs.reload(builder, affected.iter().copied());
 }

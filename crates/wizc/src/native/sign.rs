@@ -9,10 +9,7 @@ const UNKNOWN: u64 = u64::MAX;
 const LARGEST: u64 = i64::MAX as u64;
 const RISES_BEFORE_WIDENING: u32 = 3;
 
-/// Per instruction and register: `UNKNOWN`, or `h <= i64::MAX` meaning the
-/// register holds an `Int` in `0..=h` whenever the instruction is reached
-/// without an earlier trap. Kept as the state at each block entry plus the
-/// bounds each instruction inside a block changes.
+/// Per instruction and register: `UNKNOWN`, or `h` meaning an `Int` in `0..=h` whenever reached without an earlier trap.
 pub(super) struct SignFacts {
     leader: Vec<bool>,
     entries: Vec<Option<Vec<u64>>>,
@@ -61,14 +58,12 @@ impl SignFacts {
         self.bound(pc, reg).is_some_and(|bound| bound != UNKNOWN)
     }
 
-    /// `None` at `i64::MAX`, where a consumer's dynamic check costs no more
-    /// than the bound would.
+    /// `None` at `i64::MAX`, where a dynamic check costs no more than the bound.
     pub(super) fn upper_bound_at(&self, pc: usize, reg: Reg) -> Option<u64> {
         self.bound(pc, reg).filter(|bound| *bound < LARGEST)
     }
 
-    /// `None` where pc 0 cannot reach: such a block has no entry state and no
-    /// recorded changes.
+    /// `None` where pc 0 cannot reach.
     fn bound(&self, pc: usize, reg: Reg) -> Option<u64> {
         let mut at = pc;
         while !*self.leader.get(at)? {
@@ -82,8 +77,7 @@ impl SignFacts {
     }
 }
 
-/// Per `JumpIfIntGe(index, limit, _)` site: whether its fall-through edge was
-/// taken with neither register written since, so `index < limit <= i64::MAX`.
+/// Per `JumpIfIntGe` site: whether its fall-through implies `index < limit <= i64::MAX`.
 pub(super) struct RangeGuards {
     sites: Vec<(usize, Reg, Reg)>,
     before: Vec<Option<Vec<bool>>>,
@@ -243,12 +237,12 @@ fn transfer(body: &Body, program: &Program, pc: usize, input: &[u64]) -> Vec<u64
         Op::AddInt(dst, a, b) => {
             state[dst as usize] = bounded(a)
                 .zip(bounded(b))
-                .map_or(UNKNOWN, |(a, b)| saturated(a.checked_add(b)));
+                .map_or(UNKNOWN, |(left, right)| saturated(left.checked_add(right)));
         }
         Op::MulInt(dst, a, b) => {
             state[dst as usize] = bounded(a)
                 .zip(bounded(b))
-                .map_or(UNKNOWN, |(a, b)| saturated(a.checked_mul(b)));
+                .map_or(UNKNOWN, |(left, right)| saturated(left.checked_mul(right)));
         }
         Op::AddIntImm(dst, src, immediate) if immediate >= 0 => {
             state[dst as usize] = bounded(src).map_or(UNKNOWN, |bound| {
@@ -284,8 +278,7 @@ fn transfer(body: &Body, program: &Program, pc: usize, input: &[u64]) -> Vec<u64
     state
 }
 
-/// Only rises over a retreating edge count toward widening, so a merge of
-/// forward edges keeps its larger bound.
+/// Only rises over a retreating edge count toward widening.
 fn join(
     rises: &mut HashMap<(usize, Reg), u32>,
     pc: usize,

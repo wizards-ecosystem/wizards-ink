@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use crate::execution::{CallDepth, CallOwnership, FailureSite, TaskKey};
+use crate::execution::{CallDepth, CallOwnership, DepthRefusal, FailureSite, TaskKey};
 use crate::interp::value::{Heap, TaskResult, Value as GuestValue};
 use crate::vm::code::{BodyId, Reg};
 
@@ -117,17 +117,8 @@ impl NativeProgram {
                         Ok(owner) => state.ownership = Some(CallOwnership::Guest(owner)),
                         Err(refusal) => {
                             state.ownership = Some(CallOwnership::Refused);
-                            let caller = &self.identities[active.0 as usize];
-                            let site = FailureSite::Source {
-                                module: caller.module,
-                                span: self.spans[active.0 as usize][exit.pc as usize],
-                            };
                             return Ok((
-                                NativeChunk::ResourceLimit(refusal.at(
-                                    task,
-                                    site,
-                                    self.identities[target.0 as usize].clone(),
-                                )),
+                                self.refused_call(refusal, task, active, exit.pc, target),
                                 remaining,
                             ));
                         }
@@ -197,11 +188,29 @@ impl NativeProgram {
             return Ok((NativeChunk::Returned(kind.decode(exit.value)), remaining));
         }
     }
+
+    fn refused_call(
+        &self,
+        refusal: DepthRefusal,
+        task: TaskKey,
+        caller: BodyId,
+        pc: u32,
+        target: BodyId,
+    ) -> NativeChunk {
+        let identity = &self.identities[caller.0 as usize];
+        let site = FailureSite::Source {
+            module: identity.module,
+            span: self.spans[caller.0 as usize][pc as usize],
+        };
+        NativeChunk::ResourceLimit(refusal.at(
+            task,
+            site,
+            self.identities[target.0 as usize].clone(),
+        ))
+    }
 }
 
 impl NativeState {
-    /// Whether `window` of `len` slots is one of this entry's direct-call
-    /// windows.
     pub(super) fn is_direct_window(&self, window: *const i64, len: usize) -> bool {
         let base = self.machine_base as usize;
         let Some(bytes) = (window as usize).checked_sub(base) else {
@@ -484,8 +493,7 @@ impl NativeState {
         NativeContinuation { frames }
     }
 
-    /// Gives each frame of a direct call chain that left compiled code the
-    /// permit its inline admission counted, outermost first.
+    /// Outermost first.
     fn admit_staged_calls(&mut self, depth: &mut CallDepth) -> Result<(), String> {
         let inline = std::mem::take(&mut self.inline_calls) as usize;
         if std::mem::take(&mut self.staging_failed) {
@@ -508,8 +516,6 @@ impl NativeState {
         Ok(())
     }
 
-    /// A copy of a register window compiled code handed over: the entry's own
-    /// window, or one of its direct-call windows.
     fn copy_window(&mut self, window: *const i64, registers: u32, root: bool) -> Option<Vec<i64>> {
         let len = usize::try_from(registers).ok()?.checked_mul(2)?;
         if root {
@@ -529,11 +535,7 @@ impl NativeState {
     }
 }
 
-/// Starts a task at a native spawn without leaving compiled code: it reserves
-/// the child's root permit in the child's own call depth, publishes the handle
-/// in `dst`, and leaves the task for the VM to register before it acts on the
-/// chunk. A refused admission starts nothing, and the spawn leaves compiled
-/// code for the VM's ordinary refusal.
+/// A refused admission starts nothing, and the spawn leaves compiled code for the VM's ordinary refusal.
 pub(super) unsafe extern "C" fn start_task(
     state: *mut NativeState,
     dst: u32,
@@ -548,10 +550,7 @@ pub(super) unsafe extern "C" fn start_task(
     state.start_task(dst, src, pc)
 }
 
-/// One frame of a direct call chain that is leaving compiled code, handed
-/// over by its caller after the callee returned without a result. The first
-/// call also hands over the innermost callee; the call from the entry's own
-/// frame completes the chain as the state's call frames.
+/// The first call also hands over the innermost callee; the call from the entry's own frame completes the chain.
 pub(super) unsafe extern "C" fn stage_call(
     state: *mut NativeState,
     caller_window: *const i64,

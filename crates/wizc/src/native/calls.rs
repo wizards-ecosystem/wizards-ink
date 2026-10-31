@@ -9,7 +9,8 @@ use super::emit::{
     EmitContext, clear_reg, direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate,
     fallback_if, load_reg, load_tag, store_exit, store_tagged,
 };
-use super::fusion::DirectConstant;
+use super::fusion::{DirectConstant, DirectGuardedReturn};
+use super::registers::NativeRegisters;
 use super::state::{
     IMMUTABLE_MEMORY, STATE_CALL_ALLOWANCE, STATE_MACHINE_BASE, STATE_STACK_FLOOR, STATE_TREE_VIEW,
     TREE_ENABLED,
@@ -29,11 +30,7 @@ pub(super) struct NativeCall {
     pub target: BodyId,
 }
 
-/// A guest call to a direct body. It runs as a machine call with its
-/// admission counted inline when the call fits the allowance and the stack
-/// budget, leaves fuel after its entry and has a destination that owns
-/// nothing; the trampoline takes every other call. A callee that leaves compiled code hands its frames
-/// over on the way out, so the call continues exactly where it stopped.
+/// A machine call when allowance, stack, fuel and destination permit; otherwise the trampoline.
 pub(super) fn emit_call(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -41,68 +38,19 @@ pub(super) fn emit_call(
     continuation: Block,
 ) {
     let NativeCall {
-        pc,
         dst,
         start,
         count,
         target,
+        ..
     } = call;
     let EmitContext {
         state, regs, exit, ..
     } = context;
     let pointer = builder.func.dfg.value_type(state);
     let kinds = &context.direct_parameter_kinds[target.0 as usize];
-    for (offset, kind) in kinds.iter().copied().enumerate().take(count as usize) {
-        let source = start + offset as Reg;
-        let valid = match kind {
-            DirectParameterKind::Scalar(kind)
-                if direct_scalar_kind_at(context, pc, source) != Some(kind) =>
-            {
-                let tag = load_tag(builder, regs, source);
-                builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag())
-            }
-            DirectParameterKind::Tree => {
-                let tag = load_tag(builder, regs, source);
-                let owned = builder
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
-                let borrowed = builder
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
-                builder.ins().bor(owned, borrowed)
-            }
-            DirectParameterKind::Tagged => {
-                let tag = load_tag(builder, regs, source);
-                let supported = builder.ins().icmp_imm_s(IntCC::NotEqual, tag, SLOT_OPAQUE);
-                let initialized = builder.ins().icmp_imm_s(IntCC::NotEqual, tag, SLOT_UNINIT);
-                builder.ins().band(supported, initialized)
-            }
-            DirectParameterKind::Scalar(_) => continue,
-        };
-        let invalid = builder.ins().icmp_imm_s(IntCC::Equal, valid, 0);
-        fallback_if(builder, regs, invalid, exit, pc);
-    }
-    // A static tree body's direct entry runs only where the arena is on.
-    let arena_known = regs.direct_entry
-        && direct_static_tree_body(
-            regs.body_id,
-            context.direct_parameter_kinds,
-            context.guarded_returns,
-        );
-    if !arena_known
-        && direct_static_tree_body(
-            target,
-            context.direct_parameter_kinds,
-            context.guarded_returns,
-        )
-    {
-        let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
-        let enabled = builder
-            .ins()
-            .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
-        let disabled = builder.ins().icmp_imm_s(IntCC::Equal, enabled, 0);
-        fallback_if(builder, regs, disabled, exit, pc);
-    }
+    emit_argument_checks(builder, context, call);
+    emit_arena_check(builder, context, call);
 
     let allowance = context.allowance.unwrap_or_else(|| {
         builder.ins().load(
@@ -139,65 +87,9 @@ pub(super) fn emit_call(
 
     builder.switch_to_block(machine);
     let remaining = builder.ins().iadd_imm_s(fuel, -1);
-    // A guarded constant return stands for the call only where releasing the
-    // arguments is clearing them; a tagged argument shows that by its tag.
-    let mut cleared = None;
-    for (offset, kind) in kinds.iter().enumerate().take(count as usize) {
-        if *kind != DirectParameterKind::Tagged {
-            continue;
-        }
-        let tag = load_tag(builder, regs, start + offset as Reg);
-        let clears = emit_tag_in(builder, tag, &CLEARED_TAGS);
-        cleared = Some(match cleared {
-            Some(all) => builder.ins().band(all, clears),
-            None => clears,
-        });
-    }
-    for summary in &context.guarded_returns[target.0 as usize] {
-        let next_summary = builder.create_block();
-        for condition in &summary.conditions {
-            let actual = emit_direct_predicate(builder, context, pc, start, condition.predicate);
-            let matches = if condition.expected {
-                actual
-            } else {
-                builder.ins().icmp_imm_s(IntCC::Equal, actual, 0)
-            };
-            let next_condition = builder.create_block();
-            builder
-                .ins()
-                .brif(matches, next_condition, &[], next_summary, &[]);
-            builder.switch_to_block(next_condition);
-        }
-        let (value, tag) = summary_result(summary.result);
-        if let Some(cleared) = cleared {
-            let inline = builder.create_block();
-            let request = builder.create_block();
-            builder.ins().brif(cleared, inline, &[], request, &[]);
-            builder.switch_to_block(request);
-            emit_request(builder, context, call, Some((value, tag)));
-            builder.switch_to_block(inline);
-        }
-        for reg in start..start + count {
-            clear_reg(builder, regs, reg);
-        }
-        let value = builder.ins().iconst(types::I64, value);
-        let tag = builder.ins().iconst(types::I64, tag);
-        store_tagged(builder, regs, dst, value, tag);
-        regs.set_fuel(builder, remaining);
-        builder.ins().jump(continuation, &[]);
-        builder.switch_to_block(next_summary);
-    }
+    emit_guarded_returns(builder, context, call, continuation, remaining);
 
-    let window = if regs.direct_entry {
-        builder.ins().iadd_imm_s(
-            regs.base,
-            (context.machine_stride * size_of::<i64>()) as i64,
-        )
-    } else {
-        builder
-            .ins()
-            .load(pointer, MemFlagsData::trusted(), state, STATE_MACHINE_BASE)
-    };
+    let window = emit_callee_window(builder, context);
     let allowance = builder.ins().iadd_imm_s(allowance, -1);
     let mut arguments = vec![state, remaining, allowance];
     for (offset, kind) in kinds.iter().enumerate() {
@@ -227,12 +119,210 @@ pub(super) fn emit_call(
     builder.ins().brif(stopped, staged, &[], returned, &[]);
 
     builder.switch_to_block(staged);
-    let mut published = regs.published[pc].clone();
-    if let Some(continuation) = regs.published.get(pc + 1) {
-        for (published, continuation) in published.iter_mut().zip(continuation) {
-            *published |= *continuation;
-        }
+    emit_staged_call(builder, context, call, window);
+
+    builder.switch_to_block(returned);
+    let tag = match (
+        context.program.body(target).result_scalar,
+        context.tree_results[target.0 as usize],
+    ) {
+        (Some(kind), _) => builder
+            .ins()
+            .iconst(types::I64, ScalarKind::from(kind).tag()),
+        (None, true) => builder.ins().iconst(types::I64, SLOT_TREE_OBJECT),
+        (None, false) => tag,
+    };
+    store_tagged(builder, regs, dst, value, tag);
+    regs.set_fuel(builder, left);
+    builder.ins().jump(continuation, &[]);
+}
+
+pub(super) fn emit_owns_heap_value(builder: &mut FunctionBuilder<'_>, tag: Value) -> Value {
+    emit_tag_in(builder, tag, HEAP_OWNED_TAGS)
+}
+
+/// Whether `tag` is one of `tags`, all below 64.
+pub(super) fn emit_tag_in(builder: &mut FunctionBuilder<'_>, tag: Value, tags: &[i64]) -> Value {
+    let mask = tags.iter().fold(0_u64, |mask, tag| mask | 1 << tag);
+    let in_range = builder.ins().icmp_imm_u(IntCC::UnsignedLessThan, tag, 64);
+    let one = builder.ins().iconst(types::I64, 1);
+    let bit = builder.ins().ishl(one, tag);
+    let hit = builder.ins().band_imm_u(bit, mask as i64);
+    let hit = builder.ins().icmp_imm_s(IntCC::NotEqual, hit, 0);
+    builder.ins().band(in_range, hit)
+}
+
+fn emit_argument_checks(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    call: NativeCall,
+) {
+    let NativeCall {
+        pc,
+        start,
+        count,
+        target,
+        ..
+    } = call;
+    let EmitContext { regs, exit, .. } = context;
+    let kinds = &context.direct_parameter_kinds[target.0 as usize];
+    for (offset, kind) in kinds.iter().copied().enumerate().take(count as usize) {
+        let source = start + offset as Reg;
+        let valid = match kind {
+            DirectParameterKind::Scalar(kind)
+                if direct_scalar_kind_at(context, pc, source) != Some(kind) =>
+            {
+                let tag = load_tag(builder, regs, source);
+                builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag())
+            }
+            DirectParameterKind::Tree => {
+                let tag = load_tag(builder, regs, source);
+                let owned = builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
+                let borrowed = builder
+                    .ins()
+                    .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
+                builder.ins().bor(owned, borrowed)
+            }
+            DirectParameterKind::Tagged => {
+                let tag = load_tag(builder, regs, source);
+                let supported = builder.ins().icmp_imm_s(IntCC::NotEqual, tag, SLOT_OPAQUE);
+                let initialized = builder.ins().icmp_imm_s(IntCC::NotEqual, tag, SLOT_UNINIT);
+                builder.ins().band(supported, initialized)
+            }
+            DirectParameterKind::Scalar(_) => continue,
+        };
+        let invalid = builder.ins().icmp_imm_s(IntCC::Equal, valid, 0);
+        fallback_if(builder, regs, invalid, exit, pc);
     }
+}
+
+fn emit_arena_check(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>, call: NativeCall) {
+    let NativeCall { pc, target, .. } = call;
+    let EmitContext {
+        state, regs, exit, ..
+    } = context;
+    // A static tree body's direct entry runs only where the arena is on.
+    let arena_known = regs.direct_entry
+        && direct_static_tree_body(
+            regs.body_id,
+            context.direct_parameter_kinds,
+            context.guarded_returns,
+        );
+    if !arena_known
+        && direct_static_tree_body(
+            target,
+            context.direct_parameter_kinds,
+            context.guarded_returns,
+        )
+    {
+        let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
+        let enabled = builder
+            .ins()
+            .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
+        let disabled = builder.ins().icmp_imm_s(IntCC::Equal, enabled, 0);
+        fallback_if(builder, regs, disabled, exit, pc);
+    }
+}
+
+fn emit_trampoline_call(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    call: NativeCall,
+) {
+    for summary in &context.guarded_returns[call.target.0 as usize] {
+        let next_summary = builder.create_block();
+        emit_summary_conditions(builder, context, call, summary, next_summary);
+        emit_request(builder, context, call, Some(summary_result(summary.result)));
+        builder.switch_to_block(next_summary);
+    }
+    emit_request(builder, context, call, None);
+}
+
+fn emit_guarded_returns(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    call: NativeCall,
+    continuation: Block,
+    remaining: Value,
+) {
+    let NativeCall {
+        dst,
+        start,
+        count,
+        target,
+        ..
+    } = call;
+    let regs = context.regs;
+    let kinds = &context.direct_parameter_kinds[target.0 as usize];
+    // A guarded constant return stands for the call only where releasing the arguments only clears them.
+    let mut cleared = None;
+    for (offset, kind) in kinds.iter().enumerate().take(count as usize) {
+        if *kind != DirectParameterKind::Tagged {
+            continue;
+        }
+        let tag = load_tag(builder, regs, start + offset as Reg);
+        let clears = emit_tag_in(builder, tag, &CLEARED_TAGS);
+        cleared = Some(match cleared {
+            Some(all) => builder.ins().band(all, clears),
+            None => clears,
+        });
+    }
+    for summary in &context.guarded_returns[target.0 as usize] {
+        let next_summary = builder.create_block();
+        emit_summary_conditions(builder, context, call, summary, next_summary);
+        let (value, tag) = summary_result(summary.result);
+        if let Some(cleared) = cleared {
+            let inline = builder.create_block();
+            let request = builder.create_block();
+            builder.ins().brif(cleared, inline, &[], request, &[]);
+            builder.switch_to_block(request);
+            emit_request(builder, context, call, Some((value, tag)));
+            builder.switch_to_block(inline);
+        }
+        for reg in start..start + count {
+            clear_reg(builder, regs, reg);
+        }
+        let value = builder.ins().iconst(types::I64, value);
+        let tag = builder.ins().iconst(types::I64, tag);
+        store_tagged(builder, regs, dst, value, tag);
+        regs.set_fuel(builder, remaining);
+        builder.ins().jump(continuation, &[]);
+        builder.switch_to_block(next_summary);
+    }
+}
+
+fn emit_callee_window(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>) -> Value {
+    let EmitContext { state, regs, .. } = context;
+    let pointer = builder.func.dfg.value_type(state);
+    if regs.direct_entry {
+        builder.ins().iadd_imm_s(
+            regs.base,
+            (context.machine_stride * size_of::<i64>()) as i64,
+        )
+    } else {
+        builder
+            .ins()
+            .load(pointer, MemFlagsData::trusted(), state, STATE_MACHINE_BASE)
+    }
+}
+
+fn emit_staged_call(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    call: NativeCall,
+    window: Value,
+) {
+    let NativeCall {
+        pc,
+        dst,
+        start,
+        count,
+        target,
+    } = call;
+    let EmitContext { state, regs, .. } = context;
+    let published = published_across_call(regs, pc);
     regs.spill_live(builder, &published);
     let arguments = [
         state,
@@ -256,75 +346,28 @@ pub(super) fn emit_call(
     ];
     builder.ins().call(context.helpers.stage_call, &arguments);
     regs.return_control(builder);
-
-    builder.switch_to_block(returned);
-    let tag = match (
-        context.program.body(target).result_scalar,
-        context.tree_results[target.0 as usize],
-    ) {
-        (Some(kind), _) => builder
-            .ins()
-            .iconst(types::I64, ScalarKind::from(kind).tag()),
-        (None, true) => builder.ins().iconst(types::I64, SLOT_TREE_OBJECT),
-        (None, false) => tag,
-    };
-    store_tagged(builder, regs, dst, value, tag);
-    regs.set_fuel(builder, left);
-    builder.ins().jump(continuation, &[]);
 }
 
-/// Whether a tag names a value the state must release.
-pub(super) fn emit_owns_heap_value(builder: &mut FunctionBuilder<'_>, tag: Value) -> Value {
-    emit_tag_in(builder, tag, HEAP_OWNED_TAGS)
-}
-
-/// Whether `tag` is one of `tags`, all below 64.
-pub(super) fn emit_tag_in(builder: &mut FunctionBuilder<'_>, tag: Value, tags: &[i64]) -> Value {
-    let mask = tags.iter().fold(0_u64, |mask, tag| mask | 1 << tag);
-    let in_range = builder.ins().icmp_imm_u(IntCC::UnsignedLessThan, tag, 64);
-    let one = builder.ins().iconst(types::I64, 1);
-    let bit = builder.ins().ishl(one, tag);
-    let hit = builder.ins().band_imm_u(bit, mask as i64);
-    let hit = builder.ins().icmp_imm_s(IntCC::NotEqual, hit, 0);
-    builder.ins().band(in_range, hit)
-}
-
-/// Hands the call to the trampoline, with the guarded summary that holds for
-/// its arguments, if any.
-fn emit_trampoline_call(
+fn emit_summary_conditions(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     call: NativeCall,
+    summary: &DirectGuardedReturn,
+    next_summary: Block,
 ) {
-    for summary in &context.guarded_returns[call.target.0 as usize] {
-        let next_summary = builder.create_block();
-        for condition in &summary.conditions {
-            let actual =
-                emit_direct_predicate(builder, context, call.pc, call.start, condition.predicate);
-            let matches = if condition.expected {
-                actual
-            } else {
-                builder.ins().icmp_imm_s(IntCC::Equal, actual, 0)
-            };
-            let next_condition = builder.create_block();
-            builder
-                .ins()
-                .brif(matches, next_condition, &[], next_summary, &[]);
-            builder.switch_to_block(next_condition);
-        }
-        emit_request(builder, context, call, Some(summary_result(summary.result)));
-        builder.switch_to_block(next_summary);
-    }
-    emit_request(builder, context, call, None);
-}
-
-fn summary_result(result: DirectConstant) -> (i64, i64) {
-    match result {
-        DirectConstant::Scalar(value) => (value.bits(), value.kind().tag()),
-        DirectConstant::EmptyTree(schema) => (
-            TreeAggregate::encode_handle(u32::MAX, schema),
-            SLOT_TREE_OBJECT,
-        ),
+    for condition in &summary.conditions {
+        let actual =
+            emit_direct_predicate(builder, context, call.pc, call.start, condition.predicate);
+        let matches = if condition.expected {
+            actual
+        } else {
+            builder.ins().icmp_imm_s(IntCC::Equal, actual, 0)
+        };
+        let next_condition = builder.create_block();
+        builder
+            .ins()
+            .brif(matches, next_condition, &[], next_summary, &[]);
+        builder.switch_to_block(next_condition);
     }
 }
 
@@ -342,12 +385,7 @@ fn emit_request(
         target,
     } = call;
     let EmitContext { regs, exit, .. } = context;
-    let mut live = regs.published[pc].clone();
-    if let Some(continuation) = regs.published.get(pc + 1) {
-        for (live, continuation) in live.iter_mut().zip(continuation) {
-            *live |= *continuation;
-        }
-    }
+    let mut live = published_across_call(regs, pc);
     live[start as usize..(start + count) as usize].fill(true);
     regs.spill_live(builder, &live);
     regs.spill_fuel(builder, exit);
@@ -367,4 +405,24 @@ fn emit_request(
         store_exit(builder, exit, offset, value);
     }
     regs.return_control(builder);
+}
+
+fn summary_result(result: DirectConstant) -> (i64, i64) {
+    match result {
+        DirectConstant::Scalar(value) => (value.bits(), value.kind().tag()),
+        DirectConstant::EmptyTree(schema) => (
+            TreeAggregate::encode_handle(u32::MAX, schema),
+            SLOT_TREE_OBJECT,
+        ),
+    }
+}
+
+fn published_across_call(regs: &NativeRegisters, pc: usize) -> Vec<bool> {
+    let mut published = regs.published[pc].clone();
+    if let Some(continuation) = regs.published.get(pc + 1) {
+        for (published, continuation) in published.iter_mut().zip(continuation) {
+            *published |= *continuation;
+        }
+    }
+    published
 }

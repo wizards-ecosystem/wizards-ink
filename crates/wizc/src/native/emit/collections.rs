@@ -1,5 +1,5 @@
 use cranelift::codegen::ir::MemFlagsData;
-use cranelift::prelude::{FunctionBuilder, InstBuilder, IntCC, Type, Value, types};
+use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Type, Value, types};
 
 use crate::native::calls::emit_tag_in;
 use crate::native::dataflow::unique_reaching_assignment;
@@ -22,6 +22,26 @@ use super::{
     EmitContext, clear_reg, emit_state_helper_call, exit_if, fallback_if, load_reg, load_tag,
     store_reg, store_tagged,
 };
+
+#[derive(Clone, Copy)]
+struct BorrowClasses {
+    object_like: Value,
+    int_list: Value,
+    shared_int_list: Value,
+    int_map: Value,
+    shared_map: Value,
+    packed: Value,
+    shared_packed: Value,
+    tree: Value,
+}
+
+struct MapAppend {
+    view: Value,
+    len: Value,
+    entry: Value,
+    key: Value,
+    value: Reg,
+}
 
 pub(super) fn emit_clone_object(
     builder: &mut FunctionBuilder<'_>,
@@ -55,109 +75,17 @@ pub(super) fn borrow_reg(
     let unsupported = builder.ins().bor(uninitialized, opaque);
     fallback_if(builder, regs, unsupported, exit, pc);
 
-    let object = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OBJECT);
-    let borrowed = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_BORROWED);
-    let int_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_OBJECT);
-    let int_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_BORROWED);
-    let shared_int_object =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
-    let shared_int_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_BORROWED);
-    let map_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_OBJECT);
-    let map_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_BORROWED);
-    let shared_map_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_MAP_OBJECT);
-    let shared_map_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_MAP_BORROWED);
-    let packed_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_PACKED_OBJECT);
-    let packed_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_PACKED_BORROWED);
-    let shared_packed_object =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_PACKED_OBJECT);
-    let shared_packed_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_PACKED_BORROWED);
-    let tree_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
-    let tree_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
-    let object_like = builder.ins().bor(object, borrowed);
-    let int_list = builder.ins().bor(int_object, int_borrowed);
-    let shared_int_list = builder.ins().bor(shared_int_object, shared_int_borrowed);
-    let int_list = builder.ins().bor(int_list, shared_int_list);
-    let object_like = builder.ins().bor(object_like, int_list);
-    let int_map = builder.ins().bor(map_object, map_borrowed);
-    let shared_map = builder.ins().bor(shared_map_object, shared_map_borrowed);
-    let int_map = builder.ins().bor(int_map, shared_map);
-    let object_like = builder.ins().bor(object_like, int_map);
-    let packed = builder.ins().bor(packed_object, packed_borrowed);
-    let shared_packed = builder
-        .ins()
-        .bor(shared_packed_object, shared_packed_borrowed);
-    let packed = builder.ins().bor(packed, shared_packed);
-    let object_like = builder.ins().bor(object_like, packed);
-    let tree = builder.ins().bor(tree_object, tree_borrowed);
-    let object_like = builder.ins().bor(object_like, tree);
+    let classes = classify_borrow_source(builder, tag);
     let objects = builder.create_block();
     let scalars = builder.create_block();
     let joined = builder.create_block();
-    builder.ins().brif(object_like, objects, &[], scalars, &[]);
+    builder
+        .ins()
+        .brif(classes.object_like, objects, &[], scalars, &[]);
 
     builder.switch_to_block(objects);
     let handle = load_reg(builder, regs, src);
-    let borrowed = builder.ins().iconst(types::I64, SLOT_BORROWED);
-    let int_borrowed = builder.ins().iconst(types::I64, SLOT_INT_LIST_BORROWED);
-    let shared_int_borrowed = builder
-        .ins()
-        .iconst(types::I64, SLOT_SHARED_INT_LIST_BORROWED);
-    let map_borrowed_tag = builder.ins().iconst(types::I64, SLOT_INT_MAP_BORROWED);
-    let shared_map_borrowed_tag = builder
-        .ins()
-        .iconst(types::I64, SLOT_SHARED_INT_MAP_BORROWED);
-    let packed_borrowed_tag = builder.ins().iconst(types::I64, SLOT_PACKED_BORROWED);
-    let shared_packed_borrowed_tag = builder
-        .ins()
-        .iconst(types::I64, SLOT_SHARED_PACKED_BORROWED);
-    let tree_borrowed_tag = builder.ins().iconst(types::I64, SLOT_TREE_BORROWED);
-    let int_borrowed = builder
-        .ins()
-        .select(shared_int_list, shared_int_borrowed, int_borrowed);
-    let borrowed = builder.ins().select(int_list, int_borrowed, borrowed);
-    let map_borrowed_tag =
-        builder
-            .ins()
-            .select(shared_map, shared_map_borrowed_tag, map_borrowed_tag);
-    let borrowed = builder.ins().select(int_map, map_borrowed_tag, borrowed);
-    let packed_borrowed_tag = builder.ins().select(
-        shared_packed,
-        shared_packed_borrowed_tag,
-        packed_borrowed_tag,
-    );
-    let borrowed = builder.ins().select(packed, packed_borrowed_tag, borrowed);
-    let borrowed = builder.ins().select(tree, tree_borrowed_tag, borrowed);
+    let borrowed = emit_borrowed_tag(builder, classes);
     store_tagged(builder, regs, dst, handle, borrowed);
     builder.ins().jump(joined, &[]);
 
@@ -169,8 +97,7 @@ pub(super) fn borrow_reg(
     builder.switch_to_block(joined);
 }
 
-/// A loop region's guard: the owner holds an integer list, shared or not, of at
-/// least the length the region's accesses need.
+/// The owner holds an integer list, shared or not, of at least the length the accesses need.
 pub(crate) fn emit_int_list_guard(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -250,38 +177,6 @@ pub(super) fn emit_int_list_check(
     let index = resize_integer(builder, index, pointer);
     let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
     (view, builder.ins().iadd(data, offset))
-}
-
-pub(super) fn emit_release_register(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    reg: Reg,
-) {
-    let EmitContext { regs, helpers, .. } = context;
-    if direct_scalar_kind_at(context, pc, reg).is_some()
-        || (context.guarded_borrows.contains(&true)
-            && unique_reaching_assignment(context.body, context.program, pc, reg)
-                .is_some_and(|(at, _)| context.guarded_borrows[at]))
-    {
-        clear_reg(builder, regs, reg);
-        return;
-    }
-    let tag = load_tag(builder, regs, reg);
-    let cleared = emit_tag_in(builder, tag, &CLEARED_TAGS);
-    let borrowed = emit_tag_in(builder, tag, &BORROWED_TAGS);
-    let cleared = builder.ins().bor(cleared, borrowed);
-    let fast = builder.create_block();
-    let slow = builder.create_block();
-    let joined = builder.create_block();
-    builder.ins().brif(cleared, fast, &[], slow, &[]);
-    builder.switch_to_block(fast);
-    clear_reg(builder, regs, reg);
-    builder.ins().jump(joined, &[]);
-    builder.switch_to_block(slow);
-    emit_state_helper_call(builder, context, pc, &[reg], helpers.release, &[reg as i64]);
-    builder.ins().jump(joined, &[]);
-    builder.switch_to_block(joined);
 }
 
 pub(super) fn emit_int_list_read(
@@ -420,8 +315,7 @@ pub(super) fn emit_int_list_write(
         );
         builder.ins().jump(joined, &[]);
     };
-    // The guard licenses the bounds; whether the list is shared is the
-    // owner's own tag, which every helper that can share it reloads.
+    // The guard licenses the bounds; sharing is the owner's tag, which every helper that can share it reloads.
     if let Some(owner) = guarded_lists[pc] {
         let tag = load_tag(builder, regs, owner);
         let unique = builder
@@ -585,35 +479,18 @@ pub(super) fn emit_int_map_write(
     );
     builder.ins().jump(fast_done, &[]);
 
-    builder.switch_to_block(append);
-    let capacity = builder
-        .ins()
-        .load(types::I64, MemFlagsData::trusted(), view, VIEW_CAPACITY);
-    let has_capacity = builder.ins().icmp(IntCC::UnsignedLessThan, len, capacity);
-    builder
-        .ins()
-        .brif(has_capacity, append_ready, &[], slow, &[]);
-
-    builder.switch_to_block(append_ready);
-    builder
-        .ins()
-        .store(MemFlagsData::trusted(), key_value, entry, 0);
-    let new_value = load_reg(builder, regs, value);
-    builder.ins().store(
-        MemFlagsData::trusted(),
-        new_value,
-        entry,
-        size_of::<i64>() as i32,
+    emit_map_append(
+        builder,
+        regs,
+        MapAppend {
+            view,
+            len,
+            entry,
+            key: key_value,
+            value,
+        },
+        [append, append_ready, slow, fast_done],
     );
-    let next_len = builder.ins().iadd_imm_s(len, 1);
-    builder
-        .ins()
-        .store(MemFlagsData::trusted(), next_len, view, VIEW_LEN);
-    let dirty = builder.ins().iconst(types::I64, 1);
-    builder
-        .ins()
-        .store(MemFlagsData::trusted(), dirty, view, VIEW_DIRTY);
-    builder.ins().jump(fast_done, &[]);
 
     builder.switch_to_block(fast_done);
     clear_reg(builder, regs, value);
@@ -736,10 +613,65 @@ pub(super) fn resize_integer(builder: &mut FunctionBuilder<'_>, value: Value, ty
     }
 }
 
-/// The registers a helper call must publish and read back when it may change
-/// whether the compact object in one of `operands` is shared: the operands,
-/// and every live register that can hold the same object, which the helper
-/// retags in memory.
+pub(super) fn emit_cleanup(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    plan: u32,
+) {
+    let EmitContext {
+        regs,
+        exit,
+        program,
+        ..
+    } = context;
+    for drop in &program.cleanups[plan as usize].entries {
+        let tag = load_tag(builder, regs, drop.slot);
+        let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
+        fallback_if(builder, regs, opaque, exit, pc);
+    }
+    for drop in &program.cleanups[plan as usize].entries {
+        emit_release_register(builder, context, pc, drop.slot);
+    }
+    let zero = builder.ins().iconst(types::I64, 0);
+    store_reg(builder, regs, dst, zero, ScalarKind::Unit);
+    store_reg(builder, regs, dst, zero, ScalarKind::Unit);
+}
+
+pub(super) fn emit_release_register(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    reg: Reg,
+) {
+    let EmitContext { regs, helpers, .. } = context;
+    if direct_scalar_kind_at(context, pc, reg).is_some()
+        || (context.guarded_borrows.contains(&true)
+            && unique_reaching_assignment(context.body, context.program, pc, reg)
+                .is_some_and(|(at, _)| context.guarded_borrows[at]))
+    {
+        clear_reg(builder, regs, reg);
+        return;
+    }
+    let tag = load_tag(builder, regs, reg);
+    let cleared = emit_tag_in(builder, tag, &CLEARED_TAGS);
+    let borrowed = emit_tag_in(builder, tag, &BORROWED_TAGS);
+    let cleared = builder.ins().bor(cleared, borrowed);
+    let fast = builder.create_block();
+    let slow = builder.create_block();
+    let joined = builder.create_block();
+    builder.ins().brif(cleared, fast, &[], slow, &[]);
+    builder.switch_to_block(fast);
+    clear_reg(builder, regs, reg);
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(slow);
+    emit_state_helper_call(builder, context, pc, &[reg], helpers.release, &[reg as i64]);
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(joined);
+}
+
+/// The operands and every live register holding the same object, which the helper retags in memory.
 fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<Reg> {
     let mut affected = operands.to_vec();
     for (reg, live) in context.regs.published[pc].iter().copied().enumerate() {
@@ -749,6 +681,128 @@ fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<
         }
     }
     affected
+}
+
+fn classify_borrow_source(builder: &mut FunctionBuilder<'_>, tag: Value) -> BorrowClasses {
+    let object = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OBJECT);
+    let borrowed = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_BORROWED);
+    let int_object = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_OBJECT);
+    let int_borrowed = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_BORROWED);
+    let shared_int_object =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
+    let shared_int_borrowed =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_BORROWED);
+    let map_object = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_OBJECT);
+    let map_borrowed = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_BORROWED);
+    let shared_map_object = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_MAP_OBJECT);
+    let shared_map_borrowed =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_MAP_BORROWED);
+    let packed_object = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_PACKED_OBJECT);
+    let packed_borrowed = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_PACKED_BORROWED);
+    let shared_packed_object =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_PACKED_OBJECT);
+    let shared_packed_borrowed =
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_PACKED_BORROWED);
+    let tree_object = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
+    let tree_borrowed = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
+    let object_like = builder.ins().bor(object, borrowed);
+    let int_list = builder.ins().bor(int_object, int_borrowed);
+    let shared_int_list = builder.ins().bor(shared_int_object, shared_int_borrowed);
+    let int_list = builder.ins().bor(int_list, shared_int_list);
+    let object_like = builder.ins().bor(object_like, int_list);
+    let int_map = builder.ins().bor(map_object, map_borrowed);
+    let shared_map = builder.ins().bor(shared_map_object, shared_map_borrowed);
+    let int_map = builder.ins().bor(int_map, shared_map);
+    let object_like = builder.ins().bor(object_like, int_map);
+    let packed = builder.ins().bor(packed_object, packed_borrowed);
+    let shared_packed = builder
+        .ins()
+        .bor(shared_packed_object, shared_packed_borrowed);
+    let packed = builder.ins().bor(packed, shared_packed);
+    let object_like = builder.ins().bor(object_like, packed);
+    let tree = builder.ins().bor(tree_object, tree_borrowed);
+    let object_like = builder.ins().bor(object_like, tree);
+    BorrowClasses {
+        object_like,
+        int_list,
+        shared_int_list,
+        int_map,
+        shared_map,
+        packed,
+        shared_packed,
+        tree,
+    }
+}
+
+fn emit_borrowed_tag(builder: &mut FunctionBuilder<'_>, classes: BorrowClasses) -> Value {
+    let BorrowClasses {
+        int_list,
+        shared_int_list,
+        int_map,
+        shared_map,
+        packed,
+        shared_packed,
+        tree,
+        ..
+    } = classes;
+    let borrowed = builder.ins().iconst(types::I64, SLOT_BORROWED);
+    let int_borrowed = builder.ins().iconst(types::I64, SLOT_INT_LIST_BORROWED);
+    let shared_int_borrowed = builder
+        .ins()
+        .iconst(types::I64, SLOT_SHARED_INT_LIST_BORROWED);
+    let map_borrowed_tag = builder.ins().iconst(types::I64, SLOT_INT_MAP_BORROWED);
+    let shared_map_borrowed_tag = builder
+        .ins()
+        .iconst(types::I64, SLOT_SHARED_INT_MAP_BORROWED);
+    let packed_borrowed_tag = builder.ins().iconst(types::I64, SLOT_PACKED_BORROWED);
+    let shared_packed_borrowed_tag = builder
+        .ins()
+        .iconst(types::I64, SLOT_SHARED_PACKED_BORROWED);
+    let tree_borrowed_tag = builder.ins().iconst(types::I64, SLOT_TREE_BORROWED);
+    let int_borrowed = builder
+        .ins()
+        .select(shared_int_list, shared_int_borrowed, int_borrowed);
+    let borrowed = builder.ins().select(int_list, int_borrowed, borrowed);
+    let map_borrowed_tag =
+        builder
+            .ins()
+            .select(shared_map, shared_map_borrowed_tag, map_borrowed_tag);
+    let borrowed = builder.ins().select(int_map, map_borrowed_tag, borrowed);
+    let packed_borrowed_tag = builder.ins().select(
+        shared_packed,
+        shared_packed_borrowed_tag,
+        packed_borrowed_tag,
+    );
+    let borrowed = builder.ins().select(packed, packed_borrowed_tag, borrowed);
+    builder.ins().select(tree, tree_borrowed_tag, borrowed)
 }
 
 fn emit_list_index(
@@ -777,28 +831,45 @@ fn emit_list_index(
     (value, out_of_bounds)
 }
 
-pub(super) fn emit_cleanup(
+fn emit_map_append(
     builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    plan: u32,
+    regs: &NativeRegisters,
+    MapAppend {
+        view,
+        len,
+        entry,
+        key: key_value,
+        value,
+    }: MapAppend,
+    [append, append_ready, slow, fast_done]: [Block; 4],
 ) {
-    let EmitContext {
-        regs,
-        exit,
-        program,
-        ..
-    } = context;
-    for drop in &program.cleanups[plan as usize].entries {
-        let tag = load_tag(builder, regs, drop.slot);
-        let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
-        fallback_if(builder, regs, opaque, exit, pc);
-    }
-    for drop in &program.cleanups[plan as usize].entries {
-        emit_release_register(builder, context, pc, drop.slot);
-    }
-    let zero = builder.ins().iconst(types::I64, 0);
-    store_reg(builder, regs, dst, zero, ScalarKind::Unit);
-    store_reg(builder, regs, dst, zero, ScalarKind::Unit);
+    builder.switch_to_block(append);
+    let capacity = builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), view, VIEW_CAPACITY);
+    let has_capacity = builder.ins().icmp(IntCC::UnsignedLessThan, len, capacity);
+    builder
+        .ins()
+        .brif(has_capacity, append_ready, &[], slow, &[]);
+
+    builder.switch_to_block(append_ready);
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), key_value, entry, 0);
+    let new_value = load_reg(builder, regs, value);
+    builder.ins().store(
+        MemFlagsData::trusted(),
+        new_value,
+        entry,
+        size_of::<i64>() as i32,
+    );
+    let next_len = builder.ins().iadd_imm_s(len, 1);
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), next_len, view, VIEW_LEN);
+    let dirty = builder.ins().iconst(types::I64, 1);
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), dirty, view, VIEW_DIRTY);
+    builder.ins().jump(fast_done, &[]);
 }

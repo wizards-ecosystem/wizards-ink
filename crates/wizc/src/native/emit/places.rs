@@ -112,11 +112,7 @@ pub(super) fn emit_place_op(
             },
         ) if list_index(program, path).is_some() => {
             let index = list_index(program, path).expect("an eligible list element");
-            let (_, element) = emit_int_list_check(builder, context, pc, src, index);
-            let value = builder
-                .ins()
-                .load(types::I64, MemFlagsData::trusted(), element, 0);
-            store_reg(builder, context.regs, dst, value, ScalarKind::Int);
+            emit_list_element_load(builder, context, pc, dst, src, index);
         }
         Op::Load(
             dst,
@@ -132,6 +128,18 @@ pub(super) fn emit_place_op(
         _ => return Err(lost_scalar_eligibility(pc)),
     }
     targets.next(builder, pc)
+}
+
+pub(super) fn emit_scalar_shuffle(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+) {
+    let op = context.body.code[pc];
+    let Some((dst, src, take)) = register_copy(op) else {
+        unreachable!("fused struct projections absorb only register copies, not {op:?}")
+    };
+    copy_reg(builder, context, pc, dst, src, take);
 }
 
 fn register_copy(op: Op) -> Option<(Reg, Reg, bool)> {
@@ -174,115 +182,6 @@ fn register_copy(op: Op) -> Option<(Reg, Reg, bool)> {
         ) => Some((dst, src, mode == OperandMode::Move)),
         _ => None,
     }
-}
-
-fn emit_borrow_load(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    src: Reg,
-) {
-    let EmitContext {
-        regs, exit, kinds, ..
-    } = context;
-    if kinds[src as usize].is_some() {
-        copy_reg(builder, context, pc, dst, src, false);
-    } else if context.guarded_borrows[pc] {
-        let view = load_reg(builder, regs, src);
-        let tag = load_tag(builder, regs, src);
-        let shared = builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
-        let shared_borrowed = builder
-            .ins()
-            .iconst(types::I64, SLOT_SHARED_INT_LIST_BORROWED);
-        let borrowed = builder.ins().iconst(types::I64, SLOT_INT_LIST_BORROWED);
-        let borrowed = builder.ins().select(shared, shared_borrowed, borrowed);
-        store_tagged(builder, regs, dst, view, borrowed);
-    } else {
-        borrow_reg(builder, regs, exit, pc, dst, src);
-    }
-}
-
-fn emit_read_path(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    src: Reg,
-    path: u32,
-) -> Result<(), String> {
-    let program = context.program;
-    if let Some(index) = list_index(program, path) {
-        emit_int_list_read(builder, context, pc, dst, src, index);
-        return Ok(());
-    }
-    let key = map_key(program, path)
-        .ok_or_else(|| format!("instruction {pc} lost map-read eligibility"))?;
-    let option = map_read_option(context.body, pc, dst)
-        .ok_or_else(|| format!("instruction {pc} lost its option result"))?;
-    emit_state_helper_call(
-        builder,
-        context,
-        pc,
-        &[dst, src, key],
-        context.helpers.map_read,
-        &[dst as i64, src as i64, key as i64, option.0 as i64],
-    );
-    Ok(())
-}
-
-fn emit_field_load(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    src: Reg,
-    path: u32,
-    mode: OperandMode,
-) -> Result<(), String> {
-    let regs = context.regs;
-    let fields = field_path(context.program, path)
-        .ok_or_else(|| format!("instruction {pc} lost field eligibility"))?;
-    let [Proj::Field(field)] = fields else {
-        emit_field_path_helper(builder, context, pc, dst, src, path, mode);
-        return Ok(());
-    };
-    let source_tag = load_tag(builder, regs, src);
-    let tree = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_OBJECT);
-    let fast = builder.create_block();
-    let slow = builder.create_block();
-    let joined = builder.create_block();
-    let scalar_schemas = context
-        .tree_schemas
-        .iter()
-        .enumerate()
-        .filter(|(_, schema)| {
-            schema.nested == u32::MAX && *field < schema.fields && schema.scalar_field(*field)
-        })
-        .map(|(schema, _)| schema)
-        .collect::<Vec<_>>();
-    if context.body.scalar_results[pc].is_none() && !scalar_schemas.is_empty() {
-        let tagged = builder.create_block();
-        builder.ins().brif(tree, tagged, &[], slow, &[]);
-        builder.switch_to_block(tagged);
-        let handle = load_reg(builder, regs, src);
-        let scalar = emit_tree_field_is_scalar(builder, context, handle, *field, &scalar_schemas);
-        builder.ins().brif(scalar, slow, &[], fast, &[]);
-    } else {
-        builder.ins().brif(tree, fast, &[], slow, &[]);
-    }
-    builder.switch_to_block(fast);
-    emit_tree_project(builder, context, pc, dst, src, *field);
-    builder.ins().jump(joined, &[]);
-    builder.switch_to_block(slow);
-    emit_field_path_helper(builder, context, pc, dst, src, path, mode);
-    builder.ins().jump(joined, &[]);
-    builder.switch_to_block(joined);
-    Ok(())
 }
 
 fn copy_reg(
@@ -372,6 +271,130 @@ fn copy_reg(
     store_tagged(builder, regs, dst, value, tag);
 }
 
+fn emit_borrow_load(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    src: Reg,
+) {
+    let EmitContext {
+        regs, exit, kinds, ..
+    } = context;
+    if kinds[src as usize].is_some() {
+        copy_reg(builder, context, pc, dst, src, false);
+    } else if context.guarded_borrows[pc] {
+        let view = load_reg(builder, regs, src);
+        let tag = load_tag(builder, regs, src);
+        let shared = builder
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
+        let shared_borrowed = builder
+            .ins()
+            .iconst(types::I64, SLOT_SHARED_INT_LIST_BORROWED);
+        let borrowed = builder.ins().iconst(types::I64, SLOT_INT_LIST_BORROWED);
+        let borrowed = builder.ins().select(shared, shared_borrowed, borrowed);
+        store_tagged(builder, regs, dst, view, borrowed);
+    } else {
+        borrow_reg(builder, regs, exit, pc, dst, src);
+    }
+}
+
+fn emit_read_path(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    src: Reg,
+    path: u32,
+) -> Result<(), String> {
+    let program = context.program;
+    if let Some(index) = list_index(program, path) {
+        emit_int_list_read(builder, context, pc, dst, src, index);
+        return Ok(());
+    }
+    let key = map_key(program, path)
+        .ok_or_else(|| format!("instruction {pc} lost map-read eligibility"))?;
+    let option = map_read_option(context.body, pc, dst)
+        .ok_or_else(|| format!("instruction {pc} lost its option result"))?;
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &[dst, src, key],
+        context.helpers.map_read,
+        &[dst as i64, src as i64, key as i64, option.0 as i64],
+    );
+    Ok(())
+}
+
+fn emit_list_element_load(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    src: Reg,
+    index: Reg,
+) {
+    let (_, element) = emit_int_list_check(builder, context, pc, src, index);
+    let value = builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), element, 0);
+    store_reg(builder, context.regs, dst, value, ScalarKind::Int);
+}
+
+fn emit_field_load(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    src: Reg,
+    path: u32,
+    mode: OperandMode,
+) -> Result<(), String> {
+    let regs = context.regs;
+    let fields = field_path(context.program, path)
+        .ok_or_else(|| format!("instruction {pc} lost field eligibility"))?;
+    let [Proj::Field(field)] = fields else {
+        emit_field_path_helper(builder, context, pc, dst, src, path, mode);
+        return Ok(());
+    };
+    let source_tag = load_tag(builder, regs, src);
+    let tree = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_OBJECT);
+    let fast = builder.create_block();
+    let slow = builder.create_block();
+    let joined = builder.create_block();
+    let scalar_schemas = context
+        .tree_schemas
+        .iter()
+        .enumerate()
+        .filter(|(_, schema)| {
+            schema.nested == u32::MAX && *field < schema.fields && schema.scalar_field(*field)
+        })
+        .map(|(schema, _)| schema)
+        .collect::<Vec<_>>();
+    if context.body.scalar_results[pc].is_none() && !scalar_schemas.is_empty() {
+        let tagged = builder.create_block();
+        builder.ins().brif(tree, tagged, &[], slow, &[]);
+        builder.switch_to_block(tagged);
+        let handle = load_reg(builder, regs, src);
+        let scalar = emit_tree_field_is_scalar(builder, context, handle, *field, &scalar_schemas);
+        builder.ins().brif(scalar, slow, &[], fast, &[]);
+    } else {
+        builder.ins().brif(tree, fast, &[], slow, &[]);
+    }
+    builder.switch_to_block(fast);
+    emit_tree_project(builder, context, pc, dst, src, *field);
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(slow);
+    emit_field_path_helper(builder, context, pc, dst, src, path, mode);
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(joined);
+    Ok(())
+}
+
 fn emit_cloning_copy(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -426,17 +449,4 @@ fn emit_cloning_copy(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
-}
-
-/// The register copy a fused struct projection absorbed, lowered as `emit_place_op` lowers it.
-pub(super) fn emit_scalar_shuffle(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-) {
-    let op = context.body.code[pc];
-    let Some((dst, src, take)) = register_copy(op) else {
-        unreachable!("fused struct projections absorb only register copies, not {op:?}")
-    };
-    copy_reg(builder, context, pc, dst, src, take);
 }

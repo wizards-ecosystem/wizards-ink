@@ -20,6 +20,15 @@ use super::{
     load_reg, load_tag, lost_scalar_eligibility, store_tagged,
 };
 
+#[derive(Clone, Copy)]
+struct PackedAppend {
+    view: Value,
+    view_pointer: Value,
+    len: Value,
+    root: Value,
+    next_len: Value,
+}
+
 pub(super) fn emit_call_op(
     builder: &mut FunctionBuilder<'_>,
     op: Op,
@@ -141,73 +150,6 @@ pub(super) fn emit_variant_construct(
     );
 }
 
-fn emit_struct_construct(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    (start, count): (Reg, u32),
-    id: StructId,
-) {
-    if context.direct {
-        emit_tree_construct(
-            builder,
-            context,
-            pc,
-            dst,
-            start,
-            count,
-            PackedKind::Struct(id),
-        );
-        return;
-    }
-    let affected: Vec<_> = std::iter::once(dst).chain(start..start + count).collect();
-    emit_state_helper_call(
-        builder,
-        context,
-        pc,
-        &affected,
-        context.helpers.construct_struct,
-        &[dst as i64, start as i64, count as i64, id.0 as i64],
-    );
-}
-
-fn emit_fused_struct(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    fused: FusedStruct,
-    (dst, start, count, id): (Reg, Reg, u32, StructId),
-) {
-    debug_assert_eq!(fused.construct, dst);
-    debug_assert_eq!(fused.start, start);
-    debug_assert_eq!(fused.count, count);
-    debug_assert_eq!(fused.id, id);
-    let affected: Vec<_> = [fused.project, fused.construct, fused.local]
-        .into_iter()
-        .chain(start..start + count)
-        .collect();
-    emit_state_helper_call(
-        builder,
-        context,
-        pc,
-        &affected,
-        context.helpers.construct_project,
-        &[
-            fused.project as i64,
-            fused.construct as i64,
-            fused.local as i64,
-            start as i64,
-            count as i64,
-            id.0 as i64,
-            fused.field as i64,
-        ],
-    );
-    if let Some(shuffle) = fused.shuffle {
-        emit_scalar_shuffle(builder, context, shuffle);
-    }
-}
-
 pub(super) fn emit_fused_tree_wrapper(
     builder: &mut FunctionBuilder<'_>,
     pc: usize,
@@ -315,13 +257,71 @@ pub(super) fn emit_fused_pair(
     builder.switch_to_block(joined);
 }
 
-#[derive(Clone, Copy)]
-struct PackedAppend {
-    view: Value,
-    view_pointer: Value,
-    len: Value,
-    root: Value,
-    next_len: Value,
+fn emit_fused_struct(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    fused: FusedStruct,
+    (dst, start, count, id): (Reg, Reg, u32, StructId),
+) {
+    debug_assert_eq!(fused.construct, dst);
+    debug_assert_eq!(fused.start, start);
+    debug_assert_eq!(fused.count, count);
+    debug_assert_eq!(fused.id, id);
+    let affected: Vec<_> = [fused.project, fused.construct, fused.local]
+        .into_iter()
+        .chain(start..start + count)
+        .collect();
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &affected,
+        context.helpers.construct_project,
+        &[
+            fused.project as i64,
+            fused.construct as i64,
+            fused.local as i64,
+            start as i64,
+            count as i64,
+            id.0 as i64,
+            fused.field as i64,
+        ],
+    );
+    if let Some(shuffle) = fused.shuffle {
+        emit_scalar_shuffle(builder, context, shuffle);
+    }
+}
+
+fn emit_struct_construct(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    (start, count): (Reg, u32),
+    id: StructId,
+) {
+    if context.direct {
+        emit_tree_construct(
+            builder,
+            context,
+            pc,
+            dst,
+            start,
+            count,
+            PackedKind::Struct(id),
+        );
+        return;
+    }
+    let affected: Vec<_> = std::iter::once(dst).chain(start..start + count).collect();
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &affected,
+        context.helpers.construct_struct,
+        &[dst as i64, start as i64, count as i64, id.0 as i64],
+    );
 }
 
 fn emit_pair_room_check(

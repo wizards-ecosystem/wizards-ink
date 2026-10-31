@@ -9,6 +9,7 @@ use crate::native::fusion::{DirectConstant, DirectGuardedReturn, DirectPredicate
 use crate::native::helpers::construction_tags;
 use crate::native::preparation::scalar_kind_at;
 use crate::native::regions::guaranteed_tree_value;
+use crate::native::registers::NativeRegisters;
 use crate::native::state::{
     IMMUTABLE_MEMORY, STATE_TREE_VIEW, TREE_ENABLED, TREE_FIELD_CAPACITY, TREE_FIELD_LEN,
     TREE_FIELDS, TREE_SCHEMA_ID, TREE_SCHEMA_NESTED, TREE_SCHEMA_SCALAR_FIELDS, TREE_SCHEMA_TAG,
@@ -34,8 +35,6 @@ pub(crate) fn direct_static_tree_body(
             .any(|summary| matches!(summary.result, DirectConstant::EmptyTree(_)))
 }
 
-/// Whether the tree `handle` names one of `scalar_schemas`, the schemas whose
-/// `field` holds a scalar.
 pub(super) fn emit_tree_field_is_scalar(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -142,20 +141,6 @@ pub(super) fn emit_tree_project(
     builder.switch_to_block(joined);
 }
 
-pub(super) fn emit_tree_is_variant(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    dst: Reg,
-    src: Reg,
-    id: EnumId,
-    variant: u32,
-) {
-    let handle = load_reg(builder, context.regs, src);
-    let matches = emit_tree_variant_match(builder, context, handle, id, variant);
-    let matches = builder.ins().uextend(types::I64, matches);
-    store_reg(builder, context.regs, dst, matches, ScalarKind::Bool);
-}
-
 pub(super) fn emit_field_path_helper(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -224,8 +209,6 @@ pub(super) fn emit_tree_construct_schema(
     let EmitContext {
         state,
         regs,
-        exit,
-        helpers,
         body,
         tree_schemas,
         tree_schema_tags,
@@ -237,7 +220,6 @@ pub(super) fn emit_tree_construct_schema(
         TreeAggregate::storage_schema(tree_schemas, schema).expect("tree storage schema exists");
     let expected_tags = &tree_schema_tags[storage_schema as usize];
     debug_assert_eq!(expected_tags.len(), count as usize);
-    let pointer = builder.func.dfg.value_type(state);
     let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
     let field_len = builder
         .ins()
@@ -285,28 +267,13 @@ pub(super) fn emit_tree_construct_schema(
     builder.ins().brif(fast_enough, fast, &[], slow, &[]);
 
     builder.switch_to_block(fast);
-    let fields = builder
-        .ins()
-        .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS);
-    for (offset, reg) in (start..start + count).enumerate() {
-        let index = builder.ins().iadd_imm_s(field_len, offset as i64);
-        let index = resize_integer(builder, index, pointer);
-        let byte_offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
-        let field = builder.ins().iadd(fields, byte_offset);
-        let value = load_reg(builder, regs, reg);
-        builder
-            .ins()
-            .store(MemFlagsData::trusted(), value, field, 0);
-    }
-    builder.ins().store(
-        MemFlagsData::trusted(),
-        next_field_len,
-        view,
-        TREE_FIELD_LEN,
+    emit_tree_field_stores(
+        builder,
+        regs,
+        (view, field_len, next_field_len),
+        start,
+        count,
     );
-    for reg in start..start + count {
-        clear_reg(builder, regs, reg);
-    }
     let root = if count == 0 {
         builder.ins().iconst(types::I64, u32::MAX as i64)
     } else {
@@ -321,25 +288,7 @@ pub(super) fn emit_tree_construct_schema(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
-    let args = [
-        state,
-        regs.base,
-        builder.ins().iconst(types::I32, body.registers as i64),
-        builder.ins().iconst(types::I32, dst as i64),
-        builder.ins().iconst(types::I32, start as i64),
-        builder.ins().iconst(types::I32, count as i64),
-        builder.ins().iconst(types::I32, schema as i64),
-    ];
-    let affected: Vec<_> = std::iter::once(dst).chain(start..start + count).collect();
-    emit_register_helper_call(
-        builder,
-        regs,
-        &affected,
-        helpers.tree_construct,
-        &args,
-        exit,
-        pc,
-    );
+    emit_tree_construct_helper(builder, context, pc, dst, (start, count), schema);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
@@ -479,6 +428,60 @@ pub(crate) fn direct_scalar_kind_at(
     None
 }
 
+pub(super) fn emit_is_variant(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    src: Reg,
+    id: EnumId,
+    variant: u32,
+) {
+    let regs = context.regs;
+    let source_tag = load_tag(builder, regs, src);
+    let owned = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_OBJECT);
+    let borrowed = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_BORROWED);
+    let tree = builder.ins().bor(owned, borrowed);
+    let fast = builder.create_block();
+    let slow = builder.create_block();
+    let joined = builder.create_block();
+    builder.ins().brif(tree, fast, &[], slow, &[]);
+
+    builder.switch_to_block(fast);
+    emit_tree_is_variant(builder, context, dst, src, id, variant);
+    builder.ins().jump(joined, &[]);
+
+    builder.switch_to_block(slow);
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &[dst, src],
+        context.helpers.is_variant,
+        &[dst as i64, src as i64, id.0 as i64, variant as i64],
+    );
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(joined);
+}
+
+pub(super) fn emit_tree_is_variant(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    dst: Reg,
+    src: Reg,
+    id: EnumId,
+    variant: u32,
+) {
+    let handle = load_reg(builder, context.regs, src);
+    let matches = emit_tree_variant_match(builder, context, handle, id, variant);
+    let matches = builder.ins().uextend(types::I64, matches);
+    store_reg(builder, context.regs, dst, matches, ScalarKind::Bool);
+}
+
 fn tree_schema_pointer(builder: &mut FunctionBuilder<'_>, state: Value, handle: Value) -> Value {
     let pointer = builder.func.dfg.value_type(state);
     let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
@@ -512,6 +515,75 @@ fn tree_field_pointer(
     let index = resize_integer(builder, index, pointer);
     let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
     builder.ins().iadd(fields, offset)
+}
+
+fn emit_tree_field_stores(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    (view, field_len, next_field_len): (Value, Value, Value),
+    start: Reg,
+    count: u32,
+) {
+    let pointer = builder.func.dfg.value_type(view);
+    let fields = builder
+        .ins()
+        .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS);
+    for (offset, reg) in (start..start + count).enumerate() {
+        let index = builder.ins().iadd_imm_s(field_len, offset as i64);
+        let index = resize_integer(builder, index, pointer);
+        let byte_offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
+        let field = builder.ins().iadd(fields, byte_offset);
+        let value = load_reg(builder, regs, reg);
+        builder
+            .ins()
+            .store(MemFlagsData::trusted(), value, field, 0);
+    }
+    builder.ins().store(
+        MemFlagsData::trusted(),
+        next_field_len,
+        view,
+        TREE_FIELD_LEN,
+    );
+    for reg in start..start + count {
+        clear_reg(builder, regs, reg);
+    }
+}
+
+fn emit_tree_construct_helper(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    (start, count): (Reg, u32),
+    schema: u32,
+) {
+    let EmitContext {
+        state,
+        regs,
+        exit,
+        helpers,
+        body,
+        ..
+    } = context;
+    let args = [
+        state,
+        regs.base,
+        builder.ins().iconst(types::I32, body.registers as i64),
+        builder.ins().iconst(types::I32, dst as i64),
+        builder.ins().iconst(types::I32, start as i64),
+        builder.ins().iconst(types::I32, count as i64),
+        builder.ins().iconst(types::I32, schema as i64),
+    ];
+    let affected: Vec<_> = std::iter::once(dst).chain(start..start + count).collect();
+    emit_register_helper_call(
+        builder,
+        regs,
+        &affected,
+        helpers.tree_construct,
+        &args,
+        exit,
+        pc,
+    );
 }
 
 fn emit_tree_variant_match(
@@ -560,44 +632,4 @@ fn emit_tree_variant_match(
         .icmp_imm_s(IntCC::Equal, schema_variant, i64::from(variant));
     let matches = builder.ins().band(is_enum, same_id);
     builder.ins().band(matches, same_variant)
-}
-
-pub(super) fn emit_is_variant(
-    builder: &mut FunctionBuilder<'_>,
-    context: EmitContext<'_>,
-    pc: usize,
-    dst: Reg,
-    src: Reg,
-    id: EnumId,
-    variant: u32,
-) {
-    let regs = context.regs;
-    let source_tag = load_tag(builder, regs, src);
-    let owned = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_OBJECT);
-    let borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_BORROWED);
-    let tree = builder.ins().bor(owned, borrowed);
-    let fast = builder.create_block();
-    let slow = builder.create_block();
-    let joined = builder.create_block();
-    builder.ins().brif(tree, fast, &[], slow, &[]);
-
-    builder.switch_to_block(fast);
-    emit_tree_is_variant(builder, context, dst, src, id, variant);
-    builder.ins().jump(joined, &[]);
-
-    builder.switch_to_block(slow);
-    emit_state_helper_call(
-        builder,
-        context,
-        pc,
-        &[dst, src],
-        context.helpers.is_variant,
-        &[dst as i64, src as i64, id.0 as i64, variant as i64],
-    );
-    builder.ins().jump(joined, &[]);
-    builder.switch_to_block(joined);
 }

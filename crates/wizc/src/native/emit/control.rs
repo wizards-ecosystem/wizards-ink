@@ -178,38 +178,7 @@ pub(super) fn emit_spawn(
     regs.reload(builder, [dst, src]);
 }
 
-fn emit_backedge(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    exit: Value,
-    target: Block,
-    target_pc: u32,
-    live: &[bool],
-) {
-    let fuel = regs.fuel(builder);
-    let remaining = builder.ins().iadd_imm_s(fuel, -1);
-    regs.set_fuel(builder, remaining);
-    let exhausted = builder.ins().icmp_imm_s(IntCC::Equal, remaining, 0);
-    let yielded = builder.create_block();
-    let continued = builder.create_block();
-    builder.ins().brif(exhausted, yielded, &[], continued, &[]);
-
-    builder.switch_to_block(yielded);
-    regs.spill_live(builder, live);
-    regs.spill_fuel(builder, exit);
-    let pc = builder.ins().iconst(types::I32, target_pc as i64);
-    store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, STATUS_YIELDED as i64);
-    store_exit(builder, exit, EXIT_STATUS, status);
-    regs.return_control(builder);
-
-    builder.switch_to_block(continued);
-    builder.ins().jump(target, &[]);
-}
-
-/// A direct call's return: the result in machine registers when the frame
-/// owns nothing else and the result is one its caller can hold, and the
-/// trampoline's return from the resumable entry otherwise.
+/// Machine registers when the frame owns nothing else and the caller can hold the result; otherwise the trampoline.
 pub(super) fn emit_direct_return(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -249,4 +218,33 @@ pub(super) fn emit_direct_return(
         regs.handoff_if(builder, owns, exit, pc);
     }
     regs.return_value(builder, value, tag);
+}
+
+fn emit_backedge(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    exit: Value,
+    target: Block,
+    target_pc: u32,
+    live: &[bool],
+) {
+    let fuel = regs.fuel(builder);
+    let remaining = builder.ins().iadd_imm_s(fuel, -1);
+    regs.set_fuel(builder, remaining);
+    let exhausted = builder.ins().icmp_imm_s(IntCC::Equal, remaining, 0);
+    let yielded = builder.create_block();
+    let continued = builder.create_block();
+    builder.ins().brif(exhausted, yielded, &[], continued, &[]);
+
+    builder.switch_to_block(yielded);
+    regs.spill_live(builder, live);
+    regs.spill_fuel(builder, exit);
+    let pc = builder.ins().iconst(types::I32, target_pc as i64);
+    store_exit(builder, exit, EXIT_PC, pc);
+    let status = builder.ins().iconst(types::I32, STATUS_YIELDED as i64);
+    store_exit(builder, exit, EXIT_STATUS, status);
+    regs.return_control(builder);
+
+    builder.switch_to_block(continued);
+    builder.ins().jump(target, &[]);
 }
