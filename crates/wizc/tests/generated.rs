@@ -33,7 +33,7 @@ use wizc::project::{self, ModuleData};
 use wizc::{fmt, interp, vm};
 
 /// What running one program through the toolchain found.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 enum Verdict {
     /// Checks, formats, runs, and both backends agree.
     Passes,

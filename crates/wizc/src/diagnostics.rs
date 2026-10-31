@@ -261,7 +261,7 @@ pub(crate) enum PositionColumns {
     Utf16,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct SourcePosition {
     pub(crate) line: u32,
     pub(crate) column: u32,

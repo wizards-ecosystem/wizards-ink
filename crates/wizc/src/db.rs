@@ -21,7 +21,7 @@ pub(crate) use spine::Versions;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct QueryCounts {
     pub lex: u64,
     pub parse: u64,
@@ -41,7 +41,7 @@ pub(crate) struct QueryCounters {
     inference: crate::check::InferenceCounters,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct SemanticQueryCounts {
     pub inference_executions: u64,
     pub inference_reuses: u64,

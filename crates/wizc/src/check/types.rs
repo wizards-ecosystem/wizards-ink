@@ -91,7 +91,7 @@ pub enum Row {
 }
 
 /// A canonical set of nominal effects, in identity order. Empty is authority-free.
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Hash, Default, Debug)]
 pub struct EffectRow(Option<std::sync::Arc<[crate::check::effects::EffectId]>>);
 
 impl EffectRow {
@@ -332,7 +332,7 @@ pub const MAX_TYPE_NODES: usize = 512;
 /// every later use of it unify silently, so a second, unrelated mistake about
 /// the same variable goes unreported. What a mistake owes the reader is one
 /// diagnostic, not fewer.
-#[derive(Default, Debug, PartialEq)]
+#[derive(PartialEq, Default, Debug)]
 pub struct Unifier {
     bindings: Vec<unifier::Slot>,
     trail: Vec<(u32, Option<Ty>)>,

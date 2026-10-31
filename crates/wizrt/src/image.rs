@@ -9,7 +9,7 @@ const MAX_REGISTERS: u32 = 1_048_576;
 const MAX_VALIDATION_CELLS: usize = MAX_ARTIFACT_BYTES;
 const MAX_VALIDATION_TRANSFERS: usize = 3 * MAX_VALIDATION_CELLS;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ValueType {
     Int,
     Bool,
@@ -17,7 +17,7 @@ pub enum ValueType {
     Unit,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct ImportSet(u8);
 
 impl ImportSet {
@@ -45,7 +45,7 @@ impl ImportSet {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Builtin {
     Print,
     Eprint,
@@ -58,13 +58,13 @@ impl Builtin {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Callee {
     Body(u32),
     Builtin(Builtin),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Instruction {
     Nop,
     Int {
@@ -203,7 +203,7 @@ pub enum Instruction {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Body {
     parameters: Vec<ValueType>,
     result: ValueType,
@@ -262,7 +262,7 @@ impl Body {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Image {
     entry: u32,
     strings: Vec<String>,
@@ -1006,7 +1006,7 @@ fn registers(instruction: Instruction) -> ([u32; 3], usize) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ValidationError {
     TooManyRegisters,
     TooManyParameters,

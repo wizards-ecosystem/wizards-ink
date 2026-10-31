@@ -53,7 +53,7 @@ impl PreparedOutput {
     }
 }
 
-#[derive(Clone, Debug, Default, clap::Args)]
+#[derive(Clone, Default, Debug, clap::Args)]
 pub(crate) struct CompilerArgs {
     /// Compiler limits as a JSON object; omitted fields use the supported defaults
     #[arg(long = "compiler-limits", value_name = "JSON", value_parser = parse_profile)]

@@ -85,7 +85,7 @@ pub struct Session {
 /// Application-owned session counts exposed to retention measurements: the
 /// module inputs, trait tables, database arenas and semantic owners reachable
 /// from its active and spare versions. Shared payloads count per owned occurrence.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 #[doc(hidden)]
 pub struct RetainedCounts {
     pub module_inputs: usize,
@@ -95,7 +95,7 @@ pub struct RetainedCounts {
 }
 
 /// Source-shaped input retained by a session's active and spare versions.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 #[doc(hidden)]
 pub struct RetainedInputUsage {
     pub module_occurrences: u64,
@@ -103,7 +103,7 @@ pub struct RetainedInputUsage {
 }
 
 /// A point in a file, as an editor thinks of it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 pub struct At {
     pub line: u32,
     pub column: u32,
@@ -117,7 +117,7 @@ pub struct Location {
     pub end: At,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
 pub struct FileDiagnostic {
     pub file: String,
     pub start: At,
@@ -338,7 +338,7 @@ pub struct HoleContext {
 
 /// Whether a position fact is complete. An unknown fact keeps what is known
 /// and names the reason it stops there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FactState {
     Known,
@@ -353,7 +353,7 @@ pub struct AuthorityInScope {
     pub origins: Vec<CaptureOrigin>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BindingOwnership {
     Live,
@@ -380,7 +380,7 @@ pub struct OwnershipInScope {
     pub bindings: Vec<OwnedBinding>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CleanupKind {
     /// Scope exit calls the resource's `close`.
@@ -406,7 +406,7 @@ pub struct CleanupInScope {
     pub obligations: Vec<CleanupObligation>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SuspensionState {
     Admissible,

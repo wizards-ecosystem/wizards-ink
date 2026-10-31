@@ -6,7 +6,7 @@ extern crate alloc;
 
 use alloc::string::String;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BufferError {
     AllocationFailed,
 }

@@ -42,7 +42,7 @@ pub struct Name {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct Module {
     pub items: Vec<Item>,
     /// The items the compiler derived after the written ones: the JSON codec
@@ -794,7 +794,7 @@ pub enum TypeRefKind {
 /// A validated `{expr:spec}` format spec: `[align][sign][0][width][,][.prec][type]`.
 pub const MAX_FORMAT_COUNT: u32 = u16::MAX as u32;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct FormatSpec {
     pub align: Option<Align>,
     pub plus: bool,

@@ -54,7 +54,7 @@ impl Choices for First {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Ty {
     Int,
     Float,
@@ -107,7 +107,7 @@ impl Ty {
 }
 
 /// One stretch of generated text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Part {
     Text(String),
     /// A local binding the generator wrote, where it is bound or read.
@@ -119,7 +119,7 @@ pub(crate) enum Part {
 
 /// Generated text with its names kept apart, so a transformation can rename
 /// or substitute a binding without parsing the program again.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub(crate) struct Code {
     pub parts: Vec<Part>,
     /// Whether running it may panic: `Int` arithmetic that can overflow or
@@ -1228,7 +1228,7 @@ pub(crate) type NativeRan = (NativeObserved, NativeObserved);
 
 /// How much of a native-enabled run ran as compiled code.
 #[cfg(not(target_family = "wasm"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Admission {
     /// `main` entered compiled code at its first instruction and no chunk of
     /// it handed an instruction back to the VM.

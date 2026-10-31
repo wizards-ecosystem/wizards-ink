@@ -5,7 +5,7 @@ use wizc::vm::fault_matrix::{CaseFacts, SimulationWorld};
 
 use super::model::{Io, Model, Request};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Scenario {
     Cold,
     Warm,

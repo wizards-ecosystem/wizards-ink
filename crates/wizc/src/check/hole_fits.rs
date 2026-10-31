@@ -81,13 +81,13 @@ pub(crate) struct Candidate<'a> {
     pub effects: &'a [String],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
     Exact,
     Refine,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Choice {
     pub candidate: usize,
     pub text: String,

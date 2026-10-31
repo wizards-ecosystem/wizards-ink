@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{
 use crate::diagnostics::retire_diagnostic;
 use crate::syntax::token::Token;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrefixVerdict {
     Possible,

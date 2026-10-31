@@ -12,7 +12,7 @@ mod tests;
 
 pub use bounds::{AggregatePhase, AggregateReason, AggregateRefusal, AggregateUsage};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixOptions {
     pub steps_per_phase: u64,
@@ -73,7 +73,7 @@ impl Default for MatrixOptions {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct SimulationWorld {
     #[serde(deserialize_with = "unique_text_map")]
@@ -391,7 +391,7 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
     Ok(copy)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixUsage {
     pub ordinary_steps: u64,
@@ -399,7 +399,7 @@ pub struct MatrixUsage {
     pub maximum_total_steps: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixLimit {
     pub code: &'static str,
@@ -496,14 +496,14 @@ impl Control {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicationAssessment {
     pub assessed: bool,
     pub violations: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
@@ -511,7 +511,7 @@ pub struct FileChange {
     pub after: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaseFacts {
     #[serde(serialize_with = "serialize_failure")]
@@ -552,7 +552,7 @@ where
         .serialize(serializer)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaseReport {
     pub target: Option<crate::runtime::HostOccurrence>,
@@ -567,7 +567,7 @@ pub struct CaseReport {
     pub incomplete_reasons: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixReport {
     pub seed: u64,
@@ -590,7 +590,7 @@ pub struct MatrixRequest<'a> {
     pub assess_publication: Option<fn(&CaseFacts) -> Vec<String>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixOutcome {
     pub report: Option<MatrixReport>,

@@ -28,10 +28,10 @@ pub(super) type TypeStackId = Option<usize>;
 pub(super) type NominalStackId = Option<usize>;
 pub(super) type MapListId = Option<usize>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct ValueListEntry(ValueId);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct ValueListId {
     root: TrieRoot<ValueListEntry>,
     len: u32,
@@ -50,10 +50,10 @@ impl Default for ValueListId {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct CallableListEntry(CallableValueId);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct CallableListId {
     root: TrieRoot<CallableListEntry>,
     len: u32,
@@ -523,7 +523,7 @@ struct Binding {
     born: Option<u64>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct CaptureSnapshot {
     root: TrieRoot<Binding>,
     len: u32,

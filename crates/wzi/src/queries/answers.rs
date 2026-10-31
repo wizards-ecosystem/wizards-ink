@@ -14,7 +14,7 @@ use crate::compiler::retire_scalar_owner;
 
 pub(crate) const SUSPENSION_NOTE: &str = "Inferred suspension describes parking, where pending cancellation is also delivered. Fuel checks at call entries and loop back-edges can yield or deliver cancellation without it, and this summary does not bound synchronous host-callback duration.";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum QueryError {
     Request(String),
     Compiler(CompilerError),

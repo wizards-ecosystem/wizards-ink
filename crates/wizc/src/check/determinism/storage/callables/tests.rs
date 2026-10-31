@@ -29,7 +29,7 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct CallableStorageState {
     targets: usize,
     target_capacity: u64,
@@ -37,7 +37,7 @@ struct CallableStorageState {
     record_capacity: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct ClosureStorageState {
     callables: CallableStorageState,
     bindings: (usize, u64, usize, u64),

@@ -12,7 +12,7 @@ use crate::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AggregateReason {
     CaseLimit,
@@ -38,7 +38,7 @@ impl AggregateReason {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AggregatePhase {
     Baseline,
@@ -47,7 +47,7 @@ pub enum AggregatePhase {
     ReportAdmission,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AggregateUsage {
     pub ordinary_steps: u64,
@@ -58,7 +58,7 @@ pub struct AggregateUsage {
     pub peak_report_bytes: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AggregateRefusal {
     pub reason: AggregateReason,

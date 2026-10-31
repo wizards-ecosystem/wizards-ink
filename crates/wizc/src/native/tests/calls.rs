@@ -4,7 +4,7 @@ use super::*;
 /// edges: every block parameter, and those among them that are the same on
 /// every back edge, the same constant on every edge, or never read inside
 /// the loop.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct Carried {
     params: usize,
     invariant: usize,

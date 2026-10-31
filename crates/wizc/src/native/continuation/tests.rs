@@ -866,7 +866,7 @@ fn template(links: u32, depth: u32, calls: u32) -> String {
 /// What a run through the VM shows, and the capacity of the largest tree
 /// arena buffer its native program got back. Without the arena handoff every
 /// resume starts a fresh arena, so no arena outgrows one quantum's trees.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct Run {
     stdout: String,
     failure: Option<String>,

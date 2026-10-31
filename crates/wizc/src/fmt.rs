@@ -48,7 +48,7 @@ use crate::syntax::parser::Parsed;
 use crate::syntax::token::TokenKind as T;
 use crate::syntax::tree::{Child, NodeId, SyntaxTree, is_trivia};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum FormatError {
     Diagnostics(Vec<Diagnostic>),
     Compiler(CompilerError),

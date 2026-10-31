@@ -37,7 +37,7 @@ const MARKDOWN_FOOTER: &str = "\n\
      library's outer ring (ROADMAP row G-134), and until it does, Wizzy has no way to make a\n\
      secret.\n";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct InventoryEntry {
     pub scope: String,
     pub name: String,

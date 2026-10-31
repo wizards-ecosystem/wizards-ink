@@ -12,7 +12,7 @@ use super::intern::FINGERPRINT_BYTES;
 
 pub(super) mod scoped;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum Owned {
     Source(SourceHandle),
     Module(ModuleHandle),

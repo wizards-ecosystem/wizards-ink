@@ -410,7 +410,7 @@ fn fn_generic_names(
     Ok(Vec::new())
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 struct LocalInfo {
     assignable: bool,
     is_param: bool,
@@ -425,7 +425,7 @@ struct LocalInfo {
     used: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 struct CaptureInfo {
     source: CaptureSource,
     key: CaptureKey,
@@ -435,7 +435,7 @@ struct CaptureInfo {
 
 /// What a capture carries: a name the closure mentions, or one of the
 /// enclosing function's dictionaries, which every closure in it carries first.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 enum CaptureKey {
     Name(String),
     Dictionary(u32),
@@ -664,7 +664,7 @@ macro_rules! inference_checker {
     };
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 struct PendingInout {
     call: ExprId,
     param: u32,

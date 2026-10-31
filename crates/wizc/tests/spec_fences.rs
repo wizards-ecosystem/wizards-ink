@@ -27,26 +27,26 @@ const INVALID_BINDING: &str =
     include_str!("fixtures/embedded/syntax-errors/spec_fences/a_binding_needs_a_pattern-01.wzi");
 const BLOCK_CONTEXT_MARKER: &str = "__SPEC_FENCE_BODY__";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Policy {
     Check,
     NoParse,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct Fence {
     line: usize,
     policy: Policy,
     body: String,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct MarkdownError {
     line: usize,
     message: String,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 enum FenceSyntax {
     Valid,
     Invalid(Vec<(usize, &'static str)>),

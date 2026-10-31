@@ -16,7 +16,7 @@ use crate::span::Span;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Requirement {
     Discarded,
     Interpolation(Option<ast::FormatSpec>),
@@ -39,7 +39,7 @@ pub(super) enum Requirement {
     Unreached(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Operator {
     Arithmetic { plus: bool },
     CompoundAssign,
@@ -148,7 +148,7 @@ impl Requirement {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 struct Obligation {
     ty: Ty,
     span: Span,
@@ -179,7 +179,7 @@ impl Publication for Obligation {
     const ADMISSION_WORK: u64 = 2;
 }
 
-#[derive(Default, Debug, PartialEq)]
+#[derive(PartialEq, Default, Debug)]
 pub(super) struct Obligations(Append<Obligation>);
 
 impl Snapshot<Obligations> for Appended {

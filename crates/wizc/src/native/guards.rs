@@ -8,7 +8,7 @@ use super::regions::loop_regions;
 use super::registers::native_regs;
 use super::sign::SignFacts;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct ListGuard {
     pub(super) owner: Reg,
     pub(super) minimum_len: u64,

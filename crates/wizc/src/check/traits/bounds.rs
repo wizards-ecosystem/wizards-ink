@@ -10,7 +10,7 @@ use super::{ALL, Trait};
 #[cfg(test)]
 mod tests;
 
-#[derive(Default, PartialEq, Eq, Hash)]
+#[derive(PartialEq, Eq, Hash, Default)]
 pub struct TraitSet {
     bits: u8,
 }

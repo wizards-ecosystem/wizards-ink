@@ -8,7 +8,7 @@ use crate::db::intern::{BucketSlot, Buckets, fingerprint};
 use super::super::source::{AdmittedSource, record, retain_text};
 
 /// One admitted module: its name, the spelling it was named by, and its source.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(in crate::db) struct AdmittedModule {
     pub(in crate::db) name: Arc<str>,
     pub(in crate::db) original_path: Arc<str>,

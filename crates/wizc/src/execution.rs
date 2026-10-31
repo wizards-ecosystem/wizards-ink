@@ -9,7 +9,7 @@ use std::fmt;
 use crate::check::types::ModuleId;
 use crate::span::Span;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ExecutionOptions {
     pub max_call_depth: u32,
 }
@@ -39,7 +39,7 @@ impl Default for ExecutionOptions {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ExecutionProfile {
     max_call_depth: u32,
 }
@@ -58,7 +58,7 @@ impl Default for ExecutionProfile {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ConfigurationError {
     UnsupportedCallDepth { requested: u32, supported: u32 },
     ReplayCallDepth { recorded: u32, requested: u32 },
@@ -95,7 +95,7 @@ impl fmt::Display for ConfigurationError {
 
 impl std::error::Error for ConfigurationError {}
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct TaskKey {
     pub(crate) slot: u32,
     pub(crate) generation: u64,
@@ -116,20 +116,20 @@ impl TaskKey {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CallableIdentity {
     pub module: ModuleId,
     pub span: Span,
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FailureSite {
     Source { module: ModuleId, span: Span },
     HostEntry,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ResourceLimit {
     pub limit: u32,
     pub attempted: u64,
@@ -154,7 +154,7 @@ impl fmt::Display for ResourceLimit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum FailureCause {
     Panic,
     /// The panic every task being blocked raises ([R-DEADLOCK]).
@@ -190,7 +190,7 @@ impl FailureCause {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum CallAdmission {
     Guest,
     Cleanup,

@@ -80,7 +80,7 @@ fn entry(modules: usize) -> String {
     source
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct Options {
     lines: usize,
     shape: String,

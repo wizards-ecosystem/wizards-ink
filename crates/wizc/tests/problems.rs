@@ -29,14 +29,14 @@ const CATEGORIES: [&str; 14] = [
 
 const MINIMUM_CATALOGUE_RECORDS: usize = 36;
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum BoundGrade {
     Meets,
     Misses,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ReadingGrade {
     Better,
@@ -44,7 +44,7 @@ enum ReadingGrade {
     Worse,
 }
 
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum FindingKind {
     Complexity,

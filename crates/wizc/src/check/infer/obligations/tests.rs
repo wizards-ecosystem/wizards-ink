@@ -16,14 +16,14 @@ fn module() -> ast::Module {
     module
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AdmissionStop {
     Error,
     Cancel,
     Panic,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AdmissionBoundary {
     Admission(usize),
     Poll(usize),

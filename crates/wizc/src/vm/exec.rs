@@ -319,7 +319,7 @@ enum TaskState {
     Waiting(Saved, WaitReason),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum WaitToken {
     Join(TaskKey),
     Scope(usize),

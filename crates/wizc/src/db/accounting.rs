@@ -21,14 +21,14 @@ use super::root::{Owned, RootHandle, RootSet};
 const MAX_PHASE_NODES: usize = 4;
 const MAP_KEY_BYTES: u64 = 8;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum AnalysisPurpose {
     Check,
     ImportDiscovery,
     Speculation { selection: Arc<str> },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct AnalysisRole {
     pub(crate) root: Arc<str>,
     pub(crate) purpose: AnalysisPurpose,
@@ -40,7 +40,7 @@ pub(super) struct Stored<R, C> {
     cells: C,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) struct SourceRecord {
     file: TextHandle,
     text: TextHandle,
@@ -51,7 +51,7 @@ type SourceCells = [Option<Arc<CompletedPhase>>; 3];
 
 pub(super) type SourceHandle = Handle<Stored<SourceRecord, SourceCells>>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) struct ModuleRecord {
     name: TextHandle,
     original_path: TextHandle,
@@ -76,14 +76,14 @@ pub(super) struct ProgramRecord {
 
 pub(super) type ProgramHandle = Handle<ProgramRecord>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum RolePurpose {
     Check,
     ImportDiscovery,
     Speculation(TextHandle),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) struct RoleRecord {
     root: TextHandle,
     purpose: RolePurpose,
@@ -91,7 +91,7 @@ pub(super) struct RoleRecord {
 
 pub(super) type RoleHandle = Handle<Stored<RoleRecord, ()>>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum PhaseKey {
     Lex(SourceHandle),
     Parse(SourceHandle),
@@ -122,7 +122,7 @@ pub(super) struct ProgramParts {
 /// they carry, its fingerprint buckets, the slots its free lists hold for
 /// reuse, and every slot its arenas, free lists, indexes, buckets and root
 /// sets have reserved.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 #[doc(hidden)]
 pub struct ArenaCounts {
     pub texts: usize,
@@ -1224,7 +1224,7 @@ pub(super) enum PhaseValue {
     Analyze(Arc<ModuleData>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PhaseKind {
     Lex,
     Parse,

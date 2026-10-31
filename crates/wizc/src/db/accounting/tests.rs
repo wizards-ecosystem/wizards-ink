@@ -305,21 +305,21 @@ pub(super) fn with_dependencies(
     fixture.phase(node.key(), node.value.clone(), node.exclusive, dependencies)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct RoleSnapshot {
     role: RoleHandle,
     capacity: u64,
     phases: Vec<(PhaseKey, usize)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct EntrySnapshot {
     charged: CompilerUsage,
     begun: bool,
     completed: Option<(usize, PhaseKey)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct LedgerSnapshot {
     roles_capacity: u64,
     entries_capacity: u64,

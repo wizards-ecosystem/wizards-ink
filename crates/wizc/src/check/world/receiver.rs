@@ -20,7 +20,7 @@ pub(crate) struct UfcsCandidates {
     capacities: [u64; 4],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum UfcsSelection {
     None,
     Function(FnId),

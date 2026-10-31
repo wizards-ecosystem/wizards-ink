@@ -18,7 +18,7 @@ pub const ACCOUNTING_VERSION: u32 = 1;
 pub(crate) const LOGICAL_NODE_BYTES: u64 = 64;
 pub(crate) const LOGICAL_SLOT_BYTES: u64 = 8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CompilerLimits {
     pub source_bytes: u64,
@@ -81,7 +81,7 @@ impl Default for CompilerLimits {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct CompilerProfile {
     limits: CompilerLimits,
 }
@@ -110,7 +110,7 @@ impl CompilerProfile {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum LimitField {
     SourceBytes,
     OperationSourceBytes,
@@ -151,7 +151,7 @@ impl LimitField {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum CompilerError {
     Load(crate::project::LoadError),
     BudgetExceeded {
@@ -256,7 +256,7 @@ impl serde::Serialize for CompilerError {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 #[doc(hidden)]
 pub struct CompilerUsage {
     pub operation_source_bytes: u64,

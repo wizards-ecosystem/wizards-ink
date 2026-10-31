@@ -199,7 +199,7 @@ struct Measurement {
 /// What the withdrawn edits came to, classified from each exact result and
 /// from whether the withdrawal reached a running operation, never from the
 /// fact of an error.
-#[derive(Debug, Default)]
+#[derive(Default, Debug)]
 struct Withdrawals {
     completed: usize,
     withdrawn_during_check: usize,

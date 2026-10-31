@@ -731,7 +731,7 @@ fn instruction_name(instruction: Op) -> &'static str {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BuildError {
     Preparation(ExecutionError),
     AllocationFailed,

@@ -6,10 +6,10 @@ use crate::span::Span;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FailureSiteId(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum FailureSiteKind {
     TryPropagation,
     Panic,
@@ -21,32 +21,32 @@ pub enum FailureSiteKind {
     ChildTaskFailure,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FailureOrigin {
     Source { module: ModuleId, span: Span },
     HostEntry,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct FailureSite {
     pub kind: FailureSiteKind,
     pub origin: FailureOrigin,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FailureProbePhase {
     OutcomeBranch { failure_when_taken: bool },
     Signal,
     Boundary,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct FailureProbe {
     pub site: FailureSiteId,
     pub phase: FailureProbePhase,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct FailureMetadata {
     pub sites: Vec<FailureSite>,
     pub entry_probes: Vec<FailureProbe>,

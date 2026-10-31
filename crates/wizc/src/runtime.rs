@@ -6,13 +6,13 @@ use crate::execution::{ConfigurationError, ExecutionProfile};
 
 pub mod observations;
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct EffectEvent {
     pub index: u64,
     pub operation: EffectOperation,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(transparent)]
 pub struct EffectOperation(Cow<'static, str>);
 
@@ -40,7 +40,7 @@ impl From<&'static str> for EffectOperation {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Recording {
     pub seed: u64,
     pub decisions: Vec<usize>,
@@ -68,7 +68,7 @@ impl Recording {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostOccurrence {
     pub index: u64,
@@ -79,7 +79,7 @@ pub struct HostOccurrence {
     pub error: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum HostRequest {
     Stdout { text: String },

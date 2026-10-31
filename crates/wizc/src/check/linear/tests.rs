@@ -1056,7 +1056,7 @@ fn publish_single_output(budget: &dyn Budget, output: ModuleOutput) -> ModuleTab
     tables.into_iter().next().unwrap()
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 struct LinearSnapshot {
     diagnostics: Vec<Diagnostic>,
     linear_temps: HashMap<ExprId, u32>,

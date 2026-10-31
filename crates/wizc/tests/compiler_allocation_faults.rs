@@ -20,7 +20,7 @@ use wizc::check::types::Ty;
 use wizc::compiler_control::{CancellationHandle, CompilerError, CompilerProfile, CompilerRequest};
 use wizc::project;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Event {
     Fail,
     Cancel,

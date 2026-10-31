@@ -15,7 +15,7 @@ enum Stop {
     Panic,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum StopAt {
     Admission(usize),
     Poll(usize),

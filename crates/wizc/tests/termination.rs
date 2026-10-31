@@ -5,7 +5,7 @@ use wizc::interp::{self, ModuleUnit, RunOutcome};
 use wizc::project::{self, ModuleData};
 use wizc::runtime::{RuntimeDriver, SimulationDriver};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct Observation {
     outcome: RunOutcome,
     stdout: String,

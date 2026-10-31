@@ -230,7 +230,7 @@ impl Checked {
 
 /// Everything the interpreter needs to run one module's bodies without
 /// re-resolving names or types.
-#[derive(Debug, Default, PartialEq)]
+#[derive(PartialEq, Default, Debug)]
 pub struct ModuleTables {
     pub diagnostics: Vec<Diagnostic>,
     pub name_res: HashMap<ast::ExprId, NameRes>,
@@ -294,7 +294,7 @@ pub(crate) struct StorageRoot {
 
 /// A `???`: a place the program does not fill in yet, and the type that
 /// belongs there ([docs/design/compiler-architecture.md]).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Hole {
     pub expr: ast::ExprId,
     pub span: crate::span::Span,
@@ -306,7 +306,7 @@ pub struct Hole {
 
 /// One name a body introduces: a `let`, a `var`, a parameter, or a pattern
 /// binding, with the source range it can be named over.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Binding {
     pub name: String,
     pub ty: types::Ty,
@@ -334,13 +334,13 @@ pub enum NameRes {
     StructCtor(StructId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct MarkedName {
     pub declaration: crate::span::Span,
     pub boundary: crate::span::Span,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct CallRes {
     pub inout_sources: Vec<InoutSource>,
     pub target: CallTarget,
@@ -501,7 +501,7 @@ fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, b
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum PatRes {
     Binding(u32),
     /// `fields` pairs each payload index with the pattern that matches it,
@@ -518,7 +518,7 @@ pub enum PatRes {
 }
 
 /// Frame layout for one body (function, test, or closure).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, PartialEq, Default, Debug)]
 pub struct BodyInfo {
     pub slots: u32,
     pub slot_tys: Vec<types::Ty>,
@@ -531,7 +531,7 @@ pub struct BodyInfo {
     pub entry_captures: Vec<(u32, u32)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ClosureInfo {
     pub escaping: bool,
     pub captures: Vec<CaptureSource>,

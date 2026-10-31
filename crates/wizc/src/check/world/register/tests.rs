@@ -172,7 +172,7 @@ fn interface_module() -> ast::Module {
     module
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct EffectSnapshot {
     path: String,
     parent: Option<EffectId>,
@@ -181,7 +181,7 @@ struct EffectSnapshot {
     owner: Option<ModuleId>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct RegistrationSnapshot {
     lengths: [usize; 9],
     fn_sites: std::collections::HashMap<(ModuleId, ast::ItemId), FnId>,

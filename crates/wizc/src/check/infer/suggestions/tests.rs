@@ -59,7 +59,7 @@ fn borrowed_candidates_have_fixed_exact_and_one_under_boundaries() {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Trace {
     Charge(CompilerUsage),
     Admission(u64),

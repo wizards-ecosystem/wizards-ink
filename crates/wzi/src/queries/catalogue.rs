@@ -24,7 +24,7 @@ pub(crate) struct Param {
     pub about: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(super) enum QueryKind {
     Open,
     Edit,

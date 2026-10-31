@@ -65,7 +65,7 @@ impl ServiceLimits {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub(super) struct ResidentUsage {
     pub(super) programs: u64,
     pub(super) program_modules: u64,

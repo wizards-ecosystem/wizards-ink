@@ -36,7 +36,7 @@ use storage::{
 };
 
 /// One live binding a scope exit cleans structurally.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct Drop {
     pub slot: u32,
     pub moved: Vec<Vec<u32>>,
@@ -212,7 +212,7 @@ pub(crate) enum Definition {
 }
 
 /// Ownership of one linear binding, as the walk holds it at an observed position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ObservedOwnership {
     Live,
     PartiallyMoved,

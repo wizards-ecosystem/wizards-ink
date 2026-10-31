@@ -64,7 +64,7 @@ type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit
 
 /// Times native execution handed control to Rust or the VM, on the calling OS
 /// thread since the last reset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct NativeTransitions {
     /// Guest calls compiled code handed to the call trampoline.
     pub call_exits: u64,
@@ -283,7 +283,7 @@ const STATUS_HANDOFF: u32 = 6;
 /// A loop region's list guard failed at the exit pc.
 const STATUS_GUARD_FAILED: u32 = 7;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[repr(u32)]
 pub enum NativeTrapKind {
     AddOverflow = 1,
@@ -334,21 +334,21 @@ impl NativeTrapKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct NativeTrap {
     pub body: BodyId,
     pub pc: u32,
     pub kind: NativeTrapKind,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum NativeOutcome {
     Returned(NativeValue),
     Trapped(NativeTrap),
     ResourceLimit(ResourceLimit),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub enum NativeValue {
     Int(i64),
     Float(f64),

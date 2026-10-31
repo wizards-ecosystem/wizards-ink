@@ -127,7 +127,7 @@ pub struct ConformanceInfo {
 
 /// One interface bound on a type parameter, which is also one dictionary the
 /// generic receives.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub struct BoundWitness {
     pub param: u32,
     pub interface: InterfaceId,
@@ -228,14 +228,14 @@ enum NamedBound {
 /// One step of how a type meets an interface bound. An answer lists them in
 /// preorder: a conformance is followed by the evidence for each of its own
 /// interface bounds, in order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Evidence {
     /// The asking generic's own bound, by its index among its witnesses.
     Bound(u32),
     Conformance(ConformanceId),
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 pub(crate) enum Entailment {
     Holds(Vec<Evidence>),
     Missing,
@@ -322,7 +322,7 @@ impl Head {
 }
 
 /// Where an implementation's signature parts from its requirement's.
-#[derive(Debug, PartialEq)]
+#[derive(PartialEq, Debug)]
 pub(crate) enum Mismatch {
     TypeParameters,
     Arity,

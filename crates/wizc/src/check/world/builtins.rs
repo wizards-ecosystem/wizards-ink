@@ -300,7 +300,7 @@ pub(crate) fn builtin_first_inout(kind: Builtin) -> bool {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct BuiltinBehavior {
     pub state: bool,
     pub suspend: bool,

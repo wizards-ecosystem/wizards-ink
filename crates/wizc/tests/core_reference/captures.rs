@@ -1,4 +1,4 @@
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Case {
     Snapshot { initial: i64, later: i64 },
     Shared(Vec<i64>),

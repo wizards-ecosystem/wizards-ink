@@ -25,7 +25,7 @@ const ARITHMETIC_LOOP: &str =
 const DEFAULTS: &str =
     include_str!("../fixtures/embedded/programs/guest_depth_oracle/defaults-01.wzi");
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Adapter {
     Synchronous,
     Tasks,

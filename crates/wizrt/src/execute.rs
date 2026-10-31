@@ -6,7 +6,7 @@ use core::fmt;
 use crate::image::{MAX_ARTIFACT_BYTES, MAX_ITEMS};
 use crate::{Builtin, Callee, DecodeError, Image, Instruction, decode};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ExecutionLimits {
     max_steps: u64,
     max_frames: usize,
@@ -69,7 +69,7 @@ pub trait Platform {
     fn stderr(&mut self, text: &str) -> Result<(), Self::Error>;
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Outcome;
 
 pub fn run<P: Platform>(
@@ -610,7 +610,7 @@ fn call_builtin<P: Platform>(
     set(frames, dst, Value::Unit)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Value {
     Uninitialized,
     Int(i64),
@@ -626,13 +626,13 @@ struct Frame {
     return_to: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CallSite {
     pub body: u32,
     pub pc: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ResourceLimit {
     pub limit: usize,
     pub attempted: u64,
@@ -668,7 +668,7 @@ impl fmt::Display for ResourceLimit {
 
 impl core::error::Error for ResourceLimit {}
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Trap {
     InvalidImage,
     InvalidState,

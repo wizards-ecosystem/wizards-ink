@@ -13,7 +13,7 @@ const CHILD: &str = "WIZC_HEAP_FAULT_CHILD";
 /// Rooted only by the immortal scenario, so the process root cannot hold it early.
 const LITERAL: &str = "fault-tests-rooted-literal";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct Plan {
     pub(super) allocations: u64,
     pub(super) frees: u64,
@@ -313,7 +313,7 @@ fn spawn_child(test: &str) -> Output {
         .expect("fault child process")
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 enum Exit {
     /// Aborted with nothing after the target began but the injected null and
     /// the standard allocation-failure report.

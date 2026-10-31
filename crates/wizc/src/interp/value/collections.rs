@@ -144,7 +144,7 @@ pub(crate) fn byte_slice_string(
 /// `entries.len()` is the physical length, which iteration walks and nothing
 /// in Wizzy can observe. Every position below `front` is dead, so the oldest
 /// entry is read without walking the dead prefix ([ADR-0097]).
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct WzMap {
     pub(super) entries: Vec<Option<(MapKey, Value)>>,
     pub(super) index: HashMap<MapKey, usize>,
@@ -310,7 +310,7 @@ pub(crate) fn take_iter_element(value: &mut Value, at: usize) -> Value {
 
 /// Insertion-ordered hash set. Removing and reinserting an element moves it
 /// to the end, the same observable rule as Map.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct WzSet {
     pub(super) entries: Vec<Option<MapKey>>,
     pub(super) index: HashMap<MapKey, usize>,

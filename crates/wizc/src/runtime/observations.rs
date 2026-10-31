@@ -9,13 +9,13 @@ use crate::execution::{ConfigurationError, ExecutionProfile};
 use crate::interp::ModuleUnit;
 use crate::span::Span;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 pub struct Task {
     pub slot: u32,
     pub generation: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 pub struct SourceSite {
     pub module: u32,
     pub span: Span,
@@ -23,14 +23,14 @@ pub struct SourceSite {
     pub pc: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 pub struct Observation {
     pub task: Option<Task>,
     pub site: Option<SourceSite>,
     pub kind: Kind,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Wait {
     Join { task: Task },
@@ -40,7 +40,7 @@ pub enum Wait {
     ChannelReceive { id: u64 },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Checkpoint {
     Clear,
@@ -48,7 +48,7 @@ pub enum Checkpoint {
     Delivered,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HostOperation {
     Stdout,
@@ -68,7 +68,7 @@ pub enum HostOperation {
     Exit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HostOutcome {
     Returned,
@@ -80,7 +80,7 @@ pub enum HostOutcome {
 /// nothing that shares its storage; a copy leaves the receiver sharing it with
 /// the sender until either writes, when copy-on-write separates them; only a
 /// shared-state constructor promotes, and none has shipped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Crossing {
     Move,
@@ -90,7 +90,7 @@ pub enum Crossing {
 
 /// Where a value crossed: a committed channel send, a spawned task's capture,
 /// or a task's result.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CrossingSite {
     Send,
@@ -98,7 +98,7 @@ pub enum CrossingSite {
     Result,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NativeTransition {
     Yielded,
@@ -110,7 +110,7 @@ pub enum NativeTransition {
     Spawn,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Kind {
     QuantumYield,
@@ -162,7 +162,7 @@ pub enum Kind {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Backend {
     Vm,
@@ -170,14 +170,14 @@ pub enum Backend {
     TreeWalk,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Timing {
     Logical,
     Monotonic,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
     pub source_bytes: usize,
@@ -201,7 +201,7 @@ impl Default for Limits {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Refusal {
     SourceCapacity,
@@ -212,7 +212,7 @@ pub enum Refusal {
     IdentityExhausted,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GuestOutcome {
     pub code: u8,
@@ -229,7 +229,7 @@ pub struct Source {
     pub source: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AbsentSource {
     HostEntry,
@@ -237,7 +237,7 @@ pub enum AbsentSource {
     MetadataRefused,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Interval {
     pub steps: u64,
@@ -245,7 +245,7 @@ pub struct Interval {
     pub origin: Option<SourceSite>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Event {
     pub sequence: u64,
@@ -268,7 +268,7 @@ pub struct Aggregate {
     pub max_nanoseconds: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Category {
     QuantumYield,
@@ -313,7 +313,7 @@ pub enum Category {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WaitCause {
     Join,

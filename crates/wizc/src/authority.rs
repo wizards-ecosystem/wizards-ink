@@ -114,7 +114,7 @@ pub(crate) fn is_full_authority(path: &str) -> bool {
 
 /// What a launch was allowed to do. `None` means every effect the program
 /// declares: no flag, no attenuation.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default, Debug)]
 pub struct Allowance {
     pub effects: Option<BTreeSet<String>>,
 }
@@ -184,7 +184,7 @@ impl Allowance {
 
 /// The ground effects the checked entry needs and the allowance covered,
 /// canonical: least authority, not the command line's spelling ([ADR-0123]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RootGrant {
     effects: Vec<String>,
 }
@@ -196,13 +196,13 @@ impl RootGrant {
 }
 
 /// A launch that was authorized, and therefore may mint a root capability.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Launch {
     root: RootGrant,
 }
 
 /// Why a launch was refused, before anything ran.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum LaunchRefusal {
     /// Effects the entry needs that the allowance withheld, sorted.
     Withheld(Vec<String>),

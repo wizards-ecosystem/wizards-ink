@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Datum {
     Unit,
     Bool(bool),
@@ -56,7 +56,7 @@ pub(super) enum Instruction {
     Return(usize),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct Observation {
     pub value: Datum,
     pub closed: Vec<u32>,

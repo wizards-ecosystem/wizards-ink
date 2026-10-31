@@ -338,7 +338,7 @@ fn a_panicking_program_retires_its_survivors_through_bounded_turns() {
 
 /// What one run of a program shows its host.
 #[cfg(not(target_family = "wasm"))]
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct Observed {
     stdout: String,
     stderr: String,

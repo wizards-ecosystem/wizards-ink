@@ -11,7 +11,7 @@ mod tests;
 const LEVELS: usize = u32::BITS as usize;
 const UPDATE_NODES: u64 = u32::BITS as u64 + 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) struct TrieRoot<T: Copy> {
     branch: Option<usize>,
     value: PhantomData<fn() -> T>,

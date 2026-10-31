@@ -13,7 +13,7 @@ use crate::check::transaction::copy::{BeforeImage, record};
 
 /// The row of the position a function value flows into, beside the value's
 /// own row.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct PendingFlow {
     expr: ExprId,
     row: Row,
@@ -22,7 +22,7 @@ pub(super) struct PendingFlow {
 
 /// A row nested in a flowing function's type, beside the row it was copied
 /// to. `widens` when the copy may hold more than the original: in a result.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct PendingRowCheck {
     span: Span,
     own: Row,

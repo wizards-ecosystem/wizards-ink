@@ -63,7 +63,7 @@ pub(crate) enum Stmt {
     Return(Expr),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Value {
     Int(i64),
     Bool(bool),
@@ -94,7 +94,7 @@ enum Op {
 }
 
 /// The transitions a run took, so a population can show it reached each one.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub(crate) struct Taken {
     pub calls: usize,
     pub deepest: usize,
@@ -108,7 +108,7 @@ pub(crate) struct Taken {
     pub loop_returns: usize,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Observation {
     pub output: String,
     pub taken: Taken,

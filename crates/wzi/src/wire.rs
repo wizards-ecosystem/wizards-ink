@@ -8,7 +8,7 @@ pub(crate) enum Line {
     TooLong,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum LineEnding {
     Lf,
     CrLf,

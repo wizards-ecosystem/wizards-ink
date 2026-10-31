@@ -1,6 +1,6 @@
 use crate::check::types::materialize::{Materializer, Producer};
 
-#[derive(Debug, Default)]
+#[derive(Default, Debug)]
 pub(super) struct Formula {
     pub(super) always: bool,
     pub(super) params: Vec<u32>,

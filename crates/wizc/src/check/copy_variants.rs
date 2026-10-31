@@ -45,7 +45,7 @@ struct Variant {
 
 /// A direct call that enters its callee's Copy plan, from a general frame or
 /// from the caller's own Copy plan.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Call {
     module: ModuleId,
     call: ExprId,
@@ -905,7 +905,7 @@ struct Owner {
 }
 
 /// Why a function, or a call, runs the general plan for every instantiation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Decline {
     /// The function holds a node the checker rejected or could not read.
     Unchecked,
@@ -921,7 +921,7 @@ pub enum Decline {
 }
 
 /// A function body or a call that declined its Copy plan, and why.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct Declined {
     module: ModuleId,
     at: ExprId,

@@ -1,6 +1,6 @@
 use super::*;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct FullPassPhaseUsage {
     outputs_construction: CompilerUsage,
     workspace_construction: CompilerUsage,

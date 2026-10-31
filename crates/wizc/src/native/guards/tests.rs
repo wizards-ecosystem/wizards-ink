@@ -28,7 +28,7 @@ pub(crate) fn compile(source: &str) -> (crate::check::Checked, Program) {
     (checked, program)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Outcome {
     stdout: String,
     trap: Option<(String, FailureCause, ModuleId, Span)>,

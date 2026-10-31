@@ -26,7 +26,7 @@ use crate::syntax::token::TokenKind;
 use crate::syntax::tree::{NodeId, SyntaxTree};
 
 /// One function's clause, found by the name it belongs to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct Clause {
     name: String,
     public: bool,

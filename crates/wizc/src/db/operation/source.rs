@@ -12,7 +12,7 @@ use crate::db::{Db, SourceFile};
 use super::{Request, RequestLease};
 
 /// One admitted source: the canonical file it belongs to and its exact text.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(in crate::db) struct AdmittedSource {
     pub(in crate::db) file: Arc<str>,
     pub(in crate::db) text: Arc<str>,

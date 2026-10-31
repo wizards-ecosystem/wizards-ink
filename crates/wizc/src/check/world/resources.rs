@@ -15,7 +15,7 @@ use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Produ
 
 pub(super) struct PreparedTraitTableUnsettle(Option<traits::TableCache>);
 
-#[derive(Debug, Default)]
+#[derive(Default, Debug)]
 pub(super) struct ResourceShapes {
     structs: Vec<Formula>,
     enums: Vec<Formula>,

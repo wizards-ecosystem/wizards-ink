@@ -4,7 +4,7 @@ use super::ownership::overlaps;
 use super::{ExecutionError, Proj, Reg, Site};
 
 /// Each local owner a slot borrows from, with the interned paths it borrows.
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub(super) struct Provenance {
     pub(super) locals: BTreeMap<Reg, BTreeSet<u32>>,
     pub(super) parameters: BTreeSet<Reg>,
@@ -88,7 +88,7 @@ impl Provenance {
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub(super) struct Summary {
     pub(super) returned: BTreeSet<Reg>,
     pub(super) owned: BTreeSet<Reg>,

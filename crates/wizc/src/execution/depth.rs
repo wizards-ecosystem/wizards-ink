@@ -30,7 +30,7 @@ pub(crate) enum CallOwnership {
     Refused,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct DepthRefusal {
     pub limit: u32,
     pub attempted: u64,

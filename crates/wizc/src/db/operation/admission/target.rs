@@ -12,7 +12,7 @@ use super::super::source::{AdmittedSource, record};
 use super::module::AdmittedModule;
 
 /// One admitted program: its modules in order, its entry and its fallback prelude.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub(in crate::db) struct AdmittedProgram {
     pub(in crate::db) modules: Arc<[AdmittedModule]>,
     pub(in crate::db) entry: usize,

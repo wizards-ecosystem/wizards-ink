@@ -11,14 +11,14 @@ pub(crate) struct Request {
     pub uploads: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Dependency {
     Unread,
     Ready,
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Cache {
     Unprobed,
     Miss,
@@ -27,7 +27,7 @@ pub(crate) enum Cache {
     HardFailure,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Artifact {
     Absent,
     Prepared,
@@ -35,7 +35,7 @@ pub(crate) enum Artifact {
     Verified,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Terminal {
     Pending,
     Published,
@@ -43,20 +43,20 @@ pub(crate) enum Terminal {
     Abandoned,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Lease {
     Live,
     RetirementEntered { marker_succeeded: bool },
     Retired { marker_succeeded: bool },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Upload {
     Open,
     Closed { marker_succeeded: bool },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Io {
     Success,
     NotFound,

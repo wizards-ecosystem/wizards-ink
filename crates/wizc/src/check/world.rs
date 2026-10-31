@@ -561,7 +561,7 @@ fn prepare_ty_drop<M: Materializer>(ty: &Ty, meter: &M) -> Result<(), M::Error> 
     bootstrap::materialize::prepare_ty_drop(ty, meter)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ReceiverUse {
     Any,
     Read,
@@ -578,7 +578,7 @@ impl ReceiverUse {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ReceiverViability {
     Mismatch,
     MissingBound,

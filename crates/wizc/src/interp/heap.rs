@@ -42,7 +42,7 @@ struct Node<T> {
     value: ManuallyDrop<T>,
 }
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize)]
 pub struct RuntimeCounters {
     pub allocations: u64,
     pub system_allocations: u64,

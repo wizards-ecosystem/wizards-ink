@@ -5,7 +5,7 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AuthorityChange {
     Unchanged,
@@ -15,7 +15,7 @@ pub enum AuthorityChange {
     Incomplete,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CeilingChange {
     Unchanged,
@@ -33,7 +33,7 @@ pub struct CeilingDelta {
     pub removed: Vec<NominalAuthority>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PublicCompatibility {
     Compatible,
@@ -42,7 +42,7 @@ pub enum PublicCompatibility {
     NotApplicable,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TransitionOverall {
     NoChange,
@@ -51,7 +51,7 @@ pub enum TransitionOverall {
     Unassessed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TransitionOutcome {
     Checked,

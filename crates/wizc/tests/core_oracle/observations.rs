@@ -22,7 +22,7 @@ pub(super) struct Run {
     pub parking: Parking,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default, Debug)]
 pub(super) struct Parking {
     pub receive_marker: bool,
     pub received_marker: bool,

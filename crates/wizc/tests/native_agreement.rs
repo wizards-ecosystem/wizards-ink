@@ -19,7 +19,7 @@ use wizc::vm::{self, NativeTier, Program};
 /// What one launch of `main` shows its host: the simulation driver's
 /// arguments, files, environment, clock, input and entropy are fixed data and
 /// it schedules first in, first out, so a run is deterministic.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 struct Observed {
     stdout: String,
     stderr: String,
@@ -77,7 +77,7 @@ impl Compiled {
 
 /// Why a source is not a program; a program is a source with no syntax
 /// diagnostics that checks without errors and compiles to WIR-M.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Skip {
     Syntax,
     Check,

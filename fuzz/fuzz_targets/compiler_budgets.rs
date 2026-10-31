@@ -15,7 +15,7 @@ enum Phase {
     Format,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 enum Outcome {
     Success(u64),
     Refused(&'static str, u64),

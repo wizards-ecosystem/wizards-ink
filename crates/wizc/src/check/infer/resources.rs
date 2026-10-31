@@ -281,7 +281,7 @@ pub(super) struct ScopeBindings {
     pub(super) entries: Vec<(String, ScopeBinding)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum ScopeBinding {
     Local(u32),
     Marked(super::MarkedName),

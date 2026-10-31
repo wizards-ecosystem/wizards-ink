@@ -27,7 +27,7 @@ pub(in crate::project) enum DiscoveryEntry {
     Source(PathBuf),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::project) enum PathKind {
     Directory,
     Regular,

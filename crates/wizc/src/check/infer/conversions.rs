@@ -8,7 +8,7 @@ use crate::check::types::materialize::Controlled;
 
 /// A `try` whose error and enclosing error were not one type where it was
 /// written, settled once the body's types are final.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub(super) struct PendingConversion {
     expr: ExprId,
     from: Ty,

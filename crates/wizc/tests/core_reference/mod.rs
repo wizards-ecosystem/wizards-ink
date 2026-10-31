@@ -4,7 +4,7 @@ pub(crate) mod cleanup;
 pub(crate) mod loops;
 pub(crate) mod suspension;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum ReturnKind {
     Tail,
     EarlyOk,
@@ -52,7 +52,7 @@ pub(crate) fn cases() -> Vec<Case> {
     cases
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 pub(crate) struct Observation {
     pub events: Vec<u8>,
     pub packed: i64,

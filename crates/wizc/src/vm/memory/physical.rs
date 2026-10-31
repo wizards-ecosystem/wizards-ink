@@ -12,7 +12,7 @@ struct PhysicalOwner {
     acquired: usize,
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default)]
 struct PhysicalState {
     owners: Vec<PhysicalOwner>,
     /// The register holding the argument a `close` retires, which no plan names.

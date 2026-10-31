@@ -4,7 +4,7 @@ use super::materialize::{Materializer, PrepaidWorkspace, Producer};
 use super::walk::{self, Rewrite};
 use super::{Row, Ty, Unifier};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq, Debug)]
 pub(super) enum Slot {
     Variable(Option<Ty>),
     Term {

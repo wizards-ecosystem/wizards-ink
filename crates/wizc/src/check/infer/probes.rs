@@ -76,14 +76,14 @@ struct ProbeStart {
     expr_tys: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum ProbeViability {
     Invalid,
     Viable,
     Potential,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 pub(super) struct ProbeOutcome {
     pub(super) viability: ProbeViability,
     pub(super) missing: bool,

@@ -20,7 +20,7 @@ use crate::span::Span;
 use eval::{Interp, Signal};
 use value::{Value, WzList};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ExecutionError {
     Configuration(ConfigurationError),
     NotAssembled,
@@ -214,7 +214,7 @@ impl Panic {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct StackEntry {
     pub name: String,
     pub module: ModuleId,
@@ -227,7 +227,7 @@ pub struct TestOutcome {
     pub tests: Vec<TestRun>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct RunOutcome {
     pub code: u8,
     /// A recoverable error returned by the entry point, rendered for its host.

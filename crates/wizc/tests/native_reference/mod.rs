@@ -60,7 +60,7 @@ impl Binary {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Value {
     Int(i64),
     Float(u64),
@@ -68,7 +68,7 @@ pub(crate) enum Value {
     Unit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Trap {
     Add,
     Sub,

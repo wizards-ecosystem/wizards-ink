@@ -67,7 +67,7 @@ impl Cursor {
     }
 }
 
-#[derive(Clone, Default, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Default)]
 struct Holes {
     paths: BTreeSet<Vec<Step>>,
     cursor: Option<Cursor>,

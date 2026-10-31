@@ -21,7 +21,7 @@ use super::root::{Owned, ScopedRoot};
 const CHECK_PUBLICATION_WORK: u64 = 1;
 
 /// A checked program version, named only within the database that checked it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct ProgramVersion(pub(super) ProgramHandle);
 
 /// `version`'s check: the one its cell holds, or the one `work` computes and

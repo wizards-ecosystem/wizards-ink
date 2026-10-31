@@ -375,7 +375,7 @@ impl WorldReuse<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 #[doc(hidden)]
 pub struct RetainedSemanticOwners {
     pub archives: u64,
@@ -487,14 +487,14 @@ impl Retirement for BodyEntry {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum InferenceKind {
     Function,
     Constant,
     Test,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ShapeKind {
     Struct,
     Enum,

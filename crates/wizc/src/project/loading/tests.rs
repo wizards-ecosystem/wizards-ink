@@ -3,7 +3,7 @@ use super::*;
 use crate::compiler_control::materialize::COLLECTION_SHELL_RETIREMENT_WORK;
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq, Debug)]
 enum RetirementEvent {
     Charge(CompilerUsage),
     Poll,

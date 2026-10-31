@@ -13,7 +13,7 @@ pub(super) const PRELUDE_SOURCE: &str = crate::standard::PRELUDE_SOURCE.text;
 
 /// A source input: the source version its path and text name, which is a
 /// canonical file and its exact text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct SourceFile(pub(super) SourceHandle);
 
 impl SourceFile {
@@ -30,7 +30,7 @@ impl SourceFile {
 
 /// A module input: the module version its name, its path spelling, its source
 /// and whether it is a standard source.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct ModuleFile(pub(super) ModuleHandle);
 
 impl ModuleFile {
@@ -67,7 +67,7 @@ impl ModuleFile {
 
 /// A program input: the program version its modules in order, its entry and,
 /// when none of its modules is the prelude, the implicit prelude name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Program(pub(super) ProgramHandle);
 
 impl Program {

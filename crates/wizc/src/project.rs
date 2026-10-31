@@ -83,7 +83,7 @@ use crate::syntax::parser::Parsed;
 /// Loading fails before there is a file to put a span in, so this is not a
 /// [Diagnostic], but a frontend that was asked for JSON still has to answer
 /// in JSON, and prose on stderr is not an answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LoadError {
     pub code: &'static str,
     pub path: String,
