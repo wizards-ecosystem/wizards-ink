@@ -2,7 +2,7 @@ use super::cleanup::{Cause, Failure, Observation};
 use std::collections::{BTreeSet, HashSet};
 
 #[derive(Clone, Copy, Debug)]
-pub enum Scenario {
+pub(crate) enum Scenario {
     Depth { maximum: u32, helper: bool },
     Shield { panic: bool, close_fails: bool },
 }
@@ -48,7 +48,7 @@ struct Machine {
 }
 
 #[derive(Clone, Debug)]
-pub struct Outcome {
+pub(crate) struct Outcome {
     pub observation: Observation,
     pub cleanup_parked: bool,
     pub quiescent: bool,
@@ -309,7 +309,7 @@ impl Machine {
     }
 }
 
-pub fn outcomes(scenario: Scenario) -> Vec<Outcome> {
+pub(crate) fn outcomes(scenario: Scenario) -> Vec<Outcome> {
     let mut work = vec![Machine::new(scenario)];
     let mut seen = HashSet::new();
     let mut outcomes = Vec::new();

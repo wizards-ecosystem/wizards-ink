@@ -83,7 +83,7 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
-    pub fn new(options: MatrixOptions) -> Result<Self, String> {
+    pub(crate) fn new(options: MatrixOptions) -> Result<Self, String> {
         Ok(Self {
             options: options.validate()?,
             usage: AggregateUsage::default(),
@@ -92,7 +92,7 @@ impl Ledger {
         })
     }
 
-    pub fn admit(&mut self, bytes: usize) -> Result<(), AggregateReason> {
+    pub(crate) fn admit(&mut self, bytes: usize) -> Result<(), AggregateReason> {
         let total = self
             .usage
             .report_bytes
@@ -106,7 +106,7 @@ impl Ledger {
         Ok(())
     }
 
-    pub fn release(&mut self, bytes: usize) {
+    pub(crate) fn release(&mut self, bytes: usize) {
         self.usage.report_bytes = self
             .usage
             .report_bytes
@@ -114,12 +114,12 @@ impl Ledger {
             .expect("owned matrix payload");
     }
 
-    pub fn truncate(&mut self, bytes: usize) {
+    pub(crate) fn truncate(&mut self, bytes: usize) {
         assert!(bytes <= self.usage.report_bytes);
         self.usage.report_bytes = bytes;
     }
 
-    pub fn case(&mut self) -> Result<(), AggregateReason> {
+    pub(crate) fn case(&mut self) -> Result<(), AggregateReason> {
         if self.usage.admitted_cases == self.options.max_fault_cases {
             return Err(AggregateReason::CaseLimit);
         }
@@ -131,14 +131,14 @@ impl Ledger {
         Ok(())
     }
 
-    pub fn allowances(&self) -> (u64, u64) {
+    pub(crate) fn allowances(&self) -> (u64, u64) {
         (
             self.options.aggregate_steps_per_phase - self.usage.ordinary_steps,
             self.options.aggregate_steps_per_phase - self.usage.cleanup_steps,
         )
     }
 
-    pub fn steps(&mut self, usage: &MatrixUsage) {
+    pub(crate) fn steps(&mut self, usage: &MatrixUsage) {
         self.usage.ordinary_steps = self
             .usage
             .ordinary_steps

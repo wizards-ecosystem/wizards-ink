@@ -1,11 +1,11 @@
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Case {
+pub(crate) enum Case {
     Snapshot { initial: i64, later: i64 },
     Shared(Vec<i64>),
     ArgumentSnapshot(i64),
 }
 
-pub fn cases() -> Vec<Case> {
+pub(crate) fn cases() -> Vec<Case> {
     let mut cases = Vec::new();
     for initial in -2..=2 {
         for later in -2..=2 {
@@ -56,7 +56,7 @@ impl Store {
     }
 }
 
-pub fn evaluate(case: &Case) -> String {
+pub(crate) fn evaluate(case: &Case) -> String {
     let mut store = Store::default();
     match case {
         Case::Snapshot { initial, later } => {

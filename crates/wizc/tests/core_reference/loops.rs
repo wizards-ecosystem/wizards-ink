@@ -6,7 +6,7 @@
 use super::calls::{Expr, Stmt};
 
 #[derive(Clone, Debug)]
-pub enum Loop {
+pub(crate) enum Loop {
     /// `for index in start..end { body }`.
     For {
         index: String,
@@ -22,7 +22,7 @@ pub enum Loop {
 /// ends or continues. `locals` is how many locals the frame held when the loop
 /// began, which ending a pass restores; `first` holds until a pass has run.
 #[derive(Clone, Debug)]
-pub enum Pass {
+pub(crate) enum Pass {
     /// The next value of a `for` range, before its end.
     Next {
         index: String,
@@ -49,7 +49,7 @@ pub enum Pass {
 }
 
 impl Pass {
-    pub fn locals(&self) -> usize {
+    pub(crate) fn locals(&self) -> usize {
         match self {
             Self::Next { locals, .. } | Self::Test { locals, .. } | Self::Decide { locals, .. } => {
                 *locals
@@ -59,7 +59,7 @@ impl Pass {
 }
 
 /// What a loop statement does first.
-pub enum Begin {
+pub(crate) enum Begin {
     /// Evaluate `start`, then `end`, then begin with `start`.
     Range {
         start: Expr,
@@ -70,7 +70,7 @@ pub enum Begin {
     Pass(Pass),
 }
 
-pub fn begin(form: &Loop, locals: usize) -> Begin {
+pub(crate) fn begin(form: &Loop, locals: usize) -> Begin {
     match form {
         Loop::For {
             index,
@@ -93,7 +93,7 @@ pub fn begin(form: &Loop, locals: usize) -> Begin {
 }
 
 /// The range of a `for` whose start and end are values.
-pub fn range(index: String, start: i64, end: i64, body: Vec<Stmt>, locals: usize) -> Pass {
+pub(crate) fn range(index: String, start: i64, end: i64, body: Vec<Stmt>, locals: usize) -> Pass {
     Pass::Next {
         index,
         next: start,
@@ -105,7 +105,7 @@ pub fn range(index: String, start: i64, end: i64, body: Vec<Stmt>, locals: usize
 }
 
 /// What one loop transition does next.
-pub enum Step {
+pub(crate) enum Step {
     /// Evaluate the test, then decide.
     Test(Expr, Pass),
     /// Bind the index to this value, if there is one, run the body, then
@@ -122,7 +122,7 @@ pub enum Step {
 
 /// One transition of a loop between passes. `decided` is the value of a
 /// `while` test, present exactly when `pass` is `Decide`.
-pub fn step(pass: Pass, decided: Option<bool>) -> Step {
+pub(crate) fn step(pass: Pass, decided: Option<bool>) -> Step {
     match pass {
         Pass::Next {
             index,

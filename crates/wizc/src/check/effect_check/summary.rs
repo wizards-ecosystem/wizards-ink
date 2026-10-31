@@ -6,8 +6,8 @@ use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Produ
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-pub use facets::FacetSet;
-pub use ordered::OrderedSet;
+pub(super) use facets::FacetSet;
+pub(crate) use ordered::OrderedSet;
 use ordered::{origin_compare, scalar_compare};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]

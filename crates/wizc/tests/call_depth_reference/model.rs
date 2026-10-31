@@ -1,19 +1,19 @@
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Role {
+pub(crate) enum Role {
     Root,
     Child,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Origin {
+pub(crate) enum Origin {
     Host,
     Guest,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Cause {
+pub(crate) enum Cause {
     Panic,
     Cancellation,
     Termination(u8),
@@ -27,20 +27,20 @@ pub enum Cause {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Failure {
+pub(crate) struct Failure {
     pub cause: Cause,
     pub suppressed: Vec<Self>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Observation {
+pub(crate) struct Observation {
     pub stdout: String,
     pub code: u8,
     pub failure: Option<Failure>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+pub(crate) enum Kind {
     Guest,
     Cleanup,
     Synthetic,
@@ -54,7 +54,7 @@ enum Phase {
 }
 
 #[derive(Clone, Debug)]
-pub enum Event {
+pub(crate) enum Event {
     Enter {
         task: usize,
         name: &'static str,
@@ -463,7 +463,7 @@ impl Model {
     }
 }
 
-pub fn simulate(maximum: u32, events: &[Event]) -> Vec<Observation> {
+pub(crate) fn simulate(maximum: u32, events: &[Event]) -> Vec<Observation> {
     let mut model = Model {
         maximum,
         tasks: BTreeMap::new(),

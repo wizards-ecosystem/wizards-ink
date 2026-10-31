@@ -62,11 +62,14 @@ use transport::{
 };
 
 #[cfg(test)]
-pub fn run(input: impl BufRead + Send + 'static, out: &mut dyn Write) -> std::io::Result<()> {
+pub(crate) fn run(
+    input: impl BufRead + Send + 'static,
+    out: &mut dyn Write,
+) -> std::io::Result<()> {
     run_with_profile(CompilerProfile::default(), input, out)
 }
 
-pub fn run_with_profile(
+pub(crate) fn run_with_profile(
     profile: CompilerProfile,
     input: impl BufRead + Send + 'static,
     out: &mut dyn Write,

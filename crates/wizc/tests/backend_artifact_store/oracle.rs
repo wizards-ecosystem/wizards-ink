@@ -6,7 +6,7 @@ use wizc::vm::fault_matrix::{CaseFacts, SimulationWorld};
 use super::model::{Io, Model, Request};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scenario {
+pub(crate) enum Scenario {
     Cold,
     Warm,
     Changed,
@@ -24,7 +24,7 @@ pub enum Scenario {
 }
 
 impl Scenario {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Cold => "backend cold",
             Self::Warm => "backend warm",
@@ -43,7 +43,7 @@ impl Scenario {
         }
     }
 
-    pub fn requests(self) -> Vec<Request> {
+    pub(crate) fn requests(self) -> Vec<Request> {
         let alpha = Request {
             id: "alpha",
             key: "alpha-v1",
@@ -129,7 +129,7 @@ impl Scenario {
         }
     }
 
-    pub fn world(self) -> SimulationWorld {
+    pub(crate) fn world(self) -> SimulationWorld {
         let mut files = BTreeMap::from([
             ("deps/base".to_owned(), "base=2".to_owned()),
             ("deps/util".to_owned(), "util=3".to_owned()),
@@ -192,7 +192,7 @@ impl Scenario {
         }
     }
 
-    pub fn assess(self) -> fn(&CaseFacts) -> Vec<String> {
+    pub(crate) fn assess(self) -> fn(&CaseFacts) -> Vec<String> {
         match self {
             Self::Cold => |facts| review(Self::Cold, facts).violations,
             Self::Warm => |facts| review(Self::Warm, facts).violations,
@@ -214,7 +214,7 @@ impl Scenario {
     }
 }
 
-pub fn io(occurrence: &HostOccurrence) -> Io {
+pub(crate) fn io(occurrence: &HostOccurrence) -> Io {
     match occurrence.error.as_deref() {
         None => Io::Success,
         Some("NotFound") => Io::NotFound,
@@ -222,7 +222,7 @@ pub fn io(occurrence: &HostOccurrence) -> Io {
     }
 }
 
-pub fn observe(model: &mut Model, occurrence: &HostOccurrence) {
+pub(crate) fn observe(model: &mut Model, occurrence: &HostOccurrence) {
     match &occurrence.request {
         HostRequest::ReadText { path } => model.read(path, io(occurrence)),
         HostRequest::WriteText { path, text } => model.write(path, text, io(occurrence)),
@@ -276,7 +276,7 @@ pub fn observe(model: &mut Model, occurrence: &HostOccurrence) {
     }
 }
 
-pub fn review(scenario: Scenario, facts: &CaseFacts) -> Model {
+pub(crate) fn review(scenario: Scenario, facts: &CaseFacts) -> Model {
     review_trace(
         scenario,
         &facts.host_occurrences,
@@ -287,7 +287,7 @@ pub fn review(scenario: Scenario, facts: &CaseFacts) -> Model {
     )
 }
 
-pub fn review_trace(
+pub(crate) fn review_trace(
     scenario: Scenario,
     occurrences: &[HostOccurrence],
     files: &BTreeMap<String, String>,

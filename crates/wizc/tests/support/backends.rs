@@ -6,14 +6,14 @@ use wizc::{interp, project, vm};
 /// What one launch of `main` printed, its exit status, and the panic it ended
 /// with, if any.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Launched {
+pub(crate) struct Launched {
     pub stdout: String,
     pub code: u8,
     pub failure: Option<String>,
 }
 
 /// A program that checks without errors; warnings are the caller's business.
-pub fn checked(source: &str) -> (Vec<project::ModuleData>, wizc::check::Checked) {
+pub(crate) fn checked(source: &str) -> (Vec<project::ModuleData>, wizc::check::Checked) {
     let modules = project::with_prelude(vec![
         project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
     ])
@@ -34,11 +34,11 @@ pub fn checked(source: &str) -> (Vec<project::ModuleData>, wizc::check::Checked)
     (modules, checked)
 }
 
-pub fn launch_everywhere(source: &str) -> Vec<(&'static str, Launched)> {
+pub(crate) fn launch_everywhere(source: &str) -> Vec<(&'static str, Launched)> {
     launch_everywhere_with(source, wizc::execution::ExecutionProfile::default())
 }
 
-pub fn launch_everywhere_with(
+pub(crate) fn launch_everywhere_with(
     source: &str,
     profile: wizc::execution::ExecutionProfile,
 ) -> Vec<(&'static str, Launched)> {
@@ -107,7 +107,7 @@ pub fn launch_everywhere_with(
 
 /// Every backend prints `expected`, line for line, and ends as `failure` says,
 /// with status 1 exactly when it panics.
-pub fn assert_everywhere(source: &str, expected: &str, failure: Option<&str>) {
+pub(crate) fn assert_everywhere(source: &str, expected: &str, failure: Option<&str>) {
     for (backend, launched) in launch_everywhere(source) {
         assert_eq!(launched.failure.as_deref(), failure, "{backend}");
         assert_eq!(
@@ -125,7 +125,7 @@ pub fn assert_everywhere(source: &str, expected: &str, failure: Option<&str>) {
 }
 
 /// Every backend prints nothing and panics with `message` at `line`.
-pub fn traps_everywhere(source: &str, message: &str, line: usize) {
+pub(crate) fn traps_everywhere(source: &str, message: &str, line: usize) {
     for (backend, launched) in launch_everywhere(source) {
         assert_eq!(launched.stdout, "", "{backend}: {source}");
         let failure = launched.failure.unwrap_or_default();

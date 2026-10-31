@@ -456,7 +456,7 @@ pub(super) struct Active {
 
 #[derive(Default)]
 #[doc(hidden)]
-pub struct OperationContext {
+pub(crate) struct OperationContext {
     active: RefCell<Option<Active>>,
     inputs: RefCell<Inputs>,
 }

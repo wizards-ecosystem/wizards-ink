@@ -15,11 +15,11 @@ use crate::queries::{ParamRule, ParamType, QUERIES, QueryError, Service, prepare
 use crate::wire::{Line, MAX_MESSAGE_BYTES};
 
 #[cfg(test)]
-pub fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+pub(crate) fn run(input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
     run_with_profile(CompilerProfile::default(), input, out)
 }
 
-pub fn run_with_profile(
+pub(crate) fn run_with_profile(
     profile: CompilerProfile,
     input: &mut dyn BufRead,
     out: &mut dyn Write,
@@ -210,4 +210,4 @@ fn respond_error<E: Serialize + ?Sized>(
 
 #[cfg(test)]
 #[path = "serve/tests.rs"]
-pub mod tests;
+pub(crate) mod tests;

@@ -6,18 +6,18 @@ use wizc::compiler_control::{CompilerError, CompilerRequest};
 use super::answers::{QueryError, request_error};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ParamType {
+pub(crate) enum ParamType {
     String,
     Position,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ParamRule {
+pub(crate) enum ParamRule {
     Required,
     ExactlyOne(&'static str),
 }
 
-pub struct Param {
+pub(crate) struct Param {
     pub name: &'static str,
     pub kind: ParamType,
     pub rule: ParamRule,
@@ -69,14 +69,14 @@ const fn position(name: &'static str, about: &'static str) -> Param {
 }
 
 /// One query the service answers, with the shape of its parameters.
-pub struct Query {
+pub(crate) struct Query {
     pub(super) kind: QueryKind,
     pub name: &'static str,
     pub summary: &'static str,
     pub params: &'static [Param],
 }
 
-pub const QUERIES: &[Query] = &[
+pub(crate) const QUERIES: &[Query] = &[
     Query {
         kind: QueryKind::Open,
         name: "open",

@@ -32,7 +32,7 @@ pub struct QueryCounts {
 
 #[derive(Default)]
 #[doc(hidden)]
-pub struct QueryCounters {
+pub(crate) struct QueryCounters {
     lex: AtomicU64,
     parse: AtomicU64,
     lower: AtomicU64,

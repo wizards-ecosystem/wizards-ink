@@ -18,7 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use wizc::interp::{self, ModuleUnit};
 use wizc::{project, vm};
 
-pub trait Choices {
+pub(crate) trait Choices {
     fn below(&mut self, n: usize) -> usize;
 
     fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
@@ -27,7 +27,7 @@ pub trait Choices {
 }
 
 /// splitmix64, so a failure reproduces from its seed and nothing else.
-pub struct Rng(pub u64);
+pub(crate) struct Rng(pub u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -55,7 +55,7 @@ impl Choices for First {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ty {
+pub(crate) enum Ty {
     Int,
     Float,
     Bool,
@@ -84,7 +84,7 @@ pub enum Ty {
 }
 
 impl Ty {
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Int => "Int",
             Self::Float => "Float",
@@ -108,7 +108,7 @@ impl Ty {
 
 /// One stretch of generated text.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Part {
+pub(crate) enum Part {
     Text(String),
     /// A local binding the generator wrote, where it is bound or read.
     Local(String, Ty),
@@ -120,7 +120,7 @@ pub enum Part {
 /// Generated text with its names kept apart, so a transformation can rename
 /// or substitute a binding without parsing the program again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Code {
+pub(crate) struct Code {
     pub parts: Vec<Part>,
     /// Whether running it may panic: `Int` arithmetic that can overflow or
     /// divide by zero, or a call to a function whose body may.
@@ -128,21 +128,21 @@ pub struct Code {
 }
 
 impl Code {
-    pub fn text(text: impl Into<String>) -> Self {
+    pub(crate) fn text(text: impl Into<String>) -> Self {
         Self {
             parts: vec![Part::Text(text.into())],
             traps: false,
         }
     }
 
-    pub fn local(name: &str, ty: Ty) -> Self {
+    pub(crate) fn local(name: &str, ty: Ty) -> Self {
         Self {
             parts: vec![Part::Local(name.to_string(), ty)],
             traps: false,
         }
     }
 
-    pub fn function(name: &str) -> Self {
+    pub(crate) fn function(name: &str) -> Self {
         Self {
             parts: vec![Part::Function(name.to_string())],
             traps: false,
@@ -155,7 +155,7 @@ impl Code {
         self
     }
 
-    pub fn push(&mut self, other: Self) {
+    pub(crate) fn push(&mut self, other: Self) {
         self.traps |= other.traps;
         for part in other.parts {
             match (self.parts.last_mut(), part) {
@@ -165,7 +165,7 @@ impl Code {
         }
     }
 
-    pub fn render(&self) -> String {
+    pub(crate) fn render(&self) -> String {
         self.parts
             .iter()
             .map(|part| match part {
@@ -176,7 +176,7 @@ impl Code {
     }
 
     /// Every local and function name it writes, in order, repeats included.
-    pub fn names(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.parts.iter().filter_map(|part| match part {
             Part::Text(_) => None,
             Part::Local(name, _) | Part::Function(name) => Some(name.as_str()),
@@ -185,12 +185,12 @@ impl Code {
 }
 
 /// `template` with each `{}` filled from `holes` in turn, as `format!` does.
-pub fn fill(template: &str, holes: Vec<Code>) -> Code {
+pub(crate) fn fill(template: &str, holes: Vec<Code>) -> Code {
     fill_named(template, holes, &[])
 }
 
 /// `fill`, where each `{key}` is also filled from `named`.
-pub fn fill_named(template: &str, holes: Vec<Code>, named: &[(&str, &Code)]) -> Code {
+pub(crate) fn fill_named(template: &str, holes: Vec<Code>, named: &[(&str, &Code)]) -> Code {
     let mut out = Code::default();
     let mut holes = holes.into_iter();
     let mut rest = template;
@@ -225,7 +225,8 @@ pub fn fill_named(template: &str, holes: Vec<Code>, named: &[(&str, &Code)]) -> 
 }
 
 /// The declarations every program starts with.
-pub const PRELUDE: &str = include_str!("../fixtures/embedded/programs/differential/below-01.wzi");
+pub(crate) const PRELUDE: &str =
+    include_str!("../fixtures/embedded/programs/differential/below-01.wzi");
 
 const SHAPES: &str = include_str!("../fixtures/embedded/templates/differential/program-05.wzi");
 
@@ -849,7 +850,7 @@ fn expr(rng: &mut impl Choices, ty: Ty, depth: usize, scope: &Scope) -> Code {
 }
 
 /// The generator's simplest value of `ty`: no name, no trap, no output.
-pub fn leaf(ty: Ty) -> Code {
+pub(crate) fn leaf(ty: Ty) -> Code {
     expr(
         &mut First,
         ty,
@@ -863,7 +864,7 @@ pub fn leaf(ty: Ty) -> Code {
 
 /// A `print` of a generated expression of any type over these bindings of
 /// `main`: the last statement of every program, and what a dead branch holds.
-pub fn print_any(rng: &mut impl Choices, names: &[(String, Ty)]) -> Code {
+pub(crate) fn print_any(rng: &mut impl Choices, names: &[(String, Ty)]) -> Code {
     let ty = ANY[rng.below(ANY.len())];
     let scope = Scope {
         names: names.to_vec(),
@@ -894,7 +895,7 @@ struct Scope {
 /// and at every read. A binding of `main` is declared once in a program, and no
 /// other generated binding shares its name.
 #[derive(Clone, Debug)]
-pub struct Piece {
+pub(crate) struct Piece {
     /// A function declared beside `main`, rather than a statement of it.
     pub item: bool,
     pub code: Code,
@@ -910,12 +911,12 @@ pub struct Piece {
 impl Piece {
     /// A statement written by hand: it records no names, so it is never
     /// transformed.
-    pub fn statement(text: impl Into<String>) -> Self {
+    pub(crate) fn statement(text: impl Into<String>) -> Self {
         Self::written(false, text.into())
     }
 
     /// A function written by hand, likewise.
-    pub fn item(text: impl Into<String>) -> Self {
+    pub(crate) fn item(text: impl Into<String>) -> Self {
         Self::written(true, text.into())
     }
 
@@ -942,7 +943,7 @@ impl Piece {
 
 /// A program from pieces: the declarations every one of them shares, the
 /// generated functions, and a `main` holding the statements.
-pub fn assemble(pieces: &[Piece]) -> String {
+pub(crate) fn assemble(pieces: &[Piece]) -> String {
     let mut out = String::from(PRELUDE);
     out.push('\n');
     out.push_str(SHAPES);
@@ -966,7 +967,7 @@ pub fn assemble(pieces: &[Piece]) -> String {
 /// A list rather than a string because that is what the shrinker takes apart:
 /// a failure that arrives as a whole program is a puzzle, and the same failure
 /// with everything irrelevant deleted is a bug report.
-pub fn program(rng: &mut impl Choices) -> Vec<Piece> {
+pub(crate) fn program(rng: &mut impl Choices) -> Vec<Piece> {
     let mut out = Vec::new();
     let mut scope = Scope {
         names: Vec::new(),
@@ -1197,7 +1198,7 @@ const SHAPE: &[Ty] = &[
 /// direct.
 const DIRECT_SHAPE: &[Ty] = &[Ty::Pair, Ty::PairOpt, Ty::Node, Ty::IntOpt, Ty::Duo];
 
-pub const ANY: &[Ty] = &[
+pub(crate) const ANY: &[Ty] = &[
     Ty::Int,
     Ty::Float,
     Ty::Bool,
@@ -1217,18 +1218,18 @@ pub const ANY: &[Ty] = &[
 ];
 
 /// What one program did on each backend: `(output, panic)`.
-pub type Ran = ((String, String), (String, String));
+pub(crate) type Ran = ((String, String), (String, String));
 
 #[cfg(not(target_family = "wasm"))]
-pub type NativeObserved = (String, String, String);
+pub(crate) type NativeObserved = (String, String, String);
 
 #[cfg(not(target_family = "wasm"))]
-pub type NativeRan = (NativeObserved, NativeObserved);
+pub(crate) type NativeRan = (NativeObserved, NativeObserved);
 
 /// How much of a native-enabled run ran as compiled code.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Admission {
+pub(crate) enum Admission {
     /// `main` entered compiled code at its first instruction and no chunk of
     /// it handed an instruction back to the VM.
     Complete,
@@ -1374,7 +1375,7 @@ fn native_runs(
 }
 
 /// Runs one program on both backends, or says why it never ran.
-pub fn outcome(source: &str) -> Result<Ran, String> {
+pub(crate) fn outcome(source: &str) -> Result<Ran, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
         let (modules, checked) = front(source)?;
@@ -1387,7 +1388,7 @@ pub fn outcome(source: &str) -> Result<Ran, String> {
 
 /// Runs one program on the VM and on the VM with native code.
 #[cfg(not(target_family = "wasm"))]
-pub fn native_outcome(source: &str) -> Result<NativeRan, String> {
+pub(crate) fn native_outcome(source: &str) -> Result<NativeRan, String> {
     let source = source.to_string();
     std::thread::spawn(move || {
         let (modules, checked) = front(source)?;
@@ -1401,7 +1402,7 @@ pub fn native_outcome(source: &str) -> Result<NativeRan, String> {
 /// Runs one program, checked once, on the tree walker, the VM and the VM with
 /// native code.
 #[cfg(not(target_family = "wasm"))]
-pub fn every_outcome(source: &str) -> Result<(Ran, NativeRan, Admission), String> {
+pub(crate) fn every_outcome(source: &str) -> Result<(Ran, NativeRan, Admission), String> {
     let source = source.to_string();
     std::thread::spawn(move || {
         let (modules, checked) = front(source)?;
@@ -1416,20 +1417,20 @@ pub fn every_outcome(source: &str) -> Result<(Ran, NativeRan, Admission), String
 
 /// The same, for a program the generator wrote, where anything but a run is
 /// a generator bug and the test says so rather than skipping it.
-pub fn both(source: &str) -> Ran {
+pub(crate) fn both(source: &str) -> Ran {
     outcome(source).unwrap_or_else(|why| panic!("the generator wrote a program that {why}"))
 }
 
 /// The panic itself, without the place it happened.
-pub fn first_line(panic: &str) -> &str {
+pub(crate) fn first_line(panic: &str) -> &str {
     panic.lines().next().unwrap_or("")
 }
 
 /// Seeds, not a count: each names a run that can be re-run on its own.
-pub const SEEDS: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
+pub(crate) const SEEDS: &[u64] = &[1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233];
 
 /// A panic payload's message, when it is text.
-pub fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {
+pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {
     payload
         .downcast_ref::<&str>()
         .map(|message| message.to_string())
@@ -1438,14 +1439,14 @@ pub fn panic_message(payload: &(dyn Any + Send)) -> Option<String> {
 
 /// `check` for every seed on `available_parallelism` threads, answered in
 /// seed order; a failure is the one a sequential run would report.
-pub fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
+pub(crate) fn per_seed<T: Send>(seeds: &[u64], check: impl Fn(u64) -> T + Sync) -> Vec<T> {
     let workers = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     per_seed_on(workers, seeds, check)
 }
 
 /// The earliest failing seed is raised again last; no seed after a known
 /// failure starts.
-pub fn per_seed_on<T: Send>(
+pub(crate) fn per_seed_on<T: Send>(
     workers: usize,
     seeds: &[u64],
     check: impl Fn(u64) -> T + Sync,

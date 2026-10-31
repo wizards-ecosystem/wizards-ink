@@ -7,10 +7,10 @@
 use super::{Budget, Buffer, FResult};
 use crate::compiler_control::materialize::{append_text, copy_text};
 
-pub const INDENT: usize = 4;
+pub(super) const INDENT: usize = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct DocId(u32);
+pub(super) struct DocId(u32);
 
 #[derive(Debug)]
 enum Node {
@@ -43,7 +43,7 @@ enum Node {
     Group(DocId),
 }
 
-pub struct Arena<'a> {
+pub(super) struct Arena<'a> {
     meter: &'a dyn Budget,
     nodes: Buffer<Node>,
     /// Per node: whether it has to be laid out broken. Usually because it holds
@@ -60,7 +60,7 @@ enum Mode {
 }
 
 impl<'a> Arena<'a> {
-    pub fn new(meter: &'a dyn Budget) -> Self {
+    pub(super) fn new(meter: &'a dyn Budget) -> Self {
         Self {
             meter,
             nodes: Buffer::new(),
@@ -86,54 +86,54 @@ impl<'a> Arena<'a> {
     }
 
     /// Whether this document has to be laid out broken.
-    pub fn must_break(&self, id: DocId) -> bool {
+    pub(super) fn must_break(&self, id: DocId) -> bool {
         self.must_break[id.0 as usize]
     }
 
-    pub fn text(&mut self, text: impl AsRef<str>) -> FResult<DocId> {
+    pub(super) fn text(&mut self, text: impl AsRef<str>) -> FResult<DocId> {
         Ok({
             let text = copy_text(self.meter, text.as_ref())?;
             self.push(Node::Text(text), false)?
         })
     }
 
-    pub fn verbatim_block(&mut self, text: String) -> FResult<DocId> {
+    pub(super) fn verbatim_block(&mut self, text: String) -> FResult<DocId> {
         self.push(Node::VerbatimBlock(text), true)
     }
 
-    pub fn line(&mut self) -> FResult<DocId> {
+    pub(super) fn line(&mut self) -> FResult<DocId> {
         self.push(Node::Line, false)
     }
 
-    pub fn softline(&mut self) -> FResult<DocId> {
+    pub(super) fn softline(&mut self) -> FResult<DocId> {
         self.push(Node::SoftLine, false)
     }
 
-    pub fn hardline(&mut self) -> FResult<DocId> {
+    pub(super) fn hardline(&mut self) -> FResult<DocId> {
         self.push(Node::HardLine, true)
     }
 
-    pub fn blank(&mut self) -> FResult<DocId> {
+    pub(super) fn blank(&mut self) -> FResult<DocId> {
         self.push(Node::Blank, true)
     }
 
-    pub fn if_break(&mut self, broken: &'static str, flat: &'static str) -> FResult<DocId> {
+    pub(super) fn if_break(&mut self, broken: &'static str, flat: &'static str) -> FResult<DocId> {
         self.push(Node::IfBreak(broken, flat), false)
     }
 
-    pub fn break_parent(&mut self) -> FResult<DocId> {
+    pub(super) fn break_parent(&mut self) -> FResult<DocId> {
         self.push(Node::BreakParent, true)
     }
 
-    pub fn soft_space(&mut self) -> FResult<DocId> {
+    pub(super) fn soft_space(&mut self) -> FResult<DocId> {
         self.push(Node::SoftSpace, false)
     }
 
-    pub fn nil(&mut self) -> FResult<DocId> {
+    pub(super) fn nil(&mut self) -> FResult<DocId> {
         self.push(Node::Concat(Buffer::new()), false)
     }
 
-    pub fn concat(&mut self, parts: Buffer<DocId>) -> FResult<DocId> {
+    pub(super) fn concat(&mut self, parts: Buffer<DocId>) -> FResult<DocId> {
         Ok({
             if parts.len() == 1 {
                 return Ok(parts[0]);
@@ -150,21 +150,21 @@ impl<'a> Arena<'a> {
         })
     }
 
-    pub fn indent(&mut self, inner: DocId) -> FResult<DocId> {
+    pub(super) fn indent(&mut self, inner: DocId) -> FResult<DocId> {
         Ok({
             let must_break = self.must_break(inner);
             self.push(Node::Indent(inner), must_break)?
         })
     }
 
-    pub fn group(&mut self, inner: DocId) -> FResult<DocId> {
+    pub(super) fn group(&mut self, inner: DocId) -> FResult<DocId> {
         Ok({
             let must_break = self.must_break(inner);
             self.push(Node::Group(inner), must_break)?
         })
     }
 
-    pub fn render(&self, root: DocId, width: usize) -> FResult<String> {
+    pub(super) fn render(&self, root: DocId, width: usize) -> FResult<String> {
         Ok({
             #[cfg(feature = "stack-profile")]
             crate::stack_profile::sample("fmt.render");

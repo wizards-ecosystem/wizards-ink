@@ -2,7 +2,7 @@
 //! run on the tree walker, the VM and the VM with native code, and every
 //! backend must answer the same for both.
 
-pub mod transform;
+pub(crate) mod transform;
 
 use std::fmt::Debug;
 
@@ -15,7 +15,7 @@ use crate::shrink;
 use transform::Target;
 
 #[derive(Clone, Copy, Debug)]
-pub enum Relation {
+pub(crate) enum Relation {
     Rename,
     Reorder,
     Inline,
@@ -24,7 +24,7 @@ pub enum Relation {
 }
 
 impl Relation {
-    pub fn choose(self, pieces: &[Piece], rng: &mut Rng) -> Option<Target> {
+    pub(crate) fn choose(self, pieces: &[Piece], rng: &mut Rng) -> Option<Target> {
         match self {
             Self::Rename => transform::choose_rename(pieces, rng),
             Self::Reorder => transform::choose_reorder(pieces, rng),
@@ -61,7 +61,7 @@ impl Relation {
 }
 
 /// A rewrite of a program's pieces; `None` when its target does not apply.
-pub type Rewrite<'a> = &'a (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sync);
+pub(crate) type Rewrite<'a> = &'a (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sync);
 
 /// Rewritten programs per seed, as many as the backend differential runs.
 const CASES: usize = 60;
@@ -71,7 +71,7 @@ const DRAWS: usize = 40 * CASES;
 /// The same output and the same panic on each backend, the panic compared by
 /// its message because a rewrite moves the code it names. A generated program
 /// never calls `exit`, so its exit status is 0 exactly when it does not panic.
-pub fn agrees(before: &Ran, after: &Ran) -> bool {
+pub(crate) fn agrees(before: &Ran, after: &Ran) -> bool {
     let same = |before: &(String, String), after: &(String, String)| {
         before.0 == after.0 && first_line(&before.1) == first_line(&after.1)
     };
@@ -89,7 +89,7 @@ fn native_agrees(before: &NativeRan, after: &NativeRan) -> bool {
 /// What a program did on every backend, and how much of its native-enabled
 /// run was compiled code.
 #[derive(Debug)]
-pub struct Observed {
+pub(crate) struct Observed {
     ran: Ran,
     #[cfg(not(target_family = "wasm"))]
     native: NativeRan,
@@ -165,7 +165,7 @@ fn sources(seed: u64, case: usize, pieces: &[Piece], target: &Target) -> (String
 
 /// `relation` on every backend, over `CASES` programs of every seed: a
 /// disagreement fails the run with the smallest program that still shows it.
-pub fn holds(relation: Relation) {
+pub(crate) fn holds(relation: Relation) {
     let observed = over_corpus(relation, |seed, case, pieces, target| {
         let (original, changed) = sources(seed, case, pieces, target);
         let before = observe(&original).unwrap_or_else(|why| {
@@ -231,7 +231,7 @@ fn admitted(relation: Relation, observed: &[[Observed; 2]]) {
     clippy::too_many_arguments,
     reason = "one report for every backend's observation"
 )]
-pub fn report<T: Debug>(
+pub(crate) fn report<T: Debug>(
     relation: Relation,
     seed: u64,
     case: usize,

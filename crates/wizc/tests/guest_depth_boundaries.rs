@@ -1,6 +1,6 @@
 mod core_reference {
-    pub mod cleanup;
-    pub mod suspension;
+    pub(crate) mod cleanup;
+    pub(crate) mod suspension;
 }
 
 #[test]

@@ -41,7 +41,7 @@ pub(super) struct ParkChoice {
 }
 
 impl Parking {
-    pub fn witness(&self, phase: u8) -> Option<&ParkChoice> {
+    pub(crate) fn witness(&self, phase: u8) -> Option<&ParkChoice> {
         assert!(
             self.choices
                 .windows(2)

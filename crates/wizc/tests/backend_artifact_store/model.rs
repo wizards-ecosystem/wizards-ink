@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
-pub struct Request {
+pub(crate) struct Request {
     pub id: &'static str,
     pub key: &'static str,
     pub dependencies: Vec<(&'static str, &'static str)>,
@@ -12,14 +12,14 @@ pub struct Request {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Dependency {
+pub(crate) enum Dependency {
     Unread,
     Ready,
     Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Cache {
+pub(crate) enum Cache {
     Unprobed,
     Miss,
     Hit,
@@ -28,7 +28,7 @@ pub enum Cache {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Artifact {
+pub(crate) enum Artifact {
     Absent,
     Prepared,
     StoredUnverified,
@@ -36,7 +36,7 @@ pub enum Artifact {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Terminal {
+pub(crate) enum Terminal {
     Pending,
     Published,
     Rejected,
@@ -44,27 +44,27 @@ pub enum Terminal {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lease {
+pub(crate) enum Lease {
     Live,
     RetirementEntered { marker_succeeded: bool },
     Retired { marker_succeeded: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Upload {
+pub(crate) enum Upload {
     Open,
     Closed { marker_succeeded: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Io {
+pub(crate) enum Io {
     Success,
     NotFound,
     Failure,
 }
 
 #[derive(Clone, Debug)]
-pub struct State {
+pub(crate) struct State {
     pub dependencies: BTreeMap<&'static str, Dependency>,
     pub cache: Cache,
     pub artifact: Artifact,
@@ -73,7 +73,7 @@ pub struct State {
     pub failed: bool,
 }
 
-pub struct Model {
+pub(crate) struct Model {
     pub requests: Vec<Request>,
     pub states: BTreeMap<&'static str, State>,
     pub leases: BTreeMap<String, Lease>,
@@ -85,7 +85,7 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn new(requests: Vec<Request>, files: BTreeMap<String, String>) -> Self {
+    pub(crate) fn new(requests: Vec<Request>, files: BTreeMap<String, String>) -> Self {
         let states = requests
             .iter()
             .map(|request| {
@@ -122,7 +122,7 @@ impl Model {
         self.violations.push(format!("{code}: {detail}"));
     }
 
-    pub fn begin(&mut self, id: &str) {
+    pub(crate) fn begin(&mut self, id: &str) {
         let Some(request) = self.requests.iter().find(|request| request.id == id) else {
             self.violation("unknown-request", id);
             return;
@@ -139,7 +139,7 @@ impl Model {
         self.current = Some(id);
     }
 
-    pub fn enter(&mut self, owner: &str) {
+    pub(crate) fn enter(&mut self, owner: &str) {
         let known = self.current.is_some_and(|id| {
             self.requests.iter().any(|request| {
                 request.id == id
@@ -160,7 +160,7 @@ impl Model {
         }
     }
 
-    pub fn retire(&mut self, owner: &str, marker_succeeded: bool) {
+    pub(crate) fn retire(&mut self, owner: &str, marker_succeeded: bool) {
         match self.leases.get_mut(owner) {
             Some(lease @ Lease::Live) => {
                 *lease = Lease::RetirementEntered { marker_succeeded };
@@ -169,7 +169,7 @@ impl Model {
         }
     }
 
-    pub fn close(&mut self, owner: &str, marker_succeeded: bool) {
+    pub(crate) fn close(&mut self, owner: &str, marker_succeeded: bool) {
         match self.leases.get_mut(owner) {
             Some(lease @ Lease::RetirementEntered { .. }) => {
                 *lease = Lease::Retired { marker_succeeded };
@@ -191,7 +191,7 @@ impl Model {
             })
     }
 
-    pub fn open_upload(&mut self, id: &str) {
+    pub(crate) fn open_upload(&mut self, id: &str) {
         let Some(request) = self
             .requests
             .iter()
@@ -213,14 +213,14 @@ impl Model {
         }
     }
 
-    pub fn close_upload(&mut self, id: &str, marker_succeeded: bool) {
+    pub(crate) fn close_upload(&mut self, id: &str, marker_succeeded: bool) {
         match self.uploads.get_mut(id) {
             Some(upload @ Upload::Open) => *upload = Upload::Closed { marker_succeeded },
             _ => self.violation("unowned-upload-close", id),
         }
     }
 
-    pub fn read(&mut self, path: &str, io: Io) {
+    pub(crate) fn read(&mut self, path: &str, io: Io) {
         let Some(id) = self.current else {
             self.violation("unattributed-read", path);
             return;
@@ -287,7 +287,7 @@ impl Model {
         }
     }
 
-    pub fn write(&mut self, path: &str, text: &str, io: Io) {
+    pub(crate) fn write(&mut self, path: &str, text: &str, io: Io) {
         let Some(id) = self.current else {
             self.violation("unattributed-write", path);
             return;
@@ -361,7 +361,7 @@ impl Model {
         }
     }
 
-    pub fn result(&mut self, id: &str, published: bool) {
+    pub(crate) fn result(&mut self, id: &str, published: bool) {
         if self.current != Some(id) {
             self.violation("inactive-result", id);
             return;
@@ -391,13 +391,13 @@ impl Model {
         }
     }
 
-    pub fn host_failure(&mut self) {
+    pub(crate) fn host_failure(&mut self) {
         if let Some(id) = self.current {
             self.states.get_mut(id).unwrap().failed = true;
         }
     }
 
-    pub fn finish(&mut self, files: &BTreeMap<String, String>, abnormal: bool) {
+    pub(crate) fn finish(&mut self, files: &BTreeMap<String, String>, abnormal: bool) {
         let mut unfinished = Vec::new();
         for (id, state) in &mut self.states {
             if abnormal && state.terminal == Terminal::Pending {

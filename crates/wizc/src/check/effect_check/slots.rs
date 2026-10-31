@@ -8,7 +8,7 @@ use crate::compiler_control::materialize::Budget;
 use super::FnEffects;
 
 /// A bound function slot: the scope body that owns it and its local index.
-pub type SlotKey = (Option<ExprId>, u32);
+pub(super) type SlotKey = (Option<ExprId>, u32);
 
 const KEY_BYTES: usize = 8;
 

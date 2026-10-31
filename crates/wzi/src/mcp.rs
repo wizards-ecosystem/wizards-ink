@@ -96,11 +96,15 @@ struct Workspaces {
 
 /// Serves an agent, answering only about files under `root`.
 #[cfg(test)]
-pub fn run(root: &Path, input: &mut dyn BufRead, out: &mut dyn Write) -> std::io::Result<()> {
+pub(crate) fn run(
+    root: &Path,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> std::io::Result<()> {
     run_with_profile(CompilerProfile::default(), root, input, out)
 }
 
-pub fn run_with_profile(
+pub(crate) fn run_with_profile(
     profile: CompilerProfile,
     root: &Path,
     input: &mut dyn BufRead,

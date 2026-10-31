@@ -1,22 +1,22 @@
 use std::io::{self, BufRead};
 
-pub const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
 
-pub enum Line {
+pub(crate) enum Line {
     Bytes(Vec<u8>),
     Eof,
     TooLong,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineEnding {
+pub(crate) enum LineEnding {
     Lf,
     CrLf,
     Eof,
 }
 
 impl LineEnding {
-    pub const fn byte_len(self) -> usize {
+    pub(crate) const fn byte_len(self) -> usize {
         match self {
             Self::Lf => 1,
             Self::CrLf => 2,
@@ -25,13 +25,13 @@ impl LineEnding {
     }
 }
 
-pub enum DetailedLine {
+pub(crate) enum DetailedLine {
     Bytes(Vec<u8>, LineEnding),
     Eof,
     TooLong,
 }
 
-pub fn read_line_with_limit(input: &mut dyn BufRead, limit: usize) -> io::Result<Line> {
+pub(crate) fn read_line_with_limit(input: &mut dyn BufRead, limit: usize) -> io::Result<Line> {
     Ok(match read_line_with_limit_and_ending(input, limit)? {
         DetailedLine::Bytes(bytes, _) => Line::Bytes(bytes),
         DetailedLine::Eof => Line::Eof,
@@ -39,7 +39,7 @@ pub fn read_line_with_limit(input: &mut dyn BufRead, limit: usize) -> io::Result
     })
 }
 
-pub fn read_line_with_limit_and_ending(
+pub(crate) fn read_line_with_limit_and_ending(
     input: &mut dyn BufRead,
     limit: usize,
 ) -> io::Result<DetailedLine> {

@@ -10,26 +10,26 @@ use super::loops::{self, Begin, Loop, Pass};
 /// Functions that call only functions before them, and a `main` that calls
 /// them. Every value is an `Int` or a `Bool`.
 #[derive(Clone, Debug)]
-pub struct Program {
+pub(crate) struct Program {
     pub functions: Vec<Function>,
     pub main: Vec<Stmt>,
 }
 
 #[derive(Clone, Debug)]
-pub struct Function {
+pub(crate) struct Function {
     pub params: Vec<Param>,
     pub body: Vec<Stmt>,
     pub result: Expr,
 }
 
 #[derive(Clone, Debug)]
-pub struct Param {
+pub(crate) struct Param {
     pub name: String,
     pub inout: bool,
 }
 
 #[derive(Clone, Debug)]
-pub enum Expr {
+pub(crate) enum Expr {
     Int(i64),
     Local(String),
     Add(Box<Self>, Box<Self>),
@@ -41,14 +41,14 @@ pub enum Expr {
 }
 
 #[derive(Clone, Debug)]
-pub enum Arg {
+pub(crate) enum Arg {
     Value(Expr),
     /// `&name`, an `inout` argument.
     Place(String),
 }
 
 #[derive(Clone, Debug)]
-pub enum Stmt {
+pub(crate) enum Stmt {
     Let(String, Expr),
     Var(String, Expr),
     Assign(String, Expr),
@@ -95,7 +95,7 @@ enum Op {
 
 /// The transitions a run took, so a population can show it reached each one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Taken {
+pub(crate) struct Taken {
     pub calls: usize,
     pub deepest: usize,
     pub writebacks: usize,
@@ -109,7 +109,7 @@ pub struct Taken {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Observation {
+pub(crate) struct Observation {
     pub output: String,
     pub taken: Taken,
 }
@@ -470,7 +470,7 @@ fn reads(expr: &Expr, name: &str) -> bool {
 
 /// What `main` prints, computed by the machine alone, and the transitions it
 /// took.
-pub fn evaluate(program: &Program) -> Observation {
+pub(crate) fn evaluate(program: &Program) -> Observation {
     let mut machine = Machine {
         program,
         work: Vec::new(),
@@ -510,7 +510,7 @@ fn equal(left: Expr, right: Expr) -> Expr {
 }
 
 /// The programs the oracle runs, one per seed.
-pub const PROGRAMS: u64 = 96;
+pub(crate) const PROGRAMS: u64 = 96;
 
 /// The function every program declares first, `f0(event, value)`: it prints
 /// `e:event` and answers `value`, so when an operand is evaluated is part of
@@ -705,7 +705,7 @@ impl Writer {
 }
 
 /// The program of one seed.
-pub fn program(seed: u64) -> Program {
+pub(crate) fn program(seed: u64) -> Program {
     let mut writer = Writer {
         draw: Draw(0xC023_100B_0000 + seed),
         events: 0,

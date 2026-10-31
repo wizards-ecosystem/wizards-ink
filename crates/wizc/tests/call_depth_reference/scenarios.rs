@@ -26,7 +26,7 @@ const DEFAULTS: &str =
     include_str!("../fixtures/embedded/programs/guest_depth_oracle/defaults-01.wzi");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Adapter {
+pub(crate) enum Adapter {
     Synchronous,
     Tasks,
     Native,
@@ -35,7 +35,7 @@ pub enum Adapter {
     ModelOnly,
 }
 
-pub struct Variant {
+pub(crate) struct Variant {
     pub label: &'static str,
     pub maximum: u32,
     pub events: Vec<Event>,
@@ -44,7 +44,7 @@ pub struct Variant {
     pub arguments: u8,
 }
 
-pub struct Scenario {
+pub(crate) struct Scenario {
     pub id: &'static str,
     pub variants: Vec<Variant>,
 }
@@ -97,7 +97,7 @@ fn chain() -> Vec<Event> {
     ]
 }
 
-pub fn scenarios() -> Vec<Scenario> {
+pub(crate) fn scenarios() -> Vec<Scenario> {
     let mut rows = Vec::new();
     rows.push(Scenario {
         id: "entry_zero_and_one",

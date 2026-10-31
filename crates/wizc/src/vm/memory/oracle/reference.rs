@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Datum {
+pub(super) enum Datum {
     Unit,
     Bool(bool),
     Int(i64),
@@ -28,19 +28,19 @@ impl Datum {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum Selector {
+pub(super) enum Selector {
     Index(usize),
     Field(usize),
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum Aggregate {
+pub(super) enum Aggregate {
     List,
     Tuple,
 }
 
 #[derive(Clone, Debug)]
-pub enum Instruction {
+pub(super) enum Instruction {
     Literal(usize, Datum),
     Copy(usize, usize),
     Move(usize, usize),
@@ -57,13 +57,13 @@ pub enum Instruction {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Observation {
+pub(super) struct Observation {
     pub value: Datum,
     pub closed: Vec<u32>,
 }
 
 #[derive(Debug)]
-pub struct Run {
+pub(super) struct Run {
     pub observation: Observation,
     pub visited: Vec<usize>,
     pub releases: Vec<(usize, usize)>,
@@ -96,7 +96,7 @@ struct Machine {
     borrowed: Vec<(usize, usize, usize)>,
 }
 
-pub fn run(
+pub(super) fn run(
     instructions: &[Instruction],
     registers: usize,
     inputs: &[Datum],

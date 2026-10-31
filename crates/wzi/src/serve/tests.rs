@@ -127,7 +127,7 @@ fn a_zero_answer_limit_refuses_a_borrowed_sarif_response() {
 
 /// Writes a program to a scratch file and returns its path, so the
 /// frontends can be driven exactly as an editor would drive them.
-pub fn scratch(name: &str, source: &str) -> String {
+pub(crate) fn scratch(name: &str, source: &str) -> String {
     let dir = std::env::temp_dir().join(format!("wzi-frontend-tests-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch directory");
     let path = dir.join(name);
@@ -135,7 +135,7 @@ pub fn scratch(name: &str, source: &str) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-pub const PROGRAM: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn main() uses io {\n    let total = double(21)\n    print(\"{total}\")\n}\n";
+pub(crate) const PROGRAM: &str = "fn double(n: Int) -> Int {\n    n * 2\n}\n\nfn main() uses io {\n    let total = double(21)\n    print(\"{total}\")\n}\n";
 
 /// Runs the line-based service over a script of requests.
 fn serve(requests: &[Value]) -> Vec<Value> {
@@ -153,15 +153,15 @@ fn serve(requests: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-pub const CALLABLE_TARGETS: &str = include_str!(
+pub(crate) const CALLABLE_TARGETS: &str = include_str!(
     "../../../wizc/tests/fixtures/embedded/programs/queries/g053_callable_targets.wzi"
 );
 
-pub fn callable_cases() -> Vec<(String, bool, bool)> {
+pub(crate) fn callable_cases() -> Vec<(String, bool, bool)> {
     callable_cases_for(CALLABLE_TARGETS)
 }
 
-pub fn callable_cases_for(base: &str) -> Vec<(String, bool, bool)> {
+pub(crate) fn callable_cases_for(base: &str) -> Vec<(String, bool, bool)> {
     let unchanged = base.replacen("    1", "    2", 1);
     let growth = base.replacen("    1", "    print(\"answering\")\n    1", 1);
     let ceiling = base
@@ -176,7 +176,7 @@ pub fn callable_cases_for(base: &str) -> Vec<(String, bool, bool)> {
     ]
 }
 
-pub fn callable_position(source: &str, needle: &str) -> (u32, u32) {
+pub(crate) fn callable_position(source: &str, needle: &str) -> (u32, u32) {
     let at = source.rfind(needle).expect("query marker");
     let head = &source[..at];
     (
@@ -185,7 +185,7 @@ pub fn callable_position(source: &str, needle: &str) -> (u32, u32) {
     )
 }
 
-pub fn assert_callable_facts(facts: &Value, inferred: bool, expanded: bool) {
+pub(crate) fn assert_callable_facts(facts: &Value, inferred: bool, expanded: bool) {
     assert_eq!(
         facts["inferred"],
         if inferred { json!(["io"]) } else { json!([]) }

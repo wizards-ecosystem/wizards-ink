@@ -20,7 +20,7 @@
 /// A candidate that stopped being a valid program simply does not fail, so the
 /// predicate needs no separate notion of validity, which is why every caller's
 /// `fails` must answer `false` rather than panicking on nonsense.
-pub fn smallest<T: Clone>(pieces: &[T], fails: impl Fn(&[T]) -> bool) -> Vec<T> {
+pub(crate) fn smallest<T: Clone>(pieces: &[T], fails: impl Fn(&[T]) -> bool) -> Vec<T> {
     let mut kept = pieces.to_vec();
     let mut chunk = kept.len().div_ceil(2).max(1);
     loop {

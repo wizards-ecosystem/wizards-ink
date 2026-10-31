@@ -1,5 +1,5 @@
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Cause {
+pub(crate) enum Cause {
     Panic(String),
     Cancellation,
     Termination(u8),
@@ -13,19 +13,19 @@ pub enum Cause {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Failure {
+pub(crate) struct Failure {
     pub primary: Cause,
     pub suppressed: Vec<Cause>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Observation {
+pub(crate) struct Observation {
     pub stdout: String,
     pub failure: Option<Failure>,
 }
 
 #[derive(Clone, Debug)]
-pub enum Case {
+pub(crate) enum Case {
     NewestFirst,
     TryPropagation,
     OrdinaryWriteback,
@@ -39,7 +39,7 @@ pub enum Case {
     PendingBlock(bool),
 }
 
-pub fn cases() -> Vec<Case> {
+pub(crate) fn cases() -> Vec<Case> {
     let mut cases = vec![
         Case::NewestFirst,
         Case::TryPropagation,
@@ -211,7 +211,7 @@ impl Machine {
     }
 }
 
-pub fn evaluate(case: &Case) -> Observation {
+pub(crate) fn evaluate(case: &Case) -> Observation {
     let mut machine = Machine {
         maximum: 32,
         ..Machine::default()
@@ -341,7 +341,7 @@ pub fn evaluate(case: &Case) -> Observation {
     machine.observation
 }
 
-pub fn mutating_depth(maximum: u32, helper_on_close: bool) -> Observation {
+pub(crate) fn mutating_depth(maximum: u32, helper_on_close: bool) -> Observation {
     let mut machine = Machine {
         maximum,
         ..Machine::default()

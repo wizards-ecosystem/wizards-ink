@@ -34,7 +34,7 @@ pub(crate) use answers::{
     QueryAnswer, QueryError, SUSPENSION_NOTE, prepare_query_answer, prepare_query_error,
     rename_query_error, request_error,
 };
-pub use catalogue::{ParamRule, ParamType, QUERIES, Query};
+pub(crate) use catalogue::{ParamRule, ParamType, QUERIES, Query};
 use catalogue::{QueryKind, number, validate_query, value_text};
 use edit::BufferChange;
 use limits::{
@@ -48,7 +48,7 @@ use limits::{
 /// A workspace: one session per program the client has opened. An editor has
 /// several files open at once, and opening the second must not blind the
 /// server to the first.
-pub struct Service {
+pub(crate) struct Service {
     programs: Vec<OpenProgram>,
     buffers: Vec<(String, String)>,
     /// The one most recently opened or edited, for queries with no file.
@@ -199,7 +199,7 @@ enum ProjectLoadFailure {
 }
 
 impl Service {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             programs: Vec::new(),
             buffers: Vec::new(),
@@ -274,7 +274,7 @@ impl Service {
 
     /// The session that knows a file, if any.
     #[cfg(test)]
-    pub fn session_of(&self, file: &str) -> Option<&Session> {
+    pub(crate) fn session_of(&self, file: &str) -> Option<&Session> {
         self.find(file).map(|index| &self.programs[index].session)
     }
 
@@ -286,14 +286,14 @@ impl Service {
     }
 
     /// Every open program, so a whole-workspace answer misses nothing.
-    pub fn sessions(&self) -> impl Iterator<Item = &Session> {
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = &Session> {
         self.programs.iter().map(|program| &program.session)
     }
 
     /// Opens a program from source the client is holding, which may never have
     /// been written to disk.
     #[cfg(test)]
-    pub fn open_buffer(&mut self, file: &str, source: String) -> Result<(), QueryError> {
+    pub(crate) fn open_buffer(&mut self, file: &str, source: String) -> Result<(), QueryError> {
         let request = CompilerRequest::new(CompilerProfile::default());
         let opened = self.open_buffer_with_request(&request, file, source);
         publish_prepared_query(&request, opened)
@@ -343,7 +343,7 @@ impl Service {
     /// peeked at must not take the file that imports it, which is still open
     /// in front of the user.
     #[cfg(test)]
-    pub fn close(&mut self, file: &str) -> Result<(), QueryError> {
+    pub(crate) fn close(&mut self, file: &str) -> Result<(), QueryError> {
         let request = CompilerRequest::new(CompilerProfile::default());
         let closed = self.close_with_request(&request, file);
         publish_prepared_query(&request, closed)
@@ -398,7 +398,7 @@ impl Service {
     /// service that dies on a malformed request is a service an editor cannot
     /// keep open.
     #[cfg(test)]
-    pub fn call(&mut self, method: &str, params: &Value) -> Result<Value, QueryError> {
+    pub(crate) fn call(&mut self, method: &str, params: &Value) -> Result<Value, QueryError> {
         self.call_with_transport(method, params, &[])
     }
 

@@ -29,7 +29,7 @@ impl Drop for Scratch {
     }
 }
 
-pub fn exercise() -> Vec<Report> {
+pub(crate) fn exercise() -> Vec<Report> {
     let mut reports = Vec::new();
     for (label, source) in inputs::cases() {
         for service in ["lsp", "mcp", "serve"] {
