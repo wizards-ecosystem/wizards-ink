@@ -5,7 +5,7 @@ use super::*;
 use crate::compiler_control::{CompilerControl, CompilerProfile};
 use crate::project::{self, ModuleData};
 
-pub(super) const MAIN: ModuleId = ModuleId(super::super::world::STD_MODULES as u32);
+pub(super) const MAIN: ModuleId = ModuleId(crate::check::world::STD_MODULES as u32);
 
 pub(super) fn fixture(source: &str) -> (Vec<ModuleData>, crate::check::Checked) {
     let module = project::analyze_source("main", "main.wzi", source.into()).unwrap();
@@ -138,8 +138,8 @@ fn parameters_and_shadowed_storage_do_not_borrow_a_local_proof() {
 fn finalized_data_requires_the_actual_lexical_bound() {
     let world = World::new();
     let budget = CompilerControl::new(CompilerProfile::default());
-    let data = [super::super::traits::close([Trait::Data])];
-    let copy = [super::super::traits::close([Trait::Copy])];
+    let data = [crate::check::traits::close([Trait::Data])];
+    let copy = [crate::check::traits::close([Trait::Copy])];
     let nested = Ty::List(Box::new(Ty::Param(0)));
     assert!(data_type(&budget, &world, MAIN, &nested, &data).unwrap());
     assert!(!data_type(&budget, &world, MAIN, &nested, &copy).unwrap());
@@ -179,7 +179,7 @@ fn contradictory_cleanup_type_and_storage_facts_cannot_grant_a_transfer() {
             3 => {
                 table.unwind_drops.insert(
                     modules[0].ast().expr(entry.read).span,
-                    vec![super::super::linear::Drop {
+                    vec![crate::check::linear::Drop {
                         slot: entry.slot,
                         moved: vec![],
                         ty: Ty::Int,
@@ -189,7 +189,7 @@ fn contradictory_cleanup_type_and_storage_facts_cannot_grant_a_transfer() {
             4 => {
                 table.marked_names.insert(
                     entry.read,
-                    super::super::MarkedName {
+                    crate::check::MarkedName {
                         declaration: modules[0].ast().expr(entry.read).span,
                         boundary: modules[0].ast().expr(entry.body).span,
                     },

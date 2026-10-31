@@ -6,8 +6,8 @@ use std::rc::Rc;
 use crate::check::types::Ty;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
-use super::super::retire::{Publication, Transferred, prepare_transfer};
 use super::super::*;
+use crate::check::transaction::retire::{Publication, Transferred, prepare_transfer};
 
 #[derive(Clone, Copy)]
 enum SplitStop {
@@ -751,7 +751,7 @@ fn nested_prepared_edits_restore_in_reverse_without_refunding_storage() {
     let mut capacity = 0;
     let outer = journal.open(journal.prepare_in(&budget).unwrap());
     journal
-        .prepare_push_in(|v| v, &budget, &mut retained, &mut capacity)
+        .prepare_push_in(|value| value, &budget, &mut retained, &mut capacity)
         .unwrap()
         .producer()
         .unwrap()
@@ -761,7 +761,7 @@ fn nested_prepared_edits_restore_in_reverse_without_refunding_storage() {
     let values = transferred_values(&budget, [2, 3]);
     journal
         .prepare_extend_in(
-            |v| v,
+            |value| value,
             values.as_ref().len(),
             &budget,
             &mut retained,
@@ -771,7 +771,9 @@ fn nested_prepared_edits_restore_in_reverse_without_refunding_storage() {
         .publish_transferred(values)
         .unwrap();
     assert_eq!(
-        journal.pop_in(|v| v, &budget, &mut retained).unwrap(),
+        journal
+            .pop_in(|value| value, &budget, &mut retained)
+            .unwrap(),
         Some(3)
     );
     journal.commit(inner);
@@ -792,7 +794,7 @@ fn map_and_set_inverses_are_prepared_before_their_membership_changes() {
         let mut retained = JournalStorage::new(&journal);
         let capacity = MapStorage::default();
         let marker = journal.open(journal.prepare_in(&budget).unwrap());
-        let result = journal.insert_in(|v| v, 1, true, &budget, &mut retained, &capacity);
+        let result = journal.insert_in(|value| value, 1, true, &budget, &mut retained, &capacity);
         if storage == 392 {
             result.unwrap();
             assert_eq!(budget.usage(), usage(21, 392));
@@ -811,7 +813,7 @@ fn map_and_set_inverses_are_prepared_before_their_membership_changes() {
     let capacity = MapStorage::default();
     let marker = map.open(map.prepare_in(&budget).unwrap());
     map.insert_in(
-        |v| v,
+        |value| value,
         1,
         "new".to_owned(),
         &budget,
@@ -819,7 +821,7 @@ fn map_and_set_inverses_are_prepared_before_their_membership_changes() {
         &capacity,
     )
     .unwrap();
-    map.remove_in(|v| v, 1, &budget, &mut retained, &capacity)
+    map.remove_in(|value| value, 1, &budget, &mut retained, &capacity)
         .unwrap();
     assert!(map.is_empty());
     map.restore(marker);
@@ -828,9 +830,9 @@ fn map_and_set_inverses_are_prepared_before_their_membership_changes() {
     let mut retained = JournalStorage::new(&set);
     let mut capacity = 0;
     let marker = set.open(set.prepare_in(&budget).unwrap());
-    set.include_in(|v| v, 7u32, &budget, &mut retained, &mut capacity)
+    set.include_in(|value| value, 7u32, &budget, &mut retained, &mut capacity)
         .unwrap();
-    set.include_in(|v| v, 7u32, &budget, &mut retained, &mut capacity)
+    set.include_in(|value| value, 7u32, &budget, &mut retained, &mut capacity)
         .unwrap();
     assert_eq!(set.len(), 1);
     assert_eq!(set.undo.len(), 1);
@@ -876,7 +878,7 @@ fn nested_commit_keeps_inverse_debt_for_its_parent() {
     let mut capacity = 0;
     let outer = journal.open(journal.prepare_in(&budget).unwrap());
     journal
-        .prepare_push_in(|v| v, &budget, &mut storage, &mut capacity)
+        .prepare_push_in(|value| value, &budget, &mut storage, &mut capacity)
         .unwrap()
         .producer()
         .unwrap()
@@ -886,7 +888,7 @@ fn nested_commit_keeps_inverse_debt_for_its_parent() {
     let values = transferred_values(&budget, [2, 3]);
     journal
         .prepare_extend_in(
-            |v| v,
+            |value| value,
             values.as_ref().len(),
             &budget,
             &mut storage,
@@ -896,7 +898,9 @@ fn nested_commit_keeps_inverse_debt_for_its_parent() {
         .publish_transferred(values)
         .unwrap();
     assert_eq!(
-        journal.pop_in(|v| v, &budget, &mut storage).unwrap(),
+        journal
+            .pop_in(|value| value, &budget, &mut storage)
+            .unwrap(),
         Some(3)
     );
     assert!(journal.nested_after_commit());

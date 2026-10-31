@@ -169,7 +169,7 @@ fn prepared_fixture(
     table_count: usize,
 ) -> Result<PreparedChecked, CompilerError> {
     let producer = prepare_checked(budget)?;
-    let world = freeze_world(budget, super::super::world::World::new_in(budget)?)?;
+    let world = freeze_world(budget, crate::check::world::World::new_in(budget)?)?;
     let mut tables = TransferredVec::new(budget)?;
     let mut storage = TransferredVec::new(budget)?;
     for _ in 0..table_count {
@@ -181,14 +181,14 @@ fn prepared_fixture(
     let mut graph_tables = [];
     let graph_storage = [];
     let modules = [];
-    let const_graph = super::super::const_graph::check(
+    let const_graph = crate::check::const_graph::check(
         budget,
         &world,
         &modules,
         &mut graph_tables,
         &graph_storage,
     )?;
-    let entry = module_id(prepare_module_id(budget)?, super::super::types::ModuleId(0))?;
+    let entry = module_id(prepare_module_id(budget)?, crate::check::types::ModuleId(0))?;
     let main = no_main(budget)?;
     producer.create(CheckedParts {
         world,
@@ -282,13 +282,13 @@ fn assert_retirement_formula(value: &dyn Retirement, expected: (u64, u64, u64)) 
     );
 }
 
-fn empty_replacement_plan(budget: &dyn Budget) -> Transferred<super::super::replacement::Plan> {
-    super::super::replacement::build(budget, &super::super::world::World::new(), &[], None, &[])
+fn empty_replacement_plan(budget: &dyn Budget) -> Transferred<crate::check::replacement::Plan> {
+    crate::check::replacement::build(budget, &crate::check::world::World::new(), &[], None, &[])
         .unwrap()
 }
 
-fn empty_copy_plan(budget: &dyn Budget) -> Transferred<super::super::copy_variants::Plan> {
-    super::super::copy_variants::build(budget, &super::super::world::World::new(), &[], None, &[])
+fn empty_copy_plan(budget: &dyn Budget) -> Transferred<crate::check::copy_variants::Plan> {
+    crate::check::copy_variants::build(budget, &crate::check::world::World::new(), &[], None, &[])
         .unwrap()
 }
 
@@ -331,8 +331,8 @@ fn checked_shell_admission_is_exact_and_one_under() {
 
     let formula = CompilerControl::new(CompilerProfile::default());
     let execution_modules = None::<Vec<ExecutionModule>>;
-    let replacement_plan = None::<super::super::replacement::Plan>;
-    let copy_plan = None::<super::super::copy_variants::Plan>;
+    let replacement_plan = None::<crate::check::replacement::Plan>;
+    let copy_plan = None::<crate::check::copy_variants::Plan>;
     let execution_identity = Arc::new(());
     assert_eq!(
         record(
@@ -854,7 +854,7 @@ fn marked_name_provenance_participates_in_table_equality_and_retirement() {
     let mut first = ModuleTables::default();
     let mut second = ModuleTables::default();
     let name = crate::ast::ExprId(3);
-    let mark = super::super::MarkedName {
+    let mark = crate::check::MarkedName {
         declaration: crate::span::Span::new(4, 10),
         boundary: crate::span::Span::new(1, 30),
     };

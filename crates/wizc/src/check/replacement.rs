@@ -80,6 +80,210 @@ struct Candidate {
     value: ExprId,
 }
 
+#[derive(Clone, Copy)]
+struct BodyProof<'proof> {
+    world: &'proof World,
+    module: ModuleId,
+    ast: &'proof ast::Module,
+    tables: &'proof ModuleTables,
+    body: ExprId,
+    info: &'proof BodyInfo,
+}
+
+impl BodyProof<'_> {
+    fn scan(
+        self,
+        budget: &dyn Budget,
+        slots: &mut TransferredVec<Slot>,
+        candidates: &mut TransferredVec<Candidate>,
+    ) -> Result<bool> {
+        let tables = self.tables;
+        let mut complete = true;
+        walk_body(budget, self.ast, self.body, |node| {
+            let span = match node {
+                Node::Expr(expr) => {
+                    let Some(value) = self.ast.exprs.get(expr.0 as usize) else {
+                        return Ok(false);
+                    };
+                    complete &= self.scan_expr(budget, slots, expr, value)?;
+                    value.span
+                }
+                Node::Stmt(stmt) => {
+                    complete &= self.scan_stmt(budget, slots, candidates, stmt)?;
+                    stmt.span
+                }
+                Node::Pat(pat) => {
+                    let Some(pattern) = self.ast.pats.get(pat.0 as usize) else {
+                        complete = false;
+                        return Ok(false);
+                    };
+                    if matches!(pattern.kind, ast::PatKind::Missing(_)) {
+                        complete = false;
+                    }
+                    pattern.span
+                }
+            };
+            budget.lookup(8)?;
+            budget.lookup(8)?;
+            for drops in [tables.drops.get(&span), tables.unwind_drops.get(&span)]
+                .into_iter()
+                .flatten()
+            {
+                block_drops(budget, slots, drops)?;
+            }
+            Ok(true)
+        })?;
+        Ok(complete)
+    }
+
+    fn scan_expr(
+        self,
+        budget: &dyn Budget,
+        slots: &mut TransferredVec<Slot>,
+        expr: ExprId,
+        value: &ast::Expr,
+    ) -> Result<bool> {
+        let tables = self.tables;
+        let mut complete = true;
+        budget.lookup(4)?;
+        if let Some(slot) = tables.linear_temps.get(&expr) {
+            block_slot(budget, slots, *slot)?;
+        }
+        if let ExprKind::Closure { .. } = value.kind {
+            budget.lookup(4)?;
+            if let Some(closure) = tables.closures.get(&expr) {
+                for capture in &closure.captures {
+                    budget.work(1)?;
+                    if let CaptureSource::Local(slot) = *capture {
+                        block_slot(budget, slots, slot)?;
+                    }
+                }
+            } else {
+                complete = false;
+            }
+        }
+        budget.lookup(4)?;
+        if let Some(drops) = tables.pre_call_drops.get(&expr) {
+            block_drops(budget, slots, drops)?;
+        }
+        budget.lookup(4)?;
+        if let Some(call) = tables.call_res.get(&expr) {
+            for param in &call.inout_sources {
+                budget.lookup(8)?;
+                if let Some(drops) = tables.writeback_drops.get(&(expr, param.param)) {
+                    block_drops(budget, slots, drops)?;
+                }
+            }
+        }
+        Ok(complete)
+    }
+
+    fn scan_stmt(
+        self,
+        budget: &dyn Budget,
+        slots: &mut TransferredVec<Slot>,
+        candidates: &mut TransferredVec<Candidate>,
+        stmt: &ast::Stmt,
+    ) -> Result<bool> {
+        match stmt.kind {
+            StmtKind::Let {
+                mutable: true,
+                target,
+                ..
+            } => {
+                budget.lookup(4)?;
+                if matches!(self.ast.pats.get(target.0 as usize).map(|pat| &pat.kind), Some(ast::PatKind::Path { segments, args: None }) if segments.len() == 1)
+                    && let Some(PatRes::Binding(slot)) = self.tables.pat_res.get(&target)
+                    && let Some(state) = slots.as_mut_slice().get_mut(*slot as usize)
+                {
+                    if state.declared {
+                        state.blocked = true;
+                    }
+                    state.declared = true;
+                }
+            }
+            StmtKind::Assign {
+                target,
+                op: None,
+                value,
+            } => {
+                push(budget, candidates, Candidate { target, value })?;
+            }
+            StmtKind::RejectedFunction(_) => return Ok(false),
+            _ => {}
+        }
+        Ok(true)
+    }
+
+    fn transfer(
+        self,
+        budget: &dyn Budget,
+        slots: &[Slot],
+        candidate: Candidate,
+    ) -> Result<Option<Transfer>> {
+        let Self {
+            world,
+            module,
+            ast,
+            tables,
+            body,
+            info,
+        } = self;
+        budget.lookup(4)?;
+        let Some(StorageRoot { body: owner, slot }) =
+            tables.storage_roots.get(&candidate.target).copied()
+        else {
+            return Ok(None);
+        };
+        budget.lookup(4)?;
+        if owner != body
+            || !matches!(
+                ast.exprs
+                    .get(candidate.target.0 as usize)
+                    .map(|expr| &expr.kind),
+                Some(ExprKind::Name(_))
+            )
+            || tables.name_res.get(&candidate.target) != Some(&NameRes::Local(slot))
+        {
+            return Ok(None);
+        }
+        let Some(state) = slots.get(slot as usize) else {
+            return Ok(None);
+        };
+        if !state.declared || state.blocked {
+            return Ok(None);
+        }
+        let Some(ty) = info.slot_tys.get(slot as usize) else {
+            return Ok(None);
+        };
+        let Some(read) = strict_read(budget, self, slot, candidate.value)? else {
+            return Ok(None);
+        };
+        budget.lookup(4)?;
+        budget.lookup(4)?;
+        let (Some(target_ty), Some(read_ty)) = (
+            tables.expr_tys.get(&candidate.target),
+            tables.expr_tys.get(&read),
+        ) else {
+            return Ok(None);
+        };
+        let meter = super::types::materialize::Controlled(budget);
+        if !ty.equal_for(target_ty, &meter)?
+            || !ty.equal_for(read_ty, &meter)?
+            || !data_type(budget, world, module, ty, &info.param_bounds)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(Transfer {
+            module,
+            body,
+            read,
+            replacement: candidate.value,
+            slot,
+        }))
+    }
+}
+
 fixed_retirement!(Transfer, Node<'_>, Membership, Slot, Candidate);
 
 pub(super) fn build(
@@ -137,8 +341,7 @@ pub(super) fn build(
     })
 }
 
-/// Whether the program checked without errors or marked names, so its tables
-/// are complete enough to plan execution from.
+/// Whether the program checked without errors or marked names, so plans can read its tables.
 pub(super) fn admits_plans(
     budget: &dyn Budget,
     modules: &[crate::project::ModuleData],
@@ -184,8 +387,7 @@ pub(super) fn walk_body<'ast>(
     walk(budget, ast, Node::Expr(root), visit)
 }
 
-/// Visits a node and, while `visit` says so, what it contains, stopping at
-/// nested closures.
+/// A walk of a node and, while `visit` says so, its contents, stopping at nested closures.
 pub(super) fn walk<'ast>(
     budget: &dyn Budget,
     ast: &'ast ast::Module,
@@ -201,187 +403,9 @@ pub(super) fn walk<'ast>(
                 continue;
             }
             match node {
-                Node::Stmt(stmt) => match &stmt.kind {
-                    StmtKind::Expr(value) => push(budget, &mut pending, Node::Expr(*value))?,
-                    StmtKind::Let { value, target, .. } => {
-                        push(budget, &mut pending, Node::Expr(*value))?;
-                        push(budget, &mut pending, Node::Pat(*target))?;
-                    }
-                    StmtKind::Assign { target, value, .. } => {
-                        push(budget, &mut pending, Node::Expr(*value))?;
-                        push(budget, &mut pending, Node::Expr(*target))?;
-                    }
-                    StmtKind::Assert { cond, message } => {
-                        if let Some(message) = message {
-                            push(budget, &mut pending, Node::Expr(*message))?;
-                        }
-                        push(budget, &mut pending, Node::Expr(*cond))?;
-                    }
-                    StmtKind::Loop(kind) => match kind {
-                        ast::LoopKind::Iter {
-                            iterable,
-                            pat,
-                            body,
-                            ..
-                        } => {
-                            push(budget, &mut pending, Node::Expr(*body))?;
-                            push(budget, &mut pending, Node::Pat(*pat))?;
-                            push(budget, &mut pending, Node::Expr(*iterable))?;
-                        }
-                        ast::LoopKind::While { condition, body } => {
-                            push(budget, &mut pending, Node::Expr(*body))?;
-                            push(budget, &mut pending, Node::Expr(*condition))?;
-                        }
-                        ast::LoopKind::Infinite { body } => {
-                            push(budget, &mut pending, Node::Expr(*body))?
-                        }
-                    },
-                    StmtKind::RejectedFunction(function) => {
-                        push(budget, &mut pending, Node::Expr(function.body))?;
-                        for parameter in function.params.iter().rev() {
-                            if let Some(default) = parameter.default {
-                                push(budget, &mut pending, Node::Expr(default))?;
-                            }
-                            push(budget, &mut pending, Node::Pat(parameter.pattern))?;
-                        }
-                    }
-                },
-                Node::Pat(pat) => {
-                    let Some(pattern) = ast.pats.get(pat.0 as usize) else {
-                        continue;
-                    };
-                    match &pattern.kind {
-                        ast::PatKind::Missing(children) => {
-                            for child in children.iter().rev() {
-                                push(budget, &mut pending, Node::Expr(*child))?;
-                            }
-                        }
-                        ast::PatKind::Wildcard(children)
-                        | ast::PatKind::Tuple(children)
-                        | ast::PatKind::Or(children) => {
-                            for child in children.iter().rev() {
-                                push(budget, &mut pending, Node::Pat(*child))?;
-                            }
-                        }
-                        ast::PatKind::Path {
-                            args: Some(args), ..
-                        } => {
-                            for argument in args.args.iter().rev() {
-                                push(budget, &mut pending, Node::Pat(argument.pat))?;
-                            }
-                        }
-                        ast::PatKind::Path { args: None, .. }
-                        | ast::PatKind::LitInt(_)
-                        | ast::PatKind::LitBool(_)
-                        | ast::PatKind::LitStr(_)
-                        | ast::PatKind::Range { .. } => {}
-                    }
-                }
-                Node::Expr(expr) => {
-                    let Some(expr) = ast.exprs.get(expr.0 as usize) else {
-                        continue;
-                    };
-                    match &expr.kind {
-                        ExprKind::Missing(items)
-                        | ExprKind::List(items)
-                        | ExprKind::Tuple(items)
-                        | ExprKind::Chain {
-                            operands: items, ..
-                        } => {
-                            for item in items.iter().rev() {
-                                push(budget, &mut pending, Node::Expr(*item))?;
-                            }
-                        }
-                        ExprKind::Hole
-                        | ExprKind::Break
-                        | ExprKind::Continue
-                        | ExprKind::Int(_)
-                        | ExprKind::Float(_)
-                        | ExprKind::Bool(_)
-                        | ExprKind::Name(_)
-                        | ExprKind::Closure { .. } => {}
-                        ExprKind::Return(value) => {
-                            if let Some(value) = value {
-                                push(budget, &mut pending, Node::Expr(*value))?;
-                            }
-                        }
-                        ExprKind::Str(parts) => {
-                            for part in parts.iter().rev() {
-                                budget.work(1)?;
-                                if let ast::StrPart::Hole { expr, .. } = part {
-                                    push(budget, &mut pending, Node::Expr(*expr))?;
-                                }
-                            }
-                        }
-                        ExprKind::Field { base, .. }
-                        | ExprKind::Unary { operand: base, .. }
-                        | ExprKind::Try(base)
-                        | ExprKind::Spawn(base)
-                        | ExprKind::Scope { body: base, .. } => {
-                            push(budget, &mut pending, Node::Expr(*base))?
-                        }
-                        ExprKind::MethodCall { base, args, .. }
-                        | ExprKind::Call {
-                            callee: base, args, ..
-                        } => {
-                            for arg in args.iter().rev() {
-                                push(budget, &mut pending, Node::Expr(arg.value))?;
-                            }
-                            push(budget, &mut pending, Node::Expr(*base))?;
-                        }
-                        ExprKind::Index { base, index }
-                        | ExprKind::Range {
-                            start: base,
-                            end: index,
-                            ..
-                        }
-                        | ExprKind::Binary {
-                            lhs: base,
-                            rhs: index,
-                            ..
-                        } => {
-                            push(budget, &mut pending, Node::Expr(*index))?;
-                            push(budget, &mut pending, Node::Expr(*base))?;
-                        }
-                        ExprKind::If {
-                            cond,
-                            then_branch,
-                            else_branch,
-                        } => {
-                            if let Some(other) = else_branch {
-                                push(budget, &mut pending, Node::Expr(*other))?;
-                            }
-                            push(budget, &mut pending, Node::Expr(*then_branch))?;
-                            push(budget, &mut pending, Node::Expr(*cond))?;
-                        }
-                        ExprKind::Match {
-                            scrutinee, arms, ..
-                        } => {
-                            for arm in arms.iter().rev() {
-                                push(budget, &mut pending, Node::Expr(arm.body))?;
-                                if let Some(guard) = arm.guard {
-                                    push(budget, &mut pending, Node::Expr(guard))?;
-                                }
-                                push(budget, &mut pending, Node::Pat(arm.pat))?;
-                            }
-                            push(budget, &mut pending, Node::Expr(*scrutinee))?;
-                        }
-                        ExprKind::Block(block) => {
-                            if let Some(tail) = block.tail {
-                                push(budget, &mut pending, Node::Expr(tail))?;
-                            }
-                            for stmt in block.stmts.iter().rev() {
-                                push(budget, &mut pending, Node::Stmt(stmt))?;
-                            }
-                        }
-                        ExprKind::MapLit(items) => {
-                            for (key, value) in items.iter().rev() {
-                                push(budget, &mut pending, Node::Expr(*value))?;
-                                push(budget, &mut pending, Node::Expr(*key))?;
-                            }
-                        }
-                    }
-                }
+                Node::Stmt(stmt) => push_stmt_children(budget, &mut pending, stmt)?,
+                Node::Pat(pat) => push_pat_children(budget, ast, &mut pending, pat)?,
+                Node::Expr(expr) => push_expr_children(budget, ast, &mut pending, expr)?,
             }
         }
         Ok(())
@@ -398,74 +422,23 @@ pub(super) fn pop<T: Retirement + Copy>(
     next.finish_in(budget, Ok(value))
 }
 
-fn collect_module(
+fn block_drops(
     budget: &dyn Budget,
-    world: &World,
-    module: ModuleId,
-    ast: &ast::Module,
-    tables: &ModuleTables,
-    transfers: &mut TransferredVec<Transfer>,
+    slots: &mut TransferredVec<Slot>,
+    drops: &[super::linear::Drop],
 ) -> Result<()> {
-    let mut membership = TransferredVec::new(budget)?;
-    let mut patterns = TransferredVec::new(budget)?;
-    let result = (|| {
-        for _ in &ast.exprs {
-            push(
-                budget,
-                &mut membership,
-                Membership {
-                    body: None,
-                    invalid_body: false,
-                },
-            )?;
-        }
-        for _ in &ast.pats {
-            push(
-                budget,
-                &mut patterns,
-                Membership {
-                    body: None,
-                    invalid_body: false,
-                },
-            )?;
-        }
-        for index in 0..ast.exprs.len() {
-            budget.lookup(4)?;
-            let body = ExprId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
-            if tables.bodies.contains_key(&body) {
-                walk_body(budget, ast, body, |node| {
-                    let (entries, node_index) = match node {
-                        Node::Expr(expr) => (&mut membership, expr.0 as usize),
-                        Node::Pat(pat) => (&mut patterns, pat.0 as usize),
-                        Node::Stmt(_) => return Ok(true),
-                    };
-                    let Some(entry) = entries.as_mut_slice().get_mut(node_index) else {
-                        membership.as_mut_slice()[index].invalid_body = true;
-                        return Ok(false);
-                    };
-                    if let Some(previous) = entry.body {
-                        membership.as_mut_slice()[index].invalid_body = true;
-                        membership.as_mut_slice()[previous.0 as usize].invalid_body = true;
-                        return Ok(false);
-                    }
-                    entry.body = Some(body);
-                    Ok(true)
-                })?;
-            }
-        }
-        for (index, entry) in membership.as_slice().iter().enumerate() {
-            budget.lookup(4)?;
-            let body = ExprId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
-            if !entry.invalid_body
-                && let Some(info) = tables.bodies.get(&body)
-            {
-                collect_body(budget, world, module, ast, tables, body, info, transfers)?;
-            }
-        }
-        Ok(())
-    })();
-    let result = patterns.finish().finish_in(budget, result);
-    membership.finish().finish_in(budget, result)
+    for drop in drops {
+        block_slot(budget, slots, drop.slot)?;
+    }
+    Ok(())
+}
+
+fn block_slot(budget: &dyn Budget, slots: &mut TransferredVec<Slot>, slot: u32) -> Result<()> {
+    budget.work(1)?;
+    if let Some(slot) = slots.as_mut_slice().get_mut(slot as usize) {
+        slot.blocked = true;
+    }
+    Ok(())
 }
 
 fn push<T: FixedRetirement + Retirement + Copy>(
@@ -478,218 +451,19 @@ fn push<T: FixedRetirement + Retirement + Copy>(
     })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one body proof uses its checked assembly and output"
-)]
-fn collect_body(
-    budget: &dyn Budget,
-    world: &World,
-    module: ModuleId,
-    ast: &ast::Module,
-    tables: &ModuleTables,
-    body: ExprId,
-    info: &BodyInfo,
-    transfers: &mut TransferredVec<Transfer>,
-) -> Result<()> {
-    let mut slots = TransferredVec::new(budget)?;
-    let mut candidates = TransferredVec::new(budget)?;
-    let result = (|| {
-        for _ in 0..info.slots {
-            push(budget, &mut slots, Slot::default())?;
-        }
-        for &slot in &info.cells {
-            block_slot(budget, &mut slots, slot)?;
-        }
-        for &(_, slot) in &info.entry_captures {
-            block_slot(budget, &mut slots, slot)?;
-        }
-        let mut complete = true;
-        walk_body(budget, ast, body, |node| {
-            let span = match node {
-                Node::Expr(expr) => {
-                    let Some(value) = ast.exprs.get(expr.0 as usize) else {
-                        return Ok(false);
-                    };
-                    budget.lookup(4)?;
-                    if let Some(slot) = tables.linear_temps.get(&expr) {
-                        block_slot(budget, &mut slots, *slot)?;
-                    }
-                    if let ExprKind::Closure { .. } = value.kind {
-                        budget.lookup(4)?;
-                        if let Some(closure) = tables.closures.get(&expr) {
-                            for capture in &closure.captures {
-                                budget.work(1)?;
-                                if let CaptureSource::Local(slot) = *capture {
-                                    block_slot(budget, &mut slots, slot)?;
-                                }
-                            }
-                        } else {
-                            complete = false;
-                        }
-                    }
-                    budget.lookup(4)?;
-                    if let Some(drops) = tables.pre_call_drops.get(&expr) {
-                        block_drops(budget, &mut slots, drops)?;
-                    }
-                    budget.lookup(4)?;
-                    if let Some(call) = tables.call_res.get(&expr) {
-                        for param in &call.inout_sources {
-                            budget.lookup(8)?;
-                            if let Some(drops) = tables.writeback_drops.get(&(expr, param.param)) {
-                                block_drops(budget, &mut slots, drops)?;
-                            }
-                        }
-                    }
-                    value.span
-                }
-                Node::Stmt(stmt) => {
-                    match stmt.kind {
-                        StmtKind::Let {
-                            mutable: true,
-                            target,
-                            ..
-                        } => {
-                            budget.lookup(4)?;
-                            if matches!(ast.pats.get(target.0 as usize).map(|pat| &pat.kind), Some(ast::PatKind::Path { segments, args: None }) if segments.len() == 1)
-                                && let Some(PatRes::Binding(slot)) = tables.pat_res.get(&target)
-                                && let Some(state) = slots.as_mut_slice().get_mut(*slot as usize)
-                            {
-                                if state.declared {
-                                    state.blocked = true;
-                                }
-                                state.declared = true;
-                            }
-                        }
-                        StmtKind::Assign {
-                            target,
-                            op: None,
-                            value,
-                        } => {
-                            push(budget, &mut candidates, Candidate { target, value })?;
-                        }
-                        StmtKind::RejectedFunction(_) => complete = false,
-                        _ => {}
-                    }
-                    stmt.span
-                }
-                Node::Pat(pat) => {
-                    let Some(pattern) = ast.pats.get(pat.0 as usize) else {
-                        complete = false;
-                        return Ok(false);
-                    };
-                    if matches!(pattern.kind, ast::PatKind::Missing(_)) {
-                        complete = false;
-                    }
-                    pattern.span
-                }
-            };
-            budget.lookup(8)?;
-            budget.lookup(8)?;
-            for drops in [tables.drops.get(&span), tables.unwind_drops.get(&span)]
-                .into_iter()
-                .flatten()
-            {
-                block_drops(budget, &mut slots, drops)?;
-            }
-            Ok(true)
-        })?;
-        if !complete {
-            return Ok(());
-        }
-        for candidate in candidates.as_slice() {
-            budget.lookup(4)?;
-            let Some(StorageRoot { body: owner, slot }) =
-                tables.storage_roots.get(&candidate.target).copied()
-            else {
-                continue;
-            };
-            budget.lookup(4)?;
-            if owner != body
-                || !matches!(
-                    ast.exprs
-                        .get(candidate.target.0 as usize)
-                        .map(|expr| &expr.kind),
-                    Some(ExprKind::Name(_))
-                )
-                || tables.name_res.get(&candidate.target) != Some(&NameRes::Local(slot))
-            {
-                continue;
-            }
-            let Some(state) = slots.as_slice().get(slot as usize) else {
-                continue;
-            };
-            if !state.declared || state.blocked {
-                continue;
-            }
-            let Some(ty) = info.slot_tys.get(slot as usize) else {
-                continue;
-            };
-            let Some(read) = strict_read(budget, world, ast, tables, body, slot, candidate.value)?
-            else {
-                continue;
-            };
-            budget.lookup(4)?;
-            budget.lookup(4)?;
-            let (Some(target_ty), Some(read_ty)) = (
-                tables.expr_tys.get(&candidate.target),
-                tables.expr_tys.get(&read),
-            ) else {
-                continue;
-            };
-            let meter = super::types::materialize::Controlled(budget);
-            if !ty.equal_for(target_ty, &meter)?
-                || !ty.equal_for(read_ty, &meter)?
-                || !data_type(budget, world, module, ty, &info.param_bounds)?
-            {
-                continue;
-            }
-            push(
-                budget,
-                transfers,
-                Transfer {
-                    module,
-                    body,
-                    read,
-                    replacement: candidate.value,
-                    slot,
-                },
-            )?;
-        }
-        Ok(())
-    })();
-    let result = candidates.finish().finish_in(budget, result);
-    slots.finish().finish_in(budget, result)
-}
-
-fn block_slot(budget: &dyn Budget, slots: &mut TransferredVec<Slot>, slot: u32) -> Result<()> {
-    budget.work(1)?;
-    if let Some(slot) = slots.as_mut_slice().get_mut(slot as usize) {
-        slot.blocked = true;
-    }
-    Ok(())
-}
-
-fn block_drops(
-    budget: &dyn Budget,
-    slots: &mut TransferredVec<Slot>,
-    drops: &[super::linear::Drop],
-) -> Result<()> {
-    for drop in drops {
-        block_slot(budget, slots, drop.slot)?;
-    }
-    Ok(())
-}
-
 fn strict_read(
     budget: &dyn Budget,
-    world: &World,
-    ast: &ast::Module,
-    tables: &ModuleTables,
-    body: ExprId,
+    proof: BodyProof<'_>,
     slot: u32,
     root: ExprId,
 ) -> Result<Option<ExprId>> {
+    let BodyProof {
+        world,
+        ast,
+        tables,
+        body,
+        ..
+    } = proof;
     let mut pending = TransferredVec::new(budget)?;
     let result = (|| {
         push(budget, &mut pending, root)?;
@@ -819,8 +593,275 @@ fn data_type(
     pending.finish().finish_in(budget, result)
 }
 
-// A direct call whose every parameter takes its argument by value: the callee
-// owns what it receives and cannot reach the caller's slot.
+fn collect_module(
+    budget: &dyn Budget,
+    world: &World,
+    module: ModuleId,
+    ast: &ast::Module,
+    tables: &ModuleTables,
+    transfers: &mut TransferredVec<Transfer>,
+) -> Result<()> {
+    let mut membership = TransferredVec::new(budget)?;
+    let mut patterns = TransferredVec::new(budget)?;
+    let result = (|| {
+        for _ in &ast.exprs {
+            push(
+                budget,
+                &mut membership,
+                Membership {
+                    body: None,
+                    invalid_body: false,
+                },
+            )?;
+        }
+        for _ in &ast.pats {
+            push(
+                budget,
+                &mut patterns,
+                Membership {
+                    body: None,
+                    invalid_body: false,
+                },
+            )?;
+        }
+        for index in 0..ast.exprs.len() {
+            budget.lookup(4)?;
+            let body = ExprId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
+            if tables.bodies.contains_key(&body) {
+                walk_body(budget, ast, body, |node| {
+                    let (entries, node_index) = match node {
+                        Node::Expr(expr) => (&mut membership, expr.0 as usize),
+                        Node::Pat(pat) => (&mut patterns, pat.0 as usize),
+                        Node::Stmt(_) => return Ok(true),
+                    };
+                    let Some(entry) = entries.as_mut_slice().get_mut(node_index) else {
+                        membership.as_mut_slice()[index].invalid_body = true;
+                        return Ok(false);
+                    };
+                    if let Some(previous) = entry.body {
+                        membership.as_mut_slice()[index].invalid_body = true;
+                        membership.as_mut_slice()[previous.0 as usize].invalid_body = true;
+                        return Ok(false);
+                    }
+                    entry.body = Some(body);
+                    Ok(true)
+                })?;
+            }
+        }
+        for (index, entry) in membership.as_slice().iter().enumerate() {
+            budget.lookup(4)?;
+            let body = ExprId(u32::try_from(index).map_err(|_| budget.overflow_error())?);
+            if !entry.invalid_body
+                && let Some(info) = tables.bodies.get(&body)
+            {
+                let proof = BodyProof {
+                    world,
+                    module,
+                    ast,
+                    tables,
+                    body,
+                    info,
+                };
+                collect_body(budget, proof, transfers)?;
+            }
+        }
+        Ok(())
+    })();
+    let result = patterns.finish().finish_in(budget, result);
+    membership.finish().finish_in(budget, result)
+}
+
+fn push_stmt_children<'ast>(
+    budget: &dyn Budget,
+    pending: &mut TransferredVec<Node<'ast>>,
+    stmt: &'ast ast::Stmt,
+) -> Result<()> {
+    match &stmt.kind {
+        StmtKind::Expr(value) => push(budget, pending, Node::Expr(*value))?,
+        StmtKind::Let { value, target, .. } => {
+            push(budget, pending, Node::Expr(*value))?;
+            push(budget, pending, Node::Pat(*target))?;
+        }
+        StmtKind::Assign { target, value, .. } => {
+            push(budget, pending, Node::Expr(*value))?;
+            push(budget, pending, Node::Expr(*target))?;
+        }
+        StmtKind::Assert { cond, message } => {
+            if let Some(message) = message {
+                push(budget, pending, Node::Expr(*message))?;
+            }
+            push(budget, pending, Node::Expr(*cond))?;
+        }
+        StmtKind::Loop(kind) => match kind {
+            ast::LoopKind::Iter {
+                iterable,
+                pat,
+                body,
+                ..
+            } => {
+                push(budget, pending, Node::Expr(*body))?;
+                push(budget, pending, Node::Pat(*pat))?;
+                push(budget, pending, Node::Expr(*iterable))?;
+            }
+            ast::LoopKind::While { condition, body } => {
+                push(budget, pending, Node::Expr(*body))?;
+                push(budget, pending, Node::Expr(*condition))?;
+            }
+            ast::LoopKind::Infinite { body } => push(budget, pending, Node::Expr(*body))?,
+        },
+        StmtKind::RejectedFunction(function) => {
+            push(budget, pending, Node::Expr(function.body))?;
+            for parameter in function.params.iter().rev() {
+                if let Some(default) = parameter.default {
+                    push(budget, pending, Node::Expr(default))?;
+                }
+                push(budget, pending, Node::Pat(parameter.pattern))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn push_pat_children<'ast>(
+    budget: &dyn Budget,
+    ast: &'ast ast::Module,
+    pending: &mut TransferredVec<Node<'ast>>,
+    pat: ast::PatId,
+) -> Result<()> {
+    let Some(pattern) = ast.pats.get(pat.0 as usize) else {
+        return Ok(());
+    };
+    match &pattern.kind {
+        ast::PatKind::Missing(children) => {
+            for child in children.iter().rev() {
+                push(budget, pending, Node::Expr(*child))?;
+            }
+        }
+        ast::PatKind::Wildcard(children)
+        | ast::PatKind::Tuple(children)
+        | ast::PatKind::Or(children) => {
+            for child in children.iter().rev() {
+                push(budget, pending, Node::Pat(*child))?;
+            }
+        }
+        ast::PatKind::Path {
+            args: Some(args), ..
+        } => {
+            for argument in args.args.iter().rev() {
+                push(budget, pending, Node::Pat(argument.pat))?;
+            }
+        }
+        ast::PatKind::Path { args: None, .. }
+        | ast::PatKind::LitInt(_)
+        | ast::PatKind::LitBool(_)
+        | ast::PatKind::LitStr(_)
+        | ast::PatKind::Range { .. } => {}
+    }
+    Ok(())
+}
+
+fn push_expr_children<'ast>(
+    budget: &dyn Budget,
+    ast: &'ast ast::Module,
+    pending: &mut TransferredVec<Node<'ast>>,
+    expr: ExprId,
+) -> Result<()> {
+    let Some(expr) = ast.exprs.get(expr.0 as usize) else {
+        return Ok(());
+    };
+    match &expr.kind {
+        ExprKind::Missing(items)
+        | ExprKind::List(items)
+        | ExprKind::Tuple(items)
+        | ExprKind::Chain {
+            operands: items, ..
+        } => {
+            for item in items.iter().rev() {
+                push(budget, pending, Node::Expr(*item))?;
+            }
+        }
+        ExprKind::Hole
+        | ExprKind::Break
+        | ExprKind::Continue
+        | ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Name(_)
+        | ExprKind::Closure { .. } => {}
+        ExprKind::Return(value) => {
+            if let Some(value) = value {
+                push(budget, pending, Node::Expr(*value))?;
+            }
+        }
+        ExprKind::Str(parts) => {
+            for part in parts.iter().rev() {
+                budget.work(1)?;
+                if let ast::StrPart::Hole { expr, .. } = part {
+                    push(budget, pending, Node::Expr(*expr))?;
+                }
+            }
+        }
+        ExprKind::Field { base, .. }
+        | ExprKind::Unary { operand: base, .. }
+        | ExprKind::Try(base)
+        | ExprKind::Spawn(base)
+        | ExprKind::Scope { body: base, .. } => push(budget, pending, Node::Expr(*base))?,
+        ExprKind::MethodCall { base, args, .. }
+        | ExprKind::Call {
+            callee: base, args, ..
+        } => {
+            for arg in args.iter().rev() {
+                push(budget, pending, Node::Expr(arg.value))?;
+            }
+            push(budget, pending, Node::Expr(*base))?;
+        }
+        ExprKind::Index { base, index }
+        | ExprKind::Range {
+            start: base,
+            end: index,
+            ..
+        }
+        | ExprKind::Binary {
+            lhs: base,
+            rhs: index,
+            ..
+        } => {
+            push(budget, pending, Node::Expr(*index))?;
+            push(budget, pending, Node::Expr(*base))?;
+        }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            if let Some(other) = else_branch {
+                push(budget, pending, Node::Expr(*other))?;
+            }
+            push(budget, pending, Node::Expr(*then_branch))?;
+            push(budget, pending, Node::Expr(*cond))?;
+        }
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => push_match_children(budget, pending, *scrutinee, arms)?,
+        ExprKind::Block(block) => {
+            if let Some(tail) = block.tail {
+                push(budget, pending, Node::Expr(tail))?;
+            }
+            for stmt in block.stmts.iter().rev() {
+                push(budget, pending, Node::Stmt(stmt))?;
+            }
+        }
+        ExprKind::MapLit(items) => {
+            for (key, value) in items.iter().rev() {
+                push(budget, pending, Node::Expr(*value))?;
+                push(budget, pending, Node::Expr(*key))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+// Every parameter by value: the callee owns its arguments and cannot reach the caller's slot.
 fn by_value_call(
     budget: &dyn Budget,
     world: &World,
@@ -850,6 +891,53 @@ fn by_value_call(
         }
     }
     Ok(true)
+}
+
+fn collect_body(
+    budget: &dyn Budget,
+    proof: BodyProof<'_>,
+    transfers: &mut TransferredVec<Transfer>,
+) -> Result<()> {
+    let mut slots = TransferredVec::new(budget)?;
+    let mut candidates = TransferredVec::new(budget)?;
+    let result = (|| {
+        for _ in 0..proof.info.slots {
+            push(budget, &mut slots, Slot::default())?;
+        }
+        for &slot in &proof.info.cells {
+            block_slot(budget, &mut slots, slot)?;
+        }
+        for &(_, slot) in &proof.info.entry_captures {
+            block_slot(budget, &mut slots, slot)?;
+        }
+        if !proof.scan(budget, &mut slots, &mut candidates)? {
+            return Ok(());
+        }
+        for candidate in candidates.as_slice() {
+            if let Some(transfer) = proof.transfer(budget, slots.as_slice(), *candidate)? {
+                push(budget, transfers, transfer)?;
+            }
+        }
+        Ok(())
+    })();
+    let result = candidates.finish().finish_in(budget, result);
+    slots.finish().finish_in(budget, result)
+}
+
+fn push_match_children(
+    budget: &dyn Budget,
+    pending: &mut TransferredVec<Node<'_>>,
+    scrutinee: ExprId,
+    arms: &[ast::MatchArm],
+) -> Result<()> {
+    for arm in arms.iter().rev() {
+        push(budget, pending, Node::Expr(arm.body))?;
+        if let Some(guard) = arm.guard {
+            push(budget, pending, Node::Expr(guard))?;
+        }
+        push(budget, pending, Node::Pat(arm.pat))?;
+    }
+    push(budget, pending, Node::Expr(scrutinee))
 }
 
 #[cfg(test)]

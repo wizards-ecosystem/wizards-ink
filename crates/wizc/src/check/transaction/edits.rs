@@ -11,6 +11,12 @@ use super::retire::{Publication, Retirement, TransferProducer, Transferred, prep
 use super::undo::{Field, Included, MapEntry, Popped, Restore, Truncate};
 use super::{Journal, JournalStorage, MapStorage, Undo};
 
+struct InsertedKey<K, C> {
+    key: K,
+    copy: C,
+    bytes: u64,
+}
+
 struct Edit<'policy, M> {
     policy: &'policy M,
     undo: &'policy mut u64,
@@ -397,10 +403,12 @@ impl<T: 'static> Journal<T> {
     ) {
         super::materialize::ordinary(self.insert_with(
             at,
-            key,
+            InsertedKey {
+                key,
+                copy: |key: &K| Ok(key.clone()),
+                bytes: 0,
+            },
             value,
-            |key| Ok(key.clone()),
-            0,
             &MapStorage::default(),
             Edit {
                 policy: &super::materialize::Ordinary,
@@ -422,10 +430,12 @@ impl<T: 'static> Journal<T> {
         let bytes = key.bytes();
         self.insert_with(
             at,
-            key,
+            InsertedKey {
+                key,
+                copy: |key: &K| key.copy_in(budget),
+                bytes,
+            },
             value,
-            |key| key.copy_in(budget),
-            bytes,
             map_storage,
             Edit {
                 policy: &Controlled(budget),
@@ -588,14 +598,11 @@ impl<T: 'static> Journal<T> {
         Ok(target.pop())
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn insert_with<K: Eq + Hash + 'static, V: 'static, F, M>(
         &mut self,
         at: F,
-        key: K,
+        inserted: InsertedKey<K, impl FnOnce(&K) -> Result<K, M::Error>>,
         value: V,
-        copy_key: impl FnOnce(&K) -> Result<K, M::Error>,
-        key_bytes: u64,
         map_storage: &MapStorage,
         mut edit: Edit<'_, M>,
     ) -> Result<(), M::Error>
@@ -603,6 +610,11 @@ impl<T: 'static> Journal<T> {
         F: Fn(&mut T) -> &mut HashMap<K, V> + 'static,
         M: Materializer + Measure<K> + Measure<V>,
     {
+        let InsertedKey {
+            key,
+            copy: copy_key,
+            bytes: key_bytes,
+        } = inserted;
         edit.policy.lookup(key_bytes)?;
         let exists = at(&mut self.value).contains_key(&key);
         if !exists {

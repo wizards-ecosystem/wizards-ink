@@ -91,21 +91,21 @@ struct PartialChecked {
 
 impl PartialChecked {
     fn prepare_drop(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        prepare_checked_drop(
-            budget,
-            &self.world,
-            &self.module_tables,
-            Some(self.table_storage.as_slice()),
-            &self.const_tys,
-            &self.effects,
-            &self.entry,
-            self.main.as_ref(),
-            &self.const_graph,
-            self.execution_modules.as_deref(),
-            self.replacement_plan.as_ref(),
-            self.copy_plan.as_ref(),
-            &self.execution_identity,
-        )
+        CheckedOwners {
+            world: &self.world,
+            module_tables: &self.module_tables,
+            table_storage: Some(self.table_storage.as_slice()),
+            const_tys: &self.const_tys,
+            effects: &self.effects,
+            entry: &self.entry,
+            main: self.main.as_ref(),
+            const_graph: &self.const_graph,
+            execution_modules: self.execution_modules.as_deref(),
+            replacement_plan: self.replacement_plan.as_ref(),
+            copy_plan: self.copy_plan.as_ref(),
+            execution_identity: &self.execution_identity,
+        }
+        .prepare_drop(budget)
     }
 }
 
@@ -512,6 +512,61 @@ pub(super) struct ExecutionTargets<'modules> {
     pub(super) copy: &'modules mut Option<super::copy_variants::Plan>,
 }
 
+struct CheckedOwners<'owners> {
+    world: &'owners Arc<super::world::World>,
+    module_tables: &'owners [ModuleTables],
+    table_storage: Option<&'owners [TableStorage]>,
+    const_tys: &'owners [Ty],
+    effects: &'owners EffectAnalysis,
+    entry: &'owners super::types::ModuleId,
+    main: Option<&'owners MainEntry>,
+    const_graph: &'owners ConstGraph,
+    execution_modules: Option<&'owners [ExecutionModule]>,
+    replacement_plan: Option<&'owners super::replacement::Plan>,
+    copy_plan: Option<&'owners super::copy_variants::Plan>,
+    execution_identity: &'owners Arc<()>,
+}
+
+impl CheckedOwners<'_> {
+    fn prepare_drop(self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        self.world.prepare_drop(&Controlled(budget))?;
+        budget.work(2)?;
+        budget.work(1)?;
+        let mut work = 1;
+        work = add(budget, work, self.module_tables.retirement_work_in(budget)?)?;
+        if let Some(table_storage) = self.table_storage {
+            work = add(budget, work, table_storage.retirement_work_in(budget)?)?;
+        }
+        work = add(budget, work, self.const_tys.retirement_work_in(budget)?)?;
+        work = add(budget, work, self.effects.retirement_work_in(budget)?)?;
+        work = add(budget, work, self.entry.retirement_work_in(budget)?)?;
+        work = add(budget, work, optional_retirement_work(self.main, budget)?)?;
+        work = add(budget, work, self.const_graph.retirement_work_in(budget)?)?;
+        work = add(
+            budget,
+            work,
+            optional_retirement_work(self.execution_modules, budget)?,
+        )?;
+        work = add(
+            budget,
+            work,
+            optional_retirement_work(self.replacement_plan, budget)?,
+        )?;
+        work = add(
+            budget,
+            work,
+            optional_retirement_work(self.copy_plan, budget)?,
+        )?;
+        work = add(
+            budget,
+            work,
+            self.execution_identity.retirement_work_in(budget)?,
+        )?;
+        budget.work(work)?;
+        budget.poll()
+    }
+}
+
 impl Retirement for PreparedDiagnosticCapacity {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(3)?;
@@ -520,7 +575,7 @@ impl Retirement for PreparedDiagnosticCapacity {
 }
 
 impl Checked {
-    /// Retires a request-scoped checked result before the request is published.
+    /// Retirement of a request-scoped result before the request is published.
     pub fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
         drop(self.prepare_temporary(request.control())?);
         Ok(())
@@ -534,21 +589,21 @@ impl Checked {
     }
 
     fn prepare_drop(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
-        prepare_checked_drop(
-            budget,
-            &self.world,
-            &self.module_tables,
-            None,
-            &self.const_tys,
-            &self.effects,
-            &self.entry,
-            self.main.as_ref(),
-            &self.const_graph,
-            self.execution_modules.as_deref(),
-            self.replacement_plan.as_ref(),
-            self.copy_plan.as_ref(),
-            &self.execution_identity,
-        )
+        CheckedOwners {
+            world: &self.world,
+            module_tables: &self.module_tables,
+            table_storage: None,
+            const_tys: &self.const_tys,
+            effects: &self.effects,
+            entry: &self.entry,
+            main: self.main.as_ref(),
+            const_graph: &self.const_graph,
+            execution_modules: self.execution_modules.as_deref(),
+            replacement_plan: self.replacement_plan.as_ref(),
+            copy_plan: self.copy_plan.as_ref(),
+            execution_identity: &self.execution_identity,
+        }
+        .prepare_drop(budget)
     }
 }
 
@@ -788,54 +843,6 @@ pub(super) fn replace_execution_modules(
     *targets.replacement = Some(plan.into_inner());
     *targets.copy = Some(copy_plan.into_inner());
     Ok(())
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the shared walk keeps every PartialChecked and Checked owner field explicit"
-)]
-fn prepare_checked_drop(
-    budget: &dyn Budget,
-    world: &Arc<super::world::World>,
-    module_tables: &[ModuleTables],
-    table_storage: Option<&[TableStorage]>,
-    const_tys: &[Ty],
-    effects: &EffectAnalysis,
-    entry: &super::types::ModuleId,
-    main: Option<&MainEntry>,
-    const_graph: &ConstGraph,
-    execution_modules: Option<&[ExecutionModule]>,
-    replacement_plan: Option<&super::replacement::Plan>,
-    copy_plan: Option<&super::copy_variants::Plan>,
-    execution_identity: &Arc<()>,
-) -> Result<(), CompilerError> {
-    world.prepare_drop(&Controlled(budget))?;
-    budget.work(2)?;
-    budget.work(1)?;
-    let mut work = 1;
-    work = add(budget, work, module_tables.retirement_work_in(budget)?)?;
-    if let Some(table_storage) = table_storage {
-        work = add(budget, work, table_storage.retirement_work_in(budget)?)?;
-    }
-    work = add(budget, work, const_tys.retirement_work_in(budget)?)?;
-    work = add(budget, work, effects.retirement_work_in(budget)?)?;
-    work = add(budget, work, entry.retirement_work_in(budget)?)?;
-    work = add(budget, work, optional_retirement_work(main, budget)?)?;
-    work = add(budget, work, const_graph.retirement_work_in(budget)?)?;
-    work = add(
-        budget,
-        work,
-        optional_retirement_work(execution_modules, budget)?,
-    )?;
-    work = add(
-        budget,
-        work,
-        optional_retirement_work(replacement_plan, budget)?,
-    )?;
-    work = add(budget, work, optional_retirement_work(copy_plan, budget)?)?;
-    work = add(budget, work, execution_identity.retirement_work_in(budget)?)?;
-    budget.work(work)?;
-    budget.poll()
 }
 
 fn publish_filename_diagnostics(

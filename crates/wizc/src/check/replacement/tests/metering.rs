@@ -77,8 +77,8 @@ fn control(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-fn empty_copy_plan(budget: &dyn Budget) -> Transferred<super::super::super::copy_variants::Plan> {
-    super::super::super::copy_variants::build(budget, &World::new(), &[], None, &[]).unwrap()
+fn empty_copy_plan(budget: &dyn Budget) -> Transferred<crate::check::copy_variants::Plan> {
+    crate::check::copy_variants::build(budget, &World::new(), &[], None, &[]).unwrap()
 }
 
 #[test]
@@ -195,8 +195,7 @@ fn paired_publication_preserves_both_old_payloads_on_failure_cancel_and_panic() 
     for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
         let construction = CompilerControl::new(CompilerProfile::default());
         let first_modules =
-            super::super::super::output::execution_modules(&construction, &modules[..1], None)
-                .unwrap();
+            crate::check::output::execution_modules(&construction, &modules[..1], None).unwrap();
         let first_plan = tests::rebuild(&construction, &modules, &checked).unwrap();
         assert_eq!(first_plan.as_ref().transfers.len(), 1);
         let mut target = Some(first_modules.into_inner());
@@ -206,16 +205,15 @@ fn paired_publication_preserves_both_old_payloads_on_failure_cancel_and_panic() 
         let plan_pointer = target_plan.as_ref().unwrap().transfers.as_ptr();
         let plan_value = target_plan.as_ref().unwrap().transfers.clone();
         let next_modules =
-            super::super::super::output::execution_modules(&construction, &modules[..1], None)
-                .unwrap();
+            crate::check::output::execution_modules(&construction, &modules[..1], None).unwrap();
         let next_plan = tests::rebuild(&construction, &modules, &checked).unwrap();
         assert_ne!(next_plan.as_ref().transfers.as_ptr(), plan_pointer);
         let next_copy = empty_copy_plan(&construction);
         let stopped = StopBudget::new(1, stop);
         let result = catch_unwind(AssertUnwindSafe(|| {
-            super::super::super::output::replace_execution_modules(
+            crate::check::output::replace_execution_modules(
                 &stopped,
-                super::super::super::output::ExecutionTargets {
+                crate::check::output::ExecutionTargets {
                     modules: &mut target,
                     replacement: &mut target_plan,
                     copy: &mut target_copy,
