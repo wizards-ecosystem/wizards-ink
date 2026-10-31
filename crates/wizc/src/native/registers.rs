@@ -4,6 +4,7 @@ use cranelift::codegen::ir::MemFlagsData;
 use cranelift::frontend::Variable;
 use cranelift::prelude::{FunctionBuilder, InstBuilder, Value, types};
 
+use crate::check::types::BuiltinId;
 use crate::check::world::Builtin;
 use crate::vm::Program;
 use crate::vm::code::{
@@ -518,6 +519,14 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         Op::JumpIfIntGe(value, limit, _) => vec![value, limit],
         _ => Vec::new(),
     }
+}
+
+pub(super) fn is_builtin(program: &Program, id: BuiltinId, kind: &Builtin) -> bool {
+    program
+        .builtins
+        .get(id.0 as usize)
+        .map(|builtin| &builtin.kind)
+        == Some(kind)
 }
 
 pub(super) fn list_push_writeback(program: &Program, writebacks: u32) -> Option<Reg> {

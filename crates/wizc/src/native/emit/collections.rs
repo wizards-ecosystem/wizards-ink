@@ -19,8 +19,8 @@ use crate::vm::code::Reg;
 
 use super::trees::direct_scalar_kind_at;
 use super::{
-    EmitContext, clear_reg, emit_helper_call, exit_if, fallback_if, load_reg, load_tag, store_reg,
-    store_tagged,
+    EmitContext, clear_reg, emit_state_helper_call, exit_if, fallback_if, load_reg, load_tag,
+    store_reg, store_tagged,
 };
 
 pub(super) fn emit_clone_object(
@@ -30,26 +30,14 @@ pub(super) fn emit_clone_object(
     dst: Reg,
     src: Reg,
 ) {
-    let EmitContext {
-        state,
-        regs,
-        exit,
-        helpers,
-        ..
-    } = context;
-    let args = [
-        state,
-        builder.ins().iconst(types::I32, dst as i64),
-        builder.ins().iconst(types::I32, src as i64),
-    ];
-    emit_helper_call(
+    let EmitContext { helpers, .. } = context;
+    emit_state_helper_call(
         builder,
-        regs,
+        context,
+        pc,
         &object_aliases(context, pc, &[dst, src]),
         helpers.clone_object,
-        &args,
-        exit,
-        pc,
+        &[dst as i64, src as i64],
     );
 }
 
@@ -270,13 +258,7 @@ pub(super) fn emit_release_register(
     pc: usize,
     reg: Reg,
 ) {
-    let EmitContext {
-        regs,
-        state,
-        helpers,
-        exit,
-        ..
-    } = context;
+    let EmitContext { regs, helpers, .. } = context;
     if direct_scalar_kind_at(context, pc, reg).is_some()
         || (context.guarded_borrows.contains(&true)
             && unique_reaching_assignment(context.body, context.program, pc, reg)
@@ -297,8 +279,7 @@ pub(super) fn emit_release_register(
     clear_reg(builder, regs, reg);
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(slow);
-    let args = [state, builder.ins().iconst(types::I32, reg as i64)];
-    emit_helper_call(builder, regs, &[reg], helpers.release, &args, exit, pc);
+    emit_state_helper_call(builder, context, pc, &[reg], helpers.release, &[reg as i64]);
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(joined);
 }
@@ -314,7 +295,6 @@ pub(super) fn emit_int_list_read(
     let EmitContext {
         state,
         regs,
-        exit,
         sign,
         guarded_lists,
         helpers,
@@ -322,21 +302,13 @@ pub(super) fn emit_int_list_read(
         ..
     } = context;
     if context.fused_list_reads[pc] {
-        let args = [
-            state,
-            builder.ins().iconst(types::I32, dst as i64),
-            builder.ins().iconst(types::I32, src as i64),
-            builder.ins().iconst(types::I32, index as i64),
-            builder.ins().iconst(types::I32, 1),
-        ];
-        emit_helper_call(
+        emit_state_helper_call(
             builder,
-            regs,
+            context,
+            pc,
             &[dst, src, index],
             helpers.list_read,
-            &args,
-            exit,
-            pc,
+            &[dst as i64, src as i64, index as i64, 1],
         );
         return;
     }
@@ -404,21 +376,14 @@ pub(super) fn emit_int_list_read(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
-    let args = [
-        state,
-        builder.ins().iconst(types::I32, dst as i64),
-        builder.ins().iconst(types::I32, src as i64),
-        builder.ins().iconst(types::I32, index as i64),
-    ];
-    let affected = [dst, src, index];
-    let args = [
-        args[0],
-        args[1],
-        args[2],
-        args[3],
-        builder.ins().iconst(types::I32, 0),
-    ];
-    emit_helper_call(builder, regs, &affected, helpers.list_read, &args, exit, pc);
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &[dst, src, index],
+        helpers.list_read,
+        &[dst as i64, src as i64, index as i64, 0],
+    );
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
@@ -435,7 +400,6 @@ pub(super) fn emit_int_list_write(
     let EmitContext {
         state,
         regs,
-        exit,
         sign,
         guarded_lists,
         helpers,
@@ -446,20 +410,13 @@ pub(super) fn emit_int_list_write(
     let fast = builder.create_block();
     let joined = builder.create_block();
     let write_helper = |builder: &mut FunctionBuilder<'_>| {
-        let args = [
-            state,
-            builder.ins().iconst(types::I32, root as i64),
-            builder.ins().iconst(types::I32, index as i64),
-            builder.ins().iconst(types::I32, value as i64),
-        ];
-        emit_helper_call(
+        emit_state_helper_call(
             builder,
-            regs,
+            context,
+            pc,
             &object_aliases(context, pc, &[root, index, value]),
             helpers.list_write,
-            &args,
-            exit,
-            pc,
+            &[root as i64, index as i64, value as i64],
         );
         builder.ins().jump(joined, &[]);
     };
@@ -555,7 +512,6 @@ pub(super) fn emit_int_map_write(
     let EmitContext {
         state,
         regs,
-        exit,
         sign,
         helpers,
         kinds,
@@ -668,21 +624,13 @@ pub(super) fn emit_int_map_write(
         .upper_bound_at(pc, key)
         .and_then(|maximum| maximum.checked_add(1))
         .unwrap_or(0);
-    let args = [
-        state,
-        builder.ins().iconst(types::I32, root as i64),
-        builder.ins().iconst(types::I32, key as i64),
-        builder.ins().iconst(types::I32, value as i64),
-        builder.ins().iconst(types::I32, capacity as i64),
-    ];
-    emit_helper_call(
+    emit_state_helper_call(
         builder,
-        regs,
+        context,
+        pc,
         &object_aliases(context, pc, &[root, key, value]),
         helpers.map_write,
-        &args,
-        exit,
-        pc,
+        &[root as i64, key as i64, value as i64, capacity as i64],
     );
     builder.ins().jump(joined, &[]);
 
@@ -701,7 +649,6 @@ pub(super) fn emit_int_list_push(
     let EmitContext {
         state,
         regs,
-        exit,
         helpers,
         kinds,
         ..
@@ -768,15 +715,14 @@ pub(super) fn emit_int_list_push(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
-    let args = [
-        state,
-        builder.ins().iconst(types::I32, dst as i64),
-        builder.ins().iconst(types::I32, list as i64),
-        builder.ins().iconst(types::I32, value as i64),
-        builder.ins().iconst(types::I32, writeback as i64),
-    ];
-    let affected = object_aliases(context, pc, &[dst, list, value, writeback]);
-    emit_helper_call(builder, regs, &affected, helpers.list_push, &args, exit, pc);
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &object_aliases(context, pc, &[dst, list, value, writeback]),
+        helpers.list_push,
+        &[dst as i64, list as i64, value as i64, writeback as i64],
+    );
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
@@ -829,4 +775,30 @@ fn emit_list_index(
         }
     };
     (value, out_of_bounds)
+}
+
+pub(super) fn emit_cleanup(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    plan: u32,
+) {
+    let EmitContext {
+        regs,
+        exit,
+        program,
+        ..
+    } = context;
+    for drop in &program.cleanups[plan as usize].entries {
+        let tag = load_tag(builder, regs, drop.slot);
+        let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
+        fallback_if(builder, regs, opaque, exit, pc);
+    }
+    for drop in &program.cleanups[plan as usize].entries {
+        emit_release_register(builder, context, pc, drop.slot);
+    }
+    let zero = builder.ins().iconst(types::I64, 0);
+    store_reg(builder, regs, dst, zero, ScalarKind::Unit);
+    store_reg(builder, regs, dst, zero, ScalarKind::Unit);
 }

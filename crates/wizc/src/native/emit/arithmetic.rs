@@ -10,7 +10,9 @@ use crate::numeric::{FloatKind, IntKind, NumKind, NumOp};
 use crate::vm::Program;
 use crate::vm::code::{Reg, ScalarType};
 
-use super::{EmitContext, fallback_if, load_float, load_reg, load_tag, store_reg, trap_if};
+use super::{
+    EmitContext, fallback_if, load_float, load_reg, load_tag, store_condition, store_reg, trap_if,
+};
 
 #[derive(Clone, Copy)]
 pub(super) enum FloatOp {
@@ -526,4 +528,134 @@ fn canonical_word(builder: &mut FunctionBuilder<'_>, kind: IntKind, value: Value
     } else {
         builder.ins().uextend(types::I64, low)
     }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CheckedOp {
+    Add,
+    Sub,
+    Mul,
+}
+
+pub(super) fn emit_checked(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    op: CheckedOp,
+    a: Value,
+    b: Value,
+) -> Value {
+    let (value, overflow, trap) = match op {
+        CheckedOp::Add => {
+            let (value, overflow) = builder.ins().sadd_overflow(a, b);
+            (value, overflow, NativeTrapKind::AddOverflow)
+        }
+        CheckedOp::Sub => {
+            let (value, overflow) = builder.ins().ssub_overflow(a, b);
+            (value, overflow, NativeTrapKind::SubOverflow)
+        }
+        CheckedOp::Mul => {
+            let (value, overflow) = builder.ins().smul_overflow(a, b);
+            (value, overflow, NativeTrapKind::MulOverflow)
+        }
+    };
+    trap_if(builder, context, overflow, pc, trap);
+    value
+}
+
+pub(super) fn emit_checked_int(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    (a, b): (Reg, Reg),
+    op: CheckedOp,
+) {
+    let regs = context.regs;
+    let a = load_reg(builder, regs, a);
+    let b = load_reg(builder, regs, b);
+    let value = emit_checked(builder, context, pc, op, a, b);
+    store_reg(builder, regs, dst, value, ScalarKind::Int);
+}
+
+pub(super) fn emit_checked_imm(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    (src, immediate): (Reg, i64),
+    op: CheckedOp,
+) {
+    let regs = context.regs;
+    let value = load_reg(builder, regs, src);
+    let fits = |combine: fn(u64, u64) -> Option<u64>| {
+        u64::try_from(immediate).ok().is_some_and(|immediate| {
+            context
+                .sign
+                .upper_bound_at(pc, src)
+                .and_then(|bound| combine(bound, immediate))
+                .is_some_and(|bound| bound <= i64::MAX as u64)
+        })
+    };
+    let proven = match op {
+        CheckedOp::Add => {
+            fits(u64::checked_add).then(|| builder.ins().iadd_imm_s(value, immediate))
+        }
+        CheckedOp::Mul => {
+            fits(u64::checked_mul).then(|| builder.ins().imul_imm_s(value, immediate))
+        }
+        CheckedOp::Sub => None,
+    };
+    let value = proven.unwrap_or_else(|| {
+        let immediate = builder.ins().iconst(types::I64, immediate);
+        emit_checked(builder, context, pc, op, value, immediate)
+    });
+    store_reg(builder, regs, dst, value, ScalarKind::Int);
+}
+
+pub(super) fn emit_int_negate(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    src: Reg,
+) {
+    let regs = context.regs;
+    let value = load_reg(builder, regs, src);
+    let minimum = builder.ins().iconst(types::I64, i64::MIN);
+    let overflow = builder.ins().icmp(IntCC::Equal, value, minimum);
+    trap_if(builder, context, overflow, pc, NativeTrapKind::NegOverflow);
+    let value = builder.ins().ineg(value);
+    store_reg(builder, regs, dst, value, ScalarKind::Int);
+}
+
+pub(super) fn emit_ordering_op(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    (a, b): (Reg, Reg),
+    (integer, float): (IntCC, FloatCC),
+) {
+    let value = emit_ordering(builder, context, pc, a, b, integer, float);
+    store_condition(builder, context.regs, dst, value);
+}
+
+pub(super) fn emit_count_ones(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    dst: Reg,
+    start: Reg,
+) {
+    let regs = context.regs;
+    let value = load_reg(builder, regs, start);
+    // A narrow signed word is sign-extended; count only its own width.
+    let value = match context.kinds[start as usize] {
+        Some(ScalarKind::Fixed(kind)) if kind.bits() < 64 => {
+            builder.ins().band_imm_u(value, (1i64 << kind.bits()) - 1)
+        }
+        _ => value,
+    };
+    let count = builder.ins().popcnt(value);
+    store_reg(builder, regs, dst, count, ScalarKind::Int);
 }

@@ -19,8 +19,8 @@ use crate::vm::code::{BodyId, Callee, Mode as OperandMode, Op, Operand, Place, R
 
 use super::collections::resize_integer;
 use super::{
-    EmitContext, clear_reg, emit_helper_call, emit_register_helper_call, load_reg, load_tag,
-    store_reg, store_tagged,
+    EmitContext, clear_reg, emit_helper_call, emit_register_helper_call, emit_state_helper_call,
+    load_reg, load_tag, store_reg, store_tagged,
 };
 
 pub(crate) fn direct_static_tree_body(
@@ -560,4 +560,44 @@ fn emit_tree_variant_match(
         .icmp_imm_s(IntCC::Equal, schema_variant, i64::from(variant));
     let matches = builder.ins().band(is_enum, same_id);
     builder.ins().band(matches, same_variant)
+}
+
+pub(super) fn emit_is_variant(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    dst: Reg,
+    src: Reg,
+    id: EnumId,
+    variant: u32,
+) {
+    let regs = context.regs;
+    let source_tag = load_tag(builder, regs, src);
+    let owned = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_OBJECT);
+    let borrowed = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_BORROWED);
+    let tree = builder.ins().bor(owned, borrowed);
+    let fast = builder.create_block();
+    let slow = builder.create_block();
+    let joined = builder.create_block();
+    builder.ins().brif(tree, fast, &[], slow, &[]);
+
+    builder.switch_to_block(fast);
+    emit_tree_is_variant(builder, context, dst, src, id, variant);
+    builder.ins().jump(joined, &[]);
+
+    builder.switch_to_block(slow);
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &[dst, src],
+        context.helpers.is_variant,
+        &[dst as i64, src as i64, id.0 as i64, variant as i64],
+    );
+    builder.ins().jump(joined, &[]);
+    builder.switch_to_block(joined);
 }
