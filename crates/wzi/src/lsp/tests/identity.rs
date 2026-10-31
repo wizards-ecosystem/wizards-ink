@@ -217,9 +217,8 @@ fn uri_and_document_owners_have_exact_and_abnormal_boundaries() {
         "position": { "line": "two", "character": 3 },
     });
     let request = CompilerRequest::new(CompilerProfile::default());
-    let error = match crate::lsp::features::lsp_position(&request, &invalid_position) {
-        Ok(_) => panic!("an invalid LSP position must be rejected"),
-        Err(error) => error,
+    let Err(error) = crate::lsp::features::lsp_position(&request, &invalid_position) else {
+        panic!("an invalid LSP position must be rejected")
     };
     assert!(matches!(&error, QueryError::Request(_)));
     crate::queries::prepare_query_error(&request, error, |_| Ok(())).unwrap();

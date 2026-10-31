@@ -51,16 +51,16 @@ pub(super) fn result_kind(body: &Body, kinds: &[Option<ScalarKind>]) -> Option<S
 pub(super) fn regional_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarKind>> {
     let mut kinds = register_kinds(body, program);
     for op in &body.code {
-        let dst = match *op {
-            Op::VariantRef(dst, _, _)
-            | Op::Call(
-                dst,
-                Callee::Fn(_) | Callee::Dictionary(_) | Callee::Struct(_) | Callee::Variant(_, _),
-                _,
-                _,
-                _,
-            ) => dst,
-            _ => continue,
+        let (Op::VariantRef(dst, _, _)
+        | Op::Call(
+            dst,
+            Callee::Fn(_) | Callee::Dictionary(_) | Callee::Struct(_) | Callee::Variant(_, _),
+            _,
+            _,
+            _,
+        )) = *op
+        else {
+            continue;
         };
         kinds[dst as usize] = None;
     }

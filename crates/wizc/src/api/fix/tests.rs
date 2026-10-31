@@ -55,9 +55,8 @@ fn machine_fix_selection_has_exact_and_sticky_abnormal_boundaries() {
         .validate()
         .unwrap(),
     );
-    let error = match fixed_source(&one_under) {
-        Ok(_) => panic!("one-under request completed"),
-        Err(error) => error,
+    let Err(error) = fixed_source(&one_under) else {
+        panic!("one-under request completed")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.try_publish(), Err(error));

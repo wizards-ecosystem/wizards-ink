@@ -120,12 +120,9 @@ impl<T: Copy + Ord> OrderedSet<T> {
         value: T,
         compare: impl Fn(&M, &T, &T) -> Result<Ordering, M::Error>,
     ) -> Result<bool, M::Error> {
-        let index = match self.position(meter, &value, compare)? {
-            Ok(_) => {
-                meter.poll()?;
-                return Ok(false);
-            }
-            Err(index) => index,
+        let Err(index) = self.position(meter, &value, compare)? else {
+            meter.poll()?;
+            return Ok(false);
         };
         meter.work(1)?;
         meter.nodes(1)?;

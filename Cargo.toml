@@ -30,6 +30,7 @@ map_unwrap_or = "warn"
 cloned_instead_of_copied = "warn"
 clone_on_ref_ptr = "warn"
 derive_partial_eq_without_eq = "warn"
+manual_let_else = "warn"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.0.1" }

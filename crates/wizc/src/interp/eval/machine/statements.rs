@@ -359,9 +359,8 @@ impl Machine<'_, '_> {
             projs: Vec::new(),
             span: place.span,
         };
-        let value = match self.take_place(&binding) {
-            Ok(value) => value,
-            Err(_) => unreachable!("a mutating iteration binder is a local place"),
+        let Ok(value) = self.take_place(&binding) else {
+            unreachable!("a mutating iteration binder is a local place")
         };
         self.write_place(&element, value)
     }

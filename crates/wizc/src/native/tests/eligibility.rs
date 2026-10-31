@@ -356,33 +356,33 @@ fn loop_list_accesses(program: &Program, index: usize, guards: &ListGuards) -> V
         .iter()
         .enumerate()
         .filter(|(pc, op)| {
-            let path = match **op {
-                Op::ReadPath(
-                    _,
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(_),
-                                path,
-                            },
-                        mode: OperandMode::Copy,
-                    },
-                )
-                | Op::WritePath(
-                    Place {
-                        root: Root::Local(_),
-                        path,
-                    },
-                    Operand {
-                        place:
-                            Place {
-                                root: Root::Local(_),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    },
-                ) => path,
-                _ => return false,
+            let (Op::ReadPath(
+                _,
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path,
+                        },
+                    mode: OperandMode::Copy,
+                },
+            )
+            | Op::WritePath(
+                Place {
+                    root: Root::Local(_),
+                    path,
+                },
+                Operand {
+                    place:
+                        Place {
+                            root: Root::Local(_),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                },
+            )) = **op
+            else {
+                return false;
             };
             native[*pc]
                 && list_index(program, path).is_some()

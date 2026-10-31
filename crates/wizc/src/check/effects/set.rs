@@ -113,12 +113,9 @@ impl EffectSet {
         meter: &M,
         id: EffectId,
     ) -> Result<bool, M::Error> {
-        let index = match self.position(meter, id)? {
-            Ok(_) => {
-                meter.poll()?;
-                return Ok(false);
-            }
-            Err(index) => index,
+        let Err(index) = self.position(meter, id)? else {
+            meter.poll()?;
+            return Ok(false);
         };
         meter.work(1)?;
         meter.nodes(1)?;

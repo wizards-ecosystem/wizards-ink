@@ -366,15 +366,10 @@ fn inserted_module_owners_precede_analyzer_cancellation_and_refusal() {
     );
     let calls = std::cell::Cell::new(0);
     let refused_boundary = std::cell::Cell::new(0);
-    let error = match cancel_second_probe_analysis(
-        &one_under,
-        &role,
-        &originals,
-        &calls,
-        &refused_boundary,
-    ) {
-        Ok(_) => panic!("second probe module did not require its retirement permit"),
-        Err(error) => error,
+    let Err(error) =
+        cancel_second_probe_analysis(&one_under, &role, &originals, &calls, &refused_boundary)
+    else {
+        panic!("second probe module did not require its retirement permit")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(calls.get(), 1);

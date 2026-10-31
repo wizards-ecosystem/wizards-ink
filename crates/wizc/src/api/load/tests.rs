@@ -165,9 +165,8 @@ fn temporary_session_modules_precharge_partial_owner_retirement() {
     );
     let calls = std::cell::Cell::new(0);
     let refused_boundary = std::cell::Cell::new(0);
-    let error = match cancel_second_temporary_analysis(&one_under, &calls, &refused_boundary) {
-        Ok(_) => panic!("second temporary module did not require its retirement permit"),
-        Err(error) => error,
+    let Err(error) = cancel_second_temporary_analysis(&one_under, &calls, &refused_boundary) else {
+        panic!("second temporary module did not require its retirement permit")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(calls.get(), 1);
@@ -188,9 +187,8 @@ fn temporary_session_modules_precharge_partial_owner_retirement() {
     );
     let calls = std::cell::Cell::new(0);
     let boundary = std::cell::Cell::new(0);
-    let error = match cancel_second_temporary_analysis(&no_shell, &calls, &boundary) {
-        Ok(_) => panic!("temporary module collection did not require its retirement permit"),
-        Err(error) => error,
+    let Err(error) = cancel_second_temporary_analysis(&no_shell, &calls, &boundary) else {
+        panic!("temporary module collection did not require its retirement permit")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(calls.get(), 0);
@@ -332,9 +330,8 @@ fn standalone_buffer_has_exact_success_and_one_under_boundaries() {
         },
     ] {
         let refused = CompilerRequest::new(limits.validate().unwrap());
-        let error = match Session::from_buffer_with_request(&refused, file, source) {
-            Ok(_) => panic!("one-under standalone buffer limits were accepted"),
-            Err(error) => error,
+        let Err(error) = Session::from_buffer_with_request(&refused, file, source) else {
+            panic!("one-under standalone buffer limits were accepted")
         };
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert_eq!(refused.poll(), Err(error.clone()));
@@ -357,9 +354,8 @@ fn standalone_buffer_cancellation_after_analysis_uses_prepaid_owner_retirement()
             Ok(module)
         },
     );
-    let error = match result {
-        Ok(_) => panic!("cancelled standalone buffer was assembled"),
-        Err(error) => error,
+    let Err(error) = result else {
+        panic!("cancelled standalone buffer was assembled")
     };
     assert_eq!(error, CompilerError::Cancelled);
     assert_eq!(request.usage(), boundary.get());

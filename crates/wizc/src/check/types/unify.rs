@@ -300,14 +300,15 @@ impl Unifier {
                     | (Ty::Task(_), Ty::Task(_))
                     | (Ty::Chan(_), Ty::Chan(_)) => {
                         retire_shells(materializer, 4)?;
-                        let (left, right) = match (TyParts::take(left), TyParts::take(right)) {
-                            (TyParts::List(left), TyParts::List(right))
-                            | (TyParts::Set(left), TyParts::Set(right))
-                            | (TyParts::Deque(left), TyParts::Deque(right))
-                            | (TyParts::Heap(left), TyParts::Heap(right))
-                            | (TyParts::Task(left), TyParts::Task(right))
-                            | (TyParts::Chan(left), TyParts::Chan(right)) => (left, right),
-                            _ => unreachable!("matched unary types"),
+                        let ((TyParts::List(left), TyParts::List(right))
+                        | (TyParts::Set(left), TyParts::Set(right))
+                        | (TyParts::Deque(left), TyParts::Deque(right))
+                        | (TyParts::Heap(left), TyParts::Heap(right))
+                        | (TyParts::Task(left), TyParts::Task(right))
+                        | (TyParts::Chan(left), TyParts::Chan(right))) =
+                            (TyParts::take(left), TyParts::take(right))
+                        else {
+                            unreachable!("matched unary types")
                         };
                         pending.frame(materializer, || OwnedPair {
                             left: *left,

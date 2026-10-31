@@ -38,9 +38,8 @@ impl Workspace<'_> {
         budget: &dyn Budget,
         captures: BindingBatch,
     ) -> Result<CaptureSnapshot, CompilerError> {
-        let len = match u32::try_from(captures.values.len()) {
-            Ok(len) => len,
-            Err(_) => return captures.finish(budget, Err(budget.overflow_error())),
+        let Ok(len) = u32::try_from(captures.values.len()) else {
+            return captures.finish(budget, Err(budget.overflow_error()));
         };
         if len == 0 {
             return captures.finish(budget, Ok(CaptureSnapshot::default()));

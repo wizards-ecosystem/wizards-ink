@@ -604,9 +604,8 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
                 crate::lsp::documents::DocumentState::new(uris, versions, published),
             )
         });
-        let failure = match prepared {
-            Ok(_) => panic!("a reload with a missing import must fail"),
-            Err(failure) => failure,
+        let Err(failure) = prepared else {
+            panic!("a reload with a missing import must fail")
         };
         let load = matches!(&failure, QueryError::Compiler(CompilerError::Load(_)));
         let mut out = Vec::new();

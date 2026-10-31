@@ -694,16 +694,15 @@ fn partial_directory_enumeration_prepays_path_collection_retirement() {
         visited: std::cell::Cell::new(0),
         entry_work: std::cell::Cell::new(0),
     };
-    let error = match load_project_with_access(
+    let Err(error) = load_project_with_access(
         &exact,
         &root,
         &[],
         &exact_access,
         LoadFailure::Recover,
         &mut |_, _, _, _| panic!("work refusal reached analysis"),
-    ) {
-        Ok(_) => panic!("exact boundary unexpectedly loaded a project"),
-        Err(error) => error,
+    ) else {
+        panic!("exact boundary unexpectedly loaded a project")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(exact_access.entered.get(), 1);
@@ -717,16 +716,15 @@ fn partial_directory_enumeration_prepays_path_collection_retirement() {
         visited: std::cell::Cell::new(0),
         entry_work: std::cell::Cell::new(0),
     };
-    let error = match load_project_with_access(
+    let Err(error) = load_project_with_access(
         &one_under,
         &root,
         &[],
         &limited_access,
         LoadFailure::Recover,
         &mut |_, _, _, _| panic!("work refusal reached analysis"),
-    ) {
-        Ok(_) => panic!("one-under boundary unexpectedly loaded a project"),
-        Err(error) => error,
+    ) else {
+        panic!("one-under boundary unexpectedly loaded a project")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(limited_access.entered.get(), 0);

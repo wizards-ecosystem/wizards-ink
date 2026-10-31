@@ -361,11 +361,10 @@ impl<'a> Compiler<'a> {
                         pending.push(Step::Release(self.mark()));
                         if matches!(mode, Mode::Bind) {
                             if self.checked.world.struct_info(id).is_resource {
-                                let args = match self.tables(module).pat_tys.get(&pat) {
-                                    Some(Ty::Struct(_, args)) => args,
-                                    _ => unreachable!(
-                                        "a checked struct pattern has its nominal type"
-                                    ),
+                                let Some(Ty::Struct(_, args)) =
+                                    self.tables(module).pat_tys.get(&pat)
+                                else {
+                                    unreachable!("a checked struct pattern has its nominal type")
                                 };
                                 let bounds =
                                     &self.frames.last().expect("a pattern body").param_bounds;

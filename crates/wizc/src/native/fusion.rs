@@ -582,44 +582,44 @@ pub(super) fn fused_struct_projects(
         pc: usize,
         forbidden: [Reg; 2],
     ) -> bool {
-        let (dst, src) = match body.code[pc] {
-            Op::Assign(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            )
-            | Op::Load(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            )
-            | Op::Store(
-                Place {
-                    root: Root::Local(dst),
-                    path: 0,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            ) => (dst, src),
-            _ => return false,
+        let (Op::Assign(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
+        | Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )
+        | Op::Store(
+            Place {
+                root: Root::Local(dst),
+                path: 0,
+            },
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path: 0,
+                    },
+                mode: OperandMode::Copy | OperandMode::Move,
+            },
+        )) = body.code[pc]
+        else {
+            return false;
         };
         !forbidden.contains(&dst)
             && !forbidden.contains(&src)

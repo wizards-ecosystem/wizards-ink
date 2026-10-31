@@ -377,9 +377,8 @@ impl<'a> Walker<'a> {
         if let Some(row) = self.tables.fn_flows.get(&expr) {
             return Ok(Some(row.clone()));
         }
-        let inherited = match position {
-            Position::Flow(at) | Position::BindFlow(_, _, at) => at,
-            _ => return Ok(None),
+        let (Position::Flow(inherited) | Position::BindFlow(_, _, inherited)) = position else {
+            return Ok(None);
         };
         self.budget.lookup(4)?;
         Ok(self.tables.fn_flows.get(&inherited).cloned())

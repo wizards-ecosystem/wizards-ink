@@ -574,30 +574,21 @@ pub(in crate::check) fn prepare_diagnostic_batch<'a>(
     target: &'a mut Vec<Diagnostic>,
     diagnostics: Transferred<Vec<Diagnostic>>,
 ) -> Result<PreparedDiagnosticBatch<'a>, CompilerError> {
-    let count = match u64::try_from(diagnostics.as_ref().len()) {
-        Ok(count) => count,
-        Err(_) => {
-            let error = budget.overflow_error();
-            return Err(reject(budget, diagnostics, error));
-        }
+    let Ok(count) = u64::try_from(diagnostics.as_ref().len()) else {
+        let error = budget.overflow_error();
+        return Err(reject(budget, diagnostics, error));
     };
-    let work = match count.checked_add(1) {
-        Some(work) => work,
-        None => {
-            let error = budget.overflow_error();
-            return Err(reject(budget, diagnostics, error));
-        }
+    let Some(work) = count.checked_add(1) else {
+        let error = budget.overflow_error();
+        return Err(reject(budget, diagnostics, error));
     };
     if let Err(error) = budget.work(work) {
         return Err(reject(budget, diagnostics, error));
     }
     let index = target.len();
-    let required = match index.checked_add(diagnostics.as_ref().len()) {
-        Some(required) => required,
-        None => {
-            let error = budget.overflow_error();
-            return Err(reject(budget, diagnostics, error));
-        }
+    let Some(required) = index.checked_add(diagnostics.as_ref().len()) else {
+        let error = budget.overflow_error();
+        return Err(reject(budget, diagnostics, error));
     };
     let initial_capacity = capacity.get();
     let mut next_capacity = initial_capacity;

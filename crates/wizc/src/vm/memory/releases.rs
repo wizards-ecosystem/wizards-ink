@@ -189,11 +189,11 @@ pub(super) fn insert_releases(
             continue;
         }
         let span = old_spans[pc];
-        let target = match old_code[pc] {
-            Op::JumpIfFalse(_, target)
-            | Op::JumpIfTrue(_, target)
-            | Op::JumpIfIntGe(_, _, target) => target,
-            _ => unreachable!("only a conditional has a split target edge"),
+        let (Op::JumpIfFalse(_, target)
+        | Op::JumpIfTrue(_, target)
+        | Op::JumpIfIntGe(_, _, target)) = old_code[pc]
+        else {
+            unreachable!("only a conditional has a split target edge")
         };
         let plan = inserted_plan(target as usize);
         for &reg in &target_edges[pc] {

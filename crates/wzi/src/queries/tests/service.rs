@@ -72,9 +72,8 @@ fn confined_service_owner_is_admitted_before_construction() {
         .unwrap(),
     );
     let references = Arc::strong_count(&root);
-    let error = match Service::within_with_request(&one_under, &root) {
-        Ok(_) => panic!("confined Service was constructed without its owner permit"),
-        Err(error) => error,
+    let Err(error) = Service::within_with_request(&one_under, &root) else {
+        panic!("confined Service was constructed without its owner permit")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(
@@ -295,9 +294,8 @@ fn repeated_buffer_cycles_leave_no_program_or_buffer_behind() {
 fn a_virtual_target_never_fabricates_a_missing_buffer() {
     let target = ProgramTarget::Virtual("untitled:missing.wzi".to_string());
     let request = CompilerRequest::new(CompilerProfile::default());
-    let error = match target.load_confined(&request, &[], None) {
-        Ok(_) => panic!("a virtual document exists only while its buffer does"),
-        Err(error) => error,
+    let Err(error) = target.load_confined(&request, &[], None) else {
+        panic!("a virtual document exists only while its buffer does")
     };
     assert_eq!(error.code(), "missing-buffer");
     assert_eq!(request.poll(), Ok(()));

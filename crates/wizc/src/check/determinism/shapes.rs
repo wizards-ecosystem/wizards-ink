@@ -590,9 +590,8 @@ fn instantiate_field<'a>(
 ) -> Result<TypeRef<'a>, CompilerError> {
     let ty = {
         let parent = workspace.type_ref(parent);
-        let args = match parent {
-            Ty::Struct(_, args) | Ty::Enum(_, args) => args,
-            _ => return Err(budget.stop_error(CompilerError::Invalidated)),
+        let (Ty::Struct(_, args) | Ty::Enum(_, args)) = parent else {
+            return Err(budget.stop_error(CompilerError::Invalidated));
         };
         field.instantiate_in(args, budget)?
     };

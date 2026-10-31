@@ -487,9 +487,8 @@ impl PreparedChecked {
         modules: &[crate::project::ModuleData],
         fallback: Option<&crate::project::ModuleData>,
     ) -> Result<Self, CompilerError> {
-        let count = match modules.len().checked_add(usize::from(fallback.is_some())) {
-            Some(count) => count,
-            None => return Err(self.reject_error(budget, budget.overflow_error())),
+        let Some(count) = modules.len().checked_add(usize::from(fallback.is_some())) else {
+            return Err(self.reject_error(budget, budget.overflow_error()));
         };
         if count != self.value.as_ref().module_tables.len() {
             let error = budget.stop_error(CompilerError::Invalidated);

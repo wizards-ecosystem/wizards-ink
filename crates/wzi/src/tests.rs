@@ -102,9 +102,8 @@ fn missing_file_failure_has_exact_refusal_and_cancellation_boundaries() {
         },
     ] {
         let refused = CompilerRequest::new(limits.validate().unwrap());
-        let error = match render_missing(&refused, &path) {
-            Ok(_) => panic!("one-under request published"),
-            Err(error) => error,
+        let Err(error) = render_missing(&refused, &path) else {
+            panic!("one-under request published")
         };
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert_eq!(refused.try_publish(), Err(error));
@@ -115,9 +114,8 @@ fn missing_file_failure_has_exact_refusal_and_cancellation_boundaries() {
     assert!(matches!(error, CompilerError::Load(_)));
     let before = cancelled.usage();
     assert!(cancelled.cancel_handle().cancel());
-    let error = match publish_request_failure(&cancelled, Format::Human, error) {
-        Ok(_) => panic!("cancelled request published"),
-        Err(error) => error,
+    let Err(error) = publish_request_failure(&cancelled, Format::Human, error) else {
+        panic!("cancelled request published")
     };
     assert_eq!(error, CompilerError::Cancelled);
     assert_eq!(cancelled.usage(), before);

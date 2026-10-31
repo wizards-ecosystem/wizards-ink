@@ -733,9 +733,8 @@ fn a_position_between_utf16_surrogates_is_not_reinterpreted() {
         character: 16,
     };
     let request = CompilerRequest::new(CompilerProfile::default());
-    let error = match selected_position(&request, &service, &position) {
-        Ok(_) => panic!("a position inside a UTF-16 surrogate pair must be rejected"),
-        Err(error) => error,
+    let Err(error) = selected_position(&request, &service, &position) else {
+        panic!("a position inside a UTF-16 surrogate pair must be rejected")
     };
     assert!(matches!(&error, QueryError::Request(_)));
     crate::queries::prepare_query_error(&request, error, |_| Ok(())).unwrap();
@@ -773,7 +772,7 @@ fn invalid_typed_query_locations_never_become_plausible_editor_answers() {
     let versions = std::collections::HashMap::new();
 
     let definition_request = CompilerRequest::new(CompilerProfile::default());
-    let error = match definition_location(
+    let Err(error) = definition_location(
         &definition_request,
         &service,
         &uris,
@@ -783,9 +782,8 @@ fn invalid_typed_query_locations_never_become_plausible_editor_answers() {
             start: wizc::api::At { line: 0, column: 0 },
             end: wizc::api::At { line: 0, column: 0 },
         },
-    ) {
-        Ok(_) => panic!("an invalid definition span must be rejected"),
-        Err(error) => error,
+    ) else {
+        panic!("an invalid definition span must be rejected")
     };
     let QueryError::Compiler(error) = error else {
         panic!("an invalid compiler location must remain a compiler failure")
@@ -1063,9 +1061,8 @@ fn fitting_owner_boundary(warm: bool) {
         let request = CompilerRequest::new(request_profile(work, storage));
         let cold_refusal = (!warm).then(make_service);
         let refusal_service = cold_refusal.as_ref().unwrap_or(&service);
-        let failure = match run(refusal_service, &request) {
-            Ok(_) => panic!("a one-under fitting query must be refused"),
-            Err(failure) => failure,
+        let Err(failure) = run(refusal_service, &request) else {
+            panic!("a one-under fitting query must be refused")
         };
         assert!(matches!(
             failure,

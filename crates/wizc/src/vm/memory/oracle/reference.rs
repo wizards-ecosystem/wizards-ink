@@ -235,10 +235,10 @@ impl Machine {
 
     fn project(&self, source: usize, selector: Selector) -> Result<Datum, String> {
         let index = self.selector(selector)?;
-        let items = match (self.value(source)?, selector) {
-            (Datum::List(items), Selector::Index(_))
-            | (Datum::Tuple(items), Selector::Field(_)) => items,
-            _ => return Err("projection shape outside selected subset".into()),
+        let ((Datum::List(items), Selector::Index(_)) | (Datum::Tuple(items), Selector::Field(_))) =
+            (self.value(source)?, selector)
+        else {
+            return Err("projection shape outside selected subset".into());
         };
         let value = items.get(index).ok_or("projection outside aggregate")?;
         if !value.resources().is_empty() {
@@ -305,10 +305,10 @@ impl Machine {
                     let Slot::Owned(owner) = &mut self.slots[src] else {
                         return Err("moved projection root".into());
                     };
-                    let items = match (&mut owner.value, selector) {
-                        (Datum::List(items), Selector::Index(_))
-                        | (Datum::Tuple(items), Selector::Field(_)) => items,
-                        _ => return Err("projection shape outside selected subset".into()),
+                    let ((Datum::List(items), Selector::Index(_))
+                    | (Datum::Tuple(items), Selector::Field(_))) = (&mut owner.value, selector)
+                    else {
+                        return Err("projection shape outside selected subset".into());
                     };
                     let selected = items.get_mut(index).ok_or("projection outside aggregate")?;
                     let value = std::mem::replace(selected, Datum::Unit);
@@ -328,9 +328,8 @@ impl Machine {
                     self.copy(src)?
                 };
                 let mut updated = self.copy(root)?;
-                let items = match (&mut updated, selector) {
-                    (Datum::List(items), Selector::Index(_)) => items,
-                    _ => return Err("write shape outside selected subset".into()),
+                let (Datum::List(items), Selector::Index(_)) = (&mut updated, selector) else {
+                    return Err("write shape outside selected subset".into());
                 };
                 *items.get_mut(index).ok_or("write outside aggregate")? = new;
                 self.put_value(root, updated)?;

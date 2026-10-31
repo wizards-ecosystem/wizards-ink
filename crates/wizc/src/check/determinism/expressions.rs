@@ -638,9 +638,10 @@ impl<'a> Checker<'a, '_> {
         values: ValueListId,
         work: &mut Traversal<'a>,
     ) -> Result<(), CompilerError> {
-        let items = match &self.ast(work.module).expr(expr).kind {
-            ExprKind::Tuple(items) | ExprKind::List(items) => items,
-            _ => return Err(self.budget.stop_error(CompilerError::Invalidated)),
+        let (ExprKind::Tuple(items) | ExprKind::List(items)) =
+            &self.ast(work.module).expr(expr).kind
+        else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
         let Some(item) = items.get(index).copied() else {
             let kind = if tuple {

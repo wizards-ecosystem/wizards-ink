@@ -787,13 +787,13 @@ impl Value {
                     if window.is_some() {
                         return false;
                     }
-                    let fields = match value {
-                        Self::Struct { fields, .. }
-                        | Self::Tuple(fields)
-                        | Self::Enum {
-                            payload: fields, ..
-                        } => fields,
-                        _ => return false,
+                    let (Self::Struct { fields, .. }
+                    | Self::Tuple(fields)
+                    | Self::Enum {
+                        payload: fields, ..
+                    }) = value
+                    else {
+                        return false;
                     };
                     let Some(selected) = fields.make_mut().get_mut(*index) else {
                         return false;

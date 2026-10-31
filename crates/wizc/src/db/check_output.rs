@@ -117,15 +117,12 @@ impl ModuleSources {
         budget: &dyn Budget,
         result: Result<PreparedChecked, CompilerError>,
     ) -> Result<PreparedChecked, CompilerError> {
-        let count = match u64::try_from(self.values.as_ref().len()) {
-            Ok(count) => count,
-            Err(_) => {
-                let error = budget.overflow_error();
-                return match result {
-                    Ok(checked) => checked.reject(budget, error),
-                    Err(_) => Err(error),
-                };
-            }
+        let Ok(count) = u64::try_from(self.values.as_ref().len()) else {
+            let error = budget.overflow_error();
+            return match result {
+                Ok(checked) => checked.reject(budget, error),
+                Err(_) => Err(error),
+            };
         };
         let cleanup = count
             .checked_add(1)

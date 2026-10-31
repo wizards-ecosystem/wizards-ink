@@ -361,9 +361,8 @@ fn initialize_recovers_from_root_load_errors_at_exact_boundaries() {
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
 
     let terminal = CompilerRequest::new(CompilerProfile::default());
-    let error = match wizc::api::Session::open_project_with_request(&terminal, &project) {
-        Ok(_) => panic!("ordinary project loads must remain terminal"),
-        Err(error) => error,
+    let Err(error) = wizc::api::Session::open_project_with_request(&terminal, &project) else {
+        panic!("ordinary project loads must remain terminal")
     };
     assert!(matches!(error, CompilerError::Load(_)));
     assert_eq!(terminal.poll(), Err(error.clone()));

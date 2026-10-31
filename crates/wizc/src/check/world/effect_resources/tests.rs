@@ -499,9 +499,8 @@ fn prepaid_pop_transfers_some_and_none_with_exact_shell_accounting() {
         let value = occupied.then(|| PopProbe(Rc::clone(&drops)));
         let mut sequence = pop_sequence(value);
         let short = limited(1, 0);
-        let error = match sequence.pop_for(&Controlled(&short)) {
-            Ok(_) => panic!("one-under pop unexpectedly succeeded"),
-            Err(error) => error,
+        let Err(error) = sequence.pop_for(&Controlled(&short)) else {
+            panic!("one-under pop unexpectedly succeeded")
         };
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert_eq!(short.poll(), Err(error));

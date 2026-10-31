@@ -113,22 +113,22 @@ pub(crate) fn direct_scalar_kind_at(
             ) => {
                 let (store, op) =
                     unique_reaching_assignment(context.body, context.program, pc, local)?;
-                let source = match op {
-                    Op::Store(
-                        Place {
-                            root: Root::Local(_),
-                            path: 0,
-                        },
-                        Operand {
-                            place:
-                                Place {
-                                    root: Root::Local(source),
-                                    path: 0,
-                                },
-                            mode: OperandMode::Copy | OperandMode::Move,
-                        },
-                    ) => source,
-                    _ => return None,
+                let Op::Store(
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(source),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                ) = op
+                else {
+                    return None;
                 };
                 before = store;
                 reg = source;

@@ -516,9 +516,8 @@ fn hole_fit_transfer_retires_every_discarded_owner_at_an_exact_boundary() {
         .validate()
         .unwrap(),
     );
-    let error = match run(&one_under) {
-        Ok(_) => panic!("a one-under transfer must be refused"),
-        Err(error) => error,
+    let Err(error) = run(&one_under) else {
+        panic!("a one-under transfer must be refused")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.try_publish(), Err(error));

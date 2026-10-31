@@ -82,9 +82,8 @@ fn missing_and_ambient_main_have_exact_controlled_admission() {
     );
     for (work, bytes) in [(16, 64), (17, 63)] {
         let stopped = control(work, bytes);
-        let error = match validate(&stopped, &world, entry, &mut table, &storage) {
-            Ok(_) => panic!("entry validation unexpectedly succeeded"),
-            Err(error) => error,
+        let Err(error) = validate(&stopped, &world, entry, &mut table, &storage) else {
+            panic!("entry validation unexpectedly succeeded")
         };
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert_eq!(stopped.try_publish(), Err(error));

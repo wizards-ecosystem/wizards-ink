@@ -317,22 +317,22 @@ pub(super) fn guaranteed_tree_value(
                 if entry_intervenes(body, program, entries, store_pc, pc, local) {
                     return false;
                 }
-                let source = match store {
-                    Op::Store(
-                        Place {
-                            root: Root::Local(_),
-                            path: 0,
-                        },
-                        Operand {
-                            place:
-                                Place {
-                                    root: Root::Local(source),
-                                    path: 0,
-                                },
-                            mode: OperandMode::Copy | OperandMode::Move,
-                        },
-                    ) => source,
-                    _ => return false,
+                let Op::Store(
+                    Place {
+                        root: Root::Local(_),
+                        path: 0,
+                    },
+                    Operand {
+                        place:
+                            Place {
+                                root: Root::Local(source),
+                                path: 0,
+                            },
+                        mode: OperandMode::Copy | OperandMode::Move,
+                    },
+                ) = store
+                else {
+                    return false;
                 };
                 before = store_pc;
                 reg = source;
