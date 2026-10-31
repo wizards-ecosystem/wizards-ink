@@ -18,7 +18,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 use crate::project::{join_path_with_request, path_extension_is_with_request};
 
-use super::super::{InvalidSource, LoadFailure};
+use super::super::{InvalidSource, LoadFailureMode};
 use super::{DiscoveryEntry, EntryError, PathKind};
 
 #[cfg(any(target_os = "android", target_os = "linux"))]
@@ -521,7 +521,7 @@ pub(in crate::project::loading::access) fn for_each_path(
     request: &CompilerRequest,
     _directory: &Dir,
     _base: &Path,
-    _failure: LoadFailure,
+    _failure: LoadFailureMode,
     _invalid_source: InvalidSource,
     _visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
@@ -534,7 +534,7 @@ pub(in crate::project::loading::access) fn for_each_path(
     request: &CompilerRequest,
     directory: &Dir,
     base: &Path,
-    _failure: LoadFailure,
+    _failure: LoadFailureMode,
     _invalid_source: InvalidSource,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
@@ -593,7 +593,7 @@ pub(in crate::project) fn for_each_discovery_entry(
     request: &CompilerRequest,
     directory: &Dir,
     base: &Path,
-    _failure: LoadFailure,
+    _failure: LoadFailureMode,
     visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
     let readable = readable_directory(request, directory)?;
@@ -653,7 +653,7 @@ pub(in crate::project::loading::access) fn for_each_path(
     request: &CompilerRequest,
     directory: &Dir,
     base: &Path,
-    _failure: LoadFailure,
+    _failure: LoadFailureMode,
     _invalid_source: InvalidSource,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
@@ -731,7 +731,7 @@ pub(in crate::project) fn for_each_discovery_entry(
     request: &CompilerRequest,
     directory: &Dir,
     base: &Path,
-    _failure: LoadFailure,
+    _failure: LoadFailureMode,
     visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
     let readable = readable_directory(request, directory)?;
@@ -807,7 +807,7 @@ pub(in crate::project) fn for_each_discovery_entry(
     request: &CompilerRequest,
     _directory: &Dir,
     _base: &Path,
-    _failure: LoadFailure,
+    _failure: LoadFailureMode,
     _visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
     request.poll()?;

@@ -133,7 +133,7 @@ fn controlled_load_error_text_has_exact_failure_and_stop_boundaries() {
     }
 
     let recoverable = CompilerRequest::new(CompilerProfile::default());
-    let error = super::loading::LoadFailure::Recover.resolve(&recoverable, build(&recoverable));
+    let error = super::loading::LoadFailureMode::Recover.resolve(&recoverable, build(&recoverable));
     assert!(matches!(error, CompilerError::Load(_)));
     assert_eq!(recoverable.poll(), Ok(()));
     recoverable.try_publish().unwrap();

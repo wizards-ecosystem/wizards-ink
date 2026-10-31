@@ -175,7 +175,7 @@ fn entry_creation_order_does_not_change_the_directory_bill() {
         &forward_request,
         &forward.open(),
         &forward.path,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Reject,
         &mut |_| panic!("a non-source entry reached the visitor"),
     )
@@ -188,7 +188,7 @@ fn entry_creation_order_does_not_change_the_directory_bill() {
         &reverse_request,
         &reverse.open(),
         &reverse.path,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Reject,
         &mut |_| panic!("a non-source entry reached the visitor"),
     )
@@ -243,7 +243,7 @@ fn native_enumeration_grows_and_preserves_unicode_names() {
         &request,
         &opened,
         &fixture.path,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Reject,
         &mut |path| {
             paths.push(path);
@@ -277,7 +277,7 @@ fn native_ill_formed_source_names_do_not_alias_lossy_unicode() {
         &skipped,
         &fixture.open(),
         &fixture.path,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Skip,
         &mut |path| {
             skipped_paths.push(path);
@@ -296,7 +296,7 @@ fn native_ill_formed_source_names_do_not_alias_lossy_unicode() {
         &rejected,
         &fixture.open(),
         &fixture.path,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Reject,
         &mut |path| {
             rejected_paths.push(path);
@@ -322,7 +322,7 @@ fn native_enumeration_has_exact_limits_and_prepays_abnormal_retirement() {
         &measured,
         &fixture.open(),
         &fixture.path,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Reject,
         &mut |_| {
             measured_count += 1;
@@ -339,7 +339,7 @@ fn native_enumeration_has_exact_limits_and_prepays_abnormal_retirement() {
         &exact,
         &fixture.open(),
         &fixture.path,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Reject,
         &mut |_| {
             exact_count += 1;
@@ -359,7 +359,7 @@ fn native_enumeration_has_exact_limits_and_prepays_abnormal_retirement() {
             &limited,
             &fixture.open(),
             &fixture.path,
-            LoadFailure::Stop,
+            LoadFailureMode::Stop,
             InvalidSource::Reject,
             &mut |_| Ok(()),
         )
@@ -379,7 +379,7 @@ fn native_enumeration_has_exact_limits_and_prepays_abnormal_retirement() {
         &cancelled,
         &fixture.open(),
         &fixture.path,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Reject,
         &mut |_| {
             cancelled_count += 1;
@@ -402,7 +402,7 @@ fn native_enumeration_has_exact_limits_and_prepays_abnormal_retirement() {
         &invalidated,
         &fixture.open(),
         &fixture.path,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Reject,
         &mut |_| {
             invalidated_count += 1;
@@ -487,7 +487,7 @@ fn invalid_utf16_keeps_skip_and_reject_semantics_distinct() {
     let result = reject_invalid_candidates(
         &rejected,
         Path::new("src"),
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         &rejected_candidates,
     );
     let Err(EntryError::Compiler(error)) = result else {
@@ -549,8 +549,12 @@ fn invalid_utf16_selection_is_stable_across_enumeration_order() {
                 Ok(())
             ));
         }
-        let result =
-            reject_invalid_candidates(&request, Path::new("src"), LoadFailure::Stop, &candidates);
+        let result = reject_invalid_candidates(
+            &request,
+            Path::new("src"),
+            LoadFailureMode::Stop,
+            &candidates,
+        );
         let Err(EntryError::Compiler(error @ CompilerError::Load(_))) = result else {
             panic!("candidate did not use the invalid-module-path boundary")
         };

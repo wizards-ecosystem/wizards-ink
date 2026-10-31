@@ -25,12 +25,12 @@ use access::{AmbientSourceAccess, InvalidSource, SourceAccess};
 pub(crate) const MODULE_DATA_RETIREMENT_WORK: u64 = 9;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum LoadFailure {
+pub(super) enum LoadFailureMode {
     Stop,
     Recover,
 }
 
-impl LoadFailure {
+impl LoadFailureMode {
     pub(super) fn resolve(
         self,
         request: &CompilerRequest,
@@ -103,7 +103,7 @@ pub(crate) fn load_program_with_analyzer(
         entry,
         sources,
         &AmbientSourceAccess,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         analyze,
     )
 }
@@ -116,7 +116,14 @@ pub(crate) fn load_program_confined_with_analyzer(
     sources: &[(String, String)],
     analyze: &mut impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
 ) -> Result<Vec<ModuleData>, CompilerError> {
-    load_program_with_access(request, entry, sources, root, LoadFailure::Stop, analyze)
+    load_program_with_access(
+        request,
+        entry,
+        sources,
+        root,
+        LoadFailureMode::Stop,
+        analyze,
+    )
 }
 
 pub fn load_project(root: &Path) -> Result<(Vec<ModuleData>, usize), CompilerError> {
@@ -180,7 +187,7 @@ pub(crate) fn load_project_with_analyzer(
         root,
         sources,
         &AmbientSourceAccess,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         analyze,
     )
 }
@@ -196,7 +203,7 @@ pub(crate) fn load_project_recoverable_with_analyzer(
         root,
         sources,
         &AmbientSourceAccess,
-        LoadFailure::Recover,
+        LoadFailureMode::Recover,
         analyze,
     )
 }
@@ -209,7 +216,14 @@ pub(crate) fn load_project_confined_with_analyzer(
     sources: &[(String, String)],
     analyze: &mut impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
 ) -> Result<(Vec<ModuleData>, usize), CompilerError> {
-    load_project_with_access(request, root, sources, confined, LoadFailure::Stop, analyze)
+    load_project_with_access(
+        request,
+        root,
+        sources,
+        confined,
+        LoadFailureMode::Stop,
+        analyze,
+    )
 }
 
 pub(crate) fn append_prelude_with_analyzer(
@@ -234,7 +248,7 @@ fn load_program_with_access(
     entry: &Path,
     sources: &[(String, String)],
     access: &impl SourceAccess,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     analyze: &mut impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
 ) -> Result<Vec<ModuleData>, CompilerError> {
     let (mut modules, mut module_capacity) = new_module_collection(request)?;
@@ -363,7 +377,7 @@ fn load_project_with_access(
     root: &Path,
     sources: &[(String, String)],
     access: &impl SourceAccess,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     analyze: &mut impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
 ) -> Result<(Vec<ModuleData>, usize), CompilerError> {
     let (mut modules, mut module_capacity) = new_module_collection(request)?;
@@ -458,7 +472,7 @@ fn read_source(
     path: &Path,
     sources: &[(String, String)],
     access: &impl SourceAccess,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
 ) -> Result<String, CompilerError> {
     request.control().poll()?;
     let spelling = path_text_with_request(request, path)?;
@@ -518,7 +532,7 @@ fn find_modules(
     name: &str,
     sources: &[(String, String)],
     access: &impl SourceAccess,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
 ) -> Result<Vec<PathBuf>, CompilerError> {
     admit_scalar_collection_owner(request)?;
     let mut matches: Vec<PathBuf> = Vec::new();
@@ -546,7 +560,7 @@ fn find_modules(
 
 fn load_error(
     request: &CompilerRequest,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     error: Result<LoadError, CompilerError>,
 ) -> CompilerError {
     failure.resolve(request, error)
@@ -575,7 +589,7 @@ fn load_project_directory(
     name: &str,
     sources: &[(String, String)],
     access: &impl SourceAccess,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     project: &mut ProjectModules<
         '_,
         impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
@@ -733,7 +747,7 @@ fn find_module(
     import: &str,
     sources: &[(String, String)],
     access: &impl SourceAccess,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
 ) -> Result<Option<PathBuf>, CompilerError> {
     let mut found = None;
     access.visit_source_paths(
@@ -833,7 +847,7 @@ fn load_project_module(
     path: &Path,
     sources: &[(String, String)],
     access: &impl SourceAccess,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     project: &mut ProjectModules<
         '_,
         impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,

@@ -29,7 +29,7 @@ fn confined_file_open_and_retirement_have_exact_limits() {
     let measured = CompilerRequest::new(CompilerProfile::default());
     assert_eq!(
         confined
-            .read_source(&measured, &path, LoadFailure::Stop)
+            .read_source(&measured, &path, LoadFailureMode::Stop)
             .unwrap(),
         ""
     );
@@ -39,7 +39,7 @@ fn confined_file_open_and_retirement_have_exact_limits() {
     let exact = request(usage.work, usage.storage);
     assert_eq!(
         confined
-            .read_source(&exact, &path, LoadFailure::Stop)
+            .read_source(&exact, &path, LoadFailureMode::Stop)
             .unwrap(),
         ""
     );
@@ -48,7 +48,7 @@ fn confined_file_open_and_retirement_have_exact_limits() {
 
     let limited = request(usage.work - 1, usage.storage);
     let error = confined
-        .read_source(&limited, &path, LoadFailure::Stop)
+        .read_source(&limited, &path, LoadFailureMode::Stop)
         .unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(limited.poll(), Err(error));

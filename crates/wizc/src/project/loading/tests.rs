@@ -49,7 +49,7 @@ impl SourceAccess for FakeAccess {
         &self,
         request: &CompilerRequest,
         directory: &Path,
-        _failure: LoadFailure,
+        _failure: LoadFailureMode,
         _invalid: InvalidSource,
         visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
     ) -> Result<bool, CompilerError> {
@@ -70,7 +70,7 @@ impl SourceAccess for FakeAccess {
         &self,
         _request: &CompilerRequest,
         path: &Path,
-        _failure: LoadFailure,
+        _failure: LoadFailureMode,
     ) -> Result<String, CompilerError> {
         panic!("unexpected disk read for {}", path.display())
     }
@@ -88,7 +88,7 @@ impl SourceAccess for PartialFailureAccess {
         &self,
         request: &CompilerRequest,
         directory: &Path,
-        failure: LoadFailure,
+        failure: LoadFailureMode,
         _invalid: InvalidSource,
         visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
     ) -> Result<bool, CompilerError> {
@@ -111,7 +111,7 @@ impl SourceAccess for PartialFailureAccess {
         &self,
         _request: &CompilerRequest,
         path: &Path,
-        _failure: LoadFailure,
+        _failure: LoadFailureMode,
     ) -> Result<String, CompilerError> {
         panic!("unexpected disk read for {}", path.display())
     }
@@ -127,7 +127,7 @@ fn unreadable(request: &CompilerRequest) -> CompilerError {
     let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "y");
     load_error(
         request,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         LoadError::unreadable_with_control(request.control(), Path::new("x"), &error),
     )
 }
@@ -191,7 +191,7 @@ fn partial_module_load(
                 &entry,
                 &sources,
                 &access,
-                LoadFailure::Stop,
+                LoadFailureMode::Stop,
                 &mut analyze,
             )
             .map(drop)
@@ -212,7 +212,7 @@ fn partial_module_load(
                 &root,
                 &sources,
                 &access,
-                LoadFailure::Stop,
+                LoadFailureMode::Stop,
                 &mut analyze,
             )
             .map(drop)
@@ -459,14 +459,14 @@ fn module_path_scans_and_stem_copy_have_exact_request_limits() {
     scans.try_publish().unwrap();
 
     let no_name_owner = request(scan_work, CompilerLimits::V1.storage);
-    let error = module_name_with_request(&no_name_owner, path, LoadFailure::Stop).unwrap_err();
+    let error = module_name_with_request(&no_name_owner, path, LoadFailureMode::Stop).unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(no_name_owner.usage().work, scan_work);
     assert_eq!(no_name_owner.usage().storage, 0);
     assert_eq!(no_name_owner.try_publish(), Err(error));
 
     let no_name_copy = request(scan_work + 1, CompilerLimits::V1.storage);
-    let error = module_name_with_request(&no_name_copy, path, LoadFailure::Stop).unwrap_err();
+    let error = module_name_with_request(&no_name_copy, path, LoadFailureMode::Stop).unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(no_name_copy.usage().work, scan_work);
     assert_eq!(no_name_copy.usage().storage, 0);
@@ -476,7 +476,7 @@ fn module_path_scans_and_stem_copy_have_exact_request_limits() {
     assert!(path_extension_is_with_request(&measured, path, "wzi").unwrap());
     assert!(path_file_stem_is_with_request(&measured, path, "Main").unwrap());
     assert_eq!(
-        module_name_with_request(&measured, path, LoadFailure::Stop).unwrap(),
+        module_name_with_request(&measured, path, LoadFailureMode::Stop).unwrap(),
         "Main"
     );
     let usage = measured.usage();
@@ -487,7 +487,7 @@ fn module_path_scans_and_stem_copy_have_exact_request_limits() {
     assert!(path_extension_is_with_request(&exact, path, "wzi").unwrap());
     assert!(path_file_stem_is_with_request(&exact, path, "Main").unwrap());
     assert_eq!(
-        module_name_with_request(&exact, path, LoadFailure::Stop).unwrap(),
+        module_name_with_request(&exact, path, LoadFailureMode::Stop).unwrap(),
         "Main"
     );
     assert_eq!(exact.usage(), usage);
@@ -500,7 +500,7 @@ fn module_path_scans_and_stem_copy_have_exact_request_limits() {
         let result = (|| {
             path_extension_is_with_request(&limited, path, "wzi")?;
             path_file_stem_is_with_request(&limited, path, "Main")?;
-            module_name_with_request(&limited, path, LoadFailure::Stop)
+            module_name_with_request(&limited, path, LoadFailureMode::Stop)
         })();
         let error = result.unwrap_err();
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
@@ -535,7 +535,7 @@ fn module_lookup_scans_the_directory_before_returning_an_exact_match() {
             "wanted",
             &[],
             &access,
-            LoadFailure::Stop,
+            LoadFailureMode::Stop,
         );
         let visited = access.visited.get();
         let usage = request.usage();
@@ -570,7 +570,7 @@ fn module_lookup_scans_the_directory_before_returning_an_exact_match() {
             "wanted",
             &[],
             &access,
-            LoadFailure::Stop,
+            LoadFailureMode::Stop,
         )
         .unwrap_err();
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
@@ -613,7 +613,7 @@ fn editor_only_modules_survive_missing_directories_in_sorted_order() {
         &root,
         &sources,
         &access,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         &mut |name, path, source, prelude| {
             db.with_database(|db| {
                 analysis::analyze(&request, db, &role, name, path, source, prelude)
@@ -676,7 +676,7 @@ fn partial_directory_enumeration_prepays_path_collection_retirement() {
         &root,
         &[],
         &access,
-        LoadFailure::Recover,
+        LoadFailureMode::Recover,
         &mut |_, _, _, _| panic!("enumeration failure reached analysis"),
     );
     let Err(CompilerError::Load(error)) = result else {
@@ -701,7 +701,7 @@ fn partial_directory_enumeration_prepays_path_collection_retirement() {
         &root,
         &[],
         &exact_access,
-        LoadFailure::Recover,
+        LoadFailureMode::Recover,
         &mut |_, _, _, _| panic!("work refusal reached analysis"),
     ) else {
         panic!("exact boundary unexpectedly loaded a project")
@@ -723,7 +723,7 @@ fn partial_directory_enumeration_prepays_path_collection_retirement() {
         &root,
         &[],
         &limited_access,
-        LoadFailure::Recover,
+        LoadFailureMode::Recover,
         &mut |_, _, _, _| panic!("work refusal reached analysis"),
     ) else {
         panic!("one-under boundary unexpectedly loaded a project")

@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::read;
 
-use super::{LoadError, LoadFailure, load_error};
+use super::{LoadError, LoadFailureMode, load_error};
 
 #[derive(Clone, Copy)]
 pub(super) enum InvalidSource {
@@ -26,7 +26,7 @@ pub(super) trait SourceAccess {
         &self,
         request: &CompilerRequest,
         directory: &Path,
-        failure: LoadFailure,
+        failure: LoadFailureMode,
         invalid: InvalidSource,
         visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
     ) -> Result<bool, CompilerError>;
@@ -34,7 +34,7 @@ pub(super) trait SourceAccess {
         &self,
         request: &CompilerRequest,
         path: &Path,
-        failure: LoadFailure,
+        failure: LoadFailureMode,
     ) -> Result<String, CompilerError>;
 }
 
@@ -44,7 +44,7 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         &self,
         request: &CompilerRequest,
         directory: &Path,
-        failure: LoadFailure,
+        failure: LoadFailureMode,
         invalid: InvalidSource,
         visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
     ) -> Result<bool, CompilerError> {
@@ -81,7 +81,7 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         &self,
         request: &CompilerRequest,
         path: &Path,
-        failure: LoadFailure,
+        failure: LoadFailureMode,
     ) -> Result<String, CompilerError> {
         request.control().poll()?;
         let relative = self.relative_with_request(request, path)?;
@@ -95,8 +95,8 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         })?;
         request.control().poll()?;
         match failure {
-            LoadFailure::Stop => read::source(request.control(), file, path),
-            LoadFailure::Recover => read::source_in_batch(request.control(), file, path),
+            LoadFailureMode::Stop => read::source(request.control(), file, path),
+            LoadFailureMode::Recover => read::source_in_batch(request.control(), file, path),
         }
     }
 }
@@ -108,7 +108,7 @@ impl SourceAccess for AmbientSourceAccess {
         &self,
         request: &CompilerRequest,
         directory: &Path,
-        failure: LoadFailure,
+        failure: LoadFailureMode,
         invalid: InvalidSource,
         visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
     ) -> Result<bool, CompilerError> {
@@ -145,18 +145,18 @@ impl SourceAccess for AmbientSourceAccess {
         &self,
         request: &CompilerRequest,
         path: &Path,
-        failure: LoadFailure,
+        failure: LoadFailureMode,
     ) -> Result<String, CompilerError> {
         match failure {
-            LoadFailure::Stop => read::read_source_with_request(request, path),
-            LoadFailure::Recover => read::read_source_in_batch_with_request(request, path),
+            LoadFailureMode::Stop => read::read_source_with_request(request, path),
+            LoadFailureMode::Recover => read::read_source_in_batch_with_request(request, path),
         }
     }
 }
 
 fn entry_error(
     request: &CompilerRequest,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     directory: &Path,
     error: std::io::Error,
 ) -> CompilerError {
@@ -172,7 +172,7 @@ fn visit_opened(
     request: &CompilerRequest,
     opened: &cap_std::fs::Dir,
     directory: &Path,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     invalid: InvalidSource,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), CompilerError> {

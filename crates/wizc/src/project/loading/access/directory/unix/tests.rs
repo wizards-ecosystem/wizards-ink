@@ -39,7 +39,7 @@ fn enumerate(
         request,
         &opened,
         directory,
-        LoadFailure::Stop,
+        LoadFailureMode::Stop,
         InvalidSource::Reject,
         visit,
     )

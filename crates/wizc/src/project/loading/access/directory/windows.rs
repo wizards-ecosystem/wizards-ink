@@ -20,7 +20,7 @@ use windows_sys::Win32::Storage::FileSystem::{
 use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage};
 use crate::project::{LoadError, join_path_with_request};
 
-use super::super::super::LoadFailure;
+use super::super::super::LoadFailureMode;
 use super::super::InvalidSource;
 use super::{DiscoveryEntry, EntryError, PathKind};
 
@@ -382,7 +382,7 @@ pub(in crate::project::loading::access) fn for_each_path(
     request: &CompilerRequest,
     directory: &cap_std::fs::Dir,
     base: &Path,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     invalid: InvalidSource,
     visit: &mut dyn FnMut(PathBuf) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
@@ -437,7 +437,7 @@ pub(in crate::project) fn for_each_discovery_entry(
     request: &CompilerRequest,
     directory: &cap_std::fs::Dir,
     base: &Path,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
     request.poll()?;
@@ -699,7 +699,7 @@ fn parse_batch(
 fn reject_invalid_candidates(
     request: &CompilerRequest,
     base: &Path,
-    failure: LoadFailure,
+    failure: LoadFailureMode,
     candidates: &InvalidCandidates,
 ) -> Result<(), EntryError> {
     let Some(candidate) = candidates.canonical(request)? else {

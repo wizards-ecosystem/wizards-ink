@@ -1038,7 +1038,7 @@ fn module_name(path: &Path) -> Result<String, LoadError> {
 fn module_name_with_request(
     request: &CompilerRequest,
     path: &Path,
-    failure: loading::LoadFailure,
+    failure: loading::LoadFailureMode,
 ) -> Result<String, CompilerError> {
     let stem = module_stem_text_with_request(request, path)?;
     let Some(stem) = stem else {

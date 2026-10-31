@@ -13,7 +13,7 @@ use crate::compiler_control::{CompilerError, CompilerRequest};
 #[cfg(all(not(target_family = "wasm"), windows))]
 use super::charge_text_retirement_walk;
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
-use super::loading::{LoadFailure, access};
+use super::loading::{LoadFailureMode, access};
 use super::{LoadError, stop_load_error};
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 use super::{
@@ -308,7 +308,7 @@ fn discover_native(
                 request,
                 &directory,
                 &directory_path,
-                LoadFailure::Stop,
+                LoadFailureMode::Stop,
                 &mut |entry| match entry {
                     access::DiscoveryEntry::Directory(path) => {
                         directories.push(request, path, false)
