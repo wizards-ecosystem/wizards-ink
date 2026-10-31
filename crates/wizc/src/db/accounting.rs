@@ -1572,7 +1572,12 @@ impl<'a> GraphPlan<'a> {
         self.commit_len += 1;
         self.remaining = self
             .remaining
-            .checked_add(self.nodes[index].as_ref().unwrap().remaining)
+            .checked_add(
+                self.nodes[index]
+                    .as_ref()
+                    .expect("a planned node for every commit")
+                    .remaining,
+            )
             .ok_or_else(|| budget.overflow_error())?;
         Ok(())
     }
@@ -1725,14 +1730,18 @@ impl Ledger {
                     validate_node(budget, node)?;
                     let mut repeated = None;
                     for (index, previous) in plan.nodes.iter().take(plan.node_len).enumerate() {
-                        let previous = previous.as_ref().unwrap();
+                        let previous = previous
+                            .as_ref()
+                            .expect("a planned node below the node count");
                         if same_scalar(budget, previous.node.key(), node.key())? {
                             repeated = Some(index);
                             break;
                         }
                     }
                     if let Some(index) = repeated {
-                        let previous = plan.nodes[index].as_ref().unwrap();
+                        let previous = plan.nodes[index]
+                            .as_ref()
+                            .expect("a planned node at the repeated index");
                         if previous.state == PlanState::Visiting {
                             return invalid(budget);
                         }
@@ -1811,8 +1820,14 @@ impl Ledger {
                     }
                 }
                 Visit::Finish(index) => {
-                    let target = plan.nodes[index].as_ref().unwrap().target;
-                    plan.nodes[index].as_mut().unwrap().state = PlanState::Finished;
+                    let target = plan.nodes[index]
+                        .as_ref()
+                        .expect("a planned node for the finished visit")
+                        .target;
+                    plan.nodes[index]
+                        .as_mut()
+                        .expect("a planned node for the finished visit")
+                        .state = PlanState::Finished;
                     if matches!(target, PlanTarget::New | PlanTarget::Incomplete { .. }) {
                         plan.append_commit(budget, index)?;
                     }
@@ -1836,7 +1851,7 @@ impl Ledger {
         let mut prepaid: [Option<Prepaid<NewRecord>>; MAX_PHASE_NODES] =
             std::array::from_fn(|_| None);
         for (prepaid, record) in prepaid.iter_mut().zip(records).take(record_len) {
-            let record = record.unwrap();
+            let record = record.expect("a prepared record below the record count");
             *prepaid = Some(RetirementPermit::new(budget, 1)?.create(|| record));
         }
         budget.lookup(MAP_KEY_BYTES)?;
@@ -1869,7 +1884,10 @@ impl Ledger {
         entry.as_mut().capacity = capacity;
         for record in prepaid.iter_mut().take(record_len) {
             budget.lookup(MAP_KEY_BYTES)?;
-            let record = record.take().unwrap().into_inner();
+            let record = record
+                .take()
+                .expect("a prepaid record below the record count")
+                .into_inner();
             entry.as_mut().phases.insert(record.key, record.index);
         }
         let required = next_len(budget, self.roles.len())?;
@@ -1907,8 +1925,14 @@ impl Ledger {
             .iter()
             .take(plan.commit_len)
             .filter(|index| {
-                let index = *index.as_ref().unwrap();
-                matches!(plan.nodes[index].as_ref().unwrap().target, PlanTarget::New)
+                let index = *index.as_ref().expect("a commit below the commit count");
+                matches!(
+                    plan.nodes[index]
+                        .as_ref()
+                        .expect("a planned node for every commit")
+                        .target,
+                    PlanTarget::New
+                )
             })
             .count();
         let required = self
@@ -1924,7 +1948,9 @@ impl Ledger {
         let mut record_len = 0;
         let mut next_index = self.entries.len();
         for (prepared_index, plan_index) in plan.commits.iter().take(plan.commit_len).enumerate() {
-            let node = plan.nodes[plan_index.unwrap()].as_ref().unwrap();
+            let node = plan.nodes[plan_index.expect("a commit below the commit count")]
+                .as_ref()
+                .expect("a planned node for every commit");
             let completed = RetirementPermit::new(budget, 1)?.create(|| Arc::clone(node.node));
             entries[prepared_index] = Some(match node.target {
                 PlanTarget::Incomplete { index } => PreparedEntry::Existing {
@@ -1952,7 +1978,7 @@ impl Ledger {
             });
         }
         let indexes = self.prepare_indexes(budget, role, &records, record_len)?;
-        let result = match plan.nodes[0].as_ref().unwrap().target {
+        let result = match plan.nodes[0].as_ref().expect("a planned root node").target {
             PlanTarget::Complete { index } => {
                 budget.work(1)?;
                 let completed = self.entries[index]
@@ -1991,7 +2017,10 @@ impl Ledger {
                     .expect("prepared role entry remains present");
                 entry.capacity = capacity;
                 for record in records.iter_mut().take(len) {
-                    let record = record.take().unwrap().into_inner();
+                    let record = record
+                        .take()
+                        .expect("a prepaid record below the record count")
+                        .into_inner();
                     entry.phases.insert(record.key, record.index);
                 }
             }
@@ -2008,7 +2037,10 @@ impl Ledger {
 
     fn commit_admission(&mut self, mut prepared: PreparedAdmission) -> Option<Arc<CompletedPhase>> {
         for entry in prepared.entries.iter_mut().take(prepared.entry_len) {
-            match entry.take().unwrap() {
+            match entry
+                .take()
+                .expect("a prepared entry below the entry count")
+            {
                 PreparedEntry::Existing {
                     index,
                     exclusive,

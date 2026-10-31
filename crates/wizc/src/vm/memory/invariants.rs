@@ -138,7 +138,12 @@ pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32
             return false;
         }
         if let Some(probes) = before.probes
-            && body.failure_metadata.as_ref().unwrap().instructions[at] != probes[pc]
+            && body
+                .failure_metadata
+                .as_ref()
+                .expect("failure metadata on a probed body")
+                .instructions[at]
+                != probes[pc]
         {
             return false;
         }
@@ -164,7 +169,10 @@ pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32
             return false;
         }
         if let Some(probes) = before.probes {
-            let metadata = body.failure_metadata.as_ref().unwrap();
+            let metadata = body
+                .failure_metadata
+                .as_ref()
+                .expect("failure metadata on a probed body");
             if metadata.instructions[at].iter().any(|probe| {
                 probe.phase != FailureProbePhase::Boundary || !probes[continuation].contains(probe)
             }) {

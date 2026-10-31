@@ -317,7 +317,7 @@ impl PhysicalState {
                     self.owners
                         .iter()
                         .find(|owner| owner.drop.slot == drop.slot)
-                        .unwrap()
+                        .expect("an owner for every anchored drop")
                         .drop
                         .clone()
                 })

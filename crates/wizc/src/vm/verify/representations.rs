@@ -115,7 +115,12 @@ fn result(program: &Program, body: &Body, state: &State, pc: usize) -> u32 {
         | Op::Store(_, source)
         | Op::ReadPath(_, source) => operand(state, source),
         Op::Call(_, callee, ..) if program.function(callee).is_some() => program
-            .body(program.fns[program.function(callee).unwrap().0 as usize])
+            .body(
+                program.fns[program
+                    .function(callee)
+                    .expect("a function behind the guarded callee")
+                    .0 as usize],
+            )
             .result_scalar
             .map_or(UNKNOWN, scalar),
         Op::CallDefault(_, target) => program.body(target).result_scalar.map_or(UNKNOWN, scalar),
@@ -220,7 +225,9 @@ fn instruction(
             }
         }
         Op::Call(_, callee, start, count, table) if program.function(callee).is_some() => {
-            let function = program.function(callee).unwrap();
+            let function = program
+                .function(callee)
+                .expect("a function behind the guarded callee");
             let target = program.body(program.fns[function.0 as usize]);
             let seated = seat(program, state, start, table);
             for slot in 0..count {
@@ -386,7 +393,9 @@ fn body(program: &Program, body: &Body, id: u32) -> Result<(), ExecutionError> {
                 }
             }
             Op::Call(_, callee, start, count, table) if program.function(callee).is_some() => {
-                let function = program.function(callee).unwrap();
+                let function = program
+                    .function(callee)
+                    .expect("a function behind the guarded callee");
                 let target = program.body(program.fns[function.0 as usize]);
                 for writeback in &program.writebacks[table as usize] {
                     if let Root::Local(reg) = writeback.source.place.root

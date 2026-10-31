@@ -63,7 +63,11 @@ impl CompilerControl {
     }
 
     pub(crate) fn usage(&self) -> CompilerUsage {
-        self.operation.state.lock().unwrap().usage
+        self.operation
+            .state
+            .lock()
+            .expect("an unpoisoned operation state")
+            .usage
     }
 
     pub(crate) fn stop_reason(&self) -> Option<CompilerError> {
@@ -78,7 +82,11 @@ impl CompilerControl {
 
     pub(crate) fn try_publish(&self) -> Result<(), CompilerError> {
         let error = {
-            let mut state = self.operation.state.lock().unwrap();
+            let mut state = self
+                .operation
+                .state
+                .lock()
+                .expect("an unpoisoned operation state");
             match &state.progress {
                 Progress::Running => {
                     state.progress = Progress::Publishing;
@@ -141,7 +149,11 @@ impl CompilerControl {
         update: impl FnOnce(CompilerUsage) -> Option<CompilerUsage>,
     ) -> Result<(), CompilerError> {
         let error = {
-            let mut state = self.operation.state.lock().unwrap();
+            let mut state = self
+                .operation
+                .state
+                .lock()
+                .expect("an unpoisoned operation state");
             match &state.progress {
                 Progress::Stopped(error) => Arc::clone(error),
                 Progress::Publishing => return Err(CompilerError::Invalidated),
@@ -255,7 +267,7 @@ impl Operation {
         if !self.stopped.load(Ordering::Acquire) && !self.state.is_poisoned() {
             return None;
         }
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().expect("an unpoisoned operation state");
         match &state.progress {
             Progress::Stopped(error) => Some(Arc::clone(error)),
             Progress::Running | Progress::Publishing => None,
@@ -267,7 +279,7 @@ impl Operation {
     }
 
     fn stop_shared(&self, error: Arc<CompilerError>) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().expect("an unpoisoned operation state");
         if !matches!(state.progress, Progress::Running) {
             drop(state);
             return false;
