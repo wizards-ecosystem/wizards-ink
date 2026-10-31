@@ -4,7 +4,6 @@ use wizc::interp::{self, ModuleUnit};
 use wizc::project::{self, ModuleData};
 use wizc::vm;
 
-#[allow(dead_code)]
 #[path = "support/backends.rs"]
 mod backends;
 

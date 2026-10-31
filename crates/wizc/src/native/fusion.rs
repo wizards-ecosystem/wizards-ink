@@ -222,7 +222,7 @@ pub(super) fn collect_tree_schemas(
     (schemas, schema_tags)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the fuser takes the body's kind proofs, its eligibility and the schema table"
 )]

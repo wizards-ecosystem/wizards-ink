@@ -479,7 +479,7 @@ impl<T: 'static> Journal<T> {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn insert_with<K: Eq + Hash + 'static, V: 'static, F, M>(
         &mut self,
         at: F,

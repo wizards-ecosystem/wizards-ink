@@ -377,7 +377,7 @@ impl PartialChecked {
     }
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "the shared walk keeps every PartialChecked and Checked owner field explicit"
 )]

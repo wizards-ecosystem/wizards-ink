@@ -535,7 +535,7 @@ impl Machine<'_, '_> {
         }
     }
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "one named-call entry takes its delivery, site, admission and plan"
     )]

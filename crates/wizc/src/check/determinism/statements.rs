@@ -209,7 +209,7 @@ impl<'a> Checker<'a, '_> {
         self.iter_turn(pat, iterable, body, inout, iterable_value, 0, work)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn iter_turn(
         &mut self,
         pat: PatId,
@@ -244,7 +244,7 @@ impl<'a> Checker<'a, '_> {
         work.defer(self.budget, Frame::Cleanup(span))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn finish_iter_body(
         &mut self,
         pat: PatId,

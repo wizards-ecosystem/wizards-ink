@@ -67,7 +67,7 @@ pub(crate) struct NativeState {
     pub(super) registers: Vec<i64>,
     pub(super) objects: Vec<Option<NativeObject>>,
     /// Stable addresses for list pointers held by generated code.
-    #[allow(clippy::vec_box)]
+    #[expect(clippy::vec_box)]
     pub(super) views: Vec<Box<NativeView>>,
     pub(super) free_objects: Vec<usize>,
     pub(super) materialize_elided_allocations: bool,

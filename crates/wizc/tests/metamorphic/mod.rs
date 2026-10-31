@@ -227,7 +227,7 @@ fn admitted(relation: Relation, observed: &[[Observed; 2]]) {
 
 /// The smallest part of the program on which `rewrite` still changes what
 /// `ran` observes, before and after: a broken relation arrives as a bug report.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "one report for every backend's observation"
 )]

@@ -552,7 +552,6 @@ pub(super) unsafe extern "C" fn start_task(
 /// over by its caller after the callee returned without a result. The first
 /// call also hands over the innermost callee; the call from the entry's own
 /// frame completes the chain as the state's call frames.
-#[allow(clippy::too_many_arguments)]
 pub(super) unsafe extern "C" fn stage_call(
     state: *mut NativeState,
     caller_window: *const i64,

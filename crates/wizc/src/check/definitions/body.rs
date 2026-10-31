@@ -236,7 +236,7 @@ impl StoredBody {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn prepare(
         budget: &dyn Budget,
         world: &crate::check::world::World,
@@ -328,7 +328,7 @@ impl StoredBody {
         Ok(handle.create(|| Arc::new(body)).into_inner())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn reuse(
         &self,
         budget: &dyn Budget,

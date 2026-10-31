@@ -622,8 +622,7 @@ impl World {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(in crate::check) fn lower_rejected_signature(
         &self,
         budget: &dyn Budget,
@@ -750,7 +749,7 @@ impl World {
 
     /// TypeRef to Ty within a module and a generic scope; `bare_row` is the
     /// row of a function type written without one.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(in crate::check) fn lower_type(
         &self,
         budget: &dyn Budget,
@@ -818,7 +817,7 @@ impl World {
     /// A declared parameter's type: a bare function type at its top
     /// forwards whatever the argument does. An `inout` parameter's is a
     /// place the caller keeps, so its row is fixed like any stored one.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn lower_parameter_type<
         M: bootstrap::materialize::BootstrapProducer,
         D: TypeLoweringDiagnostics<M>,

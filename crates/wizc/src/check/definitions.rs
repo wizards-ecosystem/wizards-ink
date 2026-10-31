@@ -1037,7 +1037,7 @@ impl<'a> InferencePass<'a> {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn body(
         &mut self,
         budget: &dyn Budget,
@@ -1062,7 +1062,7 @@ impl<'a> InferencePass<'a> {
         .map(|_| ())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn typed_body(
         &mut self,
         budget: &dyn Budget,
@@ -1252,7 +1252,7 @@ pub(super) mod globals {
             self.projection.retained_owners(budget, counts)
         }
 
-        #[allow(clippy::too_many_arguments)]
+        #[expect(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
             world: &World,
@@ -1343,7 +1343,7 @@ pub(super) mod globals {
             self.projection.retained_owners(budget, counts)
         }
 
-        #[allow(clippy::too_many_arguments)]
+        #[expect(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
             world: &World,
@@ -1442,7 +1442,7 @@ pub(super) mod globals {
             self.projection.retained_owners(budget, counts)
         }
 
-        #[allow(clippy::too_many_arguments)]
+        #[expect(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
             world: &World,
@@ -1791,7 +1791,7 @@ pub(super) mod globals {
             Ok(())
         }
 
-        #[allow(clippy::too_many_arguments)]
+        #[expect(clippy::too_many_arguments)]
         pub(super) fn prepare(
             budget: &dyn Budget,
             world: &World,

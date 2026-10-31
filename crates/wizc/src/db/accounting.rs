@@ -1629,6 +1629,7 @@ struct PreparedAdmission {
     result: PreparedResult,
 }
 
+#[expect(clippy::allow_attributes)]
 #[allow(
     clippy::large_enum_variant,
     reason = "variants retain one bounded, precharged publication plan"

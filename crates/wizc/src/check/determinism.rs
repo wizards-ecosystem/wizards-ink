@@ -47,7 +47,6 @@ pub(super) fn check(
     check_reusing(budget, world, modules, tables, table_storage, effects, None)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::check) fn check_reusing(
     budget: &dyn Budget,
     world: &World,

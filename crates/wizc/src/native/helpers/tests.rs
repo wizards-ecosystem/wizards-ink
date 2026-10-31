@@ -154,7 +154,7 @@ pub(super) fn construct_enum(
     unsafe { super::construct_enum(std::ptr::from_mut(state), dst, start, count, id, variant) }
 }
 
-#[allow(clippy::too_many_arguments, reason = "the helper's own arguments")]
+#[expect(clippy::too_many_arguments, reason = "the helper's own arguments")]
 pub(super) fn construct_aggregate_pair(
     state: &mut NativeState,
     dst: u32,
@@ -186,7 +186,7 @@ pub(super) fn construct_aggregate_pair(
     }
 }
 
-#[allow(clippy::too_many_arguments, reason = "the helper's own arguments")]
+#[expect(clippy::too_many_arguments, reason = "the helper's own arguments")]
 pub(super) fn construct_project_struct(
     state: &mut NativeState,
     project: u32,
@@ -328,7 +328,7 @@ pub(super) fn start_task(state: &mut NativeState, dst: u32, src: u32, pc: u32) -
     unsafe { continuation::start_task(std::ptr::from_mut(state), dst, src, pc) }
 }
 
-#[allow(clippy::too_many_arguments, reason = "the helper's own arguments")]
+#[expect(clippy::too_many_arguments, reason = "the helper's own arguments")]
 pub(super) fn stage_call(
     state: &mut NativeState,
     caller_window: *const i64,

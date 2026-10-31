@@ -26,7 +26,6 @@ pub(crate) fn check(
     check_reusing(budget, world, modules, tables, storage, report, None)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::check) fn check_reusing(
     budget: &dyn Budget,
     world: &World,
@@ -364,7 +363,7 @@ pub(in crate::check) fn check_reusing(
     Ok(analysis)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 fn walk_function(
     budget: &dyn Budget,
     world: &World,
@@ -445,7 +444,6 @@ fn check_initializers(
     Ok(erased)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn check_test_body(
     budget: &dyn Budget,
     world: &World,

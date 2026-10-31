@@ -104,7 +104,7 @@ pub(super) fn clauses(
     budget.poll()
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "keeps each borrowed effect fact explicit at the diagnostic boundary"
 )]

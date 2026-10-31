@@ -66,7 +66,7 @@ pub(super) trait Policy: Producer {
         applicability: Applicability,
     ) -> Result<(), Self::Error>;
 
-    #[allow(
+    #[expect(
         clippy::too_many_arguments,
         reason = "diagnostic fields stay explicit across the policy boundary"
     )]

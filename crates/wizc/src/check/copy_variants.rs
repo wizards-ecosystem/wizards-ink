@@ -726,7 +726,7 @@ impl Visitor<'_> {
 /// the ones with `Copy` type arguments whose callee declined it, and the
 /// requirement calls, which run whichever implementation their dictionary
 /// names and so never do.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "one pass over every body reads the plan's variants and owners and fills both lists"
 )]

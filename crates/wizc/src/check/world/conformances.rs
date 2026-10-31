@@ -1064,7 +1064,7 @@ impl World {
     /// The interface bounds written on `generics`, the first of them type
     /// parameter `offset`. Where `allowed` is false an interface bound is
     /// refused: only a call goes through one.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn interface_bounds(
         &self,
         meter: &Controlled<'_>,
@@ -1186,7 +1186,7 @@ impl World {
     }
 
     /// `interface<written>` lowered in `scope`, when the arguments fit it.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn interface_arguments(
         &self,
         meter: &Controlled<'_>,
@@ -1245,7 +1245,7 @@ impl World {
 
     /// Each requirement's signature, read with `Self` as the type parameter
     /// after the interface's own.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn interface_signatures(
         &self,
         meter: &Controlled<'_>,
@@ -1320,7 +1320,7 @@ impl World {
         bootstrap::materialize::record(meter, || Ok(InterfaceUpdate { id, requirements }))
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn requirement_signature(
         &self,
         meter: &Controlled<'_>,
@@ -1392,7 +1392,7 @@ impl World {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn requirement_types(
         &self,
         meter: &Controlled<'_>,
@@ -1501,7 +1501,7 @@ impl World {
 
     /// The conforming type's head, the interface instance, and the bounds a
     /// conformance's header declares.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     pub(super) fn conformance_header(
         &self,
         meter: &Controlled<'_>,

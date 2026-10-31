@@ -21,7 +21,7 @@ struct Plan {
 }
 
 thread_local! {
-    #[cfg_attr(all(windows, target_env = "gnu"), allow(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
+    #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
     static PLAN: Cell<Plan> = const {
         Cell::new(Plan {
             armed: false,

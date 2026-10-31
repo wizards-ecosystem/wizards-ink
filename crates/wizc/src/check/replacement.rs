@@ -263,7 +263,7 @@ fn collect_module(
     membership.finish().finish_in(budget, result)
 }
 
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "one body proof uses its checked assembly and output"
 )]

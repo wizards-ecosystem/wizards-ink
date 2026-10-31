@@ -442,10 +442,6 @@ fn explore(checks: &Checks<'_>, initial: Machine, tally: &mut Tally) {
 }
 
 #[test]
-#[allow(
-    clippy::print_stdout,
-    reason = "the oracle's tallies are this test's report under --nocapture"
-)]
 fn random_programs_never_contradict_a_claimed_fact() {
     let mut tally = Tally {
         completed: 0,

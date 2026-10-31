@@ -2,10 +2,6 @@ use super::*;
 
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
-#[allow(
-    clippy::print_stdout,
-    reason = "the compile timings are this test's report under --nocapture"
-)]
 fn memory_workloads_compile_natively_with_hot_paths() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../benchmarks/memory");
     let repetitions = if cfg!(debug_assertions) { 1 } else { 5 };
@@ -510,10 +506,6 @@ fn remaining_fixture(
 
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
-#[allow(
-    clippy::print_stderr,
-    reason = "the actual trap and export bind the regression receipt"
-)]
 fn remaining_corpus_mutating_trap_keeps_its_vacancy_position() {
     let (program, native) = remaining_fixture(
         "tests/fixtures/embedded/programs/wirm_ownership/failed_mutating_turn_closes_its_linear_binder_before_the_collection-01.wzi",

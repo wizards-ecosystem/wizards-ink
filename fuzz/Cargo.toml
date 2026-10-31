@@ -17,6 +17,7 @@ resolver = "3"
 dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
+allow_attributes = "warn"
 
 [[bin]]
 name = "lexer"

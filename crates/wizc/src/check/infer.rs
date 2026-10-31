@@ -87,7 +87,7 @@ pub fn check_fn_body(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn check_fn_body_in(
     budget: &dyn Budget,
     world: &World,
@@ -111,7 +111,7 @@ pub(crate) fn check_fn_body_in(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(in crate::check) fn check_fn_body_recording_in(
     budget: &dyn Budget,
     world: &World,
@@ -218,7 +218,7 @@ pub fn check_test_body(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(crate) fn check_test_body_in(
     budget: &dyn Budget,
     world: &World,
@@ -242,7 +242,7 @@ pub(crate) fn check_test_body_in(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(in crate::check) fn check_test_body_recording_in(
     budget: &dyn Budget,
     world: &World,
@@ -279,7 +279,7 @@ pub(in crate::check) fn check_test_body_recording_in(
     checker.finish()
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub fn check_const_body(
     request: &CompilerRequest,
     world: &World,
@@ -304,7 +304,7 @@ pub fn check_const_body(
     Ok((ty.transfer(), tables))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(in crate::check) fn check_const_body_in(
     budget: &dyn Budget,
     world: &World,
@@ -330,7 +330,7 @@ pub(in crate::check) fn check_const_body_in(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments)]
 pub(in crate::check) fn check_const_body_recording_in(
     budget: &dyn Budget,
     world: &World,
@@ -712,7 +712,7 @@ inference_checker! {
 }
 
 impl<'a> Checker<'a> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments)]
     fn new(
         budget: &'a dyn Budget,
         world: &'a World,
