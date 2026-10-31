@@ -32,7 +32,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cranelift::jit::{JITBuilder, JITModule};
-use cranelift::module::{Linkage, Module, default_libcall_names};
+use cranelift::module::{FuncId, Linkage, Module, default_libcall_names};
 use cranelift::prelude::{AbiParam, Configurable, settings};
 
 use crate::execution::{
@@ -40,16 +40,18 @@ use crate::execution::{
 };
 use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 use crate::vm::Program;
-use crate::vm::code::{BodyId, Callee, Op, Reg, ScalarType};
+use crate::vm::code::{Body, BodyId, Callee, Op, Reg, ScalarType};
 
 use aggregates::{TreeFieldPool, TreeSchema};
-use compile::{BodyCompile, CompiledBody, compile_body, declare_helpers, direct_signature};
+use compile::{
+    BodyCompile, CompiledBody, NativeHelpers, compile_body, declare_helpers, direct_signature,
+};
 use eligibility::{
-    DirectParameterAnalysis, call_retains_linear_cleanup, direct_body_candidates,
-    direct_parameter_analysis, direct_tree_read_only, native_capture_kinds,
+    DirectParameterAnalysis, DirectParameterKind, call_retains_linear_cleanup,
+    direct_body_candidates, direct_parameter_analysis, direct_tree_read_only, native_capture_kinds,
     native_capture_preloads, op_is_native, regional_kinds, result_kind, scalar_closure_plan,
 };
-use fusion::{collect_tree_schemas, direct_guarded_returns};
+use fusion::{DirectGuardedReturn, collect_tree_schemas, direct_guarded_returns};
 use helpers::{
     clone_object, construct_aggregate_pair, construct_closure, construct_enum,
     construct_project_struct, construct_struct, construct_tree_at, is_variant, iter_elem, iter_len,
@@ -115,8 +117,7 @@ const SLOT_PACKED_BORROWED: i64 = 17;
 const SLOT_SHARED_PACKED_BORROWED: i64 = 18;
 const SLOT_TREE_OBJECT: i64 = 19;
 const SLOT_TREE_BORROWED: i64 = 20;
-/// `SLOT_FIXED + IntKind as i64` for an integer domain of at most 64 bits
-/// other than `Int`, and `SLOT_RAW + FloatKind as i64` for a raw float.
+/// `SLOT_FIXED + IntKind as i64` for a narrow integer domain, `SLOT_RAW + FloatKind as i64` for a raw float.
 const SLOT_FIXED: i64 = 21;
 const SLOT_RAW: i64 = 31;
 const SLOT_OPAQUE: i64 = 255;
@@ -144,35 +145,21 @@ const TASK_JOIN_HELPER: &str = "wizzy_native_task_join";
 const TREE_CONSTRUCT_HELPER: &str = "wizzy_native_tree_construct";
 const STAGE_CALL_HELPER: &str = "wizzy_native_stage_call";
 const SPAWN_HELPER: &str = "wizzy_native_spawn";
-/// Direct calls nest at most this deep in one entry into compiled code, one
-/// register window each; a deeper call enters its callee through the
-/// trampoline.
+/// One register window per level; a deeper call enters its callee through the trampoline.
 const NATIVE_MACHINE_DEPTH: u32 = 256;
-/// The most host stack one entry into compiled code takes for direct calls,
-/// a quarter of the 1 MiB thread the host-stack tests use. It caps one entry's
-/// share of a large stack; the thread's own low bound, not this figure, is
-/// what keeps a small stack safe.
+/// One entry's share of a large stack; the thread's own low bound keeps a small stack safe.
 const NATIVE_STACK_BUDGET: usize = 256 * 1024;
-/// Stack kept free above the thread's low bound for the guard pages and the
-/// platform's own overflow handling. On Windows the reported bound is the
-/// reservation's base, below the last page, the guard page and the 20 KiB
-/// stack guarantee Rust sets on every thread: 28 KiB, so 4 KiB of margin.
+/// Windows reports a bound 28 KiB below the usable stack, so this leaves 4 KiB of margin.
 const NATIVE_STACK_GUARD: usize = 32 * 1024;
-/// Stack kept free for the deepest runtime helper a direct frame calls between
-/// two floor checks (`stage_call`, the tree and heap helpers). Measured in the
-/// debug build on Windows, those helpers at the floor need more than 4 KiB and
-/// at most 20 KiB (`helpers_called_at_the_stack_floor_fit_in_the_reserve`).
+/// Measured at most 20 KiB in the Windows debug build (`helpers_called_at_the_stack_floor_fit_in_the_reserve`).
 const NATIVE_HELPER_HEADROOM: usize = 64 * 1024;
-/// The largest direct-entry frame a body may have and still be a direct body.
 const NATIVE_MAX_DIRECT_FRAME: usize = 64 * 1024;
-/// A frame's return address and saved frame pointer, and alignment, beyond
-/// what Cranelift reports below the frame pointer.
+/// A frame's return address, saved frame pointer and alignment beyond what Cranelift reports.
 const NATIVE_FRAME_SETUP: usize = 64;
 
 const STATUS_FINISHED: u32 = 0;
 
-/// The tags of the values a state must release. Trees come last: the arena
-/// keeps their storage.
+/// Trees come last: the arena keeps their storage.
 const OWNED_TAGS: [i64; 8] = [
     SLOT_OBJECT,
     SLOT_INT_LIST_OBJECT,
@@ -183,7 +170,6 @@ const OWNED_TAGS: [i64; 8] = [
     SLOT_SHARED_PACKED_OBJECT,
     SLOT_TREE_OBJECT,
 ];
-/// The owned tags whose storage the arena does not keep.
 const HEAP_OWNED_TAGS: &[i64] = OWNED_TAGS.split_last().expect("owned tags").1;
 /// The tags whose value a release only clears: nothing, a scalar or a tree.
 const CLEARED_TAGS: [i64; 16] = [
@@ -219,16 +205,14 @@ const STATUS_INVALID_PC: u32 = 2;
 const STATUS_VM_FALLBACK: u32 = 3;
 const STATUS_CALL: u32 = 4;
 const STATUS_SPAWN: u32 = 5;
-/// A direct call's frame continues in its body's resumable entry at the exit
-/// pc, where the instruction can use the state's register window.
+/// A direct call's frame continues in its body's resumable entry at the exit pc.
 const STATUS_HANDOFF: u32 = 6;
 /// A loop region's list guard failed at the exit pc.
 const STATUS_GUARD_FAILED: u32 = 7;
 
 type NativeFn = unsafe extern "C" fn(*mut NativeState, *mut i64, *mut NativeExit);
 
-/// Times native execution handed control to Rust or the VM, on the calling OS
-/// thread since the last reset.
+/// Counted per OS thread since the last reset.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct NativeTransitions {
     /// Guest calls compiled code handed to the call trampoline.
@@ -239,8 +223,7 @@ pub struct NativeTransitions {
     pub vm_fallbacks: u64,
     /// Native states started at a VM frame's region entry.
     pub region_starts: u64,
-    /// Native states started for a child task's first chunk, before the
-    /// child has a VM frame.
+    /// Native states started for a child task's first chunk, before it has a VM frame.
     pub closure_starts: u64,
     /// Native continuations exported to VM frames.
     pub exports: u64,
@@ -325,7 +308,6 @@ pub enum NativeOutcome {
 pub enum NativeValue {
     Int(i64),
     Float(f64),
-    /// A fixed-width integer of at most 64 bits.
     Fixed(FixedInt),
     Raw(RawFloat),
     Bool(bool),
@@ -378,8 +360,7 @@ pub(crate) enum NativeChunk {
     ResourceLimit(ResourceLimit),
     Yielded,
     VmFallback,
-    /// A VM fallback at a guarded loop entry whose list guard failed: the VM
-    /// runs that loop region for the rest of the activation.
+    /// The VM runs the failed guard's loop region for the rest of the activation.
     GuardFailed,
     Spawn {
         dst: Reg,
@@ -398,16 +379,12 @@ pub struct NativeProgram {
     tree_schemas: Rc<[TreeSchema]>,
     tree_schema_tags: Rc<[Vec<u8>]>,
     tree_field_pool: Rc<RefCell<TreeFieldPool>>,
-    /// The register windows of direct calls during one entry into compiled
-    /// code, `machine_stride` slots for each level of nesting, allocated at the
-    /// first entry.
+    /// `machine_stride` slots per nesting level, allocated at the first entry.
     machine_windows: RefCell<Vec<i64>>,
     machine_stride: usize,
-    /// The stack a direct call needs free above the thread's low bound: the
-    /// guard, the helper headroom and the largest direct frame emitted.
+    /// The guard, the helper headroom and the largest direct frame emitted.
     stack_reserve: usize,
-    /// A finished closure task's state for each body, kept for the body's next
-    /// task once nothing it held can outlive it.
+    /// A finished closure task's state, kept for the body's next task.
     closure_states: RefCell<Vec<Option<NativeState>>>,
     program_identity: Arc<()>,
 }
@@ -537,9 +514,7 @@ impl NativeProgram {
         Ok(state)
     }
 
-    /// Keeps a closure task's finished state for its body's next task when it
-    /// holds nothing that can outlive the task: no call, no object, no started
-    /// task, and a tree arena that no aggregate shares and that holds no buffer.
+    /// Keeps the state only when nothing it holds can outlive the task.
     pub(crate) fn keep_closure_state(&self, state: NativeState) {
         let arena_idle = Rc::strong_count(&state.tree_storage) == 1
             && state.tree_storage.borrow().fields.capacity() == 0;
@@ -565,7 +540,6 @@ impl NativeProgram {
             .unwrap_or(false)
     }
 
-    /// The loop region `pc` lies in, when that region runs list guards.
     pub(crate) fn guarded_region(&self, body: BodyId, pc: usize) -> Option<u32> {
         self.bodies
             .get(body.0 as usize)
@@ -677,10 +651,7 @@ impl NativeProgram {
         ))
     }
 
-    /// Compiles `program`, showing `observe` each body's generated function
-    /// before Cranelift optimizes it. A body whose direct entry needs a frame
-    /// larger than `NATIVE_MAX_DIRECT_FRAME` stops being a direct body, and the
-    /// program compiles again without it (`compile_bounded`).
+    /// `observe` sees each body's generated function before Cranelift optimizes it.
     fn compile_observed(
         program: &Program,
         observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
@@ -716,8 +687,7 @@ impl NativeProgram {
         }
     }
 
-    /// The compiled program, or the bodies whose direct-entry frames are too
-    /// large to be direct.
+    /// The compiled program, or the bodies whose direct-entry frames are too large to be direct.
     fn compile_excluding(
         program: &Program,
         observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
@@ -726,278 +696,36 @@ impl NativeProgram {
     ) -> Result<Result<Self, Vec<usize>>, String> {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("native.prepare");
-        let mut jit = JITBuilder::with_isa(native_isa()?, default_libcall_names());
-        jit.symbol(STRUCT_HELPER, construct_struct as *const u8);
-        jit.symbol(STRUCT_PROJECT_HELPER, construct_project_struct as *const u8);
-        jit.symbol(ENUM_HELPER, construct_enum as *const u8);
-        jit.symbol(AGGREGATE_PAIR_HELPER, construct_aggregate_pair as *const u8);
-        jit.symbol(FIELD_HELPER, select_field_object as *const u8);
-        jit.symbol(LIST_PUSH_HELPER, list_push as *const u8);
-        jit.symbol(CLONE_HELPER, clone_object as *const u8);
-        jit.symbol(LIST_READ_HELPER, list_read as *const u8);
-        jit.symbol(LIST_WRITE_HELPER, list_write as *const u8);
-        jit.symbol(LIST_NEW_HELPER, list_new as *const u8);
-        jit.symbol(MAP_NEW_HELPER, map_new as *const u8);
-        jit.symbol(MAP_READ_HELPER, map_read as *const u8);
-        jit.symbol(MAP_WRITE_HELPER, map_write as *const u8);
-        jit.symbol(IS_VARIANT_HELPER, is_variant as *const u8);
-        jit.symbol(RELEASE_HELPER, release_object as *const u8);
-        jit.symbol(CLOSURE_HELPER, construct_closure as *const u8);
-        jit.symbol(ITER_LEN_HELPER, iter_len as *const u8);
-        jit.symbol(ITER_ELEM_HELPER, iter_elem as *const u8);
-        jit.symbol(TASK_JOIN_HELPER, task_join as *const u8);
-        jit.symbol(TREE_CONSTRUCT_HELPER, construct_tree_at as *const u8);
-        jit.symbol(STAGE_CALL_HELPER, continuation::stage_call as *const u8);
-        jit.symbol(SPAWN_HELPER, continuation::start_task as *const u8);
-        let mut module = JITModule::new(jit);
+        let mut module = native_module()?;
         let helpers = declare_helpers(&mut module)?;
         let body_kinds: Vec<_> = program
             .bodies
             .iter()
             .map(|body| regional_kinds(body, program))
             .collect();
-        let closure_plans = Rc::new(
-            program
-                .bodies
-                .iter()
-                .zip(&body_kinds)
-                .flat_map(|(outer, kinds)| {
-                    outer
-                        .code
-                        .iter()
-                        .copied()
-                        .enumerate()
-                        .filter_map(|(pc, op)| match op {
-                            Op::Closure(_, body, captures) => {
-                                scalar_closure_plan(outer, kinds, pc, body, captures, program)
-                                    .map(|plan| ((body.0, captures), Rc::new(plan)))
-                            }
-                            _ => None,
-                        })
-                })
-                .collect(),
-        );
-        let (tree_schemas, tree_schema_tags) = collect_tree_schemas(program, &body_kinds);
-        let tree_schemas: Rc<[TreeSchema]> = tree_schemas.into();
-        let tree_schema_tags: Rc<[Vec<u8>]> = tree_schema_tags.into();
-        let guarded_returns = program
-            .bodies
-            .iter()
-            .map(|body| direct_guarded_returns(body, program, &tree_schemas, &tree_schema_tags))
-            .collect::<Vec<_>>();
+        let closure_plans = scalar_closure_plans(program, &body_kinds);
+        let facts = analyze_program(program, &body_kinds, excluded);
         let mut prepared = Vec::with_capacity(program.bodies.len());
         let mut hot_loop_complete = Vec::with_capacity(program.bodies.len());
-        let direct_bodies = direct_body_candidates(program, excluded);
-        let direct_tree_read_only = direct_tree_read_only(program, &direct_bodies);
-        let DirectParameterAnalysis {
-            kinds: direct_parameter_kinds,
-            tree_results,
-        } = direct_parameter_analysis(program, &direct_bodies, &tree_schemas);
-
         for (index, body) in program.bodies.iter().enumerate() {
             let kinds = body_kinds[index].clone();
-            let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
-            let mut native = vec![false; body.code.len()];
-            let mut retained_linear_calls = vec![false; body.code.len()];
-            ownership.walk(program, body, |pc, classes| {
-                native[pc] = op_is_native(
-                    pc,
-                    body,
-                    &kinds,
-                    program,
-                    &direct_bodies,
-                    direct_bodies[index],
-                    classes,
-                );
-                retained_linear_calls[pc] =
-                    native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
-            });
-            hot_loop_complete.push(
-                cyclic_instructions(body)
-                    .iter()
-                    .enumerate()
-                    .all(|(pc, cyclic)| !cyclic || native[pc]),
-            );
-            if !native.iter().any(|supported| *supported) {
-                prepared.push(None);
-                continue;
-            }
-            // A complete body is entered with every parameter as a scalar,
-            // including one no instruction reads, such as a dictionary a
-            // receiverless requirement's implementation ignores.
-            let scalar_complete = native.iter().all(|supported| *supported)
-                && kinds[..body.param_count() as usize]
-                    .iter()
-                    .all(Option::is_some)
-                && body.cells.is_empty()
-                && body.code.iter().copied().all(|op| {
-                    native_regs(op, program)
-                        .into_iter()
-                        .all(|reg| body.scalar[reg as usize])
-                });
-            let capture_kinds = native_capture_kinds(body);
-            let capture_preloads = native_capture_preloads(body);
-            let complete = scalar_complete
-                && capture_kinds
-                    .as_ref()
-                    .is_some_and(|captures| captures.is_empty());
-            let closure_complete = scalar_complete
-                && capture_kinds
-                    .as_ref()
-                    .is_some_and(|captures| !captures.is_empty())
-                && capture_preloads.is_some();
-            let mut entries = native_cycle_entries(body, &native);
-            if let Some(preloads) = &capture_preloads {
-                for (entry, computation) in entries.iter_mut().zip(native_computation_entries(
-                    body,
-                    program,
-                    &native,
-                    preloads.len(),
-                )) {
-                    *entry |= computation;
-                }
-            }
-            if complete || closure_complete || direct_bodies[index] {
-                entries[0] = true;
-            }
-            if closure_complete {
-                let prefix = capture_preloads
-                    .as_ref()
-                    .expect("complete closure preloads")
-                    .len();
-                let entry = entries.get_mut(prefix).ok_or_else(|| {
-                    format!("body {index} has no instruction after its native capture preloads")
-                })?;
-                *entry = true;
-            }
-            for (pc, op) in body.code.iter().enumerate() {
-                let entry = match op {
-                    Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) => {
-                        native.get(pc + 1).copied().unwrap_or(false) || retained_linear_calls[pc]
-                    }
-                    Op::Spawn(..) => true,
-                    _ => false,
-                };
-                if native[pc] && entry {
-                    entries[pc] = true;
-                    if let Some(resume) = entries.get_mut(pc + 1)
-                        && (matches!(op, Op::Spawn(..)) || native[pc + 1])
-                    {
-                        *resume = true;
-                    }
-                }
-            }
-            if !entries.iter().any(|entry| *entry) {
-                prepared.push(None);
-                continue;
-            }
-            prepared.push(Some((
-                kinds,
-                native,
-                complete,
-                direct_bodies[index],
-                closure_complete,
-                capture_kinds.unwrap_or_default(),
-                capture_preloads.unwrap_or_default(),
-                entries,
-            )));
+            let (hot_loop, plan) = prepare_body(program, index, body, kinds, &facts.direct_bodies)?;
+            hot_loop_complete.push(hot_loop);
+            prepared.push(plan);
         }
-        let mut signature = module.make_signature();
-        let pointer = module.target_config().pointer_type();
-        signature.params.push(AbiParam::new(pointer));
-        signature.params.push(AbiParam::new(pointer));
-        signature.params.push(AbiParam::new(pointer));
-        let mut functions = Vec::with_capacity(prepared.len());
-        for (index, body) in prepared.iter().enumerate() {
-            let function = if body.is_some() {
-                Some(
-                    module
-                        .declare_function(
-                            &format!("wizzy_body_{index}"),
-                            Linkage::Local,
-                            &signature,
-                        )
-                        .map_err(|error| error.to_string())?,
-                )
-            } else {
-                None
-            };
-            functions.push(function);
-        }
-        let mut direct_functions = Vec::with_capacity(prepared.len());
-        for (index, body) in prepared.iter().enumerate() {
-            let function = if body.is_some() && direct_bodies[index] {
-                Some(
-                    module
-                        .declare_function(
-                            &format!("wizzy_direct_{index}"),
-                            Linkage::Local,
-                            &direct_signature(&module, &direct_parameter_kinds[index]),
-                        )
-                        .map_err(|error| error.to_string())?,
-                )
-            } else {
-                None
-            };
-            direct_functions.push(function);
-        }
-        let machine_stride = program
-            .bodies
-            .iter()
-            .zip(&direct_functions)
-            .filter(|(_, function)| function.is_some())
-            .map(|(body, _)| body.registers as usize * 2)
-            .max()
-            .unwrap_or(0);
-        let mut direct_frames = vec![0; program.bodies.len()];
-        let mut guard_regions = vec![Vec::new(); program.bodies.len()];
-        for (index, plan) in prepared.iter().enumerate() {
-            let Some((kinds, native, _, direct, _, _, _, entries)) = plan else {
-                continue;
-            };
-            let mut handoffs = Vec::new();
-            for direct_entry in [true, false] {
-                let function = if direct_entry {
-                    let Some(function) = direct_functions[index] else {
-                        continue;
-                    };
-                    function
-                } else {
-                    functions[index].expect("prepared body has a function")
-                };
-                let compiled = compile_body(
-                    &mut module,
-                    &helpers,
-                    observe,
-                    BodyCompile {
-                        id: BodyId(index as u32),
-                        function,
-                        direct_functions: &direct_functions,
-                        machine_stride,
-                        direct_entry,
-                        handoffs: &handoffs,
-                        body: &program.bodies[index],
-                        program,
-                        tree_schemas: &tree_schemas,
-                        tree_schema_tags: &tree_schema_tags,
-                        direct_parameter_kinds: &direct_parameter_kinds,
-                        tree_results: &tree_results,
-                        guarded_returns: &guarded_returns,
-                        kinds,
-                        native,
-                        entries,
-                        direct: *direct,
-                        tree_read_only: direct_tree_read_only[index],
-                    },
-                )?;
-                handoffs = compiled.handoffs;
-                if direct_entry {
-                    direct_frames[index] = compiled.frame;
-                } else {
-                    guard_regions[index] = compiled.guard_regions;
-                }
-            }
-        }
+        let declared = declare_body_functions(&mut module, program, &prepared, &facts)?;
+        let CompiledFrames {
+            direct_frames,
+            guard_regions,
+        } = compile_prepared_bodies(
+            &mut module,
+            &helpers,
+            observe,
+            program,
+            &facts,
+            &prepared,
+            &declared,
+        )?;
         let oversized: Vec<_> = direct_frames
             .iter()
             .enumerate()
@@ -1016,55 +744,12 @@ impl NativeProgram {
 
         let bodies: Vec<Option<CompiledBody>> = prepared
             .into_iter()
-            .zip(functions)
+            .zip(declared.functions)
             .zip(&program.bodies)
             .zip(guard_regions)
             .map(|(((compiled, function), body), guard_regions)| {
-                compiled.map(
-                    |(
-                        kinds,
-                        _,
-                        complete,
-                        _direct_complete,
-                        closure_complete,
-                        captures,
-                        capture_preloads,
-                        entries,
-                    )| {
-                        let params = if complete {
-                            kinds[..body.param_count() as usize]
-                                .iter()
-                                .copied()
-                                .collect::<Option<Vec<_>>>()
-                                .expect("complete native parameters have exact scalar types")
-                        } else {
-                            Vec::new()
-                        };
-                        CompiledBody {
-                            // SAFETY: JIT-only. `compile_body` declared and
-                            // emitted this finalized code with the exact
-                            // `NativeFn` calling convention and signature. The
-                            // module owns the executable allocation for the
-                            // program's lifetime.
-                            entry: unsafe {
-                                mem::transmute::<*const u8, NativeFn>(
-                                    module.get_finalized_function(
-                                        function.expect("compiled body has a function"),
-                                    ),
-                                )
-                            },
-                            params,
-                            registers: body.registers,
-                            result: result_kind(body, &kinds),
-                            complete,
-                            closure_complete,
-                            captures,
-                            capture_preloads,
-                            entries,
-                            guard_regions,
-                        }
-                    },
-                )
+                compiled
+                    .map(|prepared| finished_body(&module, prepared, function, body, guard_regions))
             })
             .collect();
         Ok(Ok(Self {
@@ -1085,13 +770,13 @@ impl NativeProgram {
                 .map(|body| body.spans.clone())
                 .collect(),
             hot_loop_complete,
-            direct_bodies,
+            direct_bodies: facts.direct_bodies,
             closure_plans,
-            tree_schemas,
-            tree_schema_tags,
+            tree_schemas: facts.tree_schemas,
+            tree_schema_tags: facts.tree_schema_tags,
             tree_field_pool: Rc::new(RefCell::new(TreeFieldPool::default())),
             machine_windows: RefCell::new(Vec::new()),
-            machine_stride,
+            machine_stride: declared.machine_stride,
             stack_reserve,
             closure_states: RefCell::new(program.bodies.iter().map(|_| None).collect()),
             program_identity: Arc::clone(&program.identity),
@@ -1105,6 +790,38 @@ impl fmt::Debug for NativeProgram {
             .debug_struct("NativeProgram")
             .finish_non_exhaustive()
     }
+}
+
+struct PreparedBody {
+    kinds: Vec<Option<ScalarKind>>,
+    native: Vec<bool>,
+    complete: bool,
+    direct: bool,
+    closure_complete: bool,
+    captures: Vec<ScalarKind>,
+    capture_preloads: Vec<(Reg, usize)>,
+    entries: Vec<bool>,
+}
+
+struct ProgramFacts {
+    tree_schemas: Rc<[TreeSchema]>,
+    tree_schema_tags: Rc<[Vec<u8>]>,
+    guarded_returns: Vec<Vec<DirectGuardedReturn>>,
+    direct_bodies: Vec<bool>,
+    direct_tree_read_only: Vec<bool>,
+    direct_parameter_kinds: Vec<Vec<DirectParameterKind>>,
+    tree_results: Vec<bool>,
+}
+
+struct CompiledFrames {
+    direct_frames: Vec<usize>,
+    guard_regions: Vec<Vec<Option<u32>>>,
+}
+
+struct DeclaredFunctions {
+    functions: Vec<Option<FuncId>>,
+    direct_functions: Vec<Option<FuncId>>,
+    machine_stride: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1203,6 +920,339 @@ fn count_transition(update: impl FnOnce(&mut NativeTransitions)) {
     TRANSITIONS.set(transitions);
 }
 
+fn native_module() -> Result<JITModule, String> {
+    let mut jit = JITBuilder::with_isa(native_isa()?, default_libcall_names());
+    jit.symbol(STRUCT_HELPER, construct_struct as *const u8);
+    jit.symbol(STRUCT_PROJECT_HELPER, construct_project_struct as *const u8);
+    jit.symbol(ENUM_HELPER, construct_enum as *const u8);
+    jit.symbol(AGGREGATE_PAIR_HELPER, construct_aggregate_pair as *const u8);
+    jit.symbol(FIELD_HELPER, select_field_object as *const u8);
+    jit.symbol(LIST_PUSH_HELPER, list_push as *const u8);
+    jit.symbol(CLONE_HELPER, clone_object as *const u8);
+    jit.symbol(LIST_READ_HELPER, list_read as *const u8);
+    jit.symbol(LIST_WRITE_HELPER, list_write as *const u8);
+    jit.symbol(LIST_NEW_HELPER, list_new as *const u8);
+    jit.symbol(MAP_NEW_HELPER, map_new as *const u8);
+    jit.symbol(MAP_READ_HELPER, map_read as *const u8);
+    jit.symbol(MAP_WRITE_HELPER, map_write as *const u8);
+    jit.symbol(IS_VARIANT_HELPER, is_variant as *const u8);
+    jit.symbol(RELEASE_HELPER, release_object as *const u8);
+    jit.symbol(CLOSURE_HELPER, construct_closure as *const u8);
+    jit.symbol(ITER_LEN_HELPER, iter_len as *const u8);
+    jit.symbol(ITER_ELEM_HELPER, iter_elem as *const u8);
+    jit.symbol(TASK_JOIN_HELPER, task_join as *const u8);
+    jit.symbol(TREE_CONSTRUCT_HELPER, construct_tree_at as *const u8);
+    jit.symbol(STAGE_CALL_HELPER, continuation::stage_call as *const u8);
+    jit.symbol(SPAWN_HELPER, continuation::start_task as *const u8);
+    Ok(JITModule::new(jit))
+}
+
+fn scalar_closure_plans(
+    program: &Program,
+    body_kinds: &[Vec<Option<ScalarKind>>],
+) -> Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>> {
+    Rc::new(
+        program
+            .bodies
+            .iter()
+            .zip(body_kinds)
+            .flat_map(|(outer, kinds)| {
+                outer
+                    .code
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .filter_map(|(pc, op)| match op {
+                        Op::Closure(_, body, captures) => {
+                            scalar_closure_plan(outer, kinds, pc, body, captures, program)
+                                .map(|plan| ((body.0, captures), Rc::new(plan)))
+                        }
+                        _ => None,
+                    })
+            })
+            .collect(),
+    )
+}
+
+fn analyze_program(
+    program: &Program,
+    body_kinds: &[Vec<Option<ScalarKind>>],
+    excluded: &[bool],
+) -> ProgramFacts {
+    let (tree_schemas, tree_schema_tags) = collect_tree_schemas(program, body_kinds);
+    let tree_schemas: Rc<[TreeSchema]> = tree_schemas.into();
+    let tree_schema_tags: Rc<[Vec<u8>]> = tree_schema_tags.into();
+    let guarded_returns = program
+        .bodies
+        .iter()
+        .map(|body| direct_guarded_returns(body, program, &tree_schemas, &tree_schema_tags))
+        .collect::<Vec<_>>();
+    let direct_bodies = direct_body_candidates(program, excluded);
+    let direct_tree_read_only = direct_tree_read_only(program, &direct_bodies);
+    let DirectParameterAnalysis {
+        kinds: direct_parameter_kinds,
+        tree_results,
+    } = direct_parameter_analysis(program, &direct_bodies, &tree_schemas);
+    ProgramFacts {
+        tree_schemas,
+        tree_schema_tags,
+        guarded_returns,
+        direct_bodies,
+        direct_tree_read_only,
+        direct_parameter_kinds,
+        tree_results,
+    }
+}
+
+fn prepare_body(
+    program: &Program,
+    index: usize,
+    body: &Body,
+    kinds: Vec<Option<ScalarKind>>,
+    direct_bodies: &[bool],
+) -> Result<(bool, Option<PreparedBody>), String> {
+    let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
+    let mut native = vec![false; body.code.len()];
+    let mut retained_linear_calls = vec![false; body.code.len()];
+    ownership.walk(program, body, |pc, classes| {
+        native[pc] = op_is_native(
+            pc,
+            body,
+            &kinds,
+            program,
+            direct_bodies,
+            direct_bodies[index],
+            classes,
+        );
+        retained_linear_calls[pc] =
+            native[pc] && call_retains_linear_cleanup(body, program, pc, classes);
+    });
+    let hot_loop_complete = cyclic_instructions(body)
+        .iter()
+        .enumerate()
+        .all(|(pc, cyclic)| !cyclic || native[pc]);
+    if !native.iter().any(|supported| *supported) {
+        return Ok((hot_loop_complete, None));
+    }
+    // Includes a parameter no instruction reads, such as a dictionary an implementation ignores.
+    let scalar_complete = native.iter().all(|supported| *supported)
+        && kinds[..body.param_count() as usize]
+            .iter()
+            .all(Option::is_some)
+        && body.cells.is_empty()
+        && body.code.iter().copied().all(|op| {
+            native_regs(op, program)
+                .into_iter()
+                .all(|reg| body.scalar[reg as usize])
+        });
+    let capture_kinds = native_capture_kinds(body);
+    let capture_preloads = native_capture_preloads(body);
+    let complete = scalar_complete
+        && capture_kinds
+            .as_ref()
+            .is_some_and(|captures| captures.is_empty());
+    let closure_complete = scalar_complete
+        && capture_kinds
+            .as_ref()
+            .is_some_and(|captures| !captures.is_empty())
+        && capture_preloads.is_some();
+    let entries = body_entries(
+        body,
+        program,
+        index,
+        &native,
+        &retained_linear_calls,
+        capture_preloads.as_deref(),
+        (
+            complete || closure_complete || direct_bodies[index],
+            closure_complete,
+        ),
+    )?;
+    if !entries.iter().any(|entry| *entry) {
+        return Ok((hot_loop_complete, None));
+    }
+    Ok((
+        hot_loop_complete,
+        Some(PreparedBody {
+            kinds,
+            native,
+            complete,
+            direct: direct_bodies[index],
+            closure_complete,
+            captures: capture_kinds.unwrap_or_default(),
+            capture_preloads: capture_preloads.unwrap_or_default(),
+            entries,
+        }),
+    ))
+}
+
+fn declare_body_functions(
+    module: &mut JITModule,
+    program: &Program,
+    prepared: &[Option<PreparedBody>],
+    facts: &ProgramFacts,
+) -> Result<DeclaredFunctions, String> {
+    let direct_bodies = &facts.direct_bodies;
+    let direct_parameter_kinds = &facts.direct_parameter_kinds;
+    let mut signature = module.make_signature();
+    let pointer = module.target_config().pointer_type();
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.push(AbiParam::new(pointer));
+    let mut functions = Vec::with_capacity(prepared.len());
+    for (index, body) in prepared.iter().enumerate() {
+        let function = if body.is_some() {
+            Some(
+                module
+                    .declare_function(&format!("wizzy_body_{index}"), Linkage::Local, &signature)
+                    .map_err(|error| error.to_string())?,
+            )
+        } else {
+            None
+        };
+        functions.push(function);
+    }
+    let mut direct_functions = Vec::with_capacity(prepared.len());
+    for (index, body) in prepared.iter().enumerate() {
+        let function = if body.is_some() && direct_bodies[index] {
+            Some(
+                module
+                    .declare_function(
+                        &format!("wizzy_direct_{index}"),
+                        Linkage::Local,
+                        &direct_signature(module, &direct_parameter_kinds[index]),
+                    )
+                    .map_err(|error| error.to_string())?,
+            )
+        } else {
+            None
+        };
+        direct_functions.push(function);
+    }
+    let machine_stride = program
+        .bodies
+        .iter()
+        .zip(&direct_functions)
+        .filter(|(_, function)| function.is_some())
+        .map(|(body, _)| body.registers as usize * 2)
+        .max()
+        .unwrap_or(0);
+    Ok(DeclaredFunctions {
+        functions,
+        direct_functions,
+        machine_stride,
+    })
+}
+
+fn compile_prepared_bodies(
+    module: &mut JITModule,
+    helpers: &NativeHelpers,
+    observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
+    program: &Program,
+    facts: &ProgramFacts,
+    prepared: &[Option<PreparedBody>],
+    declared: &DeclaredFunctions,
+) -> Result<CompiledFrames, String> {
+    let DeclaredFunctions {
+        functions,
+        direct_functions,
+        machine_stride,
+    } = declared;
+    let machine_stride = *machine_stride;
+    let mut direct_frames = vec![0; program.bodies.len()];
+    let mut guard_regions = vec![Vec::new(); program.bodies.len()];
+    for (index, plan) in prepared.iter().enumerate() {
+        let Some(plan) = plan else {
+            continue;
+        };
+        let mut handoffs = Vec::new();
+        for direct_entry in [true, false] {
+            let function = if direct_entry {
+                let Some(function) = direct_functions[index] else {
+                    continue;
+                };
+                function
+            } else {
+                functions[index].expect("prepared body has a function")
+            };
+            let compiled = compile_body(
+                module,
+                helpers,
+                observe,
+                BodyCompile {
+                    id: BodyId(index as u32),
+                    function,
+                    direct_functions,
+                    machine_stride,
+                    direct_entry,
+                    handoffs: &handoffs,
+                    body: &program.bodies[index],
+                    program,
+                    tree_schemas: &facts.tree_schemas,
+                    tree_schema_tags: &facts.tree_schema_tags,
+                    direct_parameter_kinds: &facts.direct_parameter_kinds,
+                    tree_results: &facts.tree_results,
+                    guarded_returns: &facts.guarded_returns,
+                    kinds: &plan.kinds,
+                    native: &plan.native,
+                    entries: &plan.entries,
+                    direct: plan.direct,
+                    tree_read_only: facts.direct_tree_read_only[index],
+                },
+            )?;
+            handoffs = compiled.handoffs;
+            if direct_entry {
+                direct_frames[index] = compiled.frame;
+            } else {
+                guard_regions[index] = compiled.guard_regions;
+            }
+        }
+    }
+    Ok(CompiledFrames {
+        direct_frames,
+        guard_regions,
+    })
+}
+
+fn finished_body(
+    module: &JITModule,
+    prepared: PreparedBody,
+    function: Option<FuncId>,
+    body: &Body,
+    guard_regions: Vec<Option<u32>>,
+) -> CompiledBody {
+    let params = if prepared.complete {
+        prepared.kinds[..body.param_count() as usize]
+            .iter()
+            .copied()
+            .collect::<Option<Vec<_>>>()
+            .expect("complete native parameters have exact scalar types")
+    } else {
+        Vec::new()
+    };
+    CompiledBody {
+        // SAFETY: JIT-only. `compile_body` declared and
+        // emitted this finalized code with the exact
+        // `NativeFn` calling convention and signature. The
+        // module owns the executable allocation for the
+        // program's lifetime.
+        entry: unsafe {
+            mem::transmute::<*const u8, NativeFn>(
+                module.get_finalized_function(function.expect("compiled body has a function")),
+            )
+        },
+        params,
+        registers: body.registers,
+        result: result_kind(body, &prepared.kinds),
+        complete: prepared.complete,
+        closure_complete: prepared.closure_complete,
+        captures: prepared.captures,
+        capture_preloads: prepared.capture_preloads,
+        entries: prepared.entries,
+        guard_regions,
+    }
+}
+
 fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     flags
@@ -1214,8 +1264,7 @@ fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
     flags
         .set("opt_level", "speed")
         .map_err(|error| error.to_string())?;
-    // A frame larger than a guard page touches each page in order, so the
-    // platform commits stack, or reports overflow, before it is used.
+    // A frame larger than a guard page touches each page so the platform commits or reports overflow.
     flags
         .set("enable_probestack", "true")
         .map_err(|error| error.to_string())?;
@@ -1232,10 +1281,57 @@ fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
         .map_err(|error| error.to_string())
 }
 
-/// The lowest stack pointer at which compiled code entered at `here` makes a
-/// direct call: no more than the budget below the entry, and never within
-/// `reserve` of the thread's low bound, so a callee frame and the helpers it
-/// calls always fit. With no known low bound, no direct call is made.
+fn body_entries(
+    body: &Body,
+    program: &Program,
+    index: usize,
+    native: &[bool],
+    retained_linear_calls: &[bool],
+    capture_preloads: Option<&[(Reg, usize)]>,
+    (enters_at_start, closure_complete): (bool, bool),
+) -> Result<Vec<bool>, String> {
+    let mut entries = native_cycle_entries(body, native);
+    if let Some(preloads) = capture_preloads {
+        for (entry, computation) in entries.iter_mut().zip(native_computation_entries(
+            body,
+            program,
+            native,
+            preloads.len(),
+        )) {
+            *entry |= computation;
+        }
+    }
+    if enters_at_start {
+        entries[0] = true;
+    }
+    if closure_complete {
+        let prefix = capture_preloads.expect("complete closure preloads").len();
+        let entry = entries.get_mut(prefix).ok_or_else(|| {
+            format!("body {index} has no instruction after its native capture preloads")
+        })?;
+        *entry = true;
+    }
+    for (pc, op) in body.code.iter().enumerate() {
+        let entry = match op {
+            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) => {
+                native.get(pc + 1).copied().unwrap_or(false) || retained_linear_calls[pc]
+            }
+            Op::Spawn(..) => true,
+            _ => false,
+        };
+        if native[pc] && entry {
+            entries[pc] = true;
+            if let Some(resume) = entries.get_mut(pc + 1)
+                && (matches!(op, Op::Spawn(..)) || native[pc + 1])
+            {
+                *resume = true;
+            }
+        }
+    }
+    Ok(entries)
+}
+
+/// The lowest stack pointer for a direct call; `usize::MAX` with no known low bound, which forbids them.
 fn direct_stack_floor(here: usize, low: Option<usize>, reserve: usize) -> usize {
     low.map_or(usize::MAX, |low| {
         here.saturating_sub(NATIVE_STACK_BUDGET)

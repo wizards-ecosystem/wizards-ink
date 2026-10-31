@@ -1,11 +1,15 @@
 use std::collections::{HashMap, HashSet};
 
-use cranelift::codegen::ir::{FuncRef, MemFlagsData, UserFuncName};
+use cranelift::codegen::cursor::{Cursor, FuncCursor};
+use cranelift::codegen::ir::{
+    BlockArg, FuncRef, Function, GlobalValue, GlobalValueData, Inst, InstructionData, MemFlagsData,
+    Opcode, UserFuncName, ValueDef,
+};
 use cranelift::frontend::Switch;
 use cranelift::jit::JITModule;
 use cranelift::module::{DataDescription, Linkage, Module};
 use cranelift::prelude::{
-    AbiParam, Block, FunctionBuilder, InstBuilder, Signature, Value, isa, types,
+    AbiParam, Block, FunctionBuilder, InstBuilder, Signature, Type, Value, isa, types,
 };
 
 use crate::vm::Program;
@@ -21,9 +25,10 @@ use super::emit::{
     load_reg, store_exit, store_tagged,
 };
 use super::fusion::{
-    DirectGuardedReturn, fused_aggregate_pairs, fused_struct_projects, fused_tree_wrappers,
+    DirectGuardedReturn, FusedAggregatePair, FusedStruct, FusedTreeWrapper, fused_aggregate_pairs,
+    fused_struct_projects, fused_tree_wrappers,
 };
-use super::guards::{guarded_loop_entries, native_list_guards, native_resume_points};
+use super::guards::{ListGuards, guarded_loop_entries, native_list_guards, native_resume_points};
 use super::registers::{
     DirectEntry, NativeRegisterInit, NativeRegisters, abnormal_cleanup_publication,
     initialized_registers, preserved_registers,
@@ -49,7 +54,6 @@ pub(super) struct CompiledBody {
     pub(super) captures: Vec<ScalarKind>,
     pub(super) capture_preloads: Vec<(Reg, usize)>,
     pub(super) entries: Vec<bool>,
-    /// The loop region of each instruction whose region carries list guards.
     pub(super) guard_regions: Vec<Option<u32>>,
 }
 
@@ -109,11 +113,8 @@ pub(super) struct BodyCompile<'direct_functions> {
     pub(super) function: cranelift::module::FuncId,
     pub(super) direct_functions: &'direct_functions [Option<cranelift::module::FuncId>],
     pub(super) machine_stride: usize,
-    /// Whether this compiles the body's direct call entry rather than its
-    /// resumable entry.
     pub(super) direct_entry: bool,
-    /// Where the body's direct call entry hands its frame to the resumable
-    /// entry, which must resume there.
+    /// Where the direct entry hands its frame to the resumable entry, which must resume there.
     pub(super) handoffs: &'direct_functions [usize],
     pub(super) body: &'direct_functions Body,
     pub(super) program: &'direct_functions Program,
@@ -129,23 +130,55 @@ pub(super) struct BodyCompile<'direct_functions> {
     pub(super) tree_read_only: bool,
 }
 
-/// A compiled function: the instructions a direct entry handed to the
-/// resumable entry, the direct frame's size, and each instruction's guarded
-/// loop region.
 pub(super) struct CompiledFunction {
     pub(super) handoffs: Vec<usize>,
     pub(super) frame: usize,
     pub(super) guard_regions: Vec<Option<u32>>,
 }
 
+struct FusedInstructions {
+    structs: Vec<Option<FusedStruct>>,
+    pairs: Vec<Option<FusedAggregatePair>>,
+    tree_wrappers: Vec<Option<FusedTreeWrapper>>,
+    list_reads: Vec<bool>,
+    skipped: Vec<bool>,
+}
+
+struct BodyAnalysis {
+    sign: SignFacts,
+    guards: RangeGuards,
+    list_guards: ListGuards,
+    aliasable: Vec<bool>,
+    resumable: Vec<bool>,
+    guarded_entries: Vec<bool>,
+    fused: FusedInstructions,
+    initialized: Vec<Option<Vec<bool>>>,
+    published: Vec<Vec<bool>>,
+    unwind: Vec<Vec<bool>>,
+}
+
+struct BodyBlocks {
+    blocks: Vec<Block>,
+    entry_blocks: Vec<Option<Block>>,
+    guarded: Vec<Option<Block>>,
+    preheaders: Vec<Option<Block>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Value(Value),
+    Constant(i64),
+}
+
 pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
     let pointer = module.target_config().pointer_type();
-    let mut construct = module.make_signature();
-    construct.params.push(AbiParam::new(pointer));
-    for _ in 0..4 {
-        construct.params.push(AbiParam::new(types::I32));
-    }
-    construct.returns.push(AbiParam::new(types::I32));
+    let construct = status_signature(module, pointer, 4);
+    let construct_project = status_signature(module, pointer, 7);
+    let construct_enum = status_signature(module, pointer, 5);
+    let construct_pair = status_signature(module, pointer, 10);
+    let three_registers = status_signature(module, pointer, 3);
+    let clone_object = status_signature(module, pointer, 2);
+    let new_object = status_signature(module, pointer, 1);
 
     let mut field = module.make_signature();
     field.params.push(AbiParam::new(pointer));
@@ -155,45 +188,6 @@ pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, S
     field.params.push(AbiParam::new(types::I32));
     field.params.push(AbiParam::new(types::I32));
     field.returns.push(AbiParam::new(types::I32));
-
-    let mut construct_project = module.make_signature();
-    construct_project.params.push(AbiParam::new(pointer));
-    for _ in 0..7 {
-        construct_project.params.push(AbiParam::new(types::I32));
-    }
-    construct_project.returns.push(AbiParam::new(types::I32));
-
-    let mut construct_enum = module.make_signature();
-    construct_enum.params.push(AbiParam::new(pointer));
-    for _ in 0..5 {
-        construct_enum.params.push(AbiParam::new(types::I32));
-    }
-    construct_enum.returns.push(AbiParam::new(types::I32));
-
-    let mut construct_pair = module.make_signature();
-    construct_pair.params.push(AbiParam::new(pointer));
-    for _ in 0..10 {
-        construct_pair.params.push(AbiParam::new(types::I32));
-    }
-    construct_pair.returns.push(AbiParam::new(types::I32));
-
-    let mut three_registers = module.make_signature();
-    three_registers.params.push(AbiParam::new(pointer));
-    for _ in 0..3 {
-        three_registers.params.push(AbiParam::new(types::I32));
-    }
-    three_registers.returns.push(AbiParam::new(types::I32));
-
-    let mut clone_object = module.make_signature();
-    clone_object.params.push(AbiParam::new(pointer));
-    clone_object.params.push(AbiParam::new(types::I32));
-    clone_object.params.push(AbiParam::new(types::I32));
-    clone_object.returns.push(AbiParam::new(types::I32));
-
-    let mut new_object = module.make_signature();
-    new_object.params.push(AbiParam::new(pointer));
-    new_object.params.push(AbiParam::new(types::I32));
-    new_object.returns.push(AbiParam::new(types::I32));
 
     let mut tree_construct = module.make_signature();
     tree_construct.params.push(AbiParam::new(pointer));
@@ -214,212 +208,52 @@ pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, S
         stage_call.params.push(AbiParam::new(types::I32));
     }
 
+    let mut import = |name: &str, signature: &Signature| {
+        module
+            .declare_function(name, Linkage::Import, signature)
+            .map_err(|error| error.to_string())
+    };
     Ok(NativeHelpers {
-        construct_struct: module
-            .declare_function(STRUCT_HELPER, Linkage::Import, &construct)
-            .map_err(|error| error.to_string())?,
-        construct_project: module
-            .declare_function(STRUCT_PROJECT_HELPER, Linkage::Import, &construct_project)
-            .map_err(|error| error.to_string())?,
-        construct_enum: module
-            .declare_function(ENUM_HELPER, Linkage::Import, &construct_enum)
-            .map_err(|error| error.to_string())?,
-        construct_pair: module
-            .declare_function(AGGREGATE_PAIR_HELPER, Linkage::Import, &construct_pair)
-            .map_err(|error| error.to_string())?,
-        field: module
-            .declare_function(FIELD_HELPER, Linkage::Import, &field)
-            .map_err(|error| error.to_string())?,
-        list_push: module
-            .declare_function(LIST_PUSH_HELPER, Linkage::Import, &construct)
-            .map_err(|error| error.to_string())?,
-        clone_object: module
-            .declare_function(CLONE_HELPER, Linkage::Import, &clone_object)
-            .map_err(|error| error.to_string())?,
-        list_read: module
-            .declare_function(LIST_READ_HELPER, Linkage::Import, &construct)
-            .map_err(|error| error.to_string())?,
-        list_write: module
-            .declare_function(LIST_WRITE_HELPER, Linkage::Import, &three_registers)
-            .map_err(|error| error.to_string())?,
-        list_new: module
-            .declare_function(LIST_NEW_HELPER, Linkage::Import, &new_object)
-            .map_err(|error| error.to_string())?,
-        map_new: module
-            .declare_function(MAP_NEW_HELPER, Linkage::Import, &new_object)
-            .map_err(|error| error.to_string())?,
-        map_read: module
-            .declare_function(MAP_READ_HELPER, Linkage::Import, &construct)
-            .map_err(|error| error.to_string())?,
-        map_write: module
-            .declare_function(MAP_WRITE_HELPER, Linkage::Import, &construct)
-            .map_err(|error| error.to_string())?,
-        is_variant: module
-            .declare_function(IS_VARIANT_HELPER, Linkage::Import, &construct)
-            .map_err(|error| error.to_string())?,
-        release: module
-            .declare_function(RELEASE_HELPER, Linkage::Import, &new_object)
-            .map_err(|error| error.to_string())?,
-        closure: module
-            .declare_function(CLOSURE_HELPER, Linkage::Import, &three_registers)
-            .map_err(|error| error.to_string())?,
-        iter_len: module
-            .declare_function(ITER_LEN_HELPER, Linkage::Import, &clone_object)
-            .map_err(|error| error.to_string())?,
-        iter_elem: module
-            .declare_function(ITER_ELEM_HELPER, Linkage::Import, &three_registers)
-            .map_err(|error| error.to_string())?,
-        task_join: module
-            .declare_function(TASK_JOIN_HELPER, Linkage::Import, &clone_object)
-            .map_err(|error| error.to_string())?,
-        tree_construct: module
-            .declare_function(TREE_CONSTRUCT_HELPER, Linkage::Import, &tree_construct)
-            .map_err(|error| error.to_string())?,
-        stage_call: module
-            .declare_function(STAGE_CALL_HELPER, Linkage::Import, &stage_call)
-            .map_err(|error| error.to_string())?,
-        spawn: module
-            .declare_function(SPAWN_HELPER, Linkage::Import, &three_registers)
-            .map_err(|error| error.to_string())?,
+        construct_struct: import(STRUCT_HELPER, &construct)?,
+        construct_project: import(STRUCT_PROJECT_HELPER, &construct_project)?,
+        construct_enum: import(ENUM_HELPER, &construct_enum)?,
+        construct_pair: import(AGGREGATE_PAIR_HELPER, &construct_pair)?,
+        field: import(FIELD_HELPER, &field)?,
+        list_push: import(LIST_PUSH_HELPER, &construct)?,
+        clone_object: import(CLONE_HELPER, &clone_object)?,
+        list_read: import(LIST_READ_HELPER, &construct)?,
+        list_write: import(LIST_WRITE_HELPER, &three_registers)?,
+        list_new: import(LIST_NEW_HELPER, &new_object)?,
+        map_new: import(MAP_NEW_HELPER, &new_object)?,
+        map_read: import(MAP_READ_HELPER, &construct)?,
+        map_write: import(MAP_WRITE_HELPER, &construct)?,
+        is_variant: import(IS_VARIANT_HELPER, &construct)?,
+        release: import(RELEASE_HELPER, &new_object)?,
+        closure: import(CLOSURE_HELPER, &three_registers)?,
+        iter_len: import(ITER_LEN_HELPER, &clone_object)?,
+        iter_elem: import(ITER_ELEM_HELPER, &three_registers)?,
+        task_join: import(TASK_JOIN_HELPER, &clone_object)?,
+        tree_construct: import(TREE_CONSTRUCT_HELPER, &tree_construct)?,
+        stage_call: import(STAGE_CALL_HELPER, &stage_call)?,
+        spawn: import(SPAWN_HELPER, &three_registers)?,
     })
 }
 
 pub(super) fn compile_body(
     module: &mut JITModule,
     helpers: &NativeHelpers,
-    observe: &mut dyn FnMut(BodyId, &cranelift::codegen::ir::Function),
+    observe: &mut dyn FnMut(BodyId, &Function),
     plan: BodyCompile<'_>,
 ) -> Result<CompiledFunction, String> {
     let BodyCompile {
         id: body_id,
         function: id,
-        direct_functions,
-        machine_stride,
         direct_entry,
-        handoffs,
-        body,
-        program,
-        tree_schemas,
-        tree_schema_tags,
         direct_parameter_kinds,
-        tree_results,
-        guarded_returns,
-        kinds,
-        native,
-        entries,
-        direct,
-        tree_read_only,
+        ..
     } = plan;
-    let sign = SignFacts::analyze(body, program);
-    let guards = RangeGuards::analyze(body, program);
-    let list_guards = native_list_guards(body, program, native, &sign);
-    let aliasable = aliasable_registers(body);
-    let mut resumable = native_resume_points(body, native, entries);
-    let mut handoffs = handoffs.to_vec();
-    for &pc in &handoffs {
-        resumable[pc] = true;
-    }
-    let guarded_entries = guarded_loop_entries(body, native, &resumable, &list_guards);
-    // A direct body lowers constructions as trees, which neither fused struct
-    // projections nor fused pairs describe.
-    let mut covered = vec![false; body.code.len()];
-    let (fused_structs, struct_skipped) = if direct {
-        (vec![None; body.code.len()], vec![false; body.code.len()])
-    } else {
-        fused_struct_projects(body, program, kinds, native, entries, &mut covered)
-    };
-    let (fused_pairs, pair_skipped) = if direct {
-        (vec![None; body.code.len()], vec![false; body.code.len()])
-    } else {
-        fused_aggregate_pairs(body, native, entries, &mut covered)
-    };
-    let (fused_tree_wrappers, wrapper_skipped) = if direct {
-        fused_tree_wrappers(
-            body,
-            program,
-            kinds,
-            native,
-            entries,
-            tree_schemas,
-            tree_schema_tags,
-            &mut covered,
-        )
-    } else {
-        (vec![None; body.code.len()], vec![false; body.code.len()])
-    };
-    let mut skipped: Vec<_> = struct_skipped
-        .into_iter()
-        .zip(pair_skipped)
-        .zip(wrapper_skipped)
-        .map(|((structure, pair), wrapper)| structure || pair || wrapper)
-        .collect();
-    let mut fused_list_reads = vec![false; body.code.len()];
-    for pc in 0..body.code.len().saturating_sub(1) {
-        let Op::ReadPath(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path,
-                    },
-                mode: OperandMode::Copy,
-            },
-        ) = body.code[pc]
-        else {
-            continue;
-        };
-        if native[pc]
-            && native[pc + 1]
-            && !covered[pc]
-            && !covered[pc + 1]
-            && !entries[pc + 1]
-            && list_index(program, path).is_some()
-            && body.code[pc + 1] == Op::Release(src)
-            && dst != src
-            && matches!(
-                unique_reaching_assignment(body, program, pc, src),
-                Some((
-                    _,
-                    Op::Load(
-                        _,
-                        Operand {
-                            place: Place { path: 0, .. },
-                            mode: OperandMode::Move
-                        }
-                    )
-                ))
-            )
-        {
-            fused_list_reads[pc] = true;
-            skipped[pc + 1] = true;
-            covered[pc] = true;
-            covered[pc + 1] = true;
-        }
-    }
-    let live_in = crate::vm::memory::live_in(program, body);
-    let preserved = preserved_registers(body, program);
-    let initialized = initialized_registers(body, program);
-    let unwind = abnormal_cleanup_publication(body, program, &preserved, &initialized)?;
-    let spill_at: Vec<Vec<bool>> =
-        live_in
-            .iter()
-            .zip(&preserved)
-            .enumerate()
-            .map(|(pc, (live, preserved))| {
-                live.iter()
-                    .zip(preserved)
-                    .enumerate()
-                    .map(|(reg, (live, preserved))| {
-                        *live
-                            || *preserved
-                            || (body.params.get(reg).is_some_and(|param| {
-                                param.mode == crate::vm::code::ParamMode::Inout
-                            }) && initialized[pc].as_ref().is_some_and(|state| state[reg]))
-                    })
-                    .collect()
-            })
-            .collect();
+    let analysis = analyze_body(&plan)?;
+    let guard_regions = guard_regions(&analysis.list_guards);
     let pointer = module.target_config().pointer_type();
     let signature = if direct_entry {
         direct_signature(module, &direct_parameter_kinds[body_id.0 as usize])
@@ -433,6 +267,114 @@ pub(super) fn compile_body(
     let mut context = module.make_context();
     context.func.signature = signature;
     context.func.name = UserFuncName::user(0, id.as_u32());
+    let field_paths = declare_field_paths(module, &mut context.func, &plan)?;
+    let mut function_context = cranelift::frontend::FunctionBuilderContext::new();
+    let builder = FunctionBuilder::new(&mut context.func, &mut function_context);
+    let handoffs = emit_function(builder, module, helpers, &plan, analysis, &field_paths)?;
+    remove_trivial_block_params(&mut context.func);
+    observe(body_id, &context.func);
+    module
+        .define_function(id, &mut context)
+        .map_err(|error| format!("{error:?}"))?;
+    let frame = context
+        .compiled_code()
+        .and_then(|code| code.buffer.frame_layout())
+        .map_or(0, |layout| layout.frame_to_fp_offset as usize);
+    Ok(CompiledFunction {
+        handoffs,
+        frame: frame + NATIVE_FRAME_SETUP,
+        guard_regions,
+    })
+}
+
+/// State, fuel, allowance, each argument (value, and tag if tagged), callee window, exit record; returns the result and its tag with the fuel left above it.
+pub(super) fn direct_signature(module: &JITModule, kinds: &[DirectParameterKind]) -> Signature {
+    let pointer = module.target_config().pointer_type();
+    let mut signature = Signature::new(isa::CallConv::Tail);
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.push(AbiParam::new(types::I32));
+    signature.params.push(AbiParam::new(types::I32));
+    for kind in kinds {
+        signature.params.push(AbiParam::new(types::I64));
+        if *kind == DirectParameterKind::Tagged {
+            signature.params.push(AbiParam::new(types::I64));
+        }
+    }
+    signature.params.push(AbiParam::new(pointer));
+    signature.params.push(AbiParam::new(pointer));
+    signature.returns.push(AbiParam::new(types::I64));
+    signature.returns.push(AbiParam::new(types::I64));
+    signature
+}
+
+fn guard_regions(list_guards: &ListGuards) -> Vec<Option<u32>> {
+    list_guards
+        .regions
+        .iter()
+        .map(|&region| {
+            (!list_guards.guards[region].is_empty())
+                .then(|| u32::try_from(region).expect("a body's loop regions fit u32"))
+        })
+        .collect()
+}
+
+fn status_signature(module: &JITModule, pointer: Type, operands: usize) -> Signature {
+    let mut signature = module.make_signature();
+    signature.params.push(AbiParam::new(pointer));
+    for _ in 0..operands {
+        signature.params.push(AbiParam::new(types::I32));
+    }
+    signature.returns.push(AbiParam::new(types::I32));
+    signature
+}
+
+fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
+    let BodyCompile {
+        body,
+        program,
+        native,
+        entries,
+        ..
+    } = *plan;
+    let sign = SignFacts::analyze(body, program);
+    let guards = RangeGuards::analyze(body, program);
+    let list_guards = native_list_guards(body, program, native, &sign);
+    let aliasable = aliasable_registers(body);
+    let mut resumable = native_resume_points(body, native, entries);
+    for &pc in plan.handoffs {
+        resumable[pc] = true;
+    }
+    let guarded_entries = guarded_loop_entries(body, native, &resumable, &list_guards);
+    let fused = fused_instructions(plan);
+    let preserved = preserved_registers(body, program);
+    let initialized = initialized_registers(body, program);
+    let unwind = abnormal_cleanup_publication(body, program, &preserved, &initialized)?;
+    let published = published_registers(body, program, &preserved, &initialized);
+    Ok(BodyAnalysis {
+        sign,
+        guards,
+        list_guards,
+        aliasable,
+        resumable,
+        guarded_entries,
+        fused,
+        initialized,
+        published,
+        unwind,
+    })
+}
+
+fn declare_field_paths(
+    module: &mut JITModule,
+    function: &mut Function,
+    plan: &BodyCompile<'_>,
+) -> Result<HashMap<u32, (GlobalValue, u32)>, String> {
+    let BodyCompile {
+        body,
+        program,
+        native,
+        ..
+    } = *plan;
     let mut field_paths = HashMap::new();
     for (pc, op) in body.code.iter().enumerate() {
         let Op::Load(
@@ -459,7 +401,7 @@ pub(super) fn compile_body(
         let mut contents = Vec::with_capacity(bytes);
         for field in fields {
             let Proj::Field(field) = field else {
-                unreachable!()
+                unreachable!("a field path projects only fields")
             };
             contents.extend_from_slice(&field.to_ne_bytes());
         }
@@ -472,456 +414,134 @@ pub(super) fn compile_body(
         module
             .define_data(data, &description)
             .map_err(|error| error.to_string())?;
-        let global = module.declare_data_in_func(data, &mut context.func);
+        let global = module.declare_data_in_func(data, function);
         // Data segments are mapped apart from code, so the address is absolute.
-        if let cranelift::codegen::ir::GlobalValueData::Symbol { colocated, .. } =
-            &mut context.func.global_values[global]
-        {
+        if let GlobalValueData::Symbol { colocated, .. } = &mut function.global_values[global] {
             *colocated = false;
         }
         field_paths.insert(*path, (global, count));
     }
-    let mut function_context = cranelift::frontend::FunctionBuilderContext::new();
-    {
-        let mut builder = FunctionBuilder::new(&mut context.func, &mut function_context);
-        let entry = builder.create_block();
-        let mut leaders: Vec<_> = entries
-            .iter()
-            .zip(&guarded_entries)
-            .zip(&resumable)
-            .map(|((entry, guarded), resumable)| *entry || *guarded || *resumable)
-            .collect();
-        if !leaders.is_empty() {
-            leaders[0] = true;
-        }
-        for (pc, op) in body.code.iter().copied().enumerate() {
-            match op {
-                Op::Jump(target) | Op::IncrementInt(_, target) => {
-                    leaders[target as usize] = true;
-                    if let Some(leader) = leaders.get_mut(pc + 1) {
-                        *leader = true;
-                    }
-                }
-                Op::JumpIfFalse(_, target)
-                | Op::JumpIfTrue(_, target)
-                | Op::JumpIfIntGe(_, _, target) => {
-                    leaders[target as usize] = true;
-                    leaders[pc + 1] = true;
-                }
-                Op::Return(_) | Op::Panic(_) | Op::Unreachable => {
-                    if let Some(leader) = leaders.get_mut(pc + 1) {
-                        *leader = true;
-                    }
-                }
-                Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..) => {
-                    if let Some(leader) = leaders.get_mut(pc + 1) {
-                        *leader = true;
-                    }
-                }
-                _ => {}
-            }
-            if !native[pc] {
-                leaders[pc] = true;
-                if let Some(leader) = leaders.get_mut(pc + 1) {
-                    *leader = true;
-                }
-            }
-        }
-        for (pc, fused) in fused_tree_wrappers.iter().enumerate() {
-            if fused.is_some()
-                && let Some(continuation) = leaders.get_mut(pc + 3)
-            {
-                *continuation = true;
-            }
-        }
-        let mut current = None;
-        let blocks: Vec<_> = leaders
-            .into_iter()
-            .map(|leader| {
-                if leader || current.is_none() {
-                    current = Some(builder.create_block());
-                }
-                current.expect("the first instruction starts a block")
-            })
-            .collect();
-        let entry_blocks: Vec<_> = resumable
-            .iter()
-            .zip(&guarded_entries)
-            .map(|(resumable, guarded)| {
-                (!direct_entry && (*resumable || *guarded)).then(|| builder.create_block())
-            })
-            .collect();
-        let guarded_blocks: Vec<_> = entry_blocks
-            .iter()
-            .zip(&guarded_entries)
-            .map(|(block, guarded)| block.filter(|_| *guarded))
-            .collect();
-        let mut headers = vec![false; body.code.len()];
-        for (pc, op) in body.code.iter().copied().enumerate() {
-            if let Op::Jump(target)
-            | Op::IncrementInt(_, target)
-            | Op::JumpIfFalse(_, target)
-            | Op::JumpIfTrue(_, target)
-            | Op::JumpIfIntGe(_, _, target) = op
-                && target as usize <= pc
-            {
-                headers[target as usize] = true;
-            }
-        }
-        let preheaders: Vec<_> = headers
-            .iter()
-            .map(|header| header.then(|| builder.create_block()))
-            .collect();
-        let targets = Targets {
-            blocks: &blocks,
-            preheaders: &preheaders,
-            guarded: &guarded_blocks,
-            regions: &list_guards.regions,
-        };
-        builder.switch_to_block(entry);
-        builder.append_block_params_for_function_params(entry);
-        let state = builder.block_params(entry)[0];
-        let tree_fields = if direct && tree_read_only {
-            let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
-            Some(
-                builder
-                    .ins()
-                    .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS),
-            )
-        } else {
-            None
-        };
-        let params = builder.block_params(entry).to_vec();
-        let (register_base, exit) = if direct_entry {
-            (params[params.len() - 2], params[params.len() - 1])
-        } else {
-            (params[1], params[2])
-        };
-        let allowance = direct_entry.then(|| params[2]);
-        let regs = NativeRegisters::new(
-            &mut builder,
-            NativeRegisterInit {
-                base: register_base,
-                exit,
-                body_id,
-                count: body.registers,
-                published: spill_at,
-                unwind,
-                direct_entry: direct_entry.then(|| DirectEntry {
-                    fuel: params[1],
-                    arguments: &params[3..params.len() - 2],
-                    kinds: &direct_parameter_kinds[body_id.0 as usize],
-                }),
-            },
-        );
-        let spill_at = &regs.published;
-        let helper_refs = NativeHelperRefs {
-            construct_struct: module.declare_func_in_func(helpers.construct_struct, builder.func),
-            construct_project: module.declare_func_in_func(helpers.construct_project, builder.func),
-            construct_enum: module.declare_func_in_func(helpers.construct_enum, builder.func),
-            construct_pair: module.declare_func_in_func(helpers.construct_pair, builder.func),
-            field: module.declare_func_in_func(helpers.field, builder.func),
-            list_push: module.declare_func_in_func(helpers.list_push, builder.func),
-            clone_object: module.declare_func_in_func(helpers.clone_object, builder.func),
-            list_read: module.declare_func_in_func(helpers.list_read, builder.func),
-            list_write: module.declare_func_in_func(helpers.list_write, builder.func),
-            list_new: module.declare_func_in_func(helpers.list_new, builder.func),
-            map_new: module.declare_func_in_func(helpers.map_new, builder.func),
-            map_read: module.declare_func_in_func(helpers.map_read, builder.func),
-            map_write: module.declare_func_in_func(helpers.map_write, builder.func),
-            is_variant: module.declare_func_in_func(helpers.is_variant, builder.func),
-            release: module.declare_func_in_func(helpers.release, builder.func),
-            closure: module.declare_func_in_func(helpers.closure, builder.func),
-            iter_len: module.declare_func_in_func(helpers.iter_len, builder.func),
-            iter_elem: module.declare_func_in_func(helpers.iter_elem, builder.func),
-            task_join: module.declare_func_in_func(helpers.task_join, builder.func),
-            tree_construct: module.declare_func_in_func(helpers.tree_construct, builder.func),
-            stage_call: module.declare_func_in_func(helpers.stage_call, builder.func),
-            spawn: module.declare_func_in_func(helpers.spawn, builder.func),
-        };
-        let direct_functions = direct_functions
-            .iter()
-            .copied()
-            .map(|function| {
-                function.map(|function| {
-                    let reference = module.declare_func_in_func(function, builder.func);
-                    // The JIT allocates each function's code wherever memory is
-                    // free, so a direct call may need more than a near reach.
-                    builder.func.dfg.ext_funcs[reference].colocated = false;
-                    reference
-                })
-            })
-            .collect::<Vec<_>>();
-        let emit = EmitContext {
-            state,
-            regs: &regs,
-            exit,
-            tree_fields,
-            helpers: helper_refs,
-            body,
-            guarded_lists: &list_guards.lists,
-            guarded_borrows: &list_guards.borrows,
-            aliasable: &aliasable,
-            sign: &sign,
-            guards: &guards,
-            program,
-            field_paths: &field_paths,
-            tree_schemas,
-            tree_schema_tags,
-            direct_parameter_kinds,
-            tree_results,
-            guarded_returns,
-            kinds,
-            spill_at,
-            fused_structs: &fused_structs,
-            fused_pairs: &fused_pairs,
-            fused_tree_wrappers: &fused_tree_wrappers,
-            fused_list_reads: &fused_list_reads,
-            direct_functions: &direct_functions,
-            allowance,
-            machine_stride,
-            entries,
-            direct,
-        };
-        if blocks.is_empty() {
-            return Err(format!("body {} has no instructions", body_id.0));
-        }
-        if direct_entry {
-            builder.ins().jump(preheaders[0].unwrap_or(blocks[0]), &[]);
-        } else {
-            let invalid = builder.create_block();
-            let pc = builder
-                .ins()
-                .load(types::I32, MemFlagsData::trusted(), exit, EXIT_PC);
-            let mut dispatch = Switch::new();
-            for (pc, block) in entry_blocks.iter().enumerate() {
-                if let Some(block) = block.filter(|_| resumable[pc]) {
-                    dispatch.set_entry(pc as u128, block);
-                }
-            }
-            dispatch.emit(&mut builder, pc, invalid);
-
-            builder.switch_to_block(invalid);
-            let status = builder.ins().iconst(types::I32, STATUS_INVALID_PC as i64);
-            store_exit(&mut builder, exit, EXIT_STATUS, status);
-            regs.return_control(&mut builder);
-        }
-
-        for (pc, block) in entry_blocks.iter().copied().enumerate() {
-            let Some(block) = block else {
-                continue;
-            };
-            builder.switch_to_block(block);
-            for reg in 0..body.registers {
-                if let Some(initialized) = &initialized[pc]
-                    && initialized[reg as usize]
-                    && spill_at[pc][reg as usize]
-                    && let Some(kind) = direct_scalar_kind_at(emit, pc, reg)
-                {
-                    let tag = builder.ins().iconst(types::I64, kind.tag());
-                    let value = load_reg(&mut builder, &regs, reg);
-                    store_tagged(&mut builder, &regs, reg, value, tag);
-                }
-            }
-            if guarded_entries[pc] {
-                for guard in &list_guards.guards[list_guards.regions[pc]] {
-                    emit_int_list_guard(&mut builder, emit, pc, *guard);
-                }
-            }
-            builder
-                .ins()
-                .jump(preheaders[pc].unwrap_or(blocks[pc]), &[]);
-        }
-
-        for (pc, op) in body.code.iter().copied().enumerate() {
-            if skipped[pc] {
-                continue;
-            }
-            if pc == 0 || blocks[pc - 1] != blocks[pc] {
-                if let Some(preheader) = preheaders[pc] {
-                    builder.switch_to_block(preheader);
-                    builder.ins().jump(blocks[pc], &[]);
-                }
-                builder.switch_to_block(blocks[pc]);
-            }
-            if native[pc] {
-                emit_op(&mut builder, op, pc, targets, emit)?;
-            } else {
-                emit_vm_fallback(&mut builder, &regs, exit, pc);
-            }
-        }
-        builder.seal_all_blocks();
-        builder.finalize(module.target_config());
-        handoffs = regs.handoffs.take();
-    }
-    remove_trivial_block_params(&mut context.func);
-    observe(body_id, &context.func);
-    module
-        .define_function(id, &mut context)
-        .map_err(|error| format!("{error:?}"))?;
-    let frame = context
-        .compiled_code()
-        .and_then(|code| code.buffer.frame_layout())
-        .map_or(0, |layout| layout.frame_to_fp_offset as usize);
-    let guard_regions = list_guards
-        .regions
-        .iter()
-        .map(|&region| {
-            (!list_guards.guards[region].is_empty())
-                .then(|| u32::try_from(region).expect("a body's loop regions fit u32"))
-        })
-        .collect();
-    Ok(CompiledFunction {
-        handoffs,
-        frame: frame + NATIVE_FRAME_SETUP,
-        guard_regions,
-    })
+    Ok(field_paths)
 }
 
-/// A direct call's entry: the state, the fuel and call allowance left, each
-/// argument's value and, for a tagged parameter, its tag, then the
-/// callee's register window and the exit record, which only exits use. It
-/// returns the result and a word holding the result's tag and the fuel left
-/// above it. Direct calls happen only between compiled bodies, so they pass
-/// everything they can in registers.
-pub(super) fn direct_signature(module: &JITModule, kinds: &[DirectParameterKind]) -> Signature {
+fn emit_function(
+    mut builder: FunctionBuilder<'_>,
+    module: &mut JITModule,
+    helpers: &NativeHelpers,
+    plan: &BodyCompile<'_>,
+    analysis: BodyAnalysis,
+    field_paths: &HashMap<u32, (GlobalValue, u32)>,
+) -> Result<Vec<usize>, String> {
+    let entry = builder.create_block();
+    let body_blocks = create_body_blocks(&mut builder, plan, &analysis);
+    let BodyCompile {
+        id: body_id,
+        direct_entry,
+        body,
+        direct_parameter_kinds,
+        ..
+    } = *plan;
     let pointer = module.target_config().pointer_type();
-    let mut signature = Signature::new(isa::CallConv::Tail);
-    signature.params.push(AbiParam::new(pointer));
-    signature.params.push(AbiParam::new(types::I32));
-    signature.params.push(AbiParam::new(types::I32));
-    for kind in kinds {
-        signature.params.push(AbiParam::new(types::I64));
-        if *kind == DirectParameterKind::Tagged {
-            signature.params.push(AbiParam::new(types::I64));
-        }
-    }
-    signature.params.push(AbiParam::new(pointer));
-    signature.params.push(AbiParam::new(pointer));
-    signature.returns.push(AbiParam::new(types::I64));
-    signature.returns.push(AbiParam::new(types::I64));
-    signature
-}
-
-/// The registers of `body` that can share a compact object with another
-/// register: parameters, which a caller may pass as borrows of one owner, and
-/// the destination and owner of every borrow.
-fn aliasable_registers(body: &Body) -> Vec<bool> {
-    let mut aliasable = vec![false; body.registers as usize];
-    aliasable[..body.param_count() as usize].fill(true);
-    for op in &body.code {
-        if let Op::Load(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(owner),
-                        path: 0,
-                    },
-                mode: OperandMode::Borrow,
-            },
-        ) = *op
-        {
-            aliasable[dst as usize] = true;
-            aliasable[owner as usize] = true;
-        }
-    }
-    aliasable
-}
-
-/// Removes each block parameter that every edge sets to one value, or to one
-/// constant, apart from edges that pass the parameter back to itself. Sealing
-/// every block after emission leaves such trivial phis behind, and a loop
-/// header that kept them would carry loop-invariant registers and tags across
-/// its back edge. A branch on a constant becomes a jump first, and the blocks
-/// it no longer reaches go, so an edge that never runs cannot keep a phi.
-fn remove_trivial_block_params(function: &mut cranelift::codegen::ir::Function) {
-    use cranelift::codegen::cursor::{Cursor, FuncCursor};
-    use cranelift::codegen::ir::{BlockArg, Inst, InstBuilder, InstructionData, Opcode, ValueDef};
-
-    let constant = |function: &cranelift::codegen::ir::Function, value: Value| {
-        let dfg = &function.dfg;
-        match dfg.value_def(dfg.resolve_aliases(value)) {
-            ValueDef::Result(inst, 0) => match dfg.insts[inst] {
-                InstructionData::UnaryImm {
-                    opcode: Opcode::Iconst,
-                    imm,
-                } => Some(imm.bits()),
-                _ => None,
-            },
-            _ => None,
-        }
+    let targets = Targets {
+        blocks: &body_blocks.blocks,
+        preheaders: &body_blocks.preheaders,
+        guarded: &body_blocks.guarded,
+        regions: &analysis.list_guards.regions,
     };
-    let blocks: Vec<_> = function.layout.blocks().collect();
-    for &block in &blocks {
-        let Some(inst) = function.layout.last_inst(block) else {
-            continue;
-        };
-        let InstructionData::Brif {
-            arg,
-            blocks: [then, otherwise],
-            ..
-        } = function.dfg.insts[inst]
-        else {
-            continue;
-        };
-        let Some(condition) = constant(function, arg) else {
-            continue;
-        };
-        let call = if condition != 0 { then } else { otherwise };
-        let pool = &function.dfg.value_lists;
-        let target = call.block(pool);
-        let arguments: Vec<BlockArg> = call.args(pool).collect();
-        function.replace(inst).jump(target, &arguments);
+    builder.switch_to_block(entry);
+    builder.append_block_params_for_function_params(entry);
+    let state = builder.block_params(entry)[0];
+    let tree_fields = (plan.direct && plan.tree_read_only)
+        .then(|| emit_tree_fields_load(&mut builder, state, pointer));
+    let params = builder.block_params(entry).to_vec();
+    let (register_base, exit) = if direct_entry {
+        (params[params.len() - 2], params[params.len() - 1])
+    } else {
+        (params[1], params[2])
+    };
+    let allowance = direct_entry.then(|| params[2]);
+    let regs = NativeRegisters::new(
+        &mut builder,
+        NativeRegisterInit {
+            base: register_base,
+            exit,
+            body_id,
+            count: body.registers,
+            published: analysis.published,
+            unwind: analysis.unwind,
+            direct_entry: direct_entry.then(|| DirectEntry {
+                fuel: params[1],
+                arguments: &params[3..params.len() - 2],
+                kinds: &direct_parameter_kinds[body_id.0 as usize],
+            }),
+        },
+    );
+    let spill_at = &regs.published;
+    let helper_refs = declare_helper_refs(module, helpers, &mut builder);
+    let direct_functions = declare_direct_functions(module, plan.direct_functions, &mut builder);
+    let emit = EmitContext {
+        state,
+        regs: &regs,
+        exit,
+        tree_fields,
+        helpers: helper_refs,
+        body,
+        guarded_lists: &analysis.list_guards.lists,
+        guarded_borrows: &analysis.list_guards.borrows,
+        aliasable: &analysis.aliasable,
+        sign: &analysis.sign,
+        guards: &analysis.guards,
+        program: plan.program,
+        field_paths,
+        tree_schemas: plan.tree_schemas,
+        tree_schema_tags: plan.tree_schema_tags,
+        direct_parameter_kinds,
+        tree_results: plan.tree_results,
+        guarded_returns: plan.guarded_returns,
+        kinds: plan.kinds,
+        spill_at,
+        fused_structs: &analysis.fused.structs,
+        fused_pairs: &analysis.fused.pairs,
+        fused_tree_wrappers: &analysis.fused.tree_wrappers,
+        fused_list_reads: &analysis.fused.list_reads,
+        direct_functions: &direct_functions,
+        allowance,
+        machine_stride: plan.machine_stride,
+        entries: plan.entries,
+        direct: plan.direct,
+    };
+    if body_blocks.blocks.is_empty() {
+        return Err(format!("body {} has no instructions", body_id.0));
     }
-    let mut reachable = HashSet::new();
-    let mut work: Vec<_> = function.layout.entry_block().into_iter().collect();
-    while let Some(block) = work.pop() {
-        if !reachable.insert(block) {
-            continue;
-        }
-        let dfg = &function.dfg;
-        for inst in function.layout.block_insts(block) {
-            for call in dfg.insts[inst].branch_destination(&dfg.jump_tables, &dfg.exception_tables)
-            {
-                work.push(call.block(&dfg.value_lists));
-            }
-        }
-    }
-    for block in blocks {
-        if reachable.contains(&block) {
-            continue;
-        }
-        while let Some(inst) = function.layout.last_inst(block) {
-            function.layout.remove_inst(inst);
-        }
-        function.layout.remove_block(block);
-    }
+    emit_entry_dispatch(&mut builder, plan, &body_blocks, &analysis.resumable, emit);
+    emit_resume_entries(
+        &mut builder,
+        emit,
+        &body_blocks,
+        &analysis.initialized,
+        &analysis.guarded_entries,
+        &analysis.list_guards,
+    );
+    emit_instructions(
+        &mut builder,
+        plan,
+        &body_blocks,
+        targets,
+        emit,
+        &analysis.fused.skipped,
+    )?;
+    builder.seal_all_blocks();
+    builder.finalize(module.target_config());
+    Ok(regs.handoffs.take())
+}
 
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Source {
-        Value(Value),
-        Constant(i64),
-    }
-
+/// Sealing every block leaves trivial phis, which would carry invariants across a loop back edge.
+fn remove_trivial_block_params(function: &mut Function) {
+    let blocks = fold_constant_branches(function);
+    remove_unreachable_blocks(function, blocks);
     let entry = function.layout.entry_block();
     loop {
-        let mut edges: HashMap<Block, Vec<(Inst, usize)>> = HashMap::new();
-        for block in function.layout.blocks() {
-            for inst in function.layout.block_insts(block) {
-                let dfg = &function.dfg;
-                for (index, call) in dfg.insts[inst]
-                    .branch_destination(&dfg.jump_tables, &dfg.exception_tables)
-                    .iter()
-                    .enumerate()
-                {
-                    edges
-                        .entry(call.block(&dfg.value_lists))
-                        .or_default()
-                        .push((inst, index));
-                }
-            }
-        }
+        let edges = incoming_edges(function);
         let mut changed = false;
         let blocks: Vec<_> = function.layout.blocks().collect();
         for block in blocks {
@@ -981,5 +601,561 @@ fn remove_trivial_block_params(function: &mut cranelift::codegen::ir::Function) 
         if !changed {
             return;
         }
+    }
+}
+
+/// Parameters, which a caller may pass as borrows of one owner, and both ends of every borrow.
+fn aliasable_registers(body: &Body) -> Vec<bool> {
+    let mut aliasable = vec![false; body.registers as usize];
+    aliasable[..body.param_count() as usize].fill(true);
+    for op in &body.code {
+        if let Op::Load(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(owner),
+                        path: 0,
+                    },
+                mode: OperandMode::Borrow,
+            },
+        ) = *op
+        {
+            aliasable[dst as usize] = true;
+            aliasable[owner as usize] = true;
+        }
+    }
+    aliasable
+}
+
+fn fused_instructions(plan: &BodyCompile<'_>) -> FusedInstructions {
+    let BodyCompile {
+        body,
+        program,
+        tree_schemas,
+        tree_schema_tags,
+        kinds,
+        native,
+        entries,
+        direct,
+        ..
+    } = *plan;
+    // A direct body lowers constructions as trees, which struct and pair fusion do not describe.
+    let mut covered = vec![false; body.code.len()];
+    let (fused_structs, struct_skipped) = if direct {
+        (vec![None; body.code.len()], vec![false; body.code.len()])
+    } else {
+        fused_struct_projects(body, program, kinds, native, entries, &mut covered)
+    };
+    let (fused_pairs, pair_skipped) = if direct {
+        (vec![None; body.code.len()], vec![false; body.code.len()])
+    } else {
+        fused_aggregate_pairs(body, native, entries, &mut covered)
+    };
+    let (fused_tree_wrappers, wrapper_skipped) = if direct {
+        fused_tree_wrappers(
+            body,
+            program,
+            kinds,
+            native,
+            entries,
+            tree_schemas,
+            tree_schema_tags,
+            &mut covered,
+        )
+    } else {
+        (vec![None; body.code.len()], vec![false; body.code.len()])
+    };
+    let mut skipped: Vec<_> = struct_skipped
+        .into_iter()
+        .zip(pair_skipped)
+        .zip(wrapper_skipped)
+        .map(|((structure, pair), wrapper)| structure || pair || wrapper)
+        .collect();
+    let list_reads = fuse_list_reads(plan, &mut covered, &mut skipped);
+    FusedInstructions {
+        structs: fused_structs,
+        pairs: fused_pairs,
+        tree_wrappers: fused_tree_wrappers,
+        list_reads,
+        skipped,
+    }
+}
+
+fn published_registers(
+    body: &Body,
+    program: &Program,
+    preserved: &[Vec<bool>],
+    initialized: &[Option<Vec<bool>>],
+) -> Vec<Vec<bool>> {
+    let live_in = crate::vm::memory::live_in(program, body);
+    live_in
+        .iter()
+        .zip(preserved)
+        .enumerate()
+        .map(|(pc, (live, preserved))| {
+            live.iter()
+                .zip(preserved)
+                .enumerate()
+                .map(|(reg, (live, preserved))| {
+                    *live
+                        || *preserved
+                        || (body
+                            .params
+                            .get(reg)
+                            .is_some_and(|param| param.mode == crate::vm::code::ParamMode::Inout)
+                            && initialized[pc].as_ref().is_some_and(|state| state[reg]))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+fn create_body_blocks(
+    builder: &mut FunctionBuilder<'_>,
+    plan: &BodyCompile<'_>,
+    analysis: &BodyAnalysis,
+) -> BodyBlocks {
+    let BodyCompile {
+        body, direct_entry, ..
+    } = *plan;
+    let BodyAnalysis {
+        resumable,
+        guarded_entries,
+        ..
+    } = analysis;
+    let leaders = block_leaders(plan, analysis);
+    let mut current = None;
+    let blocks: Vec<_> = leaders
+        .into_iter()
+        .map(|leader| {
+            if leader || current.is_none() {
+                current = Some(builder.create_block());
+            }
+            current.expect("the first instruction starts a block")
+        })
+        .collect();
+    let entry_blocks: Vec<_> = resumable
+        .iter()
+        .zip(guarded_entries)
+        .map(|(resumable, guarded)| {
+            (!direct_entry && (*resumable || *guarded)).then(|| builder.create_block())
+        })
+        .collect();
+    let guarded_blocks: Vec<_> = entry_blocks
+        .iter()
+        .zip(guarded_entries)
+        .map(|(block, guarded)| block.filter(|_| *guarded))
+        .collect();
+    let headers = loop_headers(body);
+    let preheaders: Vec<_> = headers
+        .iter()
+        .map(|header| header.then(|| builder.create_block()))
+        .collect();
+    BodyBlocks {
+        blocks,
+        entry_blocks,
+        guarded: guarded_blocks,
+        preheaders,
+    }
+}
+
+fn emit_tree_fields_load(builder: &mut FunctionBuilder<'_>, state: Value, pointer: Type) -> Value {
+    let view = builder.ins().iadd_imm_s(state, i64::from(STATE_TREE_VIEW));
+    builder
+        .ins()
+        .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS)
+}
+
+fn declare_helper_refs(
+    module: &mut JITModule,
+    helpers: &NativeHelpers,
+    builder: &mut FunctionBuilder<'_>,
+) -> NativeHelperRefs {
+    NativeHelperRefs {
+        construct_struct: module.declare_func_in_func(helpers.construct_struct, builder.func),
+        construct_project: module.declare_func_in_func(helpers.construct_project, builder.func),
+        construct_enum: module.declare_func_in_func(helpers.construct_enum, builder.func),
+        construct_pair: module.declare_func_in_func(helpers.construct_pair, builder.func),
+        field: module.declare_func_in_func(helpers.field, builder.func),
+        list_push: module.declare_func_in_func(helpers.list_push, builder.func),
+        clone_object: module.declare_func_in_func(helpers.clone_object, builder.func),
+        list_read: module.declare_func_in_func(helpers.list_read, builder.func),
+        list_write: module.declare_func_in_func(helpers.list_write, builder.func),
+        list_new: module.declare_func_in_func(helpers.list_new, builder.func),
+        map_new: module.declare_func_in_func(helpers.map_new, builder.func),
+        map_read: module.declare_func_in_func(helpers.map_read, builder.func),
+        map_write: module.declare_func_in_func(helpers.map_write, builder.func),
+        is_variant: module.declare_func_in_func(helpers.is_variant, builder.func),
+        release: module.declare_func_in_func(helpers.release, builder.func),
+        closure: module.declare_func_in_func(helpers.closure, builder.func),
+        iter_len: module.declare_func_in_func(helpers.iter_len, builder.func),
+        iter_elem: module.declare_func_in_func(helpers.iter_elem, builder.func),
+        task_join: module.declare_func_in_func(helpers.task_join, builder.func),
+        tree_construct: module.declare_func_in_func(helpers.tree_construct, builder.func),
+        stage_call: module.declare_func_in_func(helpers.stage_call, builder.func),
+        spawn: module.declare_func_in_func(helpers.spawn, builder.func),
+    }
+}
+
+fn declare_direct_functions(
+    module: &mut JITModule,
+    direct_functions: &[Option<cranelift::module::FuncId>],
+    builder: &mut FunctionBuilder<'_>,
+) -> Vec<Option<FuncRef>> {
+    direct_functions
+        .iter()
+        .copied()
+        .map(|function| {
+            function.map(|function| {
+                let reference = module.declare_func_in_func(function, builder.func);
+                // The JIT places code anywhere, so a direct call may need more than a near reach.
+                builder.func.dfg.ext_funcs[reference].colocated = false;
+                reference
+            })
+        })
+        .collect::<Vec<_>>()
+}
+
+fn emit_entry_dispatch(
+    builder: &mut FunctionBuilder<'_>,
+    plan: &BodyCompile<'_>,
+    body_blocks: &BodyBlocks,
+    resumable: &[bool],
+    context: EmitContext<'_>,
+) {
+    let EmitContext { regs, exit, .. } = context;
+    let BodyBlocks {
+        blocks,
+        entry_blocks,
+        preheaders,
+        ..
+    } = body_blocks;
+    let direct_entry = plan.direct_entry;
+    if direct_entry {
+        builder.ins().jump(preheaders[0].unwrap_or(blocks[0]), &[]);
+    } else {
+        let invalid = builder.create_block();
+        let pc = builder
+            .ins()
+            .load(types::I32, MemFlagsData::trusted(), exit, EXIT_PC);
+        let mut dispatch = Switch::new();
+        for (pc, block) in entry_blocks.iter().enumerate() {
+            if let Some(block) = block.filter(|_| resumable[pc]) {
+                dispatch.set_entry(pc as u128, block);
+            }
+        }
+        dispatch.emit(builder, pc, invalid);
+
+        builder.switch_to_block(invalid);
+        let status = builder.ins().iconst(types::I32, STATUS_INVALID_PC as i64);
+        store_exit(builder, exit, EXIT_STATUS, status);
+        regs.return_control(builder);
+    }
+}
+
+fn emit_resume_entries(
+    builder: &mut FunctionBuilder<'_>,
+    emit: EmitContext<'_>,
+    body_blocks: &BodyBlocks,
+    initialized: &[Option<Vec<bool>>],
+    guarded_entries: &[bool],
+    list_guards: &ListGuards,
+) {
+    let EmitContext {
+        regs,
+        body,
+        spill_at,
+        ..
+    } = emit;
+    let BodyBlocks {
+        blocks,
+        entry_blocks,
+        preheaders,
+        ..
+    } = body_blocks;
+    for (pc, block) in entry_blocks.iter().copied().enumerate() {
+        let Some(block) = block else {
+            continue;
+        };
+        builder.switch_to_block(block);
+        for reg in 0..body.registers {
+            if let Some(initialized) = &initialized[pc]
+                && initialized[reg as usize]
+                && spill_at[pc][reg as usize]
+                && let Some(kind) = direct_scalar_kind_at(emit, pc, reg)
+            {
+                let tag = builder.ins().iconst(types::I64, kind.tag());
+                let value = load_reg(builder, regs, reg);
+                store_tagged(builder, regs, reg, value, tag);
+            }
+        }
+        if guarded_entries[pc] {
+            for guard in &list_guards.guards[list_guards.regions[pc]] {
+                emit_int_list_guard(builder, emit, pc, *guard);
+            }
+        }
+        builder
+            .ins()
+            .jump(preheaders[pc].unwrap_or(blocks[pc]), &[]);
+    }
+}
+
+fn emit_instructions(
+    builder: &mut FunctionBuilder<'_>,
+    plan: &BodyCompile<'_>,
+    body_blocks: &BodyBlocks,
+    targets: Targets<'_>,
+    emit: EmitContext<'_>,
+    skipped: &[bool],
+) -> Result<(), String> {
+    let BodyCompile { body, native, .. } = *plan;
+    let EmitContext { regs, exit, .. } = emit;
+    let BodyBlocks {
+        blocks, preheaders, ..
+    } = body_blocks;
+    for (pc, op) in body.code.iter().copied().enumerate() {
+        if skipped[pc] {
+            continue;
+        }
+        if pc == 0 || blocks[pc - 1] != blocks[pc] {
+            if let Some(preheader) = preheaders[pc] {
+                builder.switch_to_block(preheader);
+                builder.ins().jump(blocks[pc], &[]);
+            }
+            builder.switch_to_block(blocks[pc]);
+        }
+        if native[pc] {
+            emit_op(builder, op, pc, targets, emit)?;
+        } else {
+            emit_vm_fallback(builder, regs, exit, pc);
+        }
+    }
+    Ok(())
+}
+
+fn fold_constant_branches(function: &mut Function) -> Vec<Block> {
+    let blocks: Vec<_> = function.layout.blocks().collect();
+    for &block in &blocks {
+        let Some(inst) = function.layout.last_inst(block) else {
+            continue;
+        };
+        let InstructionData::Brif {
+            arg,
+            blocks: [then, otherwise],
+            ..
+        } = function.dfg.insts[inst]
+        else {
+            continue;
+        };
+        let Some(condition) = iconst_value(function, arg) else {
+            continue;
+        };
+        let call = if condition != 0 { then } else { otherwise };
+        let pool = &function.dfg.value_lists;
+        let target = call.block(pool);
+        let arguments: Vec<BlockArg> = call.args(pool).collect();
+        function.replace(inst).jump(target, &arguments);
+    }
+    blocks
+}
+
+fn remove_unreachable_blocks(function: &mut Function, blocks: Vec<Block>) {
+    let mut reachable = HashSet::new();
+    let mut work: Vec<_> = function.layout.entry_block().into_iter().collect();
+    while let Some(block) = work.pop() {
+        if !reachable.insert(block) {
+            continue;
+        }
+        let dfg = &function.dfg;
+        for inst in function.layout.block_insts(block) {
+            for call in dfg.insts[inst].branch_destination(&dfg.jump_tables, &dfg.exception_tables)
+            {
+                work.push(call.block(&dfg.value_lists));
+            }
+        }
+    }
+    for block in blocks {
+        if reachable.contains(&block) {
+            continue;
+        }
+        while let Some(inst) = function.layout.last_inst(block) {
+            function.layout.remove_inst(inst);
+        }
+        function.layout.remove_block(block);
+    }
+}
+
+fn incoming_edges(function: &Function) -> HashMap<Block, Vec<(Inst, usize)>> {
+    let mut edges: HashMap<Block, Vec<(Inst, usize)>> = HashMap::new();
+    for block in function.layout.blocks() {
+        for inst in function.layout.block_insts(block) {
+            let dfg = &function.dfg;
+            for (index, call) in dfg.insts[inst]
+                .branch_destination(&dfg.jump_tables, &dfg.exception_tables)
+                .iter()
+                .enumerate()
+            {
+                edges
+                    .entry(call.block(&dfg.value_lists))
+                    .or_default()
+                    .push((inst, index));
+            }
+        }
+    }
+    edges
+}
+
+fn fuse_list_reads(
+    plan: &BodyCompile<'_>,
+    covered: &mut [bool],
+    skipped: &mut [bool],
+) -> Vec<bool> {
+    let BodyCompile {
+        body,
+        program,
+        native,
+        entries,
+        ..
+    } = *plan;
+    let mut fused_list_reads = vec![false; body.code.len()];
+    for pc in 0..body.code.len().saturating_sub(1) {
+        let Op::ReadPath(
+            dst,
+            Operand {
+                place:
+                    Place {
+                        root: Root::Local(src),
+                        path,
+                    },
+                mode: OperandMode::Copy,
+            },
+        ) = body.code[pc]
+        else {
+            continue;
+        };
+        if native[pc]
+            && native[pc + 1]
+            && !covered[pc]
+            && !covered[pc + 1]
+            && !entries[pc + 1]
+            && list_index(program, path).is_some()
+            && body.code[pc + 1] == Op::Release(src)
+            && dst != src
+            && matches!(
+                unique_reaching_assignment(body, program, pc, src),
+                Some((
+                    _,
+                    Op::Load(
+                        _,
+                        Operand {
+                            place: Place { path: 0, .. },
+                            mode: OperandMode::Move
+                        }
+                    )
+                ))
+            )
+        {
+            fused_list_reads[pc] = true;
+            skipped[pc + 1] = true;
+            covered[pc] = true;
+            covered[pc + 1] = true;
+        }
+    }
+    fused_list_reads
+}
+
+fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
+    let BodyCompile {
+        body,
+        native,
+        entries,
+        ..
+    } = *plan;
+    let BodyAnalysis {
+        resumable,
+        guarded_entries,
+        fused,
+        ..
+    } = analysis;
+    let mut leaders: Vec<_> = entries
+        .iter()
+        .zip(guarded_entries)
+        .zip(resumable)
+        .map(|((entry, guarded), resumable)| *entry || *guarded || *resumable)
+        .collect();
+    if !leaders.is_empty() {
+        leaders[0] = true;
+    }
+    for (pc, op) in body.code.iter().copied().enumerate() {
+        match op {
+            Op::Jump(target) | Op::IncrementInt(_, target) => {
+                leaders[target as usize] = true;
+                if let Some(leader) = leaders.get_mut(pc + 1) {
+                    *leader = true;
+                }
+            }
+            Op::JumpIfFalse(_, target)
+            | Op::JumpIfTrue(_, target)
+            | Op::JumpIfIntGe(_, _, target) => {
+                leaders[target as usize] = true;
+                leaders[pc + 1] = true;
+            }
+            Op::Return(_) | Op::Panic(_) | Op::Unreachable => {
+                if let Some(leader) = leaders.get_mut(pc + 1) {
+                    *leader = true;
+                }
+            }
+            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..) => {
+                if let Some(leader) = leaders.get_mut(pc + 1) {
+                    *leader = true;
+                }
+            }
+            _ => {}
+        }
+        if !native[pc] {
+            leaders[pc] = true;
+            if let Some(leader) = leaders.get_mut(pc + 1) {
+                *leader = true;
+            }
+        }
+    }
+    for (pc, fused) in fused.tree_wrappers.iter().enumerate() {
+        if fused.is_some()
+            && let Some(continuation) = leaders.get_mut(pc + 3)
+        {
+            *continuation = true;
+        }
+    }
+    leaders
+}
+
+fn loop_headers(body: &Body) -> Vec<bool> {
+    let mut headers = vec![false; body.code.len()];
+    for (pc, op) in body.code.iter().copied().enumerate() {
+        if let Op::Jump(target)
+        | Op::IncrementInt(_, target)
+        | Op::JumpIfFalse(_, target)
+        | Op::JumpIfTrue(_, target)
+        | Op::JumpIfIntGe(_, _, target) = op
+            && target as usize <= pc
+        {
+            headers[target as usize] = true;
+        }
+    }
+    headers
+}
+
+fn iconst_value(function: &Function, value: Value) -> Option<i64> {
+    let dfg = &function.dfg;
+    match dfg.value_def(dfg.resolve_aliases(value)) {
+        ValueDef::Result(inst, 0) => match dfg.insts[inst] {
+            InstructionData::UnaryImm {
+                opcode: Opcode::Iconst,
+                imm,
+            } => Some(imm.bits()),
+            _ => None,
+        },
+        _ => None,
     }
 }
