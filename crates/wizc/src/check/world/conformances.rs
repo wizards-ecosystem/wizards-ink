@@ -1,9 +1,10 @@
 //! Interfaces and conformances as nominal facts
 //! ([ADR-0133](../../../../../docs/decisions/0133-an-interface-is-conformed-to-explicitly.md)).
 
+use super::signatures::{forwarded_effect_params, param_label};
 use super::type_lowering::{
-    BoundRequirement, LoweredTypePath, TypeBoundScope, TypeCheckMode, TypeLoweringDiagnostics,
-    TypeLoweringScope, push_bound_check, type_arity,
+    BoundRequirement, LoweredTypePath, TypeLoweringOutput, TypeLoweringScope, report_error,
+    type_arity,
 };
 use super::*;
 
@@ -314,6 +315,12 @@ pub(crate) enum Mismatch {
     Escapes(usize),
     /// The result the requirement expects here.
     Result(Ty),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum InterfaceBounds {
+    Allowed,
+    Refused,
 }
 
 /// Where a bound name is read, which decides what a name that is not an interface is told.
@@ -743,17 +750,14 @@ impl World {
 
 impl World {
     /// The interface bounds written on `generics`, the first of them type parameter `offset`.
-    #[expect(clippy::too_many_arguments)]
     pub(super) fn interface_bounds(
         &self,
         meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
         offset: u32,
         generics: &[ast::GenericParam],
-        allowed: bool,
-        diagnostics: &mut TransferredVec<Diagnostic>,
-        checks: &mut Vec<SignatureTypeCheck>,
-        check_capacity: &mut u64,
+        place: InterfaceBounds,
+        output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Vec<BoundWitness>, CompilerError> {
         let mut witnesses: Vec<BoundWitness> = bootstrap::materialize::vector(meter)?;
         let mut capacity = 0;
@@ -762,90 +766,12 @@ impl World {
             let param_index = meter.index(meter.add(offset as usize, index)?)?;
             for bound in &param.bounds {
                 meter.work(1)?;
-                let type_ref = scope.module.ty(*bound);
-                let span = type_ref.span;
-                let (segments, written) = match &type_ref.kind {
-                    ast::TypeRefKind::Missing => continue,
-                    ast::TypeRefKind::Path { segments, args } => (segments, args),
-                    _ => {
-                        diagnostics.error(
-                            meter,
-                            "unknown-trait",
-                            span,
-                            format_args!(
-                                "a bound names a derived trait or an interface, as `Name` or `module.Name`"
-                            ),
-                        )?;
-                        continue;
-                    }
-                };
-                if written.is_empty()
-                    && let [name] = segments.as_slice()
-                    && Trait::parse_in(meter.0, &name.text)?.is_some()
-                {
-                    continue;
-                }
-                let id = match self.named_bound(meter, scope.module_id, segments)? {
-                    Some(NamedBound::Interface(id)) => id,
-                    Some(other) => {
-                        self.report_bound_name(
-                            meter,
-                            other,
-                            segments,
-                            span,
-                            BoundSite::Bound,
-                            diagnostics,
-                        )?;
-                        continue;
-                    }
-                    None => {
-                        diagnostics.error(
-                            meter,
-                            "unknown-trait",
-                            span,
-                            format_args!(
-                                "a bound names a derived trait or an interface, as `Name` or `module.Name`"
-                            ),
-                        )?;
-                        continue;
-                    }
-                };
-                if !allowed {
-                    diagnostics.error(
-                        meter,
-                        "interface-bound-place",
-                        span,
-                        format_args!(
-                            "an interface bound goes on a function's or a conformance's type parameter, where a call can go through it; a type's or an interface's own parameters take derived traits only"
-                        ),
-                    )?;
-                    continue;
-                }
-                let Some(args) = self.interface_arguments(
-                    meter,
-                    scope,
-                    id,
-                    written,
-                    span,
-                    diagnostics,
-                    checks,
-                    check_capacity,
-                )?
+                let Some((id, args)) =
+                    self.written_interface_bound(meter, scope, *bound, place, output)?
                 else {
                     continue;
                 };
-                let mut repeated = false;
-                for witness in &witnesses {
-                    meter.work(1)?;
-                    if witness.param == param_index
-                        && witness.interface == id
-                        && equal_tys(meter, &witness.args, &args)?
-                    {
-                        repeated = true;
-                        break;
-                    }
-                }
-                if repeated {
+                if witness_repeats(meter, &witnesses, param_index, id, &args)? {
                     prepare_ty_vector_drop(&args, meter)?;
                     drop(args);
                     continue;
@@ -864,8 +790,96 @@ impl World {
         Ok(witnesses)
     }
 
+    pub(super) fn refuse_interface_bounds(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        generics: &[ast::GenericParam],
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<(), CompilerError> {
+        let refused =
+            self.interface_bounds(meter, scope, 0, generics, InterfaceBounds::Refused, output)?;
+        meter.work(1)?;
+        drop(refused);
+        Ok(())
+    }
+
+    /// The interface and its lowered arguments a bound names, when the bound is an interface bound that holds its place.
+    fn written_interface_bound(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        bound: ast::TypeId,
+        place: InterfaceBounds,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Option<(InterfaceId, Vec<Ty>)>, CompilerError> {
+        let type_ref = scope.module.ty(bound);
+        let span = type_ref.span;
+        let (segments, written) = match &type_ref.kind {
+            ast::TypeRefKind::Missing => return Ok(None),
+            ast::TypeRefKind::Path { segments, args } => (segments, args),
+            _ => {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "unknown-trait",
+                    span,
+                    format_args!(
+                        "a bound names a derived trait or an interface, as `Name` or `module.Name`"
+                    ),
+                )?;
+                return Ok(None);
+            }
+        };
+        if written.is_empty()
+            && let [name] = segments.as_slice()
+            && Trait::parse_in(meter.0, &name.text)?.is_some()
+        {
+            return Ok(None);
+        }
+        let id = match self.named_bound(meter, scope.module_id, segments)? {
+            Some(NamedBound::Interface(id)) => id,
+            Some(other) => {
+                self.report_bound_name(
+                    meter,
+                    other,
+                    segments,
+                    span,
+                    BoundSite::Bound,
+                    output.diagnostics,
+                )?;
+                return Ok(None);
+            }
+            None => {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "unknown-trait",
+                    span,
+                    format_args!(
+                        "a bound names a derived trait or an interface, as `Name` or `module.Name`"
+                    ),
+                )?;
+                return Ok(None);
+            }
+        };
+        if matches!(place, InterfaceBounds::Refused) {
+            report_error(
+                meter,
+                output.diagnostics,
+                "interface-bound-place",
+                span,
+                format_args!(
+                    "an interface bound goes on a function's or a conformance's type parameter, where a call can go through it; a type's or an interface's own parameters take derived traits only"
+                ),
+            )?;
+            return Ok(None);
+        }
+        let args = self.interface_arguments(meter, scope, id, written, span, output)?;
+        Ok(args.map(|args| (id, args)))
+    }
+
     /// Each requirement's signature, read with `Self` as the type parameter after the interface's own.
-    #[expect(clippy::too_many_arguments)]
     pub(super) fn interface_signatures(
         &self,
         meter: &Controlled<'_>,
@@ -873,9 +887,7 @@ impl World {
         module: &ast::Module,
         id: InterfaceId,
         def: &ast::InterfaceDef,
-        diagnostics: &mut TransferredVec<Diagnostic>,
-        checks: &mut Vec<SignatureTypeCheck>,
-        check_capacity: &mut u64,
+        output: &mut TypeLoweringOutput<'_>,
     ) -> Result<InterfaceUpdate, CompilerError> {
         let info = self.interface_info(id);
         let receiver = info.generics;
@@ -897,18 +909,7 @@ impl World {
             generics: &names,
             bounds: &bounds,
         };
-        let refused = self.interface_bounds(
-            meter,
-            scope,
-            0,
-            &def.generics,
-            false,
-            diagnostics,
-            checks,
-            check_capacity,
-        )?;
-        meter.work(1)?;
-        drop(refused);
+        self.refuse_interface_bounds(meter, scope, &def.generics, output)?;
         let mut requirements = bootstrap::materialize::vector(meter)?;
         let mut capacity = 0;
         for registered in &info.requirements {
@@ -922,15 +923,7 @@ impl World {
                 }
             }
             let written = written.expect("a registered requirement is written in its interface");
-            let signature = self.requirement_signature(
-                meter,
-                scope,
-                receiver,
-                written,
-                diagnostics,
-                checks,
-                check_capacity,
-            )?;
+            let signature = self.requirement_signature(meter, scope, receiver, written, output)?;
             meter.grow(&mut requirements, &mut capacity, 1)?;
             requirements.push(signature);
         }
@@ -941,7 +934,6 @@ impl World {
     }
 
     /// The conforming type's head, the interface instance, and the bounds a conformance's header declares.
-    #[expect(clippy::too_many_arguments)]
     pub(super) fn conformance_header(
         &self,
         meter: &Controlled<'_>,
@@ -949,9 +941,7 @@ impl World {
         module: &ast::Module,
         id: ConformanceId,
         def: &ast::ConformDef,
-        diagnostics: &mut TransferredVec<Diagnostic>,
-        checks: &mut Vec<SignatureTypeCheck>,
-        check_capacity: &mut u64,
+        output: &mut TypeLoweringOutput<'_>,
     ) -> Result<ConformanceUpdate, CompilerError> {
         let info = self.conformance_info(id);
         let scope = TypeLoweringScope {
@@ -960,127 +950,9 @@ impl World {
             generics: &info.generic_names,
             bounds: &info.bounds,
         };
-        for param in &def.generics {
-            meter.work(1)?;
-            let name = param.name.text.as_str();
-            let shadows = self.names_type(meter, module_id, name)? || {
-                meter.work(meter.add(1, name.len())?)?;
-                self.module(module_id).interfaces.contains_key(name)
-            };
-            if shadows {
-                diagnostics.error(
-                    meter,
-                    "conformance-target",
-                    param.name.span,
-                    format_args!(
-                        "this declares a type parameter named `{name}`: a conformance's parameters stand for its type's own, so it conforms the type for every argument, as in `conform List<T> to ...`"
-                    ),
-                )?;
-            }
-        }
-        let head = match (def.target.first(), def.target.last()) {
-            (Some(first), Some(last)) => {
-                let span = Span::new(first.span.start, last.span.end);
-                let mut args = bootstrap::materialize::vector(meter)?;
-                meter.grow(&mut args, &mut 0, info.generics as usize)?;
-                for index in 0..info.generics {
-                    args.push(bootstrap::materialize::leaf(meter, || Ty::Param(index))?);
-                }
-                let ty = self.lower_path_type_with(
-                    meter,
-                    scope,
-                    LoweredTypePath {
-                        segments: &def.target,
-                        args,
-                        span,
-                    },
-                    diagnostics,
-                    &mut TypeCheckMode::Deferred {
-                        checks,
-                        capacity: check_capacity,
-                    },
-                )?;
-                let mut head = Head::of(&ty);
-                if head.is_none() && !matches!(ty, Ty::Error) {
-                    diagnostics.error(
-                        meter,
-                        "conformance-target",
-                        span,
-                        format_args!(
-                            "a conformance names a struct, an enum, or a built-in type, followed by its own type parameters"
-                        ),
-                    )?;
-                }
-                meter.work(1)?;
-                let takes = ty.children().count();
-                if head.is_some() && takes != info.generics as usize {
-                    diagnostics.error(
-                        meter,
-                        "conformance-target",
-                        span,
-                        format_args!(
-                            "`{}` takes {takes} type parameters and this conformance declares {}: a conformance names its type followed by exactly the type's own parameters",
-                            last.text, info.generics
-                        ),
-                    )?;
-                    head = None;
-                }
-                prepare_ty_drop(&ty, meter)?;
-                drop(ty);
-                head
-            }
-            _ => None,
-        };
-        let interface_ref = module.ty(def.interface);
-        let span = interface_ref.span;
-        let found = match &interface_ref.kind {
-            ast::TypeRefKind::Missing => None,
-            ast::TypeRefKind::Path { segments, args } => {
-                match self.named_bound(meter, module_id, segments)? {
-                    Some(NamedBound::Interface(interface)) => self
-                        .interface_arguments(
-                            meter,
-                            scope,
-                            interface,
-                            args,
-                            span,
-                            diagnostics,
-                            checks,
-                            check_capacity,
-                        )?
-                        .map(|args| (interface, args)),
-                    Some(other) => {
-                        self.report_bound_name(
-                            meter,
-                            other,
-                            segments,
-                            span,
-                            BoundSite::Conformance,
-                            diagnostics,
-                        )?;
-                        None
-                    }
-                    None => {
-                        diagnostics.error(
-                            meter,
-                            "not-an-interface",
-                            span,
-                            format_args!("`conform` names an interface after `to`"),
-                        )?;
-                        None
-                    }
-                }
-            }
-            _ => {
-                diagnostics.error(
-                    meter,
-                    "not-an-interface",
-                    span,
-                    format_args!("`conform` names an interface after `to`"),
-                )?;
-                None
-            }
-        };
+        self.report_shadowing_parameters(meter, module_id, def, output.diagnostics)?;
+        let head = self.conformance_head(meter, scope, def, info.generics, output)?;
+        let found = self.conformed_interface(meter, scope, def, output)?;
         let (interface, args) = match found {
             Some((interface, args)) => (Some(interface), args),
             None => (None, bootstrap::materialize::vector(meter)?),
@@ -1090,10 +962,8 @@ impl World {
             scope,
             0,
             &def.generics,
-            true,
-            diagnostics,
-            checks,
-            check_capacity,
+            InterfaceBounds::Allowed,
+            output,
         )?;
         let mut implementations = bootstrap::materialize::vector(meter)?;
         if let Some(interface) = interface {
@@ -1113,6 +983,148 @@ impl World {
                 witnesses,
                 implementations,
             })
+        })
+    }
+
+    fn report_shadowing_parameters(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        def: &ast::ConformDef,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        for param in &def.generics {
+            meter.work(1)?;
+            let name = param.name.text.as_str();
+            let shadows = self.names_type(meter, module_id, name)? || {
+                meter.work(meter.add(1, name.len())?)?;
+                self.module(module_id).interfaces.contains_key(name)
+            };
+            if shadows {
+                report_error(
+                    meter,
+                    diagnostics,
+                    "conformance-target",
+                    param.name.span,
+                    format_args!(
+                        "this declares a type parameter named `{name}`: a conformance's parameters stand for its type's own, so it conforms the type for every argument, as in `conform List<T> to ...`"
+                    ),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn conformance_head(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        def: &ast::ConformDef,
+        generics: u32,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Option<Head>, CompilerError> {
+        match (def.target.first(), def.target.last()) {
+            (Some(first), Some(last)) => {
+                let span = Span::new(first.span.start, last.span.end);
+                let mut args = bootstrap::materialize::vector(meter)?;
+                meter.grow(&mut args, &mut 0, generics as usize)?;
+                for index in 0..generics {
+                    args.push(bootstrap::materialize::leaf(meter, || Ty::Param(index))?);
+                }
+                let ty = self.lower_path_type_with(
+                    meter,
+                    scope,
+                    LoweredTypePath {
+                        segments: &def.target,
+                        args,
+                        span,
+                    },
+                    output,
+                )?;
+                let mut head = Head::of(&ty);
+                if head.is_none() && !matches!(ty, Ty::Error) {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "conformance-target",
+                        span,
+                        format_args!(
+                            "a conformance names a struct, an enum, or a built-in type, followed by its own type parameters"
+                        ),
+                    )?;
+                }
+                meter.work(1)?;
+                let takes = ty.children().count();
+                if head.is_some() && takes != generics as usize {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "conformance-target",
+                        span,
+                        format_args!(
+                            "`{}` takes {takes} type parameters and this conformance declares {}: a conformance names its type followed by exactly the type's own parameters",
+                            last.text, generics
+                        ),
+                    )?;
+                    head = None;
+                }
+                prepare_ty_drop(&ty, meter)?;
+                drop(ty);
+                Ok(head)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    fn conformed_interface(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        def: &ast::ConformDef,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Option<(InterfaceId, Vec<Ty>)>, CompilerError> {
+        let interface_ref = scope.module.ty(def.interface);
+        let span = interface_ref.span;
+        Ok(match &interface_ref.kind {
+            ast::TypeRefKind::Missing => None,
+            ast::TypeRefKind::Path { segments, args } => {
+                match self.named_bound(meter, scope.module_id, segments)? {
+                    Some(NamedBound::Interface(interface)) => self
+                        .interface_arguments(meter, scope, interface, args, span, output)?
+                        .map(|args| (interface, args)),
+                    Some(other) => {
+                        self.report_bound_name(
+                            meter,
+                            other,
+                            segments,
+                            span,
+                            BoundSite::Conformance,
+                            output.diagnostics,
+                        )?;
+                        None
+                    }
+                    None => {
+                        report_error(
+                            meter,
+                            output.diagnostics,
+                            "not-an-interface",
+                            span,
+                            format_args!("`conform` names an interface after `to`"),
+                        )?;
+                        None
+                    }
+                }
+            }
+            _ => {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "not-an-interface",
+                    span,
+                    format_args!("`conform` names an interface after `to`"),
+                )?;
+                None
+            }
         })
     }
 
@@ -1138,8 +1150,9 @@ impl World {
             }
         }
         match found {
-            None => diagnostics.error(
+            None => report_error(
                 meter,
+                diagnostics,
                 "unknown-requirement",
                 def.name.span,
                 format_args!(
@@ -1147,8 +1160,9 @@ impl World {
                     info.name, def.name.text
                 ),
             ),
-            Some(index) if update.implementations[index].is_some() => diagnostics.error(
+            Some(index) if update.implementations[index].is_some() => report_error(
                 meter,
+                diagnostics,
                 "duplicate-implementation",
                 def.name.span,
                 format_args!(
@@ -1177,8 +1191,9 @@ impl World {
         for (index, implementation) in update.implementations.iter().enumerate() {
             meter.work(1)?;
             if implementation.is_none() {
-                diagnostics.error(
+                report_error(
                     meter,
+                    diagnostics,
                     "missing-requirement",
                     span,
                     format_args!(
@@ -1298,21 +1313,24 @@ impl World {
         drop(written);
         match found {
             NamedBound::Interface(_) => unreachable!("an interface is not reported"),
-            NamedBound::Private => diagnostics.error(
+            NamedBound::Private => report_error(
                 meter,
+                diagnostics,
                 "private-item",
                 span,
                 format_args!("`{path}` is private: mark it `pub` to use it here"),
             ),
             NamedBound::Trait => match site {
-                BoundSite::Bound => diagnostics.error(
+                BoundSite::Bound => report_error(
                     meter,
+                    diagnostics,
                     "type-arity",
                     span,
                     format_args!("`{path}` is a derived trait and takes no type arguments"),
                 ),
-                BoundSite::Conformance => diagnostics.error(
+                BoundSite::Conformance => report_error(
                     meter,
+                    diagnostics,
                     "not-an-interface",
                     span,
                     format_args!(
@@ -1321,16 +1339,18 @@ impl World {
                 ),
             },
             NamedBound::Type => match site {
-                BoundSite::Bound => diagnostics.error(
+                BoundSite::Bound => report_error(
                     meter,
+                    diagnostics,
                     "not-an-interface",
                     span,
                     format_args!(
                         "`{path}` is a type, not an interface: a bound names a derived trait or an interface"
                     ),
                 ),
-                BoundSite::Conformance => diagnostics.error(
+                BoundSite::Conformance => report_error(
                     meter,
+                    diagnostics,
                     "not-an-interface",
                     span,
                     format_args!(
@@ -1338,23 +1358,26 @@ impl World {
                     ),
                 ),
             },
-            NamedBound::NoModule => diagnostics.error(
+            NamedBound::NoModule => report_error(
                 meter,
+                diagnostics,
                 "unknown-module",
                 span,
                 format_args!("`{}` is not an imported module", segments[0].text),
             ),
             NamedBound::Missing => match site {
-                BoundSite::Bound => diagnostics.error(
+                BoundSite::Bound => report_error(
                     meter,
+                    diagnostics,
                     "unknown-trait",
                     span,
                     format_args!(
                         "no trait or interface `{path}`: v0.2 derives Show, Eq, Ord, Hash, and Data structurally, and a program declares an interface with `interface`"
                     ),
                 ),
-                BoundSite::Conformance => diagnostics.error(
+                BoundSite::Conformance => report_error(
                     meter,
+                    diagnostics,
                     "unknown-trait",
                     span,
                     format_args!("no interface `{path}` is declared or imported here"),
@@ -1367,7 +1390,6 @@ impl World {
     }
 
     /// `interface<written>` lowered in `scope`, when the arguments fit it.
-    #[expect(clippy::too_many_arguments)]
     fn interface_arguments(
         &self,
         meter: &Controlled<'_>,
@@ -1375,16 +1397,13 @@ impl World {
         id: InterfaceId,
         written: &[ast::TypeId],
         span: Span,
-        diagnostics: &mut TransferredVec<Diagnostic>,
-        checks: &mut Vec<SignatureTypeCheck>,
-        check_capacity: &mut u64,
+        output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Option<Vec<Ty>>, CompilerError> {
         let mut args = bootstrap::materialize::vector(meter)?;
         let mut capacity = 0;
         for arg in written {
             meter.work(1)?;
-            let ty =
-                self.lower_signature_type(meter, scope, *arg, diagnostics, checks, check_capacity)?;
+            let ty = self.lower_signature_type(meter, scope, *arg, output)?;
             meter.grow(&mut args, &mut capacity, 1)?;
             args.push(ty);
         }
@@ -1395,7 +1414,7 @@ impl World {
             info.generics as usize,
             &info.name,
             span,
-            diagnostics,
+            output.diagnostics,
         )? {
             prepare_ty_vector_drop(&args, meter)?;
             drop(args);
@@ -1404,15 +1423,11 @@ impl World {
         for (arg, wanted) in args.iter().zip(&info.bounds) {
             for &trait_ in wanted {
                 meter.work(1)?;
-                push_bound_check(
+                output.require_bound(
                     meter,
-                    checks,
-                    check_capacity,
+                    self,
                     BoundRequirement {
-                        scope: TypeBoundScope {
-                            module_id: scope.module_id,
-                            bounds: scope.bounds,
-                        },
+                        scope: scope.bound_scope(),
                         arg,
                         wanted: trait_,
                         owner: &info.name,
@@ -1424,20 +1439,18 @@ impl World {
         Ok(Some(args))
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn requirement_signature(
         &self,
         meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
         receiver: u32,
         written: &ast::Requirement,
-        diagnostics: &mut TransferredVec<Diagnostic>,
-        checks: &mut Vec<SignatureTypeCheck>,
-        check_capacity: &mut u64,
+        output: &mut TypeLoweringOutput<'_>,
     ) -> Result<RequirementSignature, CompilerError> {
         if let Some(first) = written.generics.first() {
-            diagnostics.error(
+            report_error(
                 meter,
+                output.diagnostics,
                 "generic-requirement",
                 first.name.span,
                 format_args!(
@@ -1470,29 +1483,13 @@ impl World {
                 bounds: &bounds,
                 ..scope
             };
-            let signature = self.requirement_types(
-                meter,
-                widened,
-                receiver,
-                written,
-                diagnostics,
-                checks,
-                check_capacity,
-            );
+            let signature = self.requirement_types(meter, widened, receiver, written, output);
             prepare_texts_drop(&names, meter)?;
             prepare_bounds_drop(&bounds, meter)?;
             drop((names, bounds));
             return signature;
         }
-        self.requirement_types(
-            meter,
-            scope,
-            receiver,
-            written,
-            diagnostics,
-            checks,
-            check_capacity,
-        )
+        self.requirement_types(meter, scope, receiver, written, output)
     }
 
     /// Whether `name` is a built-in type or a type `module_id` can name.
@@ -1512,33 +1509,23 @@ impl World {
         Ok(self.module(module_id).types.contains_key(name))
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn requirement_types(
         &self,
         meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
         receiver: u32,
         written: &ast::Requirement,
-        diagnostics: &mut TransferredVec<Diagnostic>,
-        checks: &mut Vec<SignatureTypeCheck>,
-        check_capacity: &mut u64,
+        output: &mut TypeLoweringOutput<'_>,
     ) -> Result<RequirementSignature, CompilerError> {
         let mut params = bootstrap::materialize::vector(meter)?;
         let mut capacity = 0;
         for param in &written.params {
             meter.work(1)?;
-            let ty = self.lower_parameter_type(
-                meter,
-                scope,
-                param.ty,
-                param.inout,
-                diagnostics,
-                checks,
-                check_capacity,
-            )?;
+            let ty = self.lower_parameter_type(meter, scope, param.ty, param.inout, output)?;
             if let Some(default) = param.default {
-                diagnostics.error(
+                report_error(
                     meter,
+                    output.diagnostics,
                     "requirement-default",
                     scope.module.expr(default).span,
                     format_args!(
@@ -1547,15 +1534,7 @@ impl World {
                 )?;
             }
             let pattern = scope.module.pat(param.pattern);
-            let label = match &pattern.kind {
-                ast::PatKind::Path {
-                    segments,
-                    args: None,
-                } if segments.len() == 1 => {
-                    Some(bootstrap::materialize::text(meter, &segments[0].text)?)
-                }
-                _ => None,
-            };
+            let label = param_label(meter, pattern)?;
             let lent = matches!(ty, Ty::Fn(..));
             let value = bootstrap::materialize::record(meter, || {
                 Ok(ParamSig {
@@ -1581,8 +1560,9 @@ impl World {
             None => false,
         };
         if !receives && self.json_module != Some(scope.module_id) {
-            diagnostics.error(
+            report_error(
                 meter,
+                output.diagnostics,
                 "requirement-receiver",
                 written.name.span,
                 format_args!(
@@ -1591,24 +1571,14 @@ impl World {
                 ),
             )?;
         }
-        let ret = match written.ret {
-            Some(ty) => {
-                self.lower_signature_type(meter, scope, ty, diagnostics, checks, check_capacity)?
-            }
-            None => bootstrap::materialize::tuple(meter, bootstrap::materialize::vector(meter)?)?,
-        };
-        let declared_effects =
-            self.resolve_uses_with(meter, scope.module_id, written.uses.as_ref(), diagnostics)?;
-        let mut effect_params = bootstrap::materialize::vector(meter)?;
-        let mut effect_capacity = 0;
-        for (index, param) in params.iter().enumerate() {
-            if !matches!(param.ty, Ty::Fn(_, _, Row::Forwarded)) {
-                continue;
-            }
-            let value = bootstrap::materialize::record(meter, || meter.index(index))?;
-            meter.grow(&mut effect_params, &mut effect_capacity, 1)?;
-            effect_params.push(value);
-        }
+        let ret = self.lower_return_type(meter, scope, written.ret, output)?;
+        let declared_effects = self.resolve_uses_with(
+            meter,
+            scope.module_id,
+            written.uses.as_ref(),
+            output.diagnostics,
+        )?;
+        let effect_params = forwarded_effect_params(meter, &params)?;
         bootstrap::materialize::record(meter, || {
             Ok(RequirementSignature {
                 params,
@@ -1961,6 +1931,25 @@ fn unsettled<M: Producer>(meter: &M, ty: Option<&Ty>, args: &[Ty]) -> Result<boo
             meter.work(1)?;
             meter.grow(&mut pending, &mut capacity, 1)?;
             pending.push(child);
+        }
+    }
+    Ok(false)
+}
+
+fn witness_repeats(
+    meter: &Controlled<'_>,
+    witnesses: &[BoundWitness],
+    param: u32,
+    interface: InterfaceId,
+    args: &[Ty],
+) -> Result<bool, CompilerError> {
+    for witness in witnesses {
+        meter.work(1)?;
+        if witness.param == param
+            && witness.interface == interface
+            && equal_tys(meter, &witness.args, args)?
+        {
+            return Ok(true);
         }
     }
     Ok(false)

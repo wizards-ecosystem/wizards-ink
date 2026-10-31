@@ -3,13 +3,15 @@ use std::collections::HashSet;
 
 use crate::ast;
 use crate::check::effects::{self, EffectSet};
+use crate::check::transaction::TransferredVec;
 use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::check::types::{FnId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
+use crate::diagnostics::Diagnostic;
 
-use super::type_lowering::TypeLoweringDiagnostics;
+use super::type_lowering::report_error;
 use super::{DeterminismRequirement, World, builtin_determinism, builtin_effects};
 use super::{STD_MODULES, bootstrap, dotted_text, joined_text};
 
@@ -306,13 +308,13 @@ impl World {
 
 impl World {
     /// A written `uses` clause, resolved against the declared effect forest.
-    pub(super) fn resolve_uses_with<M: Producer, D: TypeLoweringDiagnostics<M>>(
+    pub(super) fn resolve_uses_with(
         &self,
-        meter: &M,
+        meter: &Controlled<'_>,
         module_id: ModuleId,
         clause: Option<&ast::UsesClause>,
-        diagnostics: &mut D,
-    ) -> Result<EffectSet, M::Error> {
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<EffectSet, CompilerError> {
         let mut set = EffectSet::new_for(meter)?;
         let Some(clause) = clause else { return Ok(set) };
         for path in &clause.effects {
@@ -332,8 +334,9 @@ impl World {
                         .map(|m| self.module(m).name.as_str())
                         .unwrap_or_default();
                     let declared_path = self.effects.path(id);
-                    diagnostics.error(
+                    report_error(
                         meter,
+                        diagnostics,
                         "private-effect",
                         path.span,
                         format_args!(
@@ -345,8 +348,9 @@ impl World {
                 Some(id) => {
                     set.insert_for(meter, id)?;
                 }
-                None => diagnostics.error(
+                None => report_error(
                     meter,
+                    diagnostics,
                     "unknown-effect",
                     path.span,
                     format_args!(

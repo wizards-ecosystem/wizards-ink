@@ -1,4 +1,8 @@
-use super::bootstrap::materialize::{BootstrapProducer, function, leaf, nominal, tuple, vector};
+use crate::check::transaction::copy::BeforeImage;
+use crate::compiler_control::materialize::{RetirementPermit, text_eq};
+
+use super::bootstrap::materialize::{function, leaf, nominal, tuple, vector};
+use super::conformances::InterfaceBounds;
 use super::*;
 
 enum Step {
@@ -166,6 +170,15 @@ pub(super) struct TypeLoweringScope<'module> {
     pub(super) bounds: &'module [TraitSet],
 }
 
+impl<'module> TypeLoweringScope<'module> {
+    pub(super) fn bound_scope(&self) -> TypeBoundScope<'module> {
+        TypeBoundScope {
+            module_id: self.module_id,
+            bounds: self.bounds,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct TypeBoundScope<'bounds> {
     pub(super) module_id: ModuleId,
@@ -203,102 +216,26 @@ struct TypeApplication {
     span: Span,
 }
 
-pub(super) trait TypeLoweringDiagnostics<M: Producer> {
-    fn error(
-        &mut self,
-        meter: &M,
-        code: &'static str,
-        span: Span,
-        message: std::fmt::Arguments<'_>,
-    ) -> Result<(), M::Error>;
-
-    fn require_bound(
-        &mut self,
-        meter: &M,
-        world: &World,
-        requirement: BoundRequirement<'_>,
-    ) -> Result<(), M::Error>;
-
-    fn require_hashable(
-        &mut self,
-        meter: &M,
-        world: &World,
-        requirement: HashableRequirement<'_>,
-    ) -> Result<(), M::Error>;
+pub(super) struct TypeLoweringOutput<'output> {
+    pub(super) diagnostics: &'output mut TransferredVec<Diagnostic>,
+    pub(super) checks: TypeCheckMode<'output>,
 }
 
-impl<M: Producer> TypeLoweringDiagnostics<M> for Vec<Diagnostic> {
-    fn error(
-        &mut self,
-        _meter: &M,
-        code: &'static str,
-        span: Span,
-        message: std::fmt::Arguments<'_>,
-    ) -> Result<(), M::Error> {
-        self.push(Diagnostic::error(code, span, message.to_string()));
-        Ok(())
-    }
-
-    fn require_bound(
-        &mut self,
-        _meter: &M,
-        world: &World,
-        requirement: BoundRequirement<'_>,
-    ) -> Result<(), M::Error> {
-        world.require_type_bound(requirement, self);
-        Ok(())
-    }
-
-    fn require_hashable(
-        &mut self,
-        _meter: &M,
-        world: &World,
-        requirement: HashableRequirement<'_>,
-    ) -> Result<(), M::Error> {
-        match requirement.position {
-            HashablePosition::MapKey => world.require_hashable_key(
-                requirement.from,
-                requirement.ty,
-                requirement.bounds,
-                requirement.names,
-                requirement.span,
-                self,
-            ),
-            HashablePosition::SetElement => world.require_hashable_set_element(
-                requirement.from,
-                requirement.ty,
-                requirement.bounds,
-                requirement.names,
-                requirement.span,
-                self,
-            ),
-        }
-        Ok(())
-    }
-}
-
-impl TypeLoweringDiagnostics<Controlled<'_>> for TransferredVec<Diagnostic> {
-    fn error(
-        &mut self,
-        meter: &Controlled<'_>,
-        code: &'static str,
-        span: Span,
-        message: std::fmt::Arguments<'_>,
-    ) -> Result<(), CompilerError> {
-        let diagnostic = retire::diagnostic(meter.0, Severity::Error, code, span, message)?;
-        self.push(meter.0, diagnostic)
-    }
-
-    fn require_bound(
+impl TypeLoweringOutput<'_> {
+    pub(super) fn require_bound(
         &mut self,
         meter: &Controlled<'_>,
         world: &World,
         requirement: BoundRequirement<'_>,
     ) -> Result<(), CompilerError> {
-        if let Some(diagnostic) = world.require_type_bound_in(meter.0, requirement)? {
-            self.push(meter.0, diagnostic)?;
+        match &mut self.checks {
+            TypeCheckMode::Immediate => {
+                world.report_missing_bound(meter, requirement, self.diagnostics)
+            }
+            TypeCheckMode::Deferred { checks, capacity } => {
+                push_bound_check(meter, checks, capacity, requirement)
+            }
         }
-        Ok(())
     }
 
     fn require_hashable(
@@ -307,23 +244,26 @@ impl TypeLoweringDiagnostics<Controlled<'_>> for TransferredVec<Diagnostic> {
         world: &World,
         requirement: HashableRequirement<'_>,
     ) -> Result<(), CompilerError> {
-        if let Some(diagnostic) = world.require_hashable_in(meter.0, requirement)? {
-            self.push(meter.0, diagnostic)?;
+        match &mut self.checks {
+            TypeCheckMode::Immediate => {
+                world.report_unhashable(meter, requirement, self.diagnostics)
+            }
+            TypeCheckMode::Deferred { checks, capacity } => {
+                push_hashable_check(meter, checks, capacity, requirement)
+            }
         }
-        Ok(())
     }
 }
 
 impl World {
-    pub(super) fn lower_type_with<M: BootstrapProducer, D: TypeLoweringDiagnostics<M>>(
+    fn lower_type_with(
         &self,
-        meter: &M,
+        meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
         ty: ast::TypeId,
-        diagnostics: &mut D,
-        checks: &mut TypeCheckMode<'_>,
-        bare_row: &mut dyn FnMut() -> Result<Row, M::Error>,
-    ) -> Result<Ty, M::Error> {
+        output: &mut TypeLoweringOutput<'_>,
+        bare_row: &mut dyn FnMut() -> Result<Row, CompilerError>,
+    ) -> Result<Ty, CompilerError> {
         let mut lowering = Lowering::new(meter, ty)?;
         while !lowering.pending.is_empty() {
             meter.work(1)?;
@@ -337,11 +277,11 @@ impl World {
                             let value = leaf(meter, || Ty::Error)?;
                             lowering.value(meter, value)?;
                         }
-                        ast::TypeRefKind::Tuple(elems) => {
+                        ast::TypeRefKind::Tuple(elements) => {
                             let start = lowering.values.len();
                             lowering.step(meter, Step::Finish(id, start))?;
-                            for elem in elems.iter().rev() {
-                                lowering.step(meter, Step::Enter(*elem))?;
+                            for element in elements.iter().rev() {
+                                lowering.step(meter, Step::Enter(*element))?;
                             }
                         }
                         ast::TypeRefKind::Optional(inner) => {
@@ -382,7 +322,7 @@ impl World {
                                     meter,
                                     scope.module_id,
                                     clause,
-                                    diagnostics,
+                                    output.diagnostics,
                                 )?),
                             };
                             function(meter, lowering.tail(meter, start)?, ret, row)?
@@ -395,8 +335,7 @@ impl World {
                                 args: lowering.tail(meter, start)?,
                                 span: type_ref.span,
                             },
-                            diagnostics,
-                            checks,
+                            output,
                         )?,
                         ast::TypeRefKind::Missing => unreachable!("missing types finish on entry"),
                     };
@@ -412,13 +351,13 @@ impl World {
     }
 
     /// A function type's written row, held to the one canonical spelling a `uses` clause has.
-    fn lower_row_with<M: BootstrapProducer, D: TypeLoweringDiagnostics<M>>(
+    fn lower_row_with(
         &self,
-        meter: &M,
+        meter: &Controlled<'_>,
         module_id: ModuleId,
         clause: &ast::UsesClause,
-        diagnostics: &mut D,
-    ) -> Result<EffectRow, M::Error> {
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<EffectRow, CompilerError> {
         let set = self.resolve_uses_with(meter, module_id, Some(clause), diagnostics)?;
         let canonical = self.effects.canonical_for(meter, &set)?;
         let spelled = self.effects.render_for(meter, &canonical, false)?;
@@ -443,8 +382,9 @@ impl World {
             } else {
                 format!("uses {spelled}")
             };
-            diagnostics.error(
+            report_error(
                 meter,
+                diagnostics,
                 "uncanonical-effects",
                 clause.span,
                 format_args!("a row has one spelling, sorted and rolled up: write `{shown}`"),
@@ -590,33 +530,11 @@ impl World {
         leading_witnesses: &[BoundWitness],
         function: &ast::RejectedFunction,
     ) -> Result<(RejectedSignature, Transferred<Vec<Diagnostic>>), CompilerError> {
-        use crate::check::transaction::copy::BeforeImage;
-        use crate::compiler_control::materialize::{RetirementPermit, text_eq};
-
         let meter = Controlled(budget);
         let mut diagnostics = TransferredVec::new(budget)?;
         let owner = RetirementPermit::new(budget, 1)?;
         let signature = owner.try_create(|| {
-            let mut names = bootstrap::materialize::vector(&meter)?;
-            let mut name_capacity = 0;
-            for name in leading_names {
-                meter.work(1)?;
-                let name = bootstrap::materialize::text_record(&meter, name)?;
-                meter.grow(&mut names, &mut name_capacity, 1)?;
-                names.push(name);
-            }
-            for generic in &function.generics {
-                meter.work(1)?;
-                for name in names.iter_mut().take(leading_names.len()) {
-                    if text_eq(budget, name, &generic.name.text)? {
-                        meter.work(1)?;
-                        name.clear();
-                    }
-                }
-                let name = bootstrap::materialize::text_record(&meter, &generic.name.text)?;
-                meter.grow(&mut names, &mut name_capacity, 1)?;
-                names.push(name);
-            }
+            let names = rejected_generic_names(&meter, leading_names, &function.generics)?;
             let bounds = declarations::resolve_bounds_after_with(
                 &meter,
                 module,
@@ -631,58 +549,30 @@ impl World {
             };
             let mut checks = bootstrap::materialize::vector(&meter)?;
             let mut check_capacity = 0;
-            let mut witnesses = bootstrap::materialize::vector(&meter)?;
-            let mut witness_capacity = 0;
-            for witness in leading_witnesses {
-                meter.work(1)?;
-                let witness = witness.copy_in(budget)?;
-                meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
-                witnesses.push(witness);
-            }
-            let own = self.interface_bounds(
+            let mut output = TypeLoweringOutput {
+                diagnostics: &mut diagnostics,
+                checks: TypeCheckMode::Deferred {
+                    checks: &mut checks,
+                    capacity: &mut check_capacity,
+                },
+            };
+            let witnesses = self.rejected_witnesses(
                 &meter,
                 scope,
-                meter.index(leading_names.len())?,
+                leading_witnesses,
                 &function.generics,
-                true,
-                &mut diagnostics,
-                &mut checks,
-                &mut check_capacity,
+                &mut output,
             )?;
-            for witness in own {
-                meter.work(1)?;
-                meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
-                witnesses.push(witness);
-            }
             let mut params = bootstrap::materialize::vector(&meter)?;
             let mut param_capacity = 0;
             for param in &function.params {
                 meter.work(1)?;
-                let ty = self.lower_parameter_type(
-                    &meter,
-                    scope,
-                    param.ty,
-                    param.inout,
-                    &mut diagnostics,
-                    &mut checks,
-                    &mut check_capacity,
-                )?;
+                let ty =
+                    self.lower_parameter_type(&meter, scope, param.ty, param.inout, &mut output)?;
                 meter.grow(&mut params, &mut param_capacity, 1)?;
                 params.push(ty);
             }
-            let ret = match function.ret {
-                Some(ty) => self.lower_signature_type(
-                    &meter,
-                    scope,
-                    ty,
-                    &mut diagnostics,
-                    &mut checks,
-                    &mut check_capacity,
-                )?,
-                None => {
-                    bootstrap::materialize::tuple(&meter, bootstrap::materialize::vector(&meter)?)?
-                }
-            };
+            let ret = self.lower_return_type(&meter, scope, function.ret, &mut output)?;
             let uses = self.resolve_uses_with(
                 &meter,
                 module_id,
@@ -727,8 +617,10 @@ impl World {
                 bounds,
             },
             ty,
-            &mut diagnostics,
-            &mut TypeCheckMode::Immediate,
+            &mut TypeLoweringOutput {
+                diagnostics: &mut diagnostics,
+                checks: TypeCheckMode::Immediate,
+            },
             bare_row,
         );
         match lowered {
@@ -745,48 +637,39 @@ impl World {
         }
     }
 
-    pub(super) fn lower_signature_type<
-        M: bootstrap::materialize::BootstrapProducer,
-        D: TypeLoweringDiagnostics<M>,
-    >(
+    pub(super) fn lower_signature_type(
         &self,
-        meter: &M,
+        meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
         ty: ast::TypeId,
-        diagnostics: &mut D,
-        checks: &mut Vec<SignatureTypeCheck>,
-        check_capacity: &mut u64,
-    ) -> Result<Ty, M::Error> {
-        self.lower_type_with(
-            meter,
-            scope,
-            ty,
-            diagnostics,
-            &mut TypeCheckMode::Deferred {
-                checks,
-                capacity: check_capacity,
-            },
-            &mut || Ok(Row::free()),
-        )
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        self.lower_type_with(meter, scope, ty, output, &mut || Ok(Row::free()))
+    }
+
+    pub(super) fn lower_return_type(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        ret: Option<ast::TypeId>,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        match ret {
+            Some(ty) => self.lower_signature_type(meter, scope, ty, output),
+            None => tuple(meter, vector(meter)?),
+        }
     }
 
     /// A bare function type at the top of a parameter forwards what the argument does; an `inout` parameter's row is fixed like any stored one.
-    #[expect(clippy::too_many_arguments)]
-    pub(super) fn lower_parameter_type<
-        M: bootstrap::materialize::BootstrapProducer,
-        D: TypeLoweringDiagnostics<M>,
-    >(
+    pub(super) fn lower_parameter_type(
         &self,
-        meter: &M,
+        meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
         ty: ast::TypeId,
         inout: bool,
-        diagnostics: &mut D,
-        checks: &mut Vec<SignatureTypeCheck>,
-        check_capacity: &mut u64,
-    ) -> Result<Ty, M::Error> {
-        let mut lowered =
-            self.lower_signature_type(meter, scope, ty, diagnostics, checks, check_capacity)?;
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        let mut lowered = self.lower_signature_type(meter, scope, ty, output)?;
         meter.work(1)?;
         if let (false, ast::TypeRefKind::Fn { uses: None, .. }, Ty::Fn(_, _, row)) =
             (inout, &scope.module.ty(ty).kind, &mut lowered)
@@ -796,316 +679,395 @@ impl World {
         Ok(lowered)
     }
 
-    pub(super) fn lower_path_type_with<
-        M: bootstrap::materialize::BootstrapProducer,
-        D: TypeLoweringDiagnostics<M>,
-    >(
+    pub(super) fn lower_path_type_with(
         &self,
-        meter: &M,
+        meter: &Controlled<'_>,
         scope: TypeLoweringScope<'_>,
         path: LoweredTypePath<'_>,
-        diagnostics: &mut D,
-        checks: &mut TypeCheckMode<'_>,
-    ) -> Result<Ty, M::Error> {
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
         let LoweredTypePath {
             segments,
             args,
             span,
         } = path;
-        let TypeLoweringScope {
-            module_id,
-            generics,
-            bounds,
-            ..
-        } = scope;
         match segments {
             [single] => {
-                let name = single.text.as_str();
-                if let Some(index) = generics.iter().position(|generic| generic == name) {
-                    if !args.is_empty() {
-                        diagnostics.error(
-                            meter,
-                            "type-arity",
-                            span,
-                            format_args!("type parameter `{name}` takes no arguments"),
-                        )?;
-                    }
-                    prepare_ty_vector_drop(&args, meter)?;
-                    return bootstrap::materialize::leaf(meter, || Ty::Param(index as u32));
-                }
-                let leaf = match name {
-                    "Float" => Some(Ty::Float),
-                    "Bool" => Some(Ty::Bool),
-                    "String" => Some(Ty::Str),
-                    "Bytes" => Some(Ty::Bytes),
-                    _ => IntKind::named(name)
-                        .map(Ty::integer)
-                        .or_else(|| FloatKind::named(name).map(Ty::Raw)),
-                };
-                if let Some(ty) = leaf {
-                    prepare_ty_vector_drop(&args, meter)?;
-                    return bootstrap::materialize::leaf(meter, || ty);
-                }
-                match name {
-                    "Range" | "Caps" | "Utf8Error" => {
-                        if !type_arity(meter, args.len(), 0, name, span, diagnostics)? {
-                            return invalid_type(meter, args);
-                        }
-                        let id = match name {
-                            "Range" => self.range,
-                            "Caps" => self.caps,
-                            _ => self.utf8_error,
-                        };
-                        return bootstrap::materialize::nominal(meter, id, args, Ty::Struct);
-                    }
-                    "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => {
-                        if !type_arity(meter, args.len(), 1, name, span, diagnostics)? {
-                            return invalid_type(meter, args);
-                        }
-                        meter.work(1)?;
-                        let value = args.into_iter().next().expect("one type argument");
-                        let wanted = match name {
-                            "Heap" => Some(Trait::Ord),
-                            "Task" | "Channel" => Some(Trait::Transfer),
-                            _ => None,
-                        };
-                        if let Some(wanted) = wanted {
-                            match checks {
-                                TypeCheckMode::Immediate => diagnostics.require_bound(
-                                    meter,
-                                    self,
-                                    BoundRequirement {
-                                        scope: TypeBoundScope { module_id, bounds },
-                                        arg: &value,
-                                        wanted,
-                                        owner: name,
-                                        span,
-                                    },
-                                )?,
-                                TypeCheckMode::Deferred { checks, capacity } => {
-                                    push_bound_check(
-                                        meter,
-                                        checks,
-                                        capacity,
-                                        BoundRequirement {
-                                            scope: TypeBoundScope { module_id, bounds },
-                                            arg: &value,
-                                            wanted,
-                                            owner: name,
-                                            span,
-                                        },
-                                    )?;
-                                }
-                            }
-                        } else if name == "Set" {
-                            match checks {
-                                TypeCheckMode::Immediate => diagnostics.require_hashable(
-                                    meter,
-                                    self,
-                                    HashableRequirement {
-                                        from: module_id,
-                                        ty: &value,
-                                        bounds,
-                                        names: generics,
-                                        span,
-                                        position: HashablePosition::SetElement,
-                                    },
-                                )?,
-                                TypeCheckMode::Deferred { checks, capacity } => {
-                                    push_set_check(
-                                        meter, checks, capacity, &value, bounds, generics, span,
-                                    )?;
-                                }
-                            }
-                        }
-                        let make = match name {
-                            "List" => Ty::List,
-                            "Set" => Ty::Set,
-                            "Deque" => Ty::Deque,
-                            "Heap" => Ty::Heap,
-                            "Task" => Ty::Task,
-                            "Channel" => Ty::Chan,
-                            _ => unreachable!(),
-                        };
-                        return bootstrap::materialize::unary(meter, value, make);
-                    }
-                    "Map" => {
-                        if !type_arity(meter, args.len(), 2, "Map", span, diagnostics)? {
-                            return invalid_type(meter, args);
-                        }
-                        meter.work(1)?;
-                        let mut values = args.into_iter();
-                        let key = values.next().expect("a map key");
-                        let value = values.next().expect("a map value");
-                        match checks {
-                            TypeCheckMode::Immediate => diagnostics.require_hashable(
-                                meter,
-                                self,
-                                HashableRequirement {
-                                    from: module_id,
-                                    ty: &key,
-                                    bounds,
-                                    names: generics,
-                                    span,
-                                    position: HashablePosition::MapKey,
-                                },
-                            )?,
-                            TypeCheckMode::Deferred { checks, capacity } => {
-                                push_map_check(
-                                    meter, checks, capacity, &key, bounds, generics, span,
-                                )?;
-                            }
-                        }
-                        return bootstrap::materialize::map(meter, key, value);
-                    }
-                    "Option" | "Result" | "Desc" | "ParseError" => {
-                        let expected = match name {
-                            "Option" | "Desc" => 1,
-                            "Result" => 2,
-                            "ParseError" => 0,
-                            _ => unreachable!(),
-                        };
-                        if !type_arity(meter, args.len(), expected, name, span, diagnostics)? {
-                            return invalid_type(meter, args);
-                        }
-                        let id = match name {
-                            "Option" => self.option,
-                            "Result" => self.result,
-                            "Desc" => self.desc,
-                            "ParseError" => self.parse_error,
-                            _ => unreachable!(),
-                        };
-                        return bootstrap::materialize::nominal(meter, id, args, Ty::Enum);
-                    }
-                    _ => {}
-                }
-                match self.module(module_id).types.get(name) {
-                    Some(def) => self.check_def_arity_with(
-                        meter,
-                        TypeBoundScope { module_id, bounds },
-                        TypeApplication {
-                            def: *def,
-                            args,
-                            span,
-                        },
-                        diagnostics,
-                        checks,
-                    ),
-                    None => {
-                        meter.work(meter.add(1, name.len())?)?;
-                        if self.module(module_id).marked_imports.contains(name) {
-                            return invalid_type(meter, args);
-                        }
-                        meter.work(meter.add(1, name.len())?)?;
-                        let interface = self.module(module_id).interfaces.contains_key(name)
-                            || self.prelude_module.is_some_and(|prelude| {
-                                self.module(prelude)
-                                    .interfaces
-                                    .get(name)
-                                    .is_some_and(|id| self.interface_info(*id).public)
-                            });
-                        if interface {
-                            diagnostics.error(
-                                meter,
-                                "interface-as-type",
-                                span,
-                                format_args!(
-                                    "`{name}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter, as in `fn show<T: {name}>(value: T)`"
-                                ),
-                            )?;
-                        } else {
-                            diagnostics.error(
-                                meter,
-                                "unknown-type",
-                                span,
-                                format_args!("cannot find type `{name}`"),
-                            )?;
-                        }
-                        invalid_type(meter, args)
-                    }
-                }
+                self.lower_bare_type(meter, scope, single.text.as_str(), args, span, output)
             }
-            [alias, type_name] => {
-                let Some(&target) = self.module(module_id).imports.get(&alias.text) else {
-                    meter.work(meter.add(1, alias.text.len())?)?;
-                    if self.module(module_id).marked_imports.contains(&alias.text) {
-                        return invalid_type(meter, args);
-                    }
-                    diagnostics.error(
-                        meter,
-                        "unknown-module",
-                        span,
-                        format_args!("`{}` is not an imported module", alias.text),
-                    )?;
-                    return invalid_type(meter, args);
-                };
-                match self.declared_type(target, &type_name.text) {
-                    Some(def) => {
-                        let visible = match def {
-                            TypeDef::Struct(id) => self.struct_info(id).public,
-                            TypeDef::Enum(id) => self.enum_info(id).public,
-                        };
-                        if !visible {
-                            diagnostics.error(
-                                meter,
-                                "private-item",
-                                span,
-                                format_args!(
-                                    "`{}.{}` is private: mark it `pub` to use it here",
-                                    alias.text, type_name.text
-                                ),
-                            )?;
-                        }
-                        self.check_def_arity_with(
-                            meter,
-                            TypeBoundScope { module_id, bounds },
-                            TypeApplication { def, args, span },
-                            diagnostics,
-                            checks,
-                        )
-                    }
-                    None => {
-                        meter.work(meter.add(1, type_name.text.len())?)?;
-                        if self
-                            .module(target)
-                            .interfaces
-                            .get(&type_name.text)
-                            .is_some_and(|id| self.interface_info(*id).module == target)
-                        {
-                            diagnostics.error(
-                                meter,
-                                "interface-as-type",
-                                span,
-                                format_args!(
-                                    "`{}.{}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter",
-                                    alias.text, type_name.text
-                                ),
-                            )?;
-                        } else {
-                            diagnostics.error(
-                                meter,
-                                "unknown-type",
-                                span,
-                                format_args!(
-                                    "no type `{}` in module `{}`",
-                                    type_name.text, alias.text
-                                ),
-                            )?;
-                        }
-                        invalid_type(meter, args)
-                    }
-                }
-            }
-            _ => {
-                diagnostics.error(
-                    meter,
-                    "unknown-type",
+            _ => self.lower_qualified_type(
+                meter,
+                scope,
+                LoweredTypePath {
+                    segments,
+                    args,
                     span,
-                    format_args!("types are `Name` or `module.Name`"),
+                },
+                output,
+            ),
+        }
+    }
+
+    fn lower_bare_type(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        name: &str,
+        args: Vec<Ty>,
+        span: Span,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        let generics = scope.generics;
+        if let Some(index) = generics.iter().position(|generic| generic == name) {
+            if !args.is_empty() {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "type-arity",
+                    span,
+                    format_args!("type parameter `{name}` takes no arguments"),
                 )?;
+            }
+            prepare_ty_vector_drop(&args, meter)?;
+            return bootstrap::materialize::leaf(meter, || Ty::Param(index as u32));
+        }
+        let leaf = match name {
+            "Float" => Some(Ty::Float),
+            "Bool" => Some(Ty::Bool),
+            "String" => Some(Ty::Str),
+            "Bytes" => Some(Ty::Bytes),
+            _ => IntKind::named(name)
+                .map(Ty::integer)
+                .or_else(|| FloatKind::named(name).map(Ty::Raw)),
+        };
+        if let Some(ty) = leaf {
+            prepare_ty_vector_drop(&args, meter)?;
+            return bootstrap::materialize::leaf(meter, || ty);
+        }
+        match name {
+            "Range" | "Caps" | "Utf8Error" => {
+                self.lower_standard_struct(meter, name, args, span, output.diagnostics)
+            }
+            "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => {
+                self.lower_container_type(meter, scope, name, args, span, output)
+            }
+            "Map" => self.lower_map_type(meter, scope, args, span, output),
+            "Option" | "Result" | "Desc" | "ParseError" => {
+                self.lower_standard_enum(meter, name, args, span, output.diagnostics)
+            }
+            _ => self.lower_declared_type(meter, scope, name, args, span, output),
+        }
+    }
+
+    fn lower_standard_struct(
+        &self,
+        meter: &Controlled<'_>,
+        name: &str,
+        args: Vec<Ty>,
+        span: Span,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<Ty, CompilerError> {
+        if !type_arity(meter, args.len(), 0, name, span, diagnostics)? {
+            return invalid_type(meter, args);
+        }
+        let id = match name {
+            "Range" => self.range,
+            "Caps" => self.caps,
+            _ => self.utf8_error,
+        };
+        nominal(meter, id, args, Ty::Struct)
+    }
+
+    fn lower_container_type(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        name: &str,
+        args: Vec<Ty>,
+        span: Span,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        if !type_arity(meter, args.len(), 1, name, span, output.diagnostics)? {
+            return invalid_type(meter, args);
+        }
+        meter.work(1)?;
+        let value = args.into_iter().next().expect("one type argument");
+        let wanted = match name {
+            "Heap" => Some(Trait::Ord),
+            "Task" | "Channel" => Some(Trait::Transfer),
+            _ => None,
+        };
+        if let Some(wanted) = wanted {
+            output.require_bound(
+                meter,
+                self,
+                BoundRequirement {
+                    scope: scope.bound_scope(),
+                    arg: &value,
+                    wanted,
+                    owner: name,
+                    span,
+                },
+            )?;
+        } else if name == "Set" {
+            output.require_hashable(
+                meter,
+                self,
+                HashableRequirement {
+                    from: scope.module_id,
+                    ty: &value,
+                    bounds: scope.bounds,
+                    names: scope.generics,
+                    span,
+                    position: HashablePosition::SetElement,
+                },
+            )?;
+        }
+        let make = match name {
+            "List" => Ty::List,
+            "Set" => Ty::Set,
+            "Deque" => Ty::Deque,
+            "Heap" => Ty::Heap,
+            "Task" => Ty::Task,
+            "Channel" => Ty::Chan,
+            _ => unreachable!("a container type name"),
+        };
+        bootstrap::materialize::unary(meter, value, make)
+    }
+
+    fn lower_map_type(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        args: Vec<Ty>,
+        span: Span,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        if !type_arity(meter, args.len(), 2, "Map", span, output.diagnostics)? {
+            return invalid_type(meter, args);
+        }
+        meter.work(1)?;
+        let mut values = args.into_iter();
+        let key = values.next().expect("a map key");
+        let value = values.next().expect("a map value");
+        output.require_hashable(
+            meter,
+            self,
+            HashableRequirement {
+                from: scope.module_id,
+                ty: &key,
+                bounds: scope.bounds,
+                names: scope.generics,
+                span,
+                position: HashablePosition::MapKey,
+            },
+        )?;
+        bootstrap::materialize::map(meter, key, value)
+    }
+
+    fn lower_standard_enum(
+        &self,
+        meter: &Controlled<'_>,
+        name: &str,
+        args: Vec<Ty>,
+        span: Span,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<Ty, CompilerError> {
+        let (expected, id) = match name {
+            "Option" => (1, self.option),
+            "Desc" => (1, self.desc),
+            "Result" => (2, self.result),
+            "ParseError" => (0, self.parse_error),
+            _ => unreachable!("a standard enum name"),
+        };
+        if !type_arity(meter, args.len(), expected, name, span, diagnostics)? {
+            return invalid_type(meter, args);
+        }
+        nominal(meter, id, args, Ty::Enum)
+    }
+
+    fn lower_declared_type(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        name: &str,
+        args: Vec<Ty>,
+        span: Span,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        let module_id = scope.module_id;
+        match self.module(module_id).types.get(name) {
+            Some(def) => self.check_def_arity_with(
+                meter,
+                scope.bound_scope(),
+                TypeApplication {
+                    def: *def,
+                    args,
+                    span,
+                },
+                output,
+            ),
+            None => {
+                meter.work(meter.add(1, name.len())?)?;
+                if self.module(module_id).marked_imports.contains(name) {
+                    return invalid_type(meter, args);
+                }
+                meter.work(meter.add(1, name.len())?)?;
+                let interface = self.module(module_id).interfaces.contains_key(name)
+                    || self.prelude_module.is_some_and(|prelude| {
+                        self.module(prelude)
+                            .interfaces
+                            .get(name)
+                            .is_some_and(|id| self.interface_info(*id).public)
+                    });
+                if interface {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "interface-as-type",
+                        span,
+                        format_args!(
+                            "`{name}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter, as in `fn show<T: {name}>(value: T)`"
+                        ),
+                    )?;
+                } else {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "unknown-type",
+                        span,
+                        format_args!("cannot find type `{name}`"),
+                    )?;
+                }
                 invalid_type(meter, args)
             }
         }
+    }
+
+    fn lower_qualified_type(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        path: LoweredTypePath<'_>,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
+        let LoweredTypePath {
+            segments,
+            args,
+            span,
+        } = path;
+        let [alias, type_name] = segments else {
+            report_error(
+                meter,
+                output.diagnostics,
+                "unknown-type",
+                span,
+                format_args!("types are `Name` or `module.Name`"),
+            )?;
+            return invalid_type(meter, args);
+        };
+        let module_id = scope.module_id;
+        let Some(&target) = self.module(module_id).imports.get(&alias.text) else {
+            meter.work(meter.add(1, alias.text.len())?)?;
+            if self.module(module_id).marked_imports.contains(&alias.text) {
+                return invalid_type(meter, args);
+            }
+            report_error(
+                meter,
+                output.diagnostics,
+                "unknown-module",
+                span,
+                format_args!("`{}` is not an imported module", alias.text),
+            )?;
+            return invalid_type(meter, args);
+        };
+        match self.declared_type(target, &type_name.text) {
+            Some(def) => {
+                let visible = match def {
+                    TypeDef::Struct(id) => self.struct_info(id).public,
+                    TypeDef::Enum(id) => self.enum_info(id).public,
+                };
+                if !visible {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "private-item",
+                        span,
+                        format_args!(
+                            "`{}.{}` is private: mark it `pub` to use it here",
+                            alias.text, type_name.text
+                        ),
+                    )?;
+                }
+                self.check_def_arity_with(
+                    meter,
+                    scope.bound_scope(),
+                    TypeApplication { def, args, span },
+                    output,
+                )
+            }
+            None => {
+                meter.work(meter.add(1, type_name.text.len())?)?;
+                if self
+                    .module(target)
+                    .interfaces
+                    .get(&type_name.text)
+                    .is_some_and(|id| self.interface_info(*id).module == target)
+                {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "interface-as-type",
+                        span,
+                        format_args!(
+                            "`{}.{}` is an interface, not a type: a value of any conforming type is taken through a bounded type parameter",
+                            alias.text, type_name.text
+                        ),
+                    )?;
+                } else {
+                    report_error(
+                        meter,
+                        output.diagnostics,
+                        "unknown-type",
+                        span,
+                        format_args!("no type `{}` in module `{}`", type_name.text, alias.text),
+                    )?;
+                }
+                invalid_type(meter, args)
+            }
+        }
+    }
+
+    fn rejected_witnesses(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        leading: &[BoundWitness],
+        generics: &[ast::GenericParam],
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Vec<BoundWitness>, CompilerError> {
+        let mut witnesses = bootstrap::materialize::vector(meter)?;
+        let mut witness_capacity = 0;
+        for witness in leading {
+            meter.work(1)?;
+            let witness = witness.copy_in(meter.0)?;
+            meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
+            witnesses.push(witness);
+        }
+        let own = self.interface_bounds(
+            meter,
+            scope,
+            meter.index(scope.generics.len() - generics.len())?,
+            generics,
+            InterfaceBounds::Allowed,
+            output,
+        )?;
+        for witness in own {
+            meter.work(1)?;
+            meter.grow(&mut witnesses, &mut witness_capacity, 1)?;
+            witnesses.push(witness);
+        }
+        Ok(witnesses)
     }
 
     fn require_hashable_in(
@@ -1148,17 +1110,13 @@ impl World {
         })
     }
 
-    fn check_def_arity_with<
-        M: bootstrap::materialize::BootstrapProducer,
-        D: TypeLoweringDiagnostics<M>,
-    >(
+    fn check_def_arity_with(
         &self,
-        meter: &M,
+        meter: &Controlled<'_>,
         scope: TypeBoundScope<'_>,
         application: TypeApplication,
-        diagnostics: &mut D,
-        checks: &mut TypeCheckMode<'_>,
-    ) -> Result<Ty, M::Error> {
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Ty, CompilerError> {
         let TypeApplication { def, args, span } = application;
         let (expected, name, bounds) = match def {
             TypeDef::Struct(id) => {
@@ -1172,38 +1130,23 @@ impl World {
         };
         for (arg, wanted) in args.iter().zip(bounds) {
             for &trait_ in wanted {
-                match checks {
-                    TypeCheckMode::Immediate => diagnostics.require_bound(
-                        meter,
-                        self,
-                        BoundRequirement {
-                            scope,
-                            arg,
-                            wanted: trait_,
-                            owner: name,
-                            span,
-                        },
-                    )?,
-                    TypeCheckMode::Deferred { checks, capacity } => {
-                        push_bound_check(
-                            meter,
-                            checks,
-                            capacity,
-                            BoundRequirement {
-                                scope,
-                                arg,
-                                wanted: trait_,
-                                owner: name,
-                                span,
-                            },
-                        )?;
-                    }
-                }
+                output.require_bound(
+                    meter,
+                    self,
+                    BoundRequirement {
+                        scope,
+                        arg,
+                        wanted: trait_,
+                        owner: name,
+                        span,
+                    },
+                )?;
             }
         }
         if args.len() != expected {
-            diagnostics.error(
+            report_error(
                 meter,
+                output.diagnostics,
                 "type-arity",
                 span,
                 format_args!(
@@ -1220,30 +1163,28 @@ impl World {
         }
     }
 
-    fn require_type_bound(
+    pub(super) fn report_missing_bound(
         &self,
+        meter: &Controlled<'_>,
         requirement: BoundRequirement<'_>,
-        diagnostics: &mut Vec<Diagnostic>,
-    ) {
-        let BoundRequirement {
-            scope,
-            arg,
-            wanted,
-            owner,
-            span,
-        } = requirement;
-        if traits::holds_from_ordinary(self, scope.module_id, arg, wanted, scope.bounds) {
-            return;
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        if let Some(diagnostic) = self.require_type_bound_in(meter.0, requirement)? {
+            diagnostics.push(meter.0, diagnostic)?;
         }
-        let shown = display(arg, self);
-        diagnostics.push(Diagnostic::error(
-            "missing-bound",
-            span,
-            format!(
-                "`{shown}` must {} here: `{owner}` needs it, but it does not",
-                wanted.requirement()
-            ),
-        ));
+        Ok(())
+    }
+
+    pub(super) fn report_unhashable(
+        &self,
+        meter: &Controlled<'_>,
+        requirement: HashableRequirement<'_>,
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
+        if let Some(diagnostic) = self.require_hashable_in(meter.0, requirement)? {
+            diagnostics.push(meter.0, diagnostic)?;
+        }
+        Ok(())
     }
 
     fn require_type_bound_in(
@@ -1277,19 +1218,31 @@ impl World {
     }
 }
 
-pub(super) fn type_arity<M: Producer, D: TypeLoweringDiagnostics<M>>(
-    meter: &M,
+pub(super) fn report_error(
+    meter: &Controlled<'_>,
+    diagnostics: &mut TransferredVec<Diagnostic>,
+    code: &'static str,
+    span: Span,
+    message: fmt::Arguments<'_>,
+) -> Result<(), CompilerError> {
+    let diagnostic = retire::diagnostic(meter.0, Severity::Error, code, span, message)?;
+    diagnostics.push(meter.0, diagnostic)
+}
+
+pub(super) fn type_arity(
+    meter: &Controlled<'_>,
     actual: usize,
     expected: usize,
     name: &str,
     span: Span,
-    diagnostics: &mut D,
-) -> Result<bool, M::Error> {
+    diagnostics: &mut TransferredVec<Diagnostic>,
+) -> Result<bool, CompilerError> {
     if actual == expected {
         return Ok(true);
     }
-    diagnostics.error(
+    report_error(
         meter,
+        diagnostics,
         "type-arity",
         span,
         format_args!(
@@ -1300,12 +1253,12 @@ pub(super) fn type_arity<M: Producer, D: TypeLoweringDiagnostics<M>>(
     Ok(false)
 }
 
-pub(super) fn push_bound_check<M: bootstrap::materialize::BootstrapProducer>(
-    meter: &M,
+fn push_bound_check(
+    meter: &Controlled<'_>,
     checks: &mut Vec<SignatureTypeCheck>,
     capacity: &mut u64,
     requirement: BoundRequirement<'_>,
-) -> Result<(), M::Error> {
+) -> Result<(), CompilerError> {
     let BoundRequirement {
         scope,
         arg,
@@ -1325,58 +1278,82 @@ pub(super) fn push_bound_check<M: bootstrap::materialize::BootstrapProducer>(
     push_signature_check(meter, checks, capacity, check)
 }
 
-fn invalid_type<M: Producer>(meter: &M, args: Vec<Ty>) -> Result<Ty, M::Error> {
+fn invalid_type(meter: &Controlled<'_>, args: Vec<Ty>) -> Result<Ty, CompilerError> {
     prepare_ty_vector_drop(&args, meter)?;
     drop(args);
     bootstrap::materialize::leaf(meter, || Ty::Error)
 }
 
-fn push_set_check<M: bootstrap::materialize::BootstrapProducer>(
-    meter: &M,
+fn push_hashable_check(
+    meter: &Controlled<'_>,
     checks: &mut Vec<SignatureTypeCheck>,
     capacity: &mut u64,
-    element: &Ty,
-    bounds: &[TraitSet],
-    names: &[String],
-    span: Span,
-) -> Result<(), M::Error> {
+    requirement: HashableRequirement<'_>,
+) -> Result<(), CompilerError> {
+    let HashableRequirement {
+        ty,
+        bounds,
+        names,
+        span,
+        position,
+        ..
+    } = requirement;
     let check = bootstrap::materialize::record(meter, || {
-        Ok(SignatureTypeCheck::SetElement {
-            element: copy_ty_for_world(element, meter)?,
-            bounds: copy_bounds_for_world(bounds, meter)?,
-            names: copy_names_for_world(names, meter)?,
-            span,
+        let ty = copy_ty_for_world(ty, meter)?;
+        let bounds = copy_bounds_for_world(bounds, meter)?;
+        let names = copy_names_for_world(names, meter)?;
+        Ok(match position {
+            HashablePosition::MapKey => SignatureTypeCheck::MapKey {
+                key: ty,
+                bounds,
+                names,
+                span,
+            },
+            HashablePosition::SetElement => SignatureTypeCheck::SetElement {
+                element: ty,
+                bounds,
+                names,
+                span,
+            },
         })
     })?;
     push_signature_check(meter, checks, capacity, check)
 }
 
-fn push_map_check<M: bootstrap::materialize::BootstrapProducer>(
-    meter: &M,
-    checks: &mut Vec<SignatureTypeCheck>,
-    capacity: &mut u64,
-    key: &Ty,
-    bounds: &[TraitSet],
-    names: &[String],
-    span: Span,
-) -> Result<(), M::Error> {
-    let check = bootstrap::materialize::record(meter, || {
-        Ok(SignatureTypeCheck::MapKey {
-            key: copy_ty_for_world(key, meter)?,
-            bounds: copy_bounds_for_world(bounds, meter)?,
-            names: copy_names_for_world(names, meter)?,
-            span,
-        })
-    })?;
-    push_signature_check(meter, checks, capacity, check)
+fn rejected_generic_names(
+    meter: &Controlled<'_>,
+    leading_names: &[String],
+    generics: &[ast::GenericParam],
+) -> Result<Vec<String>, CompilerError> {
+    let mut names = bootstrap::materialize::vector(meter)?;
+    let mut name_capacity = 0;
+    for name in leading_names {
+        meter.work(1)?;
+        let name = bootstrap::materialize::text_record(meter, name)?;
+        meter.grow(&mut names, &mut name_capacity, 1)?;
+        names.push(name);
+    }
+    for generic in generics {
+        meter.work(1)?;
+        for name in names.iter_mut().take(leading_names.len()) {
+            if text_eq(meter.0, name, &generic.name.text)? {
+                meter.work(1)?;
+                name.clear();
+            }
+        }
+        let name = bootstrap::materialize::text_record(meter, &generic.name.text)?;
+        meter.grow(&mut names, &mut name_capacity, 1)?;
+        names.push(name);
+    }
+    Ok(names)
 }
 
-fn push_signature_check<M: Producer>(
-    meter: &M,
+fn push_signature_check(
+    meter: &Controlled<'_>,
     checks: &mut Vec<SignatureTypeCheck>,
     capacity: &mut u64,
     check: SignatureTypeCheck,
-) -> Result<(), M::Error> {
+) -> Result<(), CompilerError> {
     meter.grow(checks, capacity, 1)?;
     checks.push(check);
     Ok(())

@@ -10,12 +10,12 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::Diagnostic;
 
-use super::conformances::{ConformanceUpdate, InterfaceUpdate};
+use super::conformances::{ConformanceUpdate, InterfaceBounds, InterfaceUpdate};
 use super::policy::with_diagnostic_batch;
 use super::storage::MapStorage;
 use super::type_lowering::{
-    BoundRequirement, HashablePosition, HashableRequirement, TypeBoundScope,
-    TypeLoweringDiagnostics, TypeLoweringScope,
+    BoundRequirement, HashablePosition, HashableRequirement, TypeBoundScope, TypeCheckMode,
+    TypeLoweringOutput, TypeLoweringScope, report_error,
 };
 use super::{
     BoundWitness, ConformanceId, ParamSig, Row, SignatureTypeCheck, TypeDef, ValueDef, World,
@@ -24,10 +24,20 @@ use super::{
     prepare_variant_vector_drop,
 };
 
-type EnumSignatureUpdate = (EnumId, Vec<(String, Vec<Ty>)>, Vec<Vec<String>>);
-type BareVariantEntry = (String, EnumId, u32);
 type BareVariantMap = HashMap<String, Vec<(EnumId, u32)>>;
 type PreparedBareVariants = (BareVariantMap, MapStorage);
+
+struct EnumSignatureUpdate {
+    id: EnumId,
+    variants: Vec<(String, Vec<Ty>)>,
+    labels: Vec<Vec<String>>,
+}
+
+struct BareVariantEntry {
+    name: String,
+    id: EnumId,
+    index: u32,
+}
 
 struct FunctionSignatureUpdate {
     id: FnId,
@@ -36,6 +46,23 @@ struct FunctionSignatureUpdate {
     ret: Ty,
     declared_effects: EffectSet,
     effect_params: Vec<u32>,
+}
+
+struct SignatureDrafts {
+    consts: Vec<(ConstId, Option<Ty>)>,
+    consts_capacity: u64,
+    functions: Vec<FunctionSignatureUpdate>,
+    functions_capacity: u64,
+    conformances: Vec<ConformanceUpdate>,
+    conformances_capacity: u64,
+    interfaces: Vec<InterfaceUpdate>,
+    interfaces_capacity: u64,
+    enums: Vec<EnumSignatureUpdate>,
+    enums_capacity: u64,
+    structs: Vec<(StructId, Vec<(String, Ty)>)>,
+    structs_capacity: u64,
+    bare_variants: Vec<BareVariantEntry>,
+    bare_capacity: u64,
 }
 
 struct SignaturePlan {
@@ -84,13 +111,13 @@ impl World {
         })
     }
 
-    pub(super) fn validate_signature_types_with<M: Producer, D: TypeLoweringDiagnostics<M>>(
+    pub(super) fn validate_signature_types_with(
         &self,
-        meter: &M,
+        meter: &Controlled<'_>,
         module_id: ModuleId,
         checks: Vec<SignatureTypeCheck>,
-        diagnostics: &mut D,
-    ) -> Result<(), M::Error> {
+        diagnostics: &mut TransferredVec<Diagnostic>,
+    ) -> Result<(), CompilerError> {
         prepare_signature_checks_drop(&checks, meter)?;
         meter.poll()?;
         for check in &checks {
@@ -101,9 +128,8 @@ impl World {
                     bounds,
                     names,
                     span,
-                } => diagnostics.require_hashable(
+                } => self.report_unhashable(
                     meter,
-                    self,
                     HashableRequirement {
                         from: module_id,
                         ty: key,
@@ -112,15 +138,15 @@ impl World {
                         span: *span,
                         position: HashablePosition::MapKey,
                     },
+                    diagnostics,
                 )?,
                 SignatureTypeCheck::SetElement {
                     element,
                     bounds,
                     names,
                     span,
-                } => diagnostics.require_hashable(
+                } => self.report_unhashable(
                     meter,
-                    self,
                     HashableRequirement {
                         from: module_id,
                         ty: element,
@@ -129,6 +155,7 @@ impl World {
                         span: *span,
                         position: HashablePosition::SetElement,
                     },
+                    diagnostics,
                 )?,
                 SignatureTypeCheck::Bound {
                     arg,
@@ -136,9 +163,8 @@ impl World {
                     outer,
                     owner,
                     span,
-                } => diagnostics.require_bound(
+                } => self.report_missing_bound(
                     meter,
-                    self,
                     BoundRequirement {
                         scope: TypeBoundScope {
                             module_id,
@@ -149,6 +175,7 @@ impl World {
                         owner,
                         span: *span,
                     },
+                    diagnostics,
                 )?,
             }
         }
@@ -164,453 +191,463 @@ impl World {
     ) -> Result<SignaturePlan, CompilerError> {
         let mut checks = bootstrap::materialize::vector(meter)?;
         let mut check_capacity = 0;
-        let mut bare_variants = bootstrap::materialize::vector(meter)?;
-        let mut bare_capacity = 0;
-        let mut structs = bootstrap::materialize::vector(meter)?;
-        let mut structs_capacity = 0;
-        let mut enums = bootstrap::materialize::vector(meter)?;
-        let mut enums_capacity = 0;
-        let mut interfaces = bootstrap::materialize::vector(meter)?;
-        let mut interfaces_capacity = 0;
-        let mut conformances: Vec<ConformanceUpdate> = bootstrap::materialize::vector(meter)?;
-        let mut conformances_capacity = 0;
-        let mut functions = bootstrap::materialize::vector(meter)?;
-        let mut functions_capacity = 0;
-        let mut consts = bootstrap::materialize::vector(meter)?;
-        let mut consts_capacity = 0;
+        let mut drafts = SignatureDrafts {
+            bare_variants: bootstrap::materialize::vector(meter)?,
+            bare_capacity: 0,
+            structs: bootstrap::materialize::vector(meter)?,
+            structs_capacity: 0,
+            enums: bootstrap::materialize::vector(meter)?,
+            enums_capacity: 0,
+            interfaces: bootstrap::materialize::vector(meter)?,
+            interfaces_capacity: 0,
+            conformances: bootstrap::materialize::vector(meter)?,
+            conformances_capacity: 0,
+            functions: bootstrap::materialize::vector(meter)?,
+            functions_capacity: 0,
+            consts: bootstrap::materialize::vector(meter)?,
+            consts_capacity: 0,
+        };
+        let mut output = TypeLoweringOutput {
+            diagnostics,
+            checks: TypeCheckMode::Deferred {
+                checks: &mut checks,
+                capacity: &mut check_capacity,
+            },
+        };
         for (index, item) in module.written_items().iter().enumerate() {
             meter.work(1)?;
             match item {
                 ast::Item::Struct(def) => {
-                    let key = declarations::key_of_with(meter, &def.name)?;
-                    let id = match self.modules[module_id.0 as usize].types.get(&key) {
-                        Some(TypeDef::Struct(id)) => Some(*id),
-                        _ => None,
-                    };
-                    meter.work(1)?;
-                    drop(key);
-                    let Some(id) = id else {
-                        continue;
-                    };
-                    if self.structs[id.0 as usize].span != def.span {
-                        continue;
-                    }
-                    let info = &self.structs[id.0 as usize];
-                    let scope = TypeLoweringScope {
-                        module_id,
-                        module,
-                        generics: &info.generic_names,
-                        bounds: &info.bounds,
-                    };
-                    let refused = self.interface_bounds(
-                        meter,
-                        scope,
-                        0,
-                        &def.generics,
-                        false,
-                        diagnostics,
-                        &mut checks,
-                        &mut check_capacity,
-                    )?;
-                    meter.work(1)?;
-                    drop(refused);
-                    let mut fields = bootstrap::materialize::vector(meter)?;
-                    let mut capacity = 0;
-                    for field in &def.fields {
-                        meter.work(1)?;
-                        if fields.iter().any(|(name, _)| name == &field.name.text) {
-                            diagnostics.error(
-                                meter,
-                                "duplicate-field",
-                                field.name.span,
-                                format_args!("field `{}` appears twice", field.name.text),
-                            )?;
-                            continue;
-                        }
-                        let ty = self.lower_signature_type(
-                            meter,
-                            scope,
-                            field.ty,
-                            diagnostics,
-                            &mut checks,
-                            &mut check_capacity,
-                        )?;
-                        let value = bootstrap::materialize::record(meter, || {
-                            Ok((bootstrap::materialize::text(meter, &field.name.text)?, ty))
-                        })?;
-                        meter.grow(&mut fields, &mut capacity, 1)?;
-                        fields.push(value);
-                    }
-                    let update = bootstrap::materialize::record(meter, || Ok((id, fields)))?;
-                    meter.grow(&mut structs, &mut structs_capacity, 1)?;
-                    structs.push(update);
+                    self.draft_struct(meter, module_id, module, def, &mut output, &mut drafts)?;
                 }
                 ast::Item::Enum(def) => {
-                    let key = declarations::key_of_with(meter, &def.name)?;
-                    let id = match self.modules[module_id.0 as usize].types.get(&key) {
-                        Some(TypeDef::Enum(id)) => Some(*id),
-                        _ => None,
-                    };
-                    meter.work(1)?;
-                    drop(key);
-                    let Some(id) = id else {
-                        continue;
-                    };
-                    if self.enums[id.0 as usize].span != def.span {
-                        continue;
-                    }
-                    let info = &self.enums[id.0 as usize];
-                    let scope = TypeLoweringScope {
-                        module_id,
-                        module,
-                        generics: &info.generic_names,
-                        bounds: &info.bounds,
-                    };
-                    let refused = self.interface_bounds(
-                        meter,
-                        scope,
-                        0,
-                        &def.generics,
-                        false,
-                        diagnostics,
-                        &mut checks,
-                        &mut check_capacity,
-                    )?;
-                    meter.work(1)?;
-                    drop(refused);
-                    let mut variants = bootstrap::materialize::vector(meter)?;
-                    let mut capacity = 0;
-                    let mut labels: Vec<Vec<String>> = bootstrap::materialize::vector(meter)?;
-                    let mut labels_capacity = 0;
-                    let labeled = def
-                        .variants
-                        .iter()
-                        .any(|variant| !variant.labels.is_empty());
-                    for variant in &def.variants {
-                        meter.work(1)?;
-                        if variants
-                            .iter()
-                            .any(|(name, _): &(String, Vec<Ty>)| name == &variant.name.text)
-                        {
-                            diagnostics.error(
-                                meter,
-                                "duplicate-variant",
-                                variant.name.span,
-                                format_args!("variant `{}` appears twice", variant.name.text),
-                            )?;
-                            continue;
-                        }
-                        let mut payload = bootstrap::materialize::vector(meter)?;
-                        let mut payload_capacity = 0;
-                        for ty in &variant.payload {
-                            let ty = self.lower_signature_type(
-                                meter,
-                                scope,
-                                *ty,
-                                diagnostics,
-                                &mut checks,
-                                &mut check_capacity,
-                            )?;
-                            meter.grow(&mut payload, &mut payload_capacity, 1)?;
-                            payload.push(ty);
-                        }
-                        if labeled {
-                            let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
-                            let mut names_capacity = 0;
-                            for label in &variant.labels {
-                                meter.work(1)?;
-                                if names.iter().any(|name| name == &label.text) {
-                                    diagnostics.error(
-                                        meter,
-                                        "duplicate-field",
-                                        label.span,
-                                        format_args!("field `{}` appears twice", label.text),
-                                    )?;
-                                    continue;
-                                }
-                                let name = bootstrap::materialize::text(meter, &label.text)?;
-                                meter.grow(&mut names, &mut names_capacity, 1)?;
-                                names.push(name);
-                            }
-                            if names.len() != payload.len() {
-                                names.clear();
-                            }
-                            meter.grow(&mut labels, &mut labels_capacity, 1)?;
-                            labels.push(names);
-                        }
-                        let index = meter.index(variants.len())?;
-                        let value = bootstrap::materialize::record(meter, || {
-                            Ok((
-                                bootstrap::materialize::text(meter, &variant.name.text)?,
-                                payload,
-                            ))
-                        })?;
-                        meter.grow(&mut variants, &mut capacity, 1)?;
-                        variants.push(value);
-                        let bare = bootstrap::materialize::record(meter, || {
-                            Ok((
-                                bootstrap::materialize::text(meter, &variant.name.text)?,
-                                id,
-                                index,
-                            ))
-                        })?;
-                        meter.grow(&mut bare_variants, &mut bare_capacity, 1)?;
-                        bare_variants.push(bare);
-                    }
-                    let update =
-                        bootstrap::materialize::record(meter, || Ok((id, variants, labels)))?;
-                    meter.grow(&mut enums, &mut enums_capacity, 1)?;
-                    enums.push(update);
+                    self.draft_enum(meter, module_id, module, def, &mut output, &mut drafts)?;
                 }
                 ast::Item::Fn(def) => {
-                    let key = declarations::key_of_with(meter, &def.name)?;
-                    let id = match self.modules[module_id.0 as usize].values.get(&key) {
-                        Some(ValueDef::Fns(set)) => set
-                            .iter()
-                            .copied()
-                            .find(|id| self.fns[id.0 as usize].body == def.body),
-                        _ => None,
-                    };
-                    meter.work(1)?;
-                    drop(key);
-                    // `std.json`'s conformance functions are not module values.
-                    let id = match id {
-                        None if def.conformance.is_some()
-                            && self.json_module == Some(module_id) =>
-                        {
-                            meter.work(1)?;
-                            self.fn_sites.get(&(module_id, def.site)).copied()
-                        }
-                        id => id,
-                    };
-                    let Some(id) = id else { continue };
-                    let info = &self.fns[id.0 as usize];
-                    let scope = TypeLoweringScope {
-                        module_id,
-                        module,
-                        generics: &info.generic_names,
-                        bounds: &info.bounds,
-                    };
-                    let leading = info.generics - meter.index(def.generics.len())?;
-                    let own = self.interface_bounds(
-                        meter,
-                        scope,
-                        leading,
-                        &def.generics,
-                        true,
-                        diagnostics,
-                        &mut checks,
-                        &mut check_capacity,
-                    )?;
-                    let mut declared_in = None;
-                    if let Some(conformance) = info.conformance {
-                        for (position, update) in conformances.iter().enumerate() {
-                            meter.work(1)?;
-                            if update.id == conformance {
-                                declared_in = Some(position);
-                                break;
-                            }
-                        }
-                    }
-                    let witnesses = match declared_in {
-                        Some(position) => {
-                            self.match_implementation(
-                                meter,
-                                &mut conformances[position],
-                                id,
-                                def,
-                                diagnostics,
-                            )?;
-                            self.leading_witnesses(meter, &conformances[position].witnesses, own)?
-                        }
-                        None => own,
-                    };
-                    let nonescaping =
-                        crate::check::escape::nonescaping_params_in(meter.0, module, def)?;
-                    let mut params = bootstrap::materialize::vector(meter)?;
-                    let mut param_capacity = 0;
-                    for (index, param) in def.params.iter().enumerate() {
-                        meter.work(1)?;
-                        let ty = self.lower_parameter_type(
-                            meter,
-                            scope,
-                            param.ty,
-                            param.inout,
-                            diagnostics,
-                            &mut checks,
-                            &mut check_capacity,
-                        )?;
-                        let pattern = module.pat(param.pattern);
-                        let label = match &pattern.kind {
-                            ast::PatKind::Path {
-                                segments,
-                                args: None,
-                            } if segments.len() == 1 => {
-                                Some(bootstrap::materialize::text(meter, &segments[0].text)?)
-                            }
-                            _ => None,
-                        };
-                        let value = bootstrap::materialize::record(meter, || {
-                            Ok(ParamSig {
-                                label,
-                                pattern: param.pattern,
-                                inout: param.inout,
-                                read: param.read,
-                                ty,
-                                default: param.default,
-                                span: pattern.span,
-                                nonescaping: nonescaping.as_ref()[index],
-                            })
-                        })?;
-                        meter.grow(&mut params, &mut param_capacity, 1)?;
-                        params.push(value);
-                    }
-                    nonescaping.retire_in(meter.0)?;
-                    let ret = match def.ret {
-                        Some(ty) => self.lower_signature_type(
-                            meter,
-                            scope,
-                            ty,
-                            diagnostics,
-                            &mut checks,
-                            &mut check_capacity,
-                        )?,
-                        None => bootstrap::materialize::tuple(
-                            meter,
-                            bootstrap::materialize::vector(meter)?,
-                        )?,
-                    };
-                    let declared_effects =
-                        self.resolve_uses_with(meter, module_id, def.uses.as_ref(), diagnostics)?;
-                    let mut effect_params = bootstrap::materialize::vector(meter)?;
-                    let mut effect_capacity = 0;
-                    for (index, param) in params.iter().enumerate() {
-                        if !matches!(param.ty, Ty::Fn(_, _, Row::Forwarded)) {
-                            continue;
-                        }
-                        let value = bootstrap::materialize::record(meter, || meter.index(index))?;
-                        meter.grow(&mut effect_params, &mut effect_capacity, 1)?;
-                        effect_params.push(value);
-                    }
-                    let update = bootstrap::materialize::record(meter, || {
-                        Ok(FunctionSignatureUpdate {
-                            id,
-                            witnesses,
-                            params,
-                            ret,
-                            declared_effects,
-                            effect_params,
-                        })
-                    })?;
-                    meter.grow(&mut functions, &mut functions_capacity, 1)?;
-                    functions.push(update);
+                    self.draft_function(meter, module_id, module, def, &mut output, &mut drafts)?;
                 }
                 ast::Item::Const(def) => {
-                    let key = declarations::key_of_with(meter, &def.name)?;
-                    let id = match self.modules[module_id.0 as usize].values.get(&key) {
-                        Some(ValueDef::Const(id)) => Some(*id),
-                        _ => None,
-                    };
-                    meter.work(1)?;
-                    drop(key);
-                    let Some(id) = id else {
-                        continue;
-                    };
-                    if self.consts[id.0 as usize].value != def.value {
-                        continue;
-                    }
-                    let annotation = match def.ty {
-                        Some(ty) => Some(self.lower_signature_type(
-                            meter,
-                            TypeLoweringScope {
-                                module_id,
-                                module,
-                                generics: &[],
-                                bounds: &[],
-                            },
-                            ty,
-                            diagnostics,
-                            &mut checks,
-                            &mut check_capacity,
-                        )?),
-                        None => None,
-                    };
-                    let update = bootstrap::materialize::record(meter, || Ok((id, annotation)))?;
-                    meter.grow(&mut consts, &mut consts_capacity, 1)?;
-                    consts.push(update);
+                    self.draft_const(meter, module_id, module, def, &mut output, &mut drafts)?;
                 }
                 ast::Item::Interface(def) => {
-                    let key = declarations::key_of_with(meter, &def.name)?;
-                    let id = self.modules[module_id.0 as usize]
-                        .interfaces
-                        .get(&key)
-                        .copied();
-                    meter.work(1)?;
-                    drop(key);
-                    let Some(id) = id else {
-                        continue;
-                    };
-                    let info = self.interface_info(id);
-                    if info.module != module_id || info.span != def.span {
-                        continue;
-                    }
-                    let update = self.interface_signatures(
-                        meter,
-                        module_id,
-                        module,
-                        id,
-                        def,
-                        diagnostics,
-                        &mut checks,
-                        &mut check_capacity,
-                    )?;
-                    meter.grow(&mut interfaces, &mut interfaces_capacity, 1)?;
-                    interfaces.push(update);
+                    self.draft_interface(meter, module_id, module, def, &mut output, &mut drafts)?;
                 }
                 ast::Item::Conform(def) => {
-                    let item = meter.index(index)?;
-                    let mut found = None;
-                    for (position, info) in self.conformances.iter().enumerate() {
-                        meter.work(1)?;
-                        if info.module == module_id && info.item == item {
-                            found = Some(ConformanceId(meter.index(position)?));
-                            break;
-                        }
-                    }
-                    let Some(id) = found else {
+                    let Some(id) = self.conformance_at(meter, module_id, index)? else {
                         continue;
                     };
-                    let update = self.conformance_header(
-                        meter,
-                        module_id,
-                        module,
-                        id,
-                        def,
-                        diagnostics,
-                        &mut checks,
-                        &mut check_capacity,
+                    let update =
+                        self.conformance_header(meter, module_id, module, id, def, &mut output)?;
+                    meter.grow(
+                        &mut drafts.conformances,
+                        &mut drafts.conformances_capacity,
+                        1,
                     )?;
-                    meter.grow(&mut conformances, &mut conformances_capacity, 1)?;
-                    conformances.push(update);
+                    drafts.conformances.push(update);
                 }
                 ast::Item::Import(_) | ast::Item::Effect(_) | ast::Item::Test(_) => {}
             }
         }
-        for update in &conformances {
-            self.report_missing_implementations(meter, update, diagnostics)?;
+        for update in &drafts.conformances {
+            self.report_missing_implementations(meter, update, output.diagnostics)?;
         }
+        let bare_variants = std::mem::take(&mut drafts.bare_variants);
         let (variants, variant_storage) = prepare_bare_variants(meter, bare_variants)?;
-        for (id, _) in &structs {
+        self.prepare_replaced_signatures_drop(meter, module_id, &drafts)?;
+        meter.poll()?;
+        bootstrap::materialize::record(meter, || {
+            Ok(SignaturePlan {
+                structs: drafts.structs,
+                enums: drafts.enums,
+                interfaces: drafts.interfaces,
+                conformances: drafts.conformances,
+                functions: drafts.functions,
+                consts: drafts.consts,
+                variants,
+                variant_storage,
+                checks,
+            })
+        })
+    }
+
+    fn draft_struct(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        module: &ast::Module,
+        def: &ast::StructDef,
+        output: &mut TypeLoweringOutput<'_>,
+        drafts: &mut SignatureDrafts,
+    ) -> Result<(), CompilerError> {
+        let id = declared_under(meter, &def.name, |key| {
+            match self.modules[module_id.0 as usize].types.get(key) {
+                Some(TypeDef::Struct(id)) => Some(*id),
+                _ => None,
+            }
+        })?;
+        let Some(id) = id else {
+            return Ok(());
+        };
+        if self.structs[id.0 as usize].span != def.span {
+            return Ok(());
+        }
+        let info = &self.structs[id.0 as usize];
+        let scope = TypeLoweringScope {
+            module_id,
+            module,
+            generics: &info.generic_names,
+            bounds: &info.bounds,
+        };
+        self.refuse_interface_bounds(meter, scope, &def.generics, output)?;
+        let mut fields = bootstrap::materialize::vector(meter)?;
+        let mut capacity = 0;
+        for field in &def.fields {
+            meter.work(1)?;
+            if fields.iter().any(|(name, _)| name == &field.name.text) {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "duplicate-field",
+                    field.name.span,
+                    format_args!("field `{}` appears twice", field.name.text),
+                )?;
+                continue;
+            }
+            let ty = self.lower_signature_type(meter, scope, field.ty, output)?;
+            let value = bootstrap::materialize::record(meter, || {
+                Ok((bootstrap::materialize::text(meter, &field.name.text)?, ty))
+            })?;
+            meter.grow(&mut fields, &mut capacity, 1)?;
+            fields.push(value);
+        }
+        let update = bootstrap::materialize::record(meter, || Ok((id, fields)))?;
+        meter.grow(&mut drafts.structs, &mut drafts.structs_capacity, 1)?;
+        drafts.structs.push(update);
+        Ok(())
+    }
+
+    fn draft_enum(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        module: &ast::Module,
+        def: &ast::EnumDef,
+        output: &mut TypeLoweringOutput<'_>,
+        drafts: &mut SignatureDrafts,
+    ) -> Result<(), CompilerError> {
+        let id = declared_under(meter, &def.name, |key| {
+            match self.modules[module_id.0 as usize].types.get(key) {
+                Some(TypeDef::Enum(id)) => Some(*id),
+                _ => None,
+            }
+        })?;
+        let Some(id) = id else {
+            return Ok(());
+        };
+        if self.enums[id.0 as usize].span != def.span {
+            return Ok(());
+        }
+        let info = &self.enums[id.0 as usize];
+        let scope = TypeLoweringScope {
+            module_id,
+            module,
+            generics: &info.generic_names,
+            bounds: &info.bounds,
+        };
+        self.refuse_interface_bounds(meter, scope, &def.generics, output)?;
+        let mut variants = bootstrap::materialize::vector(meter)?;
+        let mut capacity = 0;
+        let mut labels: Vec<Vec<String>> = bootstrap::materialize::vector(meter)?;
+        let mut labels_capacity = 0;
+        let labeled = def
+            .variants
+            .iter()
+            .any(|variant| !variant.labels.is_empty());
+        for variant in &def.variants {
+            meter.work(1)?;
+            if variants
+                .iter()
+                .any(|(name, _): &(String, Vec<Ty>)| name == &variant.name.text)
+            {
+                report_error(
+                    meter,
+                    output.diagnostics,
+                    "duplicate-variant",
+                    variant.name.span,
+                    format_args!("variant `{}` appears twice", variant.name.text),
+                )?;
+                continue;
+            }
+            let mut payload = bootstrap::materialize::vector(meter)?;
+            let mut payload_capacity = 0;
+            for ty in &variant.payload {
+                let ty = self.lower_signature_type(meter, scope, *ty, output)?;
+                meter.grow(&mut payload, &mut payload_capacity, 1)?;
+                payload.push(ty);
+            }
+            if labeled {
+                let mut names = variant_labels(meter, variant, output.diagnostics)?;
+                if names.len() != payload.len() {
+                    names.clear();
+                }
+                meter.grow(&mut labels, &mut labels_capacity, 1)?;
+                labels.push(names);
+            }
+            let index = meter.index(variants.len())?;
+            let value = bootstrap::materialize::record(meter, || {
+                Ok((
+                    bootstrap::materialize::text(meter, &variant.name.text)?,
+                    payload,
+                ))
+            })?;
+            meter.grow(&mut variants, &mut capacity, 1)?;
+            variants.push(value);
+            let bare = bootstrap::materialize::record(meter, || {
+                Ok(BareVariantEntry {
+                    name: bootstrap::materialize::text(meter, &variant.name.text)?,
+                    id,
+                    index,
+                })
+            })?;
+            meter.grow(&mut drafts.bare_variants, &mut drafts.bare_capacity, 1)?;
+            drafts.bare_variants.push(bare);
+        }
+        let update = bootstrap::materialize::record(meter, || {
+            Ok(EnumSignatureUpdate {
+                id,
+                variants,
+                labels,
+            })
+        })?;
+        meter.grow(&mut drafts.enums, &mut drafts.enums_capacity, 1)?;
+        drafts.enums.push(update);
+        Ok(())
+    }
+
+    fn draft_function(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        module: &ast::Module,
+        def: &ast::FnDef,
+        output: &mut TypeLoweringOutput<'_>,
+        drafts: &mut SignatureDrafts,
+    ) -> Result<(), CompilerError> {
+        let id = declared_under(meter, &def.name, |key| {
+            match self.modules[module_id.0 as usize].values.get(key) {
+                Some(ValueDef::Fns(set)) => set
+                    .iter()
+                    .copied()
+                    .find(|id| self.fns[id.0 as usize].body == def.body),
+                _ => None,
+            }
+        })?;
+        // `std.json`'s conformance functions are not module values.
+        let id = match id {
+            None if def.conformance.is_some() && self.json_module == Some(module_id) => {
+                meter.work(1)?;
+                self.fn_sites.get(&(module_id, def.site)).copied()
+            }
+            id => id,
+        };
+        let Some(id) = id else {
+            return Ok(());
+        };
+        let info = &self.fns[id.0 as usize];
+        let scope = TypeLoweringScope {
+            module_id,
+            module,
+            generics: &info.generic_names,
+            bounds: &info.bounds,
+        };
+        let leading = info.generics - meter.index(def.generics.len())?;
+        let own = self.interface_bounds(
+            meter,
+            scope,
+            leading,
+            &def.generics,
+            InterfaceBounds::Allowed,
+            output,
+        )?;
+        let mut declared_in = None;
+        if let Some(conformance) = info.conformance {
+            for (position, update) in drafts.conformances.iter().enumerate() {
+                meter.work(1)?;
+                if update.id == conformance {
+                    declared_in = Some(position);
+                    break;
+                }
+            }
+        }
+        let witnesses = match declared_in {
+            Some(position) => {
+                self.match_implementation(
+                    meter,
+                    &mut drafts.conformances[position],
+                    id,
+                    def,
+                    output.diagnostics,
+                )?;
+                self.leading_witnesses(meter, &drafts.conformances[position].witnesses, own)?
+            }
+            None => own,
+        };
+        let params = self.function_params(meter, scope, def, output)?;
+        let ret = self.lower_return_type(meter, scope, def.ret, output)?;
+        let declared_effects =
+            self.resolve_uses_with(meter, module_id, def.uses.as_ref(), output.diagnostics)?;
+        let effect_params = forwarded_effect_params(meter, &params)?;
+        let update = bootstrap::materialize::record(meter, || {
+            Ok(FunctionSignatureUpdate {
+                id,
+                witnesses,
+                params,
+                ret,
+                declared_effects,
+                effect_params,
+            })
+        })?;
+        meter.grow(&mut drafts.functions, &mut drafts.functions_capacity, 1)?;
+        drafts.functions.push(update);
+        Ok(())
+    }
+
+    fn function_params(
+        &self,
+        meter: &Controlled<'_>,
+        scope: TypeLoweringScope<'_>,
+        def: &ast::FnDef,
+        output: &mut TypeLoweringOutput<'_>,
+    ) -> Result<Vec<ParamSig>, CompilerError> {
+        let nonescaping = crate::check::escape::nonescaping_params_in(meter.0, scope.module, def)?;
+        let mut params = bootstrap::materialize::vector(meter)?;
+        let mut param_capacity = 0;
+        for (index, param) in def.params.iter().enumerate() {
+            meter.work(1)?;
+            let ty = self.lower_parameter_type(meter, scope, param.ty, param.inout, output)?;
+            let pattern = scope.module.pat(param.pattern);
+            let label = param_label(meter, pattern)?;
+            let value = bootstrap::materialize::record(meter, || {
+                Ok(ParamSig {
+                    label,
+                    pattern: param.pattern,
+                    inout: param.inout,
+                    read: param.read,
+                    ty,
+                    default: param.default,
+                    span: pattern.span,
+                    nonescaping: nonescaping.as_ref()[index],
+                })
+            })?;
+            meter.grow(&mut params, &mut param_capacity, 1)?;
+            params.push(value);
+        }
+        nonescaping.retire_in(meter.0)?;
+        Ok(params)
+    }
+
+    fn draft_const(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        module: &ast::Module,
+        def: &ast::ConstDef,
+        output: &mut TypeLoweringOutput<'_>,
+        drafts: &mut SignatureDrafts,
+    ) -> Result<(), CompilerError> {
+        let id = declared_under(meter, &def.name, |key| {
+            match self.modules[module_id.0 as usize].values.get(key) {
+                Some(ValueDef::Const(id)) => Some(*id),
+                _ => None,
+            }
+        })?;
+        let Some(id) = id else {
+            return Ok(());
+        };
+        if self.consts[id.0 as usize].value != def.value {
+            return Ok(());
+        }
+        let annotation = match def.ty {
+            Some(ty) => Some(self.lower_signature_type(
+                meter,
+                TypeLoweringScope {
+                    module_id,
+                    module,
+                    generics: &[],
+                    bounds: &[],
+                },
+                ty,
+                output,
+            )?),
+            None => None,
+        };
+        let update = bootstrap::materialize::record(meter, || Ok((id, annotation)))?;
+        meter.grow(&mut drafts.consts, &mut drafts.consts_capacity, 1)?;
+        drafts.consts.push(update);
+        Ok(())
+    }
+
+    fn draft_interface(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        module: &ast::Module,
+        def: &ast::InterfaceDef,
+        output: &mut TypeLoweringOutput<'_>,
+        drafts: &mut SignatureDrafts,
+    ) -> Result<(), CompilerError> {
+        let id = declared_under(meter, &def.name, |key| {
+            self.modules[module_id.0 as usize]
+                .interfaces
+                .get(key)
+                .copied()
+        })?;
+        let Some(id) = id else {
+            return Ok(());
+        };
+        let info = self.interface_info(id);
+        if info.module != module_id || info.span != def.span {
+            return Ok(());
+        }
+        let update = self.interface_signatures(meter, module_id, module, id, def, output)?;
+        meter.grow(&mut drafts.interfaces, &mut drafts.interfaces_capacity, 1)?;
+        drafts.interfaces.push(update);
+        Ok(())
+    }
+
+    fn conformance_at(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        index: usize,
+    ) -> Result<Option<ConformanceId>, CompilerError> {
+        let item = meter.index(index)?;
+        for (position, info) in self.conformances.iter().enumerate() {
+            meter.work(1)?;
+            if info.module == module_id && info.item == item {
+                return Ok(Some(ConformanceId(meter.index(position)?)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn prepare_replaced_signatures_drop(
+        &self,
+        meter: &Controlled<'_>,
+        module_id: ModuleId,
+        drafts: &SignatureDrafts,
+    ) -> Result<(), CompilerError> {
+        for (id, _) in &drafts.structs {
             prepare_field_vector_drop(&self.structs[id.0 as usize].fields, meter)?;
         }
-        for (id, _, _) in &enums {
-            let info = &self.enums[id.0 as usize];
+        for update in &drafts.enums {
+            let info = &self.enums[update.id.0 as usize];
             prepare_variant_vector_drop(&info.variants, meter)?;
             for labels in &info.labels {
                 prepare_texts_drop(labels, meter)?;
             }
         }
-        for update in &functions {
+        for update in &drafts.functions {
             let info = &self.fns[update.id.0 as usize];
             meter.work(1)?;
             for witness in &info.witnesses {
@@ -622,7 +659,7 @@ impl World {
             meter.work(1)?;
             meter.work(info.effect_params.len())?;
         }
-        for update in &interfaces {
+        for update in &drafts.interfaces {
             for requirement in &self.interface_info(update.id).requirements {
                 prepare_param_vector_drop(&requirement.params, meter)?;
                 prepare_ty_drop(&requirement.ret, meter)?;
@@ -631,7 +668,7 @@ impl World {
                 meter.work(requirement.effect_params.len())?;
             }
         }
-        for update in &conformances {
+        for update in &drafts.conformances {
             let info = self.conformance_info(update.id);
             meter.work(1)?;
             for witness in &info.witnesses {
@@ -641,7 +678,7 @@ impl World {
             meter.work(1)?;
             meter.work(info.implementations.len())?;
         }
-        for (id, _) in &consts {
+        for (id, _) in &drafts.consts {
             if let Some(old) = &self.consts[id.0 as usize].annotation {
                 prepare_ty_drop(old, meter)?;
             }
@@ -651,20 +688,7 @@ impl World {
             .storage
             .variants
             .prepare_drop(meter, &module_info.variants)?;
-        meter.poll()?;
-        bootstrap::materialize::record(meter, || {
-            Ok(SignaturePlan {
-                structs,
-                enums,
-                interfaces,
-                conformances,
-                functions,
-                consts,
-                variants,
-                variant_storage,
-                checks,
-            })
-        })
+        Ok(())
     }
 
     fn commit_signature_plan(
@@ -686,10 +710,10 @@ impl World {
         for (id, fields) in structs {
             self.structs[id.0 as usize].fields = fields;
         }
-        for (id, variants, labels) in enums {
-            let info = &mut self.enums[id.0 as usize];
-            info.variants = variants;
-            info.labels = labels;
+        for update in enums {
+            let info = &mut self.enums[update.id.0 as usize];
+            info.variants = update.variants;
+            info.labels = update.labels;
         }
         for update in interfaces {
             let info = &mut self.interfaces[update.id.0 as usize];
@@ -726,6 +750,77 @@ impl World {
     }
 }
 
+fn declared_under<T>(
+    meter: &Controlled<'_>,
+    name: &ast::Name,
+    lookup: impl FnOnce(&str) -> T,
+) -> Result<T, CompilerError> {
+    let key = declarations::key_of_with(meter, name)?;
+    let found = lookup(&key);
+    meter.work(1)?;
+    drop(key);
+    Ok(found)
+}
+
+fn variant_labels(
+    meter: &Controlled<'_>,
+    variant: &ast::Variant,
+    diagnostics: &mut TransferredVec<Diagnostic>,
+) -> Result<Vec<String>, CompilerError> {
+    let mut names: Vec<String> = bootstrap::materialize::vector(meter)?;
+    let mut names_capacity = 0;
+    for label in &variant.labels {
+        meter.work(1)?;
+        if names.iter().any(|name| name == &label.text) {
+            report_error(
+                meter,
+                diagnostics,
+                "duplicate-field",
+                label.span,
+                format_args!("field `{}` appears twice", label.text),
+            )?;
+            continue;
+        }
+        let name = bootstrap::materialize::text(meter, &label.text)?;
+        meter.grow(&mut names, &mut names_capacity, 1)?;
+        names.push(name);
+    }
+    Ok(names)
+}
+
+pub(super) fn param_label(
+    meter: &Controlled<'_>,
+    pattern: &ast::Pat,
+) -> Result<Option<String>, CompilerError> {
+    match &pattern.kind {
+        ast::PatKind::Path {
+            segments,
+            args: None,
+        } if segments.len() == 1 => Ok(Some(bootstrap::materialize::text(
+            meter,
+            &segments[0].text,
+        )?)),
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn forwarded_effect_params(
+    meter: &Controlled<'_>,
+    params: &[ParamSig],
+) -> Result<Vec<u32>, CompilerError> {
+    let mut effect_params = bootstrap::materialize::vector(meter)?;
+    let mut effect_capacity = 0;
+    for (index, param) in params.iter().enumerate() {
+        if !matches!(param.ty, Ty::Fn(_, _, Row::Forwarded)) {
+            continue;
+        }
+        let value = bootstrap::materialize::record(meter, || meter.index(index))?;
+        meter.grow(&mut effect_params, &mut effect_capacity, 1)?;
+        effect_params.push(value);
+    }
+    Ok(effect_params)
+}
+
 fn prepare_signature_checks_drop<M: Materializer>(
     checks: &[SignatureTypeCheck],
     meter: &M,
@@ -751,12 +846,9 @@ fn prepare_signature_checks_drop<M: Materializer>(
                 prepare_bounds_drop(bounds, meter)?;
                 prepare_texts_drop(names, meter)?;
             }
-            SignatureTypeCheck::Bound {
-                arg, outer, owner, ..
-            } => {
+            SignatureTypeCheck::Bound { arg, outer, .. } => {
                 prepare_ty_drop(arg, meter)?;
                 prepare_bounds_drop(outer, meter)?;
-                let _ = owner;
                 meter.work(1)?;
             }
         }
@@ -769,30 +861,32 @@ fn prepare_bare_variants<M: Producer>(
     mut entries: Vec<BareVariantEntry>,
 ) -> Result<PreparedBareVariants, M::Error> {
     let mut key_bytes = 0;
-    for (name, _, _) in &entries {
-        key_bytes = meter.add(key_bytes, name.len())?;
+    for entry in &entries {
+        key_bytes = meter.add(key_bytes, entry.name.len())?;
     }
     meter.sort(entries.len(), key_bytes)?;
     entries.sort_unstable_by(|left, right| {
-        left.0
-            .cmp(&right.0)
-            .then_with(|| left.1.0.cmp(&right.1.0))
-            .then_with(|| left.2.cmp(&right.2))
+        left.name
+            .cmp(&right.name)
+            .then_with(|| left.id.0.cmp(&right.id.0))
+            .then_with(|| left.index.cmp(&right.index))
     });
     let mut output = bootstrap::materialize::dictionary(meter)?;
     let mut storage = MapStorage::default();
     let mut start = 0;
     while start < entries.len() {
         let mut end = start + 1;
-        while end < entries.len() && entries[end].0 == entries[start].0 {
+        while end < entries.len() && entries[end].name == entries[start].name {
             end += 1;
         }
         let mut values = bootstrap::materialize::vector(meter)?;
         meter.grow(&mut values, &mut 0, end - start)?;
-        for (_, id, index) in &entries[start..end] {
-            values.push(bootstrap::materialize::record(meter, || Ok((*id, *index)))?);
+        for entry in &entries[start..end] {
+            values.push(bootstrap::materialize::record(meter, || {
+                Ok((entry.id, entry.index))
+            })?);
         }
-        storage.insert(meter, &mut output, &entries[start].0, || Ok(values))?;
+        storage.insert(meter, &mut output, &entries[start].name, || Ok(values))?;
         start = end;
     }
     meter.work(1)?;
