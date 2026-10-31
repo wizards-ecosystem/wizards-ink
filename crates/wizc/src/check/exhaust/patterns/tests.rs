@@ -48,7 +48,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
         let budget = CompilerControl::new(CompilerProfile::default());
         let mut workspace = Workspace::new(&budget).unwrap();
         let normalized = {
-            let cx = Cx {
+            let cx = Context {
                 world: &world,
                 module: ModuleId(STD_MODULES as u32),
                 ast: &ast,
@@ -75,7 +75,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
         ));
         retire::finish(&budget, workspace, Ok(())).unwrap();
         ast.pats[leaf.0 as usize].kind = PatKind::Missing(Vec::new());
-        let cx = Cx {
+        let cx = Context {
             world: &world,
             module: ModuleId(STD_MODULES as u32),
             ast: &ast,
@@ -126,7 +126,7 @@ fn variant_normalization_retains_declared_arity_and_ignores_extra_arguments() {
         patterns.push(pat);
     }
     let budget = CompilerControl::new(CompilerProfile::default());
-    let cx = Cx {
+    let cx = Context {
         world: &world,
         module: ModuleId(STD_MODULES as u32),
         ast: &ast,

@@ -7,7 +7,7 @@ use crate::check::{
 use crate::compiler_control::materialize::Budget;
 
 use super::resources::{ScopeBindings, TableStorage};
-use super::{BodyCtx, CaptureInfo, CaptureKey, CheckResult, LocalInfo};
+use super::{BodyContext, CaptureInfo, CaptureKey, CheckResult, LocalInfo};
 
 macro_rules! fixed {
     ($($ty:ty),* $(,)?) => {$(
@@ -73,7 +73,7 @@ impl Retirement for ScopeBindings {
     }
 }
 
-impl Retirement for BodyCtx {
+impl Retirement for BodyContext {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {
         record(
             budget,
@@ -248,7 +248,7 @@ impl Publication for CaptureInfo {
     const ADMISSION_WORK: u64 = 2;
 }
 
-impl Publication for BodyCtx {
+impl Publication for BodyContext {
     const ADMISSION_WORK: u64 = 5;
 }
 

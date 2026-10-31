@@ -2,7 +2,7 @@ use crate::check::transaction::copy::{BeforeImage, record};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-use super::{BodyCtx, CaptureInfo, CaptureKey, LocalInfo, ScopeBindings};
+use super::{BodyContext, CaptureInfo, CaptureKey, LocalInfo, ScopeBindings};
 
 impl BeforeImage for LocalInfo {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
@@ -38,7 +38,7 @@ impl BeforeImage for CaptureKey {
     }
 }
 
-impl BeforeImage for BodyCtx {
+impl BeforeImage for BodyContext {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
         record(budget)?;
         Ok(Self {

@@ -384,7 +384,7 @@ fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
         Some(ScalarType::Int),
     ];
     body.scalar_results = vec![Some(ScalarType::Unit), None, Some(ScalarType::Int), None];
-    program.builtins.push(crate::vm::code::BuiltinDecl {
+    program.builtins.push(crate::vm::code::BuiltinDeclaration {
         kind: Builtin::ListPush,
         first_inout: true,
         first_read: false,
@@ -588,7 +588,7 @@ fn list_push_transfers_an_owned_tree_after_an_atomic_fallback() {
     ];
     body.result_ownership[1] = crate::vm::code::OwnershipClass::Counted;
     program.enum_variant_arities = vec![vec![1, 0]];
-    program.builtins.push(crate::vm::code::BuiltinDecl {
+    program.builtins.push(crate::vm::code::BuiltinDeclaration {
         kind: Builtin::ListPush,
         first_inout: true,
         first_read: false,

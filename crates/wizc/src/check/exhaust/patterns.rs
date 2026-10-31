@@ -23,7 +23,7 @@ impl retire::Retirement for Normalize<'_> {
     }
 }
 
-impl<'world> Cx<'world> {
+impl<'world> Context<'world> {
     pub(super) fn marked(
         &self,
         workspace: &mut Workspace<'world>,

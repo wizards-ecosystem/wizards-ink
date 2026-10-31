@@ -9,7 +9,7 @@ use crate::check::transaction::{Journal, JournalStorage, MapStorage};
 use crate::check::types::UnifierStorage;
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 
-use super::{BodyCtx, CheckResult, ModuleTables, Probes, Unifier};
+use super::{BodyContext, CheckResult, ModuleTables, Probes, Unifier};
 
 #[derive(Default)]
 pub(crate) struct TableStorage {
@@ -201,7 +201,7 @@ impl InferenceResources {
     pub(super) fn new(
         u: &Unifier,
         tables: &Journal<ModuleTables>,
-        bodies: &Journal<Vec<BodyCtx>>,
+        bodies: &Journal<Vec<BodyContext>>,
         probes: &Probes,
     ) -> Self {
         Self {

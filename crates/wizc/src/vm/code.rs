@@ -501,7 +501,7 @@ pub struct CaptureDecl {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) struct BuiltinDecl {
+pub(crate) struct BuiltinDeclaration {
     pub kind: Builtin,
     pub first_inout: bool,
     pub first_read: bool,
@@ -568,7 +568,7 @@ impl Body {
 #[derive(Debug)]
 pub struct Program {
     pub(crate) bodies: Vec<Body>,
-    pub(crate) builtins: Vec<BuiltinDecl>,
+    pub(crate) builtins: Vec<BuiltinDeclaration>,
     pub(crate) decompositions: Vec<Decomposition>,
     pub(crate) dictionary_calls: Vec<DictionaryCallDecl>,
     pub(crate) enum_variant_arities: Vec<Vec<u32>>,

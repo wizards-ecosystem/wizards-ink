@@ -206,7 +206,7 @@ enum Mutability {
 }
 
 #[derive(Clone, Debug)]
-struct BodyCtx {
+struct BodyContext {
     storage: usize,
     key: ExprId,
     ret: Ty,
@@ -220,7 +220,7 @@ struct BodyCtx {
     loop_depth: u32,
 }
 
-impl PartialEq for BodyCtx {
+impl PartialEq for BodyContext {
     fn eq(&self, other: &Self) -> bool {
         self.key == other.key
             && self.ret == other.ret
@@ -897,7 +897,7 @@ inference_checker! {
         module_id: ModuleId => Cloned,
         tables: Journal<ModuleTables> => Journaled,
         u: Unifier => Unified,
-        bodies: Journal<Vec<BodyCtx>> => Journaled,
+        bodies: Journal<Vec<BodyContext>> => Journaled,
         generic_names: Vec<String> => Cloned,
         param_bounds: Vec<TraitSet> => Cloned,
         recovery_witnesses: Option<Vec<BoundWitness>> => Cloned,

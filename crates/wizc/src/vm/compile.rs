@@ -78,7 +78,7 @@ enum Pending {
     },
 }
 
-struct LoopCtx {
+struct LoopContext {
     /// Open scopes when the loop started: `break` has to close whatever the
     /// body opened on its way out.
     scopes: u32,
@@ -139,7 +139,7 @@ struct FrameBuilder {
     acquisitions: Vec<super::memory::Acquisition>,
     result_contexts: HashMap<Reg, u32>,
     pattern_alternatives: HashMap<PatId, Reg>,
-    loops: Vec<LoopCtx>,
+    loops: Vec<LoopContext>,
     /// Open scopes, innermost last, each with the slots live when it opened.
     scopes: Vec<Vec<u32>>,
 }
@@ -1568,7 +1568,7 @@ fn lower(
                 .world
                 .builtins
                 .iter()
-                .map(|builtin| BuiltinDecl {
+                .map(|builtin| BuiltinDeclaration {
                     kind: builtin.kind,
                     first_inout: builtin.first_inout,
                     first_read: builtin.first_read,

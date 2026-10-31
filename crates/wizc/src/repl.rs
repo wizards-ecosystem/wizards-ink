@@ -39,7 +39,7 @@ pub struct Repl {
     /// Statements inside `fn main()`, likewise.
     statements: Vec<String>,
     state: MainState,
-    closure_declarations: Vec<RetainedClosureDecl>,
+    closure_declarations: Vec<RetainedClosureDeclaration>,
     /// How many values the session has shown, so each gets its own name.
     values: u32,
     /// The canonical clause `main` has earned. Each candidate is first checked
@@ -728,7 +728,7 @@ impl Default for Repl {
 }
 
 #[derive(Debug)]
-struct RetainedClosureDecl {
+struct RetainedClosureDeclaration {
     site: (crate::check::types::ModuleId, crate::ast::ClosureId),
     /// Whether this is the site's body planned for `Copy` type arguments.
     copy: bool,
@@ -1183,9 +1183,9 @@ fn prepare_vm_compile_rejection(
 
 fn prepare_closure_declarations(
     request: &CompilerRequest,
-    previous: &[RetainedClosureDecl],
+    previous: &[RetainedClosureDeclaration],
     program: &crate::vm::Program,
-) -> Result<Vec<RetainedClosureDecl>, CompileError> {
+) -> Result<Vec<RetainedClosureDeclaration>, CompileError> {
     use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
     let meter = request.control();
     for declaration in previous {
@@ -1239,7 +1239,7 @@ fn prepare_closure_declarations(
             meter.work(1)?;
             captures.as_mut().push(capture);
         }
-        let declaration = owner.create(|| RetainedClosureDecl {
+        let declaration = owner.create(|| RetainedClosureDeclaration {
             site,
             copy,
             params: params.into_inner(),

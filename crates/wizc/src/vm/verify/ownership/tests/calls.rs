@@ -605,7 +605,7 @@ fn a_never_call_has_no_normal_result_but_returning_calls_stay_strict() {
         Vec::new(),
         3,
     );
-    program.builtins.push(crate::vm::code::BuiltinDecl {
+    program.builtins.push(crate::vm::code::BuiltinDeclaration {
         kind: crate::check::world::Builtin::Exit,
         first_inout: false,
         first_read: false,
@@ -671,7 +671,7 @@ fn a_never_call_stops_normal_flow_without_losing_active_linear_owners() {
             linear_parameter(),
             4,
         );
-        program.builtins.push(crate::vm::code::BuiltinDecl {
+        program.builtins.push(crate::vm::code::BuiltinDeclaration {
             kind,
             first_inout: false,
             first_read: false,

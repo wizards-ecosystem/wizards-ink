@@ -342,7 +342,7 @@ impl Checker<'_> {
         };
         producer.publish_with_transferred(scope, |scope| {
             scopes.as_mut().push(scope);
-            BodyCtx {
+            BodyContext {
                 storage,
                 key,
                 ret,
@@ -428,7 +428,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    pub(super) fn body(&self) -> &BodyCtx {
+    pub(super) fn body(&self) -> &BodyContext {
         self.bodies.last().expect("body")
     }
 
@@ -826,7 +826,7 @@ impl Checker<'_> {
         self.scope_spans.push(span);
     }
 
-    fn report_unused_bindings(&mut self, body: &BodyCtx) -> CheckResult<()> {
+    fn report_unused_bindings(&mut self, body: &BodyContext) -> CheckResult<()> {
         let mut all_used = true;
         for local in &body.locals {
             self.budget.work(1)?;

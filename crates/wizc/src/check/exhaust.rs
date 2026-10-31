@@ -188,14 +188,14 @@ pub struct MatchInput<'scrutinee> {
     pub source: ast::MatchSource,
 }
 
-struct Cx<'world> {
+struct Context<'world> {
     world: &'world World,
     module: ModuleId,
     ast: &'world ast::Module,
     pat_res: &'world HashMap<PatId, PatRes>,
 }
 
-impl<'world> Cx<'world> {
+impl<'world> Context<'world> {
     fn useful(
         &self,
         workspace: &mut Workspace<'world>,
@@ -1149,7 +1149,7 @@ impl<'patterns> Workspace<'patterns> {
 
     fn push_text(
         &mut self,
-        cx: &Cx<'patterns>,
+        cx: &Context<'patterns>,
         budget: &dyn Budget,
         render: Render<'patterns>,
         fields: WitnessId,
@@ -1171,7 +1171,7 @@ impl<'patterns> Workspace<'patterns> {
 
     fn render_into(
         &self,
-        cx: &Cx<'patterns>,
+        cx: &Context<'patterns>,
         budget: &dyn Budget,
         output: &mut String,
         render: Render<'patterns>,
@@ -1296,7 +1296,7 @@ impl<'patterns> Workspace<'patterns> {
 
     fn prefix_witness(
         &mut self,
-        cx: &Cx<'patterns>,
+        cx: &Context<'patterns>,
         budget: &dyn Budget,
         render: Render<'patterns>,
         tail: WitnessId,
@@ -1309,7 +1309,7 @@ impl<'patterns> Workspace<'patterns> {
 
     fn wrap_witness(
         &mut self,
-        cx: &Cx<'patterns>,
+        cx: &Context<'patterns>,
         budget: &dyn Budget,
         ty: TypeRef<'patterns>,
         ctor: DCtor<'patterns>,
@@ -1410,7 +1410,7 @@ pub(in crate::check) fn check_match<'world>(
         Ok(workspace) => workspace,
         Err(error) => return Err(reject_diagnostics(budget, diagnostics, error)),
     };
-    let cx = Cx {
+    let cx = Context {
         world,
         module,
         ast,
@@ -1462,11 +1462,11 @@ fn reject_diagnostics(
     diagnostics.finish().reject_in(budget, error)
 }
 
-fn check_match_in<'cx>(
-    cx: &Cx<'cx>,
-    input: MatchInput<'cx>,
+fn check_match_in<'context>(
+    cx: &Context<'context>,
+    input: MatchInput<'context>,
     budget: &dyn Budget,
-    workspace: &mut Workspace<'cx>,
+    workspace: &mut Workspace<'context>,
     diagnostics: &mut TransferredVec<Diagnostic>,
 ) -> Result<(), CompilerError> {
     let MatchInput {
