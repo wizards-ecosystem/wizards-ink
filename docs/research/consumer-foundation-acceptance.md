@@ -51,7 +51,7 @@ grant policy or store transaction belongs in a builtin.
 | Privilege placement and qualification | WC-016 | WZ-010 | G-070, G-072, G-077 to G-079 when a foreign binding is selected, G-081, G-082 | Conclave's placement decision is already DONE there. Ink owns reusable native mechanisms; policy remains Wizzy. Target mechanism selection, restrictions, private peers and evidence boundaries require Ink design and qualification, not a new Conclave shim. |
 | Runnable package and build identity | WC-017 | WZ-011, WZ-019 | G-073, G-076, G-081, G-082; G-115/G-117 for eventual public distribution | A pinned standalone language package runs on a declared clean host without Rust; WZ-011's first subject is Windows. Executed-program identity binds declared source/toolchain/build inputs, survives copying and distinguishes changed inputs. Private conformance preparation does not require public publication. |
 
-The table covers every WC-001–017 and WZ-001–020, grouped by mechanism; repeated
+The table covers every WC-001 to 017 and WZ-001 to 020, grouped by mechanism; repeated
 identifiers name shared cross-feature requirements. Consumer priorities stay
 in their own registers: Courier GATE/P0/P1/P2 and Conclave GATE/P0/P1 are not Ink
 milestones and are not interchangeable.

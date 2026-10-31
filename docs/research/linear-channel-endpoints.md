@@ -15,7 +15,7 @@ channels).
 The literature answer is older and stronger: make the send capability itself a **linear
 value**. Kobayashi, Pierce and Turner's *Linearity and the Pi-Calculus* (1996) types
 one-owner channels directly; session types (Honda; Gay and Hole; Yoshida) build entire
-protocols on linear endpoints; industry converged the same way — Rust's `oneshot::Sender`
+protocols on linear endpoints; industry converged the same way: Rust's `oneshot::Sender`
 is move-only, Pony's reference capabilities make races unrepresentable, and everything
 cloneable (Go channels, `mpsc::Sender`) gives the guarantee up.
 
@@ -28,7 +28,7 @@ construction*:
 let (send, recv) = channel(0)
 scope deterministic {
     let t = spawn worker(send)   // moves the capability
-    send.send(1)                 // use-after-move — already an error today
+    send.send(1)                 // use-after-move: already an error today
 }
 ```
 
@@ -38,8 +38,8 @@ for i in [1, 2] {
 }                                // already rejects a move-in-loop
 ```
 
-A list of senders is a list of linear values, so element distinctness — the fact the
-identity analysis cannot prove — is free: moving each element out is the proof.
+A list of senders is a list of linear values, so element distinctness, the fact the
+identity analysis cannot prove, is free: moving each element out is the proof.
 
 ## What it would change
 
@@ -47,7 +47,7 @@ identity analysis cannot prove — is free: moving each element out is the proof
   to be designed against real programs, per CONTRIBUTING's programs-first rule).
 - Send/close move through the sender endpoint; receive through the receiver. Multi-owner
   channels outside deterministic scopes need a deliberate story (a clonable sender is
-  exactly the capability that forfeits the deterministic guarantee — plausibly a distinct
+  exactly the capability that forfeits the deterministic guarantee, plausibly a distinct
   type, so the scope check becomes "no clonable sender crosses this boundary").
 - Most of the identity lattice in `check/determinism.rs` retires; scope facts keep only
   driver-crossing ownership and cleanup analysis.
@@ -60,5 +60,5 @@ identity analysis cannot prove — is free: moving each element out is the proof
 2. The non-deterministic default: whether plain scopes keep today's unrestricted channel,
    and whether that splits the type or only the mode.
 3. Receive side: single-consumer as linear too (symmetric), or shared.
-4. Migration cost across `examples/`, the prelude, and the corpus — measured by porting
+4. Migration cost across `examples/`, the prelude, and the corpus, measured by porting
    them, not estimated.

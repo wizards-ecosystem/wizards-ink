@@ -98,7 +98,7 @@ Nim ORC: potentially-cyclic objects reserve a header root-index slot → O(1)
 register/unregister; collection is Bacon-Rajan/Lins trial deletion over candidates only;
 the `{.acyclic.}` pruning is "crucial" for performance. Wizzy's candidate set is tiny by
 construction (`Shared<T>` cells only): register only those, trial-delete on
-watermark/interval in debug builds, sweep at exit and report each cycle with allocation
+threshold or interval in debug builds, sweep at exit and report each cycle with allocation
 backtraces. Compiled out in release; ORC-style collector stays the escape valve.
 
 ### 7. Wasm reality check (2025-2026)
