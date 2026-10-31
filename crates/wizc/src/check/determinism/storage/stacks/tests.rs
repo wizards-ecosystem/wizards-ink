@@ -1,8 +1,11 @@
+use crate::check::determinism::driver::Frame;
+use crate::check::determinism::storage::Stack;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
 use std::cell::Cell;
+
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
-use crate::check::determinism::driver::Frame;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 fn unlimited() -> CompilerControl {

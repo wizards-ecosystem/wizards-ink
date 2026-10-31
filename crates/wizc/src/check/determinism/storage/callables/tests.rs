@@ -1,9 +1,16 @@
+use crate::check::determinism::ExprId;
+use crate::check::determinism::storage::{
+    BindingBatch, CallableTarget, CallableValueId, CaptureSnapshot, Workspace,
+};
+use crate::check::transaction::retire;
+use crate::check::types::{BuiltinId, FnId, ModuleId};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+use std::cmp::Ordering;
+
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use super::*;
-use crate::check::transaction::retire;
-use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 fn unlimited() -> CompilerControl {
