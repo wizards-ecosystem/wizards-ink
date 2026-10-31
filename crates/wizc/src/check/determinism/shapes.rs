@@ -11,7 +11,7 @@ impl ChannelShapes {
         budget: &dyn Budget,
         world: &World,
         workspace: &mut Workspace<'_>,
-        pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+        pass: Option<&mut ReachPass<'_>>,
     ) -> Result<(), CompilerError> {
         solver::solve(budget, world, workspace, pass)
     }
@@ -62,12 +62,6 @@ struct ProjectStep<'ty> {
     active: NominalStackId,
     reverse_moved: PathId,
     moved_depth: Option<usize>,
-}
-
-struct ProjectedChild<'ty, 'path> {
-    ty: TypeRef<'ty>,
-    projections: &'path [Projection<'ty>],
-    moved_field: Option<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -143,204 +137,7 @@ impl<'budget> Checker<'budget, '_> {
                 if moved_exact(self.budget, self.workspace, moved, step)? {
                     continue;
                 }
-                match type_kind(self.workspace, step.ty) {
-                    TypeKind::Channel => {
-                        if let Purpose::External(site) = purpose {
-                            let path =
-                                forward_path(self.budget, self.workspace, step.reverse_path)?;
-                            self.workspace.value_push_external(
-                                self.budget,
-                                &mut value,
-                                site,
-                                path,
-                            )?;
-                        }
-                    }
-                    TypeKind::Unknown => {
-                        if matches!(purpose, Purpose::External(_)) {
-                            let path =
-                                forward_path(self.budget, self.workspace, step.reverse_path)?;
-                            self.workspace.value_push_unknown_path(
-                                self.budget,
-                                &mut value,
-                                path,
-                            )?;
-                        }
-                    }
-                    TypeKind::Elements => {
-                        let ty = child_type(self.budget, self.workspace, step.ty, Child::Inner)?;
-                        push_projected(
-                            self.budget,
-                            self.workspace,
-                            &mut pending,
-                            step,
-                            ProjectedChild {
-                                ty,
-                                projections: &[Projection::Element(IndexKey::Any)],
-                                moved_field: None,
-                            },
-                        )?;
-                    }
-                    TypeKind::Map => {
-                        let key_ty =
-                            child_type(self.budget, self.workspace, step.ty, Child::MapKey)?;
-                        push_projected(
-                            self.budget,
-                            self.workspace,
-                            &mut pending,
-                            step,
-                            ProjectedChild {
-                                ty: key_ty,
-                                projections: &[Projection::MapKey(IndexKey::Any)],
-                                moved_field: None,
-                            },
-                        )?;
-                        let value_ty =
-                            child_type(self.budget, self.workspace, step.ty, Child::MapValue)?;
-                        push_projected(
-                            self.budget,
-                            self.workspace,
-                            &mut pending,
-                            step,
-                            ProjectedChild {
-                                ty: value_ty,
-                                projections: &[Projection::Element(IndexKey::Any)],
-                                moved_field: None,
-                            },
-                        )?;
-                    }
-                    TypeKind::Tuple(count) => {
-                        for index in (0..count).rev() {
-                            self.budget.work(1)?;
-                            let field =
-                                u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                            let ty = child_type(
-                                self.budget,
-                                self.workspace,
-                                step.ty,
-                                Child::Part(index),
-                            )?;
-                            push_projected(
-                                self.budget,
-                                self.workspace,
-                                &mut pending,
-                                step,
-                                ProjectedChild {
-                                    ty,
-                                    projections: &[Projection::Field(field)],
-                                    moved_field: Some(field),
-                                },
-                            )?;
-                        }
-                    }
-                    TypeKind::Task => {
-                        if matches!(purpose, Purpose::External(_) | Purpose::Cleanup) {
-                            let ty =
-                                child_type(self.budget, self.workspace, step.ty, Child::Inner)?;
-                            push_projected(
-                                self.budget,
-                                self.workspace,
-                                &mut pending,
-                                step,
-                                ProjectedChild {
-                                    ty,
-                                    projections: &[Projection::TaskResult],
-                                    moved_field: None,
-                                },
-                            )?;
-                        }
-                    }
-                    TypeKind::Struct(id) => {
-                        let info = self.world.struct_info(id);
-                        if matches!(purpose, Purpose::Cleanup) && info.resource {
-                            if let Some(close) = info.close {
-                                let path =
-                                    forward_path(self.budget, self.workspace, step.reverse_path)?;
-                                self.workspace.push_cleanup_leaf(
-                                    self.budget,
-                                    CleanupLeaf {
-                                        close,
-                                        path,
-                                        ty: step.ty,
-                                        imprecise: false,
-                                    },
-                                )?;
-                            }
-                            continue;
-                        }
-                        let nominal = CleanupNominal::Struct(id.0);
-                        if self
-                            .workspace
-                            .nominal_contains(self.budget, step.active, nominal)?
-                        {
-                            self.project_recursive(step, purpose, &mut value)?;
-                            continue;
-                        }
-                        let active =
-                            self.workspace
-                                .nominal_push(self.budget, step.active, nominal)?;
-                        for (index, (_, field)) in info.fields.iter().enumerate().rev() {
-                            self.budget.work(1)?;
-                            let index =
-                                u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                            let ty =
-                                instantiate_field(self.budget, self.workspace, step.ty, field)?;
-                            push_projected(
-                                self.budget,
-                                self.workspace,
-                                &mut pending,
-                                ProjectStep { active, ..step },
-                                ProjectedChild {
-                                    ty,
-                                    projections: &[Projection::Field(index)],
-                                    moved_field: Some(index),
-                                },
-                            )?;
-                        }
-                    }
-                    TypeKind::Enum(id) => {
-                        let nominal = CleanupNominal::Enum(id.0);
-                        if self
-                            .workspace
-                            .nominal_contains(self.budget, step.active, nominal)?
-                        {
-                            self.project_recursive(step, purpose, &mut value)?;
-                            continue;
-                        }
-                        let active =
-                            self.workspace
-                                .nominal_push(self.budget, step.active, nominal)?;
-                        for (variant, (_, fields)) in
-                            self.world.enum_info(id).variants.iter().enumerate().rev()
-                        {
-                            self.budget.work(1)?;
-                            let variant =
-                                u32::try_from(variant).map_err(|_| self.budget.overflow_error())?;
-                            for (index, field) in fields.iter().enumerate().rev() {
-                                self.budget.work(1)?;
-                                let index = u32::try_from(index)
-                                    .map_err(|_| self.budget.overflow_error())?;
-                                let ty =
-                                    instantiate_field(self.budget, self.workspace, step.ty, field)?;
-                                push_projected(
-                                    self.budget,
-                                    self.workspace,
-                                    &mut pending,
-                                    ProjectStep { active, ..step },
-                                    ProjectedChild {
-                                        ty,
-                                        projections: &[
-                                            Projection::Variant(variant),
-                                            Projection::Field(index),
-                                        ],
-                                        moved_field: Some(index),
-                                    },
-                                )?;
-                            }
-                        }
-                    }
-                    TypeKind::Other => {}
-                }
+                self.project_step(step, purpose, &mut pending, &mut value)?;
             }
             let value = self.workspace.finish_value_build(self.budget, value)?;
             let leaves = self.workspace.cleanup_segment(self.budget, cleanup_start)?;
@@ -348,6 +145,190 @@ impl<'budget> Checker<'budget, '_> {
             Ok((value, leaves))
         })();
         pending.finish(self.budget, result)
+    }
+
+    fn project_step(
+        &mut self,
+        step: ProjectStep<'budget>,
+        purpose: Purpose,
+        pending: &mut Stack<ProjectStep<'budget>>,
+        value: &mut ValueBuild,
+    ) -> Result<(), CompilerError> {
+        match type_kind(self.workspace, step.ty) {
+            TypeKind::Channel => {
+                if let Purpose::External(site) = purpose {
+                    let path = forward_path(self.budget, self.workspace, step.reverse_path)?;
+                    self.workspace
+                        .value_push_external(self.budget, value, site, path)?;
+                }
+            }
+            TypeKind::Unknown => {
+                if matches!(purpose, Purpose::External(_)) {
+                    let path = forward_path(self.budget, self.workspace, step.reverse_path)?;
+                    self.workspace
+                        .value_push_unknown_path(self.budget, value, path)?;
+                }
+            }
+            TypeKind::Elements => {
+                let ty = child_type(self.budget, self.workspace, step.ty, Child::Inner)?;
+                self.push_child(pending, step, ty, &[Projection::ANY_ELEMENT], None)?;
+            }
+            TypeKind::Map => {
+                let key_ty = child_type(self.budget, self.workspace, step.ty, Child::MapKey)?;
+                self.push_child(
+                    pending,
+                    step,
+                    key_ty,
+                    &[Projection::MapKey(IndexKey::Any)],
+                    None,
+                )?;
+                let value_ty = child_type(self.budget, self.workspace, step.ty, Child::MapValue)?;
+                self.push_child(pending, step, value_ty, &[Projection::ANY_ELEMENT], None)?;
+            }
+            TypeKind::Tuple(count) => {
+                for index in (0..count).rev() {
+                    self.budget.work(1)?;
+                    let field = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                    let ty = child_type(self.budget, self.workspace, step.ty, Child::Part(index))?;
+                    self.push_child(pending, step, ty, &[Projection::Field(field)], Some(field))?;
+                }
+            }
+            TypeKind::Task => {
+                let ty = child_type(self.budget, self.workspace, step.ty, Child::Inner)?;
+                self.push_child(pending, step, ty, &[Projection::TaskResult], None)?;
+            }
+            TypeKind::Struct(id) => self.project_struct(id, step, purpose, pending, value)?,
+            TypeKind::Enum(id) => self.project_enum(id, step, purpose, pending, value)?,
+            TypeKind::Other => {}
+        }
+        Ok(())
+    }
+
+    fn push_child(
+        &mut self,
+        pending: &mut Stack<ProjectStep<'budget>>,
+        parent: ProjectStep<'budget>,
+        ty: TypeRef<'budget>,
+        projections: &[Projection<'budget>],
+        moved_field: Option<u32>,
+    ) -> Result<(), CompilerError> {
+        let mut reverse_path = parent.reverse_path;
+        for projection in projections {
+            self.budget.work(1)?;
+            reverse_path = self
+                .workspace
+                .path_prepend(self.budget, *projection, reverse_path)?;
+        }
+        let (reverse_moved, moved_depth) = match (parent.moved_depth, moved_field) {
+            (Some(depth), Some(field)) => {
+                let depth = depth
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                let path = self.workspace.path_prepend(
+                    self.budget,
+                    Projection::Field(field),
+                    parent.reverse_moved,
+                )?;
+                (path, Some(depth))
+            }
+            _ => (None, None),
+        };
+        pending.push(
+            self.budget,
+            ProjectStep {
+                ty,
+                reverse_path,
+                active: parent.active,
+                reverse_moved,
+                moved_depth,
+            },
+        )
+    }
+
+    fn project_struct(
+        &mut self,
+        id: StructId,
+        step: ProjectStep<'budget>,
+        purpose: Purpose,
+        pending: &mut Stack<ProjectStep<'budget>>,
+        value: &mut ValueBuild,
+    ) -> Result<(), CompilerError> {
+        let info = self.world.struct_info(id);
+        if matches!(purpose, Purpose::Cleanup) && info.resource {
+            if let Some(close) = info.close {
+                let path = forward_path(self.budget, self.workspace, step.reverse_path)?;
+                self.workspace.push_cleanup_leaf(
+                    self.budget,
+                    CleanupLeaf {
+                        close,
+                        path,
+                        ty: step.ty,
+                        imprecise: false,
+                    },
+                )?;
+            }
+            return Ok(());
+        }
+        let nominal = CleanupNominal::Struct(id.0);
+        if self
+            .workspace
+            .nominal_contains(self.budget, step.active, nominal)?
+        {
+            return self.project_recursive(step, purpose, value);
+        }
+        let active = self
+            .workspace
+            .nominal_push(self.budget, step.active, nominal)?;
+        for (index, (_, field)) in info.fields.iter().enumerate().rev() {
+            self.budget.work(1)?;
+            let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+            let ty = instantiate_field(self.budget, self.workspace, step.ty, field)?;
+            self.push_child(
+                pending,
+                ProjectStep { active, ..step },
+                ty,
+                &[Projection::Field(index)],
+                Some(index),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn project_enum(
+        &mut self,
+        id: EnumId,
+        step: ProjectStep<'budget>,
+        purpose: Purpose,
+        pending: &mut Stack<ProjectStep<'budget>>,
+        value: &mut ValueBuild,
+    ) -> Result<(), CompilerError> {
+        let nominal = CleanupNominal::Enum(id.0);
+        if self
+            .workspace
+            .nominal_contains(self.budget, step.active, nominal)?
+        {
+            return self.project_recursive(step, purpose, value);
+        }
+        let active = self
+            .workspace
+            .nominal_push(self.budget, step.active, nominal)?;
+        for (variant, (_, fields)) in self.world.enum_info(id).variants.iter().enumerate().rev() {
+            self.budget.work(1)?;
+            let variant = u32::try_from(variant).map_err(|_| self.budget.overflow_error())?;
+            for (index, field) in fields.iter().enumerate().rev() {
+                self.budget.work(1)?;
+                let index = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                let ty = instantiate_field(self.budget, self.workspace, step.ty, field)?;
+                self.push_child(
+                    pending,
+                    ProjectStep { active, ..step },
+                    ty,
+                    &[Projection::Variant(variant), Projection::Field(index)],
+                    Some(index),
+                )?;
+            }
+        }
+        Ok(())
     }
 
     fn project_recursive(
@@ -584,41 +565,6 @@ fn child_type<'workspace>(
                 .map(TypeRef::Stored)
         }
     }
-}
-
-fn push_projected<'workspace>(
-    budget: &dyn Budget,
-    workspace: &mut Workspace<'workspace>,
-    pending: &mut Stack<ProjectStep<'workspace>>,
-    parent: ProjectStep<'workspace>,
-    child: ProjectedChild<'workspace, '_>,
-) -> Result<(), CompilerError> {
-    let mut reverse_path = parent.reverse_path;
-    for projection in child.projections {
-        budget.work(1)?;
-        reverse_path = workspace.path_prepend(budget, *projection, reverse_path)?;
-    }
-    let (reverse_moved, moved_depth) = match (parent.moved_depth, child.moved_field) {
-        (Some(depth), Some(field)) => {
-            let depth = depth
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            let path =
-                workspace.path_prepend(budget, Projection::Field(field), parent.reverse_moved)?;
-            (path, Some(depth))
-        }
-        _ => (None, None),
-    };
-    pending.push(
-        budget,
-        ProjectStep {
-            ty: child.ty,
-            reverse_path,
-            active: parent.active,
-            reverse_moved,
-            moved_depth,
-        },
-    )
 }
 
 fn instantiate_field<'workspace>(

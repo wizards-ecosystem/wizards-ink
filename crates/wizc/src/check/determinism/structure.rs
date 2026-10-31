@@ -68,14 +68,14 @@ impl Checker<'_, '_> {
                                     *value = self.workspace.value_projected(
                                         self.budget,
                                         *value,
-                                        Projection::Element(IndexKey::Any),
+                                        Projection::ANY_ELEMENT,
                                     )?;
                                 }
                                 _ => return Ok(None),
                             }
                             path = self.workspace.path_prepend(
                                 self.budget,
-                                Projection::Element(IndexKey::Any),
+                                Projection::ANY_ELEMENT,
                                 path,
                             )?;
                         }
@@ -112,96 +112,7 @@ impl Checker<'_, '_> {
                     updates.push(self.budget, *slot, value, tick)?;
                     continue;
                 }
-                match &self.ast(module).pat(pat).kind {
-                    ast::PatKind::Tuple(parts) => {
-                        for (index, part) in parts.iter().enumerate().rev() {
-                            self.budget.work(1)?;
-                            let field =
-                                u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                            let value = self.workspace.value_projected(
-                                self.budget,
-                                value,
-                                Projection::Field(field),
-                            )?;
-                            pending.push(self.budget, PatternStep { pat: *part, value })?;
-                        }
-                    }
-                    ast::PatKind::Or(parts) => {
-                        for part in parts.iter().rev() {
-                            self.budget.work(1)?;
-                            pending.push(self.budget, PatternStep { pat: *part, value })?;
-                        }
-                    }
-                    ast::PatKind::Wildcard(parts) => {
-                        for part in parts.iter().rev() {
-                            self.budget.work(1)?;
-                            let value = self.workspace.value_unknown(self.budget)?;
-                            pending.push(self.budget, PatternStep { pat: *part, value })?;
-                        }
-                    }
-                    ast::PatKind::Path {
-                        args: Some(args), ..
-                    } => {
-                        self.budget.lookup(4)?;
-                        match self.tables(module).pat_res.get(&pat) {
-                            Some(PatRes::Struct { fields, .. }) => {
-                                for (field, part) in fields.iter().rev() {
-                                    self.budget.work(1)?;
-                                    let projected = self.workspace.value_projected(
-                                        self.budget,
-                                        value,
-                                        Projection::Field(*field),
-                                    )?;
-                                    pending.push(
-                                        self.budget,
-                                        PatternStep {
-                                            pat: *part,
-                                            value: projected,
-                                        },
-                                    )?;
-                                }
-                            }
-                            Some(PatRes::Variant {
-                                variant, fields, ..
-                            }) => {
-                                let variant = self.workspace.value_projected(
-                                    self.budget,
-                                    value,
-                                    Projection::Variant(*variant),
-                                )?;
-                                for (field, part) in fields.iter().rev() {
-                                    self.budget.work(1)?;
-                                    let projected = self.workspace.value_projected(
-                                        self.budget,
-                                        variant,
-                                        Projection::Field(*field),
-                                    )?;
-                                    pending.push(
-                                        self.budget,
-                                        PatternStep {
-                                            pat: *part,
-                                            value: projected,
-                                        },
-                                    )?;
-                                }
-                            }
-                            _ => {
-                                for arg in args.args.iter().rev() {
-                                    self.budget.work(1)?;
-                                    let value = self.workspace.value_unknown(self.budget)?;
-                                    pending.push(
-                                        self.budget,
-                                        PatternStep {
-                                            pat: arg.pat,
-                                            value,
-                                        },
-                                    )?;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                }
+                self.push_pattern_parts(module, pat, value, &mut pending)?;
             }
             self.budget.poll()?;
             Ok(())
@@ -213,6 +124,99 @@ impl Checker<'_, '_> {
                 .env_bind_local_updates(self.budget, env, updates),
             Err(error) => updates.finish(self.budget, Err(error)),
         }
+    }
+
+    fn push_pattern_parts(
+        &mut self,
+        module: ModuleId,
+        pat: PatId,
+        value: ValueId,
+        pending: &mut Stack<PatternStep>,
+    ) -> Result<(), CompilerError> {
+        match &self.ast(module).pat(pat).kind {
+            ast::PatKind::Tuple(parts) => {
+                for (index, part) in parts.iter().enumerate().rev() {
+                    self.budget.work(1)?;
+                    let field = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+                    let value = self.workspace.value_projected(
+                        self.budget,
+                        value,
+                        Projection::Field(field),
+                    )?;
+                    pending.push(self.budget, PatternStep { pat: *part, value })?;
+                }
+            }
+            ast::PatKind::Or(parts) => {
+                for part in parts.iter().rev() {
+                    self.budget.work(1)?;
+                    pending.push(self.budget, PatternStep { pat: *part, value })?;
+                }
+            }
+            ast::PatKind::Wildcard(parts) => {
+                for part in parts.iter().rev() {
+                    self.budget.work(1)?;
+                    let value = self.workspace.value_unknown(self.budget)?;
+                    pending.push(self.budget, PatternStep { pat: *part, value })?;
+                }
+            }
+            ast::PatKind::Path {
+                args: Some(args), ..
+            } => {
+                self.budget.lookup(4)?;
+                match self.tables(module).pat_res.get(&pat) {
+                    Some(PatRes::Struct { fields, .. }) => {
+                        self.push_field_parts(fields, value, pending)?;
+                    }
+                    Some(PatRes::Variant {
+                        variant, fields, ..
+                    }) => {
+                        let variant = self.workspace.value_projected(
+                            self.budget,
+                            value,
+                            Projection::Variant(*variant),
+                        )?;
+                        self.push_field_parts(fields, variant, pending)?;
+                    }
+                    _ => {
+                        for arg in args.args.iter().rev() {
+                            self.budget.work(1)?;
+                            let value = self.workspace.value_unknown(self.budget)?;
+                            pending.push(
+                                self.budget,
+                                PatternStep {
+                                    pat: arg.pat,
+                                    value,
+                                },
+                            )?;
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn push_field_parts(
+        &mut self,
+        fields: &[(u32, PatId)],
+        value: ValueId,
+        pending: &mut Stack<PatternStep>,
+    ) -> Result<(), CompilerError> {
+        for (field, part) in fields.iter().rev() {
+            self.budget.work(1)?;
+            let projected =
+                self.workspace
+                    .value_projected(self.budget, value, Projection::Field(*field))?;
+            pending.push(
+                self.budget,
+                PatternStep {
+                    pat: *part,
+                    value: projected,
+                },
+            )?;
+        }
+        Ok(())
     }
 }
 

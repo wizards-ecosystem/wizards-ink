@@ -84,11 +84,6 @@ impl Outputs {
         output.diagnostics.push(budget, diagnostic)
     }
 
-    fn module_output(&mut self, module: ModuleId) -> Option<&mut ModuleOutput> {
-        let index = (module.0 as usize).checked_sub(world::STD_MODULES)?;
-        self.modules.get_mut(index)
-    }
-
     pub(super) fn pop(
         &mut self,
         budget: &dyn Budget,
@@ -116,6 +111,38 @@ impl Outputs {
             self.push(budget, module, retire::Transferred::from_owned(diagnostic))?;
         }
         Ok(())
+    }
+
+    pub(super) fn publish(
+        mut self,
+        budget: &dyn Budget,
+        tables: &mut [ModuleTables],
+        storage: &[TableStorage],
+    ) -> Result<(), CompilerError> {
+        if let Err(error) = self.prepare(budget, tables, storage) {
+            return Err(self.reject(budget, error));
+        }
+
+        for (index, output) in self.modules.into_iter().enumerate() {
+            let table = &mut tables[index];
+            assert_eq!(
+                table.diagnostics.len(),
+                output.prepared.target_len,
+                "changed prepared determinism diagnostic target",
+            );
+            storage[index].commit_diagnostic_capacity(output.prepared.capacity);
+            let diagnostics = output.diagnostics.finish().into_inner();
+            debug_assert!(
+                table.diagnostics.capacity() - table.diagnostics.len() >= diagnostics.len()
+            );
+            table.diagnostics.extend(diagnostics);
+        }
+        Ok(())
+    }
+
+    fn module_output(&mut self, module: ModuleId) -> Option<&mut ModuleOutput> {
+        let index = (module.0 as usize).checked_sub(world::STD_MODULES)?;
+        self.modules.get_mut(index)
     }
 
     fn prepare(
@@ -158,33 +185,6 @@ impl Outputs {
                 .ok_or_else(|| budget.overflow_error())?,
         )?;
         budget.poll()
-    }
-
-    pub(super) fn publish(
-        mut self,
-        budget: &dyn Budget,
-        tables: &mut [ModuleTables],
-        storage: &[TableStorage],
-    ) -> Result<(), CompilerError> {
-        if let Err(error) = self.prepare(budget, tables, storage) {
-            return Err(self.reject(budget, error));
-        }
-
-        for (index, output) in self.modules.into_iter().enumerate() {
-            let table = &mut tables[index];
-            assert_eq!(
-                table.diagnostics.len(),
-                output.prepared.target_len,
-                "changed prepared determinism diagnostic target",
-            );
-            storage[index].commit_diagnostic_capacity(output.prepared.capacity);
-            let diagnostics = output.diagnostics.finish().into_inner();
-            debug_assert!(
-                table.diagnostics.capacity() - table.diagnostics.len() >= diagnostics.len()
-            );
-            table.diagnostics.extend(diagnostics);
-        }
-        Ok(())
     }
 }
 

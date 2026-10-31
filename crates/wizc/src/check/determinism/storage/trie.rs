@@ -460,21 +460,8 @@ impl<T: Copy> Plan<T> {
                 UpdateStage::Complete => {
                     let root = self.push_branch(budget, frame.zero, frame.one)?;
                     stack.pop(budget)?;
-                    let Some(parent) = stack.values.last_mut() else {
+                    if !hand_root_to_parent(budget, root, stack)? {
                         return Ok(root);
-                    };
-                    match parent.stage {
-                        UpdateStage::WaitForZero => {
-                            parent.zero = root.child();
-                            parent.stage = UpdateStage::BuildOne;
-                        }
-                        UpdateStage::WaitForOne => {
-                            parent.one = root.child();
-                            parent.stage = UpdateStage::Complete;
-                        }
-                        UpdateStage::BuildZero | UpdateStage::BuildOne | UpdateStage::Complete => {
-                            return Err(budget.stop_error(CompilerError::Invalidated));
-                        }
                     }
                 }
                 UpdateStage::WaitForZero | UpdateStage::WaitForOne => {
@@ -1041,6 +1028,30 @@ fn partition_by_bit<T: Copy>(
         }
     }
     Ok(start)
+}
+
+fn hand_root_to_parent(
+    budget: &dyn Budget,
+    root: PlanRoot,
+    stack: &mut UpdateStack,
+) -> Result<bool, CompilerError> {
+    let Some(parent) = stack.values.last_mut() else {
+        return Ok(false);
+    };
+    match parent.stage {
+        UpdateStage::WaitForZero => {
+            parent.zero = root.child();
+            parent.stage = UpdateStage::BuildOne;
+        }
+        UpdateStage::WaitForOne => {
+            parent.one = root.child();
+            parent.stage = UpdateStage::Complete;
+        }
+        UpdateStage::BuildZero | UpdateStage::BuildOne | UpdateStage::Complete => {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+    }
+    Ok(true)
 }
 
 fn key_bit(key: u32, depth: usize) -> bool {

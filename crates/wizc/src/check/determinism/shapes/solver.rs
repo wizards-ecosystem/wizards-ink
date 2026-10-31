@@ -1,8 +1,12 @@
+use std::sync::Arc;
+
+use crate::check::definitions::globals::{ReachPass, ShapeFormula, StoredShape};
+use crate::check::effects::{OrderedSet, recursive_components};
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::Ty;
 use crate::check::world::World;
 use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::{self, Budget};
+use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
 
 use super::super::storage::{ChannelFormula, Segment, Workspace};
 
@@ -303,7 +307,7 @@ impl<'world> Solver<'world> {
         &self,
         budget: &dyn Budget,
         shape: usize,
-        formula: &crate::check::definitions::globals::ShapeFormula,
+        formula: &ShapeFormula,
     ) -> Result<bool, CompilerError> {
         if self.always.get(shape) != Some(&formula.always) {
             return Ok(false);
@@ -326,19 +330,17 @@ impl<'world> Solver<'world> {
         &mut self,
         budget: &dyn Budget,
         world: &'world World,
-        mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+        mut pass: Option<&mut ReachPass<'_>>,
     ) -> Result<(), CompilerError> {
-        use crate::check::effects::{OrderedSet, recursive_components};
-        use crate::compiler_control::materialize::reserve_vec;
         let count = shape_count(budget, world)?;
         let mut graph = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut graph, &mut 0, count)?;
+        materialize::reserve_vec(budget, &mut graph, &mut 0, count)?;
         let mut candidates = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut candidates, &mut 0, count)?;
+        materialize::reserve_vec(budget, &mut candidates, &mut 0, count)?;
         let mut formulas = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut formulas, &mut 0, count)?;
+        materialize::reserve_vec(budget, &mut formulas, &mut 0, count)?;
         let mut stored = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut stored, &mut 0, count)?;
+        materialize::reserve_vec(budget, &mut stored, &mut 0, count)?;
         for shape in 0..count {
             budget.nodes(2)?;
             graph.push(OrderedSet::<u32>::new_in(budget)?);
@@ -356,136 +358,29 @@ impl<'world> Solver<'world> {
             )?;
         }
         let components = recursive_components(budget, &graph, |id| id as usize)?;
-        for (shape, candidate) in candidates.iter().enumerate() {
-            if let Some(candidate) = candidate {
-                let range = self.word_range(budget, shape)?;
-                self.always[shape] = candidate.formula.always;
-                let generics = shape_generics(budget, world, shape)?;
-                for param in &candidate.formula.params {
-                    budget.work(1)?;
-                    let index = *param as usize;
-                    if index < generics {
-                        self.words[range.start + index / WORD_BITS] |= 1 << (index % WORD_BITS);
-                    }
-                }
-            }
-        }
+        self.seed_candidates(budget, world, &candidates)?;
         for group in components.members.iter().rev() {
-            let mut valid = pass.is_some();
-            for &shape in group {
-                budget.work(1)?;
-                valid &= match (pass.as_deref(), &candidates[shape]) {
-                    (Some(pass), Some(candidate)) => {
-                        pass.shape_valid(budget, shape, candidate, |id, formula| {
-                            self.formula_matches(budget, id, formula)
-                        })?
-                    }
-                    _ => false,
-                };
-            }
+            let valid = self.group_valid(budget, pass.as_deref(), group, &candidates)?;
             if !valid {
-                if let Some(pass) = pass.as_deref() {
-                    pass.shape_component();
-                }
-                for &shape in group {
-                    if let Some(pass) = pass.as_deref() {
-                        pass.shape_execute();
-                    }
-                    let range = self.word_range(budget, shape)?;
-                    for offset in 0..range.len {
-                        budget.work(1)?;
-                        self.words[range.start + offset] = 0;
-                    }
-                    self.always[shape] = false;
-                    self.wake(budget, shape)?;
-                }
-                while let Some(shape) = self.pop_queue(budget)? {
-                    if let Some(pass) = pass.as_deref() {
-                        pass.shape_iteration();
-                    }
-                    if self.evaluate(budget, world, shape)? {
-                        let range = self.dependent_ranges[shape];
-                        for edge in range.start..range.end(budget)? {
-                            budget.work(1)?;
-                            let dependent = self.edges[edge].dependent;
-                            if components.owners[dependent] == components.owners[shape] {
-                                self.wake(budget, dependent)?;
-                            }
-                        }
-                    }
-                }
+                self.resolve_component(budget, world, pass.as_deref(), group, &components.owners)?;
             }
             if let Some(pass) = pass.as_deref_mut() {
                 for &shape in group {
-                    if valid {
+                    let formula = if valid {
                         let candidate = candidates[shape]
                             .as_ref()
                             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                        let formula = crate::check::definitions::globals::ShapeFormula::share(
-                            budget,
-                            &candidate.formula,
-                        )?;
-                        formulas[shape] = Some(formula);
+                        ShapeFormula::share(budget, &candidate.formula)?
                     } else {
-                        let range = self.word_range(budget, shape)?;
-                        let mut params = retire::admit(budget, 1, Vec::new)?;
-                        let mut capacity = 0;
-                        for index in 0..shape_generics(budget, world, shape)? {
-                            if state_param(budget, &self.words, range, index)? {
-                                push_fixed(budget, &mut params, &mut capacity, || index as u32)?;
-                            }
-                        }
-                        formulas[shape] =
-                            Some(pass.shape_formula(budget, self.always[shape], params)?);
-                    }
+                        self.solved_formula(budget, world, pass, shape)?
+                    };
+                    formulas[shape] = Some(formula);
                 }
                 for &shape in group {
                     let owner = if valid {
-                        pass.shape_reuse();
-                        budget.work(1)?;
-                        budget.poll()?;
-                        candidates[shape]
-                            .take()
-                            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
+                        reuse_stored(budget, pass, &mut candidates[shape])?
                     } else {
-                        let mut dependencies = retire::admit(budget, 1, Vec::new)?;
-                        let mut capacity = 0;
-                        for dependency in &graph[shape] {
-                            budget.work(1)?;
-                            let dependency = *dependency as usize;
-                            let needed = dependencies
-                                .len()
-                                .checked_add(1)
-                                .ok_or_else(|| budget.overflow_error())?;
-                            reserve_vec(budget, &mut dependencies, &mut capacity, needed)?;
-                            let formula = formulas[dependency]
-                                .as_ref()
-                                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                            budget.nodes(1)?;
-                            let pair = crate::compiler_control::materialize::RetirementPermit::new(
-                                budget, 2,
-                            )?;
-                            let formula = crate::check::definitions::globals::ShapeFormula::share(
-                                budget, formula,
-                            )?;
-                            dependencies.push(pair.create(|| (dependency, formula)).into_inner());
-                        }
-                        let formula = formulas[shape]
-                            .as_ref()
-                            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                        let formula = crate::check::definitions::globals::ShapeFormula::share(
-                            budget, formula,
-                        )?;
-                        let outcome = pass.shape_store(budget, shape, formula, &dependencies);
-                        match outcome {
-                            Ok(owner) => {
-                                retire::finish(budget, dependencies, Ok(()))?;
-                                owner
-                            }
-                            Err(error) => {
-                                return Err(retire::reject_owner(budget, dependencies, error));
-                            }
-                        }
+                        store_shape(budget, pass, shape, &graph[shape], &formulas)?
                     };
                     budget.nodes(1)?;
                     stored.push(retire::admit(budget, 1, || owner)?);
@@ -500,6 +395,110 @@ impl<'world> Solver<'world> {
             Some(pass) => pass.shapes_publish(budget, stored),
             None => retire::finish(budget, stored, Ok(())),
         }
+    }
+
+    fn seed_candidates(
+        &mut self,
+        budget: &dyn Budget,
+        world: &'world World,
+        candidates: &[Option<Arc<StoredShape>>],
+    ) -> Result<(), CompilerError> {
+        for (shape, candidate) in candidates.iter().enumerate() {
+            if let Some(candidate) = candidate {
+                let range = self.word_range(budget, shape)?;
+                self.always[shape] = candidate.formula.always;
+                let generics = shape_generics(budget, world, shape)?;
+                for param in &candidate.formula.params {
+                    budget.work(1)?;
+                    let index = *param as usize;
+                    if index < generics {
+                        self.words[range.start + index / WORD_BITS] |= 1 << (index % WORD_BITS);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn group_valid(
+        &self,
+        budget: &dyn Budget,
+        pass: Option<&ReachPass<'_>>,
+        group: &[usize],
+        candidates: &[Option<Arc<StoredShape>>],
+    ) -> Result<bool, CompilerError> {
+        let mut valid = pass.is_some();
+        for &shape in group {
+            budget.work(1)?;
+            valid &= match (pass, &candidates[shape]) {
+                (Some(pass), Some(candidate)) => {
+                    pass.shape_valid(budget, shape, candidate, |id, formula| {
+                        self.formula_matches(budget, id, formula)
+                    })?
+                }
+                _ => false,
+            };
+        }
+        Ok(valid)
+    }
+
+    fn resolve_component(
+        &mut self,
+        budget: &dyn Budget,
+        world: &'world World,
+        pass: Option<&ReachPass<'_>>,
+        group: &[usize],
+        owners: &[usize],
+    ) -> Result<(), CompilerError> {
+        if let Some(pass) = pass {
+            pass.shape_component();
+        }
+        for &shape in group {
+            if let Some(pass) = pass {
+                pass.shape_execute();
+            }
+            let range = self.word_range(budget, shape)?;
+            for offset in 0..range.len {
+                budget.work(1)?;
+                self.words[range.start + offset] = 0;
+            }
+            self.always[shape] = false;
+            self.wake(budget, shape)?;
+        }
+        while let Some(shape) = self.pop_queue(budget)? {
+            if let Some(pass) = pass {
+                pass.shape_iteration();
+            }
+            if self.evaluate(budget, world, shape)? {
+                let range = self.dependent_ranges[shape];
+                for edge in range.start..range.end(budget)? {
+                    budget.work(1)?;
+                    let dependent = self.edges[edge].dependent;
+                    if owners[dependent] == owners[shape] {
+                        self.wake(budget, dependent)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn solved_formula(
+        &self,
+        budget: &dyn Budget,
+        world: &World,
+        pass: &ReachPass<'_>,
+        shape: usize,
+    ) -> Result<Arc<ShapeFormula>, CompilerError> {
+        let range = self.word_range(budget, shape)?;
+        let mut params = retire::admit(budget, 1, Vec::new)?;
+        let mut capacity = 0;
+        for index in 0..shape_generics(budget, world, shape)? {
+            if state_param(budget, &self.words, range, index)? {
+                push_fixed(budget, &mut params, &mut capacity, || index as u32)?;
+            }
+        }
+        pass.shape_formula(budget, self.always[shape], params)
     }
 
     fn evaluate(
@@ -560,26 +559,7 @@ impl<'world> Solver<'world> {
                     }
                 }
                 Ty::Struct(_, args) | Ty::Enum(_, args) => {
-                    let callee = nominal_shape(budget, world, ty)?;
-                    let callee_range = self.word_range(budget, callee)?;
-                    let callee_end = callee_range.end(budget)?;
-                    if callee_end > self.words.len() {
-                        return Err(budget.stop_error(CompilerError::Invalidated));
-                    }
-                    candidate_always |= *self
-                        .always
-                        .get(callee)
-                        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                    let callee_generics = shape_generics(budget, world, callee)?;
-                    for index in (0..callee_generics).rev() {
-                        budget.work(1)?;
-                        if state_param(budget, &self.words, callee_range, index)? {
-                            match args.get(index) {
-                                Some(arg) => self.push_pending(budget, arg)?,
-                                None => candidate_always = true,
-                            }
-                        }
-                    }
+                    candidate_always |= self.push_callee_params(budget, world, ty, args)?;
                 }
                 Ty::Fn(..)
                 | Ty::Never
@@ -592,7 +572,46 @@ impl<'world> Solver<'world> {
                 | Ty::Bytes => {}
             }
         }
+        self.commit_candidate(budget, shape, range, candidate_always)
+    }
 
+    fn push_callee_params(
+        &mut self,
+        budget: &dyn Budget,
+        world: &'world World,
+        ty: &Ty,
+        args: &'world [Ty],
+    ) -> Result<bool, CompilerError> {
+        let callee = nominal_shape(budget, world, ty)?;
+        let callee_range = self.word_range(budget, callee)?;
+        let callee_end = callee_range.end(budget)?;
+        if callee_end > self.words.len() {
+            return Err(budget.stop_error(CompilerError::Invalidated));
+        }
+        let mut always = *self
+            .always
+            .get(callee)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let callee_generics = shape_generics(budget, world, callee)?;
+        for index in (0..callee_generics).rev() {
+            budget.work(1)?;
+            if state_param(budget, &self.words, callee_range, index)? {
+                match args.get(index) {
+                    Some(arg) => self.push_pending(budget, arg)?,
+                    None => always = true,
+                }
+            }
+        }
+        Ok(always)
+    }
+
+    fn commit_candidate(
+        &mut self,
+        budget: &dyn Budget,
+        shape: usize,
+        range: Range,
+        candidate_always: bool,
+    ) -> Result<bool, CompilerError> {
         let old_always = *self
             .always
             .get(shape)
@@ -612,6 +631,7 @@ impl<'world> Solver<'world> {
         }
         budget.poll()?;
         self.always[shape] = candidate_always;
+        let end = range.end(budget)?;
         self.words[range.start..end].copy_from_slice(&self.candidate[..range.len]);
         Ok(changed)
     }
@@ -843,7 +863,7 @@ pub(super) fn solve(
     budget: &dyn Budget,
     world: &World,
     workspace: &mut Workspace<'_>,
-    pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
+    pass: Option<&mut ReachPass<'_>>,
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
     if !workspace.struct_shapes.values.is_empty() || !workspace.enum_shapes.values.is_empty() {
@@ -997,6 +1017,58 @@ fn state_param(
         .get(position)
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
     Ok(value & (1usize << bit) != 0)
+}
+
+fn reuse_stored(
+    budget: &dyn Budget,
+    pass: &ReachPass<'_>,
+    candidate: &mut Option<Arc<StoredShape>>,
+) -> Result<Arc<StoredShape>, CompilerError> {
+    pass.shape_reuse();
+    budget.work(1)?;
+    budget.poll()?;
+    candidate
+        .take()
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+}
+
+fn store_shape(
+    budget: &dyn Budget,
+    pass: &mut ReachPass<'_>,
+    shape: usize,
+    edges: &OrderedSet<u32>,
+    formulas: &[Option<Arc<ShapeFormula>>],
+) -> Result<Arc<StoredShape>, CompilerError> {
+    let mut dependencies = retire::admit(budget, 1, Vec::new)?;
+    let mut capacity = 0;
+    for dependency in edges {
+        budget.work(1)?;
+        let dependency = *dependency as usize;
+        let needed = dependencies
+            .len()
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        materialize::reserve_vec(budget, &mut dependencies, &mut capacity, needed)?;
+        let formula = formulas[dependency]
+            .as_ref()
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        budget.nodes(1)?;
+        let pair = RetirementPermit::new(budget, 2)?;
+        let formula = ShapeFormula::share(budget, formula)?;
+        dependencies.push(pair.create(|| (dependency, formula)).into_inner());
+    }
+    let formula = formulas[shape]
+        .as_ref()
+        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+    let formula = ShapeFormula::share(budget, formula)?;
+    let outcome = pass.shape_store(budget, shape, formula, &dependencies);
+    match outcome {
+        Ok(owner) => {
+            retire::finish(budget, dependencies, Ok(()))?;
+            Ok(owner)
+        }
+        Err(error) => Err(retire::reject_owner(budget, dependencies, error)),
+    }
 }
 
 #[cfg(test)]

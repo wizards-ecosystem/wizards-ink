@@ -40,6 +40,15 @@ pub(super) fn deterministic_reach(
     workspace.propagate_reach(budget)
 }
 
+pub(super) fn function_definition(
+    budget: &dyn Budget,
+    index: usize,
+) -> Result<Definition, CompilerError> {
+    Ok(Definition::Function(FnId(
+        u32::try_from(index).map_err(|_| budget.overflow_error())?,
+    )))
+}
+
 fn collect_reach(
     budget: &dyn Budget,
     modules: &[(String, &ast::Module)],
@@ -62,130 +71,144 @@ fn collect_reach(
         let found = tables
             .get(module_index)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        let mut push = |child| workspace.reach_push(budget, module, child);
-        match &ast.expr(expr).kind {
-            ExprKind::Closure { body, .. } => {
-                push(*body)?;
-            }
-            ExprKind::Block(block) => {
-                if let Some(tail) = block.tail {
-                    push(tail)?;
-                }
-                for statement in block.stmts.iter().rev() {
-                    budget.work(1)?;
-                    push_statement_children(statement, &mut push)?;
-                }
-            }
-            ExprKind::Str(parts) => {
-                for part in parts.iter().rev() {
-                    budget.work(1)?;
-                    if let ast::StrPart::Hole { expr, .. } = part {
-                        push(*expr)?;
-                    }
-                }
-            }
-            ExprKind::Try(base) => {
+        let kind = &ast.expr(expr).kind;
+        match kind {
+            ExprKind::Try(_) | ExprKind::MethodCall { .. } | ExprKind::Call { .. } => {
                 record_callee(budget, found, expr, &mut result)?;
-                push(*base)?;
-            }
-            ExprKind::Field { base, .. }
-            | ExprKind::Unary { operand: base, .. }
-            | ExprKind::Spawn(base) => {
-                push(*base)?;
             }
             ExprKind::Scope {
-                body,
-                deterministic,
-            } => {
-                if *deterministic {
-                    budget.work(1)?;
-                    result.local = true;
-                }
-                push(*body)?;
-            }
-            ExprKind::Return(value) => {
-                if let Some(value) = value {
-                    push(*value)?;
-                }
-            }
-            ExprKind::MethodCall {
-                base: head, args, ..
-            }
-            | ExprKind::Call {
-                callee: head, args, ..
-            } => {
-                record_callee(budget, found, expr, &mut result)?;
-                for arg in args.iter().rev() {
-                    budget.work(1)?;
-                    push(arg.value)?;
-                }
-                push(*head)?;
-            }
-            ExprKind::Index { base, index } => {
-                push(*index)?;
-                push(*base)?;
-            }
-            ExprKind::Range { start, end, .. }
-            | ExprKind::Binary {
-                lhs: start,
-                rhs: end,
+                deterministic: true,
                 ..
             } => {
-                push(*end)?;
-                push(*start)?;
+                budget.work(1)?;
+                result.local = true;
             }
-            ExprKind::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                if let Some(other) = else_branch {
-                    push(*other)?;
-                }
-                push(*then_branch)?;
-                push(*cond)?;
-            }
-            ExprKind::Match {
-                scrutinee, arms, ..
-            } => {
-                for arm in arms.iter().rev() {
-                    budget.work(1)?;
-                    push(arm.body)?;
-                    if let Some(guard) = arm.guard {
-                        push(guard)?;
-                    }
-                }
-                push(*scrutinee)?;
-            }
-            ExprKind::Missing(items)
-            | ExprKind::List(items)
-            | ExprKind::Tuple(items)
-            | ExprKind::Chain {
-                operands: items, ..
-            } => {
-                for item in items.iter().rev() {
-                    budget.work(1)?;
-                    push(*item)?;
-                }
-            }
-            ExprKind::MapLit(entries) => {
-                for (key, value) in entries.iter().rev() {
-                    budget.work(1)?;
-                    push(*value)?;
-                    push(*key)?;
-                }
-            }
-            ExprKind::Hole
-            | ExprKind::Break
-            | ExprKind::Continue
-            | ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Name(_) => {}
+            _ => {}
         }
+        let mut push = |child| workspace.reach_push(budget, module, child);
+        push_expression_children(budget, kind, &mut push)?;
     }
     budget.poll()?;
     Ok(result)
+}
+
+fn push_expression_children(
+    budget: &dyn Budget,
+    kind: &ExprKind,
+    push: &mut dyn FnMut(ExprId) -> Result<(), CompilerError>,
+) -> Result<(), CompilerError> {
+    match kind {
+        ExprKind::Closure { body, .. } => {
+            push(*body)?;
+        }
+        ExprKind::Block(block) => {
+            if let Some(tail) = block.tail {
+                push(tail)?;
+            }
+            for statement in block.stmts.iter().rev() {
+                budget.work(1)?;
+                push_statement_children(statement, push)?;
+            }
+        }
+        ExprKind::Str(parts) => {
+            for part in parts.iter().rev() {
+                budget.work(1)?;
+                if let ast::StrPart::Hole { expr, .. } = part {
+                    push(*expr)?;
+                }
+            }
+        }
+        ExprKind::Try(base) => {
+            push(*base)?;
+        }
+        ExprKind::Field { base, .. }
+        | ExprKind::Unary { operand: base, .. }
+        | ExprKind::Spawn(base) => {
+            push(*base)?;
+        }
+        ExprKind::Scope { body, .. } => {
+            push(*body)?;
+        }
+        ExprKind::Return(value) => {
+            if let Some(value) = value {
+                push(*value)?;
+            }
+        }
+        ExprKind::MethodCall {
+            base: head, args, ..
+        }
+        | ExprKind::Call {
+            callee: head, args, ..
+        } => {
+            for arg in args.iter().rev() {
+                budget.work(1)?;
+                push(arg.value)?;
+            }
+            push(*head)?;
+        }
+        ExprKind::Index { base, index } => {
+            push(*index)?;
+            push(*base)?;
+        }
+        ExprKind::Range { start, end, .. }
+        | ExprKind::Binary {
+            lhs: start,
+            rhs: end,
+            ..
+        } => {
+            push(*end)?;
+            push(*start)?;
+        }
+        ExprKind::If {
+            cond,
+            then_branch,
+            else_branch,
+        } => {
+            if let Some(other) = else_branch {
+                push(*other)?;
+            }
+            push(*then_branch)?;
+            push(*cond)?;
+        }
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            for arm in arms.iter().rev() {
+                budget.work(1)?;
+                push(arm.body)?;
+                if let Some(guard) = arm.guard {
+                    push(guard)?;
+                }
+            }
+            push(*scrutinee)?;
+        }
+        ExprKind::Missing(items)
+        | ExprKind::List(items)
+        | ExprKind::Tuple(items)
+        | ExprKind::Chain {
+            operands: items, ..
+        } => {
+            for item in items.iter().rev() {
+                budget.work(1)?;
+                push(*item)?;
+            }
+        }
+        ExprKind::MapLit(entries) => {
+            for (key, value) in entries.iter().rev() {
+                budget.work(1)?;
+                push(*value)?;
+                push(*key)?;
+            }
+        }
+        ExprKind::Hole
+        | ExprKind::Break
+        | ExprKind::Continue
+        | ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Name(_) => {}
+    }
+    Ok(())
 }
 
 fn push_statement_children(
@@ -236,13 +259,4 @@ fn record_callee(
         result.calls.insert_in(budget, id)?;
     }
     Ok(())
-}
-
-pub(super) fn function_definition(
-    budget: &dyn Budget,
-    index: usize,
-) -> Result<Definition, CompilerError> {
-    Ok(Definition::Function(FnId(
-        u32::try_from(index).map_err(|_| budget.overflow_error())?,
-    )))
 }

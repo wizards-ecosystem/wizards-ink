@@ -43,57 +43,6 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
-    fn enter_loop(
-        &mut self,
-        kind: &ast::LoopKind,
-        site: Site,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.state.loops = self
-            .workspace
-            .site_stack_push(self.budget, work.state.loops, site)?;
-        work.defer(self.budget, Frame::LoopPop)?;
-        match kind {
-            ast::LoopKind::Iter {
-                inout,
-                pat,
-                iterable,
-                body,
-            } => {
-                work.defer(
-                    self.budget,
-                    Frame::IterValueDone(IterLoop {
-                        pat: *pat,
-                        iterable: *iterable,
-                        body: *body,
-                        inout: *inout,
-                    }),
-                )?;
-                work.expr(self.budget, *iterable)?;
-            }
-            ast::LoopKind::While { condition, body } => {
-                let (condition, body) = (*condition, *body);
-                let turn = self.loop_turn(0, work);
-                work.defer(
-                    self.budget,
-                    Frame::WhileConditionDone {
-                        condition,
-                        body,
-                        turn,
-                    },
-                )?;
-                work.expr(self.budget, condition)?;
-            }
-            ast::LoopKind::Infinite { body } => {
-                let body = *body;
-                let turn = self.loop_turn(0, work);
-                work.defer(self.budget, Frame::LoopBodyDone { body, turn })?;
-                work.expr(self.budget, body)?;
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn finish_let(
         &mut self,
         target: PatId,
@@ -147,27 +96,6 @@ impl<'budget> Checker<'budget, '_> {
                 } else {
                     work.expr(self.budget, target)?;
                 }
-            }
-        }
-        Ok(())
-    }
-
-    fn defer_place_indexes(
-        &mut self,
-        module: ModuleId,
-        target: ExprId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let mut place = target;
-        loop {
-            self.budget.work(1)?;
-            match self.ast(module).expr(place).kind {
-                ExprKind::Field { base, .. } => place = base,
-                ExprKind::Index { base, index } => {
-                    work.expr(self.budget, index)?;
-                    place = base;
-                }
-                _ => break,
             }
         }
         Ok(())
@@ -293,13 +221,76 @@ impl<'budget> Checker<'budget, '_> {
         work.expr(self.budget, body)
     }
 
-    fn loop_turn(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
-        LoopTurn {
-            entry: work.env,
-            number,
-            facts: work.state.facts,
-            diagnostics: self.workspace.diagnostic_log_len(),
+    fn enter_loop(
+        &mut self,
+        kind: &ast::LoopKind,
+        site: Site,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.state.loops = self
+            .workspace
+            .site_stack_push(self.budget, work.state.loops, site)?;
+        work.defer(self.budget, Frame::LoopPop)?;
+        match kind {
+            ast::LoopKind::Iter {
+                inout,
+                pat,
+                iterable,
+                body,
+            } => {
+                work.defer(
+                    self.budget,
+                    Frame::IterValueDone(IterLoop {
+                        pat: *pat,
+                        iterable: *iterable,
+                        body: *body,
+                        inout: *inout,
+                    }),
+                )?;
+                work.expr(self.budget, *iterable)?;
+            }
+            ast::LoopKind::While { condition, body } => {
+                let (condition, body) = (*condition, *body);
+                let turn = self.loop_turn(0, work);
+                work.defer(
+                    self.budget,
+                    Frame::WhileConditionDone {
+                        condition,
+                        body,
+                        turn,
+                    },
+                )?;
+                work.expr(self.budget, condition)?;
+            }
+            ast::LoopKind::Infinite { body } => {
+                let body = *body;
+                let turn = self.loop_turn(0, work);
+                work.defer(self.budget, Frame::LoopBodyDone { body, turn })?;
+                work.expr(self.budget, body)?;
+            }
         }
+        Ok(())
+    }
+
+    fn defer_place_indexes(
+        &mut self,
+        module: ModuleId,
+        target: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let mut place = target;
+        loop {
+            self.budget.work(1)?;
+            match self.ast(module).expr(place).kind {
+                ExprKind::Field { base, .. } => place = base,
+                ExprKind::Index { base, index } => {
+                    work.expr(self.budget, index)?;
+                    place = base;
+                }
+                _ => break,
+            }
+        }
+        Ok(())
     }
 
     fn iter_turn(
@@ -356,5 +347,14 @@ impl<'budget> Checker<'budget, '_> {
             head
         };
         Ok(false)
+    }
+
+    fn loop_turn(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
+        LoopTurn {
+            entry: work.env,
+            number,
+            facts: work.state.facts,
+            diagnostics: self.workspace.diagnostic_log_len(),
+        }
     }
 }

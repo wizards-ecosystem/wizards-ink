@@ -29,6 +29,91 @@ impl<'budget> Checker<'budget, '_> {
         self.enter_builtin_cleanups(id, kind, operation, actuals, type_args, work)
     }
 
+    pub(super) fn apply_builtin_mutation(
+        &mut self,
+        module: ModuleId,
+        kind: world::Builtin,
+        call: ExprId,
+        receiver: Option<ExprId>,
+        actuals: ValueListId,
+        env: &mut EnvId,
+    ) -> Result<(), CompilerError> {
+        use world::Builtin as B;
+        let Some(target) = self.resolved_arg_expr(module, call, 0, receiver)? else {
+            return Ok(());
+        };
+        let mut updated = self.actual_or_none(actuals, 0)?;
+        match kind {
+            B::ListPush | B::DequePushFront | B::DequePushBack | B::SetAdd => {
+                let added = self.actual_or_none(actuals, 1)?;
+                let added =
+                    self.workspace
+                        .value_prefixed(self.budget, added, Projection::ANY_ELEMENT)?;
+                updated = self.workspace.value_merge(self.budget, updated, added)?;
+            }
+            B::ListSwap => {
+                let left = self.actual_key(module, call, 1)?;
+                let right = self.actual_key(module, call, 2)?;
+                let left_value = self.workspace.value_projected(
+                    self.budget,
+                    updated,
+                    Projection::Element(left),
+                )?;
+                let right_value = self.workspace.value_projected(
+                    self.budget,
+                    updated,
+                    Projection::Element(right),
+                )?;
+                let left_path =
+                    self.workspace
+                        .path_prepend(self.budget, Projection::Element(left), None)?;
+                let right_path =
+                    self.workspace
+                        .path_prepend(self.budget, Projection::Element(right), None)?;
+                updated =
+                    self.workspace
+                        .value_replace(self.budget, updated, left_path, right_value)?;
+                updated =
+                    self.workspace
+                        .value_replace(self.budget, updated, right_path, left_value)?;
+            }
+            B::ListSort => {
+                let all = self.workspace.value_projected(
+                    self.budget,
+                    updated,
+                    Projection::ANY_ELEMENT,
+                )?;
+                let all =
+                    self.workspace
+                        .value_prefixed(self.budget, all, Projection::ANY_ELEMENT)?;
+                updated = self.workspace.value_merge(self.budget, updated, all)?;
+            }
+            B::MapRemove => {
+                let key = self.actual_key(module, call, 1)?;
+                let path =
+                    self.workspace
+                        .path_prepend(self.budget, Projection::Element(key), None)?;
+                updated = self
+                    .workspace
+                    .value_replace(self.budget, updated, path, None)?;
+            }
+            _ => return Ok(()),
+        }
+        self.assign_place(module, target, updated, env)?;
+        Ok(())
+    }
+
+    pub(super) fn finish_builtin(
+        &mut self,
+        expr: ExprId,
+        id: BuiltinId,
+        actuals: ValueListId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.value = self.builtin_value(work.module, expr, id, actuals, &work.state)?;
+        Ok(())
+    }
+
     fn record_builtin_facts(
         &mut self,
         kind: world::Builtin,
@@ -115,89 +200,16 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
-    pub(super) fn apply_builtin_mutation(
-        &mut self,
+    fn actual_key(
+        &self,
         module: ModuleId,
-        kind: world::Builtin,
         call: ExprId,
-        receiver: Option<ExprId>,
-        actuals: ValueListId,
-        env: &mut EnvId,
-    ) -> Result<(), CompilerError> {
-        use world::Builtin as B;
-        let Some(target) = self.resolved_arg_expr(module, call, 0, receiver)? else {
-            return Ok(());
-        };
-        let mut updated = self.actual_or_none(actuals, 0)?;
-        match kind {
-            B::ListPush | B::DequePushFront | B::DequePushBack | B::SetAdd => {
-                let added = self.actual_or_none(actuals, 1)?;
-                let added =
-                    self.workspace
-                        .value_prefixed(self.budget, added, Projection::ANY_ELEMENT)?;
-                updated = self.workspace.value_merge(self.budget, updated, added)?;
-            }
-            B::ListSwap => {
-                let left = self.actual_key(module, call, 1)?;
-                let right = self.actual_key(module, call, 2)?;
-                let left_value = self.workspace.value_projected(
-                    self.budget,
-                    updated,
-                    Projection::Element(left),
-                )?;
-                let right_value = self.workspace.value_projected(
-                    self.budget,
-                    updated,
-                    Projection::Element(right),
-                )?;
-                let left_path =
-                    self.workspace
-                        .path_prepend(self.budget, Projection::Element(left), None)?;
-                let right_path =
-                    self.workspace
-                        .path_prepend(self.budget, Projection::Element(right), None)?;
-                updated =
-                    self.workspace
-                        .value_replace(self.budget, updated, left_path, right_value)?;
-                updated =
-                    self.workspace
-                        .value_replace(self.budget, updated, right_path, left_value)?;
-            }
-            B::ListSort => {
-                let all = self.workspace.value_projected(
-                    self.budget,
-                    updated,
-                    Projection::ANY_ELEMENT,
-                )?;
-                let all =
-                    self.workspace
-                        .value_prefixed(self.budget, all, Projection::ANY_ELEMENT)?;
-                updated = self.workspace.value_merge(self.budget, updated, all)?;
-            }
-            B::MapRemove => {
-                let key = self.actual_key(module, call, 1)?;
-                let path =
-                    self.workspace
-                        .path_prepend(self.budget, Projection::Element(key), None)?;
-                updated = self
-                    .workspace
-                    .value_replace(self.budget, updated, path, None)?;
-            }
-            _ => return Ok(()),
-        }
-        self.assign_place(module, target, updated, env)?;
-        Ok(())
-    }
-
-    pub(super) fn finish_builtin(
-        &mut self,
-        expr: ExprId,
-        id: BuiltinId,
-        actuals: ValueListId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.value = self.builtin_value(work.module, expr, id, actuals, &work.state)?;
-        Ok(())
+        index: usize,
+    ) -> Result<IndexKey<'budget>, CompilerError> {
+        let receiver = self.call_ends(module, call).1;
+        Ok(self
+            .resolved_arg_expr(module, call, index, receiver)?
+            .map_or(IndexKey::Any, |expr| self.index_key(module, expr)))
     }
 
     fn builtin_value(
@@ -291,17 +303,5 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<ValueId, CompilerError> {
         let fallback = self.actual_or_none(actuals, 1)?;
         self.workspace.value_merge(self.budget, value, fallback)
-    }
-
-    fn actual_key(
-        &self,
-        module: ModuleId,
-        call: ExprId,
-        index: usize,
-    ) -> Result<IndexKey<'budget>, CompilerError> {
-        let receiver = self.call_ends(module, call).1;
-        Ok(self
-            .resolved_arg_expr(module, call, index, receiver)?
-            .map_or(IndexKey::Any, |expr| self.index_key(module, expr)))
     }
 }

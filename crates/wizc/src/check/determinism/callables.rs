@@ -74,6 +74,31 @@ impl<'budget> Checker<'budget, '_> {
         }
     }
 
+    pub(super) fn finish_callable(
+        &mut self,
+        state: CallableState,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let results = self
+            .workspace
+            .value_list_push(self.budget, state.results, work.value)?;
+        work.defer(
+            self.budget,
+            Frame::CallableNext(CallableState { results, ..state }),
+        )
+    }
+
+    pub(super) fn finish_closure_call(
+        &mut self,
+        caller: Caller,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.state.call_context = self.workspace.context_parent(work.state.call_context);
+        self.merge_returned(work)?;
+        work.restore(caller);
+        Ok(())
+    }
+
     fn enter_closure_call(
         &mut self,
         module: ModuleId,
@@ -109,30 +134,5 @@ impl<'budget> Checker<'budget, '_> {
         work.expr(self.budget, body)?;
         let patterns = params.iter().rev().map(|param| param.pattern);
         self.defer_param_cleanups(module, patterns, work)
-    }
-
-    pub(super) fn finish_callable(
-        &mut self,
-        state: CallableState,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let results = self
-            .workspace
-            .value_list_push(self.budget, state.results, work.value)?;
-        work.defer(
-            self.budget,
-            Frame::CallableNext(CallableState { results, ..state }),
-        )
-    }
-
-    pub(super) fn finish_closure_call(
-        &mut self,
-        caller: Caller,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.state.call_context = self.workspace.context_parent(work.state.call_context);
-        self.merge_returned(work)?;
-        work.restore(caller);
-        Ok(())
     }
 }

@@ -27,15 +27,7 @@ impl<'budget> Checker<'budget, '_> {
                     None => work.defer(self.budget, Frame::SetUnit)?,
                 }
             }
-            ExprKind::Str(parts) => {
-                work.defer(self.budget, Frame::SetUnit)?;
-                for part in parts.iter().rev() {
-                    self.budget.work(1)?;
-                    if let ast::StrPart::Hole { expr, .. } = part {
-                        work.expr(self.budget, *expr)?;
-                    }
-                }
-            }
+            ExprKind::Str(parts) => self.enter_string(parts, work)?,
             ExprKind::Field { base, optional, .. } => {
                 let optional = *optional;
                 work.defer(self.budget, Frame::FieldDone { expr, optional })?;
@@ -103,174 +95,12 @@ impl<'budget> Checker<'budget, '_> {
             ExprKind::List(_) => self.enter_elements(expr, AggregateKind::Elements, work)?,
             ExprKind::Tuple(_) => self.enter_elements(expr, AggregateKind::Fields, work)?,
             ExprKind::MapLit(_) => self.start_map(expr, work)?,
-            ExprKind::Call { .. } => {
-                self.enter_call(expr, None, false, work)?;
-            }
+            ExprKind::Call { .. } => self.enter_call(expr, None, false, work)?,
             ExprKind::MethodCall { base, optional, .. } => {
                 self.enter_call(expr, Some(*base), *optional, work)?;
             }
         }
         Ok(())
-    }
-
-    fn enter_missing(
-        &mut self,
-        children: &[ExprId],
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        if children.is_empty() {
-            work.value = self.workspace.value_unknown(self.budget)?;
-        } else {
-            work.defer(self.budget, Frame::SetUnknown)?;
-        }
-        for &child in children.iter().rev() {
-            self.budget.work(1)?;
-            work.expr(self.budget, child)?;
-        }
-        Ok(())
-    }
-
-    fn enter_match(
-        &mut self,
-        expr: ExprId,
-        scrutinee: ExprId,
-        source: ast::MatchSource,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        if source == ast::MatchSource::WhileLet {
-            self.enter_drain_loop(expr, work)?;
-        }
-        work.defer(
-            self.budget,
-            Frame::MatchNext(MatchState {
-                expr,
-                arm: 0,
-                scrutinee: None,
-                original: None,
-                merged: None,
-                values: ValueListId::EMPTY,
-            }),
-        )?;
-        work.expr(self.budget, scrutinee)
-    }
-
-    fn enter_block(
-        &mut self,
-        expr: ExprId,
-        block: &ast::Block,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        match block.tail {
-            Some(tail) => work.expr(self.budget, tail)?,
-            None => work.defer(self.budget, Frame::SetUnit)?,
-        }
-        for index in (0..block.stmts.len()).rev() {
-            self.budget.work(1)?;
-            work.defer(self.budget, Frame::Stmt { block: expr, index })?;
-        }
-        Ok(())
-    }
-
-    fn enter_closure_body(
-        &mut self,
-        expr: ExprId,
-        params: &[ast::ClosureParam],
-        body: ExprId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let module = work.module;
-        let mut env = self.closure_env(module, expr, work.env)?;
-        for param in params {
-            self.budget.work(1)?;
-            let site = Site::new(module, self.ast(module).pat(param.pattern).span);
-            self.budget.lookup(4)?;
-            let value = match self.tables(module).pat_tys.get(&param.pattern) {
-                Some(ty) => self.external_value(ty, site)?,
-                None => None,
-            };
-            env = self.bind_pattern(module, param.pattern, value, env, work.state.suspensions)?;
-        }
-        let caller = work.enter(module, work.owner, env);
-        work.state.returns = self
-            .workspace
-            .return_frame_push(self.budget, work.state.returns)?;
-        work.defer(self.budget, Frame::ClosureDone { caller })?;
-        work.expr(self.budget, body)?;
-        let patterns = params.iter().rev().map(|param| param.pattern);
-        self.defer_param_cleanups(module, patterns, work)
-    }
-
-    fn enter_spawn(
-        &mut self,
-        expr: ExprId,
-        thunk: ExprId,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let module = work.module;
-        let ExprKind::Closure { body, .. } = &self.ast(module).expr(thunk).kind else {
-            return Err(self.budget.stop_error(CompilerError::Invalidated));
-        };
-        let body = *body;
-        let site = Site::new(module, self.ast(module).expr(expr).span);
-        let owner = match self.workspace.site_stack_top(work.state.loops) {
-            Some(of) => Owner::SpawnMany { site, of },
-            None => Owner::Spawn(site),
-        };
-        let env = self.closure_env(module, thunk, work.env)?;
-        let caller = work.enter(module, owner, env);
-        work.state.returns = self
-            .workspace
-            .return_frame_push(self.budget, work.state.returns)?;
-        work.defer(self.budget, Frame::SpawnDone { caller })?;
-        work.expr(self.budget, body)
-    }
-
-    fn enter_scope(
-        &mut self,
-        expr: ExprId,
-        body: ExprId,
-        deterministic: bool,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let module = work.module;
-        work.defer(self.budget, Frame::ScopeSuspend)?;
-        work.expr(self.budget, body)?;
-        if deterministic && work.state.discover_scopes {
-            let args = self.workspace.type_stack_top(work.state.type_args);
-            let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
-            let facts = self.workspace.facts_start(
-                module,
-                Site::new(module, self.ast(module).expr(expr).span),
-                body,
-            );
-            let original = work.state;
-            work.state = WalkState::scope(facts, type_args);
-            let caller = work.enter(
-                module,
-                Owner::Scope(Site::new(module, self.ast(module).expr(expr).span)),
-                work.env,
-            );
-            work.defer(self.budget, Frame::ScopeDone { caller, original })?;
-            work.expr(self.budget, body)?;
-        }
-        Ok(())
-    }
-
-    fn enter_elements(
-        &mut self,
-        expr: ExprId,
-        kind: AggregateKind,
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.defer(
-            self.budget,
-            Frame::ElementNext(ElementState {
-                expr,
-                index: 0,
-                kind,
-                values: ValueListId::EMPTY,
-            }),
-        )
     }
 
     pub(super) fn finish_return(
@@ -484,19 +314,6 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
-    fn add_try_return(
-        &mut self,
-        error: ValueId,
-        work: &Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        let returned = self.wrap_err(error)?;
-        if work.state.returns.is_some() {
-            self.workspace
-                .return_frame_add(self.budget, work.state.returns, returned)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn finish_try_conversion(
         &mut self,
         ok: ValueId,
@@ -587,6 +404,181 @@ impl<'budget> Checker<'budget, '_> {
         )
     }
 
+    fn enter_string(
+        &mut self,
+        parts: &[ast::StrPart],
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.defer(self.budget, Frame::SetUnit)?;
+        for part in parts.iter().rev() {
+            self.budget.work(1)?;
+            if let ast::StrPart::Hole { expr, .. } = part {
+                work.expr(self.budget, *expr)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn enter_missing(
+        &mut self,
+        children: &[ExprId],
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if children.is_empty() {
+            work.value = self.workspace.value_unknown(self.budget)?;
+        } else {
+            work.defer(self.budget, Frame::SetUnknown)?;
+        }
+        for &child in children.iter().rev() {
+            self.budget.work(1)?;
+            work.expr(self.budget, child)?;
+        }
+        Ok(())
+    }
+
+    fn enter_match(
+        &mut self,
+        expr: ExprId,
+        scrutinee: ExprId,
+        source: ast::MatchSource,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if source == ast::MatchSource::WhileLet {
+            self.enter_drain_loop(expr, work)?;
+        }
+        work.defer(
+            self.budget,
+            Frame::MatchNext(MatchState {
+                expr,
+                arm: 0,
+                scrutinee: None,
+                original: None,
+                merged: None,
+                values: ValueListId::EMPTY,
+            }),
+        )?;
+        work.expr(self.budget, scrutinee)
+    }
+
+    fn enter_block(
+        &mut self,
+        expr: ExprId,
+        block: &ast::Block,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        match block.tail {
+            Some(tail) => work.expr(self.budget, tail)?,
+            None => work.defer(self.budget, Frame::SetUnit)?,
+        }
+        for index in (0..block.stmts.len()).rev() {
+            self.budget.work(1)?;
+            work.defer(self.budget, Frame::Stmt { block: expr, index })?;
+        }
+        Ok(())
+    }
+
+    fn enter_closure_body(
+        &mut self,
+        expr: ExprId,
+        params: &[ast::ClosureParam],
+        body: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        let mut env = self.closure_env(module, expr, work.env)?;
+        for param in params {
+            self.budget.work(1)?;
+            let site = Site::new(module, self.ast(module).pat(param.pattern).span);
+            self.budget.lookup(4)?;
+            let value = match self.tables(module).pat_tys.get(&param.pattern) {
+                Some(ty) => self.external_value(ty, site)?,
+                None => None,
+            };
+            env = self.bind_pattern(module, param.pattern, value, env, work.state.suspensions)?;
+        }
+        let caller = work.enter(module, work.owner, env);
+        work.state.returns = self
+            .workspace
+            .return_frame_push(self.budget, work.state.returns)?;
+        work.defer(self.budget, Frame::ClosureDone { caller })?;
+        work.expr(self.budget, body)?;
+        let patterns = params.iter().rev().map(|param| param.pattern);
+        self.defer_param_cleanups(module, patterns, work)
+    }
+
+    fn enter_spawn(
+        &mut self,
+        expr: ExprId,
+        thunk: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        let ExprKind::Closure { body, .. } = &self.ast(module).expr(thunk).kind else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        let body = *body;
+        let site = Site::new(module, self.ast(module).expr(expr).span);
+        let owner = match self.workspace.site_stack_top(work.state.loops) {
+            Some(of) => Owner::SpawnMany { site, of },
+            None => Owner::Spawn(site),
+        };
+        let env = self.closure_env(module, thunk, work.env)?;
+        let caller = work.enter(module, owner, env);
+        work.state.returns = self
+            .workspace
+            .return_frame_push(self.budget, work.state.returns)?;
+        work.defer(self.budget, Frame::SpawnDone { caller })?;
+        work.expr(self.budget, body)
+    }
+
+    fn enter_scope(
+        &mut self,
+        expr: ExprId,
+        body: ExprId,
+        deterministic: bool,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        work.defer(self.budget, Frame::ScopeSuspend)?;
+        work.expr(self.budget, body)?;
+        if deterministic && work.state.discover_scopes {
+            let args = self.workspace.type_stack_top(work.state.type_args);
+            let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
+            let facts = self.workspace.facts_start(
+                module,
+                Site::new(module, self.ast(module).expr(expr).span),
+                body,
+            );
+            let original = work.state;
+            work.state = WalkState::scope(facts, type_args);
+            let caller = work.enter(
+                module,
+                Owner::Scope(Site::new(module, self.ast(module).expr(expr).span)),
+                work.env,
+            );
+            work.defer(self.budget, Frame::ScopeDone { caller, original })?;
+            work.expr(self.budget, body)?;
+        }
+        Ok(())
+    }
+
+    fn enter_elements(
+        &mut self,
+        expr: ExprId,
+        kind: AggregateKind,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.defer(
+            self.budget,
+            Frame::ElementNext(ElementState {
+                expr,
+                index: 0,
+                kind,
+                values: ValueListId::EMPTY,
+            }),
+        )
+    }
+
     /// A converting `try` returns `Err(convert(error))`: the conversion is an
     /// ordinary call of the operand's `Err` payload.
     fn enter_try_conversion(
@@ -617,5 +609,18 @@ impl<'budget> Checker<'budget, '_> {
             work.value = None;
             Ok(())
         }
+    }
+
+    fn add_try_return(
+        &mut self,
+        error: ValueId,
+        work: &Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let returned = self.wrap_err(error)?;
+        if work.state.returns.is_some() {
+            self.workspace
+                .return_frame_add(self.budget, work.state.returns, returned)?;
+        }
+        Ok(())
     }
 }
