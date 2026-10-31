@@ -1,4 +1,12 @@
+use super::edits::{ensure_bucket, insert_change, insert_replacement, take_replacement};
+use super::occurrences::{module_id, push};
+use super::retirement::{
+    charge_bucket_map_retirement_walk, charge_collection_retirement_walk, push_node, push_slot,
+    retire_change_map, retire_edit_bucket_map, retire_file_renames, retire_occurrences,
+    retire_selected_bucket,
+};
 use super::*;
+use crate::ast;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
