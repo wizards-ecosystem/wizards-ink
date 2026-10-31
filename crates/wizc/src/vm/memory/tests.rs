@@ -339,7 +339,7 @@ fn ownership_flow_keeps_only_block_entries_and_replays_moves_and_cleanup() {
     });
     let body = &program.bodies[0];
     let flow = OwnershipFlow::new(&program, body);
-    assert_eq!(flow.entries.len(), 1);
+    assert_eq!(flow.starts.len(), 1);
     assert_eq!(
         flow.state_before(&program, body, 0),
         [

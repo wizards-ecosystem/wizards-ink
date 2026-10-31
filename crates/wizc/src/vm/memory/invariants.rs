@@ -1,8 +1,8 @@
 use crate::span::Span;
-use crate::vm::code::Writeback;
-use crate::vm::code::{FailureProbe, FailureProbePhase, ScalarType};
-
-use super::*;
+use crate::vm::code::{
+    Body, FailureProbe, FailureProbePhase, Mode as OperandMode, Op, Operand, OwnershipClass,
+    ScalarType, Writeback,
+};
 
 pub(super) struct BeforeInsertion<'code> {
     pub code: &'code [Op],

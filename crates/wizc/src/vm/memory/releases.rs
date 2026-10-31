@@ -1,267 +1,72 @@
+use crate::span::Span;
 use crate::vm::code::{
-    Body, CaptureSrc, CleanupPlan, Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root,
-    Writeback,
+    Body, CaptureSrc, FailureProbe, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Reg,
+    Root,
 };
 #[cfg(debug_assertions)]
 use crate::vm::memory::invariants;
 
-use super::Flow;
-use super::liveness::{flow, solve_liveness};
+use super::liveness::{Flow, body_flows, solve_liveness};
+use super::{Tables, borrowed_roots};
 
-pub(super) fn insert_releases(
-    body: &mut Body,
-    paths: &[Vec<Proj>],
-    captures: &[Vec<CaptureSrc>],
-    cleanups: &[CleanupPlan],
-    writebacks: &[Vec<Writeback>],
-    unwound: &[Reg],
-) {
+struct ReleasePlan {
+    after: Vec<Vec<Reg>>,
+    target_edges: Vec<Vec<Reg>>,
+}
+
+struct Layout {
+    mapping: Vec<u32>,
+    edge_at: Vec<Option<u32>>,
+    end: u32,
+}
+
+impl Layout {
+    fn of(plan: &ReleasePlan) -> Self {
+        let mut next = 0_u32;
+        let mapping = plan
+            .after
+            .iter()
+            .map(|releases| {
+                let at = next;
+                next += 1 + releases.len() as u32;
+                at
+            })
+            .collect();
+        let edge_at = plan
+            .target_edges
+            .iter()
+            .map(|edges| {
+                (!edges.is_empty()).then(|| {
+                    let at = next;
+                    next += edges.len() as u32 + 1;
+                    at
+                })
+            })
+            .collect();
+        Self {
+            mapping,
+            edge_at,
+            end: next,
+        }
+    }
+}
+
+pub(super) fn insert_releases(body: &mut Body, tables: Tables<'_>, unwound: &[Reg]) {
     if body.code.is_empty() {
         return;
     }
-    let flows: Vec<Flow> = body
-        .code
-        .iter()
-        .map(|op| flow(op, paths, captures, cleanups, writebacks))
-        .collect();
+    let flows = body_flows(body, tables);
     let (live_in, live_out) = solve_liveness(&body.code, &flows, body.registers as usize);
-    let mut pinned = vec![false; body.registers as usize];
-    for reg in 0..body.param_count() {
-        pinned[reg as usize] = true;
-    }
-    for &reg in &body.cells {
-        pinned[reg as usize] = true;
-    }
-    for (reg, &scalar) in body.scalar.iter().enumerate() {
-        if scalar {
-            pinned[reg] = true;
-        }
-    }
-    for op in &body.code {
-        if let Op::Load(
-            _,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(reg),
-                        path: _,
-                    },
-                mode: OperandMode::Borrow,
-            },
-        ) = *op
-        {
-            pinned[reg as usize] = true;
-        }
-    }
-    for &reg in unwound {
-        pinned[reg as usize] = true;
-    }
-
-    let mut after = vec![Vec::new(); body.code.len()];
-    let mut target_edges = vec![Vec::new(); body.code.len()];
-    for pc in 0..body.code.len() {
-        match body.code[pc] {
-            Op::JumpIfFalse(condition, target) | Op::JumpIfTrue(condition, target) => {
-                after[pc] = edge_releases(
-                    &[condition],
-                    &live_out[pc],
-                    live_in.get(pc + 1).map(Vec::as_slice),
-                    &pinned,
-                );
-                target_edges[pc] = edge_releases(
-                    &[condition],
-                    &live_out[pc],
-                    live_in.get(target as usize).map(Vec::as_slice),
-                    &pinned,
-                );
-            }
-            Op::JumpIfIntGe(a, b, target) => {
-                after[pc] = edge_releases(
-                    &[a, b],
-                    &live_out[pc],
-                    live_in.get(pc + 1).map(Vec::as_slice),
-                    &pinned,
-                );
-                target_edges[pc] = edge_releases(
-                    &[a, b],
-                    &live_out[pc],
-                    live_in.get(target as usize).map(Vec::as_slice),
-                    &pinned,
-                );
-            }
-            Op::Jump(_)
-            | Op::IncrementInt(_, _)
-            | Op::Return(_)
-            | Op::Panic(_)
-            | Op::Unreachable
-            | Op::Release(_)
-            | Op::Cleanup(..) => {}
-            _ => {
-                for &reg in &flows[pc].uses {
-                    if !live_out[pc][reg as usize]
-                        && !pinned[reg as usize]
-                        && !flows[pc].defs.contains(&reg)
-                        && !consumes(body.code[pc], reg, captures)
-                        && !after[pc].contains(&reg)
-                    {
-                        after[pc].push(reg);
-                    }
-                }
-                for &reg in &flows[pc].defs {
-                    if !live_out[pc][reg as usize]
-                        && !pinned[reg as usize]
-                        && !clears(body.code[pc], reg)
-                        && !after[pc].contains(&reg)
-                    {
-                        after[pc].push(reg);
-                    }
-                }
-            }
-        }
-    }
-
-    if let Some(tail) = after.last_mut() {
-        tail.clear();
-    }
-
-    let mut mapping = vec![0_u32; body.code.len()];
-    let mut next = 0_u32;
-    for pc in 0..body.code.len() {
-        mapping[pc] = next;
-        next += 1 + after[pc].len() as u32;
-    }
-    let mut edge_at = vec![None; body.code.len()];
-    for pc in 0..body.code.len() {
-        if !target_edges[pc].is_empty() {
-            edge_at[pc] = Some(next);
-            next += target_edges[pc].len() as u32 + 1;
-        }
-    }
-    let end = next;
-
-    let old_failures = body
-        .failure_metadata
-        .as_mut()
-        .map(|metadata| std::mem::take(&mut metadata.instructions));
-    let old_code = std::mem::take(&mut body.code);
-    let old_spans = std::mem::take(&mut body.spans);
-    let old_scalar_results = std::mem::take(&mut body.scalar_results);
-    let old_result_ownership = std::mem::take(&mut body.result_ownership);
-    let old_unwind = std::mem::take(&mut body.unwind);
-    debug_assert_eq!(old_code.len(), old_spans.len());
-    debug_assert_eq!(old_code.len(), old_scalar_results.len());
-    debug_assert_eq!(old_code.len(), old_unwind.len());
-    let inserted_plan = |before: usize| old_unwind[before];
-    body.code.reserve(end as usize);
-    body.spans.reserve(end as usize);
-    body.scalar_results.reserve(end as usize);
-    body.unwind.reserve(end as usize);
-    for (pc, (op, span)) in old_code
-        .iter()
-        .copied()
-        .zip(old_spans.iter().copied())
-        .enumerate()
-    {
-        body.code.push(remap_op(op, &mapping, edge_at[pc], end));
-        if let (Some(metadata), Some(original)) = (&mut body.failure_metadata, &old_failures) {
-            metadata.instructions.push(original[pc].clone());
-        }
-        body.spans.push(span);
-        body.scalar_results.push(old_scalar_results[pc]);
-        body.result_ownership.push(old_result_ownership[pc]);
-        body.unwind.push(old_unwind[pc]);
-        for &reg in &after[pc] {
-            let plan = inserted_plan(pc + 1);
-            body.code.push(Op::Release(reg));
-            if let (Some(metadata), Some(original)) = (&mut body.failure_metadata, &old_failures) {
-                let probes = metadata.continuation(&original[pc + 1]);
-                metadata.instructions.push(probes);
-            }
-
-            body.spans.push(span);
-            body.scalar_results.push(None);
-            body.result_ownership
-                .push(crate::vm::code::OwnershipClass::None);
-            body.unwind.push(plan);
-        }
-    }
-    for pc in 0..old_code.len() {
-        if target_edges[pc].is_empty() {
-            continue;
-        }
-        let span = old_spans[pc];
-        let (Op::JumpIfFalse(_, target)
-        | Op::JumpIfTrue(_, target)
-        | Op::JumpIfIntGe(_, _, target)) = old_code[pc]
-        else {
-            unreachable!("only a conditional has a split target edge")
-        };
-        let plan = inserted_plan(target as usize);
-        for &reg in &target_edges[pc] {
-            body.code.push(Op::Release(reg));
-            if let (Some(metadata), Some(original)) = (&mut body.failure_metadata, &old_failures) {
-                let probes = metadata.continuation(&original[target as usize]);
-                metadata.instructions.push(probes);
-            }
-
-            body.spans.push(span);
-            body.scalar_results.push(None);
-            body.result_ownership
-                .push(crate::vm::code::OwnershipClass::None);
-            body.unwind.push(plan);
-        }
-        body.code
-            .push(Op::Jump(remap_target(target, &mapping, end)));
-        if let (Some(metadata), Some(original)) = (&mut body.failure_metadata, &old_failures) {
-            let probes = metadata.continuation(&original[target as usize]);
-            metadata.instructions.push(probes);
-        }
-
-        body.spans.push(span);
-        body.scalar_results.push(None);
-        body.result_ownership
-            .push(crate::vm::code::OwnershipClass::None);
-        body.unwind.push(plan);
-    }
-    for pc in &mut body.copy_calls {
-        *pc = mapping[*pc as usize];
-    }
-    debug_assert_eq!(body.code.len(), body.spans.len());
-    debug_assert_eq!(body.code.len(), body.scalar_results.len());
-    debug_assert_eq!(body.code.len(), body.unwind.len());
-    debug_assert_eq!(body.code.len(), end as usize);
-    #[cfg(debug_assertions)]
-    assert!(
-        invariants::insertion(
-            body,
-            invariants::BeforeInsertion {
-                code: &old_code,
-                spans: &old_spans,
-                scalars: &old_scalar_results,
-                ownership: &old_result_ownership,
-                unwind: &old_unwind,
-                probes: old_failures.as_deref()
-            },
-            &mapping
-        ),
-        "release insertion relation"
+    let pinned = pinned_registers(body, unwound);
+    let plan = plan_releases(
+        body,
+        tables.captures,
+        &flows,
+        (&live_in, &live_out),
+        &pinned,
     );
-}
-
-pub(super) fn edge_releases(
-    conditions: &[Reg],
-    live_out: &[bool],
-    successor: Option<&[bool]>,
-    pinned: &[bool],
-) -> Vec<Reg> {
-    let mut releases = Vec::new();
-    for reg in 0..live_out.len() {
-        let needed = successor.is_some_and(|live| live[reg]);
-        if (live_out[reg] || conditions.contains(&(reg as Reg))) && !needed && !pinned[reg] {
-            releases.push(reg as Reg);
-        }
-    }
-    releases
+    let layout = Layout::of(&plan);
+    splice_releases(body, &plan, &layout);
 }
 
 pub(super) fn consumes(op: Op, reg: Reg, captures: &[Vec<CaptureSrc>]) -> bool {
@@ -307,6 +112,217 @@ pub(super) fn in_range(reg: Reg, start: Reg, count: u32) -> bool {
     reg >= start && reg < start + count
 }
 
+fn pinned_registers(body: &Body, unwound: &[Reg]) -> Vec<bool> {
+    let mut pinned = vec![false; body.registers as usize];
+    for reg in 0..body.param_count() {
+        pinned[reg as usize] = true;
+    }
+    for &reg in &body.cells {
+        pinned[reg as usize] = true;
+    }
+    for (reg, &scalar) in body.scalar.iter().enumerate() {
+        if scalar {
+            pinned[reg] = true;
+        }
+    }
+    for reg in borrowed_roots(&body.code) {
+        pinned[reg as usize] = true;
+    }
+    for &reg in unwound {
+        pinned[reg as usize] = true;
+    }
+    pinned
+}
+
+fn plan_releases(
+    body: &Body,
+    captures: &[Vec<CaptureSrc>],
+    flows: &[Flow],
+    (live_in, live_out): (&[Vec<bool>], &[Vec<bool>]),
+    pinned: &[bool],
+) -> ReleasePlan {
+    let mut after = vec![Vec::new(); body.code.len()];
+    let mut target_edges = vec![Vec::new(); body.code.len()];
+    for pc in 0..body.code.len() {
+        let mut split_edges = |conditions: &[Reg], target: u32| {
+            after[pc] = edge_releases(
+                conditions,
+                &live_out[pc],
+                live_in.get(pc + 1).map(Vec::as_slice),
+                pinned,
+            );
+            target_edges[pc] = edge_releases(
+                conditions,
+                &live_out[pc],
+                live_in.get(target as usize).map(Vec::as_slice),
+                pinned,
+            );
+        };
+        match body.code[pc] {
+            Op::JumpIfFalse(condition, target) | Op::JumpIfTrue(condition, target) => {
+                split_edges(&[condition], target);
+            }
+            Op::JumpIfIntGe(a, b, target) => split_edges(&[a, b], target),
+            Op::Jump(_)
+            | Op::IncrementInt(_, _)
+            | Op::Return(_)
+            | Op::Panic(_)
+            | Op::Unreachable
+            | Op::Release(_)
+            | Op::Cleanup(..) => {}
+            op => {
+                after[pc] = residue_releases(op, &flows[pc], &live_out[pc], pinned, captures);
+            }
+        }
+    }
+    if let Some(tail) = after.last_mut() {
+        tail.clear();
+    }
+    ReleasePlan {
+        after,
+        target_edges,
+    }
+}
+
+fn splice_releases(body: &mut Body, plan: &ReleasePlan, layout: &Layout) {
+    let Layout {
+        mapping,
+        edge_at,
+        end,
+    } = layout;
+    let end = *end;
+    let old_failures = body
+        .failure_metadata
+        .as_mut()
+        .map(|metadata| std::mem::take(&mut metadata.instructions));
+    let old_code = std::mem::take(&mut body.code);
+    let old_spans = std::mem::take(&mut body.spans);
+    let old_scalar_results = std::mem::take(&mut body.scalar_results);
+    let old_result_ownership = std::mem::take(&mut body.result_ownership);
+    let old_unwind = std::mem::take(&mut body.unwind);
+    debug_assert_eq!(old_code.len(), old_spans.len());
+    debug_assert_eq!(old_code.len(), old_scalar_results.len());
+    debug_assert_eq!(old_code.len(), old_unwind.len());
+    let continuation = |pc: usize| old_failures.as_ref().map(|original| &original[pc][..]);
+    body.code.reserve(end as usize);
+    body.spans.reserve(end as usize);
+    body.scalar_results.reserve(end as usize);
+    body.unwind.reserve(end as usize);
+    for (pc, (op, span)) in old_code
+        .iter()
+        .copied()
+        .zip(old_spans.iter().copied())
+        .enumerate()
+    {
+        body.code.push(remap_op(op, mapping, edge_at[pc], end));
+        if let (Some(metadata), Some(original)) = (&mut body.failure_metadata, &old_failures) {
+            metadata.instructions.push(original[pc].clone());
+        }
+        body.spans.push(span);
+        body.scalar_results.push(old_scalar_results[pc]);
+        body.result_ownership.push(old_result_ownership[pc]);
+        body.unwind.push(old_unwind[pc]);
+        for &reg in &plan.after[pc] {
+            let inserted = Op::Release(reg);
+            push_inserted(
+                body,
+                inserted,
+                span,
+                old_unwind[pc + 1],
+                continuation(pc + 1),
+            );
+        }
+    }
+    for pc in 0..old_code.len() {
+        if plan.target_edges[pc].is_empty() {
+            continue;
+        }
+        let span = old_spans[pc];
+        let (Op::JumpIfFalse(_, target)
+        | Op::JumpIfTrue(_, target)
+        | Op::JumpIfIntGe(_, _, target)) = old_code[pc]
+        else {
+            unreachable!("only a conditional has a split target edge")
+        };
+        let unwind = old_unwind[target as usize];
+        for &reg in &plan.target_edges[pc] {
+            let inserted = Op::Release(reg);
+            push_inserted(body, inserted, span, unwind, continuation(target as usize));
+        }
+        let jump = Op::Jump(remap_target(target, mapping, end));
+        push_inserted(body, jump, span, unwind, continuation(target as usize));
+    }
+    for pc in &mut body.copy_calls {
+        *pc = mapping[*pc as usize];
+    }
+    debug_assert_eq!(body.code.len(), body.spans.len());
+    debug_assert_eq!(body.code.len(), body.scalar_results.len());
+    debug_assert_eq!(body.code.len(), body.unwind.len());
+    debug_assert_eq!(body.code.len(), end as usize);
+    #[cfg(debug_assertions)]
+    assert!(
+        invariants::insertion(
+            body,
+            invariants::BeforeInsertion {
+                code: &old_code,
+                spans: &old_spans,
+                scalars: &old_scalar_results,
+                ownership: &old_result_ownership,
+                unwind: &old_unwind,
+                probes: old_failures.as_deref()
+            },
+            mapping
+        ),
+        "release insertion relation"
+    );
+}
+
+fn edge_releases(
+    conditions: &[Reg],
+    live_out: &[bool],
+    successor: Option<&[bool]>,
+    pinned: &[bool],
+) -> Vec<Reg> {
+    let mut releases = Vec::new();
+    for reg in 0..live_out.len() {
+        let needed = successor.is_some_and(|live| live[reg]);
+        if (live_out[reg] || conditions.contains(&(reg as Reg))) && !needed && !pinned[reg] {
+            releases.push(reg as Reg);
+        }
+    }
+    releases
+}
+
+fn residue_releases(
+    op: Op,
+    flow: &Flow,
+    live_out: &[bool],
+    pinned: &[bool],
+    captures: &[Vec<CaptureSrc>],
+) -> Vec<Reg> {
+    let mut releases = Vec::new();
+    for &reg in &flow.uses {
+        if !live_out[reg as usize]
+            && !pinned[reg as usize]
+            && !flow.defs.contains(&reg)
+            && !consumes(op, reg, captures)
+            && !releases.contains(&reg)
+        {
+            releases.push(reg);
+        }
+    }
+    for &reg in &flow.defs {
+        if !live_out[reg as usize]
+            && !pinned[reg as usize]
+            && !clears(op, reg)
+            && !releases.contains(&reg)
+        {
+            releases.push(reg);
+        }
+    }
+    releases
+}
+
 fn remap_op(op: Op, mapping: &[u32], edge: Option<u32>, end: u32) -> Op {
     match op {
         Op::Jump(target) => Op::Jump(remap_target(target, mapping, end)),
@@ -329,6 +345,24 @@ fn remap_op(op: Op, mapping: &[u32], edge: Option<u32>, end: u32) -> Op {
             other
         }
     }
+}
+
+fn push_inserted(
+    body: &mut Body,
+    op: Op,
+    span: Span,
+    unwind: u32,
+    continuation: Option<&[FailureProbe]>,
+) {
+    body.code.push(op);
+    if let (Some(metadata), Some(probes)) = (&mut body.failure_metadata, continuation) {
+        let probes = metadata.continuation(probes);
+        metadata.instructions.push(probes);
+    }
+    body.spans.push(span);
+    body.scalar_results.push(None);
+    body.result_ownership.push(OwnershipClass::None);
+    body.unwind.push(unwind);
 }
 
 fn remap_target(target: u32, mapping: &[u32], end: u32) -> u32 {

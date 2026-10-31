@@ -1,29 +1,77 @@
 #[cfg(not(target_family = "wasm"))]
-use crate::vm::code::{Body, Program};
+use crate::vm::code::Program;
 use crate::vm::code::{
-    Callee, CaptureSrc, CleanupPlan, Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root,
-    Writeback,
+    Body, Callee, CaptureSrc, Mode as OperandMode, Op, Operand, Place, Proj, Reg, Root,
 };
+use crate::vm::verify;
 
-use super::Flow;
+use super::Tables;
+
+#[derive(Default)]
+pub(super) struct Flow {
+    pub(super) uses: Vec<Reg>,
+    pub(super) defs: Vec<Reg>,
+}
+
+impl Flow {
+    fn read(&mut self, reg: Reg) {
+        push_once(&mut self.uses, reg);
+    }
+
+    fn read_root(&mut self, root: Root) {
+        use_root(&mut self.uses, root);
+    }
+
+    fn read_path(&mut self, path: &[Proj]) {
+        use_path(&mut self.uses, path);
+    }
+
+    fn read_range(&mut self, start: Reg, count: u32) {
+        for reg in start..start + count {
+            self.read(reg);
+        }
+    }
+
+    fn define(&mut self, reg: Reg) {
+        push_once(&mut self.defs, reg);
+    }
+
+    fn define_root(&mut self, root: Root) {
+        use_root(&mut self.defs, root);
+    }
+}
+
+pub(super) fn body_flows(body: &Body, tables: Tables<'_>) -> Vec<Flow> {
+    body.code.iter().map(|op| flow(op, tables)).collect()
+}
+
+pub(super) fn use_path(registers: &mut Vec<Reg>, path: &[Proj]) {
+    for proj in path {
+        match proj {
+            Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => push_once(registers, *reg),
+            Proj::Field(_) => {}
+        }
+    }
+}
+
+pub(super) fn use_root(registers: &mut Vec<Reg>, root: Root) {
+    if let Some(reg) = root_local(root) {
+        push_once(registers, reg);
+    }
+}
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
+    let tables = Tables::of(program);
     let flows: Vec<_> = body
         .code
         .iter()
         .enumerate()
         .map(|(pc, op)| {
-            let mut flow = flow(
-                op,
-                &program.paths,
-                &program.captures,
-                &program.cleanups,
-                &program.writebacks,
-            );
+            let mut flow = flow(op, tables);
             for vacancy in &program.cleanups[body.unwind[pc] as usize].vacancies {
-                use_root(&mut flow.uses, vacancy.root);
-                use_path(&mut flow.uses, &program.paths[vacancy.path as usize]);
+                flow.read_root(vacancy.root);
+                flow.read_path(&program.paths[vacancy.path as usize]);
             }
             flow
         })
@@ -43,7 +91,7 @@ pub(super) fn solve_liveness(
         let mut changed = false;
         for pc in (0..code.len()).rev() {
             let mut out = vec![false; registers];
-            for successor in successors(code, pc) {
+            for successor in verify::successors(code[pc], pc + 1).into_iter().flatten() {
                 if successor < code.len() {
                     union(&mut out, &live_in[successor]);
                 }
@@ -72,28 +120,8 @@ pub(super) fn solve_liveness(
     }
 }
 
-pub(super) fn successors(code: &[Op], pc: usize) -> Vec<usize> {
-    match code[pc] {
-        Op::Jump(target) | Op::IncrementInt(_, target) => vec![target as usize],
-        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
-            vec![pc + 1, target as usize]
-        }
-        Op::Return(_) | Op::Panic(_) | Op::Unreachable => Vec::new(),
-        _ => vec![pc + 1],
-    }
-}
-
-pub(super) fn flow(
-    op: &Op,
-    paths: &[Vec<Proj>],
-    captures: &[Vec<CaptureSrc>],
-    cleanups: &[CleanupPlan],
-    writebacks: &[Vec<Writeback>],
-) -> Flow {
+pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
     let mut flow = Flow::default();
-    let mut use_reg = |reg| push_once(&mut flow.uses, reg);
-    let mut def_reg = |reg| push_once(&mut flow.defs, reg);
-
     match *op {
         Op::Int(dst, _)
         | Op::Float(dst, _)
@@ -109,11 +137,11 @@ pub(super) fn flow(
         | Op::Set(dst)
         | Op::Deque(dst)
         | Op::None(dst)
-        | Op::CallDefault(dst, _) => def_reg(dst),
+        | Op::CallDefault(dst, _) => flow.define(dst),
 
-        Op::Release(reg) => {
-            use_reg(reg);
-            def_reg(reg);
+        Op::Release(reg) | Op::IncrementInt(reg, _) => {
+            flow.read(reg);
+            flow.define(reg);
         }
 
         Op::Decompose(
@@ -124,101 +152,59 @@ pub(super) fn flow(
             },
             _,
         ) => {
-            use_root(&mut flow.uses, root);
-            def_root(&mut flow.defs, root);
-            push_once(&mut flow.defs, dst);
+            flow.read_root(root);
+            flow.define_root(root);
+            flow.define(dst);
         }
 
         Op::Load(
             dst,
             Operand {
                 place: Place { root, path },
-                ..
+                mode,
             },
-        ) if path != 0 => {
-            if let Root::Local(src) = root {
-                use_reg(src);
+        ) => {
+            flow.read_root(root);
+            if path != 0 {
+                flow.read_path(&tables.paths[path as usize]);
+            } else if mode == OperandMode::Move {
+                flow.define_root(root);
             }
-            use_path(&mut flow.uses, &paths[path as usize]);
-            def_reg(dst);
+            flow.define(dst);
         }
 
-        Op::Assign(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )
-        | Op::NegInt(dst, src)
+        Op::Assign(dst, source) | Op::Some(dst, source) => {
+            flow.read(whole_local(source));
+            flow.define(dst);
+        }
+
+        Op::NegInt(dst, src)
         | Op::NegFloat(dst, src)
         | Op::NumericUnary(dst, src, _)
         | Op::Not(dst, src)
         | Op::Format(dst, src, _)
-        | Op::Some(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )
-        | Op::IterLen(dst, src) => {
-            use_reg(src);
-            def_reg(dst);
+        | Op::IterLen(dst, src)
+        | Op::AddIntImm(dst, src, _)
+        | Op::SubIntImm(dst, src, _)
+        | Op::MulIntImm(dst, src, _)
+        | Op::DivIntImm(dst, src, _)
+        | Op::RemIntImm(dst, src, _)
+        | Op::IsVariant(dst, src, _, _)
+        | Op::Spawn(dst, src) => {
+            flow.read(src);
+            flow.define(dst);
         }
 
-        // The cursor is read and written in place, so it is a use as well as
-        // a definition.
+        // The cursor is read and written in place.
         Op::IterAdvance(dst, src) => {
-            use_reg(src);
-            use_reg(dst);
-            def_reg(dst);
+            flow.read(src);
+            flow.read(dst);
+            flow.define(dst);
         }
 
-        Op::Load(
-            dst,
-            Operand {
-                place: Place { root, path: 0 },
-                mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
-            },
-        ) => {
-            use_root(&mut flow.uses, root);
-            if matches!(
-                op,
-                Op::Load(
-                    _,
-                    Operand {
-                        place: Place { root: _, path: 0 },
-                        mode: OperandMode::Move
-                    }
-                )
-            ) && let Some(reg) = root_local(root)
-            {
-                def_reg(reg);
-            }
-            def_reg(dst);
-        }
-        Op::Store(
-            Place { root, path: 0 },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        ) => {
-            use_reg(src);
-            def_root(&mut flow.defs, root);
+        Op::Store(Place { root, path: 0 }, source) => {
+            flow.read(whole_local(source));
+            flow.define_root(root);
         }
 
         Op::AddInt(dst, a, b)
@@ -238,96 +224,43 @@ pub(super) fn flow(
         | Op::Le(dst, a, b)
         | Op::Gt(dst, a, b)
         | Op::Ge(dst, a, b) => {
-            use_reg(a);
-            use_reg(b);
-            def_reg(dst);
-        }
-
-        Op::AddIntImm(dst, src, _)
-        | Op::SubIntImm(dst, src, _)
-        | Op::MulIntImm(dst, src, _)
-        | Op::DivIntImm(dst, src, _)
-        | Op::RemIntImm(dst, src, _) => {
-            use_reg(src);
-            def_reg(dst);
+            flow.read(a);
+            flow.read(b);
+            flow.define(dst);
         }
 
         Op::Jump(_) | Op::ScopeEnter | Op::ScopeExit | Op::Unreachable => {}
-        Op::IncrementInt(reg, _) => {
-            use_reg(reg);
-            def_reg(reg);
-        }
         Op::JumpIfIntGe(a, b, _) => {
-            use_reg(a);
-            use_reg(b);
+            flow.read(a);
+            flow.read(b);
         }
         Op::JumpIfFalse(reg, _) | Op::JumpIfTrue(reg, _) | Op::Return(reg) | Op::Panic(reg) => {
-            use_reg(reg);
+            flow.read(reg);
         }
         Op::Cleanup(reg, cleanup) => {
-            def_reg(reg);
-            for drop in &cleanups[cleanup as usize].entries {
-                use_reg(drop.slot);
+            flow.define(reg);
+            for drop in &tables.cleanups[cleanup as usize].entries {
+                flow.read(drop.slot);
             }
         }
 
-        Op::List(dst, start, count) | Op::Tuple(dst, start, count) => {
-            for reg in start..start + count {
-                use_reg(reg);
-            }
-            def_reg(dst);
+        Op::List(dst, start, count)
+        | Op::Tuple(dst, start, count)
+        | Op::Concat(dst, start, count) => {
+            flow.read_range(start, count);
+            flow.define(dst);
         }
         Op::MapLit(dst, start, count, _) => {
-            use_range(&mut flow.uses, start, count * 2);
-            def_reg(dst);
-        }
-        Op::Concat(dst, start, count) => {
-            use_range(&mut flow.uses, start, count);
-            def_reg(dst);
+            flow.read_range(start, count * 2);
+            flow.define(dst);
         }
         Op::Closure(dst, _, capture) => {
-            for source in &captures[capture as usize] {
-                match source {
-                    CaptureSrc::Shared(Root::Local(reg))
-                    | CaptureSrc::Boxed(Root::Local(reg))
-                    | CaptureSrc::Snapshot(Operand {
-                        place:
-                            Place {
-                                root: Root::Local(reg),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    })
-                    | CaptureSrc::Snapshot(Operand {
-                        place:
-                            Place {
-                                root: Root::Local(reg),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    }) => use_reg(*reg),
-                    CaptureSrc::Shared(Root::Capture(_))
-                    | CaptureSrc::Boxed(Root::Capture(_))
-                    | CaptureSrc::Snapshot(Operand {
-                        place:
-                            Place {
-                                root: Root::Capture(_),
-                                path: 0,
-                            },
-                        mode: OperandMode::Copy,
-                    })
-                    | CaptureSrc::Snapshot(Operand {
-                        place:
-                            Place {
-                                root: Root::Capture(_),
-                                path: 0,
-                            },
-                        mode: OperandMode::Move,
-                    }) => {}
-                    CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
+            for source in &tables.captures[capture as usize] {
+                if let Some(reg) = captured_local(source) {
+                    flow.read(reg);
                 }
             }
-            def_reg(dst);
+            flow.define(dst);
         }
 
         Op::ReadPath(
@@ -341,136 +274,62 @@ pub(super) fn flow(
                 mode: OperandMode::Copy | OperandMode::Move,
             },
         ) => {
-            use_reg(src);
-            use_path(&mut flow.uses, &paths[path as usize]);
-            def_reg(dst);
+            flow.read(src);
+            flow.read_path(&tables.paths[path as usize]);
+            flow.define(dst);
         }
-        Op::WritePath(
-            Place { root, path },
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        ) => {
-            if let Some(reg) = root_local(root) {
-                use_reg(reg);
-            }
-            for proj in &paths[path as usize] {
-                match proj {
-                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => use_reg(*reg),
-                    Proj::Field(_) => {}
-                }
-            }
-            use_reg(src);
-            def_root(&mut flow.defs, root);
+        Op::WritePath(Place { root, path }, source) => {
+            flow.read_root(root);
+            flow.read_path(&tables.paths[path as usize]);
+            flow.read(whole_local(source));
+            flow.define_root(root);
         }
         Op::TupleWrite(root, path, source, source_path, _) => {
-            if !paths[path as usize].is_empty()
-                && let Some(reg) = root_local(root)
-            {
-                use_reg(reg);
+            let path = &tables.paths[path as usize];
+            if !path.is_empty() {
+                flow.read_root(root);
             }
-            for proj in &paths[path as usize] {
-                match proj {
-                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => use_reg(*reg),
-                    Proj::Field(_) => {}
-                }
-            }
-            use_reg(source);
-            for proj in &paths[source_path as usize] {
-                match proj {
-                    Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => use_reg(*reg),
-                    Proj::Field(_) => {}
-                }
-            }
-            if let Some(reg) = root_local(root) {
-                def_reg(reg);
-            }
-            def_reg(source);
+            flow.read_path(path);
+            flow.read(source);
+            flow.read_path(&tables.paths[source_path as usize]);
+            flow.define_root(root);
+            flow.define(source);
         }
         Op::CheckPlace(root, path) => {
-            use_root(&mut flow.uses, root);
-            use_path(&mut flow.uses, &paths[path as usize]);
+            flow.read_root(root);
+            flow.read_path(&tables.paths[path as usize]);
         }
 
         Op::Call(dst, callee, start, count, writeback) => {
             if let Callee::Value(reg) = callee {
-                use_reg(reg);
+                flow.read(reg);
             }
-            let writebacks = &writebacks[writeback as usize];
+            let writebacks = &tables.writebacks[writeback as usize];
             for param in 0..count {
                 if !writebacks.iter().any(|writeback| writeback.param == param) {
-                    use_reg(start + param);
+                    flow.read(start + param);
                 }
             }
             for writeback in writebacks {
                 if let Some(reg) = root_local(writeback.source.place.root) {
-                    use_reg(reg);
-                    def_reg(reg);
+                    flow.read(reg);
+                    flow.define(reg);
                 }
-                for proj in &paths[writeback.source.place.path as usize] {
-                    match proj {
-                        Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => use_reg(*reg),
-                        Proj::Field(_) => {}
-                    }
-                }
+                flow.read_path(&tables.paths[writeback.source.place.path as usize]);
             }
-            def_reg(dst);
+            flow.define(dst);
         }
 
-        Op::IsVariant(dst, src, _, _) => {
-            use_reg(src);
-            def_reg(dst);
+        Op::IterElem(dst, source, at) => {
+            flow.read(whole_local(source));
+            flow.read(at);
+            flow.define(dst);
         }
-        Op::IterElem(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(src),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-            at,
-        ) => {
-            use_reg(src);
-            use_reg(at);
-            def_reg(dst);
+        Op::Store(..) | Op::Decompose(..) | Op::ReadPath(..) => {
+            unreachable!("verified operand domain")
         }
-        Op::Spawn(dst, src) => {
-            use_reg(src);
-            def_reg(dst);
-        }
-        Op::Assign(..)
-        | Op::Load(..)
-        | Op::Store(..)
-        | Op::WritePath(..)
-        | Op::Decompose(..)
-        | Op::ReadPath(..)
-        | Op::Some(..)
-        | Op::IterElem(..) => unreachable!("verified operand domain"),
     }
     flow
-}
-
-pub(super) fn use_path(registers: &mut Vec<Reg>, path: &[Proj]) {
-    for proj in path {
-        match proj {
-            Proj::Index(reg) | Proj::Key(reg) | Proj::Slice(reg) => push_once(registers, *reg),
-            Proj::Field(_) => {}
-        }
-    }
-}
-
-pub(super) fn use_root(registers: &mut Vec<Reg>, root: Root) {
-    if let Some(reg) = root_local(root) {
-        push_once(registers, reg);
-    }
 }
 
 pub(super) fn root_local(root: Root) -> Option<Reg> {
@@ -480,26 +339,39 @@ pub(super) fn root_local(root: Root) -> Option<Reg> {
     }
 }
 
-fn union(into: &mut [bool], from: &[bool]) {
-    for (into, from) in into.iter_mut().zip(from) {
-        *into |= *from;
-    }
-}
-
 fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
     if !registers.contains(&reg) {
         registers.push(reg);
     }
 }
 
-fn def_root(registers: &mut Vec<Reg>, root: Root) {
-    if let Some(reg) = root_local(root) {
-        push_once(registers, reg);
+fn union(into: &mut [bool], from: &[bool]) {
+    for (into, from) in into.iter_mut().zip(from) {
+        *into |= *from;
     }
 }
 
-fn use_range(registers: &mut Vec<Reg>, start: Reg, count: u32) {
-    for reg in start..start + count {
-        push_once(registers, reg);
+fn whole_local(operand: Operand) -> Reg {
+    match operand {
+        Operand {
+            place:
+                Place {
+                    root: Root::Local(src),
+                    path: 0,
+                },
+            mode: OperandMode::Copy | OperandMode::Move,
+        } => src,
+        _ => unreachable!("verified operand domain"),
+    }
+}
+
+fn captured_local(source: &CaptureSrc) -> Option<Reg> {
+    match *source {
+        CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => root_local(root),
+        CaptureSrc::Snapshot(Operand {
+            place: Place { root, path: 0 },
+            mode: OperandMode::Copy | OperandMode::Move,
+        }) => root_local(root),
+        CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
     }
 }

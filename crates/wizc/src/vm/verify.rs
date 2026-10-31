@@ -1269,7 +1269,7 @@ fn in_key_order<K: Ord, V>(map: &HashMap<K, V>) -> Vec<(&K, &V)> {
     entries
 }
 
-fn block_starts(body: &Body) -> Vec<usize> {
+pub(super) fn block_starts(body: &Body) -> Vec<usize> {
     let mut starts = vec![0, body.code.len()];
     for (pc, &op) in body.code.iter().enumerate() {
         if matches!(
@@ -1292,7 +1292,7 @@ fn block_starts(body: &Body) -> Vec<usize> {
     starts
 }
 
-fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
+pub(super) fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
     match op {
         Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
         Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {

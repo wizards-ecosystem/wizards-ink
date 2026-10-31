@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::check::types::ModuleId;
+use crate::vm::code::{Reg, Root};
 
 fn body(code: Vec<Op>) -> Body {
     Body {
