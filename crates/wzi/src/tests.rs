@@ -1,4 +1,5 @@
 use super::*;
+use crate::authority::prepare_capabilities;
 use wizc::compiler_control::{CompilerLimits, CompilerUsage};
 
 fn missing_path() -> PathBuf {
