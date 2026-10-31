@@ -53,7 +53,7 @@ impl Rng {
         (self.next() % n as u64) as usize
     }
 
-    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+    fn pick<'from>(&mut self, from: &[&'from str]) -> &'from str {
         from[self.below(from.len())]
     }
 }

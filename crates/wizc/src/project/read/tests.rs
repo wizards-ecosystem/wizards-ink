@@ -3,14 +3,14 @@ use crate::compiler_control::CompilerLimits;
 
 const SOURCE: &[u8] = b"// \xc3\xa9\n";
 
-struct Observed<'a> {
-    bytes: &'a [u8],
+struct Observed<'bytes> {
+    bytes: &'bytes [u8],
     fragment: usize,
     consumed: usize,
 }
 
-struct Interrupted<'a> {
-    bytes: &'a [u8],
+struct Interrupted<'bytes> {
+    bytes: &'bytes [u8],
     interrupted: bool,
 }
 

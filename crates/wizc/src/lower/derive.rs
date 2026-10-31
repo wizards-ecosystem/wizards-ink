@@ -140,9 +140,9 @@ fn declared_plainly(
 }
 
 /// Whether every name is plain and none repeats another.
-fn distinct<'n>(
+fn distinct<'names>(
     meter: &PhaseMeter<'_>,
-    names: impl Iterator<Item = &'n Name> + Clone,
+    names: impl Iterator<Item = &'names Name> + Clone,
 ) -> Result<bool, CompilerError> {
     for (index, name) in names.clone().enumerate() {
         if !plain(meter, name)? {
@@ -170,8 +170,8 @@ fn every_variant_plain(
     Ok(true)
 }
 
-struct Writer<'m, 'db> {
-    meter: &'m PhaseMeter<'db>,
+struct Writer<'meter, 'db> {
+    meter: &'meter PhaseMeter<'db>,
     text: String,
     capacity: u64,
 }
@@ -407,9 +407,9 @@ impl Writer<'_, '_> {
     }
 
     /// `label: try fields.field("key")`, one per field.
-    fn labeled_reads<'n>(
+    fn labeled_reads<'fields>(
         &self,
-        fields: impl Iterator<Item = (&'n Name, Option<&'n Name>)>,
+        fields: impl Iterator<Item = (&'fields Name, Option<&'fields Name>)>,
     ) -> Result<String, CompilerError> {
         let mut text = String::new();
         let mut capacity = 0;
@@ -457,7 +457,7 @@ impl Writer<'_, '_> {
 }
 
 /// The name a field is written under: its `as "key"`, or its own.
-fn external<'n>(name: &'n Name, external: Option<&'n Name>) -> &'n str {
+fn external<'name>(name: &'name Name, external: Option<&'name Name>) -> &'name str {
     &external.unwrap_or(name).text
 }
 

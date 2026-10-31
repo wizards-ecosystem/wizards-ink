@@ -7,7 +7,11 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn section<'a>(document: &'a str, heading: &str, next: Option<&str>) -> &'a str {
+fn section<'document>(
+    document: &'document str,
+    heading: &str,
+    next: Option<&str>,
+) -> &'document str {
     let start = document
         .find(heading)
         .unwrap_or_else(|| panic!("missing section {heading}"));

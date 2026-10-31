@@ -441,14 +441,14 @@ enum Cont {
     UnwindFrame(Option<CallBoundary>),
 }
 
-struct Machine<'i, 'a> {
-    interp: &'i mut Interp<'a>,
+struct Machine<'interp, 'checked> {
+    interp: &'interp mut Interp<'checked>,
     frames: Vec<Frame>,
     conts: Vec<Cont>,
 }
 
-impl<'i, 'a> Machine<'i, 'a> {
-    fn new(interp: &'i mut Interp<'a>, root: Frame) -> Self {
+impl<'interp, 'checked> Machine<'interp, 'checked> {
+    fn new(interp: &'interp mut Interp<'checked>, root: Frame) -> Self {
         Self {
             interp,
             frames: vec![root],
@@ -497,7 +497,7 @@ impl<'i, 'a> Machine<'i, 'a> {
     }
 
     /// The ownership plan of the current frame.
-    fn ownership(&self) -> crate::check::Ownership<'a> {
+    fn ownership(&self) -> crate::check::Ownership<'checked> {
         self.interp.ownership(self.frame())
     }
 

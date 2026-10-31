@@ -10,7 +10,9 @@ impl fmt::Display for PanicMessage {
     }
 }
 
-struct CancelMessage<'a>(&'a crate::compiler_control::CancellationHandle);
+struct CancelMessage<'cancellation_handle>(
+    &'cancellation_handle crate::compiler_control::CancellationHandle,
+);
 
 impl fmt::Display for CancelMessage<'_> {
     fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {

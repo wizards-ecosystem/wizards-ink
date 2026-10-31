@@ -46,39 +46,39 @@ use trees::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) struct EmitContext<'a> {
+pub(super) struct EmitContext<'regs> {
     pub(super) state: Value,
-    pub(super) regs: &'a NativeRegisters,
+    pub(super) regs: &'regs NativeRegisters,
     pub(super) exit: Value,
     pub(super) tree_fields: Option<Value>,
     pub(super) helpers: NativeHelperRefs,
-    pub(super) body: &'a Body,
-    pub(super) guarded_lists: &'a [Option<Reg>],
-    pub(super) guarded_borrows: &'a [bool],
+    pub(super) body: &'regs Body,
+    pub(super) guarded_lists: &'regs [Option<Reg>],
+    pub(super) guarded_borrows: &'regs [bool],
     /// Registers that can hold the same compact object as another register: a
     /// parameter, a borrow, or the local a borrow names.
-    pub(super) aliasable: &'a [bool],
-    pub(super) sign: &'a SignFacts,
-    pub(super) guards: &'a RangeGuards,
-    pub(super) program: &'a Program,
-    pub(super) field_paths: &'a HashMap<u32, (cranelift::codegen::ir::GlobalValue, u32)>,
-    pub(super) tree_schemas: &'a [TreeSchema],
-    pub(super) tree_schema_tags: &'a [Vec<u8>],
-    pub(super) direct_parameter_kinds: &'a [Vec<DirectParameterKind>],
-    pub(super) tree_results: &'a [bool],
-    pub(super) guarded_returns: &'a [Vec<DirectGuardedReturn>],
-    pub(super) kinds: &'a [Option<ScalarKind>],
-    pub(super) spill_at: &'a [Vec<bool>],
-    pub(super) fused_structs: &'a [Option<FusedStruct>],
-    pub(super) fused_pairs: &'a [Option<FusedAggregatePair>],
-    pub(super) fused_tree_wrappers: &'a [Option<FusedTreeWrapper>],
-    pub(super) fused_list_reads: &'a [bool],
+    pub(super) aliasable: &'regs [bool],
+    pub(super) sign: &'regs SignFacts,
+    pub(super) guards: &'regs RangeGuards,
+    pub(super) program: &'regs Program,
+    pub(super) field_paths: &'regs HashMap<u32, (cranelift::codegen::ir::GlobalValue, u32)>,
+    pub(super) tree_schemas: &'regs [TreeSchema],
+    pub(super) tree_schema_tags: &'regs [Vec<u8>],
+    pub(super) direct_parameter_kinds: &'regs [Vec<DirectParameterKind>],
+    pub(super) tree_results: &'regs [bool],
+    pub(super) guarded_returns: &'regs [Vec<DirectGuardedReturn>],
+    pub(super) kinds: &'regs [Option<ScalarKind>],
+    pub(super) spill_at: &'regs [Vec<bool>],
+    pub(super) fused_structs: &'regs [Option<FusedStruct>],
+    pub(super) fused_pairs: &'regs [Option<FusedAggregatePair>],
+    pub(super) fused_tree_wrappers: &'regs [Option<FusedTreeWrapper>],
+    pub(super) fused_list_reads: &'regs [bool],
     /// Each direct body's direct call entry.
-    pub(super) direct_functions: &'a [Option<FuncRef>],
+    pub(super) direct_functions: &'regs [Option<FuncRef>],
     /// In a direct call entry, the calls it may still admit inline.
     pub(super) allowance: Option<Value>,
     pub(super) machine_stride: usize,
-    pub(super) entries: &'a [bool],
+    pub(super) entries: &'regs [bool],
     pub(super) direct: bool,
 }
 
@@ -1596,11 +1596,11 @@ fn copy_reg(
 /// loop except its back edges meets in the preheader, so the header carries
 /// only what the loop changes.
 #[derive(Clone, Copy)]
-pub(super) struct Targets<'a> {
-    pub(super) blocks: &'a [Block],
-    pub(super) preheaders: &'a [Option<Block>],
-    pub(super) guarded: &'a [Option<Block>],
-    pub(super) regions: &'a [usize],
+pub(super) struct Targets<'blocks> {
+    pub(super) blocks: &'blocks [Block],
+    pub(super) preheaders: &'blocks [Option<Block>],
+    pub(super) guarded: &'blocks [Option<Block>],
+    pub(super) regions: &'blocks [usize],
 }
 
 impl Targets<'_> {

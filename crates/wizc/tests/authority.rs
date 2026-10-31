@@ -37,11 +37,11 @@ fn assert_location(location: &wizc::api::Location, source: &str, start: usize, e
     assert_eq!(location.end, point(source, end));
 }
 
-fn declaration<'a>(
-    category: &'a wizc::authority::ManifestCategory,
+fn declaration<'category>(
+    category: &'category wizc::authority::ManifestCategory,
     module: &str,
     name: &str,
-) -> &'a wizc::authority::ManifestDeclaration {
+) -> &'category wizc::authority::ManifestDeclaration {
     category
         .declarations
         .iter()

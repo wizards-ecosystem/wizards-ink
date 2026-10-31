@@ -87,7 +87,7 @@ fn new_source_diagnostics_have_a_distinct_exact_admission() {
 fn numeric_builders_follow_admission_and_precharge_conversion_before_display() {
     use std::cell::Cell;
 
-    struct Number<'a>(usize, &'a Cell<usize>);
+    struct Number<'cell>(usize, &'cell Cell<usize>);
     impl fmt::Display for Number<'_> {
         fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             self.1.set(self.1.get() + 1);

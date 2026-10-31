@@ -17,12 +17,12 @@ struct StructCall {
     next: usize,
 }
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     /// A `..base` argument where no struct is constructed: reported once, and
     /// the arguments are still checked for what they say on their own.
     pub(in super::super) fn refuse_update(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         args: Vec<ast::Arg>,
         span: Span,
     ) -> CheckResult<()> {

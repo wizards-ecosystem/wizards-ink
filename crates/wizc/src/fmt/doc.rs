@@ -43,8 +43,8 @@ enum Node {
     Group(DocId),
 }
 
-pub(super) struct Arena<'a> {
-    meter: &'a dyn Budget,
+pub(super) struct Arena<'meter> {
+    meter: &'meter dyn Budget,
     nodes: Buffer<Node>,
     /// Per node: whether it has to be laid out broken. Usually because it holds
     /// a break that is not optional, and sometimes because a caller decided:
@@ -59,8 +59,8 @@ enum Mode {
     Break,
 }
 
-impl<'a> Arena<'a> {
-    pub(super) fn new(budget: &'a dyn Budget) -> Self {
+impl<'meter> Arena<'meter> {
+    pub(super) fn new(budget: &'meter dyn Budget) -> Self {
         Self {
             meter: budget,
             nodes: Buffer::new(),

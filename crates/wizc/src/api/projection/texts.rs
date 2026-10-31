@@ -18,7 +18,10 @@ pub(super) fn add_len(
     Ok(())
 }
 
-pub(super) fn fit_name<'a>(budget: &dyn Budget, text: &'a str) -> Result<&'a str, CompilerError> {
+pub(super) fn fit_name<'text>(
+    budget: &dyn Budget,
+    text: &'text str,
+) -> Result<&'text str, CompilerError> {
     let mut index = 0;
     while index < text.len() {
         budget.work(1)?;
@@ -107,9 +110,9 @@ pub(super) fn insert_text(
     budget.poll()
 }
 
-pub(super) fn copy_sorted_texts<'a>(
+pub(super) fn copy_sorted_texts<'values>(
     budget: &dyn Budget,
-    values: impl IntoIterator<Item = &'a str>,
+    values: impl IntoIterator<Item = &'values str>,
 ) -> Result<Vec<String>, CompilerError> {
     let mut output = Vec::new();
     let mut capacity = 0;
@@ -128,9 +131,9 @@ pub(super) fn copy_sorted_texts<'a>(
     Ok(output)
 }
 
-pub(super) fn copy_selected_texts<'a>(
+pub(super) fn copy_selected_texts<'values>(
     budget: &dyn Budget,
-    values: impl IntoIterator<Item = &'a str>,
+    values: impl IntoIterator<Item = &'values str>,
 ) -> Result<Vec<String>, CompilerError> {
     let mut output = Vec::new();
     let mut capacity = 0;

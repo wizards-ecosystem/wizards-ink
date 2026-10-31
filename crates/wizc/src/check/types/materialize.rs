@@ -271,11 +271,11 @@ impl PrepaidWorkspace<PrepaidTy> {
         Ok(())
     }
 
-    pub(super) fn drain_from<'a, M: Materializer>(
-        &'a mut self,
+    pub(super) fn drain_from<'prepaid_workspace, M: Materializer>(
+        &'prepaid_workspace mut self,
         meter: &M,
         start: usize,
-    ) -> Result<std::vec::Drain<'a, PrepaidTy>, M::Error> {
+    ) -> Result<std::vec::Drain<'prepaid_workspace, PrepaidTy>, M::Error> {
         let count = self
             .values
             .len()
@@ -287,7 +287,7 @@ impl PrepaidWorkspace<PrepaidTy> {
     }
 }
 
-pub(in crate::check) struct Controlled<'a>(pub(in crate::check) &'a dyn Budget);
+pub(in crate::check) struct Controlled<'budget>(pub(in crate::check) &'budget dyn Budget);
 
 impl Controlled<'_> {
     fn count(&self, count: usize) -> Result<u64, CompilerError> {

@@ -35,7 +35,7 @@ impl Eq for EffectSet {}
 
 impl fmt::Debug for EffectSet {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        struct Members<'a>(&'a [EffectId]);
+        struct Members<'effect_id>(&'effect_id [EffectId]);
         impl fmt::Debug for Members<'_> {
             fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.debug_set().entries(self.0).finish()

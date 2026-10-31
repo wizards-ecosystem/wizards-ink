@@ -122,8 +122,8 @@ pub(super) fn check_module(
     }
 }
 
-struct Names<'a> {
-    budget: &'a dyn Budget,
+struct Names<'budget> {
+    budget: &'budget dyn Budget,
     diagnostics: TransferredVec<Diagnostic>,
 }
 

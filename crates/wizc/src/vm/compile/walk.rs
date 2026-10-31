@@ -1,13 +1,14 @@
 use super::*;
 
-pub(super) type Continuation<'a, T = ()> = Box<dyn FnOnce(&mut Compiler<'a>, T) + 'a>;
+pub(super) type Continuation<'compiler, T = ()> =
+    Box<dyn FnOnce(&mut Compiler<'compiler>, T) + 'compiler>;
 
-pub(super) enum Step<'a> {
+pub(super) enum Step<'continuation> {
     Expr(ExprId, Reg),
-    Then(Continuation<'a>),
+    Then(Continuation<'continuation>),
 }
 
-impl<'a> Compiler<'a> {
+impl<'checked> Compiler<'checked> {
     pub(super) fn walk_expr(&mut self, expr: ExprId, dst: Reg) {
         #[cfg(feature = "stack-profile")]
         crate::stack_profile::sample("vm.compile");
@@ -64,7 +65,7 @@ impl<'a> Compiler<'a> {
         });
     }
 
-    pub(super) fn defer(&mut self, next: impl FnOnce(&mut Self) + 'a) {
+    pub(super) fn defer(&mut self, next: impl FnOnce(&mut Self) + 'checked) {
         self.work
             .push(Step::Then(Box::new(move |compiler, ()| next(compiler))));
     }
@@ -73,12 +74,21 @@ impl<'a> Compiler<'a> {
         self.work.push(Step::Expr(expr, dst));
     }
 
-    pub(super) fn after_expr(&mut self, expr: ExprId, dst: Reg, next: impl FnOnce(&mut Self) + 'a) {
+    pub(super) fn after_expr(
+        &mut self,
+        expr: ExprId,
+        dst: Reg,
+        next: impl FnOnce(&mut Self) + 'checked,
+    ) {
         self.defer(next);
         self.schedule_expr(expr, dst);
     }
 
-    pub(super) fn after_temp(&mut self, expr: ExprId, next: impl FnOnce(&mut Self, Reg) + 'a) {
+    pub(super) fn after_temp(
+        &mut self,
+        expr: ExprId,
+        next: impl FnOnce(&mut Self, Reg) + 'checked,
+    ) {
         let dst = self
             .ownership()
             .linear_temp(expr)
@@ -90,7 +100,7 @@ impl<'a> Compiler<'a> {
         &mut self,
         expr: ExprId,
         dst: Reg,
-        next: impl FnOnce(&mut Self) + 'a,
+        next: impl FnOnce(&mut Self) + 'checked,
     ) {
         if self.source_mode(expr) == OperandMode::Move && self.binding_place(expr) {
             let span = self.ast(self.module()).expr(expr).span;
@@ -122,7 +132,11 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    pub(super) fn after_read(&mut self, expr: ExprId, next: impl FnOnce(&mut Self, Reg) + 'a) {
+    pub(super) fn after_read(
+        &mut self,
+        expr: ExprId,
+        next: impl FnOnce(&mut Self, Reg) + 'checked,
+    ) {
         if self.source_mode(expr) == OperandMode::Move && self.binding_place(expr) {
             let dst = self.temp();
             self.after_read_expr(expr, dst, move |this| next(this, dst));
@@ -135,7 +149,7 @@ impl<'a> Compiler<'a> {
         &mut self,
         mut expressions: std::vec::IntoIter<ExprId>,
         mut values: Vec<Reg>,
-        next: Continuation<'a, Vec<Reg>>,
+        next: Continuation<'checked, Vec<Reg>>,
     ) {
         if let Some(expr) = expressions.next() {
             self.after_temp(expr, move |compiler, value| {

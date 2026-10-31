@@ -293,8 +293,8 @@ fn interval_indices_match_exhaustive_inclusive_smallest_and_later_ties() {
     assert_eq!(index.at(&control, 7).unwrap(), Some(5));
 }
 
-struct IndexBoundary<'a> {
-    control: &'a CompilerControl,
+struct IndexBoundary<'control> {
+    control: &'control CompilerControl,
     calls: std::cell::Cell<usize>,
     stop: Option<(usize, u8)>,
 }

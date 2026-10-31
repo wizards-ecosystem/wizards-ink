@@ -10,34 +10,34 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::allocation::BoxReservation;
 use crate::compiler_control::materialize::Budget;
 
-struct Edit<'a, M> {
-    policy: &'a M,
-    undo: &'a mut u64,
-    target: &'a mut u64,
+struct Edit<'policy, M> {
+    policy: &'policy M,
+    undo: &'policy mut u64,
+    target: &'policy mut u64,
 }
 
-pub(in crate::check) struct PreparedJournalPush<'a, T, U, F> {
-    target: &'a mut Vec<U>,
-    undo: &'a mut Vec<Undo<T>>,
+pub(in crate::check) struct PreparedJournalPush<'target, T, U, F> {
+    target: &'target mut Vec<U>,
+    undo: &'target mut Vec<Undo<T>>,
     at: F,
     reservation: Option<BoxReservation<Truncate<F>>>,
-    budget: &'a dyn Budget,
+    budget: &'target dyn Budget,
     length: usize,
 }
 
-pub(in crate::check) struct PreparedJournalExtend<'a, T, U, F> {
-    target: &'a mut Vec<U>,
-    undo: &'a mut Vec<Undo<T>>,
+pub(in crate::check) struct PreparedJournalExtend<'target, T, U, F> {
+    target: &'target mut Vec<U>,
+    undo: &'target mut Vec<Undo<T>>,
     at: F,
     reservation: Option<BoxReservation<Truncate<F>>>,
-    budget: &'a dyn Budget,
+    budget: &'target dyn Budget,
     length: usize,
     count: usize,
 }
 
-pub(in crate::check) struct PreparedJournalProducer<'a, T, U, F> {
-    prepared: PreparedJournalPush<'a, T, U, F>,
-    producer: TransferProducer<'a, U>,
+pub(in crate::check) struct PreparedJournalProducer<'prepared, T, U, F> {
+    prepared: PreparedJournalPush<'prepared, T, U, F>,
+    producer: TransferProducer<'prepared, U>,
 }
 
 impl<T: 'static, U: Retirement + 'static, F> PreparedJournalExtend<'_, T, U, F>
@@ -103,13 +103,13 @@ where
     }
 }
 
-impl<'a, T: 'static, U: Retirement + 'static, F> PreparedJournalPush<'a, T, U, F>
+impl<'target, T: 'static, U: Retirement + 'static, F> PreparedJournalPush<'target, T, U, F>
 where
     F: Fn(&mut T) -> &mut Vec<U> + 'static,
 {
     pub(in crate::check) fn producer(
         self,
-    ) -> Result<PreparedJournalProducer<'a, T, U, F>, CompilerError>
+    ) -> Result<PreparedJournalProducer<'target, T, U, F>, CompilerError>
     where
         U: Publication,
     {
@@ -336,13 +336,13 @@ impl<T: 'static> Journal<T> {
         ));
     }
 
-    pub(in crate::check) fn prepare_push_in<'a, U: Retirement + 'static, F>(
-        &'a mut self,
+    pub(in crate::check) fn prepare_push_in<'journal, U: Retirement + 'static, F>(
+        &'journal mut self,
         at: F,
-        budget: &'a dyn Budget,
+        budget: &'journal dyn Budget,
         storage: &mut JournalStorage,
         capacity: &mut u64,
-    ) -> Result<PreparedJournalPush<'a, T, U, F>, CompilerError>
+    ) -> Result<PreparedJournalPush<'journal, T, U, F>, CompilerError>
     where
         F: Fn(&mut T) -> &mut Vec<U> + 'static,
     {
@@ -386,14 +386,14 @@ impl<T: 'static> Journal<T> {
         ));
     }
 
-    pub(in crate::check) fn prepare_extend_in<'a, U: Retirement + 'static, F>(
-        &'a mut self,
+    pub(in crate::check) fn prepare_extend_in<'journal, U: Retirement + 'static, F>(
+        &'journal mut self,
         at: F,
         count: usize,
-        budget: &'a dyn Budget,
+        budget: &'journal dyn Budget,
         storage: &mut JournalStorage,
         capacity: &mut u64,
-    ) -> Result<PreparedJournalExtend<'a, T, U, F>, CompilerError>
+    ) -> Result<PreparedJournalExtend<'journal, T, U, F>, CompilerError>
     where
         F: Fn(&mut T) -> &mut Vec<U> + 'static,
     {

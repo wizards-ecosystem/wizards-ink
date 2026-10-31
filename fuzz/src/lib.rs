@@ -25,13 +25,13 @@ pub fn input() -> Vec<u8> {
     bytes
 }
 
-pub struct ByteChoices<'a> {
-    bytes: &'a [u8],
+pub struct ByteChoices<'bytes> {
+    bytes: &'bytes [u8],
     cursor: usize,
 }
 
-impl<'a> ByteChoices<'a> {
-    pub fn new(bytes: &'a [u8]) -> Option<Self> {
+impl<'bytes> ByteChoices<'bytes> {
+    pub fn new(bytes: &'bytes [u8]) -> Option<Self> {
         (!bytes.is_empty()).then_some(Self { bytes, cursor: 0 })
     }
 }

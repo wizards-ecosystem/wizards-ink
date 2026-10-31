@@ -26,7 +26,7 @@ pub(in crate::check) enum BindingUse {
     Span(usize, Span),
 }
 
-type BindingObserver<'a> = dyn Fn(BindingUse) -> Result<(), CompilerError> + 'a;
+type BindingObserver<'value> = dyn Fn(BindingUse) -> Result<(), CompilerError> + 'value;
 
 pub(in crate::check) struct FunctionBinding {
     pub(in crate::check) id: FnId,
@@ -60,11 +60,11 @@ pub(in crate::check) struct Bindings {
     pub(in crate::check) effects: HashMap<u32, crate::check::effects::EffectId>,
 }
 
-pub(in crate::check) struct Rebinding<'a> {
-    pub(in crate::check) budget: &'a dyn Budget,
-    pub(in crate::check) bindings: &'a Bindings,
+pub(in crate::check) struct Rebinding<'budget> {
+    pub(in crate::check) budget: &'budget dyn Budget,
+    pub(in crate::check) bindings: &'budget Bindings,
     pub(in crate::check) module: usize,
-    pub(in crate::check) observer: Option<&'a BindingObserver<'a>>,
+    pub(in crate::check) observer: Option<&'budget BindingObserver<'budget>>,
 }
 
 impl Bindings {

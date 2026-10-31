@@ -407,12 +407,12 @@ fn public_missing(
     Ok(Some(diagnostic))
 }
 
-fn difference<'a>(
+fn difference<'world>(
     budget: &dyn Budget,
-    world: &'a World,
+    world: &'world World,
     left: &EffectSet,
     right: &EffectSet,
-) -> Result<Vec<&'a str>, CompilerError> {
+) -> Result<Vec<&'world str>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
     Controlled(budget).prepay_retirement(1)?;

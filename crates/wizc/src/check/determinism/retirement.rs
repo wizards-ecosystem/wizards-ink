@@ -4,12 +4,12 @@ use crate::check::types::with_display_in;
 use crate::check::{CallTarget, PatRes};
 
 #[derive(Clone, Copy)]
-enum Item<'x> {
-    Stmt(&'x ast::Stmt),
+enum Item<'stmt> {
+    Stmt(&'stmt ast::Stmt),
     Tail(ExprId),
 }
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     /// A value left in a channel is closed by whichever task drops the
     /// channel's last handle, so a send whose payload cleanup exercises
     /// authority is a cleanup site no single task owns.
@@ -18,7 +18,7 @@ impl<'a> Checker<'a, '_> {
         operation: Site,
         payload: Ty,
         channel: ValueId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let Some(mut facts) = work.state.facts else {
             return Ok(());
@@ -60,7 +60,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn enter_drain_loop(
         &mut self,
         expr: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
         let Some(facts) = work.state.facts else {
@@ -96,7 +96,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_drain(
         &mut self,
         receiver: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let Some(mut facts) = work.state.facts else {
             return Ok(());

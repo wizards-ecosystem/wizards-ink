@@ -363,14 +363,14 @@ enum Taken {
 
 /// References an operation has taken and not yet handed on. Dropping it, on an
 /// error return or an unwind, releases them.
-struct Taking<'a> {
-    arenas: &'a mut Arenas,
+struct Taking<'arenas> {
+    arenas: &'arenas mut Arenas,
     held: [Option<Taken>; 3],
     modules: Vec<ModuleHandle>,
 }
 
-impl<'a> Taking<'a> {
-    fn new(arenas: &'a mut Arenas) -> Self {
+impl<'arenas> Taking<'arenas> {
+    fn new(arenas: &'arenas mut Arenas) -> Self {
         Self {
             arenas,
             held: [None; 3],
@@ -840,8 +840,8 @@ impl fmt::Debug for ArenaStore {
     }
 }
 
-struct StoreLease<'a> {
-    store: &'a ArenaStore,
+struct StoreLease<'store> {
+    store: &'store ArenaStore,
     arenas: Option<Box<Arenas>>,
 }
 
@@ -1256,8 +1256,8 @@ impl PhaseKey {
 }
 
 /// A cell and the store lease that will fill it.
-pub(super) struct PreparedCell<'a> {
-    lease: StoreLease<'a>,
+pub(super) struct PreparedCell<'lease> {
+    lease: StoreLease<'lease>,
     key: PhaseKey,
 }
 
@@ -1272,8 +1272,8 @@ impl PreparedCell<'_> {
 }
 
 /// A program's check cell and the store lease that will fill it.
-pub(super) struct PreparedCheck<'a> {
-    lease: StoreLease<'a>,
+pub(super) struct PreparedCheck<'lease> {
+    lease: StoreLease<'lease>,
     program: ProgramHandle,
 }
 
@@ -1495,31 +1495,31 @@ enum PlanTarget {
     Complete { index: usize },
 }
 
-struct PlanNode<'a> {
-    node: &'a Arc<CompletedPhase>,
+struct PlanNode<'node> {
+    node: &'node Arc<CompletedPhase>,
     state: PlanState,
     target: PlanTarget,
     remaining: CompilerUsage,
 }
 
 #[derive(Clone, Copy)]
-enum Visit<'a> {
-    Enter(&'a Arc<CompletedPhase>),
+enum Visit<'phase> {
+    Enter(&'phase Arc<CompletedPhase>),
     Finish(usize),
 }
 
-struct GraphPlan<'a> {
-    nodes: [Option<PlanNode<'a>>; MAX_PHASE_NODES],
+struct GraphPlan<'nodes> {
+    nodes: [Option<PlanNode<'nodes>>; MAX_PHASE_NODES],
     node_len: usize,
-    stack: [Option<Visit<'a>>; MAX_PHASE_NODES],
+    stack: [Option<Visit<'nodes>>; MAX_PHASE_NODES],
     stack_len: usize,
     commits: [Option<usize>; MAX_PHASE_NODES],
     commit_len: usize,
     remaining: CompilerUsage,
 }
 
-impl<'a> GraphPlan<'a> {
-    fn new(root: &'a Arc<CompletedPhase>) -> Self {
+impl<'nodes> GraphPlan<'nodes> {
+    fn new(root: &'nodes Arc<CompletedPhase>) -> Self {
         let mut plan = Self {
             nodes: std::array::from_fn(|_| None),
             node_len: 0,
@@ -1534,7 +1534,7 @@ impl<'a> GraphPlan<'a> {
         plan
     }
 
-    fn push(&mut self, budget: &dyn Budget, visit: Visit<'a>) -> Result<(), CompilerError> {
+    fn push(&mut self, budget: &dyn Budget, visit: Visit<'nodes>) -> Result<(), CompilerError> {
         if self.stack_len == MAX_PHASE_NODES {
             return invalid(budget);
         }
@@ -1543,7 +1543,7 @@ impl<'a> GraphPlan<'a> {
         Ok(())
     }
 
-    fn pop(&mut self) -> Option<Visit<'a>> {
+    fn pop(&mut self) -> Option<Visit<'nodes>> {
         self.stack_len = self.stack_len.checked_sub(1)?;
         self.stack[self.stack_len].take()
     }
@@ -1551,7 +1551,7 @@ impl<'a> GraphPlan<'a> {
     fn append_node(
         &mut self,
         budget: &dyn Budget,
-        node: PlanNode<'a>,
+        node: PlanNode<'nodes>,
     ) -> Result<usize, CompilerError> {
         if self.node_len == MAX_PHASE_NODES {
             return invalid(budget);
@@ -1714,12 +1714,12 @@ impl Ledger {
         Ok(entry.phases.get(&key).copied())
     }
 
-    fn prepare_graph<'a>(
+    fn prepare_graph<'root>(
         &self,
         budget: &dyn Budget,
         role: Option<&RoleEntry>,
-        root: &'a Arc<CompletedPhase>,
-    ) -> Result<GraphPlan<'a>, CompilerError> {
+        root: &'root Arc<CompletedPhase>,
+    ) -> Result<GraphPlan<'root>, CompilerError> {
         let mut plan = GraphPlan::new(root);
         while let Some(visit) = plan.pop() {
             budget.poll()?;

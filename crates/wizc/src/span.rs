@@ -20,7 +20,7 @@ impl Span {
         self.start == self.end
     }
 
-    pub fn text<'t>(&self, source: &'t str) -> &'t str {
+    pub fn text<'source>(&self, source: &'source str) -> &'source str {
         &source[self.start as usize..self.end as usize]
     }
 }

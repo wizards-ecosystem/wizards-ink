@@ -9,9 +9,9 @@
 use super::*;
 
 /// A derived `conform` block and the type it is written for.
-struct Candidate<'a> {
+struct Candidate<'ast> {
     module: ModuleId,
-    ast: &'a ast::Module,
+    ast: &'ast ast::Module,
     item: usize,
     head: Head,
 }
@@ -127,12 +127,12 @@ impl World {
         meter.poll()
     }
 
-    fn derived_candidates<'a>(
+    fn derived_candidates<'modules>(
         &self,
         meter: &Controlled<'_>,
-        modules: &[(String, &'a ast::Module)],
+        modules: &[(String, &'modules ast::Module)],
         ids: &[ModuleId],
-    ) -> Result<Vec<Candidate<'a>>, CompilerError> {
+    ) -> Result<Vec<Candidate<'modules>>, CompilerError> {
         let mut candidates = Vec::new();
         let mut capacity = 0;
         for ((_, ast), &module) in modules.iter().zip(ids) {

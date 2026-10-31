@@ -419,15 +419,15 @@ impl Obligations {
     }
 }
 
-pub(super) struct Context<'a> {
-    pub(super) lookups: Option<&'a crate::check::definitions::LookupRecorder>,
-    pub(super) budget: &'a dyn Budget,
-    pub(super) world: &'a World,
+pub(super) struct Context<'lookups> {
+    pub(super) lookups: Option<&'lookups crate::check::definitions::LookupRecorder>,
+    pub(super) budget: &'lookups dyn Budget,
+    pub(super) world: &'lookups World,
     pub(super) module: ModuleId,
-    pub(super) unifier: &'a Unifier,
-    pub(super) bounds: &'a [TraitSet],
-    pub(super) witnesses: &'a [BoundWitness],
-    pub(super) names: &'a [String],
+    pub(super) unifier: &'lookups Unifier,
+    pub(super) bounds: &'lookups [TraitSet],
+    pub(super) witnesses: &'lookups [BoundWitness],
+    pub(super) names: &'lookups [String],
 }
 
 pub(super) fn may_discard(ty: &Ty) -> bool {

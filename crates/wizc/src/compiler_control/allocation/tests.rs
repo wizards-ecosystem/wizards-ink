@@ -21,7 +21,7 @@ fn reservations_preserve_alignment_for_owned_and_zero_sized_values() {
     assert_eq!(meter.usage(), CompilerUsage::default());
 }
 
-struct Tracked<'a>(&'a Cell<usize>);
+struct Tracked<'cell>(&'cell Cell<usize>);
 
 impl Drop for Tracked<'_> {
     fn drop(&mut self) {

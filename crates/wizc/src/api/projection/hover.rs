@@ -72,9 +72,9 @@ impl Projection<'_, '_> {
         )
     }
 
-    pub(super) fn show_signature<'a>(
+    pub(super) fn show_signature<'params>(
         &self,
-        params: impl IntoIterator<Item = &'a Ty>,
+        params: impl IntoIterator<Item = &'params Ty>,
         ret: &Ty,
         names: &dyn TypeNames,
     ) -> Result<String, CompilerError> {

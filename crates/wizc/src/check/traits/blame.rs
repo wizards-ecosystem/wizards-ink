@@ -8,13 +8,13 @@ use super::solver::Table;
 use super::{Trait, TraitSet};
 use crate::check::types::materialize::Producer;
 
-enum Node<'a> {
-    Borrowed(&'a Ty),
+enum Node<'ty> {
+    Borrowed(&'ty Ty),
     Owned(Ty),
 }
 
-enum Next<'a> {
-    Child(Node<'a>),
+enum Next<'node> {
+    Child(Node<'node>),
     Leaf(Ty),
 }
 
@@ -95,8 +95,8 @@ pub(super) fn find<M: Policy>(
     }
 }
 
-impl<'a> Node<'a> {
-    fn borrowed<M: Producer>(ty: &'a Ty, meter: &M) -> Result<Self, M::Error> {
+impl<'ty> Node<'ty> {
+    fn borrowed<M: Producer>(ty: &'ty Ty, meter: &M) -> Result<Self, M::Error> {
         meter.prepay_retirement(1)?;
         Ok(Self::Borrowed(ty))
     }
@@ -127,7 +127,7 @@ impl<'a> Node<'a> {
         table: &Table,
         bounds: &[TraitSet],
         meter: &M,
-    ) -> Result<Next<'a>, M::Error> {
+    ) -> Result<Next<'ty>, M::Error> {
         let selected = select(self.ty(), world, table, bounds, meter)?;
         meter.work(selected.retirement_work())?;
         match selected {
@@ -175,8 +175,8 @@ impl<'a> Node<'a> {
     }
 }
 
-impl<'a> Next<'a> {
-    fn child<M: Producer>(node: Node<'a>, meter: &M) -> Result<Self, M::Error> {
+impl<'node> Next<'node> {
+    fn child<M: Producer>(node: Node<'node>, meter: &M) -> Result<Self, M::Error> {
         meter.prepay_retirement(1)?;
         Ok(Self::Child(node))
     }

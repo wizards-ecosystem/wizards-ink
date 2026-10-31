@@ -106,10 +106,10 @@ fn relation(access: &[Step], hole: &[Step]) -> Relation {
 }
 
 /// Registers whose slot facts the place transfer consults before an instruction.
-pub(super) struct Slots<'a> {
-    pub(super) cell: &'a dyn Fn(Reg) -> bool,
-    pub(super) may_cell: &'a dyn Fn(Reg) -> bool,
-    pub(super) borrowed: &'a dyn Fn(Reg) -> bool,
+pub(super) struct Slots<'cell> {
+    pub(super) cell: &'cell dyn Fn(Reg) -> bool,
+    pub(super) may_cell: &'cell dyn Fn(Reg) -> bool,
+    pub(super) borrowed: &'cell dyn Fn(Reg) -> bool,
 }
 
 #[derive(Clone, Default)]

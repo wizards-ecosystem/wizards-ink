@@ -115,13 +115,13 @@ impl<T> Prepaid<T> {
     }
 }
 
-pub(super) struct InvalidateOnDrop<'a, M: Budget + ?Sized> {
-    meter: &'a M,
+pub(super) struct InvalidateOnDrop<'meter, M: Budget + ?Sized> {
+    meter: &'meter M,
     armed: bool,
 }
 
-impl<'a, M: Budget + ?Sized> InvalidateOnDrop<'a, M> {
-    pub(super) fn new(meter: &'a M) -> Self {
+impl<'meter, M: Budget + ?Sized> InvalidateOnDrop<'meter, M> {
+    pub(super) fn new(meter: &'meter M) -> Self {
         Self { meter, armed: true }
     }
 

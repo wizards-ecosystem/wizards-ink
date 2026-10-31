@@ -65,7 +65,11 @@ impl SyntaxTree {
         self.nodes_of(id, kind).next()
     }
 
-    pub fn tokens<'t>(&'t self, lexed: &'t Lexed, id: NodeId) -> impl Iterator<Item = &'t Token> {
+    pub fn tokens<'tree>(
+        &'tree self,
+        lexed: &'tree Lexed,
+        id: NodeId,
+    ) -> impl Iterator<Item = &'tree Token> {
         self.node(id).children.iter().filter_map(|c| match c {
             Child::Token(t) => {
                 let token = &lexed.tokens[*t as usize];

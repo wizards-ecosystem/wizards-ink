@@ -5,8 +5,10 @@ use super::*;
 #[cfg(test)]
 mod tests;
 
-type ContextDone<'a> =
-    Box<dyn FnOnce(&mut Checker<'a>, &mut Walk<'a>, Option<CallTarget>) -> CheckResult<()> + 'a>;
+type ContextDone<'checker> = Box<
+    dyn FnOnce(&mut Checker<'checker>, &mut Walk<'checker>, Option<CallTarget>) -> CheckResult<()>
+        + 'checker,
+>;
 
 fn map_place_shape(budget: &dyn Budget, ast: &ast::Module, mut expr: ExprId) -> CheckResult<bool> {
     let mut indexed = false;
@@ -28,11 +30,12 @@ fn map_place_shape(budget: &dyn Budget, ast: &ast::Module, mut expr: ExprId) -> 
     }
 }
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     pub(super) fn map_place_receiver(
         &mut self,
         expr: ExprId,
-        finish: impl FnOnce(&mut Checker<'a>, &mut Self, Option<(Ty, bool)>) -> CheckResult<()> + 'a,
+        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, Option<(Ty, bool)>) -> CheckResult<()>
+        + 'budget,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if !map_place_shape(checker.budget, checker.ast, expr)? {
@@ -87,7 +90,8 @@ impl<'a> Walk<'a> {
     pub(super) fn contextual_method(
         &mut self,
         input: MethodInput,
-        finish: impl FnOnce(&mut Checker<'a>, &mut Self, Option<CallTarget>) -> CheckResult<()> + 'a,
+        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, Option<CallTarget>) -> CheckResult<()>
+        + 'budget,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let pool = checker.world.ufcs_candidate_pool_in(
@@ -101,7 +105,7 @@ impl<'a> Walk<'a> {
             checker
                 .budget
                 .storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
-            let finish: ContextDone<'a> =
+            let finish: ContextDone<'budget> =
                 crate::compiler_control::allocation::prepare_box(checker.budget)?.write(finish);
             walk.contextual_next(input, targets.into_iter(), Vec::new(), 0, finish)?;
 
@@ -117,7 +121,7 @@ impl<'a> Walk<'a> {
         mut targets: std::vec::IntoIter<CallTarget>,
         mut selected: Vec<CallTarget>,
         mut selected_capacity: u64,
-        finish: ContextDone<'a>,
+        finish: ContextDone<'budget>,
     ) -> CheckResult<()> {
         let Some(target) = targets.next() else {
             let result = match selected.as_slice() {
@@ -223,7 +227,8 @@ impl<'a> Walk<'a> {
         name: String,
         recv_ty: Ty,
         candidates: Vec<CallTarget>,
-        finish: impl FnOnce(&mut Checker<'a>, &mut Self, Option<CallTarget>) -> CheckResult<()> + 'a,
+        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, Option<CallTarget>) -> CheckResult<()>
+        + 'budget,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if candidates.is_empty() || !checker.is_resolved(&recv_ty)? {

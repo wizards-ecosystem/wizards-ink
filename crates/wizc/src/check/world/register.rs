@@ -10,20 +10,20 @@ use std::collections::HashSet;
 #[cfg(test)]
 mod tests;
 
-struct FunctionRegistration<'a, D> {
+struct FunctionRegistration<'conformance, D> {
     module_id: ModuleId,
     /// The conformance whose block declares the function: its parameters
     /// and bounds lead the function's own.
-    conformance: Option<(ConformanceId, &'a ConformanceInfo)>,
-    info: &'a mut ModuleInfo,
-    functions: &'a mut Vec<FnInfo>,
-    function_capacity: &'a mut u64,
-    sites: &'a mut Vec<((ModuleId, ast::ItemId), FnId)>,
-    site_capacity: &'a mut u64,
-    site_ids: &'a mut HashSet<ast::ItemId>,
-    site_id_capacity: &'a mut u64,
-    site_id_hash_work: &'a mut usize,
-    diagnostics: &'a mut D,
+    conformance: Option<(ConformanceId, &'conformance ConformanceInfo)>,
+    info: &'conformance mut ModuleInfo,
+    functions: &'conformance mut Vec<FnInfo>,
+    function_capacity: &'conformance mut u64,
+    sites: &'conformance mut Vec<((ModuleId, ast::ItemId), FnId)>,
+    site_capacity: &'conformance mut u64,
+    site_ids: &'conformance mut HashSet<ast::ItemId>,
+    site_id_capacity: &'conformance mut u64,
+    site_id_hash_work: &'conformance mut usize,
+    diagnostics: &'conformance mut D,
 }
 
 impl World {

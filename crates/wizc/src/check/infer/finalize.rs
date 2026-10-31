@@ -11,17 +11,17 @@ pub(super) const UNKNOWN_HERE: &str = "the type here isn't known yet: annotate i
 pub(super) const UNKNOWN_ITERABLE: &str = "what this loop iterates isn't known yet: annotate it";
 
 #[derive(Clone, Copy)]
-pub(super) enum UnresolvedCall<'a> {
-    Function(&'a str),
-    Method(&'a str),
+pub(super) enum UnresolvedCall<'text> {
+    Function(&'text str),
+    Method(&'text str),
 }
 
 #[derive(Clone, Copy)]
-enum UfcsSuggestionSource<'a> {
-    Local(&'a ValueDef),
-    ReceiverHome(&'a ValueDef),
+enum UfcsSuggestionSource<'value_def> {
+    Local(&'value_def ValueDef),
+    ReceiverHome(&'value_def ValueDef),
     PreludeFunction,
-    PreludeValue(&'a ValueDef),
+    PreludeValue(&'value_def ValueDef),
 }
 
 impl retire::FixedRetirement for UfcsSuggestionSource<'_> {
@@ -37,7 +37,10 @@ impl retire::Retirement for UfcsSuggestionSource<'_> {
 }
 
 impl Checker<'_> {
-    pub(super) fn suggest<'a>(&'a self, name: &str) -> CheckResult<Option<&'a str>> {
+    pub(super) fn suggest<'checker>(
+        &'checker self,
+        name: &str,
+    ) -> CheckResult<Option<&'checker str>> {
         if let Some(lookups) = self.lookup_dependencies {
             lookups.suggestions(self.budget, self.module_id)?;
         }
@@ -47,11 +50,11 @@ impl Checker<'_> {
         })
     }
 
-    pub(super) fn suggest_for<'a>(
-        &'a self,
+    pub(super) fn suggest_for<'checker>(
+        &'checker self,
         name: &str,
         receiver: &Ty,
-    ) -> CheckResult<Option<&'a str>> {
+    ) -> CheckResult<Option<&'checker str>> {
         if let Some(lookups) = self.lookup_dependencies {
             lookups.suggestions(self.budget, self.module_id)?;
         }
@@ -154,7 +157,10 @@ impl Checker<'_> {
         })
     }
 
-    pub(super) fn variant_named<'a>(&'a self, name: &str) -> CheckResult<Option<&'a str>> {
+    pub(super) fn variant_named<'checker>(
+        &'checker self,
+        name: &str,
+    ) -> CheckResult<Option<&'checker str>> {
         if let Some(lookups) = self.lookup_dependencies {
             lookups.suggestions(self.budget, self.module_id)?;
         }
@@ -186,12 +192,12 @@ impl Checker<'_> {
         })
     }
 
-    fn best_suggestion<'a>(
+    fn best_suggestion<'candidates>(
         &self,
-        candidates: &[BorrowedCandidate<'a, bool>],
+        candidates: &[BorrowedCandidate<'candidates, bool>],
         name: &str,
-    ) -> CheckResult<Option<&'a str>> {
-        let mut best: Option<(usize, u8, &'a str)> = None;
+    ) -> CheckResult<Option<&'candidates str>> {
+        let mut best: Option<(usize, u8, &'candidates str)> = None;
         let mut index = 0;
         while index < candidates.len() {
             let candidate = candidates[index].name;
@@ -223,13 +229,13 @@ impl Checker<'_> {
         Ok(best.map(|(_, _, name)| name))
     }
 
-    fn best_ufcs_suggestion<'a>(
+    fn best_ufcs_suggestion<'candidates>(
         &self,
-        candidates: &[BorrowedCandidate<'a, UfcsSuggestionSource<'a>>],
+        candidates: &[BorrowedCandidate<'candidates, UfcsSuggestionSource<'candidates>>],
         name: &str,
         receiver: &Ty,
-    ) -> CheckResult<Option<&'a str>> {
-        let mut best: Option<(usize, &'a str)> = None;
+    ) -> CheckResult<Option<&'candidates str>> {
+        let mut best: Option<(usize, &'candidates str)> = None;
         let mut index = 0;
         while index < candidates.len() {
             let candidate = candidates[index].name;

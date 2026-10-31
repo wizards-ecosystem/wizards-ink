@@ -23,12 +23,12 @@ type WitnessId = Option<usize>;
 type UsefulResult = Option<WitnessId>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum DCtor<'a> {
+enum DCtor<'text> {
     Variant(u32),
     Bool(bool),
     /// Inclusive on both ends, in exact values so every domain fits.
     Range(Exact, Exact),
-    Str(&'a str),
+    Str(&'text str),
     Product,
 }
 
@@ -47,9 +47,9 @@ impl Segment {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum DPat<'a> {
+enum DPat<'ctor> {
     Wild,
-    Ctor(DCtor<'a>, Segment),
+    Ctor(DCtor<'ctor>, Segment),
     Or(Segment),
 }
 
@@ -60,14 +60,14 @@ struct PatternSeq {
 }
 
 #[derive(Clone, Copy)]
-enum TypeRef<'a> {
-    Input(&'a Ty),
+enum TypeRef<'ty> {
+    Input(&'ty Ty),
     Stored(usize),
 }
 
 #[derive(Clone, Copy)]
-struct TypeSeq<'a> {
-    head: TypeRef<'a>,
+struct TypeSeq<'head> {
+    head: TypeRef<'head>,
     tail: TypeSeqId,
 }
 
@@ -178,25 +178,25 @@ impl<T> Arena<T> {
 }
 
 #[derive(Debug)]
-pub struct MatchInput<'a> {
-    pub scrutinee: &'a Ty,
-    pub arms: &'a [ast::MatchArm],
+pub struct MatchInput<'scrutinee> {
+    pub scrutinee: &'scrutinee Ty,
+    pub arms: &'scrutinee [ast::MatchArm],
     pub span: Span,
     pub source: ast::MatchSource,
 }
 
-struct Cx<'a> {
-    world: &'a World,
+struct Cx<'world> {
+    world: &'world World,
     module: ModuleId,
-    ast: &'a ast::Module,
-    pat_res: &'a HashMap<PatId, PatRes>,
+    ast: &'world ast::Module,
+    pat_res: &'world HashMap<PatId, PatRes>,
 }
 
 #[derive(Clone, Copy)]
-enum Render<'a> {
+enum Render<'ty> {
     Static(&'static str),
     Int(Exact),
-    Ctor { ty: TypeRef<'a>, ctor: DCtor<'a> },
+    Ctor { ty: TypeRef<'ty>, ctor: DCtor<'ty> },
 }
 
 #[derive(Clone, Copy)]
@@ -213,7 +213,7 @@ impl FiniteDomain {
         }
     }
 
-    fn ctor<'a>(self, index: usize, budget: &dyn Budget) -> Result<DCtor<'a>, CompilerError> {
+    fn ctor<'ctor>(self, index: usize, budget: &dyn Budget) -> Result<DCtor<'ctor>, CompilerError> {
         match self {
             Self::Bool => Ok(DCtor::Bool(index != 0)),
             Self::Enum(_) => Ok(DCtor::Variant(
@@ -232,21 +232,21 @@ enum Domain {
 }
 
 #[derive(Clone, Copy)]
-enum UsefulTask<'a> {
+enum UsefulTask<'render> {
     Eval {
         rows: Segment,
         patterns: PatternSeqId,
         types: TypeSeqId,
     },
-    Prefix(Render<'a>),
+    Prefix(Render<'render>),
     Missing {
-        ty: TypeRef<'a>,
-        ctor: DCtor<'a>,
+        ty: TypeRef<'render>,
+        ctor: DCtor<'render>,
         arity: usize,
     },
     Wrap {
-        ty: TypeRef<'a>,
-        ctor: DCtor<'a>,
+        ty: TypeRef<'render>,
+        ctor: DCtor<'render>,
         arity: usize,
     },
     TryOr {
@@ -260,7 +260,7 @@ enum UsefulTask<'a> {
         rows: Segment,
         tail_patterns: PatternSeqId,
         tail_types: TypeSeqId,
-        ty: TypeRef<'a>,
+        ty: TypeRef<'render>,
         domain: FiniteDomain,
         next: usize,
     },
@@ -280,21 +280,21 @@ impl retire::Retirement for UsefulTask<'_> {
     }
 }
 
-struct Workspace<'a> {
-    patterns: Arena<DPat<'a>>,
+struct Workspace<'patterns> {
+    patterns: Arena<DPat<'patterns>>,
     pattern_edges: Arena<PatternId>,
     coverage: Arena<PatternId>,
     pattern_pending: Arena<PatternId>,
     mark_pending: Arena<PatId>,
-    normalize_pending: Arena<patterns::Normalize<'a>>,
+    normalize_pending: Arena<patterns::Normalize<'patterns>>,
     normalize_values: Arena<PatternId>,
     normalize_fields: Arena<(u32, PatId)>,
     matrix_rows: Arena<PatternSeqId>,
     pattern_sequences: Arena<PatternSeq>,
     types: Arena<Ty>,
     pending_types: Arena<Ty>,
-    type_sequences: Arena<TypeSeq<'a>>,
-    useful_pending: Arena<UsefulTask<'a>>,
+    type_sequences: Arena<TypeSeq<'patterns>>,
+    useful_pending: Arena<UsefulTask<'patterns>>,
     range_values: Arena<(Exact, Exact)>,
     bound_values: Arena<Exact>,
     texts: Arena<String>,
@@ -305,7 +305,7 @@ struct Workspace<'a> {
 const WORKSPACE_ARENAS: u64 = 18;
 const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
 
-impl<'a> Workspace<'a> {
+impl<'patterns> Workspace<'patterns> {
     fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.work(1)?;
         budget.nodes(1 + WORKSPACE_ARENAS)?;
@@ -352,7 +352,7 @@ impl<'a> Workspace<'a> {
         })
     }
 
-    fn pattern(&self, id: PatternId) -> &DPat<'a> {
+    fn pattern(&self, id: PatternId) -> &DPat<'patterns> {
         &self.patterns.values[id]
     }
 
@@ -411,21 +411,21 @@ impl<'a> Workspace<'a> {
         Ok(tail)
     }
 
-    fn ty(&self, ty: TypeRef<'a>) -> &Ty {
+    fn ty(&self, ty: TypeRef<'patterns>) -> &Ty {
         match ty {
             TypeRef::Input(ty) => ty,
             TypeRef::Stored(id) => &self.types.values[id],
         }
     }
 
-    fn type_seq(&self, id: TypeSeqId) -> Option<&TypeSeq<'a>> {
+    fn type_seq(&self, id: TypeSeqId) -> Option<&TypeSeq<'patterns>> {
         id.map(|id| &self.type_sequences.values[id])
     }
 
     fn prepend_type(
         &mut self,
         budget: &dyn Budget,
-        head: TypeRef<'a>,
+        head: TypeRef<'patterns>,
         tail: TypeSeqId,
     ) -> Result<TypeSeqId, CompilerError> {
         self.type_sequences
@@ -450,7 +450,7 @@ impl<'a> Workspace<'a> {
     fn push_task(
         &mut self,
         budget: &dyn Budget,
-        make: impl FnOnce() -> UsefulTask<'a>,
+        make: impl FnOnce() -> UsefulTask<'patterns>,
     ) -> Result<(), CompilerError> {
         self.useful_pending.push_shallow(budget, make)?;
         Ok(())
@@ -476,9 +476,9 @@ impl<'a> Workspace<'a> {
 
     fn push_text(
         &mut self,
-        cx: &Cx<'a>,
+        cx: &Cx<'patterns>,
         budget: &dyn Budget,
-        render: Render<'a>,
+        render: Render<'patterns>,
         fields: WitnessId,
         field_count: usize,
     ) -> Result<usize, CompilerError> {
@@ -498,10 +498,10 @@ impl<'a> Workspace<'a> {
 
     fn render_into(
         &self,
-        cx: &Cx<'a>,
+        cx: &Cx<'patterns>,
         budget: &dyn Budget,
         output: &mut String,
-        render: Render<'a>,
+        render: Render<'patterns>,
         fields: WitnessId,
         field_count: usize,
     ) -> Result<(), CompilerError> {
@@ -623,9 +623,9 @@ impl<'a> Workspace<'a> {
 
     fn prefix_witness(
         &mut self,
-        cx: &Cx<'a>,
+        cx: &Cx<'patterns>,
         budget: &dyn Budget,
-        render: Render<'a>,
+        render: Render<'patterns>,
         tail: WitnessId,
     ) -> Result<WitnessId, CompilerError> {
         let text = self.push_text(cx, budget, render, None, 0)?;
@@ -636,10 +636,10 @@ impl<'a> Workspace<'a> {
 
     fn wrap_witness(
         &mut self,
-        cx: &Cx<'a>,
+        cx: &Cx<'patterns>,
         budget: &dyn Budget,
-        ty: TypeRef<'a>,
-        ctor: DCtor<'a>,
+        ty: TypeRef<'patterns>,
+        ctor: DCtor<'patterns>,
         arity: usize,
         fields: WitnessId,
     ) -> Result<WitnessId, CompilerError> {
@@ -724,12 +724,12 @@ impl retire::Retirement for Workspace<'_> {
     }
 }
 
-pub(in crate::check) fn check_match<'a>(
-    world: &'a World,
+pub(in crate::check) fn check_match<'world>(
+    world: &'world World,
     module: ModuleId,
-    ast: &'a ast::Module,
-    pat_res: &'a HashMap<PatId, PatRes>,
-    input: MatchInput<'a>,
+    ast: &'world ast::Module,
+    pat_res: &'world HashMap<PatId, PatRes>,
+    input: MatchInput<'world>,
     budget: &dyn Budget,
 ) -> Result<retire::Transferred<Vec<Diagnostic>>, CompilerError> {
     let mut diagnostics = TransferredVec::new(budget)?;
@@ -758,11 +758,11 @@ fn reject_diagnostics(
     diagnostics.finish().reject_in(budget, error)
 }
 
-fn check_match_in<'a>(
-    cx: &Cx<'a>,
-    input: MatchInput<'a>,
+fn check_match_in<'cx>(
+    cx: &Cx<'cx>,
+    input: MatchInput<'cx>,
     budget: &dyn Budget,
-    workspace: &mut Workspace<'a>,
+    workspace: &mut Workspace<'cx>,
     diagnostics: &mut TransferredVec<Diagnostic>,
 ) -> Result<(), CompilerError> {
     let MatchInput {
@@ -849,13 +849,13 @@ fn check_match_in<'a>(
     workspace.reset_query(budget)
 }
 
-impl<'a> Cx<'a> {
+impl<'world> Cx<'world> {
     fn useful(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         roots: Segment,
         pattern: PatternId,
-        ty: TypeRef<'a>,
+        ty: TypeRef<'world>,
         budget: &dyn Budget,
     ) -> Result<UsefulResult, CompilerError> {
         debug_assert!(workspace.useful_pending.values.is_empty());
@@ -888,8 +888,8 @@ impl<'a> Cx<'a> {
 
     fn run_task(
         &self,
-        workspace: &mut Workspace<'a>,
-        task: &UsefulTask<'a>,
+        workspace: &mut Workspace<'world>,
+        task: &UsefulTask<'world>,
         result: &mut UsefulResult,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
@@ -1079,10 +1079,10 @@ impl<'a> Cx<'a> {
 
     fn run_wild(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         rows: Segment,
         pattern: PatternSeq,
-        ty: TypeSeq<'a>,
+        ty: TypeSeq<'world>,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
         match self.domain(workspace.ty(ty.head), budget)? {
@@ -1213,7 +1213,7 @@ impl<'a> Cx<'a> {
     fn ctor_arity(
         &self,
         ty: &Ty,
-        ctor: DCtor<'a>,
+        ctor: DCtor<'world>,
         budget: &dyn Budget,
     ) -> Result<usize, CompilerError> {
         budget.work(1)?;
@@ -1231,9 +1231,9 @@ impl<'a> Cx<'a> {
 
     fn sub_types(
         &self,
-        workspace: &mut Workspace<'a>,
-        ty: TypeRef<'a>,
-        ctor: DCtor<'a>,
+        workspace: &mut Workspace<'world>,
+        ty: TypeRef<'world>,
+        ctor: DCtor<'world>,
         budget: &dyn Budget,
     ) -> Result<Segment, CompilerError> {
         debug_assert!(workspace.pending_types.values.is_empty());
@@ -1272,7 +1272,7 @@ impl<'a> Cx<'a> {
     fn materialize_sub_types(
         &self,
         source: &Ty,
-        ctor: DCtor<'a>,
+        ctor: DCtor<'world>,
         output: &mut Arena<Ty>,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
@@ -1303,7 +1303,7 @@ impl<'a> Cx<'a> {
 
     fn expand_heads(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         rows: Segment,
         budget: &dyn Budget,
     ) -> Result<Segment, CompilerError> {
@@ -1356,9 +1356,9 @@ impl<'a> Cx<'a> {
 
     fn specialize_matrix(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         rows: Segment,
-        ctor: DCtor<'a>,
+        ctor: DCtor<'world>,
         arity: usize,
         budget: &dyn Budget,
     ) -> Result<Segment, CompilerError> {
@@ -1386,7 +1386,7 @@ impl<'a> Cx<'a> {
 
     fn default_matrix(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         rows: Segment,
         budget: &dyn Budget,
     ) -> Result<Segment, CompilerError> {
@@ -1404,7 +1404,7 @@ impl<'a> Cx<'a> {
 
     fn head_ranges(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         rows: Segment,
         budget: &dyn Budget,
     ) -> Result<Segment, CompilerError> {
@@ -1422,7 +1422,7 @@ impl<'a> Cx<'a> {
 
     fn first_gap(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         ranges: Segment,
         full: (Exact, Exact),
         budget: &dyn Budget,
@@ -1469,7 +1469,7 @@ impl<'a> Cx<'a> {
 
     fn atoms(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         ranges: Segment,
         full: (Exact, Exact),
         budget: &dyn Budget,

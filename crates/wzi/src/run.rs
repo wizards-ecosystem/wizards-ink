@@ -29,11 +29,11 @@ fn permitted(analyzed: &Analyzed, allow: &[String], deny_all: bool) -> Result<La
     }
 }
 
-pub(super) struct RunSettings<'a> {
+pub(super) struct RunSettings<'observation_directory> {
     pub(super) tree_walk: bool,
     pub(super) seed: Option<u64>,
     pub(super) execution: ExecutionArgs,
-    pub(super) observation_directory: Option<&'a Path>,
+    pub(super) observation_directory: Option<&'observation_directory Path>,
 }
 
 pub(super) fn run(

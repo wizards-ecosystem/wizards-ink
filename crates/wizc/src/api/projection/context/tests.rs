@@ -208,9 +208,9 @@ fn enclosing_function(session: &Session, index: usize, offset: u32) -> FnId {
 /// What `contextFor` must report at a position, written from the program text:
 /// each linear binding in scope with its ownership, and each cleanup obligation.
 /// `None` expects ownership left unknown by a mark the program has.
-type Expected<'a> = Option<(
-    &'a [(&'a str, BindingOwnership)],
-    &'a [(&'a str, CleanupKind)],
+type Expected<'text> = Option<(
+    &'text [(&'text str, BindingOwnership)],
+    &'text [(&'text str, CleanupKind)],
 )>;
 
 /// `contextFor` at `offset` against the program it describes, which has a

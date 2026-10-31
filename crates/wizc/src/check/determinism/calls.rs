@@ -1,14 +1,14 @@
 use super::driver::{Caller, Frame, Traversal};
 use super::*;
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_call(
         &mut self,
         call: ExprId,
         callee: Option<ExprId>,
         receiver: Option<ExprId>,
         optional: bool,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         if let Some(receiver) = receiver {
             work.defer(
@@ -40,7 +40,7 @@ impl<'a> Checker<'a, '_> {
         call: ExprId,
         _receiver: ExprId,
         optional: bool,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let mut receiver_value = work.value;
         if optional {
@@ -140,7 +140,7 @@ impl<'a> Checker<'a, '_> {
         receiver_value: ValueId,
         arg_values: ValueListId,
         optional: bool,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         if let Some(expr) = self.call_arg(work.module, call, index) {
             let next = index
@@ -169,7 +169,7 @@ impl<'a> Checker<'a, '_> {
         receiver_value: ValueId,
         arg_values: ValueListId,
         optional: bool,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let arg_values = self
             .workspace
@@ -192,7 +192,7 @@ impl<'a> Checker<'a, '_> {
         receiver_value: ValueId,
         arg_values: ValueListId,
         optional: bool,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
         let (callee, receiver) = self.call_ends(module, expr);
@@ -464,7 +464,7 @@ impl<'a> Checker<'a, '_> {
 
     pub(super) fn finish_optional_call(
         &mut self,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.value =
             self.workspace
@@ -480,7 +480,7 @@ impl<'a> Checker<'a, '_> {
         call: ExprId,
         actuals: ValueListId,
         kind: world::Builtin,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let (_, receiver) = self.call_ends(work.module, call);
         self.budget.lookup(4)?;
@@ -495,7 +495,7 @@ impl<'a> Checker<'a, '_> {
         call: ExprId,
         actuals: ValueListId,
         function: FnId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let (_, receiver) = self.call_ends(work.module, call);
         self.budget.lookup(4)?;
@@ -515,7 +515,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_unknown_call(
         &mut self,
         call: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.value = self.channel_result_or_default(work.module, call)?;
         Ok(())
@@ -528,7 +528,7 @@ impl<'a> Checker<'a, '_> {
         callable_actuals: CallableListId,
         type_args: Segment,
         call_site: Site,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         self.read_body(id)?;
         let info = self.world.fn_info(id);
@@ -619,7 +619,7 @@ impl<'a> Checker<'a, '_> {
         actuals: ValueListId,
         discover: bool,
         caller: Caller,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.state.discover_scopes = discover;
         let (returned, parent) = self

@@ -28,9 +28,9 @@ impl Eq for Panic {}
 
 impl Panic {
     pub fn to_json(&self) -> Value {
-        enum Step<'a> {
-            Enter(&'a Panic),
-            Finish(&'a Panic),
+        enum Step<'panic> {
+            Enter(&'panic Panic),
+            Finish(&'panic Panic),
         }
 
         let mut steps = vec![Step::Enter(self)];

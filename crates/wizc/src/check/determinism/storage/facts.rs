@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::compiler_control::{CompilerError, materialize};
 use std::cmp::Ordering;
 
-impl<'a> Workspace<'a> {
+impl<'paths> Workspace<'paths> {
     /// Returns the facts to the lengths of `mark`, discarding what a loop
     /// turn that did not reach its fixed point recorded.
     pub(crate) fn facts_rewind(
@@ -223,7 +223,7 @@ impl<'a> Workspace<'a> {
     pub(crate) fn push_cleanup_leaf(
         &mut self,
         budget: &dyn Budget,
-        leaf: CleanupLeaf<'a>,
+        leaf: CleanupLeaf<'paths>,
     ) -> Result<(), CompilerError> {
         self.cleanup_leaves.push_shallow(budget, || leaf)?;
         Ok(())
@@ -237,7 +237,7 @@ impl<'a> Workspace<'a> {
         self.cleanup_leaves.segment_from(budget, start)
     }
 
-    pub(crate) fn cleanup_leaf(&self, segment: Segment, index: usize) -> CleanupLeaf<'a> {
+    pub(crate) fn cleanup_leaf(&self, segment: Segment, index: usize) -> CleanupLeaf<'paths> {
         self.cleanup_leaves.values[segment.start + index]
     }
 

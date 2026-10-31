@@ -509,7 +509,7 @@ const STALE_CLAIMS: [(&str, &str); 3] = [
     ("docs/design/authority.md", "recovered today by"),
 ];
 
-fn first_stale_claim<'a>(text: &str, claims: &[(&str, &'a str)]) -> Option<&'a str> {
+fn first_stale_claim<'claims>(text: &str, claims: &[(&str, &'claims str)]) -> Option<&'claims str> {
     claims
         .iter()
         .map(|(_, claim)| *claim)

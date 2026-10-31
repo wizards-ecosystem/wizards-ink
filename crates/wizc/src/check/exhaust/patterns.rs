@@ -3,10 +3,10 @@ use crate::ast::PatKind;
 use super::*;
 
 #[derive(Clone, Copy)]
-pub(super) enum Normalize<'a> {
+pub(super) enum Normalize<'ctor> {
     Enter(PatId),
     Ctor {
-        ctor: DCtor<'a>,
+        ctor: DCtor<'ctor>,
         arity: usize,
         fields: Segment,
         values_start: usize,
@@ -23,10 +23,10 @@ impl retire::Retirement for Normalize<'_> {
     }
 }
 
-impl<'a> Cx<'a> {
+impl<'world> Cx<'world> {
     pub(super) fn marked(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         pat: PatId,
         budget: &dyn Budget,
     ) -> Result<bool, CompilerError> {
@@ -75,7 +75,7 @@ impl<'a> Cx<'a> {
 
     pub(super) fn normalize(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         pat: PatId,
         budget: &dyn Budget,
     ) -> Result<PatternId, CompilerError> {
@@ -103,8 +103,8 @@ impl<'a> Cx<'a> {
 
     fn normalize_step(
         &self,
-        workspace: &mut Workspace<'a>,
-        step: &Normalize<'a>,
+        workspace: &mut Workspace<'world>,
+        step: &Normalize<'world>,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
         match step {
@@ -185,7 +185,7 @@ impl<'a> Cx<'a> {
 
     fn normalize_enter(
         &self,
-        workspace: &mut Workspace<'a>,
+        workspace: &mut Workspace<'world>,
         pat: PatId,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
@@ -290,8 +290,8 @@ impl<'a> Cx<'a> {
 
     fn push_leaf(
         &self,
-        workspace: &mut Workspace<'a>,
-        ctor: DCtor<'a>,
+        workspace: &mut Workspace<'world>,
+        ctor: DCtor<'world>,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
         let fields = Segment {
@@ -309,8 +309,8 @@ impl<'a> Cx<'a> {
 
     fn schedule_ctor(
         &self,
-        workspace: &mut Workspace<'a>,
-        ctor: DCtor<'a>,
+        workspace: &mut Workspace<'world>,
+        ctor: DCtor<'world>,
         arity: usize,
         fields: Segment,
         budget: &dyn Budget,

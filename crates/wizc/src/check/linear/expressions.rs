@@ -2,12 +2,12 @@ use super::driver::{BlockState, ClosureState, Frame, Use, Work};
 use super::storage::{Result, State};
 use super::*;
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     pub(super) fn start_expr(
         &mut self,
         expr: ExprId,
         usage: Use,
-        work: &mut Work<'a>,
+        work: &mut Work<'budget>,
     ) -> Result<()> {
         let span = self.expr_span(expr)?;
         let as_place = matches!(usage, Use::Place);

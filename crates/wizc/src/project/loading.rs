@@ -554,10 +554,10 @@ fn load_project_with_access(
     }
 }
 
-struct ProjectModules<'a, Analyze> {
-    modules: &'a mut Vec<ModuleData>,
-    capacity: &'a mut u64,
-    analyze: &'a mut Analyze,
+struct ProjectModules<'modules, Analyze> {
+    modules: &'modules mut Vec<ModuleData>,
+    capacity: &'modules mut u64,
+    analyze: &'modules mut Analyze,
 }
 
 fn load_project_directory(

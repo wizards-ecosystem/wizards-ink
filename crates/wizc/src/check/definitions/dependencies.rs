@@ -454,10 +454,10 @@ impl Retirement for StableLookup {
     }
 }
 
-fn sorted_entries<'a, V>(
+fn sorted_entries<'values, V>(
     budget: &dyn Budget,
-    values: &'a std::collections::HashMap<String, V>,
-) -> Result<Vec<(&'a str, &'a V)>, CompilerError> {
+    values: &'values std::collections::HashMap<String, V>,
+) -> Result<Vec<(&'values str, &'values V)>, CompilerError> {
     budget.nodes(1)?;
     let mut entries = retire::admit(budget, 1, Vec::new)?;
     reserve_vec(budget, &mut entries, &mut 0, values.len())?;
@@ -1092,25 +1092,25 @@ impl Evaluations {
             .into_inner())
     }
 
-    fn snapshot<'a>(
-        &'a mut self,
+    fn snapshot<'evaluations>(
+        &'evaluations mut self,
         budget: &dyn Budget,
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
         key: &StableLookup,
-    ) -> Result<&'a Arc<super::outline::Outline>, CompilerError> {
+    ) -> Result<&'evaluations Arc<super::outline::Outline>, CompilerError> {
         let hash = key.fingerprint(budget)?;
         self.snapshot_hashed(budget, world, catalog, key, hash)
     }
 
-    pub(super) fn snapshot_hashed<'a>(
-        &'a mut self,
+    pub(super) fn snapshot_hashed<'evaluations>(
+        &'evaluations mut self,
         budget: &dyn Budget,
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
         key: &StableLookup,
         hash: u64,
-    ) -> Result<&'a Arc<super::outline::Outline>, CompilerError> {
+    ) -> Result<&'evaluations Arc<super::outline::Outline>, CompilerError> {
         budget.lookup(8)?;
         if let Some((bucket, _)) = self.buckets.get(&hash) {
             for &index in bucket {

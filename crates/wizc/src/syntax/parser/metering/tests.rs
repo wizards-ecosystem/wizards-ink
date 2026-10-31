@@ -17,11 +17,11 @@ fn budget(limits: CompilerLimits) -> CompilerError {
     }
 }
 
-fn cursor_fixture<'s, 'meter, 'db>(
-    source: &'s str,
-    lexed: &'s Lexed,
+fn cursor_fixture<'source, 'meter, 'db>(
+    source: &'source str,
+    lexed: &'source Lexed,
     meter: &'meter PhaseMeter<'db>,
-) -> Parser<'s, 'meter, 'db> {
+) -> Parser<'source, 'meter, 'db> {
     Parser {
         meter,
         source,

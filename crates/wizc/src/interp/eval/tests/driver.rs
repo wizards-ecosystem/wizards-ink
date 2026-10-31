@@ -4,15 +4,15 @@ use std::io;
 use crate::execution::{ConfigurationError, ExecutionProfile};
 use crate::runtime::{EffectEvent, ProductionDriver, RuntimeDriver};
 
-pub(super) struct FinishSpy<'a> {
-    inner: ProductionDriver<'a>,
+pub(super) struct FinishSpy<'inner> {
+    inner: ProductionDriver<'inner>,
     expected: ExecutionProfile,
     pub(super) begins: usize,
     pub(super) finishes: usize,
 }
 
-impl<'a> FinishSpy<'a> {
-    pub(super) fn new(inner: ProductionDriver<'a>, expected: ExecutionProfile) -> Self {
+impl<'inner> FinishSpy<'inner> {
+    pub(super) fn new(inner: ProductionDriver<'inner>, expected: ExecutionProfile) -> Self {
         Self {
             inner,
             expected,

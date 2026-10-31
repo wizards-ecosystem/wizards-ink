@@ -411,8 +411,8 @@ fn immutable_source_alias_owns_both_inputs_until_the_request_releases_them() {
     assert!(weak_text.upgrade().is_none());
 }
 
-pub(in crate::db::operation) struct AliasBoundary<'a> {
-    pub(in crate::db::operation) control: &'a CompilerControl,
+pub(in crate::db::operation) struct AliasBoundary<'control> {
+    pub(in crate::db::operation) control: &'control CompilerControl,
     pub(in crate::db::operation) calls: std::cell::Cell<usize>,
     pub(in crate::db::operation) stop: Option<(usize, u8)>,
 }

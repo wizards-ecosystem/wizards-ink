@@ -34,22 +34,22 @@ pub(super) struct NativeRegisters {
     pub(super) handoffs: RefCell<Vec<usize>>,
 }
 
-pub(super) struct NativeRegisterInit<'a> {
+pub(super) struct NativeRegisterInit<'direct_entry> {
     pub(super) base: Value,
     pub(super) exit: Value,
     pub(super) body_id: BodyId,
     pub(super) count: u32,
     pub(super) published: Vec<Vec<bool>>,
     pub(super) unwind: Vec<Vec<bool>>,
-    pub(super) direct_entry: Option<DirectEntry<'a>>,
+    pub(super) direct_entry: Option<DirectEntry<'direct_entry>>,
 }
 
 /// What a direct call passes its callee: the remaining fuel and each
 /// parameter's value, with its tag unless the parameter's kind fixes it.
-pub(super) struct DirectEntry<'a> {
+pub(super) struct DirectEntry<'arguments> {
     pub(super) fuel: Value,
-    pub(super) arguments: &'a [Value],
-    pub(super) kinds: &'a [DirectParameterKind],
+    pub(super) arguments: &'arguments [Value],
+    pub(super) kinds: &'arguments [DirectParameterKind],
 }
 
 impl NativeRegisters {

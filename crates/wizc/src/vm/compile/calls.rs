@@ -52,7 +52,7 @@ struct OpenDictionary {
     filled: u32,
 }
 
-impl<'a> Compiler<'a> {
+impl<'checked> Compiler<'checked> {
     /// The registers a call's window holds after its arguments: one per
     /// dictionary it passes.
     fn dictionary_registers(&self, target: CallTarget) -> u32 {
@@ -772,7 +772,7 @@ impl<'a> Compiler<'a> {
         &mut self,
         expr: ExprId,
         mut state: CallState,
-        next: impl FnOnce(&mut Self, CallState, Reg) + 'a,
+        next: impl FnOnce(&mut Self, CallState, Reg) + 'checked,
     ) {
         if self.read_place(expr) {
             let span = self.ast(self.module()).expr(expr).span;

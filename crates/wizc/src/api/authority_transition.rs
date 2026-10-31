@@ -160,7 +160,7 @@ pub struct AuthorityTransition {
     pub overall: TransitionOverall,
 }
 
-struct Candidate<'a>(Option<PreparedSessionEdit<'a>>);
+struct Candidate<'prepared_session_edit>(Option<PreparedSessionEdit<'prepared_session_edit>>);
 impl Drop for Candidate<'_> {
     fn drop(&mut self) {
         if let Some(edit) = self.0.take() {

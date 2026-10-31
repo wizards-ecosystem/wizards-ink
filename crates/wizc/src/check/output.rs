@@ -23,8 +23,8 @@ const MAIN_RETIREMENT_WORK: u64 = 4;
 const FILENAME_DIAGNOSTIC_ADDED_RETIREMENT_WORK: u64 = 6;
 
 #[must_use]
-pub(super) struct CheckedProducer<'a> {
-    budget: &'a dyn Budget,
+pub(super) struct CheckedProducer<'budget> {
+    budget: &'budget dyn Budget,
     permit: RetirementPermit,
 }
 
@@ -68,8 +68,8 @@ pub(crate) struct PreparedTemporaryChecked {
 pub(crate) struct ReadyChecked(ReadyPayload);
 
 #[must_use = "finish the module-reference scratch owner"]
-pub(crate) struct ModuleReferences<'a> {
-    values: TransferredVec<(String, &'a crate::ast::Module)>,
+pub(crate) struct ModuleReferences<'values> {
+    values: TransferredVec<(String, &'values crate::ast::Module)>,
 }
 
 #[must_use = "publish or explicitly retire the filename diagnostics"]
@@ -117,7 +117,7 @@ pub(super) fn prepare_checked(budget: &dyn Budget) -> Result<CheckedProducer<'_>
     })
 }
 
-impl<'a> ModuleReferences<'a> {
+impl<'values> ModuleReferences<'values> {
     pub(crate) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         Ok(Self {
             values: TransferredVec::new(budget)?,
@@ -128,13 +128,13 @@ impl<'a> ModuleReferences<'a> {
         &mut self,
         budget: &dyn Budget,
         name: &str,
-        module: &'a crate::ast::Module,
+        module: &'values crate::ast::Module,
     ) -> Result<(), CompilerError> {
         self.values
             .try_push_with(budget, || module_reference(budget, name, module))
     }
 
-    pub(crate) fn as_slice(&self) -> &[(String, &'a crate::ast::Module)] {
+    pub(crate) fn as_slice(&self) -> &[(String, &'values crate::ast::Module)] {
         self.values.as_slice()
     }
 
@@ -720,11 +720,11 @@ pub(super) fn prepare_module_id(
     prepare_transfer_with(budget, 1)
 }
 
-pub(super) fn module_reference<'a>(
+pub(super) fn module_reference<'module>(
     budget: &dyn Budget,
     name: &str,
-    module: &'a crate::ast::Module,
-) -> Result<Transferred<(String, &'a crate::ast::Module)>, CompilerError> {
+    module: &'module crate::ast::Module,
+) -> Result<Transferred<(String, &'module crate::ast::Module)>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
     prepare_transfer::<(String, &crate::ast::Module)>(budget)?
@@ -873,10 +873,10 @@ fn execution_module(
     })
 }
 
-pub(super) struct ExecutionTargets<'a> {
-    pub(super) modules: &'a mut Option<Vec<ExecutionModule>>,
-    pub(super) replacement: &'a mut Option<super::replacement::Plan>,
-    pub(super) copy: &'a mut Option<super::copy_variants::Plan>,
+pub(super) struct ExecutionTargets<'modules> {
+    pub(super) modules: &'modules mut Option<Vec<ExecutionModule>>,
+    pub(super) replacement: &'modules mut Option<super::replacement::Plan>,
+    pub(super) copy: &'modules mut Option<super::copy_variants::Plan>,
 }
 
 pub(super) fn replace_execution_modules(

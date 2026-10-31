@@ -13,8 +13,8 @@ pub(in crate::check) struct MapStorage {
 }
 
 #[must_use]
-pub(in crate::check) struct PreparedMapCapacity<'a> {
-    storage: &'a MapStorage,
+pub(in crate::check) struct PreparedMapCapacity<'storage> {
+    storage: &'storage MapStorage,
     initial: u64,
     next: u64,
 }

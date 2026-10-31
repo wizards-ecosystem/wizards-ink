@@ -374,25 +374,25 @@ impl WalkState {
     }
 }
 
-struct Checker<'a, 'work> {
-    budget: &'a dyn Budget,
-    world: &'a World,
-    modules: &'a [(String, &'a ast::Module)],
-    tables: &'a [ModuleTables],
-    effects: &'a EffectAnalysis,
-    workspace: &'work mut Workspace<'a>,
+struct Checker<'budget, 'work> {
+    budget: &'budget dyn Budget,
+    world: &'budget World,
+    modules: &'budget [(String, &'budget ast::Module)],
+    tables: &'budget [ModuleTables],
+    effects: &'budget EffectAnalysis,
+    workspace: &'work mut Workspace<'budget>,
     outputs: &'work mut Outputs,
     reads: Option<DeterminismReads>,
     recorded: Option<TransferredVec<(ModuleId, Diagnostic)>>,
-    bindings: Option<&'a crate::check::definitions::rebind::Bindings>,
+    bindings: Option<&'budget crate::check::definitions::rebind::Bindings>,
 }
 
-impl<'a> Checker<'a, '_> {
-    fn ast(&self, module: ModuleId) -> &'a ast::Module {
+impl<'budget> Checker<'budget, '_> {
+    fn ast(&self, module: ModuleId) -> &'budget ast::Module {
         self.modules[module.0 as usize - world::STD_MODULES].1
     }
 
-    fn tables(&self, module: ModuleId) -> &'a ModuleTables {
+    fn tables(&self, module: ModuleId) -> &'budget ModuleTables {
         &self.tables[module.0 as usize - world::STD_MODULES]
     }
 
@@ -1065,7 +1065,7 @@ impl<'a> Checker<'a, '_> {
         Ok(true)
     }
 
-    fn index_key(&self, module: ModuleId, expr: ExprId) -> IndexKey<'a> {
+    fn index_key(&self, module: ModuleId, expr: ExprId) -> IndexKey<'budget> {
         match &self.ast(module).expr(expr).kind {
             ExprKind::Int(value) => IndexKey::Int(*value),
             ExprKind::Bool(value) => IndexKey::Bool(*value),
@@ -1081,7 +1081,7 @@ impl<'a> Checker<'a, '_> {
         &self,
         enum_id: crate::check::types::EnumId,
         name: &str,
-    ) -> Result<Projection<'a>, CompilerError> {
+    ) -> Result<Projection<'budget>, CompilerError> {
         for (index, (candidate, _)) in self.world.enum_info(enum_id).variants.iter().enumerate() {
             self.budget.work(1)?;
             if self.workspace.text_cmp(self.budget, candidate, name)? == Ordering::Equal {
@@ -1093,11 +1093,11 @@ impl<'a> Checker<'a, '_> {
         Err(self.budget.stop_error(CompilerError::Invalidated))
     }
 
-    fn option_variant(&self, name: &str) -> Result<Projection<'a>, CompilerError> {
+    fn option_variant(&self, name: &str) -> Result<Projection<'budget>, CompilerError> {
         self.variant_projection(self.world.option, name)
     }
 
-    fn result_variant(&self, name: &str) -> Result<Projection<'a>, CompilerError> {
+    fn result_variant(&self, name: &str) -> Result<Projection<'budget>, CompilerError> {
         self.variant_projection(self.world.result, name)
     }
 
@@ -1266,8 +1266,8 @@ impl<'a> Checker<'a, '_> {
     }
 }
 
-struct SiteName<'a> {
-    world: &'a World,
+struct SiteName<'world> {
+    world: &'world World,
     site: Site,
 }
 
@@ -1282,8 +1282,8 @@ impl fmt::Display for SiteName<'_> {
     }
 }
 
-struct OwnerName<'a> {
-    world: &'a World,
+struct OwnerName<'world> {
+    world: &'world World,
     owner: Owner,
 }
 
@@ -1311,8 +1311,8 @@ impl fmt::Display for OwnerName<'_> {
     }
 }
 
-struct ChannelName<'a> {
-    world: &'a World,
+struct ChannelName<'world> {
+    world: &'world World,
     channel: ChannelId,
 }
 

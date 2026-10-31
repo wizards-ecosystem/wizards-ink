@@ -58,7 +58,7 @@ fn the_complete_response_is_admitted_before_an_edit_publishes() {
 fn a_zero_answer_limit_refuses_before_visiting_the_result() {
     use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
 
-    struct Counted<'a>(&'a Cell<u32>);
+    struct Counted<'cell>(&'cell Cell<u32>);
 
     impl serde::Serialize for Counted<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

@@ -61,7 +61,7 @@ impl Relation {
 }
 
 /// A rewrite of a program's pieces; `None` when its target does not apply.
-pub(crate) type Rewrite<'a> = &'a (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sync);
+pub(crate) type Rewrite<'value> = &'value (dyn Fn(&[Piece], &Target) -> Option<Vec<Piece>> + Sync);
 
 /// Rewritten programs per seed, as many as the backend differential runs.
 const CASES: usize = 60;

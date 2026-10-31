@@ -35,10 +35,10 @@ pub(crate) fn copy_modules<T: Borrow<ModuleData>>(
 }
 
 impl ModuleData {
-    pub(crate) fn visit_frontend_diagnostics_with_budget<'a>(
-        &'a self,
+    pub(crate) fn visit_frontend_diagnostics_with_budget<'module_data>(
+        &'module_data self,
         budget: &dyn Budget,
-        mut visit: impl FnMut(&'a Diagnostic) -> Result<(), CompilerError>,
+        mut visit: impl FnMut(&'module_data Diagnostic) -> Result<(), CompilerError>,
     ) -> Result<usize, CompilerError> {
         let mut count =
             crate::syntax::visit_with_budget(budget, &self.lexed, &self.parsed, &mut visit)?;

@@ -123,9 +123,9 @@ fn checked_resident_add(
         .ok_or_else(|| request.fail(CompilerError::AllocationFailed))
 }
 
-pub(super) fn resident_target_text_bytes<'a>(
+pub(super) fn resident_target_text_bytes<'targets>(
     request: &CompilerRequest,
-    targets: impl IntoIterator<Item = &'a ProgramTarget>,
+    targets: impl IntoIterator<Item = &'targets ProgramTarget>,
 ) -> Result<u64, CompilerError> {
     let mut bytes = 0;
     for target in targets {

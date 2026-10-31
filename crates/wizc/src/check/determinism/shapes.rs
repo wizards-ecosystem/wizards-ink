@@ -62,10 +62,10 @@ fn shape_id(
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
 }
 
-fn formula_for<'a>(
+fn formula_for<'roots>(
     budget: &dyn Budget,
     workspace: &Workspace<'_>,
-    roots: impl IntoIterator<Item = &'a Ty>,
+    roots: impl IntoIterator<Item = &'roots Ty>,
 ) -> Result<FormulaScratch, CompilerError> {
     let mut pending = Stack::new(budget)?;
     let mut params = match TransferredVec::new(budget) {
@@ -170,17 +170,17 @@ enum Purpose {
 }
 
 #[derive(Clone, Copy)]
-struct ProjectStep<'a> {
-    ty: TypeRef<'a>,
+struct ProjectStep<'ty> {
+    ty: TypeRef<'ty>,
     reverse_path: PathId,
     active: NominalStackId,
     reverse_moved: PathId,
     moved_depth: Option<usize>,
 }
 
-struct ProjectedChild<'a, 'path> {
-    ty: TypeRef<'a>,
-    projections: &'path [Projection<'a>],
+struct ProjectedChild<'ty, 'path> {
+    ty: TypeRef<'ty>,
+    projections: &'path [Projection<'ty>],
     moved_field: Option<u32>,
 }
 
@@ -205,7 +205,7 @@ enum Child {
     Part(usize),
 }
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     pub(super) fn cleanup_leaves(
         &mut self,
         ty: Ty,
@@ -219,7 +219,7 @@ impl<'a> Checker<'a, '_> {
 
     pub(super) fn external_value(
         &mut self,
-        ty: &'a Ty,
+        ty: &'budget Ty,
         site: Site,
     ) -> Result<ValueId, CompilerError> {
         if !ChannelShapes::may_hold(self.budget, self.workspace, ty)? {
@@ -233,7 +233,7 @@ impl<'a> Checker<'a, '_> {
 
     fn project_type(
         &mut self,
-        ty: TypeRef<'a>,
+        ty: TypeRef<'budget>,
         moved: &[Vec<u32>],
         purpose: Purpose,
         moved_depth: Option<usize>,
@@ -466,7 +466,7 @@ impl<'a> Checker<'a, '_> {
 
     fn project_recursive(
         &mut self,
-        step: ProjectStep<'a>,
+        step: ProjectStep<'budget>,
         purpose: Purpose,
         value: &mut ValueBuild,
     ) -> Result<(), CompilerError> {
@@ -554,12 +554,12 @@ fn select_child(ty: &Ty, child: Child) -> Option<&Ty> {
     }
 }
 
-fn child_type<'a>(
+fn child_type<'workspace>(
     budget: &dyn Budget,
-    workspace: &mut Workspace<'a>,
-    parent: TypeRef<'a>,
+    workspace: &mut Workspace<'workspace>,
+    parent: TypeRef<'workspace>,
     child: Child,
-) -> Result<TypeRef<'a>, CompilerError> {
+) -> Result<TypeRef<'workspace>, CompilerError> {
     match parent {
         TypeRef::Borrowed(ty) => select_child(ty, child)
             .map(TypeRef::Borrowed)
@@ -582,12 +582,12 @@ fn child_type<'a>(
     }
 }
 
-fn instantiate_field<'a>(
+fn instantiate_field<'workspace>(
     budget: &dyn Budget,
-    workspace: &mut Workspace<'a>,
-    parent: TypeRef<'a>,
+    workspace: &mut Workspace<'workspace>,
+    parent: TypeRef<'workspace>,
     field: &Ty,
-) -> Result<TypeRef<'a>, CompilerError> {
+) -> Result<TypeRef<'workspace>, CompilerError> {
     let ty = {
         let parent = workspace.type_ref(parent);
         let (Ty::Struct(_, args) | Ty::Enum(_, args)) = parent else {
@@ -598,12 +598,12 @@ fn instantiate_field<'a>(
     workspace.push_type(budget, ty).map(TypeRef::Stored)
 }
 
-fn push_projected<'a>(
+fn push_projected<'workspace>(
     budget: &dyn Budget,
-    workspace: &mut Workspace<'a>,
-    pending: &mut Stack<ProjectStep<'a>>,
-    parent: ProjectStep<'a>,
-    child: ProjectedChild<'a, '_>,
+    workspace: &mut Workspace<'workspace>,
+    pending: &mut Stack<ProjectStep<'workspace>>,
+    parent: ProjectStep<'workspace>,
+    child: ProjectedChild<'workspace, '_>,
 ) -> Result<(), CompilerError> {
     let mut reverse_path = parent.reverse_path;
     for projection in child.projections {

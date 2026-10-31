@@ -1,7 +1,7 @@
 use super::*;
 use crate::check::transaction::retire;
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     pub(in super::super) fn place(&mut self, expr: ExprId, need_mut: bool) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let span = checker.ast.expr(expr).span;
@@ -110,7 +110,7 @@ Ok(())
 
     pub(super) fn index(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         expr: ExprId,
         base_ty: Ty,
         index: ExprId,

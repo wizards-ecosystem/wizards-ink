@@ -1,14 +1,14 @@
 use super::driver::{Frame, Traversal};
 use super::*;
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_builtin(
         &mut self,
         expr: ExprId,
         id: BuiltinId,
         actuals: ValueListId,
         type_args: Segment,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
         let owner = work.owner;
@@ -110,7 +110,7 @@ impl<'a> Checker<'a, '_> {
         expr: ExprId,
         id: BuiltinId,
         actuals: ValueListId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.value = self.builtin_value(work.module, expr, id, actuals, &work.state)?;
         Ok(())
@@ -121,7 +121,7 @@ impl<'a> Checker<'a, '_> {
         module: ModuleId,
         call: ExprId,
         index: usize,
-    ) -> Result<IndexKey<'a>, CompilerError> {
+    ) -> Result<IndexKey<'budget>, CompilerError> {
         let receiver = self.call_ends(module, call).1;
         Ok(self
             .resolved_arg_expr(module, call, index, receiver)?

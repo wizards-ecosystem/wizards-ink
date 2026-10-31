@@ -14,8 +14,8 @@ fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
     use wizc::compiler_control::{CompilerLimits, CompilerRequest};
 
     #[derive(serde::Serialize)]
-    struct AnswerPayload<'a> {
-        answer: &'a str,
+    struct AnswerPayload<'answer> {
+        answer: &'answer str,
     }
 
     const EXPECTED: &str = r#"{"id":7,"jsonrpc":"2.0","result":{"answer":"Ã©"}}"#;
@@ -41,7 +41,7 @@ fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
         }
     }
 
-    struct Counted<'a>(&'a Cell<u32>);
+    struct Counted<'cell>(&'cell Cell<u32>);
 
     impl serde::Serialize for Counted<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

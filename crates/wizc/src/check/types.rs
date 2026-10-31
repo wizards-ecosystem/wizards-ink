@@ -784,9 +784,9 @@ pub trait TypeNames {
 }
 
 /// A world plus the type-parameter names of one definition.
-pub struct WithParams<'a> {
-    pub names: &'a dyn TypeNames,
-    pub params: &'a [String],
+pub struct WithParams<'names> {
+    pub names: &'names dyn TypeNames,
+    pub params: &'names [String],
 }
 
 impl fmt::Debug for WithParams<'_> {

@@ -478,17 +478,17 @@ fn decode_builtin(value: u8) -> Result<Builtin, DecodeError> {
     }
 }
 
-struct Cursor<'a> {
-    bytes: &'a [u8],
+struct Cursor<'bytes> {
+    bytes: &'bytes [u8],
     offset: usize,
 }
 
-impl<'a> Cursor<'a> {
-    fn new(bytes: &'a [u8]) -> Self {
+impl<'bytes> Cursor<'bytes> {
+    fn new(bytes: &'bytes [u8]) -> Self {
         Self { bytes, offset: 0 }
     }
 
-    fn take(&mut self, length: usize) -> Result<&'a [u8], DecodeError> {
+    fn take(&mut self, length: usize) -> Result<&'bytes [u8], DecodeError> {
         let end = self
             .offset
             .checked_add(length)

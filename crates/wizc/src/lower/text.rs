@@ -1,10 +1,10 @@
 use super::*;
 use crate::db::phase::scan;
 
-struct Cursor<'s, 'm, 'db> {
-    text: &'s str,
+struct Cursor<'text, 'meter, 'db> {
+    text: &'text str,
     offset: usize,
-    meter: &'m PhaseMeter<'db>,
+    meter: &'meter PhaseMeter<'db>,
 }
 
 impl Cursor<'_, '_, '_> {
@@ -71,10 +71,10 @@ pub(super) fn nonzero_mantissa(meter: &PhaseMeter<'_>, text: &str) -> Result<boo
     Ok(false)
 }
 
-pub(super) fn first_line_ending<'s>(
+pub(super) fn first_line_ending<'text>(
     meter: &PhaseMeter<'_>,
-    text: &'s str,
-) -> Result<&'s str, CompilerError> {
+    text: &'text str,
+) -> Result<&'text str, CompilerError> {
     if scan::starts_with(meter, text, "\r\n")? {
         Ok(&text[2..])
     } else if matches!(scan::character(meter, text, 0)?, Some('\r' | '\n')) {

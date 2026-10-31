@@ -12,9 +12,9 @@ use crate::diagnostics::Diagnostic;
 use crate::project;
 use crate::span::Span;
 
-pub fn workspace_diagnostics_with_request<'a>(
+pub fn workspace_diagnostics_with_request<'programs>(
     request: &CompilerRequest,
-    programs: impl IntoIterator<Item = ProgramView<'a>>,
+    programs: impl IntoIterator<Item = ProgramView<'programs>>,
 ) -> Result<Vec<FileDiagnostic>, CompilerError> {
     let meter = request.control();
     meter.work(1)?;
@@ -162,8 +162,8 @@ impl Diagnostics {
     }
 }
 
-struct Fingerprint<'a> {
-    meter: &'a dyn Budget,
+struct Fingerprint<'meter> {
+    meter: &'meter dyn Budget,
     state: DefaultHasher,
 }
 

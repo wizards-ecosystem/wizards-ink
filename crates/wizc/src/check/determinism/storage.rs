@@ -439,19 +439,19 @@ impl<T> Arena<T> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum IndexKey<'a> {
+pub(super) enum IndexKey<'text> {
     Any,
     Int(crate::numeric::Exact),
     Bool(bool),
-    Str(&'a str),
+    Str(&'text str),
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Projection<'a> {
+pub(super) enum Projection<'index_key> {
     Field(u32),
     Variant(u32),
-    Element(IndexKey<'a>),
-    MapKey(IndexKey<'a>),
+    Element(IndexKey<'index_key>),
+    MapKey(IndexKey<'index_key>),
     TaskResult,
 }
 
@@ -462,8 +462,8 @@ pub(super) enum AggregateKind {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct PathNode<'a> {
-    head: Projection<'a>,
+struct PathNode<'head> {
+    head: Projection<'head>,
     tail: PathId,
 }
 
@@ -602,10 +602,10 @@ pub(super) struct ChannelFormula {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct CleanupLeaf<'a> {
+pub(super) struct CleanupLeaf<'ty> {
     pub(super) close: FnId,
     pub(super) path: PathId,
-    pub(super) ty: TypeRef<'a>,
+    pub(super) ty: TypeRef<'ty>,
     pub(super) imprecise: bool,
 }
 
@@ -622,9 +622,9 @@ struct ReachStep {
 }
 
 #[derive(Clone, Copy)]
-struct MapEntry<'a> {
-    key: IndexKey<'a>,
-    ty: Option<TypeRef<'a>>,
+struct MapEntry<'key> {
+    key: IndexKey<'key>,
+    ty: Option<TypeRef<'key>>,
     value: ValueId,
     parent: MapListId,
 }
@@ -669,13 +669,13 @@ pub(super) struct UnknownFact {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum TypeRef<'a> {
-    Borrowed(&'a Ty),
+pub(super) enum TypeRef<'ty> {
+    Borrowed(&'ty Ty),
     Stored(usize),
 }
 
-pub(super) struct Workspace<'a> {
-    paths: Arena<PathNode<'a>>,
+pub(super) struct Workspace<'paths> {
+    paths: Arena<PathNode<'paths>>,
     contexts: Arena<ContextNode>,
     known_channels: Arena<KnownChannel>,
     unknown_paths: Arena<PathId>,
@@ -697,11 +697,11 @@ pub(super) struct Workspace<'a> {
     formulas: Arena<ChannelFormula>,
     pub(super) struct_shapes: Arena<usize>,
     pub(super) enum_shapes: Arena<usize>,
-    cleanup_leaves: Arena<CleanupLeaf<'a>>,
+    cleanup_leaves: Arena<CleanupLeaf<'paths>>,
     reaches: Arena<bool>,
     reach_edges: Arena<ReachEdge>,
     reach_pending: Arena<ReachStep>,
-    map_entries: Arena<MapEntry<'a>>,
+    map_entries: Arena<MapEntry<'paths>>,
     driver_facts: Arena<DriverFact>,
     channel_facts: Arena<ChannelFact>,
     retirement_facts: Arena<RetirementFact>,

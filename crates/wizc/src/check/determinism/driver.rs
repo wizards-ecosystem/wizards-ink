@@ -46,7 +46,7 @@ pub(super) struct MapState {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Frame<'a> {
+pub(super) enum Frame<'key> {
     Expr(ExprId),
     SetUnit,
     SetUnknown,
@@ -215,7 +215,7 @@ pub(super) enum Frame<'a> {
     },
     MapValueDone {
         state: MapState,
-        key: IndexKey<'a>,
+        key: IndexKey<'key>,
         value: ExprId,
     },
     MapCleanupNext {
@@ -226,8 +226,8 @@ pub(super) enum Frame<'a> {
     },
 }
 
-pub(super) struct Traversal<'a> {
-    pending: Stack<Frame<'a>>,
+pub(super) struct Traversal<'pending> {
+    pending: Stack<Frame<'pending>>,
     pub(super) module: ModuleId,
     pub(super) owner: Owner,
     pub(super) env: EnvId,
@@ -236,11 +236,11 @@ pub(super) struct Traversal<'a> {
     pub(super) actuals: ValueListId,
 }
 
-impl<'a> Traversal<'a> {
+impl<'pending> Traversal<'pending> {
     pub(super) fn defer(
         &mut self,
         budget: &dyn Budget,
-        frame: Frame<'a>,
+        frame: Frame<'pending>,
     ) -> Result<(), CompilerError> {
         self.pending.push(budget, frame)
     }
@@ -264,7 +264,7 @@ impl<'a> Traversal<'a> {
     }
 }
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     pub(super) fn walk_expr(
         &mut self,
         module: ModuleId,
@@ -304,7 +304,11 @@ impl<'a> Checker<'a, '_> {
         Ok(result.2)
     }
 
-    fn resume(&mut self, frame: Frame<'a>, work: &mut Traversal<'a>) -> Result<(), CompilerError> {
+    fn resume(
+        &mut self,
+        frame: Frame<'budget>,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
         match frame {
             Frame::Expr(expr) => self.enter_expr(expr, work),
@@ -445,7 +449,11 @@ impl<'a> Checker<'a, '_> {
         }
     }
 
-    fn finish_expr(&mut self, expr: ExprId, work: &mut Traversal<'a>) -> Result<(), CompilerError> {
+    fn finish_expr(
+        &mut self,
+        expr: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
         let value = work.value;
         work.defer(self.budget, Frame::RestoreFinished { expr, value })?;
         let span = self.ast(work.module).expr(expr).span;
@@ -456,7 +464,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         expr: ExprId,
         value: ValueId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;
         if let Some(slot) = self.tables(work.module).linear_temps.get(&expr) {

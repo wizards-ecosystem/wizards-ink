@@ -37,9 +37,9 @@ pub(super) enum Position {
     Inout,
 }
 
-pub(super) struct Scope<'a> {
+pub(super) struct Scope<'captures> {
     pub(super) body: Option<ExprId>,
-    pub(super) captures: &'a [CaptureSource],
+    pub(super) captures: &'captures [CaptureSource],
     pub(super) fn_id: Option<FnId>,
 }
 
@@ -52,15 +52,15 @@ pub(super) struct Outcome {
     pub(super) erased: bool,
 }
 
-pub(super) struct Walker<'a> {
-    pub(super) budget: &'a dyn Budget,
+pub(super) struct Walker<'budget> {
+    pub(super) budget: &'budget dyn Budget,
     pub(super) report: bool,
-    pub(super) world: &'a World,
-    pub(super) module: &'a ast::Module,
-    pub(super) analysis: &'a EffectAnalysis,
-    pub(super) tables: &'a ModuleTables,
-    program: &'a [ModuleTables],
-    pub(super) scopes: Vec<Scope<'a>>,
+    pub(super) world: &'budget World,
+    pub(super) module: &'budget ast::Module,
+    pub(super) analysis: &'budget EffectAnalysis,
+    pub(super) tables: &'budget ModuleTables,
+    program: &'budget [ModuleTables],
+    pub(super) scopes: Vec<Scope<'budget>>,
     scopes_capacity: u64,
     pub(super) effects: FnEffects,
     pub(super) slots: SlotEffects,
@@ -70,16 +70,16 @@ pub(super) struct Walker<'a> {
     pub(super) erased: bool,
 }
 
-impl<'a> Walker<'a> {
+impl<'budget> Walker<'budget> {
     #[expect(clippy::too_many_arguments)]
     pub(super) fn new(
-        budget: &'a dyn Budget,
+        budget: &'budget dyn Budget,
         report: bool,
-        world: &'a World,
-        module: &'a ast::Module,
-        analysis: &'a EffectAnalysis,
-        tables: &'a ModuleTables,
-        program: &'a [ModuleTables],
+        world: &'budget World,
+        module: &'budget ast::Module,
+        analysis: &'budget EffectAnalysis,
+        tables: &'budget ModuleTables,
+        program: &'budget [ModuleTables],
         slots: SlotEffects,
     ) -> Result<Self, CompilerError> {
         budget.work(1)?;
@@ -124,7 +124,7 @@ impl<'a> Walker<'a> {
     pub(super) fn push_scope(
         &mut self,
         body: Option<ExprId>,
-        captures: &'a [CaptureSource],
+        captures: &'budget [CaptureSource],
         fn_id: Option<FnId>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
@@ -186,7 +186,7 @@ impl<'a> Walker<'a> {
         })
     }
 
-    pub(super) fn ast(&self) -> &'a ast::Module {
+    pub(super) fn ast(&self) -> &'budget ast::Module {
         self.module
     }
 

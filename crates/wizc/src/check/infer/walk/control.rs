@@ -2,10 +2,10 @@ use super::*;
 use crate::check::infer::obligations::Operator;
 use crate::check::transaction::retire;
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     pub(super) fn block(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         block: ast::Block,
         expected: Option<Ty>,
         over: Span,

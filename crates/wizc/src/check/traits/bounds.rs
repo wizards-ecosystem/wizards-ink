@@ -172,8 +172,8 @@ impl Extend<Trait> for TraitSet {
     }
 }
 
-impl<'a> Extend<&'a Trait> for TraitSet {
-    fn extend<T: IntoIterator<Item = &'a Trait>>(&mut self, iter: T) {
+impl<'value> Extend<&'value Trait> for TraitSet {
+    fn extend<T: IntoIterator<Item = &'value Trait>>(&mut self, iter: T) {
         self.extend(iter.into_iter().copied());
     }
 }

@@ -19,14 +19,14 @@ struct PhysicalState {
     retiring: Option<Reg>,
 }
 
-struct PhysicalInput<'a> {
-    body: &'a Body,
-    paths: &'a [Vec<Proj>],
-    captures: &'a [Vec<CaptureSrc>],
-    writebacks: &'a [Vec<Writeback>],
-    cleanups: &'a [CleanupPlan],
-    acquisitions: &'a std::collections::HashMap<usize, Vec<Acquisition>>,
-    bindings: &'a std::collections::HashMap<Reg, usize>,
+struct PhysicalInput<'body> {
+    body: &'body Body,
+    paths: &'body [Vec<Proj>],
+    captures: &'body [Vec<CaptureSrc>],
+    writebacks: &'body [Vec<Writeback>],
+    cleanups: &'body [CleanupPlan],
+    acquisitions: &'body std::collections::HashMap<usize, Vec<Acquisition>>,
+    bindings: &'body std::collections::HashMap<Reg, usize>,
 }
 
 impl PhysicalState {

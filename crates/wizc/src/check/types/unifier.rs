@@ -477,11 +477,11 @@ impl Unifier {
         Ok(result)
     }
 
-    pub(super) fn shallow_ref_with<'a, M: Materializer>(
-        &'a self,
-        mut ty: &'a Ty,
+    pub(super) fn shallow_ref_with<'unifier, M: Materializer>(
+        &'unifier self,
+        mut ty: &'unifier Ty,
         meter: &M,
-    ) -> Result<&'a Ty, M::Error> {
+    ) -> Result<&'unifier Ty, M::Error> {
         loop {
             meter.work(1)?;
             let Ty::Var(var) = ty else { return Ok(ty) };
@@ -855,10 +855,10 @@ fn replace_binding(slot: &mut Option<Ty>, binding: Option<Ty>) -> Option<Ty> {
     }
 }
 
-fn schedule_read_children<'a, M: Producer>(
+fn schedule_read_children<'pending, M: Producer>(
     meter: &M,
-    pending: &mut PrepaidWorkspace<&'a Ty>,
-    ty: &'a Ty,
+    pending: &mut PrepaidWorkspace<&'pending Ty>,
+    ty: &'pending Ty,
 ) -> Result<(), M::Error> {
     for child in ty.children().rev() {
         meter.work(1)?;

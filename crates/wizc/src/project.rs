@@ -289,26 +289,26 @@ fn scan_pair(budget: &dyn Budget, left: usize, right: usize) -> Result<(), Compi
     scan_bytes(budget, bytes)
 }
 
-fn path_file_stem_with_budget<'a>(
+fn path_file_stem_with_budget<'path>(
     budget: &dyn Budget,
-    path: &'a Path,
-) -> Result<Option<&'a OsStr>, CompilerError> {
+    path: &'path Path,
+) -> Result<Option<&'path OsStr>, CompilerError> {
     scan_bytes(budget, path.as_os_str().len())?;
     Ok(path.file_stem())
 }
 
-fn os_str_text_with_budget<'a>(
+fn os_str_text_with_budget<'text>(
     budget: &dyn Budget,
-    text: &'a OsStr,
-) -> Result<Option<&'a str>, CompilerError> {
+    text: &'text OsStr,
+) -> Result<Option<&'text str>, CompilerError> {
     scan_bytes(budget, text.len())?;
     Ok(text.to_str())
 }
 
-pub fn module_stem_text_with_request<'a>(
+pub fn module_stem_text_with_request<'path>(
     request: &CompilerRequest,
-    path: &'a Path,
-) -> Result<Option<&'a str>, CompilerError> {
+    path: &'path Path,
+) -> Result<Option<&'path str>, CompilerError> {
     let budget = request.control();
     let Some(stem) = path_file_stem_with_budget(budget, path)? else {
         return Ok(None);
@@ -316,10 +316,10 @@ pub fn module_stem_text_with_request<'a>(
     os_str_text_with_budget(budget, stem)
 }
 
-pub fn module_path_text_with_request<'a>(
+pub fn module_path_text_with_request<'path>(
     request: &CompilerRequest,
-    path: &'a Path,
-) -> Result<&'a str, CompilerError> {
+    path: &'path Path,
+) -> Result<&'path str, CompilerError> {
     scan_bytes(request.control(), path.as_os_str().len())?;
     path.to_str().ok_or_else(|| {
         stop_load_error(

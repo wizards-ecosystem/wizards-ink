@@ -773,8 +773,8 @@ fn a_hot_native_loop_carries_only_what_it_uses() {
 /// A host whose scheduler panics at one scheduling event, so the machine is
 /// dropped mid-run with whatever its tasks hold.
 #[cfg(not(target_family = "wasm"))]
-struct StopAt<'a> {
-    inner: wizc::runtime::ProductionDriver<'a>,
+struct StopAt<'inner> {
+    inner: wizc::runtime::ProductionDriver<'inner>,
     event: u64,
 }
 

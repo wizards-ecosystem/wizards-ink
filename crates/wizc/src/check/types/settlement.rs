@@ -5,12 +5,12 @@ use crate::check::transaction::retire::{add, optional_retirement_work};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map};
 
-struct Restored<'a> {
-    values: HashMap<u32, Option<&'a Ty>>,
+struct Restored<'values> {
+    values: HashMap<u32, Option<&'values Ty>>,
     capacity: u64,
 }
 
-impl<'a> Restored<'a> {
+impl<'values> Restored<'values> {
     fn new_in(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(1)?;
         Ok(RetirementPermit::new(budget, 1)?
@@ -21,7 +21,11 @@ impl<'a> Restored<'a> {
             .into_inner())
     }
 
-    fn get(&self, var: &u32, budget: &dyn Budget) -> Result<Option<Option<&'a Ty>>, CompilerError> {
+    fn get(
+        &self,
+        var: &u32,
+        budget: &dyn Budget,
+    ) -> Result<Option<Option<&'values Ty>>, CompilerError> {
         budget.lookup(4)?;
         Ok(self.values.get(var).copied())
     }
@@ -29,7 +33,7 @@ impl<'a> Restored<'a> {
     fn remember(
         &mut self,
         var: u32,
-        old: Option<&'a Ty>,
+        old: Option<&'values Ty>,
         seen: bool,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {

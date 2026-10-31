@@ -100,10 +100,10 @@ struct MarkClosed {
     index: usize,
 }
 
-struct Parser<'s, 'meter, 'db> {
+struct Parser<'source, 'meter, 'db> {
     meter: &'meter PhaseMeter<'db>,
-    source: &'s str,
-    lexed: &'s Lexed,
+    source: &'source str,
+    lexed: &'source Lexed,
     sig: Vec<usize>,
     pos: usize,
     events: Vec<Event>,
@@ -130,7 +130,7 @@ use metering::{build_tree, next_len};
 use NodeKind::*;
 use TokenKind as T;
 
-impl<'s> Parser<'s, '_, '_> {
+impl<'source> Parser<'source, '_, '_> {
     fn open(&mut self) -> Result<MarkOpened, CompilerError> {
         self.meter.nodes(1)?;
         self.push_event(Event::Open {
@@ -332,12 +332,12 @@ impl<'s> Parser<'s, '_, '_> {
         )
     }
 
-    fn cur_text(&self) -> Result<&'s str, CompilerError> {
+    fn cur_text(&self) -> Result<&'source str, CompilerError> {
         let text = self.cur_span()?.text(self.source);
         Ok(text)
     }
 
-    fn text_at(&self, ahead: usize) -> Result<&'s str, CompilerError> {
+    fn text_at(&self, ahead: usize) -> Result<&'source str, CompilerError> {
         self.meter.work(1)?;
         let index = self
             .pos

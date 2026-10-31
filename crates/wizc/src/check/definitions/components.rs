@@ -608,8 +608,8 @@ mod projection {
         coordinates: Weak<CoordinateData>,
     }
 
-    pub(in crate::check) enum ProjectionBindings<'a> {
-        Borrowed(&'a Bindings),
+    pub(in crate::check) enum ProjectionBindings<'bindings> {
+        Borrowed(&'bindings Bindings),
         Owned(Box<Bindings>),
     }
 
@@ -906,13 +906,13 @@ mod projection {
             retire::admit(budget, 1, || value)
         }
 
-        fn module<'a>(
+        fn module<'bindings>(
             budget: &dyn Budget,
-            bindings: &'a mut Bindings,
+            bindings: &'bindings mut Bindings,
             capacity: &mut u64,
             module: usize,
             target: usize,
-        ) -> Result<&'a mut ModuleBinding, CompilerError> {
+        ) -> Result<&'bindings mut ModuleBinding, CompilerError> {
             budget.lookup(8)?;
             if !bindings.modules.contains_key(&module) {
                 let value = ModuleBinding::new(budget, target)?;
@@ -1024,14 +1024,14 @@ mod projection {
             Ok(bindings)
         }
 
-        pub(in crate::check) fn resolve_bindings<'a>(
+        pub(in crate::check) fn resolve_bindings<'current_identity>(
             &self,
             budget: &dyn Budget,
             world: &World,
             catalog: &Catalog,
             coordinates: &Coordinates,
-            current_identity: &'a Bindings,
-        ) -> Result<Option<ProjectionBindings<'a>>, CompilerError> {
+            current_identity: &'current_identity Bindings,
+        ) -> Result<Option<ProjectionBindings<'current_identity>>, CompilerError> {
             budget.nodes(1)?;
             let owner = RetirementPermit::new(budget, 1)?;
             if catalog.same_namespace(budget, world, self.world.as_ref())?

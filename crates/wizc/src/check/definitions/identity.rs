@@ -130,9 +130,9 @@ impl Retirement for Arc<Identity> {
     }
 }
 
-pub(crate) struct SourceModule<'a> {
-    pub(crate) ast: &'a crate::ast::Module,
-    pub(crate) text: &'a str,
+pub(crate) struct SourceModule<'ast> {
+    pub(crate) ast: &'ast crate::ast::Module,
+    pub(crate) text: &'ast str,
 }
 
 impl Retirement for SourceModule<'_> {
@@ -153,11 +153,11 @@ pub(in crate::check) struct DefinitionKeys {
     pub(in crate::check) effects: Vec<Arc<Identity>>,
 }
 
-pub(in crate::check) fn source_slice<'a>(
+pub(in crate::check) fn source_slice<'text>(
     budget: &dyn Budget,
-    text: &'a str,
+    text: &'text str,
     span: crate::span::Span,
-) -> Result<&'a str, CompilerError> {
+) -> Result<&'text str, CompilerError> {
     budget.work(1)?;
     text.get(span.start as usize..span.end as usize)
         .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
@@ -363,8 +363,8 @@ struct MappingValues<T: Copy + retire::FixedRetirement + Retirement> {
     capacity: u64,
 }
 
-struct MappingLease<'a, T: Copy + retire::FixedRetirement + Retirement> {
-    owner: &'a Mappings<T>,
+struct MappingLease<'owner, T: Copy + retire::FixedRetirement + Retirement> {
+    owner: &'owner Mappings<T>,
     value: Option<MappingValues<T>>,
 }
 

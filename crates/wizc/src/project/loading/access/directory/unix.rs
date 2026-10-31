@@ -1080,16 +1080,16 @@ fn invalid_directory_data() -> EntryError {
 }
 
 #[cfg(target_os = "macos")]
-struct AppleRecords<'a> {
-    request: &'a CompilerRequest,
-    scratch: &'a Scratch,
+struct AppleRecords<'request> {
+    request: &'request CompilerRequest,
+    scratch: &'request Scratch,
     remaining: usize,
     offset: usize,
 }
 
 #[cfg(target_os = "macos")]
-impl<'a> AppleRecords<'a> {
-    fn new(request: &'a CompilerRequest, scratch: &'a Scratch, count: usize) -> Self {
+impl<'request> AppleRecords<'request> {
+    fn new(request: &'request CompilerRequest, scratch: &'request Scratch, count: usize) -> Self {
         Self {
             request,
             scratch,
@@ -1098,7 +1098,7 @@ impl<'a> AppleRecords<'a> {
         }
     }
 
-    fn next(&mut self) -> Result<Option<&'a [u8]>, EntryError> {
+    fn next(&mut self) -> Result<Option<&'request [u8]>, EntryError> {
         if self.remaining == 0 {
             return Ok(None);
         }

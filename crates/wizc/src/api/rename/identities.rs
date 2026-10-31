@@ -18,11 +18,11 @@ use crate::naming::{NameClass, is_canonical_in};
 use crate::span::Span;
 
 impl Session {
-    pub(super) fn identity_name<'a>(
-        &'a self,
+    pub(super) fn identity_name<'session>(
+        &'session self,
         budget: &dyn Budget,
         identity: Identity,
-    ) -> Result<Option<(&'a str, NameClass)>, CompilerError> {
+    ) -> Result<Option<(&'session str, NameClass)>, CompilerError> {
         let world = &self.checked.world;
         budget.work(1)?;
         let value = match identity {
@@ -672,11 +672,11 @@ pub(super) fn resolve_effect(
     effect_lookup(budget, &world.effects, None, path)
 }
 
-pub(super) fn map_get<'a, V>(
+pub(super) fn map_get<'values, V>(
     budget: &dyn Budget,
-    values: &'a HashMap<String, V>,
+    values: &'values HashMap<String, V>,
     key: &str,
-) -> Result<Option<&'a V>, CompilerError> {
+) -> Result<Option<&'values V>, CompilerError> {
     budget.lookup(u64_len(budget, key.len())?)?;
     let value = values.get(key);
     budget.poll()?;

@@ -155,28 +155,28 @@ fn replace(budget: &dyn Budget, slot: &mut Formula, next: Formula) -> Result<boo
     Ok(changed)
 }
 
-enum Step<'a> {
-    Enter(&'a Ty),
+enum Step<'ty> {
+    Enter(&'ty Ty),
     Tuple(usize),
-    Apply(&'a Formula, usize),
+    Apply(&'ty Formula, usize),
 }
 
 #[derive(Default)]
-struct Walk<'a> {
-    pending: Vec<Step<'a>>,
+struct Walk<'pending> {
+    pending: Vec<Step<'pending>>,
     pending_capacity: u64,
     values: Vec<Formula>,
     value_capacity: u64,
 }
 
-impl<'a> Walk<'a> {
+impl<'pending> Walk<'pending> {
     fn new(budget: &dyn Budget) -> Result<Self> {
         budget.work(1)?;
         budget.nodes(1)?;
         admit(budget, 3, Self::default)
     }
 
-    fn step(&mut self, budget: &dyn Budget, make: impl FnOnce() -> Step<'a>) -> Result<()> {
+    fn step(&mut self, budget: &dyn Budget, make: impl FnOnce() -> Step<'pending>) -> Result<()> {
         budget.work(1)?;
         budget.nodes(1)?;
         let required = self

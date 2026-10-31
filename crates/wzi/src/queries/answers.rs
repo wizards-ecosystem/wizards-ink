@@ -148,10 +148,10 @@ pub(crate) fn prepare_query_answer<'request, R>(
 }
 
 #[derive(serde::Serialize)]
-struct FilesAnswer<'a> {
-    files: &'a [String],
+struct FilesAnswer<'files> {
+    files: &'files [String],
     #[serde(skip_serializing_if = "Option::is_none")]
-    workspace: Option<&'a str>,
+    workspace: Option<&'files str>,
 }
 
 #[derive(serde::Serialize)]
@@ -165,34 +165,34 @@ struct ClosedAnswer {
 }
 
 #[derive(serde::Serialize)]
-struct TypeAnswer<'a> {
+struct TypeAnswer<'ty> {
     #[serde(rename = "type")]
-    ty: &'a Option<String>,
+    ty: &'ty Option<String>,
 }
 
 #[derive(serde::Serialize)]
-struct ExpectedTypeAnswer<'a> {
-    expected_type: &'a Option<String>,
+struct ExpectedTypeAnswer<'expected_type> {
+    expected_type: &'expected_type Option<String>,
 }
 
 #[derive(serde::Serialize)]
-struct AllowedEffectsAnswer<'a> {
-    allowed_effects: &'a Option<Vec<String>>,
+struct AllowedEffectsAnswer<'allowed_effects> {
+    allowed_effects: &'allowed_effects Option<Vec<String>>,
 }
 
 #[derive(serde::Serialize)]
-struct FormattedAnswer<'a> {
-    text: &'a str,
+struct FormattedAnswer<'text> {
+    text: &'text str,
 }
 
 #[derive(serde::Serialize)]
-struct FormatDiagnosticsAnswer<'a> {
-    diagnostics: &'a [Diagnostic],
+struct FormatDiagnosticsAnswer<'diagnostics> {
+    diagnostics: &'diagnostics [Diagnostic],
 }
 
 #[derive(serde::Serialize)]
-struct ExplainAnswer<'a> {
-    code: &'a str,
+struct ExplainAnswer<'code> {
+    code: &'code str,
     explanation: Option<&'static str>,
 }
 

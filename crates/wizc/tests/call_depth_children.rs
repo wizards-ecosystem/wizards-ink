@@ -12,10 +12,10 @@ const SOURCE: &str =
     include_str!("fixtures/embedded/programs/guest_depth_vm/child-cleanup-failure-01.wzi");
 const OUTPUT: &str = "closed failing\nclosed waiting\nclosed root\n";
 
-struct Backend<'a> {
-    program: &'a Program,
+struct Backend<'program> {
+    program: &'program Program,
     #[cfg(not(target_family = "wasm"))]
-    native: Option<&'a wizc::native::NativeProgram>,
+    native: Option<&'program wizc::native::NativeProgram>,
 }
 
 fn profile(max_call_depth: u32) -> ExecutionProfile {
@@ -50,7 +50,11 @@ fn run(
     prepared
 }
 
-fn limit<'a>(failure: &'a Panic, program: &Program, name: &str) -> &'a ResourceLimit {
+fn limit<'failure>(
+    failure: &'failure Panic,
+    program: &Program,
+    name: &str,
+) -> &'failure ResourceLimit {
     let FailureCause::ResourceLimit(limit) = &failure.cause else {
         panic!("expected a resource limit: {failure:?}");
     };

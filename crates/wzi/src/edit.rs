@@ -9,8 +9,8 @@ pub(super) struct CommitChange {
     pub(super) source: String,
 }
 
-struct StagedChange<'a> {
-    change: &'a CommitChange,
+struct StagedChange<'change> {
+    change: &'change CommitChange,
     source: same_file::Handle,
     old_parent: DirectoryClaim,
     new_parent: DirectoryClaim,

@@ -10,7 +10,7 @@ use crate::span::Span;
 mod tests;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct BorrowedName<'a>(&'a str);
+struct BorrowedName<'text>(&'text str);
 
 impl Retirement for BorrowedName<'_> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> CheckResult<u64> {

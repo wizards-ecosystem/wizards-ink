@@ -77,10 +77,10 @@ pub(in crate::check) fn nonescaping_params_in(
     Ok(found.finish())
 }
 
-struct Walk<'a> {
-    budget: &'a dyn Budget,
-    module: &'a ast::Module,
-    name: &'a str,
+struct Walk<'budget> {
+    budget: &'budget dyn Budget,
+    module: &'budget ast::Module,
+    name: &'budget str,
     escapes: bool,
 }
 
@@ -308,11 +308,11 @@ impl Walk<'_> {
     }
 }
 
-fn plain_binder_name<'a>(
+fn plain_binder_name<'module>(
     budget: &dyn Budget,
-    module: &'a ast::Module,
+    module: &'module ast::Module,
     pat: PatId,
-) -> Result<Option<&'a str>, CompilerError> {
+) -> Result<Option<&'module str>, CompilerError> {
     budget.work(1)?;
     Ok(match &module.pat(pat).kind {
         PatKind::Path {
@@ -323,13 +323,13 @@ fn plain_binder_name<'a>(
     })
 }
 
-struct Pending<'a, T> {
-    budget: &'a dyn Budget,
+struct Pending<'budget, T> {
+    budget: &'budget dyn Budget,
     values: TransferredVec<T>,
 }
 
-impl<'a, T: Publication> Pending<'a, T> {
-    fn new(budget: &'a dyn Budget) -> Result<Self, CompilerError> {
+impl<'budget, T: Publication> Pending<'budget, T> {
+    fn new(budget: &'budget dyn Budget) -> Result<Self, CompilerError> {
         Ok(Self {
             budget,
             values: TransferredVec::new(budget)?,

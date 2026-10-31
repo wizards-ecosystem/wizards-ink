@@ -21,14 +21,14 @@ pub(super) struct ResourceShapes {
     enums: Vec<Formula>,
 }
 
-enum Step<'a> {
-    Visit(&'a Ty),
+enum Step<'ty> {
+    Visit(&'ty Ty),
     Merge { count: usize, direct: bool },
 }
 
 #[derive(Default)]
-struct Walk<'a> {
-    steps: Vec<Step<'a>>,
+struct Walk<'steps> {
+    steps: Vec<Step<'steps>>,
     step_capacity: u64,
     values: Vec<Formula>,
     value_capacity: u64,
@@ -203,11 +203,11 @@ impl ResourceShapes {
     }
 }
 
-impl<'a> Walk<'a> {
+impl<'steps> Walk<'steps> {
     fn step<M: Producer>(
         &mut self,
         meter: &M,
-        make: impl FnOnce() -> Step<'a>,
+        make: impl FnOnce() -> Step<'steps>,
     ) -> Result<(), M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
@@ -229,7 +229,7 @@ impl<'a> Walk<'a> {
     fn expand<M: Producer>(
         &mut self,
         formula: &Formula,
-        args: &'a [Ty],
+        args: &'steps [Ty],
         meter: &M,
     ) -> Result<(), M::Error> {
         meter.work(1)?;

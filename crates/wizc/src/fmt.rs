@@ -212,12 +212,12 @@ struct Piece {
     blank_before: bool,
 }
 
-struct Builder<'a> {
-    meter: &'a dyn Budget,
-    source: &'a str,
-    lexed: &'a Lexed,
-    tree: &'a SyntaxTree,
-    arena: Arena<'a>,
+struct Builder<'meter> {
+    meter: &'meter dyn Budget,
+    source: &'meter str,
+    lexed: &'meter Lexed,
+    tree: &'meter SyntaxTree,
+    arena: Arena<'meter>,
     cursor: usize,
     emitted_any: bool,
     /// Whether soft layout inside a string hole has to fit on one line.
@@ -225,16 +225,16 @@ struct Builder<'a> {
     /// Most hole expressions are rendered flat. Match arms use commas there;
     /// multi-statement blocks keep the newlines required by their grammar.
     in_hole: bool,
-    pending: Buffer<walk::Continuation<'a>>,
+    pending: Buffer<walk::Continuation<'meter>>,
     completed: Buffer<walk::Built>,
 }
 
-impl<'a> Builder<'a> {
+impl<'meter> Builder<'meter> {
     fn kind(&self, index: usize) -> T {
         self.lexed.tokens[index].kind
     }
 
-    fn token_text(&self, index: usize) -> &'a str {
+    fn token_text(&self, index: usize) -> &'meter str {
         self.lexed.tokens[index].span.text(self.source)
     }
 

@@ -30,17 +30,17 @@ pub struct TextEdit {
 }
 
 #[derive(Default)]
-pub(crate) struct EditSelection<'a> {
-    values: Vec<&'a TextEdit>,
+pub(crate) struct EditSelection<'values> {
+    values: Vec<&'values TextEdit>,
     capacity: u64,
     owner: Option<Prepaid<()>>,
 }
 
-impl<'a> EditSelection<'a> {
+impl<'values> EditSelection<'values> {
     pub(crate) fn push(
         &mut self,
         request: &CompilerRequest,
-        edit: &'a TextEdit,
+        edit: &'values TextEdit,
     ) -> Result<(), CompilerError> {
         if self.owner.is_none() {
             self.owner = Some(RetirementPermit::new(request.control(), 1)?.create(|| ()));
@@ -503,9 +503,9 @@ fn partition_index<T>(
 
 /// One file, prepared to render diagnostics against.
 #[derive(Debug)]
-pub struct Source<'a> {
-    path: &'a str,
-    text: &'a str,
+pub struct Source<'path> {
+    path: &'path str,
+    text: &'path str,
     index: SourceIndex,
 }
 
@@ -515,9 +515,9 @@ pub struct Source<'a> {
 /// publishing the request that created this handle.
 #[must_use = "retire the prepared source before publishing its compiler request"]
 #[derive(Debug)]
-pub struct SourceWithRequest<'r, 'a> {
-    request: &'r CompilerRequest,
-    source: Source<'a>,
+pub struct SourceWithRequest<'request, 'source> {
+    request: &'request CompilerRequest,
+    source: Source<'source>,
 }
 
 #[derive(Debug)]
@@ -557,8 +557,8 @@ impl From<fmt::Error> for RenderError {
     }
 }
 
-impl<'a> Source<'a> {
-    pub fn new(path: &'a str, text: &'a str) -> Result<Self, CompilerError> {
+impl<'path> Source<'path> {
+    pub fn new(path: &'path str, text: &'path str) -> Result<Self, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
         let source = Self::new_controlled(request.control(), path, text)?;
         source.index.charge_retirement_walk(request.control())?;
@@ -566,11 +566,11 @@ impl<'a> Source<'a> {
         Ok(source)
     }
 
-    pub fn new_with_request<'r>(
-        request: &'r CompilerRequest,
-        path: &'a str,
-        text: &'a str,
-    ) -> Result<SourceWithRequest<'r, 'a>, CompilerError> {
+    pub fn new_with_request<'request>(
+        request: &'request CompilerRequest,
+        path: &'path str,
+        text: &'path str,
+    ) -> Result<SourceWithRequest<'request, 'path>, CompilerError> {
         let source = Self::new_controlled(request.control(), path, text)?;
         request.poll()?;
         Ok(SourceWithRequest { request, source })
@@ -578,8 +578,8 @@ impl<'a> Source<'a> {
 
     fn new_controlled(
         budget: &dyn Budget,
-        path: &'a str,
-        text: &'a str,
+        path: &'path str,
+        text: &'path str,
     ) -> Result<Self, CompilerError> {
         Ok(Self {
             path,
@@ -825,11 +825,11 @@ impl Excerpt {
     }
 }
 
-fn line_text_with_budget<'a>(
+fn line_text_with_budget<'source>(
     budget: &dyn Budget,
-    source: &'a str,
+    source: &'source str,
     range: Range<u32>,
-) -> Result<&'a str, CompilerError> {
+) -> Result<&'source str, CompilerError> {
     let start = usize::try_from(range.start).map_err(|_| budget.overflow_error())?;
     let mut end = usize::try_from(range.end).map_err(|_| budget.overflow_error())?;
     if start > end || end > source.len() {

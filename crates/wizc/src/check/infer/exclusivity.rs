@@ -33,17 +33,17 @@ enum Access {
     Path(ExprId),
 }
 
-pub(super) struct Exclusivity<'a> {
-    budget: &'a dyn Budget,
-    ast: &'a ast::Module,
-    tables: &'a ModuleTables,
+pub(super) struct Exclusivity<'budget> {
+    budget: &'budget dyn Budget,
+    ast: &'budget ast::Module,
+    tables: &'budget ModuleTables,
 }
 
-impl<'a> Exclusivity<'a> {
+impl<'budget> Exclusivity<'budget> {
     pub(super) fn new(
-        budget: &'a dyn Budget,
-        ast: &'a ast::Module,
-        tables: &'a ModuleTables,
+        budget: &'budget dyn Budget,
+        ast: &'budget ast::Module,
+        tables: &'budget ModuleTables,
     ) -> Self {
         Self {
             budget,

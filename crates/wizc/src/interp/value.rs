@@ -984,9 +984,9 @@ pub(crate) fn cleanup_values(values: Vec<Value>, world: &World) -> VecDeque<(FnI
     leaves
 }
 
-fn push_children<'a>(
+fn push_children<'values>(
     work: &mut Vec<(Value, Vec<Vec<u32>>)>,
-    values: impl Iterator<Item = &'a Value>,
+    values: impl Iterator<Item = &'values Value>,
     moved: &[Vec<u32>],
 ) {
     for (index, value) in values.enumerate() {
@@ -1081,13 +1081,13 @@ pub fn compare_values(desc: EnumId, a: &Value, b: &Value) -> Ordering {
     // sequences that agree elementwise are ordered by how many elements they
     // have, and that comparison happens *after* the elements, so it is pushed
     // first.
-    enum Step<'v> {
-        Pair(&'v Value, &'v Value),
+    enum Step<'value> {
+        Pair(&'value Value, &'value Value),
         Lengths(usize, usize),
     }
     /// Reversed, because a stack pops backwards and the leftmost difference is
     /// the one that decides.
-    fn push_sequence<'v>(work: &mut Vec<Step<'v>>, xs: &'v [Value], ys: &'v [Value]) {
+    fn push_sequence<'work>(work: &mut Vec<Step<'work>>, xs: &'work [Value], ys: &'work [Value]) {
         work.push(Step::Lengths(xs.len(), ys.len()));
         for (x, y) in xs.iter().zip(ys).rev() {
             work.push(Step::Pair(x, y));

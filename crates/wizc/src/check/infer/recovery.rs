@@ -18,10 +18,10 @@ pub(super) struct Recovered {
     pub(super) uses: HashSet<Span>,
 }
 
-pub(super) struct Recovery<'a> {
-    budget: &'a dyn Budget,
-    world: &'a World,
-    ast: &'a ast::Module,
+pub(super) struct Recovery<'budget> {
+    budget: &'budget dyn Budget,
+    world: &'budget World,
+    ast: &'budget ast::Module,
     module_id: ModuleId,
     inputs: Vec<(ExprId, bool)>,
     input_capacity: u64,
@@ -51,12 +51,12 @@ fn mark(budget: &dyn Budget, count: &mut usize, missing: bool) -> CheckResult<()
     Ok(())
 }
 
-impl<'a> Recovery<'a> {
+impl<'budget> Recovery<'budget> {
     pub(super) fn new(
-        budget: &'a dyn Budget,
-        world: &'a World,
+        budget: &'budget dyn Budget,
+        world: &'budget World,
         module_id: ModuleId,
-        ast: &'a ast::Module,
+        ast: &'budget ast::Module,
     ) -> Self {
         Self {
             budget,
@@ -105,13 +105,13 @@ enum PatternRole {
     Match,
 }
 
-enum Step<'a> {
+enum Step<'stmt> {
     Expr(ExprId),
-    Stmt(&'a ast::Stmt),
+    Stmt(&'stmt ast::Stmt),
     Scope,
     ExitScope,
     Bind(PatId, PatternRole),
-    MethodArgs(ExprId, &'a [ast::Arg]),
+    MethodArgs(ExprId, &'stmt [ast::Arg]),
     RecordMethod(ExprId, usize),
 }
 

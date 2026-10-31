@@ -9,7 +9,7 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(root().join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
 }
 
-fn block<'a>(text: &'a str, name: &str) -> &'a str {
+fn block<'text>(text: &'text str, name: &str) -> &'text str {
     let start = format!("<!-- {name}:start -->");
     let end = format!("<!-- {name}:end -->");
     let (_, tail) = text

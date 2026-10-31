@@ -908,12 +908,12 @@ fn same_ty(budget: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, Compile
     })
 }
 
-fn schedule_ty_pairs<'a>(
+fn schedule_ty_pairs<'pending>(
     budget: &dyn Budget,
-    pending: &mut Vec<(&'a Ty, &'a Ty)>,
+    pending: &mut Vec<(&'pending Ty, &'pending Ty)>,
     capacity: &mut u64,
-    before: &'a [Ty],
-    after: &'a [Ty],
+    before: &'pending [Ty],
+    after: &'pending [Ty],
 ) -> Result<bool, CompilerError> {
     if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);

@@ -1,6 +1,7 @@
 use super::*;
 
-pub(super) type Continuation<'a> = Box<dyn FnOnce(&mut Builder<'a>) -> FResult<()> + 'a>;
+pub(super) type Continuation<'builder> =
+    Box<dyn FnOnce(&mut Builder<'builder>) -> FResult<()> + 'builder>;
 
 pub(super) enum Built {
     Doc(DocId),
@@ -102,7 +103,7 @@ pub(super) struct LoopState {
     pub(super) flush_next: bool,
 }
 
-impl<'a> Builder<'a> {
+impl<'meter> Builder<'meter> {
     pub(super) fn walk(&mut self, node: NodeId, emit: Emit) -> FResult<DocId> {
         Ok({
             #[cfg(feature = "stack-profile")]
@@ -219,7 +220,7 @@ impl<'a> Builder<'a> {
 
     pub(super) fn later(
         &mut self,
-        next: impl FnOnce(&mut Self) -> FResult<()> + 'a,
+        next: impl FnOnce(&mut Self) -> FResult<()> + 'meter,
     ) -> FResult<()> {
         self.meter.nodes(1)?;
         let required = self

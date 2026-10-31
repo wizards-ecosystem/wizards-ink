@@ -66,7 +66,7 @@ fn query_owned_text_has_exact_and_partial_cancellation_boundaries() {
     );
     assert_eq!(no_owner.try_publish(), Err(error));
 
-    struct CancelAfterText<'a>(&'a CompilerRequest);
+    struct CancelAfterText<'request>(&'request CompilerRequest);
 
     impl fmt::Display for CancelAfterText<'_> {
         fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

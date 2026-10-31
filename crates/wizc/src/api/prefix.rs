@@ -107,9 +107,9 @@ enum Slot {
 
 /// A completed plan: each slot's text, `None` for a match arm the match does
 /// not need, and the `let _ =` uses each block owes its prefix bindings.
-struct Filled<'a> {
-    values: &'a [Option<String>],
-    uses: &'a [(usize, String)],
+struct Filled<'values> {
+    values: &'values [Option<String>],
+    uses: &'values [(usize, String)],
 }
 
 const ARM: &str = "_ => ";
@@ -927,14 +927,14 @@ fn render(
     Ok((writer.text.into_inner(), writer.slots))
 }
 
-struct Writer<'a> {
-    meter: &'a dyn Budget,
+struct Writer<'meter> {
+    meter: &'meter dyn Budget,
     offset: u32,
     text: OwnedText,
     written: usize,
     slots: Vec<u32>,
     capacity: u64,
-    filled: Option<Filled<'a>>,
+    filled: Option<Filled<'meter>>,
 }
 
 impl Writer<'_> {
@@ -1187,11 +1187,11 @@ fn operand_at(
 }
 
 /// The published block whose `{` is at `at`.
-fn block_at<'a>(
+fn block_at<'ast>(
     budget: &dyn Budget,
-    ast: &'a ast::Module,
+    ast: &'ast ast::Module,
     at: u32,
-) -> Result<Option<(ExprId, &'a ast::Block)>, CompilerError> {
+) -> Result<Option<(ExprId, &'ast ast::Block)>, CompilerError> {
     for (item, expr) in ast.exprs.iter().enumerate() {
         budget.work(1)?;
         if let ast::ExprKind::Block(block) = &expr.kind
@@ -1205,11 +1205,11 @@ fn block_at<'a>(
 }
 
 /// The published `match` whose arms open at `at`.
-fn match_at<'a>(
+fn match_at<'ast>(
     budget: &dyn Budget,
-    ast: &'a ast::Module,
+    ast: &'ast ast::Module,
     at: u32,
-) -> Result<Option<(ExprId, &'a [ast::MatchArm])>, CompilerError> {
+) -> Result<Option<(ExprId, &'ast [ast::MatchArm])>, CompilerError> {
     let mut best: Option<(ExprId, &[ast::MatchArm], u32)> = None;
     for (item, expr) in ast.exprs.iter().enumerate() {
         budget.work(1)?;

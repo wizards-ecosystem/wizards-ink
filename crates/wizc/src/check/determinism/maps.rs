@@ -1,11 +1,11 @@
 use super::driver::{Frame, MapState, Traversal};
 use super::*;
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     pub(super) fn start_map(
         &mut self,
         expr: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.defer(
             self.budget,
@@ -21,7 +21,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn next_map_entry(
         &mut self,
         state: MapState,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let ExprKind::MapLit(items) = &self.ast(work.module).expr(state.expr).kind else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
@@ -47,7 +47,7 @@ impl<'a> Checker<'a, '_> {
         state: MapState,
         key_expr: ExprId,
         value_expr: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let key = self.index_key(work.module, key_expr);
         let projected =
@@ -70,9 +70,9 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_map_value(
         &mut self,
         state: MapState,
-        key: IndexKey<'a>,
+        key: IndexKey<'budget>,
         value_expr: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let mut found = state.found;
         let stored = work.value;
@@ -127,7 +127,7 @@ impl<'a> Checker<'a, '_> {
         current: MapListId,
         at: Site,
         found: ValueId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let Some((key, ty, stored, parent)) = self.workspace.map_entry(current) else {
             work.value = found;

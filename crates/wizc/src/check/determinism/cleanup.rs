@@ -1,11 +1,11 @@
 use super::driver::Traversal;
 use super::*;
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_cleanup(
         &mut self,
         at: Span,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
         self.budget.lookup(8)?;
@@ -74,7 +74,7 @@ impl<'a> Checker<'a, '_> {
         at: Span,
         unwind: bool,
         index: usize,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(8)?;
         let drop = if unwind {
@@ -111,7 +111,7 @@ impl<'a> Checker<'a, '_> {
         ty: Ty,
         stored: ValueId,
         moved: &[Vec<u32>],
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let cleanup_params = self.world.cleanup_params_in(self.budget, &ty)?;
         let unresolved = !cleanup_params.is_empty();
@@ -162,7 +162,7 @@ impl<'a> Checker<'a, '_> {
     fn cleanup_type_args(
         &mut self,
         close: FnId,
-        actual: TypeRef<'a>,
+        actual: TypeRef<'budget>,
     ) -> Result<Segment, CompilerError> {
         let info = self.world.fn_info(close);
         let start = self.workspace.begin_types();

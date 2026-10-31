@@ -12,9 +12,9 @@ use crate::compiler_control::materialize::{
 };
 
 impl Projection<'_, '_> {
-    fn function_ty<'a>(
+    fn function_ty<'params>(
         &self,
-        params: impl IntoIterator<Item = &'a Ty>,
+        params: impl IntoIterator<Item = &'params Ty>,
         ret: &Ty,
         row: Row,
     ) -> Result<Ty, CompilerError> {

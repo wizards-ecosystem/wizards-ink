@@ -568,11 +568,11 @@ impl Scope {
 /// The result count below which a scope does not look for settled results.
 const SETTLE_FLOOR: usize = 16;
 
-pub struct Vm<'a> {
+pub struct Vm<'program> {
     /// Declared first so it drops first: what the machine's own fields
     /// retire afterwards is freed, since no instruction runs again.
     _running: heap::RunningMachine,
-    program: &'a Program,
+    program: &'program Program,
     ownership: Vec<super::memory::OwnershipFlow>,
     coverage: Option<super::coverage::Collector>,
     observed_dispatch: Option<super::coverage::CodeAnchor>,
@@ -583,8 +583,8 @@ pub struct Vm<'a> {
     /// Coverage or separations need the instrumented dispatch.
     instrumented: bool,
     matrix_control: Option<super::fault_matrix::Control>,
-    checked: &'a Checked,
-    driver: super::coverage::Driver<'a>,
+    checked: &'program Checked,
+    driver: super::coverage::Driver<'program>,
     consts: Vec<Option<Value>>,
     /// Each program string's rooted literal, resolved by its first load.
     literals: Vec<Option<Value>>,
@@ -616,7 +616,7 @@ pub struct Vm<'a> {
     global_exit: Option<Box<Panic>>,
     global_suppressed: Vec<Panic>,
     #[cfg(not(target_family = "wasm"))]
-    native: Option<&'a crate::native::NativeProgram>,
+    native: Option<&'program crate::native::NativeProgram>,
     /// Declared last so it drops last: every other field drops while it is the
     /// active heap task and defers its remainder into this task's queue.
     teardown: Teardown,
@@ -654,19 +654,19 @@ impl Drop for Vm<'_> {
     }
 }
 
-impl<'a> Vm<'a> {
+impl<'program> Vm<'program> {
     pub fn new(
-        program: &'a Program,
-        checked: &'a Checked,
-        driver: &'a mut dyn crate::runtime::RuntimeDriver,
+        program: &'program Program,
+        checked: &'program Checked,
+        driver: &'program mut dyn crate::runtime::RuntimeDriver,
     ) -> Result<Self, crate::interp::ExecutionError> {
         Self::new_with_profile(program, checked, driver, ExecutionProfile::default())
     }
 
     pub fn new_with_profile(
-        program: &'a Program,
-        checked: &'a Checked,
-        driver: &'a mut dyn crate::runtime::RuntimeDriver,
+        program: &'program Program,
+        checked: &'program Checked,
+        driver: &'program mut dyn crate::runtime::RuntimeDriver,
         profile: ExecutionProfile,
     ) -> Result<Self, crate::interp::ExecutionError> {
         if !program.belongs_to(checked) {
@@ -679,9 +679,9 @@ impl<'a> Vm<'a> {
     }
 
     fn new_validated_with_profile(
-        program: &'a Program,
-        checked: &'a Checked,
-        driver: &'a mut dyn crate::runtime::RuntimeDriver,
+        program: &'program Program,
+        checked: &'program Checked,
+        driver: &'program mut dyn crate::runtime::RuntimeDriver,
         profile: ExecutionProfile,
     ) -> Self {
         let root_heap = TaskContext::new(true);
@@ -760,10 +760,10 @@ impl<'a> Vm<'a> {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn new_native(
-        program: &'a Program,
-        checked: &'a Checked,
-        driver: &'a mut dyn crate::runtime::RuntimeDriver,
-        native: &'a crate::native::NativeProgram,
+        program: &'program Program,
+        checked: &'program Checked,
+        driver: &'program mut dyn crate::runtime::RuntimeDriver,
+        native: &'program crate::native::NativeProgram,
     ) -> Result<Self, crate::interp::ExecutionError> {
         Self::new_native_with_profile(
             program,
@@ -776,10 +776,10 @@ impl<'a> Vm<'a> {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn new_native_with_profile(
-        program: &'a Program,
-        checked: &'a Checked,
-        driver: &'a mut dyn crate::runtime::RuntimeDriver,
-        native: &'a crate::native::NativeProgram,
+        program: &'program Program,
+        checked: &'program Checked,
+        driver: &'program mut dyn crate::runtime::RuntimeDriver,
+        native: &'program crate::native::NativeProgram,
         profile: ExecutionProfile,
     ) -> Result<Self, crate::interp::ExecutionError> {
         if !native.belongs_to(program) {

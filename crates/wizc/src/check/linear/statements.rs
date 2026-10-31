@@ -1,8 +1,12 @@
 use super::driver::{Frame, Use, Work};
 use super::*;
 
-impl<'a> Walk<'a> {
-    pub(super) fn start_stmt(&mut self, stmt: &'a ast::Stmt, work: &mut Work<'a>) -> Result<()> {
+impl<'budget> Walk<'budget> {
+    pub(super) fn start_stmt(
+        &mut self,
+        stmt: &'budget ast::Stmt,
+        work: &mut Work<'budget>,
+    ) -> Result<()> {
         match &stmt.kind {
             StmtKind::RejectedFunction(_) => {}
             StmtKind::Let { target, value, .. } => {
@@ -58,7 +62,7 @@ impl<'a> Walk<'a> {
         target: ExprId,
         gives_linear: bool,
         source: Option<(ExprId, Path)>,
-        work: &mut Work<'a>,
+        work: &mut Work<'budget>,
     ) -> Result<()> {
         self.check_comparison_mutation(target)?;
         let span = self.expr_span(target)?;

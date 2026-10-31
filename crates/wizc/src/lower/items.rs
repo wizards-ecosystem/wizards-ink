@@ -483,9 +483,9 @@ impl Lowerer<'_, '_, '_> {
     }
 
     /// Two fields a format would write under one name.
-    fn check_external_names<'n>(
+    fn check_external_names<'fields>(
         &mut self,
-        fields: impl Iterator<Item = (&'n Name, &'n Option<Name>)> + Clone,
+        fields: impl Iterator<Item = (&'fields Name, &'fields Option<Name>)> + Clone,
     ) -> Result<(), CompilerError> {
         for (index, (name, external)) in fields.clone().enumerate() {
             let written = external.as_ref().unwrap_or(name);

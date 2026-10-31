@@ -130,7 +130,10 @@ impl Retirement for BodyEffects {
     }
 }
 
-fn module_ast<'a>(modules: &'a [(String, &'a ast::Module)], module: ModuleId) -> &'a ast::Module {
+fn module_ast<'modules>(
+    modules: &'modules [(String, &'modules ast::Module)],
+    module: ModuleId,
+) -> &'modules ast::Module {
     modules[module.0 as usize - world::STD_MODULES].1
 }
 

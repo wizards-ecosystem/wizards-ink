@@ -16,10 +16,10 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-fn first_enabled<'a>(
+fn first_enabled<'entries>(
     budget: &dyn Budget,
-    entries: impl IntoIterator<Item = (&'a str, bool)>,
-) -> CheckResult<Option<&'a str>> {
+    entries: impl IntoIterator<Item = (&'entries str, bool)>,
+) -> CheckResult<Option<&'entries str>> {
     let candidates = BorrowedCandidates::collect(budget, |candidates| {
         for (name, enabled) in entries {
             candidates.push_candidate(budget, name, 0, enabled)?;

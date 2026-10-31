@@ -21,8 +21,8 @@ impl Sink for Vec<ExprId> {
     }
 }
 
-struct Controlled<'a> {
-    budget: &'a dyn Budget,
+struct Controlled<'budget> {
+    budget: &'budget dyn Budget,
     values: Vec<ExprId>,
     capacity: u64,
 }
@@ -115,8 +115,8 @@ impl Module {
         budget: &dyn Budget,
         expr: ExprId,
     ) -> Result<bool, CompilerError> {
-        struct Checked<'a> {
-            budget: &'a dyn Budget,
+        struct Checked<'budget> {
+            budget: &'budget dyn Budget,
             parent: ExprId,
             valid: bool,
         }

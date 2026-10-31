@@ -86,23 +86,27 @@ impl CandidateInput {
     }
 }
 
-type CandidatesDone<'a> = Box<
-    dyn FnOnce(&mut Checker<'a>, &mut Walk<'a>, Vec<(CallTarget, ProbeOutcome)>) -> CheckResult<()>
-        + 'a,
+type CandidatesDone<'checker> = Box<
+    dyn FnOnce(
+            &mut Checker<'checker>,
+            &mut Walk<'checker>,
+            Vec<(CallTarget, ProbeOutcome)>,
+        ) -> CheckResult<()>
+        + 'checker,
 >;
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     pub(super) fn candidates(
         &mut self,
         input: CandidateInput,
         targets: Vec<CallTarget>,
         stop_on_possible: bool,
         finish: impl FnOnce(
-            &mut Checker<'a>,
+            &mut Checker<'budget>,
             &mut Self,
             Vec<(CallTarget, ProbeOutcome)>,
         ) -> CheckResult<()>
-        + 'a,
+        + 'budget,
     ) -> CheckResult<()> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
@@ -125,7 +129,7 @@ impl<'a> Walk<'a> {
         stop_on_possible: bool,
         mut results: Vec<(CallTarget, ProbeOutcome)>,
         mut capacity: u64,
-        finish: CandidatesDone<'a>,
+        finish: CandidatesDone<'budget>,
     ) -> CheckResult<()> {
         self.budget.work(1)?;
         let Some(target) = targets.next() else {
@@ -176,12 +180,13 @@ impl<'a> Walk<'a> {
 
     pub(super) fn direct_fallback(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         input: CandidateInput,
         name: String,
         known_first: Ty,
         found: &UfcsCandidates,
-        finish: impl FnOnce(&mut Checker<'a>, &mut Self, UfcsSelection) -> CheckResult<()> + 'a,
+        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, UfcsSelection) -> CheckResult<()>
+        + 'budget,
     ) -> CheckResult<()> {
         let selected = found.selection();
         if found.is_empty() || !checker.is_resolved(&known_first)? {
@@ -280,7 +285,7 @@ impl<'a> Walk<'a> {
 
     pub(super) fn transaction(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         enabled: bool,
     ) -> CheckResult<Scope> {
         let scope = self.reserve_transaction()?;
@@ -294,7 +299,7 @@ impl<'a> Walk<'a> {
 
     pub(super) fn start_transaction(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         enabled: bool,
     ) -> CheckResult<Scope> {
         let scope = self.reserve_transaction()?;
@@ -303,7 +308,7 @@ impl<'a> Walk<'a> {
         Ok(scope)
     }
 
-    fn current_transaction(&mut self, scope: Scope) -> &mut Transaction<'a> {
+    fn current_transaction(&mut self, scope: Scope) -> &mut Transaction<'budget> {
         assert_eq!(
             self.transactions.len(),
             scope.0 + 1,
@@ -316,15 +321,23 @@ impl<'a> Walk<'a> {
     pub(super) fn transaction_open(&mut self, scope: Scope) -> bool {
         self.current_transaction(scope).is_open()
     }
-    pub(super) fn rollback(&mut self, checker: &mut Checker<'a>, scope: Scope) -> CheckResult<()> {
+    pub(super) fn rollback(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        scope: Scope,
+    ) -> CheckResult<()> {
         self.current_transaction(scope).rollback(checker)
     }
-    pub(super) fn commit(&mut self, checker: &mut Checker<'a>, scope: Scope) -> CheckResult<()> {
+    pub(super) fn commit(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        scope: Scope,
+    ) -> CheckResult<()> {
         self.current_transaction(scope).commit(checker)
     }
     pub(super) fn end_transaction(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         scope: Scope,
     ) -> CheckResult<()> {
         self.rollback(checker, scope)?;
@@ -335,8 +348,8 @@ impl<'a> Walk<'a> {
 
     pub(super) fn probe(
         &mut self,
-        check: impl FnOnce(&mut Self) -> CheckResult<()> + 'a,
-        finish: impl FnOnce(&mut Checker<'a>, &mut Self, ProbeOutcome) -> CheckResult<()> + 'a,
+        check: impl FnOnce(&mut Self) -> CheckResult<()> + 'budget,
+        finish: impl FnOnce(&mut Checker<'budget>, &mut Self, ProbeOutcome) -> CheckResult<()> + 'budget,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let scope = walk.reserve_transaction()?;

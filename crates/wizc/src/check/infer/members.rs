@@ -865,12 +865,12 @@ fn declared_type(
     Ok(world.declared_type(module, name))
 }
 
-fn enum_qualifier_in<'a>(
+fn enum_qualifier_in<'world>(
     budget: &dyn Budget,
-    world: &'a World,
+    world: &'world World,
     module: ModuleId,
     enm: EnumId,
-) -> CheckResult<&'a str> {
+) -> CheckResult<&'world str> {
     budget.work(1)?;
     let names = BorrowedCandidates::collect(budget, |names| {
         for (name, definition) in &world.module(module).types {

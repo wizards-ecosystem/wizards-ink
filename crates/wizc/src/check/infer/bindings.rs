@@ -4,9 +4,9 @@ use crate::compiler_control::materialize::{Prepaid, RetirementPermit, text_eq};
 
 pub(super) type LocalLookup = (NameRes, Ty, bool, bool);
 
-struct BindingSpec<'a> {
-    name: &'a str,
-    ty: BindingTy<'a>,
+struct BindingSpec<'name> {
+    name: &'name str,
+    ty: BindingTy<'name>,
     decl: Span,
     visible_from: u32,
     over: Span,
@@ -14,8 +14,8 @@ struct BindingSpec<'a> {
     is_param: bool,
 }
 
-enum BindingTy<'a> {
-    Copy(&'a Ty),
+enum BindingTy<'ty> {
+    Copy(&'ty Ty),
     Transfer(Ty),
 }
 

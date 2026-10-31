@@ -89,12 +89,12 @@ pub(super) fn definition_location(
     })
 }
 
-pub(super) fn completion_items<'a>(
+pub(super) fn completion_items<'symbols>(
     request: &CompilerRequest,
-    symbols: &'a [Symbol],
+    symbols: &'symbols [Symbol],
     ranked: &[Fit],
     capabilities: ClientCapabilities,
-) -> Result<Vec<CompletionItem<'a>>, QueryError> {
+) -> Result<Vec<CompletionItem<'symbols>>, QueryError> {
     request.work(1)?;
     admit_scalar_collection_owner(request)?;
     let mut ranks = HashMap::new();
@@ -361,12 +361,12 @@ fn whole_file(
     Ok(Some(Range::from_points(start, end)))
 }
 
-pub(super) fn formatted_edit<'a>(
+pub(super) fn formatted_edit<'text>(
     request: &CompilerRequest,
     service: &Service,
     path: &str,
-    text: &'a str,
-) -> Result<TextEdit<'a>, QueryError> {
+    text: &'text str,
+) -> Result<TextEdit<'text>, QueryError> {
     let range = whole_file(request, service, path)?.ok_or_else(|| {
         request_error(
             request,
@@ -449,11 +449,11 @@ pub(super) fn member_context(
         .map_err(QueryError::from)
 }
 
-pub(super) fn selected_position<'a>(
+pub(super) fn selected_position<'service>(
     request: &CompilerRequest,
-    service: &'a Service,
+    service: &'service Service,
     position: &LspPosition,
-) -> Result<(&'a wizc::api::Session, u32), QueryError> {
+) -> Result<(&'service wizc::api::Session, u32), QueryError> {
     let session = service.for_file_with_request(request, &position.path)?;
     let positions = session
         .view()
@@ -492,14 +492,14 @@ pub(super) fn rename_at(
         .map_err(|failure| crate::queries::rename_query_error(request, failure))
 }
 
-pub(super) fn workspace_edit<'a>(
+pub(super) fn workspace_edit<'change>(
     request: &CompilerRequest,
     service: &Service,
     versions: &HashMap<String, i64>,
     document_uris: &HashMap<String, String>,
     capabilities: ClientCapabilities,
-    change: &'a WorkspaceChange,
-) -> Result<WorkspaceEdit<'a>, QueryError> {
+    change: &'change WorkspaceChange,
+) -> Result<WorkspaceEdit<'change>, QueryError> {
     request.work(1)?;
     if !change.renames.is_empty() && !capabilities.rename_files {
         return Err(request_error(

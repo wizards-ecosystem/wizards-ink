@@ -127,7 +127,7 @@ pub(super) fn script(parts: &[&[Value]]) -> Vec<Value> {
     all
 }
 
-pub(super) fn publishes<'a>(out: &'a [Value], path: &str) -> Option<&'a Value> {
+pub(super) fn publishes<'out>(out: &'out [Value], path: &str) -> Option<&'out Value> {
     out.iter().rfind(|m| {
         m["method"] == json!("textDocument/publishDiagnostics")
             && m["params"]["uri"]

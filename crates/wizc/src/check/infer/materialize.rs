@@ -179,9 +179,9 @@ pub(super) fn possible_targets(
     Ok(output)
 }
 
-pub(super) fn used_bindings<'a>(
+pub(super) fn used_bindings<'probes>(
     budget: &dyn Budget,
-    probes: impl IntoIterator<Item = &'a ProbeOutcome>,
+    probes: impl IntoIterator<Item = &'probes ProbeOutcome>,
     only_possible: bool,
 ) -> CheckResult<Vec<(usize, usize)>> {
     let mut output = Vec::new();

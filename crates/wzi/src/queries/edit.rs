@@ -55,14 +55,14 @@ fn buffer_transition_retirement_work(
     buffers_retirement_work(request, published_count.max(staged_count))
 }
 
-struct BufferEdit<'a> {
-    buffers: &'a mut Vec<(String, String)>,
+struct BufferEdit<'buffers> {
+    buffers: &'buffers mut Vec<(String, String)>,
     undo: Option<Undo>,
 }
 
-enum PreparedProgram<'a> {
-    Unchanged(&'a Session),
-    Edited(Option<PreparedSessionEdit<'a>>),
+enum PreparedProgram<'session> {
+    Unchanged(&'session Session),
+    Edited(Option<PreparedSessionEdit<'session>>),
 }
 
 fn charge_edit_collection_retirement_walk(
@@ -114,10 +114,10 @@ impl Drop for PreparedProgram<'_> {
     }
 }
 
-impl<'a> BufferEdit<'a> {
+impl<'buffers> BufferEdit<'buffers> {
     fn new(
         request: &CompilerRequest,
-        buffers: &'a mut Vec<(String, String)>,
+        buffers: &'buffers mut Vec<(String, String)>,
         file: &str,
         source: Option<&str>,
     ) -> Result<Self, CompilerError> {

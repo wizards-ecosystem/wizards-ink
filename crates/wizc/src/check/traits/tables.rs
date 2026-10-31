@@ -329,8 +329,8 @@ impl Memo {
         1 + Self::key_retirement_work(key.1.is_some())
     }
 
-    fn prepare_entries_drop<'a, M: Materializer>(
-        entries: impl Iterator<Item = (&'a (Trait, Option<ModuleId>), &'a Arc<Table>)>,
+    fn prepare_entries_drop<'entries, M: Materializer>(
+        entries: impl Iterator<Item = (&'entries (Trait, Option<ModuleId>), &'entries Arc<Table>)>,
         meter: &M,
     ) -> Result<(), M::Error> {
         meter.work(2)?;

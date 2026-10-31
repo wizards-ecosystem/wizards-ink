@@ -29,8 +29,8 @@ pub(super) struct Projection<'session, 'request> {
     admitted: std::cell::Cell<bool>,
 }
 
-pub(super) struct DotReceiver<'a> {
-    pub(super) ty: &'a Ty,
+pub(super) struct DotReceiver<'ty> {
+    pub(super) ty: &'ty Ty,
     pub(super) usage: ReceiverUse,
 }
 

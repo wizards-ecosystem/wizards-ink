@@ -10,30 +10,30 @@ use crate::naming::{self, NameClass};
 use crate::span::Span;
 use std::fmt;
 
-pub(super) struct OrdinaryDiagnosticBatch<'a> {
-    diagnostics: &'a mut Vec<Diagnostic>,
+pub(super) struct OrdinaryDiagnosticBatch<'diagnostics> {
+    diagnostics: &'diagnostics mut Vec<Diagnostic>,
     staged: Vec<Diagnostic>,
 }
 
 pub(super) trait Policy: Producer {
     type Diagnostics;
     type DiagnosticStaging;
-    type PreparedDiagnostics<'a>
+    type PreparedDiagnostics<'policy>
     where
-        Self: 'a;
+        Self: 'policy;
 
     fn diagnostic_staging(&self) -> Result<Self::DiagnosticStaging, Self::Error>;
 
-    fn prepare_diagnostics<'a>(
-        &'a self,
-        diagnostics: &'a mut Vec<Diagnostic>,
-        storage: &'a Self::Diagnostics,
+    fn prepare_diagnostics<'policy>(
+        &'policy self,
+        diagnostics: &'policy mut Vec<Diagnostic>,
+        storage: &'policy Self::Diagnostics,
         staged: Self::DiagnosticStaging,
-    ) -> Result<Self::PreparedDiagnostics<'a>, Self::Error>;
+    ) -> Result<Self::PreparedDiagnostics<'policy>, Self::Error>;
 
-    fn commit_diagnostics<'a>(
-        &'a self,
-        prepared: Self::PreparedDiagnostics<'a>,
+    fn commit_diagnostics<'policy>(
+        &'policy self,
+        prepared: Self::PreparedDiagnostics<'policy>,
     ) -> Result<(), Self::Error>;
 
     fn finish_diagnostic_staging<R: Copy>(
@@ -128,27 +128,27 @@ pub(super) fn with_diagnostic_batch<M: Policy, R>(
 impl Policy for Controlled<'_> {
     type Diagnostics = TableStorage;
     type DiagnosticStaging = TransferredVec<Diagnostic>;
-    type PreparedDiagnostics<'a>
-        = PreparedDiagnosticBatch<'a>
+    type PreparedDiagnostics<'prepared_diagnostic_batch>
+        = PreparedDiagnosticBatch<'prepared_diagnostic_batch>
     where
-        Self: 'a;
+        Self: 'prepared_diagnostic_batch;
 
     fn diagnostic_staging(&self) -> Result<Self::DiagnosticStaging, Self::Error> {
         TransferredVec::new(self.0)
     }
 
-    fn prepare_diagnostics<'a>(
-        &'a self,
-        diagnostics: &'a mut Vec<Diagnostic>,
-        storage: &'a Self::Diagnostics,
+    fn prepare_diagnostics<'controlled>(
+        &'controlled self,
+        diagnostics: &'controlled mut Vec<Diagnostic>,
+        storage: &'controlled Self::Diagnostics,
         staged: Self::DiagnosticStaging,
-    ) -> Result<Self::PreparedDiagnostics<'a>, Self::Error> {
+    ) -> Result<Self::PreparedDiagnostics<'controlled>, Self::Error> {
         storage.prepare_diagnostic_batch(self.0, diagnostics, staged.finish())
     }
 
-    fn commit_diagnostics<'a>(
-        &'a self,
-        prepared: Self::PreparedDiagnostics<'a>,
+    fn commit_diagnostics<'controlled>(
+        &'controlled self,
+        prepared: Self::PreparedDiagnostics<'controlled>,
     ) -> Result<(), Self::Error> {
         prepared.commit()
     }
@@ -292,21 +292,21 @@ impl Policy for Controlled<'_> {
 impl Policy for Ordinary {
     type Diagnostics = ();
     type DiagnosticStaging = Vec<Diagnostic>;
-    type PreparedDiagnostics<'a>
-        = OrdinaryDiagnosticBatch<'a>
+    type PreparedDiagnostics<'ordinary_diagnostic_batch>
+        = OrdinaryDiagnosticBatch<'ordinary_diagnostic_batch>
     where
-        Self: 'a;
+        Self: 'ordinary_diagnostic_batch;
 
     fn diagnostic_staging(&self) -> Result<Self::DiagnosticStaging, Self::Error> {
         Ok(Vec::new())
     }
 
-    fn prepare_diagnostics<'a>(
-        &'a self,
-        diagnostics: &'a mut Vec<Diagnostic>,
-        _: &'a Self::Diagnostics,
+    fn prepare_diagnostics<'ordinary>(
+        &'ordinary self,
+        diagnostics: &'ordinary mut Vec<Diagnostic>,
+        _: &'ordinary Self::Diagnostics,
         staged: Self::DiagnosticStaging,
-    ) -> Result<Self::PreparedDiagnostics<'a>, Self::Error> {
+    ) -> Result<Self::PreparedDiagnostics<'ordinary>, Self::Error> {
         diagnostics.reserve(staged.len());
         Ok(OrdinaryDiagnosticBatch {
             diagnostics,
@@ -314,9 +314,9 @@ impl Policy for Ordinary {
         })
     }
 
-    fn commit_diagnostics<'a>(
-        &'a self,
-        mut prepared: Self::PreparedDiagnostics<'a>,
+    fn commit_diagnostics<'ordinary>(
+        &'ordinary self,
+        mut prepared: Self::PreparedDiagnostics<'ordinary>,
     ) -> Result<(), Self::Error> {
         prepared.diagnostics.append(&mut prepared.staged);
         Ok(())

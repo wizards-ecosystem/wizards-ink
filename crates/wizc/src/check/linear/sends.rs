@@ -7,7 +7,7 @@ use crate::check::ArgSource;
 use crate::check::types::with_display_in;
 use crate::check::world::Builtin;
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     pub(super) fn lint_send(&mut self, call: ExprId) -> Result<()> {
         self.budget.lookup(4)?;
         let Some(resolution) = self.tables.call_res.get(&call) else {
@@ -82,13 +82,13 @@ impl<'a> Walk<'a> {
 
     /// Whether a value of `ty` can hold any number of values: a collection,
     /// `Bytes`, or a nominal type that contains one or contains itself.
-    fn unbounded(&self, ty: &'a Ty) -> Result<bool> {
-        let mut frames: Vec<(&'a [Ty], usize)> = owned_vec(self.budget)?;
+    fn unbounded(&self, ty: &'budget Ty) -> Result<bool> {
+        let mut frames: Vec<(&'budget [Ty], usize)> = owned_vec(self.budget)?;
         let mut frame_capacity = 0;
         push_scalar(self.budget, &mut frames, &mut frame_capacity, || {
             (&[][..], usize::MAX)
         })?;
-        let mut pending: Vec<(&'a Ty, usize)> = owned_vec(self.budget)?;
+        let mut pending: Vec<(&'budget Ty, usize)> = owned_vec(self.budget)?;
         let mut pending_capacity = 0;
         let mut seen: Vec<(bool, u32)> = owned_vec(self.budget)?;
         let mut seen_capacity = 0;

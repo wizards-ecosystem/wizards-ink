@@ -290,14 +290,17 @@ fn valid_request_id(id: &Value) -> bool {
             .is_some()
 }
 
-pub(super) struct QueuedRequest<'a> {
-    cancellations: &'a Cancellations,
+pub(super) struct QueuedRequest<'cancellations> {
+    cancellations: &'cancellations Cancellations,
     key: String,
     active: bool,
 }
 
-impl<'a> QueuedRequest<'a> {
-    pub(super) fn begin(mut self, handle: CancellationHandle) -> Result<InFlight<'a>, ()> {
+impl<'cancellations> QueuedRequest<'cancellations> {
+    pub(super) fn begin(
+        mut self,
+        handle: CancellationHandle,
+    ) -> Result<InFlight<'cancellations>, ()> {
         let mut state = self.cancellations.state.lock().expect("cancellation state");
         let cancelled = state.queued.remove(&self.key) == Some(true);
         self.active = false;
@@ -326,8 +329,8 @@ impl Drop for QueuedRequest<'_> {
 
 /// The request the main loop is answering; dropping it ends its cancellation
 /// window.
-pub(super) struct InFlight<'a> {
-    cancellations: &'a Cancellations,
+pub(super) struct InFlight<'cancellations> {
+    cancellations: &'cancellations Cancellations,
 }
 
 impl Drop for InFlight<'_> {
@@ -654,37 +657,37 @@ pub(super) fn prepare_reply<T: serde::Serialize + ?Sized>(
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct Reply<'a, T: ?Sized> {
-    pub(super) id: &'a Value,
+pub(super) struct Reply<'id, T: ?Sized> {
+    pub(super) id: &'id Value,
     pub(super) jsonrpc: &'static str,
-    pub(super) result: &'a T,
+    pub(super) result: &'id T,
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct Notification<'a, T: ?Sized> {
+pub(super) struct Notification<'method, T: ?Sized> {
     pub(super) jsonrpc: &'static str,
-    pub(super) method: &'a str,
-    pub(super) params: &'a T,
+    pub(super) method: &'method str,
+    pub(super) params: &'method T,
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct ShowMessage<'a> {
-    pub(super) message: &'a str,
+pub(super) struct ShowMessage<'message> {
+    pub(super) message: &'message str,
     #[serde(rename = "type")]
     pub(super) kind: u8,
 }
 
 #[derive(serde::Serialize)]
 #[serde(bound(serialize = "E: std::fmt::Display"))]
-struct DisplayShowMessage<'a, E: std::fmt::Display + ?Sized> {
-    message: DisplayText<'a, E>,
+struct DisplayShowMessage<'message, E: std::fmt::Display + ?Sized> {
+    message: DisplayText<'message, E>,
     #[serde(rename = "type")]
     kind: u8,
 }
 
-struct ContextualQueryFailure<'a> {
-    context: &'a str,
-    failure: &'a QueryError,
+struct ContextualQueryFailure<'context> {
+    context: &'context str,
+    failure: &'context QueryError,
 }
 
 impl fmt::Display for ContextualQueryFailure<'_> {
@@ -791,16 +794,16 @@ pub(super) fn error(
 }
 
 #[derive(serde::Serialize)]
-struct PlainErrorReply<'a> {
-    error: PlainError<'a>,
-    id: &'a Value,
+struct PlainErrorReply<'error> {
+    error: PlainError<'error>,
+    id: &'error Value,
     jsonrpc: &'static str,
 }
 
 #[derive(serde::Serialize)]
-struct PlainError<'a> {
+struct PlainError<'message> {
     code: i32,
-    message: &'a str,
+    message: &'message str,
 }
 
 pub(super) fn request_failed<E: LspFailure + ?Sized>(
@@ -855,21 +858,21 @@ fn publish_failure<E: LspFailure + ?Sized>(
 }
 
 #[derive(serde::Serialize)]
-struct ErrorReply<'a, E: std::fmt::Display + ?Sized> {
-    error: PublishedError<'a, E>,
-    id: &'a Value,
+struct ErrorReply<'error, E: std::fmt::Display + ?Sized> {
+    error: PublishedError<'error, E>,
+    id: &'error Value,
     jsonrpc: &'static str,
 }
 
 #[derive(serde::Serialize)]
-struct PublishedError<'a, E: std::fmt::Display + ?Sized> {
+struct PublishedError<'data, E: std::fmt::Display + ?Sized> {
     code: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    data: Option<&'a E>,
-    message: DisplayText<'a, E>,
+    data: Option<&'data E>,
+    message: DisplayText<'data, E>,
 }
 
-struct DisplayText<'a, E: ?Sized>(&'a E);
+struct DisplayText<'value, E: ?Sized>(&'value E);
 
 impl<E: std::fmt::Display + ?Sized> serde::Serialize for DisplayText<'_, E> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

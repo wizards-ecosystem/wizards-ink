@@ -21,7 +21,7 @@ use wizc::{project, vm};
 pub(crate) trait Choices {
     fn below(&mut self, n: usize) -> usize;
 
-    fn pick<'a>(&mut self, from: &[&'a str]) -> &'a str {
+    fn pick<'from>(&mut self, from: &[&'from str]) -> &'from str {
         from[self.below(from.len())]
     }
 }

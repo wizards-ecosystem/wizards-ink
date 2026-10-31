@@ -65,7 +65,7 @@ pub(super) trait Measure<T>: Materializer {
     fn retirement(&self, value: &T) -> Result<u64, Self::Error>;
 }
 
-pub(super) struct Controlled<'a>(pub(super) &'a dyn Budget);
+pub(super) struct Controlled<'budget>(pub(super) &'budget dyn Budget);
 
 impl Controlled<'_> {
     fn required(&self, length: usize, count: usize) -> Result<usize, CompilerError> {

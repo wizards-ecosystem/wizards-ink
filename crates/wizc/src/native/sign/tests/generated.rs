@@ -32,8 +32,8 @@ struct Generated {
     bool_param: Option<Reg>,
 }
 
-struct Generator<'a> {
-    rng: &'a mut Rng,
+struct Generator<'rng> {
+    rng: &'rng mut Rng,
     code: Vec<Op>,
     ints: Vec<Reg>,
     bool_reg: Reg,
@@ -321,11 +321,11 @@ const STEP_BUDGET: usize = 200;
 
 const EXECUTION_BUDGET: usize = 256;
 
-struct Checks<'a> {
-    program: &'a Program,
-    facts: &'a SignFacts,
-    guards: &'a RangeGuards,
-    label: &'a str,
+struct Checks<'program> {
+    program: &'program Program,
+    facts: &'program SignFacts,
+    guards: &'program RangeGuards,
+    label: &'program str,
 }
 
 impl Checks<'_> {

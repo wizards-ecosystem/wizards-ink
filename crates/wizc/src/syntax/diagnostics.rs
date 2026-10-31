@@ -65,11 +65,11 @@ pub(crate) fn diagnostics_with_budget(
     Ok(out)
 }
 
-pub(crate) fn visit_with_budget<'a>(
+pub(crate) fn visit_with_budget<'lexed>(
     budget: &dyn Budget,
-    lexed: &'a Lexed,
-    parsed: &'a Parsed,
-    mut visit: impl FnMut(&'a Diagnostic) -> Result<(), CompilerError>,
+    lexed: &'lexed Lexed,
+    parsed: &'lexed Parsed,
+    mut visit: impl FnMut(&'lexed Diagnostic) -> Result<(), CompilerError>,
 ) -> Result<usize, CompilerError> {
     budget.poll()?;
     let mut count = 0usize;

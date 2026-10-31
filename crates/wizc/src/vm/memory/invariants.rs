@@ -47,13 +47,13 @@ pub(super) fn seating(before: &[Writeback], after: &[Writeback]) -> bool {
         })
 }
 
-pub(super) struct BeforeInsertion<'a> {
-    pub code: &'a [Op],
-    pub spans: &'a [Span],
-    pub scalars: &'a [Option<ScalarType>],
-    pub ownership: &'a [OwnershipClass],
-    pub unwind: &'a [u32],
-    pub probes: Option<&'a [Vec<FailureProbe>]>,
+pub(super) struct BeforeInsertion<'code> {
+    pub code: &'code [Op],
+    pub spans: &'code [Span],
+    pub scalars: &'code [Option<ScalarType>],
+    pub ownership: &'code [OwnershipClass],
+    pub unwind: &'code [u32],
+    pub probes: Option<&'code [Vec<FailureProbe>]>,
 }
 
 fn continuations(body: &Body, mapping: &[u32]) -> Option<Vec<usize>> {

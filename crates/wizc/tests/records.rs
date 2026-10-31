@@ -13,7 +13,7 @@ fn ids_with_prefix(text: &str, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-fn section<'a>(text: &'a str, start: &str, end: &str) -> &'a str {
+fn section<'text>(text: &'text str, start: &str, end: &str) -> &'text str {
     let (_, tail) = text
         .split_once(start)
         .unwrap_or_else(|| panic!("missing section {start:?}"));

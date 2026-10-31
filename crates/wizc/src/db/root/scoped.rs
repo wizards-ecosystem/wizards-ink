@@ -21,8 +21,8 @@ pub(crate) struct Uses {
 /// A use, opened or joined. Dropping the one that opened the bindings releases
 /// its requests' roots and ledgers; dropping a joined one leaves them.
 #[must_use]
-pub(crate) struct Use<'a> {
-    uses: &'a Uses,
+pub(crate) struct Use<'uses> {
+    uses: &'uses Uses,
     opened: bool,
 }
 

@@ -92,19 +92,19 @@ pub(crate) fn lex_with_meter(source: &str, meter: &PhaseMeter<'_>) -> Result<Lex
     Ok(lexed)
 }
 
-struct Lexer<'s, 'm, 'db> {
-    meter: &'m PhaseMeter<'db>,
+struct Lexer<'source, 'meter, 'db> {
+    meter: &'meter PhaseMeter<'db>,
     token_capacity: u64,
     diagnostic_capacity: u64,
     stack_capacity: u64,
-    source: &'s str,
+    source: &'source str,
     pos: u32,
     tokens: Vec<Token>,
     diagnostics: Vec<Diagnostic>,
     stack: Vec<Frame>,
 }
 
-impl<'s> Lexer<'s, '_, '_> {
+impl<'source> Lexer<'source, '_, '_> {
     fn run(mut self) -> Result<Lexed, CompilerError> {
         if scan::starts_with(self.meter, self.rest(), "\u{FEFF}")? {
             self.bump()?;
@@ -143,7 +143,7 @@ impl<'s> Lexer<'s, '_, '_> {
         })
     }
 
-    fn rest(&self) -> &'s str {
+    fn rest(&self) -> &'source str {
         &self.source[self.pos as usize..]
     }
 

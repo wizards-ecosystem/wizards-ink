@@ -4,14 +4,14 @@ use super::*;
 use crate::check::types::materialize::Producer;
 use crate::check::types::materialize::{Ordinary, ordinary};
 
-type Scoped<'a> = (bool, &'a Ty);
-type Bindings<'a> = HashMap<(bool, u32), Scoped<'a>>;
+type Scoped<'ty> = (bool, &'ty Ty);
+type Bindings<'scoped> = HashMap<(bool, u32), Scoped<'scoped>>;
 
-fn settle<'a, M: Producer>(
+fn settle<'here, M: Producer>(
     meter: &M,
-    mut here: Scoped<'a>,
-    bound: &Bindings<'a>,
-) -> Result<Scoped<'a>, M::Error> {
+    mut here: Scoped<'here>,
+    bound: &Bindings<'here>,
+) -> Result<Scoped<'here>, M::Error> {
     while let Ty::Param(index) = here.1 {
         meter.work(1)?;
         match bound.get(&(here.0, *index)) {

@@ -121,11 +121,11 @@ fn table_index(budget: &dyn Budget, id: ModuleId, tables: usize) -> Result<usize
     Ok(index)
 }
 
-fn module_ast<'a>(
+fn module_ast<'modules>(
     budget: &dyn Budget,
-    modules: &[(String, &'a ast::Module)],
+    modules: &[(String, &'modules ast::Module)],
     id: ModuleId,
-) -> Result<&'a ast::Module> {
+) -> Result<&'modules ast::Module> {
     let index = table_index(budget, id, modules.len())?;
     budget.work(1)?;
     Ok(modules[index].1)
@@ -235,10 +235,10 @@ impl Retirement for ObservedBinding {
 
 /// The linear bindings of a definition's walk when it first reaches `offset`,
 /// or `None` when the walk never reaches it.
-pub(crate) fn observe<'m>(
+pub(crate) fn observe<'modules>(
     budget: &dyn Budget,
     checked: &crate::check::Checked,
-    modules: impl Iterator<Item = (&'m str, &'m ast::Module)>,
+    modules: impl Iterator<Item = (&'modules str, &'modules ast::Module)>,
     definition: Definition,
     offset: u32,
 ) -> Result<Option<Vec<ObservedBinding>>> {
@@ -395,11 +395,11 @@ fn analyze_observing(
     Ok((output, observed))
 }
 
-struct AnalysisContext<'a> {
-    world: &'a World,
-    modules: &'a [(String, &'a ast::Module)],
-    tables: &'a [ModuleTables],
-    assumed: Option<&'a [TraitSet]>,
+struct AnalysisContext<'world> {
+    world: &'world World,
+    modules: &'world [(String, &'world ast::Module)],
+    tables: &'world [ModuleTables],
+    assumed: Option<&'world [TraitSet]>,
 }
 
 fn analyze_body(
@@ -447,19 +447,19 @@ fn analyze_body(
     Ok(observed)
 }
 
-struct PreparedModule<'a> {
-    diagnostics: PreparedDiagnosticBatch<'a>,
-    temp_capacity: PreparedMapCapacity<'a>,
-    drop_capacity: PreparedMapCapacity<'a>,
-    unwind_capacity: PreparedMapCapacity<'a>,
-    pre_call_capacity: PreparedMapCapacity<'a>,
-    writeback_capacity: PreparedMapCapacity<'a>,
-    target_temps: &'a mut HashMap<ExprId, u32>,
-    target_drops: &'a mut Drops,
-    target_unwind: &'a mut Drops,
-    target_pre_call: &'a mut CallDrops,
-    target_writeback: &'a mut WritebackDrops,
-    target_bodies: &'a mut HashMap<ExprId, crate::check::BodyInfo>,
+struct PreparedModule<'diagnostics> {
+    diagnostics: PreparedDiagnosticBatch<'diagnostics>,
+    temp_capacity: PreparedMapCapacity<'diagnostics>,
+    drop_capacity: PreparedMapCapacity<'diagnostics>,
+    unwind_capacity: PreparedMapCapacity<'diagnostics>,
+    pre_call_capacity: PreparedMapCapacity<'diagnostics>,
+    writeback_capacity: PreparedMapCapacity<'diagnostics>,
+    target_temps: &'diagnostics mut HashMap<ExprId, u32>,
+    target_drops: &'diagnostics mut Drops,
+    target_unwind: &'diagnostics mut Drops,
+    target_pre_call: &'diagnostics mut CallDrops,
+    target_writeback: &'diagnostics mut WritebackDrops,
+    target_bodies: &'diagnostics mut HashMap<ExprId, crate::check::BodyInfo>,
     temps: TempPlan,
     drops: PlanMap<Span>,
     unwind: PlanMap<Span>,
@@ -723,19 +723,19 @@ fn publish(
     Ok(())
 }
 
-struct Walk<'a> {
-    budget: &'a dyn Budget,
-    world: &'a World,
+struct Walk<'budget> {
+    budget: &'budget dyn Budget,
+    world: &'budget World,
     module: ModuleId,
-    ast: &'a ast::Module,
-    tables: &'a ModuleTables,
-    temps: &'a TempPlan,
-    diagnostics: &'a mut TransferredVec<Diagnostic>,
-    drops: &'a mut PlanMap<Span>,
-    unwind_drops: &'a mut PlanMap<Span>,
-    pre_call_drops: &'a mut PlanMap<ExprId>,
-    writeback_drops: &'a mut PlanMap<(ExprId, u32)>,
-    state: State<'a>,
+    ast: &'budget ast::Module,
+    tables: &'budget ModuleTables,
+    temps: &'budget TempPlan,
+    diagnostics: &'budget mut TransferredVec<Diagnostic>,
+    drops: &'budget mut PlanMap<Span>,
+    unwind_drops: &'budget mut PlanMap<Span>,
+    pre_call_drops: &'budget mut PlanMap<ExprId>,
+    writeback_drops: &'budget mut PlanMap<(ExprId, u32)>,
+    state: State<'budget>,
     block_starts: Vec<usize>,
     block_start_capacity: u64,
     block_slots: Vec<u32>,
@@ -743,7 +743,7 @@ struct Walk<'a> {
     closing: Option<StructId>,
     loop_floors: Vec<(usize, usize)>,
     loop_floor_capacity: u64,
-    loop_exits: Vec<loops::LoopExits<'a>>,
+    loop_exits: Vec<loops::LoopExits<'budget>>,
     loop_exit_capacity: u64,
     open_loops: usize,
     /// Each place given back after being moved, while a loop is open.
@@ -763,19 +763,19 @@ struct Walk<'a> {
     /// The body being walked, which bounds where a binding can be used again.
     body: Span,
     /// Bounds that give every type parameter `Copy`, for a specialized plan.
-    assumed: Option<&'a [TraitSet]>,
+    assumed: Option<&'budget [TraitSet]>,
     /// The walked function's own type parameter bounds.
-    bounds: &'a [TraitSet],
+    bounds: &'budget [TraitSet],
 }
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     fn new(
-        budget: &'a dyn Budget,
-        world: &'a World,
+        budget: &'budget dyn Budget,
+        world: &'budget World,
         module: ModuleId,
-        ast: &'a ast::Module,
-        tables: &'a ModuleTables,
-        output: &'a mut ModuleOutput,
+        ast: &'budget ast::Module,
+        tables: &'budget ModuleTables,
+        output: &'budget mut ModuleOutput,
     ) -> Result<Self> {
         let ModuleOutput {
             temps,
@@ -826,7 +826,7 @@ impl<'a> Walk<'a> {
     }
 
     /// The slot a spawned body moved one of its linear captures into.
-    fn entry_slot(&self, capture: u32) -> Result<Option<(u32, &'a Ty)>> {
+    fn entry_slot(&self, capture: u32) -> Result<Option<(u32, &'budget Ty)>> {
         match self.spawned {
             Some((body, base)) => self.entry_capture(body, base, capture),
             None => Ok(None),
@@ -840,7 +840,7 @@ impl<'a> Walk<'a> {
         body: ExprId,
         base: u32,
         capture: u32,
-    ) -> Result<Option<(u32, &'a Ty)>> {
+    ) -> Result<Option<(u32, &'budget Ty)>> {
         if self.assumed.is_none() {
             return self.temps.entry_capture(self.budget, body, base, capture);
         }
@@ -1000,7 +1000,7 @@ impl<'a> Walk<'a> {
         Ok(self.ast.expr(expr).span)
     }
 
-    fn expr_kind(&self, expr: ExprId) -> Result<&'a ExprKind> {
+    fn expr_kind(&self, expr: ExprId) -> Result<&'budget ExprKind> {
         self.budget.work(1)?;
         Ok(&self.ast.expr(expr).kind)
     }
@@ -1029,20 +1029,20 @@ impl<'a> Walk<'a> {
         self.temps.get(self.budget, expr)
     }
 
-    fn linear_ty(&self, expr: ExprId) -> Result<Option<&'a Ty>> {
+    fn linear_ty(&self, expr: ExprId) -> Result<Option<&'budget Ty>> {
         self.budget.lookup(4)?;
         self.linear_entry(expr)
     }
 
-    fn linear_entry(&self, expr: ExprId) -> Result<Option<&'a Ty>> {
+    fn linear_entry(&self, expr: ExprId) -> Result<Option<&'budget Ty>> {
         self.still_linear(self.tables.linear_exprs.get(&expr))
     }
 
-    fn linear_pat(&self, pat: ast::PatId) -> Result<Option<&'a Ty>> {
+    fn linear_pat(&self, pat: ast::PatId) -> Result<Option<&'budget Ty>> {
         self.still_linear(self.tables.linear_pats.get(&pat))
     }
 
-    fn still_linear(&self, ty: Option<&'a Ty>) -> Result<Option<&'a Ty>> {
+    fn still_linear(&self, ty: Option<&'budget Ty>) -> Result<Option<&'budget Ty>> {
         match (ty, self.assumed) {
             (Some(ty), Some(bounds))
                 if !self
@@ -1110,7 +1110,7 @@ impl<'a> Walk<'a> {
         self.diagnostics.push(self.budget, diagnostic)
     }
 
-    fn make_drop(&self, slot: u32, status: &Status<'a>) -> Result<Drop> {
+    fn make_drop(&self, slot: u32, status: &Status<'budget>) -> Result<Drop> {
         let moved = match &status.ownership {
             Ownership::Live { moved } => moved.copied_paths(self.budget)?,
             Ownership::Borrowed => empty_path_list(self.budget)?,
@@ -1130,7 +1130,7 @@ impl<'a> Walk<'a> {
         )
     }
 
-    fn declare(&mut self, slot: u32, name: Span, ty: &'a Ty) -> Result<()> {
+    fn declare(&mut self, slot: u32, name: Span, ty: &'budget Ty) -> Result<()> {
         if self.state.contains(self.budget, slot)? {
             return Ok(());
         }
@@ -1193,12 +1193,12 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    fn set_state(&mut self, state: State<'a>) -> Result<()> {
+    fn set_state(&mut self, state: State<'budget>) -> Result<()> {
         let old = std::mem::replace(&mut self.state, state);
         old.finish(self.budget)
     }
 
-    fn restore_outer(&mut self, outer: ClosureState<'a>) -> Result<()> {
+    fn restore_outer(&mut self, outer: ClosureState<'budget>) -> Result<()> {
         let mut outer = outer;
         std::mem::swap(&mut self.comparison_loans, &mut outer.comparison_loans);
         retire::finish(self.budget, outer.comparison_loans, Ok(()))?;
@@ -1957,7 +1957,7 @@ impl<'a> Walk<'a> {
         )
     }
 
-    fn rejoin(&mut self, entry: State<'a>, flow: Flow) -> Result<()> {
+    fn rejoin(&mut self, entry: State<'budget>, flow: Flow) -> Result<()> {
         if flow.diverges() {
             return self.set_state(entry);
         }
@@ -2287,7 +2287,12 @@ impl<'a> Walk<'a> {
         Ok(borrows)
     }
 
-    fn join(&mut self, then_state: State<'a>, then_flow: Flow, else_flow: Flow) -> Result<Flow> {
+    fn join(
+        &mut self,
+        then_state: State<'budget>,
+        then_flow: Flow,
+        else_flow: Flow,
+    ) -> Result<Flow> {
         match (then_flow.diverges(), else_flow.diverges()) {
             (true, _) => then_state.finish(self.budget)?,
             (false, true) => self.set_state(then_state)?,
@@ -2530,7 +2535,11 @@ fn merge_replacement(
     }
 }
 
-fn merge<'a>(budget: &dyn Budget, mut left: State<'a>, mut right: State<'a>) -> Result<State<'a>> {
+fn merge<'left>(
+    budget: &dyn Budget,
+    mut left: State<'left>,
+    mut right: State<'left>,
+) -> Result<State<'left>> {
     let mut actions = owned_vec(budget)?;
     let mut action_capacity = 0;
     let right_slots = u64::try_from(right.len()).map_err(|_| budget.overflow_error())?;

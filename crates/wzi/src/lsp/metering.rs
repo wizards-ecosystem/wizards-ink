@@ -86,21 +86,21 @@ pub(super) fn charge_owned_text_retirement_walk(
     }
 }
 
-pub(super) fn json_field_with_request<'a>(
+pub(super) fn json_field_with_request<'value>(
     request: &CompilerRequest,
-    value: &'a Value,
+    value: &'value Value,
     name: &str,
-) -> Result<Option<&'a Value>, CompilerError> {
+) -> Result<Option<&'value Value>, CompilerError> {
     request.work(1)?;
     request.lookup(request_size(request, name.len())?)?;
     Ok(value.as_object().and_then(|object| object.get(name)))
 }
 
-pub(super) fn json_path_with_request<'a>(
+pub(super) fn json_path_with_request<'value>(
     request: &CompilerRequest,
-    value: &'a Value,
+    value: &'value Value,
     path: &[&str],
-) -> Result<Option<&'a Value>, CompilerError> {
+) -> Result<Option<&'value Value>, CompilerError> {
     let mut value = Some(value);
     for name in path {
         let Some(current) = value else {

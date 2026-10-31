@@ -139,17 +139,17 @@ fn prepare_response<T: serde::Serialize + ?Sized>(
 }
 
 #[derive(serde::Serialize)]
-struct SuccessResponse<'a, T: ?Sized> {
-    id: &'a Value,
+struct SuccessResponse<'id, T: ?Sized> {
+    id: &'id Value,
     ok: bool,
-    result: &'a T,
+    result: &'id T,
 }
 
 #[derive(serde::Serialize)]
-struct ErrorResponse<'a> {
-    id: &'a Value,
+struct ErrorResponse<'id> {
+    id: &'id Value,
     ok: bool,
-    error: &'a QueryError,
+    error: &'id QueryError,
 }
 
 fn prepare_json<T: serde::Serialize + ?Sized>(

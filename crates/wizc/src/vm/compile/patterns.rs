@@ -7,13 +7,13 @@ enum Mode {
     Bind,
 }
 
-enum Step<'a> {
+enum Step<'alternatives> {
     Visit(PatId, Reg),
     Project(PatId, Reg, u32),
     Release(u32),
     Dispose(Reg, Vec<Vec<u32>>),
     Alternative {
-        alternatives: &'a [PatId],
+        alternatives: &'alternatives [PatId],
         index: usize,
         value: Reg,
         start: usize,
@@ -21,7 +21,7 @@ enum Step<'a> {
         selector: Option<Reg>,
     },
     BindAlternative {
-        alternatives: &'a [PatId],
+        alternatives: &'alternatives [PatId],
         index: usize,
         value: Reg,
         selector: Reg,

@@ -285,18 +285,18 @@ impl WorldError {
 }
 
 #[derive(Clone, Copy)]
-struct PathView<'a> {
-    text: &'a str,
+struct PathView<'text> {
+    text: &'text str,
     length: usize,
 }
 
-impl<'a> PathView<'a> {
-    fn new(text: &'a str) -> Self {
+impl<'text> PathView<'text> {
+    fn new(text: &'text str) -> Self {
         let length = text.trim_end_matches(['/', '\\']).len().max(1);
         Self { text, length }
     }
 
-    fn checked(text: &'a str) -> Result<Self, WorldError> {
+    fn checked(text: &'text str) -> Result<Self, WorldError> {
         if text.is_empty() || text.contains('\0') {
             return Err(WorldError::Invalid(
                 "simulated paths must be nonempty and contain no NUL".to_string(),
@@ -322,7 +322,7 @@ impl<'a> PathView<'a> {
         Ok(Self::new(text))
     }
 
-    fn bytes(self) -> impl Iterator<Item = u8> + 'a {
+    fn bytes(self) -> impl Iterator<Item = u8> + 'text {
         self.text.as_bytes()[..self.length].iter().map(
             |byte| {
                 if *byte == b'\\' { b'/' } else { *byte }
@@ -584,11 +584,11 @@ pub struct MatrixReport {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct MatrixRequest<'a> {
+pub struct MatrixRequest<'world> {
     pub test: usize,
     pub seed: u64,
     pub profile: ExecutionProfile,
-    pub world: &'a SimulationWorld,
+    pub world: &'world SimulationWorld,
     pub options: MatrixOptions,
     pub assess_publication: Option<fn(&CaseFacts) -> Vec<String>>,
 }
@@ -1109,11 +1109,11 @@ fn run_case(
     }))
 }
 
-fn replay_divergence<'a>(
-    driver: Option<&'a str>,
+fn replay_divergence<'driver>(
+    driver: Option<&'driver str>,
     facts: &CaseFacts,
     replay: &CaseFacts,
-) -> Option<&'a str> {
+) -> Option<&'driver str> {
     driver.or_else(|| (facts != replay).then_some("matrix facts differ on independent replay"))
 }
 

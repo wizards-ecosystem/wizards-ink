@@ -521,12 +521,12 @@ fn builtin_signature(
     result
 }
 
-fn function_signature<'a>(
+fn function_signature<'params>(
     budget: &dyn Budget,
     name: &str,
     generic_names: &[String],
     bounds: &[TraitSet],
-    params: impl IntoIterator<Item = (&'static str, &'a crate::check::types::Ty)>,
+    params: impl IntoIterator<Item = (&'static str, &'params crate::check::types::Ty)>,
     ret: &crate::check::types::Ty,
     type_names: &dyn TypeNames,
 ) -> Result<String, CompilerError> {
@@ -756,9 +756,9 @@ fn determinism(requirement: DeterminismRequirement) -> &'static str {
     }
 }
 
-fn list_with_request<'a>(
+fn list_with_request<'values>(
     budget: &dyn Budget,
-    values: impl IntoIterator<Item = &'a str>,
+    values: impl IntoIterator<Item = &'values str>,
 ) -> Result<String, CompilerError> {
     let mut output = OwnedText::default();
     let mut any = false;

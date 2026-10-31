@@ -13,13 +13,13 @@ pub(super) struct Table {
     enums: Vec<Formula>,
 }
 
-enum Step<'a> {
-    Visit(&'a Ty),
+enum Step<'ty> {
+    Visit(&'ty Ty),
     Merge(usize),
 }
 
-struct Walk<'a> {
-    steps: Vec<Step<'a>>,
+struct Walk<'steps> {
+    steps: Vec<Step<'steps>>,
     step_capacity: u64,
     values: Vec<Formula>,
     value_capacity: u64,
@@ -224,8 +224,8 @@ impl Table {
     }
 }
 
-impl<'a> Walk<'a> {
-    fn step<M: Producer>(&mut self, step: Step<'a>, meter: &M) -> Result<(), M::Error> {
+impl<'steps> Walk<'steps> {
+    fn step<M: Producer>(&mut self, step: Step<'steps>, meter: &M) -> Result<(), M::Error> {
         meter.work(1)?;
         meter.prepay_retirement(step.retirement_work())?;
         meter.nodes(1)?;
@@ -244,7 +244,7 @@ impl<'a> Walk<'a> {
     fn expand<M: Producer>(
         &mut self,
         formula: &Formula,
-        args: &'a [Ty],
+        args: &'steps [Ty],
         meter: &M,
     ) -> Result<(), M::Error> {
         meter.work(1)?;

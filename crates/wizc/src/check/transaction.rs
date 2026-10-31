@@ -126,11 +126,11 @@ impl<T> Append<T> {
         self.0.push(value);
     }
 
-    pub(super) fn prepare_push_in<'a>(
-        &'a mut self,
-        budget: &'a dyn Budget,
-        capacity: &'a mut u64,
-    ) -> Result<PreparedAppend<'a, T>, CompilerError> {
+    pub(super) fn prepare_push_in<'append>(
+        &'append mut self,
+        budget: &'append dyn Budget,
+        capacity: &'append mut u64,
+    ) -> Result<PreparedAppend<'append, T>, CompilerError> {
         budget.work(1)?;
         budget.nodes(1)?;
         let index = self.0.len();
@@ -162,22 +162,22 @@ impl<T: Retirement> Retirement for Append<T> {
     }
 }
 
-pub(super) struct PreparedAppend<'a, T> {
-    target: &'a mut Vec<T>,
-    budget: &'a dyn Budget,
-    capacity: &'a mut u64,
+pub(super) struct PreparedAppend<'target, T> {
+    target: &'target mut Vec<T>,
+    budget: &'target dyn Budget,
+    capacity: &'target mut u64,
     initial_capacity: u64,
     next_capacity: u64,
     index: usize,
 }
 
-pub(super) struct PreparedAppendProducer<'a, T> {
-    prepared: PreparedAppend<'a, T>,
-    producer: TransferProducer<'a, T>,
+pub(super) struct PreparedAppendProducer<'prepared, T> {
+    prepared: PreparedAppend<'prepared, T>,
+    producer: TransferProducer<'prepared, T>,
 }
 
-impl<'a, T> PreparedAppend<'a, T> {
-    pub(super) fn producer(self) -> Result<PreparedAppendProducer<'a, T>, CompilerError>
+impl<'target, T> PreparedAppend<'target, T> {
+    pub(super) fn producer(self) -> Result<PreparedAppendProducer<'target, T>, CompilerError>
     where
         T: Publication,
     {

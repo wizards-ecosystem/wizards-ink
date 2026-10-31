@@ -148,7 +148,9 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
     .unwrap();
 }
 
-pub(super) fn with_pair(test: impl for<'a> FnOnce(&mut Checker<'a>, &mut Checker<'a>)) {
+pub(super) fn with_pair(
+    test: impl for<'checker> FnOnce(&mut Checker<'checker>, &mut Checker<'checker>),
+) {
     let world = World::new();
     let mut ast = ast::Module::default();
     ast.exprs.push(ast::Expr {
@@ -649,12 +651,12 @@ fn member_targets(admissions: usize, polls: usize) -> Vec<MemberStopAt> {
         .collect()
 }
 
-fn body_checker<'a>(
-    budget: &'a dyn Budget,
-    world: &'a World,
-    ast: &'a ast::Module,
-    storage: &'a TableStorage,
-) -> Checker<'a> {
+fn body_checker<'budget>(
+    budget: &'budget dyn Budget,
+    world: &'budget World,
+    ast: &'budget ast::Module,
+    storage: &'budget TableStorage,
+) -> Checker<'budget> {
     Checker::new(
         budget,
         world,

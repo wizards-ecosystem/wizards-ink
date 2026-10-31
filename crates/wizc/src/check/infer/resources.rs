@@ -107,20 +107,20 @@ impl TableStorage {
         }
     }
 
-    pub(in crate::check) fn prepare_diagnostic<'a>(
-        &'a self,
-        budget: &'a dyn Budget,
-        diagnostics: &'a mut Vec<crate::diagnostics::Diagnostic>,
-    ) -> CheckResult<PreparedDiagnosticAppend<'a>> {
+    pub(in crate::check) fn prepare_diagnostic<'table_storage>(
+        &'table_storage self,
+        budget: &'table_storage dyn Budget,
+        diagnostics: &'table_storage mut Vec<crate::diagnostics::Diagnostic>,
+    ) -> CheckResult<PreparedDiagnosticAppend<'table_storage>> {
         prepare_diagnostic_append(budget, &self.diagnostics, diagnostics)
     }
 
-    pub(in crate::check) fn prepare_diagnostic_batch<'a>(
-        &'a self,
-        budget: &'a dyn Budget,
-        diagnostics: &'a mut Vec<crate::diagnostics::Diagnostic>,
+    pub(in crate::check) fn prepare_diagnostic_batch<'table_storage>(
+        &'table_storage self,
+        budget: &'table_storage dyn Budget,
+        diagnostics: &'table_storage mut Vec<crate::diagnostics::Diagnostic>,
         batch: Transferred<Vec<crate::diagnostics::Diagnostic>>,
-    ) -> CheckResult<PreparedDiagnosticBatch<'a>> {
+    ) -> CheckResult<PreparedDiagnosticBatch<'table_storage>> {
         prepare_diagnostic_batch(budget, &self.diagnostics, diagnostics, batch)
     }
 
@@ -306,9 +306,9 @@ impl PartialEq<Vec<(String, ScopeBinding)>> for ScopeBindings {
     }
 }
 
-impl<'a> IntoIterator for &'a ScopeBindings {
-    type Item = &'a (String, ScopeBinding);
-    type IntoIter = std::slice::Iter<'a, (String, ScopeBinding)>;
+impl<'scope_bindings> IntoIterator for &'scope_bindings ScopeBindings {
+    type Item = &'scope_bindings (String, ScopeBinding);
+    type IntoIter = std::slice::Iter<'scope_bindings, (String, ScopeBinding)>;
     fn into_iter(self) -> Self::IntoIter {
         self.entries.iter()
     }

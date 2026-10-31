@@ -64,8 +64,8 @@ impl<T: Publication> Scratch<T> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct BorrowedCandidate<'a, T> {
-    pub(super) name: &'a str,
+pub(super) struct BorrowedCandidate<'name, T> {
+    pub(super) name: &'name str,
     pub(super) rank: u8,
     pub(super) payload: T,
 }
@@ -80,13 +80,14 @@ impl<T: Retirement> Retirement for BorrowedCandidate<'_, T> {
     }
 }
 
-pub(super) type BorrowedCandidates<'a, T> = Scratch<BorrowedCandidate<'a, T>>;
+pub(super) type BorrowedCandidates<'borrowed_candidate, T> =
+    Scratch<BorrowedCandidate<'borrowed_candidate, T>>;
 
-impl<'a, T: FixedRetirement + Retirement> Scratch<BorrowedCandidate<'a, T>> {
+impl<'name, T: FixedRetirement + Retirement> Scratch<BorrowedCandidate<'name, T>> {
     pub(super) fn push_candidate(
         &mut self,
         budget: &dyn Budget,
-        name: &'a str,
+        name: &'name str,
         rank: u8,
         payload: T,
     ) -> CheckResult<()> {
@@ -100,7 +101,7 @@ impl<'a, T: FixedRetirement + Retirement> Scratch<BorrowedCandidate<'a, T>> {
     pub(super) fn with_sorted<R: Copy>(
         mut self,
         budget: &dyn Budget,
-        use_values: impl FnOnce(&[BorrowedCandidate<'a, T>]) -> CheckResult<R>,
+        use_values: impl FnOnce(&[BorrowedCandidate<'name, T>]) -> CheckResult<R>,
     ) -> CheckResult<R> {
         let result = (|| {
             let mut bytes = 0u64;

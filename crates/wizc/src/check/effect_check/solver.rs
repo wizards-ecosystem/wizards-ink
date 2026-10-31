@@ -501,16 +501,16 @@ fn check_test_body(
     own_outcome(budget, walker.finish()?)
 }
 
-struct Progress<'a> {
-    counters: Option<&'a crate::check::definitions::InferenceCounters>,
+struct Progress<'counters> {
+    counters: Option<&'counters crate::check::definitions::InferenceCounters>,
     observed: Vec<bool>,
 }
 
-impl<'a> Progress<'a> {
+impl<'counters> Progress<'counters> {
     fn new(
         budget: &dyn Budget,
         count: usize,
-        counters: Option<&'a crate::check::definitions::InferenceCounters>,
+        counters: Option<&'counters crate::check::definitions::InferenceCounters>,
     ) -> Result<Self, CompilerError> {
         budget.nodes(1)?;
         let owner = crate::compiler_control::materialize::RetirementPermit::new(budget, 1)?;

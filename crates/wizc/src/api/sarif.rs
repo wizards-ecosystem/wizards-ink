@@ -120,10 +120,10 @@ pub fn owned_sarif_report_with_request<'request>(
 }
 
 #[derive(Clone, Copy)]
-enum SarifSources<'a> {
-    OwnedPairs(&'a [(String, String)]),
-    BorrowedPairs(&'a [(&'a str, &'a str)]),
-    Modules(&'a [ModuleData]),
+enum SarifSources<'text> {
+    OwnedPairs(&'text [(String, String)]),
+    BorrowedPairs(&'text [(&'text str, &'text str)]),
+    Modules(&'text [ModuleData]),
 }
 
 impl<'source> SarifSources<'source> {
@@ -156,9 +156,9 @@ impl<'source> SarifSources<'source> {
     }
 }
 
-struct PreparedSource<'a> {
+struct PreparedSource<'source> {
     key: String,
-    source: &'a str,
+    source: &'source str,
 }
 
 struct WorkingFile<'request> {
@@ -601,48 +601,48 @@ fn retire_regions(budget: &dyn Budget, regions: Vec<SarifRegion>) -> Result<(), 
 }
 
 #[derive(serde::Serialize)]
-struct SarifLog<'a> {
+struct SarifLog<'runs> {
     #[serde(rename = "$schema")]
     schema: &'static str,
-    runs: [SarifRun<'a>; 1],
+    runs: [SarifRun<'runs>; 1],
     version: &'static str,
 }
 
 #[derive(serde::Serialize)]
-struct SarifRun<'a> {
-    results: SarifResults<'a>,
-    tool: SarifTool<'a>,
+struct SarifRun<'results> {
+    results: SarifResults<'results>,
+    tool: SarifTool<'results>,
 }
 
 #[derive(serde::Serialize)]
-struct SarifTool<'a> {
-    driver: SarifDriver<'a>,
+struct SarifTool<'driver> {
+    driver: SarifDriver<'driver>,
 }
 
 #[derive(serde::Serialize)]
-struct SarifDriver<'a> {
+struct SarifDriver<'rules> {
     #[serde(rename = "informationUri")]
     information_uri: &'static str,
     name: &'static str,
-    rules: SarifRules<'a>,
+    rules: SarifRules<'rules>,
     version: &'static str,
 }
 
-struct SarifRules<'a>(&'a [PreparedRule]);
+struct SarifRules<'prepared_rule>(&'prepared_rule [PreparedRule]);
 
 #[derive(serde::Serialize)]
-struct SarifRule<'a> {
+struct SarifRule<'full_description> {
     #[serde(rename = "fullDescription", skip_serializing_if = "Option::is_none")]
-    full_description: Option<SarifText<'a>>,
-    id: &'a str,
-    name: &'a str,
+    full_description: Option<SarifText<'full_description>>,
+    id: &'full_description str,
+    name: &'full_description str,
     #[serde(rename = "shortDescription")]
-    short_description: SarifText<'a>,
+    short_description: SarifText<'full_description>,
 }
 
 #[derive(serde::Serialize)]
-struct SarifText<'a> {
-    text: &'a str,
+struct SarifText<'text> {
+    text: &'text str,
 }
 
 impl serde::Serialize for SarifRules<'_> {
@@ -663,10 +663,10 @@ impl serde::Serialize for SarifRules<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct SarifResults<'a> {
-    found: &'a [FileDiagnostic],
-    files: &'a [PreparedFile],
-    prepared: &'a [PreparedResult],
+struct SarifResults<'found> {
+    found: &'found [FileDiagnostic],
+    files: &'found [PreparedFile],
+    prepared: &'found [PreparedResult],
 }
 
 impl serde::Serialize for SarifResults<'_> {
@@ -685,38 +685,38 @@ impl serde::Serialize for SarifResults<'_> {
     }
 }
 
-struct SarifResult<'a> {
-    entry: &'a FileDiagnostic,
-    file: &'a PreparedFile,
-    prepared: &'a PreparedResult,
+struct SarifResult<'entry> {
+    entry: &'entry FileDiagnostic,
+    file: &'entry PreparedFile,
+    prepared: &'entry PreparedResult,
 }
 
 #[derive(serde::Serialize)]
-struct SarifResultFields<'a> {
-    fixes: SarifFixes<'a>,
+struct SarifResultFields<'fixes> {
+    fixes: SarifFixes<'fixes>,
     level: &'static str,
-    locations: [SarifLocation<'a>; 1],
-    message: SarifText<'a>,
+    locations: [SarifLocation<'fixes>; 1],
+    message: SarifText<'fixes>,
     #[serde(rename = "ruleId")]
-    rule_id: &'a str,
+    rule_id: &'fixes str,
 }
 
 #[derive(serde::Serialize)]
-struct SarifLocation<'a> {
+struct SarifLocation<'physical_location> {
     #[serde(rename = "physicalLocation")]
-    physical_location: SarifPhysicalLocation<'a>,
+    physical_location: SarifPhysicalLocation<'physical_location>,
 }
 
 #[derive(serde::Serialize)]
-struct SarifPhysicalLocation<'a> {
+struct SarifPhysicalLocation<'artifact_location> {
     #[serde(rename = "artifactLocation")]
-    artifact_location: SarifArtifactLocation<'a>,
+    artifact_location: SarifArtifactLocation<'artifact_location>,
     region: SarifRegion,
 }
 
 #[derive(serde::Serialize)]
-struct SarifArtifactLocation<'a> {
-    uri: &'a str,
+struct SarifArtifactLocation<'uri> {
+    uri: &'uri str,
 }
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -762,10 +762,10 @@ impl serde::Serialize for SarifResult<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct SarifFixes<'a> {
-    fixits: &'a [crate::diagnostics::FixIt],
-    prepared: &'a [PreparedFix],
-    uri: &'a str,
+struct SarifFixes<'fixits> {
+    fixits: &'fixits [crate::diagnostics::FixIt],
+    prepared: &'fixits [PreparedFix],
+    uri: &'fixits str,
 }
 
 impl serde::Serialize for SarifFixes<'_> {
@@ -786,25 +786,25 @@ impl serde::Serialize for SarifFixes<'_> {
     }
 }
 
-struct SarifFix<'a> {
-    message: &'a str,
-    edits: &'a [crate::diagnostics::TextEdit],
-    regions: &'a [SarifRegion],
-    uri: &'a str,
+struct SarifFix<'message> {
+    message: &'message str,
+    edits: &'message [crate::diagnostics::TextEdit],
+    regions: &'message [SarifRegion],
+    uri: &'message str,
 }
 
 #[derive(serde::Serialize)]
-struct SarifFixFields<'a> {
+struct SarifFixFields<'artifact_changes> {
     #[serde(rename = "artifactChanges")]
-    artifact_changes: [SarifArtifactChange<'a>; 1],
-    description: SarifText<'a>,
+    artifact_changes: [SarifArtifactChange<'artifact_changes>; 1],
+    description: SarifText<'artifact_changes>,
 }
 
 #[derive(serde::Serialize)]
-struct SarifArtifactChange<'a> {
+struct SarifArtifactChange<'artifact_location> {
     #[serde(rename = "artifactLocation")]
-    artifact_location: SarifArtifactLocation<'a>,
-    replacements: SarifReplacements<'a>,
+    artifact_location: SarifArtifactLocation<'artifact_location>,
+    replacements: SarifReplacements<'artifact_location>,
 }
 
 impl serde::Serialize for SarifFix<'_> {
@@ -824,9 +824,9 @@ impl serde::Serialize for SarifFix<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct SarifReplacements<'a> {
-    edits: &'a [crate::diagnostics::TextEdit],
-    regions: &'a [SarifRegion],
+struct SarifReplacements<'edits> {
+    edits: &'edits [crate::diagnostics::TextEdit],
+    regions: &'edits [SarifRegion],
 }
 
 impl serde::Serialize for SarifReplacements<'_> {
@@ -847,11 +847,11 @@ impl serde::Serialize for SarifReplacements<'_> {
 }
 
 #[derive(serde::Serialize)]
-struct SarifReplacement<'a> {
+struct SarifReplacement<'inserted_content> {
     #[serde(rename = "deletedRegion")]
     deleted_region: SarifRegion,
     #[serde(rename = "insertedContent")]
-    inserted_content: SarifText<'a>,
+    inserted_content: SarifText<'inserted_content>,
 }
 
 fn sarif_region(start: At, end: At) -> SarifRegion {
@@ -875,12 +875,12 @@ impl serde::Serialize for OwnedSarifReport<'_> {
     }
 }
 
-fn report_view<'a>(
-    found: &'a [FileDiagnostic],
-    rules: &'a [PreparedRule],
-    files: &'a [PreparedFile],
-    results: &'a [PreparedResult],
-) -> SarifLog<'a> {
+fn report_view<'found>(
+    found: &'found [FileDiagnostic],
+    rules: &'found [PreparedRule],
+    files: &'found [PreparedFile],
+    results: &'found [PreparedResult],
+) -> SarifLog<'found> {
     SarifLog {
         schema: "https://json.schemastore.org/sarif-2.1.0.json",
         version: "2.1.0",
@@ -946,38 +946,38 @@ pub fn sarif_failure_with_request(
 }
 
 #[derive(serde::Serialize)]
-struct SarifFailureLog<'a> {
+struct SarifFailureLog<'runs> {
     #[serde(rename = "$schema")]
     schema: &'static str,
-    runs: [SarifFailureRun<'a>; 1],
+    runs: [SarifFailureRun<'runs>; 1],
     version: &'static str,
 }
 
 #[derive(serde::Serialize)]
-struct SarifFailureRun<'a> {
-    invocations: [SarifInvocation<'a>; 1],
+struct SarifFailureRun<'invocations> {
+    invocations: [SarifInvocation<'invocations>; 1],
     results: [(); 0],
     tool: SarifTool<'static>,
 }
 
 #[derive(serde::Serialize)]
-struct SarifInvocation<'a> {
+struct SarifInvocation<'tool_execution_notifications> {
     #[serde(rename = "executionSuccessful")]
     execution_successful: bool,
     #[serde(rename = "toolExecutionNotifications")]
-    tool_execution_notifications: [SarifNotification<'a>; 1],
+    tool_execution_notifications: [SarifNotification<'tool_execution_notifications>; 1],
 }
 
 #[derive(serde::Serialize)]
-struct SarifNotification<'a> {
-    descriptor: SarifDescriptor<'a>,
+struct SarifNotification<'descriptor> {
+    descriptor: SarifDescriptor<'descriptor>,
     level: &'static str,
-    message: SarifText<'a>,
+    message: SarifText<'descriptor>,
 }
 
 #[derive(serde::Serialize)]
-struct SarifDescriptor<'a> {
-    id: &'a str,
+struct SarifDescriptor<'id> {
+    id: &'id str,
 }
 
 /// SARIF wants a URI, and a Windows path is not one.

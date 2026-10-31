@@ -278,13 +278,13 @@ impl<T> Default for Bucket<T> {
 
 type SelectedKey = (usize, u32, u32);
 
-struct SelectedBuckets<'a> {
-    values: std::vec::IntoIter<(SelectedKey, Bucket<&'a Occurrence>)>,
+struct SelectedBuckets<'values> {
+    values: std::vec::IntoIter<(SelectedKey, Bucket<&'values Occurrence>)>,
     has_shell: bool,
 }
 
-impl<'a> SelectedBuckets<'a> {
-    fn new(values: Vec<(SelectedKey, Bucket<&'a Occurrence>)>, capacity: u64) -> Self {
+impl<'values> SelectedBuckets<'values> {
+    fn new(values: Vec<(SelectedKey, Bucket<&'values Occurrence>)>, capacity: u64) -> Self {
         Self {
             values: values.into_iter(),
             has_shell: capacity != 0,
@@ -294,7 +294,7 @@ impl<'a> SelectedBuckets<'a> {
     fn next(
         &mut self,
         budget: &dyn Budget,
-    ) -> Result<Option<(SelectedKey, Bucket<&'a Occurrence>)>, CompilerError> {
+    ) -> Result<Option<(SelectedKey, Bucket<&'values Occurrence>)>, CompilerError> {
         if self.values.as_slice().is_empty() {
             return Ok(None);
         }

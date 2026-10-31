@@ -55,10 +55,10 @@ enum WireEra {
     Modern,
 }
 
-struct Incoming<'a> {
+struct Incoming<'method> {
     id: Option<Value>,
-    method: &'a str,
-    params: Option<&'a serde_json::Map<String, Value>>,
+    method: &'method str,
+    params: Option<&'method serde_json::Map<String, Value>>,
 }
 
 struct Workspace {

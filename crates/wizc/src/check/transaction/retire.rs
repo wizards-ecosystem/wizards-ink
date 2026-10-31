@@ -107,8 +107,8 @@ pub(super) fn poll_transfer<T: Retirement>(
 }
 
 #[must_use]
-pub(in crate::check) struct TransferProducer<'a, T> {
-    budget: &'a dyn Budget,
+pub(in crate::check) struct TransferProducer<'budget, T> {
+    budget: &'budget dyn Budget,
     permit: RetirementPermit,
     value: PhantomData<fn() -> T>,
 }
@@ -175,22 +175,22 @@ pub(in crate::check) struct TransferredVec<T> {
 }
 
 #[must_use]
-struct PreparedTransferredVecExtend<'a, T> {
-    budget: &'a dyn Budget,
-    target: &'a mut Vec<T>,
-    capacity: &'a mut u64,
+struct PreparedTransferredVecExtend<'budget, T> {
+    budget: &'budget dyn Budget,
+    target: &'budget mut Vec<T>,
+    capacity: &'budget mut u64,
     initial_capacity: u64,
     next_capacity: u64,
     index: usize,
     values: Transferred<Vec<T>>,
 }
 
-fn prepare_transferred_vec_extend<'a, T: Retirement>(
-    budget: &'a dyn Budget,
-    target: &'a mut Vec<T>,
-    capacity: &'a mut u64,
+fn prepare_transferred_vec_extend<'budget, T: Retirement>(
+    budget: &'budget dyn Budget,
+    target: &'budget mut Vec<T>,
+    capacity: &'budget mut u64,
     values: Transferred<Vec<T>>,
-) -> Result<PreparedTransferredVecExtend<'a, T>, CompilerError> {
+) -> Result<PreparedTransferredVecExtend<'budget, T>, CompilerError> {
     let count = values.as_ref().len();
     let result = (|| {
         let count_work = u64::try_from(count).map_err(|_| budget.overflow_error())?;
@@ -352,20 +352,20 @@ impl<T> TransferredVec<T> {
 }
 
 #[must_use]
-pub(in crate::check) struct DiagnosticProducer<'a> {
-    budget: &'a dyn Budget,
+pub(in crate::check) struct DiagnosticProducer<'budget> {
+    budget: &'budget dyn Budget,
     permit: RetirementPermit,
     severity: Severity,
     code: &'static str,
     span: Span,
 }
 
-pub(in crate::check) fn prepare_diagnostic<'a>(
-    budget: &'a dyn Budget,
+pub(in crate::check) fn prepare_diagnostic<'budget>(
+    budget: &'budget dyn Budget,
     severity: Severity,
     code: &'static str,
     span: Span,
-) -> Result<DiagnosticProducer<'a>, CompilerError> {
+) -> Result<DiagnosticProducer<'budget>, CompilerError> {
     budget.charge(CompilerUsage {
         work: 1,
         storage: LOGICAL_NODE_BYTES,
@@ -425,8 +425,8 @@ impl DiagnosticProducer<'_> {
 }
 
 #[must_use]
-pub(in crate::check) struct OptionalDiagnosticProducer<'a> {
-    budget: &'a dyn Budget,
+pub(in crate::check) struct OptionalDiagnosticProducer<'budget> {
+    budget: &'budget dyn Budget,
     permit: RetirementPermit,
 }
 
@@ -463,20 +463,20 @@ impl OptionalDiagnosticProducer<'_> {
 }
 
 #[must_use]
-pub(in crate::check) struct PreparedDiagnosticAppend<'a> {
-    budget: &'a dyn Budget,
-    capacity: &'a Cell<u64>,
+pub(in crate::check) struct PreparedDiagnosticAppend<'budget> {
+    budget: &'budget dyn Budget,
+    capacity: &'budget Cell<u64>,
     initial_capacity: u64,
     next_capacity: u64,
-    target: &'a mut Vec<Diagnostic>,
+    target: &'budget mut Vec<Diagnostic>,
     index: usize,
 }
 
-pub(in crate::check) fn prepare_diagnostic_append<'a>(
-    budget: &'a dyn Budget,
-    capacity: &'a Cell<u64>,
-    target: &'a mut Vec<Diagnostic>,
-) -> Result<PreparedDiagnosticAppend<'a>, CompilerError> {
+pub(in crate::check) fn prepare_diagnostic_append<'budget>(
+    budget: &'budget dyn Budget,
+    capacity: &'budget Cell<u64>,
+    target: &'budget mut Vec<Diagnostic>,
+) -> Result<PreparedDiagnosticAppend<'budget>, CompilerError> {
     budget.work(1)?;
     let index = target.len();
     let required = index
@@ -558,22 +558,22 @@ pub(in crate::check) fn publish_optional_diagnostic(
 }
 
 #[must_use]
-pub(in crate::check) struct PreparedDiagnosticBatch<'a> {
-    budget: &'a dyn Budget,
-    capacity: &'a Cell<u64>,
+pub(in crate::check) struct PreparedDiagnosticBatch<'budget> {
+    budget: &'budget dyn Budget,
+    capacity: &'budget Cell<u64>,
     initial_capacity: u64,
     next_capacity: u64,
-    target: &'a mut Vec<Diagnostic>,
+    target: &'budget mut Vec<Diagnostic>,
     index: usize,
     diagnostics: Transferred<Vec<Diagnostic>>,
 }
 
-pub(in crate::check) fn prepare_diagnostic_batch<'a>(
-    budget: &'a dyn Budget,
-    capacity: &'a Cell<u64>,
-    target: &'a mut Vec<Diagnostic>,
+pub(in crate::check) fn prepare_diagnostic_batch<'budget>(
+    budget: &'budget dyn Budget,
+    capacity: &'budget Cell<u64>,
+    target: &'budget mut Vec<Diagnostic>,
     diagnostics: Transferred<Vec<Diagnostic>>,
-) -> Result<PreparedDiagnosticBatch<'a>, CompilerError> {
+) -> Result<PreparedDiagnosticBatch<'budget>, CompilerError> {
     let Ok(count) = u64::try_from(diagnostics.as_ref().len()) else {
         let error = budget.overflow_error();
         return Err(reject(budget, diagnostics, error));

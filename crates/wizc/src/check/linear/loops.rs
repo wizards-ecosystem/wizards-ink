@@ -3,12 +3,12 @@ use super::*;
 use crate::check::transaction::retire::{self, Retirement, add, admit};
 use crate::compiler_control::materialize::reserve_vec;
 
-pub(super) struct StateList<'a> {
-    states: Vec<State<'a>>,
+pub(super) struct StateList<'states> {
+    states: Vec<State<'states>>,
     capacity: u64,
 }
 
-impl<'a> StateList<'a> {
+impl<'states> StateList<'states> {
     fn new(budget: &dyn Budget) -> Result<Self> {
         budget.nodes(1)?;
         let states = owned_vec(budget)?;
@@ -18,7 +18,7 @@ impl<'a> StateList<'a> {
         })
     }
 
-    pub(super) fn push(&mut self, budget: &dyn Budget, state: State<'a>) -> Result<()> {
+    pub(super) fn push(&mut self, budget: &dyn Budget, state: State<'states>) -> Result<()> {
         budget.work(1)?;
         let required = self
             .states
@@ -31,7 +31,7 @@ impl<'a> StateList<'a> {
         Ok(())
     }
 
-    fn pop(&mut self, budget: &dyn Budget) -> Result<Option<State<'a>>> {
+    fn pop(&mut self, budget: &dyn Budget) -> Result<Option<State<'states>>> {
         budget.work(1)?;
         budget.poll()?;
         Ok(self.states.pop())
@@ -53,9 +53,9 @@ impl Retirement for StateList<'_> {
     }
 }
 
-pub(super) struct LoopExits<'a> {
-    pub(super) breaks: StateList<'a>,
-    pub(super) continues: StateList<'a>,
+pub(super) struct LoopExits<'breaks> {
+    pub(super) breaks: StateList<'breaks>,
+    pub(super) continues: StateList<'breaks>,
 }
 
 impl LoopExits<'_> {
@@ -77,18 +77,18 @@ impl Retirement for LoopExits<'_> {
     }
 }
 
-pub(super) struct LoopState<'a> {
+pub(super) struct LoopState<'before> {
     span: Span,
     body: ExprId,
     binder: bool,
     iterator: Option<u32>,
-    before: State<'a>,
+    before: State<'before>,
     zero_run: bool,
     restores: usize,
 }
 
-impl<'a> Walk<'a> {
-    fn push_loop_exits(&mut self, group: LoopExits<'a>) -> Result<()> {
+impl<'budget> Walk<'budget> {
+    fn push_loop_exits(&mut self, group: LoopExits<'budget>) -> Result<()> {
         self.budget.work(1)?;
         let required = self
             .loop_exits
@@ -108,9 +108,9 @@ impl<'a> Walk<'a> {
 
     pub(super) fn start_loop(
         &mut self,
-        kind: &'a ast::LoopKind,
+        kind: &'budget ast::LoopKind,
         span: Span,
-        work: &mut Work<'a>,
+        work: &mut Work<'budget>,
     ) -> Result<()> {
         self.open_loops += 1;
         let restores = self.restores.len();
@@ -141,11 +141,11 @@ impl<'a> Walk<'a> {
 
     pub(super) fn start_loop_body(
         &mut self,
-        kind: &'a ast::LoopKind,
+        kind: &'budget ast::LoopKind,
         span: Span,
-        entry: Option<State<'a>>,
+        entry: Option<State<'budget>>,
         restores: usize,
-        work: &mut Work<'a>,
+        work: &mut Work<'budget>,
     ) -> Result<()> {
         let (body, binder, iterator, inout) = match kind {
             ast::LoopKind::Iter {
@@ -232,7 +232,7 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    pub(super) fn finish_loop(&mut self, state: LoopState<'a>, flow: Flow) -> Result<Flow> {
+    pub(super) fn finish_loop(&mut self, state: LoopState<'budget>, flow: Flow) -> Result<Flow> {
         let LoopState {
             span,
             body,

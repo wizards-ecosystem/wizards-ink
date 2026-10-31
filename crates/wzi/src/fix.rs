@@ -276,9 +276,9 @@ pub(super) fn fix(
         let mut output = compiler::Output::new(&request)?;
         if json {
             #[derive(serde::Serialize)]
-            struct Report<'a> {
+            struct Report<'fixed> {
                 applied: bool,
-                fixed: &'a [String],
+                fixed: &'fixed [String],
             }
             output.stdout().push_json_pretty(&Report {
                 applied: !check_only,

@@ -408,7 +408,7 @@ fn a_refused_incremental_chunk_allocates_and_charges_nothing() {
 
 #[test]
 fn pretty_json_refuses_before_visiting_an_unadmitted_report() {
-    struct Counted<'a>(&'a Cell<u32>);
+    struct Counted<'cell>(&'cell Cell<u32>);
 
     impl serde::Serialize for Counted<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

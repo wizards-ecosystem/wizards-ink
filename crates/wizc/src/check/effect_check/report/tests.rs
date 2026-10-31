@@ -63,7 +63,10 @@ impl Fixture {
         }
     }
 
-    fn walker<'a>(&'a self, budget: &'a dyn Budget) -> Result<Walker<'a>, CompilerError> {
+    fn walker<'fixture>(
+        &'fixture self,
+        budget: &'fixture dyn Budget,
+    ) -> Result<Walker<'fixture>, CompilerError> {
         Walker::new(
             budget,
             true,

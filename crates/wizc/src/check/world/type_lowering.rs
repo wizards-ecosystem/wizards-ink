@@ -296,49 +296,49 @@ impl HashablePosition {
     }
 }
 
-pub(super) enum TypeCheckMode<'a> {
+pub(super) enum TypeCheckMode<'checks> {
     Immediate,
     Deferred {
-        checks: &'a mut Vec<SignatureTypeCheck>,
-        capacity: &'a mut u64,
+        checks: &'checks mut Vec<SignatureTypeCheck>,
+        capacity: &'checks mut u64,
     },
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct TypeLoweringScope<'a> {
+pub(super) struct TypeLoweringScope<'module> {
     pub(super) module_id: ModuleId,
-    pub(super) module: &'a ast::Module,
-    pub(super) generics: &'a [String],
-    pub(super) bounds: &'a [TraitSet],
+    pub(super) module: &'module ast::Module,
+    pub(super) generics: &'module [String],
+    pub(super) bounds: &'module [TraitSet],
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct TypeBoundScope<'a> {
+pub(super) struct TypeBoundScope<'bounds> {
     pub(super) module_id: ModuleId,
-    pub(super) bounds: &'a [TraitSet],
+    pub(super) bounds: &'bounds [TraitSet],
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct BoundRequirement<'a> {
-    pub(super) scope: TypeBoundScope<'a>,
-    pub(super) arg: &'a Ty,
+pub(super) struct BoundRequirement<'scope> {
+    pub(super) scope: TypeBoundScope<'scope>,
+    pub(super) arg: &'scope Ty,
     pub(super) wanted: Trait,
-    pub(super) owner: &'a str,
+    pub(super) owner: &'scope str,
     pub(super) span: Span,
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct HashableRequirement<'a> {
+pub(super) struct HashableRequirement<'ty> {
     pub(super) from: ModuleId,
-    pub(super) ty: &'a Ty,
-    pub(super) bounds: &'a [TraitSet],
-    pub(super) names: &'a [String],
+    pub(super) ty: &'ty Ty,
+    pub(super) bounds: &'ty [TraitSet],
+    pub(super) names: &'ty [String],
     pub(super) span: Span,
     pub(super) position: HashablePosition,
 }
 
-pub(super) struct LoweredTypePath<'a> {
-    pub(super) segments: &'a [ast::Name],
+pub(super) struct LoweredTypePath<'segments> {
+    pub(super) segments: &'segments [ast::Name],
     pub(super) args: Vec<Ty>,
     pub(super) span: Span,
 }

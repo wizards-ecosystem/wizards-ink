@@ -167,8 +167,8 @@ enum Work {
     Loop(Pass),
 }
 
-struct Machine<'a> {
-    program: &'a Program,
+struct Machine<'program> {
+    program: &'program Program,
     work: Vec<Work>,
     values: Vec<Value>,
     frames: Vec<Frame>,

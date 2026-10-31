@@ -3,8 +3,8 @@ use super::{EffectRow, Row, Ty, TypeNames};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
-pub(super) enum Rewrite<'a> {
-    Descend(&'a Ty),
+pub(super) enum Rewrite<'ty> {
+    Descend(&'ty Ty),
     Replace(PrepaidTy),
 }
 
@@ -18,9 +18,9 @@ impl Rewrite<'_> {
     }
 }
 
-pub(super) enum Build<'a> {
-    Enter(&'a Ty),
-    Finish(&'a Ty, usize),
+pub(super) enum Build<'ty> {
+    Enter(&'ty Ty),
+    Finish(&'ty Ty, usize),
 }
 
 #[must_use]
@@ -211,20 +211,20 @@ pub(super) fn instantiate<M: Producer>(ty: &Ty, args: &[Ty], meter: &M) -> Resul
     })
 }
 
-pub(super) fn rebuild_with<'a, M: Producer>(
-    ty: &'a Ty,
+pub(super) fn rebuild_with<'ty, M: Producer>(
+    ty: &'ty Ty,
     meter: &M,
-    rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
+    rewrite: impl FnMut(&'ty Ty) -> Result<Rewrite<'ty>, M::Error>,
 ) -> Result<Ty, M::Error> {
     let value = rebuild_prepaid(ty, meter, rewrite)?;
     meter.poll()?;
     Ok(value.finish())
 }
 
-pub(super) fn rebuild_prepaid<'a, M: Producer>(
-    ty: &'a Ty,
+pub(super) fn rebuild_prepaid<'ty, M: Producer>(
+    ty: &'ty Ty,
     meter: &M,
-    rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
+    rewrite: impl FnMut(&'ty Ty) -> Result<Rewrite<'ty>, M::Error>,
 ) -> Result<PrepaidTy, M::Error> {
     rebuild_nominals(ty, meter, rewrite, Ok, Ok, copy_row, Ok)
 }
@@ -264,10 +264,10 @@ pub(super) fn copy_rebinding_prepaid(
     Ok(value)
 }
 
-pub(super) fn rebuild_nominals<'a, M: Producer>(
-    ty: &'a Ty,
+pub(super) fn rebuild_nominals<'ty, M: Producer>(
+    ty: &'ty Ty,
     meter: &M,
-    mut rewrite: impl FnMut(&'a Ty) -> Result<Rewrite<'a>, M::Error>,
+    mut rewrite: impl FnMut(&'ty Ty) -> Result<Rewrite<'ty>, M::Error>,
     mut structs: impl FnMut(super::StructId) -> Result<super::StructId, M::Error>,
     mut enums: impl FnMut(super::EnumId) -> Result<super::EnumId, M::Error>,
     mut rows: impl FnMut(&Row) -> Result<Row, M::Error>,
@@ -394,10 +394,10 @@ fn split_completed<M: Producer>(
     Ok(output)
 }
 
-fn schedule_build<'a, M: Producer>(
+fn schedule_build<'pending, M: Producer>(
     meter: &M,
-    pending: &mut PrepaidWorkspace<Build<'a>>,
-    ty: &'a Ty,
+    pending: &mut PrepaidWorkspace<Build<'pending>>,
+    ty: &'pending Ty,
     start: usize,
 ) -> Result<(), M::Error> {
     pending.frame(meter, || Build::Finish(ty, start))?;
@@ -494,11 +494,11 @@ fn compare<M: Producer>(left: &Ty, right: &Ty, meter: &M, lenient: bool) -> Resu
     pending.finish(meter, result)
 }
 
-fn schedule_pairs<'a, M: Producer>(
+fn schedule_pairs<'pending, M: Producer>(
     meter: &M,
-    pending: &mut PrepaidWorkspace<(&'a Ty, &'a Ty)>,
-    left: &'a [Ty],
-    right: &'a [Ty],
+    pending: &mut PrepaidWorkspace<(&'pending Ty, &'pending Ty)>,
+    left: &'pending [Ty],
+    right: &'pending [Ty],
 ) -> Result<(), M::Error> {
     for pair in left.iter().zip(right).rev() {
         meter.work(2)?;
@@ -507,8 +507,8 @@ fn schedule_pairs<'a, M: Producer>(
     Ok(())
 }
 
-pub(super) enum Print<'a> {
-    Type(&'a Ty),
+pub(super) enum Print<'ty> {
+    Type(&'ty Ty),
     Text(&'static str),
     /// A function type's written row, rendered as its `uses` clause.
     Row(String),
@@ -554,10 +554,10 @@ fn row_text<M: Producer>(
     Ok(text)
 }
 
-fn separated<'a, M: Producer>(
+fn separated<'pending, M: Producer>(
     meter: &M,
-    pending: &mut PrepaidWorkspace<Print<'a>>,
-    types: &'a [Ty],
+    pending: &mut PrepaidWorkspace<Print<'pending>>,
+    types: &'pending [Ty],
 ) -> Result<(), M::Error> {
     for (index, ty) in types.iter().enumerate().rev() {
         meter.work(1)?;

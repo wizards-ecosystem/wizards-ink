@@ -8,7 +8,7 @@ use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::compiler_control::{CompilerError, materialize};
 use std::cmp::Ordering;
 
-impl<'a> Workspace<'a> {
+impl<'paths> Workspace<'paths> {
     pub(crate) fn channel_cmp(
         &self,
         budget: &dyn Budget,
@@ -345,7 +345,7 @@ impl<'a> Workspace<'a> {
         &mut self,
         budget: &dyn Budget,
         value: ValueId,
-        projection: Projection<'a>,
+        projection: Projection<'paths>,
     ) -> Result<ValueId, CompilerError> {
         let Some(record) = self.value_record(value) else {
             budget.work(1)?;
@@ -371,8 +371,8 @@ impl<'a> Workspace<'a> {
     fn projections_overlap(
         &self,
         budget: &dyn Budget,
-        left: Projection<'a>,
-        right: Projection<'a>,
+        left: Projection<'paths>,
+        right: Projection<'paths>,
     ) -> Result<bool, CompilerError> {
         budget.work(1)?;
         match (left, right) {
@@ -395,7 +395,7 @@ impl<'a> Workspace<'a> {
         &self,
         budget: &dyn Budget,
         segment: Segment,
-        projection: Projection<'a>,
+        projection: Projection<'paths>,
         upper: bool,
     ) -> Result<usize, CompilerError> {
         let mut low = 0usize;
@@ -422,7 +422,7 @@ impl<'a> Workspace<'a> {
         &self,
         budget: &dyn Budget,
         segment: Segment,
-        projection: Projection<'a>,
+        projection: Projection<'paths>,
         upper: bool,
     ) -> Result<usize, CompilerError> {
         let mut low = 0usize;
@@ -449,7 +449,7 @@ impl<'a> Workspace<'a> {
         &mut self,
         budget: &dyn Budget,
         record: ValueRecord,
-        projection: Projection<'a>,
+        projection: Projection<'paths>,
     ) -> Result<ValueId, CompilerError> {
         let known_start = self.known_projection_bound(budget, record.known, projection, false)?;
         let known_end = self.known_projection_bound(budget, record.known, projection, true)?;
@@ -484,7 +484,7 @@ impl<'a> Workspace<'a> {
         &mut self,
         budget: &dyn Budget,
         value: ValueId,
-        projection: Projection<'a>,
+        projection: Projection<'paths>,
     ) -> Result<ValueId, CompilerError> {
         let Some(record) = self.value_record(value) else {
             budget.work(1)?;

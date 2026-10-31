@@ -259,7 +259,7 @@ impl Gate {
 }
 
 /// Releases the gate when dropped, on every exit of the controlling scope.
-struct Release<'a>(&'a Gate);
+struct Release<'gate>(&'gate Gate);
 
 impl Drop for Release<'_> {
     fn drop(&mut self) {
@@ -268,7 +268,7 @@ impl Drop for Release<'_> {
 }
 
 /// Marks the worker finished when dropped, on a panic as well as a return.
-struct WorkerDone<'a>(&'a Gate);
+struct WorkerDone<'gate>(&'gate Gate);
 
 impl Drop for WorkerDone<'_> {
     fn drop(&mut self) {
@@ -391,8 +391,8 @@ fn root_and_collection_owners_have_exact_lifecycle_costs() {
 
 #[test]
 fn immutable_retirement_callbacks_run_outside_the_memo_lock() {
-    struct Unlocked<'a> {
-        cache: &'a TableCache,
+    struct Unlocked<'cache> {
+        cache: &'cache TableCache,
         control: CompilerControl,
     }
     impl Budget for Unlocked<'_> {

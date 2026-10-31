@@ -582,33 +582,33 @@ macro_rules! settlement_field {
 
 macro_rules! inference_checker {
     (
-        inputs { $( $input:ident: &'a $input_ty:ty, )* }
+        inputs { $( $input:ident: &'input $input_ty:ty, )* }
         state { $( $field:ident: $ty:ty => $policy:ty, )* }
     ) => {
-        struct Checker<'a> {
-            $( $input: &'a $input_ty, )*
-            lookup_dependencies: Option<&'a super::definitions::LookupRecorder>,
+        struct Checker<'input> {
+            $( $input: &'input $input_ty, )*
+            lookup_dependencies: Option<&'input super::definitions::LookupRecorder>,
             /// A derived codec's body: its dot calls resolve where their
             /// receivers' types are declared, so nothing the module itself
             /// declares can stand in for `std.json`'s functions.
             derived_body: bool,
             resources: InferenceResources,
-            table_storage: &'a TableStorage,
+            table_storage: &'input TableStorage,
             $( $field: $ty, )*
         }
 
-        struct PreparedCheckpoint<'a> {
+        struct PreparedCheckpoint<'input> {
             $( $field: <$policy as Snapshot<$ty>>::Prepared, )*
-            lifetime: std::marker::PhantomData<&'a ()>,
+            lifetime: std::marker::PhantomData<&'input ()>,
         }
 
-        struct Checkpoint<'a> {
+        struct Checkpoint<'input> {
             $( $field: <$policy as Snapshot<$ty>>::Saved, )*
-            lifetime: std::marker::PhantomData<&'a ()>,
+            lifetime: std::marker::PhantomData<&'input ()>,
         }
 
-        impl<'a> Checker<'a> {
-            fn prepare_checkpoint_in(&self, budget: &dyn Budget) -> Result<PreparedCheckpoint<'a>, CompilerError> {
+        impl<'input> Checker<'input> {
+            fn prepare_checkpoint_in(&self, budget: &dyn Budget) -> Result<PreparedCheckpoint<'input>, CompilerError> {
                 budget.work(1)?;
                 budget.nodes(1)?;
                 Ok(PreparedCheckpoint {
@@ -617,14 +617,14 @@ macro_rules! inference_checker {
                 })
             }
 
-            fn open_checkpoint(&mut self, prepared: PreparedCheckpoint<'a>) -> Checkpoint<'a> {
+            fn open_checkpoint(&mut self, prepared: PreparedCheckpoint<'input>) -> Checkpoint<'input> {
                 Checkpoint {
                     $( $field: <$policy as Snapshot<$ty>>::open(&mut self.$field, prepared.$field), )*
                     lifetime: std::marker::PhantomData,
                 }
             }
 
-            fn settlement_work(&self, checkpoint: &Checkpoint<'a>, rollback: bool,
+            fn settlement_work(&self, checkpoint: &Checkpoint<'input>, rollback: bool,
                 enclosing: Option<&probes::SuspendedCandidate>) -> CheckResult<u64> {
                 self.budget.work(1)?;
                 let mut work = 1;
@@ -637,11 +637,11 @@ macro_rules! inference_checker {
                 Ok(work)
             }
 
-            fn restore(&mut self, checkpoint: Checkpoint<'a>) {
+            fn restore(&mut self, checkpoint: Checkpoint<'input>) {
                 $( <$policy as Snapshot<$ty>>::restore(&mut self.$field, checkpoint.$field); )*
             }
 
-            fn commit(&mut self, checkpoint: Checkpoint<'a>) {
+            fn commit(&mut self, checkpoint: Checkpoint<'input>) {
                 $( <$policy as Snapshot<$ty>>::commit(&mut self.$field, checkpoint.$field); )*
             }
 
@@ -668,12 +668,12 @@ struct PendingInout {
 
 inference_checker! {
     inputs {
-        budget: &'a dyn Budget,
-        world: &'a World,
-        ast: &'a ast::Module,
-        const_tys: &'a [Ty],
-        witnesses: &'a [BoundWitness],
-        params: &'a [ParamSig],
+        budget: &'input dyn Budget,
+        world: &'input World,
+        ast: &'input ast::Module,
+        const_tys: &'input [Ty],
+        witnesses: &'input [BoundWitness],
+        params: &'input [ParamSig],
     }
     state {
         module_id: ModuleId => Cloned,
@@ -705,16 +705,16 @@ inference_checker! {
     }
 }
 
-impl<'a> Checker<'a> {
+impl<'input> Checker<'input> {
     #[expect(clippy::too_many_arguments)]
     fn new(
-        budget: &'a dyn Budget,
-        world: &'a World,
+        budget: &'input dyn Budget,
+        world: &'input World,
         module_id: ModuleId,
-        ast: &'a ast::Module,
-        const_tys: &'a [Ty],
+        ast: &'input ast::Module,
+        const_tys: &'input [Ty],
         tables: ModuleTables,
-        table_storage: &'a TableStorage,
+        table_storage: &'input TableStorage,
         generic_names: Vec<String>,
         param_bounds: Vec<TraitSet>,
     ) -> CheckResult<Self> {

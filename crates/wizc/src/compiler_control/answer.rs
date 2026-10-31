@@ -11,15 +11,15 @@ use super::{
 #[cfg(test)]
 mod tests;
 
-enum Step<'a> {
-    Value(&'a Value),
-    Array(std::slice::Iter<'a, Value>, bool),
-    Object(serde_json::map::Iter<'a>, bool),
+enum Step<'value> {
+    Value(&'value Value),
+    Array(std::slice::Iter<'value, Value>, bool),
+    Object(serde_json::map::Iter<'value>, bool),
 }
 
 /// One metered compiler answer assembled without intermediate output buffers.
-pub struct CompilerAnswer<'c> {
-    control: &'c CompilerControl,
+pub struct CompilerAnswer<'control> {
+    control: &'control CompilerControl,
     output: Vec<u8>,
     output_capacity: u64,
     refusal: Option<CompilerError>,
@@ -33,10 +33,10 @@ impl fmt::Debug for CompilerAnswer<'_> {
     }
 }
 
-struct CompactAnswer<'a, 'c> {
-    control: &'c CompilerControl,
-    output: CompilerAnswer<'c>,
-    pending: Vec<Step<'a>>,
+struct CompactAnswer<'pending, 'control> {
+    control: &'control CompilerControl,
+    output: CompilerAnswer<'control>,
+    pending: Vec<Step<'pending>>,
     pending_capacity: u64,
 }
 
@@ -108,8 +108,8 @@ pub(crate) fn prepare_text(control: &CompilerControl, text: &str) -> Result<Stri
     answer.finish()
 }
 
-impl<'c> CompilerAnswer<'c> {
-    pub(crate) fn new(control: &'c CompilerControl) -> Result<Self, CompilerError> {
+impl<'control> CompilerAnswer<'control> {
+    pub(crate) fn new(control: &'control CompilerControl) -> Result<Self, CompilerError> {
         control.charge(CompilerUsage::default())?;
         Ok(Self {
             control,
@@ -213,8 +213,8 @@ impl fmt::Write for CompilerAnswer<'_> {
     }
 }
 
-struct JsonWriter<'a, 'c> {
-    answer: &'a mut CompilerAnswer<'c>,
+struct JsonWriter<'answer, 'compiler_answer> {
+    answer: &'answer mut CompilerAnswer<'compiler_answer>,
     refusal: Option<CompilerError>,
 }
 
@@ -244,8 +244,8 @@ impl io::Write for JsonWriter<'_, '_> {
     }
 }
 
-impl<'a> CompactAnswer<'a, '_> {
-    fn push(&mut self, step: Step<'a>) -> Result<(), CompilerError> {
+impl<'pending> CompactAnswer<'pending, '_> {
+    fn push(&mut self, step: Step<'pending>) -> Result<(), CompilerError> {
         let required = self
             .pending
             .len()

@@ -102,16 +102,16 @@ pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM: drop `-
 
 /// One loaded module: name, on-disk path, source, and lowered AST.
 #[derive(Debug)]
-pub struct ModuleUnit<'a> {
+pub struct ModuleUnit<'source> {
     pub name: String,
     pub path: String,
-    pub source: &'a str,
-    pub ast: &'a ast::Module,
-    assembly: Option<&'a std::sync::Arc<crate::project::AnalysisIdentity>>,
+    pub source: &'source str,
+    pub ast: &'source ast::Module,
+    assembly: Option<&'source std::sync::Arc<crate::project::AnalysisIdentity>>,
 }
 
-impl<'a> ModuleUnit<'a> {
-    pub(crate) fn bound(module: &'a crate::project::ModuleData) -> Self {
+impl<'source> ModuleUnit<'source> {
+    pub(crate) fn bound(module: &'source crate::project::ModuleData) -> Self {
         Self {
             name: module.name.clone(),
             path: module.path.clone(),
@@ -121,7 +121,12 @@ impl<'a> ModuleUnit<'a> {
         }
     }
 
-    pub fn unbound(name: String, path: String, source: &'a str, ast: &'a ast::Module) -> Self {
+    pub fn unbound(
+        name: String,
+        path: String,
+        source: &'source str,
+        ast: &'source ast::Module,
+    ) -> Self {
         Self {
             name,
             path,
@@ -517,7 +522,10 @@ pub fn run_tests_with_profile(
     Ok(TestOutcome { tests })
 }
 
-fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<'a> {
+fn unit_of<'units>(
+    units: &'units [ModuleUnit<'units>],
+    module: ModuleId,
+) -> &'units ModuleUnit<'units> {
     let index = module.0 as usize - crate::check::world::STD_MODULES;
     units.get(index).unwrap_or_else(|| {
         panic!(

@@ -2,10 +2,10 @@ use super::*;
 use crate::check::infer::obligations::Operator;
 use crate::check::transaction::retire;
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     pub(super) fn expression(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         expr: ExprId,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
@@ -474,7 +474,7 @@ Ok(())
     /// first operand takes the second operand's type, as in [`Self::binary`].
     fn chain(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         operands: Vec<ExprId>,
         ops: Vec<BinOp>,
         span: Span,
@@ -511,7 +511,7 @@ Ok(())
 
     fn chain_operand(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         operands: Vec<ExprId>,
         op: BinOp,
         index: usize,
@@ -533,7 +533,7 @@ Ok(())
 
     fn binary(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         op: BinOp,
         (lhs, rhs): (ExprId, ExprId),
         span: Span,

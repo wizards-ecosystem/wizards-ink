@@ -52,11 +52,11 @@ pub(crate) fn lower_with_meter(
     })
 }
 
-struct Lowerer<'s, 'm, 'db> {
-    source: &'s str,
-    lexed: &'s Lexed,
-    tree: &'s SyntaxTree,
-    meter: &'m PhaseMeter<'db>,
+struct Lowerer<'source, 'meter, 'db> {
+    source: &'source str,
+    lexed: &'source Lexed,
+    tree: &'source SyntaxTree,
+    meter: &'meter PhaseMeter<'db>,
     module: Module,
     diagnostics: Vec<Diagnostic>,
     closure_owner: ItemId,
@@ -72,12 +72,12 @@ struct Lowerer<'s, 'm, 'db> {
     capacity: build::Capacities,
 }
 
-impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
+impl<'source, 'meter, 'db> Lowerer<'source, 'meter, 'db> {
     fn new(
-        source: &'s str,
-        lexed: &'s Lexed,
-        tree: &'s SyntaxTree,
-        meter: &'m PhaseMeter<'db>,
+        source: &'source str,
+        lexed: &'source Lexed,
+        tree: &'source SyntaxTree,
+        meter: &'meter PhaseMeter<'db>,
     ) -> Result<Self, CompilerError> {
         meter.nodes(1)?;
         Ok(Self {
@@ -102,12 +102,12 @@ impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
 
     /// The same lowering, continued over another text: the module, its
     /// diagnostics and what their storage has reserved carry over.
-    fn resume<'t>(
+    fn resume<'text>(
         self,
-        source: &'t str,
-        lexed: &'t Lexed,
-        tree: &'t SyntaxTree,
-    ) -> Lowerer<'t, 'm, 'db> {
+        source: &'text str,
+        lexed: &'text Lexed,
+        tree: &'text SyntaxTree,
+    ) -> Lowerer<'text, 'meter, 'db> {
         Lowerer {
             source,
             lexed,

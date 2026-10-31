@@ -855,8 +855,8 @@ impl Write for BoundedOutput {
     }
 }
 
-pub struct ObservedDriver<'a> {
-    inner: &'a mut dyn RuntimeDriver,
+pub struct ObservedDriver<'inner> {
+    inner: &'inner mut dyn RuntimeDriver,
     pub collector: Collector,
     site: Option<SourceSite>,
     task: Option<Task>,
@@ -870,8 +870,8 @@ impl fmt::Debug for ObservedDriver<'_> {
     }
 }
 
-impl<'a> ObservedDriver<'a> {
-    pub fn new(inner: &'a mut dyn RuntimeDriver, collector: Collector) -> Self {
+impl<'inner> ObservedDriver<'inner> {
+    pub fn new(inner: &'inner mut dyn RuntimeDriver, collector: Collector) -> Self {
         Self {
             inner,
             collector,
@@ -881,16 +881,16 @@ impl<'a> ObservedDriver<'a> {
     }
 }
 
-struct HostInterval<'a> {
-    collector: &'a mut Collector,
+struct HostInterval<'collector> {
+    collector: &'collector mut Collector,
     observation: Observation,
     start: Stamp,
     finished: bool,
 }
 
-impl<'a> HostInterval<'a> {
+impl<'collector> HostInterval<'collector> {
     fn new(
-        collector: &'a mut Collector,
+        collector: &'collector mut Collector,
         site: Option<SourceSite>,
         task: Option<Task>,
         operation: HostOperation,

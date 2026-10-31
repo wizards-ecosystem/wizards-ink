@@ -8,7 +8,7 @@ use crate::check::types::{FnId, Ty};
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::compiler_control::{CompilerError, materialize};
 
-impl<'a> Workspace<'a> {
+impl<'paths> Workspace<'paths> {
     pub(crate) fn return_frame_push(
         &mut self,
         budget: &dyn Budget,
@@ -255,7 +255,7 @@ impl<'a> Workspace<'a> {
         Ok(index)
     }
 
-    pub(crate) fn type_ref(&self, ty: TypeRef<'a>) -> &Ty {
+    pub(crate) fn type_ref(&self, ty: TypeRef<'paths>) -> &Ty {
         match ty {
             TypeRef::Borrowed(ty) => ty,
             TypeRef::Stored(id) => &self.types.values[id],

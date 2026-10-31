@@ -51,11 +51,11 @@ pub(super) fn join_names(
     Ok(result.into_inner())
 }
 
-fn forbidden_names<'a>(
+fn forbidden_names<'world>(
     budget: &dyn Budget,
-    world: &'a World,
+    world: &'world World,
     found: &FnEffects,
-) -> Result<Vec<&'a str>, CompilerError> {
+) -> Result<Vec<&'world str>, CompilerError> {
     budget.work(1)?;
     budget.nodes(1)?;
     Controlled(budget).prepay_retirement(1)?;

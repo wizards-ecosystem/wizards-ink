@@ -744,12 +744,12 @@ impl Session {
     }
 
     /// `declared` names a destructured field's identity and declared name.
-    fn collect_pattern_fields<'n>(
+    fn collect_pattern_fields<'declared>(
         &self,
         budget: &dyn Budget,
         index: usize,
         (args, fields): (&ast::PatArgs, &[(u32, PatId)]),
-        declared: impl Fn(u32) -> Option<(Identity, &'n str)>,
+        declared: impl Fn(u32) -> Option<(Identity, &'declared str)>,
         out: &mut Occurrences,
     ) -> Result<(), CompilerError> {
         let module = &self.modules[index].lowered.module;
@@ -1217,9 +1217,9 @@ impl Session {
 }
 
 /// Keeps the narrowest enclosing scope first and the one around it second.
-pub(super) fn nest<'a>(
-    scopes: &mut [Option<(Span, &'a [ast::GenericParam])>; 2],
-    scope: (Span, &'a [ast::GenericParam]),
+pub(super) fn nest<'scopes>(
+    scopes: &mut [Option<(Span, &'scopes [ast::GenericParam])>; 2],
+    scope: (Span, &'scopes [ast::GenericParam]),
 ) {
     match scopes[0] {
         Some((inner, _)) if inner.len() <= scope.0.len() => {

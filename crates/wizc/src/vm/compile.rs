@@ -349,22 +349,22 @@ enum ScalarState {
     Mixed,
 }
 
-struct Compiler<'a> {
-    checked: &'a Checked,
-    units: &'a [ModuleUnit<'a>],
+struct Compiler<'checked> {
+    checked: &'checked Checked,
+    units: &'checked [ModuleUnit<'checked>],
     program: Program,
     /// Every interned plan, so an emit finds its plan without a scan.
     plans: HashMap<CleanupPlan, u32>,
     paths: HashMap<Vec<Proj>, u32>,
     frames: Vec<FrameBuilder>,
-    work: Vec<walk::Step<'a>>,
+    work: Vec<walk::Step<'checked>>,
     pending: Vec<Pending>,
     closures: HashMap<(u32, u32, bool), BodyId>,
     defaults: HashMap<(u32, u32, bool), BodyId>,
     lexical_fns: HashMap<(ModuleId, ExprId), FnId>,
 }
 
-impl<'a> Compiler<'a> {
+impl<'checked> Compiler<'checked> {
     fn reserve(&mut self, name: String, module: ModuleId, span: Span) -> BodyId {
         self.program.bodies.push(Body {
             failure_metadata: None,
@@ -392,16 +392,16 @@ impl<'a> Compiler<'a> {
         BodyId(self.program.bodies.len() as u32 - 1)
     }
 
-    fn ast(&self, module: ModuleId) -> &'a ast::Module {
+    fn ast(&self, module: ModuleId) -> &'checked ast::Module {
         self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
     }
 
-    fn tables(&self, module: ModuleId) -> &'a ModuleTables {
+    fn tables(&self, module: ModuleId) -> &'checked ModuleTables {
         self.checked.tables(module)
     }
 
     /// The ownership plan of the body being compiled.
-    fn ownership(&self) -> crate::check::Ownership<'a> {
+    fn ownership(&self) -> crate::check::Ownership<'checked> {
         let frame = self.frames.last().expect("a body is being compiled");
         self.checked.ownership(frame.module, frame.copy_variant)
     }
@@ -1348,7 +1348,7 @@ impl<'a> Compiler<'a> {
         id
     }
 
-    fn copy_bounds(&self, copy_variant: Option<FnId>) -> Option<&'a [TraitSet]> {
+    fn copy_bounds(&self, copy_variant: Option<FnId>) -> Option<&'checked [TraitSet]> {
         copy_variant.and_then(|function| self.checked.copy_bounds(function))
     }
 
@@ -1459,12 +1459,12 @@ impl<'a> Compiler<'a> {
         self.tables(module).float_exprs.contains(&expr)
     }
 
-    fn expr_ty(&self, expr: ExprId) -> Option<&'a Ty> {
+    fn expr_ty(&self, expr: ExprId) -> Option<&'checked Ty> {
         let module = self.module();
         self.tables(module).expr_tys.get(&expr)
     }
 
-    fn pat_ty(&self, pat: PatId) -> Option<&'a Ty> {
+    fn pat_ty(&self, pat: PatId) -> Option<&'checked Ty> {
         let module = self.module();
         self.tables(module).pat_tys.get(&pat)
     }

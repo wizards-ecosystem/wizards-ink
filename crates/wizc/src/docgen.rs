@@ -35,9 +35,9 @@ pub struct Entry {
 
 /// One note per top-level function type among `typed`, naming what a call of
 /// a value of that type may exercise there.
-fn function_type_notes<'a>(
+fn function_type_notes<'typed>(
     world: &World,
-    typed: impl IntoIterator<Item = (&'a str, &'a Ty)>,
+    typed: impl IntoIterator<Item = (&'typed str, &'typed Ty)>,
 ) -> Vec<String> {
     typed
         .into_iter()
@@ -444,7 +444,7 @@ pub fn render(session: &Session, private: bool) -> String {
     page
 }
 
-fn show_with<'a>(world: &'a World, generic_names: &'a [String]) -> WithParams<'a> {
+fn show_with<'world>(world: &'world World, generic_names: &'world [String]) -> WithParams<'world> {
     WithParams {
         names: world,
         params: generic_names,

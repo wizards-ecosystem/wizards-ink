@@ -106,8 +106,8 @@ enum Step {
     },
 }
 
-struct Patterns<'c, 'a> {
-    checker: &'c mut Checker<'a>,
+struct Patterns<'checker, 'input> {
+    checker: &'checker mut Checker<'input>,
     mode: Mode,
     pending: Vec<Step>,
     alternatives: Vec<alternatives::Frame>,
@@ -115,8 +115,8 @@ struct Patterns<'c, 'a> {
     alternatives_capacity: u64,
 }
 
-impl<'c, 'a> Patterns<'c, 'a> {
-    fn new(checker: &'c mut Checker<'a>, mode: Mode) -> Self {
+impl<'checker, 'input> Patterns<'checker, 'input> {
+    fn new(checker: &'checker mut Checker<'input>, mode: Mode) -> Self {
         Self {
             checker,
             mode,

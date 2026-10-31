@@ -1,14 +1,14 @@
 use super::driver::{CallableState, Caller, Frame, Traversal};
 use super::*;
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_callable(
         &mut self,
         call: ExprId,
         callable: CallableValueId,
         actuals: ValueListId,
         callable_actuals: CallableListId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let (targets, unknown) = self.workspace.callable_info(callable);
         if (unknown || targets.len == 0)
@@ -38,7 +38,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn next_callable(
         &mut self,
         state: CallableState,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         if state.index == state.targets.len {
             work.value = self.workspace.value_join_list(self.budget, state.results)?;
@@ -141,7 +141,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_callable(
         &mut self,
         state: CallableState,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let results = self
             .workspace
@@ -155,7 +155,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_closure_call(
         &mut self,
         caller: Caller,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.state.call_context = self.workspace.context_parent(work.state.call_context);
         let (returned, parent) = self

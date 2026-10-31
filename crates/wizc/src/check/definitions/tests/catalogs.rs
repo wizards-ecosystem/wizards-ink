@@ -78,9 +78,9 @@ fn request_evaluations_compare_colliding_full_keys_and_reset_constant_proofs() {
     retire::finish(&budget, catalog, Ok(())).unwrap();
 }
 
-struct EvaluationCallbacks<'a> {
-    budget: &'a dyn Budget,
-    catalog: &'a outline::Catalog,
+struct EvaluationCallbacks<'budget> {
+    budget: &'budget dyn Budget,
+    catalog: &'budget outline::Catalog,
 }
 
 impl Budget for EvaluationCallbacks<'_> {

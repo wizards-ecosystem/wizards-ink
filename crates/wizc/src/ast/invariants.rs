@@ -5,10 +5,10 @@ use crate::compiler_control::materialize::Budget;
 #[cfg(test)]
 mod tests;
 
-struct Arena<'a> {
-    source: &'a str,
-    module: &'a Module,
-    budget: &'a dyn Budget,
+struct Arena<'source> {
+    source: &'source str,
+    module: &'source Module,
+    budget: &'source dyn Budget,
 }
 
 impl Arena<'_> {

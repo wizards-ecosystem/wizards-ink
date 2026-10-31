@@ -6,10 +6,10 @@ use crate::compiler_control::materialize::{append_format, append_text};
 #[cfg(test)]
 mod tests;
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     fn method_selected(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         state: Method,
         field: Option<(u32, Ty)>,
     ) -> CheckResult<()> {
@@ -135,7 +135,7 @@ impl<'a> Walk<'a> {
     }
     pub(super) fn method_choice(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         mut state: Method,
         field: Option<(u32, Ty)>,
         field_probe: Option<ProbeOutcome>,

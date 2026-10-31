@@ -10,9 +10,9 @@ use crate::compiler_control::{
 };
 use crate::span::Span;
 
-enum Step<'a> {
+enum Step<'stmt> {
     Expr(ExprId, Position),
-    Stmt(&'a ast::Stmt),
+    Stmt(&'stmt ast::Stmt),
     Pattern(ast::PatId),
     Abandon(Span),
     Structural(ExprId, Position),
@@ -29,14 +29,14 @@ enum Step<'a> {
     },
 }
 
-struct Pending<'a> {
-    budget: &'a dyn Budget,
-    steps: Vec<Step<'a>>,
+struct Pending<'budget> {
+    budget: &'budget dyn Budget,
+    steps: Vec<Step<'budget>>,
     capacity: u64,
 }
 
-impl<'a> Pending<'a> {
-    fn new(budget: &'a dyn Budget) -> Result<Self, CompilerError> {
+impl<'budget> Pending<'budget> {
+    fn new(budget: &'budget dyn Budget) -> Result<Self, CompilerError> {
         budget.work(1)?;
         budget.nodes(1)?;
         Controlled(budget).prepay_retirement(2)?;
@@ -61,7 +61,7 @@ impl<'a> Pending<'a> {
         Controlled(self.budget).prepay_retirement(1)
     }
 
-    fn push(&mut self, make: impl FnOnce() -> Step<'a>) -> Result<(), CompilerError> {
+    fn push(&mut self, make: impl FnOnce() -> Step<'budget>) -> Result<(), CompilerError> {
         self.prepare_step()?;
         let step = make();
         self.budget.poll()?;
@@ -71,7 +71,7 @@ impl<'a> Pending<'a> {
 
     fn extend(
         &mut self,
-        steps: impl ExactSizeIterator<Item = Step<'a>>,
+        steps: impl ExactSizeIterator<Item = Step<'budget>>,
     ) -> Result<(), CompilerError> {
         let mut steps = steps;
         for _ in 0..steps.len() {
@@ -83,7 +83,7 @@ impl<'a> Pending<'a> {
         self.budget.poll()
     }
 
-    fn next(&mut self) -> Result<Option<Step<'a>>, CompilerError> {
+    fn next(&mut self) -> Result<Option<Step<'budget>>, CompilerError> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
         Controlled(self.budget).prepay_retirement(1)?;
@@ -136,7 +136,7 @@ fn poly_args(
     Ok(result)
 }
 
-impl<'a> Walker<'a> {
+impl<'budget> Walker<'budget> {
     pub(super) fn expr(&mut self, expr: ExprId, position: Position) -> Result<(), CompilerError> {
         let mut pending = Pending::new(self.budget)?;
         pending.push(|| Step::Expr(expr, position))?;
@@ -191,7 +191,7 @@ impl<'a> Walker<'a> {
         expr: ExprId,
         body: ExprId,
         position: Option<Position>,
-        pending: &mut Pending<'a>,
+        pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;
         let captures = self
@@ -222,7 +222,7 @@ impl<'a> Walker<'a> {
         &mut self,
         expr: ExprId,
         position: Position,
-        pending: &mut Pending<'a>,
+        pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
         let expression = self.ast().expr(expr);
@@ -391,8 +391,8 @@ impl<'a> Walker<'a> {
 
     fn schedule_stmt(
         &mut self,
-        stmt: &'a ast::Stmt,
-        pending: &mut Pending<'a>,
+        stmt: &'budget ast::Stmt,
+        pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         pending.push(|| Step::Abandon(stmt.span))?;
         match &stmt.kind {
@@ -460,7 +460,7 @@ impl<'a> Walker<'a> {
     fn schedule_pattern(
         &mut self,
         pat: ast::PatId,
-        pending: &mut Pending<'a>,
+        pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
         match &self.ast().pat(pat).kind {
@@ -486,7 +486,7 @@ impl<'a> Walker<'a> {
         callee: Option<ExprId>,
         args: &[ast::Arg],
         receiver: Option<ExprId>,
-        pending: &mut Pending<'a>,
+        pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;
         let resolved = self.tables.call_res.get(&expr);
@@ -578,7 +578,7 @@ impl<'a> Walker<'a> {
         expr: ExprId,
         callee: Option<ExprId>,
         target: Option<CallTarget>,
-        pending: &mut Pending<'a>,
+        pending: &mut Pending<'budget>,
     ) -> Result<(), CompilerError> {
         match target {
             Some(CallTarget::Fn(id)) => {

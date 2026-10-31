@@ -101,10 +101,10 @@ pub(crate) fn line_end(
     Ok(at)
 }
 
-pub(crate) fn trim<'s>(
+pub(crate) fn trim<'text>(
     meter: &(impl Budget + ?Sized),
-    text: &'s str,
-) -> Result<&'s str, CompilerError> {
+    text: &'text str,
+) -> Result<&'text str, CompilerError> {
     let mut start = 0;
     while let Some(c) = character(meter, text, start)? {
         if !c.is_whitespace() {
@@ -115,10 +115,10 @@ pub(crate) fn trim<'s>(
     trim_end(meter, &text[start..])
 }
 
-pub(crate) fn trim_end<'s>(
+pub(crate) fn trim_end<'text>(
     meter: &(impl Budget + ?Sized),
-    text: &'s str,
-) -> Result<&'s str, CompilerError> {
+    text: &'text str,
+) -> Result<&'text str, CompilerError> {
     meter.poll()?;
     let mut end = text.len();
     while end > 0 {

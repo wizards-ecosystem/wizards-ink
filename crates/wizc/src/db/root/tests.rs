@@ -358,9 +358,9 @@ fn a_panic_inside_a_store_operation_keeps_the_store_usable_and_releases_what_it_
 }
 
 /// Releases a root of the store it meters from inside that store's lease.
-struct Releasing<'a> {
-    control: &'a CompilerControl,
-    store: &'a ArenaStore,
+struct Releasing<'control> {
+    control: &'control CompilerControl,
+    store: &'control ArenaStore,
     root: Cell<Option<RootHandle>>,
 }
 
@@ -436,10 +436,10 @@ fn retention_charges_and_stops_with_the_store_mutex_unlocked() {
 }
 
 /// Tries a second store operation, budgeted by `inner`, inside its own lease.
-struct Reentrant<'a> {
-    control: &'a CompilerControl,
+struct Reentrant<'control> {
+    control: &'control CompilerControl,
     inner: ProbeBudget,
-    store: &'a ArenaStore,
+    store: &'control ArenaStore,
     observed: RefCell<Option<Result<RootHandle, CompilerError>>>,
 }
 
@@ -512,8 +512,8 @@ fn a_refused_lease_stops_its_budget_with_the_store_mutex_unlocked() {
     store.release_root(root);
 }
 
-struct Blocking<'a> {
-    control: &'a CompilerControl,
+struct Blocking<'control> {
+    control: &'control CompilerControl,
     entered: mpsc::Sender<()>,
     resume: mpsc::Receiver<()>,
     blocked: Cell<bool>,
@@ -609,7 +609,7 @@ enum Ending {
     Panic,
 }
 
-type OneShot<'a> = &'a dyn Fn(&CompilerRequest, &RootDatabase) -> Result<(), CompilerError>;
+type OneShot<'value> = &'value dyn Fn(&CompilerRequest, &RootDatabase) -> Result<(), CompilerError>;
 
 /// Runs `user` as a use of a database of its own, ending as `ending` says: a
 /// refusal at half the work `bill` took, or a cancellation or a panic as soon

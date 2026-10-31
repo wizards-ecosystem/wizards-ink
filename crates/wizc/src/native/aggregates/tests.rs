@@ -24,10 +24,10 @@ fn parameter_kinds(source: &str) -> Vec<(String, Vec<DirectParameterKind>)> {
         .collect()
 }
 
-fn kinds_of<'a>(
-    kinds: &'a [(String, Vec<DirectParameterKind>)],
+fn kinds_of<'kinds>(
+    kinds: &'kinds [(String, Vec<DirectParameterKind>)],
     name: &str,
-) -> &'a [DirectParameterKind] {
+) -> &'kinds [DirectParameterKind] {
     &kinds
         .iter()
         .find(|(body, _)| body == name)

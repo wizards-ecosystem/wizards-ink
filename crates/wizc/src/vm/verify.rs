@@ -34,12 +34,12 @@ impl Site {
         }
     }
 
-    fn get<'a, T>(
+    fn get<'entries, T>(
         self,
-        entries: &'a [T],
+        entries: &'entries [T],
         index: u32,
         invariant: &'static str,
-    ) -> Result<&'a T, ExecutionError> {
+    ) -> Result<&'entries T, ExecutionError> {
         self.require((index as usize) < entries.len(), invariant)?;
         Ok(&entries[index as usize])
     }
@@ -315,9 +315,9 @@ pub(crate) fn verify_enum_variant_arities(program: &Program) -> Result<(), Execu
     Ok(())
 }
 
-struct BodyVerifier<'a> {
-    program: &'a Program,
-    body: &'a Body,
+struct BodyVerifier<'program> {
+    program: &'program Program,
+    body: &'program Body,
     site: Site,
 }
 

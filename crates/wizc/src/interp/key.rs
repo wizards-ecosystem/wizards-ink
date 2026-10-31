@@ -49,9 +49,9 @@ pub struct MapKey {
 
 impl MapKey {
     pub fn of(value: &Value) -> Option<Self> {
-        enum Source<'a> {
-            Value(&'a Value),
-            Node(&'a KeyArena, usize),
+        enum Source<'value> {
+            Value(&'value Value),
+            Node(&'value KeyArena, usize),
         }
 
         enum Shape {
@@ -64,8 +64,8 @@ impl MapKey {
             Set(usize),
         }
 
-        enum Step<'a> {
-            Visit(Source<'a>),
+        enum Step<'source> {
+            Visit(Source<'source>),
             Finish(Shape),
         }
 
@@ -539,16 +539,16 @@ fn compare_nodes(
     right: &[KeyNode],
     right_root: usize,
 ) -> Ordering {
-    enum Step<'a> {
-        Nodes(&'a [KeyNode], usize, &'a [KeyNode], usize),
+    enum Step<'key_node> {
+        Nodes(&'key_node [KeyNode], usize, &'key_node [KeyNode], usize),
         Lengths(usize, usize),
     }
 
-    fn sequence<'a>(
-        work: &mut Vec<Step<'a>>,
-        left: &'a [KeyNode],
+    fn sequence<'work>(
+        work: &mut Vec<Step<'work>>,
+        left: &'work [KeyNode],
         left_items: &[usize],
-        right: &'a [KeyNode],
+        right: &'work [KeyNode],
         right_items: &[usize],
     ) {
         work.push(Step::Lengths(left_items.len(), right_items.len()));
@@ -658,28 +658,28 @@ fn kind(node: &KeyNode) -> u8 {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct KeyRef<'a> {
-    arena: &'a KeyArena,
+pub(crate) struct KeyRef<'arena> {
+    arena: &'arena KeyArena,
     root: usize,
 }
 
-pub(crate) enum KeyView<'a> {
+pub(crate) enum KeyView<'text> {
     Int(i64),
     Fixed(FixedInt),
-    Str(&'a str),
-    Bytes(&'a WzBytes),
+    Str(&'text str),
+    Bytes(&'text WzBytes),
     Bool(bool),
-    Tuple(&'a [usize]),
-    List(&'a [usize]),
-    Deque(&'a [usize]),
-    Struct(u32, &'a [usize]),
-    Enum(u32, u32, &'a [usize]),
-    Map(&'a [(usize, usize)]),
-    Set(&'a [usize]),
+    Tuple(&'text [usize]),
+    List(&'text [usize]),
+    Deque(&'text [usize]),
+    Struct(u32, &'text [usize]),
+    Enum(u32, u32, &'text [usize]),
+    Map(&'text [(usize, usize)]),
+    Set(&'text [usize]),
 }
 
-impl<'a> KeyRef<'a> {
-    pub(crate) fn view(self) -> KeyView<'a> {
+impl<'arena> KeyRef<'arena> {
+    pub(crate) fn view(self) -> KeyView<'arena> {
         match &self.arena.nodes[self.root] {
             KeyNode::Int(value) => KeyView::Int(*value),
             KeyNode::Fixed(value) => KeyView::Fixed(*value),

@@ -70,9 +70,9 @@ pub(in crate::check) fn check_body(
 }
 
 #[derive(Clone, Copy)]
-enum Step<'a> {
+enum Step<'stmt> {
     Expr(ExprId),
-    Stmt(&'a ast::Stmt),
+    Stmt(&'stmt ast::Stmt),
     Value(u32),
     /// Pops this many regions and pushes the largest.
     Join(u32),
@@ -154,21 +154,21 @@ impl Retirement for Slot {
     }
 }
 
-struct Walk<'a, 'd> {
-    budget: &'a dyn Budget,
-    world: &'a World,
+struct Walk<'budget, 'diagnostics> {
+    budget: &'budget dyn Budget,
+    world: &'budget World,
     module: ModuleId,
-    ast: &'a ast::Module,
-    tables: &'a ModuleTables,
-    diagnostics: &'d mut TransferredVec<Diagnostic>,
+    ast: &'budget ast::Module,
+    tables: &'budget ModuleTables,
+    diagnostics: &'diagnostics mut TransferredVec<Diagnostic>,
     depth: u32,
-    steps: Pending<'a, Step<'a>>,
-    values: Pending<'a, u32>,
-    frames: Pending<'a, Frame>,
-    slots: Pending<'a, Slot>,
+    steps: Pending<'budget, Step<'budget>>,
+    values: Pending<'budget, u32>,
+    frames: Pending<'budget, Frame>,
+    slots: Pending<'budget, Slot>,
 }
 
-impl<'a> Walk<'a, '_> {
+impl<'budget> Walk<'budget, '_> {
     fn invalidated(&self) -> CompilerError {
         self.budget.stop_error(CompilerError::Invalidated)
     }
@@ -267,7 +267,7 @@ impl<'a> Walk<'a, '_> {
     }
 
     /// The slot and the name at the root of a place expression.
-    fn place_root(&self, mut expr: ExprId) -> Result<Option<(usize, &'a str)>, CompilerError> {
+    fn place_root(&self, mut expr: ExprId) -> Result<Option<(usize, &'budget str)>, CompilerError> {
         loop {
             self.budget.work(1)?;
             match &self.ast.expr(expr).kind {
@@ -502,7 +502,7 @@ impl<'a> Walk<'a, '_> {
         Ok(())
     }
 
-    fn stmt(&mut self, stmt: &'a ast::Stmt) -> Result<(), CompilerError> {
+    fn stmt(&mut self, stmt: &'budget ast::Stmt) -> Result<(), CompilerError> {
         match &stmt.kind {
             StmtKind::RejectedFunction(_) => {}
             StmtKind::Let {
@@ -563,7 +563,7 @@ impl<'a> Walk<'a, '_> {
         Ok(())
     }
 
-    fn block(&mut self, expr: ExprId, block: &'a Block) -> Result<(), CompilerError> {
+    fn block(&mut self, expr: ExprId, block: &'budget Block) -> Result<(), CompilerError> {
         self.steps.push(|| Step::Carried(expr))?;
         match block.tail {
             Some(tail) => self.steps.push(|| Step::Expr(tail))?,
@@ -742,7 +742,7 @@ impl<'a> Walk<'a, '_> {
     fn closure(
         &mut self,
         expr: ExprId,
-        params: &'a [ast::ClosureParam],
+        params: &'budget [ast::ClosureParam],
         body: ExprId,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;

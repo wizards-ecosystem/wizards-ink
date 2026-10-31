@@ -15,8 +15,8 @@ pub(super) enum Use {
     Retire,
 }
 
-pub(super) struct ClosureState<'a> {
-    pub(super) state: State<'a>,
+pub(super) struct ClosureState<'state> {
+    pub(super) state: State<'state>,
     pub(super) comparison_loans: Vec<ExprId>,
     pub(super) comparison_loan_capacity: u64,
     pub(super) read_loans: Vec<ExprId>,
@@ -27,7 +27,7 @@ pub(super) struct ClosureState<'a> {
     pub(super) block_slot_capacity: u64,
     pub(super) loop_floors: Vec<(usize, usize)>,
     pub(super) loop_floor_capacity: u64,
-    pub(super) loop_exits: Vec<loops::LoopExits<'a>>,
+    pub(super) loop_exits: Vec<loops::LoopExits<'state>>,
     pub(super) loop_exit_capacity: u64,
     pub(super) open_loops: usize,
     pub(super) restores: Vec<(u32, Span)>,
@@ -37,24 +37,24 @@ pub(super) struct ClosureState<'a> {
     pub(super) body: Span,
 }
 
-pub(super) struct MatchState<'a> {
+pub(super) struct MatchState<'arms> {
     scrutinee: ExprId,
-    arms: &'a [ast::MatchArm],
+    arms: &'arms [ast::MatchArm],
     next: usize,
-    entry: State<'a>,
-    merged: Option<State<'a>>,
+    entry: State<'arms>,
+    merged: Option<State<'arms>>,
     flow: Flow,
     entry_flow: Flow,
 }
 
-pub(super) struct BlockState<'a> {
+pub(super) struct BlockState<'stmts> {
     pub(super) span: Span,
-    pub(super) stmts: &'a [ast::Stmt],
+    pub(super) stmts: &'stmts [ast::Stmt],
     pub(super) next: usize,
     pub(super) tail: Option<ExprId>,
 }
 
-pub(super) enum Frame<'a> {
+pub(super) enum Frame<'state> {
     Expr(ExprId, Use),
     AfterExpr(ExprId, bool),
     Flow(Flow),
@@ -67,14 +67,14 @@ pub(super) enum Frame<'a> {
     Unwind(Span),
     Drops(Span),
     Maybe(ExprId, Use),
-    Rejoin(State<'a>, Flow),
-    Arguments(ExprId, &'a [ast::Arg]),
+    Rejoin(State<'state>, Flow),
+    Arguments(ExprId, &'state [ast::Arg]),
     PreCall(ExprId),
     Writebacks(ExprId),
     Method {
         expr: ExprId,
         base: ExprId,
-        args: &'a [ast::Arg],
+        args: &'state [ast::Arg],
         optional: bool,
     },
     IfThen {
@@ -82,31 +82,31 @@ pub(super) enum Frame<'a> {
         else_branch: Option<ExprId>,
     },
     IfElse {
-        entry: State<'a>,
+        entry: State<'state>,
         else_branch: Option<ExprId>,
         flow: Flow,
     },
     IfJoin {
-        then_state: State<'a>,
+        then_state: State<'state>,
         then_flow: Flow,
     },
-    Match(ExprId, &'a [ast::MatchArm]),
-    MatchNext(MatchState<'a>),
-    MatchAfter(MatchState<'a>),
+    Match(ExprId, &'state [ast::MatchArm]),
+    MatchNext(MatchState<'state>),
+    MatchAfter(MatchState<'state>),
     Guard {
         outer: bool,
         scrutinee: ExprId,
         pat: ast::PatId,
     },
-    BlockNext(BlockState<'a>),
+    BlockNext(BlockState<'state>),
     LeaveBlock(Span),
     Closure {
         body: ExprId,
-        outer: Box<ClosureState<'a>>,
+        outer: Box<ClosureState<'state>>,
         flow: Flow,
     },
     Spawn(bool),
-    Statement(&'a ast::Stmt),
+    Statement(&'state ast::Stmt),
     Let {
         target: ast::PatId,
         value: ExprId,
@@ -128,27 +128,27 @@ pub(super) enum Frame<'a> {
         path: Path,
     },
     Loop {
-        kind: &'a ast::LoopKind,
+        kind: &'state ast::LoopKind,
         span: Span,
     },
     LoopBody {
-        kind: &'a ast::LoopKind,
+        kind: &'state ast::LoopKind,
         span: Span,
-        entry: Option<State<'a>>,
+        entry: Option<State<'state>>,
         restores: usize,
     },
-    LoopFinish(loops::LoopState<'a>),
+    LoopFinish(loops::LoopState<'state>),
 }
 
-pub(super) struct Work<'a> {
-    budget: &'a dyn Budget,
-    steps: Vec<Frame<'a>>,
+pub(super) struct Work<'budget> {
+    budget: &'budget dyn Budget,
+    steps: Vec<Frame<'budget>>,
     capacity: u64,
     pub(super) flow: Flow,
 }
 
-impl<'a> Work<'a> {
-    fn new(budget: &'a dyn Budget) -> Result<Self> {
+impl<'budget> Work<'budget> {
+    fn new(budget: &'budget dyn Budget) -> Result<Self> {
         budget.nodes(1)?;
         Ok(Self {
             budget,
@@ -158,7 +158,7 @@ impl<'a> Work<'a> {
         })
     }
 
-    pub(super) fn push(&mut self, make: impl FnOnce() -> Frame<'a>) -> Result<()> {
+    pub(super) fn push(&mut self, make: impl FnOnce() -> Frame<'budget>) -> Result<()> {
         self.budget.work(1)?;
         self.budget.nodes(1)?;
         let required = self
@@ -173,7 +173,7 @@ impl<'a> Work<'a> {
         Ok(())
     }
 
-    fn pop(&mut self) -> Result<Option<Frame<'a>>> {
+    fn pop(&mut self) -> Result<Option<Frame<'budget>>> {
         self.budget.work(1)?;
         if !self.steps.is_empty() {
             self.budget.work(1)?;

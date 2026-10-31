@@ -354,9 +354,9 @@ impl Retirement for MovedPaths {
     }
 }
 
-pub(super) struct Status<'a> {
+pub(super) struct Status<'ty> {
     pub(super) name: Span,
-    pub(super) ty: &'a Ty,
+    pub(super) ty: &'ty Ty,
     pub(super) ownership: Ownership,
 }
 
@@ -423,11 +423,11 @@ impl Retirement for Ownership {
     }
 }
 
-impl<'a> Status<'a> {
+impl<'ty> Status<'ty> {
     pub(super) fn new(
         budget: &dyn Budget,
         name: Span,
-        ty: &'a Ty,
+        ty: &'ty Ty,
         ownership: Ownership,
     ) -> Result<Self> {
         admit(budget, 1, || Self {
@@ -462,12 +462,12 @@ impl Retirement for Status<'_> {
     }
 }
 
-pub(super) struct State<'a> {
-    slots: Vec<Option<Status<'a>>>,
+pub(super) struct State<'slots> {
+    slots: Vec<Option<Status<'slots>>>,
     capacity: u64,
 }
 
-impl<'a> State<'a> {
+impl<'slots> State<'slots> {
     pub(super) fn new(budget: &dyn Budget) -> Result<Self> {
         Ok(Self {
             slots: empty_vec(budget)?,
@@ -524,7 +524,7 @@ impl<'a> State<'a> {
         Ok(self.get_raw(slot).is_some())
     }
 
-    pub(super) fn get(&self, budget: &dyn Budget, slot: u32) -> Result<Option<&Status<'a>>> {
+    pub(super) fn get(&self, budget: &dyn Budget, slot: u32) -> Result<Option<&Status<'slots>>> {
         budget.lookup(4)?;
         Ok(self.get_raw(slot))
     }
@@ -533,16 +533,16 @@ impl<'a> State<'a> {
         &mut self,
         budget: &dyn Budget,
         slot: u32,
-    ) -> Result<Option<&mut Status<'a>>> {
+    ) -> Result<Option<&mut Status<'slots>>> {
         budget.lookup(4)?;
         Ok(self.get_mut_raw(slot))
     }
 
-    fn get_raw(&self, slot: u32) -> Option<&Status<'a>> {
+    fn get_raw(&self, slot: u32) -> Option<&Status<'slots>> {
         self.slots.get(slot as usize).and_then(Option::as_ref)
     }
 
-    fn get_mut_raw(&mut self, slot: u32) -> Option<&mut Status<'a>> {
+    fn get_mut_raw(&mut self, slot: u32) -> Option<&mut Status<'slots>> {
         self.slots.get_mut(slot as usize).and_then(Option::as_mut)
     }
 
@@ -550,7 +550,7 @@ impl<'a> State<'a> {
         &mut self,
         budget: &dyn Budget,
         slot: u32,
-        status: Status<'a>,
+        status: Status<'slots>,
     ) -> Result<()> {
         let index = self.ensure(budget, slot)?;
         if self.slots[index].is_some() {
@@ -577,19 +577,19 @@ impl<'a> State<'a> {
         self.slots.len()
     }
 
-    pub(super) fn take_at(&mut self, index: usize) -> Option<Status<'a>> {
+    pub(super) fn take_at(&mut self, index: usize) -> Option<Status<'slots>> {
         self.slots.get_mut(index).and_then(Option::take)
     }
 
-    pub(super) fn put_at(&mut self, index: usize, status: Status<'a>) {
+    pub(super) fn put_at(&mut self, index: usize, status: Status<'slots>) {
         self.slots[index] = Some(status);
     }
 
-    pub(super) fn status_at(&self, index: usize) -> Option<&Status<'a>> {
+    pub(super) fn status_at(&self, index: usize) -> Option<&Status<'slots>> {
         self.slots.get(index).and_then(Option::as_ref)
     }
 
-    pub(super) fn status_mut_at(&mut self, index: usize) -> Option<&mut Status<'a>> {
+    pub(super) fn status_mut_at(&mut self, index: usize) -> Option<&mut Status<'slots>> {
         self.slots.get_mut(index).and_then(Option::as_mut)
     }
 

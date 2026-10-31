@@ -314,9 +314,9 @@ impl<T> IntoIterator for OrderedSet<T> {
         self.values.into_iter()
     }
 }
-impl<'a, T> IntoIterator for &'a OrderedSet<T> {
-    type Item = &'a T;
-    type IntoIter = slice::Iter<'a, T>;
+impl<'ordered_set, T> IntoIterator for &'ordered_set OrderedSet<T> {
+    type Item = &'ordered_set T;
+    type IntoIter = slice::Iter<'ordered_set, T>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }

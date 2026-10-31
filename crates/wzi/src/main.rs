@@ -72,7 +72,7 @@ enum Failure {
     Compiler(CompilerError),
 }
 
-struct FailureData<'a>(&'a Failure);
+struct FailureData<'failure>(&'failure Failure);
 
 impl serde::Serialize for FailureData<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -96,7 +96,7 @@ impl serde::Serialize for FailureData<'_> {
     }
 }
 
-struct FailureMessage<'a>(&'a Failure);
+struct FailureMessage<'failure>(&'failure Failure);
 
 impl std::fmt::Display for FailureMessage<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -108,8 +108,8 @@ impl std::fmt::Display for FailureMessage<'_> {
 }
 
 #[derive(serde::Serialize)]
-struct FailureReport<'a> {
-    error: FailureData<'a>,
+struct FailureReport<'error> {
+    error: FailureData<'error>,
 }
 
 enum PreparedFailure {

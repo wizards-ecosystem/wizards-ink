@@ -40,15 +40,15 @@ pub enum Signal {
 
 pub type Flow<T> = Result<T, Box<Signal>>;
 
-pub struct Interp<'a> {
-    checked: &'a Checked,
-    units: &'a [ModuleUnit<'a>],
+pub struct Interp<'checked> {
+    checked: &'checked Checked,
+    units: &'checked [ModuleUnit<'checked>],
     consts: Vec<Option<Value>>,
     const_failures: Vec<Option<ConstFailure>>,
     driving_const: bool,
     stack: Vec<StackEntry>,
     depth: CallDepth,
-    driver: &'a mut dyn crate::runtime::RuntimeDriver,
+    driver: &'checked mut dyn crate::runtime::RuntimeDriver,
     _separation_pause: crate::interp::heap::SeparationPause,
 }
 
@@ -96,10 +96,10 @@ enum Proj {
     Slice(Value),
 }
 
-enum PlaceValue<'a> {
-    Value(&'a Value),
-    Window(&'a WzList, usize, usize),
-    Bytes(&'a WzBytes, usize, usize),
+enum PlaceValue<'value> {
+    Value(&'value Value),
+    Window(&'value WzList, usize, usize),
+    Bytes(&'value WzBytes, usize, usize),
     Byte(u8),
 }
 
@@ -121,11 +121,11 @@ struct Place {
     span: Span,
 }
 
-impl<'a> Interp<'a> {
+impl<'checked> Interp<'checked> {
     pub(crate) fn with_profile(
-        checked: &'a Checked,
-        units: &'a [ModuleUnit<'a>],
-        driver: &'a mut dyn crate::runtime::RuntimeDriver,
+        checked: &'checked Checked,
+        units: &'checked [ModuleUnit<'checked>],
+        driver: &'checked mut dyn crate::runtime::RuntimeDriver,
         profile: ExecutionProfile,
     ) -> Result<Self, crate::interp::ExecutionError> {
         driver.begin_execution(profile)?;
@@ -142,25 +142,25 @@ impl<'a> Interp<'a> {
         })
     }
 
-    pub(crate) fn world(&self) -> &'a crate::check::world::World {
+    pub(crate) fn world(&self) -> &'checked crate::check::world::World {
         &self.checked.world
     }
 
-    fn ast(&self, module: ModuleId) -> &'a ast::Module {
+    fn ast(&self, module: ModuleId) -> &'checked ast::Module {
         self.units[module.0 as usize - crate::check::world::STD_MODULES].ast
     }
 
     /// The domain the checker gave a numeric literal.
-    pub(crate) fn literal_type(&self, module: ModuleId, expr: ExprId) -> Option<&'a Ty> {
+    pub(crate) fn literal_type(&self, module: ModuleId, expr: ExprId) -> Option<&'checked Ty> {
         self.tables(module).expr_tys.get(&expr)
     }
 
-    fn tables(&self, module: ModuleId) -> &'a ModuleTables {
+    fn tables(&self, module: ModuleId) -> &'checked ModuleTables {
         self.checked.tables(module)
     }
 
     /// The ownership plan a frame runs.
-    fn ownership(&self, frame: &Frame) -> crate::check::Ownership<'a> {
+    fn ownership(&self, frame: &Frame) -> crate::check::Ownership<'checked> {
         self.checked.ownership(frame.module, frame.copy_variant)
     }
 
@@ -933,13 +933,13 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn project_place<'v>(
+    fn project_place<'root>(
         &self,
-        root: &'v Value,
+        root: &'root Value,
         projs: &[Proj],
         module: ModuleId,
         span: Span,
-    ) -> Flow<PlaceValue<'v>> {
+    ) -> Flow<PlaceValue<'root>> {
         let mut value = PlaceValue::Value(root);
         for proj in projs {
             value = match (proj, value) {
@@ -984,15 +984,15 @@ impl<'a> Interp<'a> {
         Ok(value)
     }
 
-    fn project_list<'v>(
+    fn project_list<'items>(
         &self,
-        items: &'v WzList,
+        items: &'items WzList,
         start: usize,
         end: usize,
         index: i64,
         module: ModuleId,
         span: Span,
-    ) -> Flow<PlaceValue<'v>> {
+    ) -> Flow<PlaceValue<'items>> {
         let len = end - start;
         match usize::try_from(index).ok().filter(|&index| index < len) {
             Some(index) => Ok(PlaceValue::Value(&items[start + index])),
@@ -1004,7 +1004,7 @@ impl<'a> Interp<'a> {
         }
     }
 
-    fn project_byte<'v>(
+    fn project_byte<'place_value>(
         &self,
         bytes: &WzBytes,
         start: usize,
@@ -1012,7 +1012,7 @@ impl<'a> Interp<'a> {
         index: i64,
         module: ModuleId,
         span: Span,
-    ) -> Flow<PlaceValue<'v>> {
+    ) -> Flow<PlaceValue<'place_value>> {
         let len = end - start;
         match usize::try_from(index).ok().filter(|&index| index < len) {
             Some(index) => Ok(PlaceValue::Byte(bytes.as_slice()[start + index])),

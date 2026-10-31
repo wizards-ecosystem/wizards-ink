@@ -1,11 +1,11 @@
 use super::driver::{Caller, Frame, MatchState, Traversal};
 use super::*;
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_expr(
         &mut self,
         expr: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
         work.defer(self.budget, Frame::FinishExpr(expr))?;
@@ -238,7 +238,10 @@ impl<'a> Checker<'a, '_> {
         Ok(())
     }
 
-    pub(super) fn finish_return(&mut self, work: &mut Traversal<'a>) -> Result<(), CompilerError> {
+    pub(super) fn finish_return(
+        &mut self,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
         if work.state.returns.is_none() {
             return self.budget.poll();
         }
@@ -251,7 +254,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         expr: ExprId,
         optional: bool,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;
         work.value = match self.tables(work.module).field_res.get(&expr).copied() {
@@ -286,7 +289,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         expr: ExprId,
         index: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let base = work.value;
         work.defer(self.budget, Frame::IndexDone { expr, index, base })?;
@@ -298,7 +301,7 @@ impl<'a> Checker<'a, '_> {
         expr: ExprId,
         index: ExprId,
         base: ValueId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let element = Projection::Element(self.index_key(work.module, index));
         self.budget.lookup(4)?;
@@ -327,7 +330,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         then_branch: ExprId,
         else_branch: Option<ExprId>,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let original = work.env;
         work.defer(
@@ -344,7 +347,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         else_branch: Option<ExprId>,
         original: EnvId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let then_value = work.value;
         let then_env = work.env;
@@ -366,7 +369,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         then_value: ValueId,
         then_env: EnvId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.value = self
             .workspace
@@ -378,7 +381,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn next_match_arm(
         &mut self,
         mut state: MatchState,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         if state.arm == 0 {
             state.scrutinee = work.value;
@@ -419,7 +422,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_match_arm(
         &mut self,
         mut state: MatchState,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         state.values = self
             .workspace
@@ -433,7 +436,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_closure(
         &mut self,
         caller: Caller,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.state.returns = self
             .workspace
@@ -445,7 +448,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_try(
         &mut self,
         expr: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.lookup(4)?;
         if let Some(target) = self
@@ -487,7 +490,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         expr: ExprId,
         target: CallTarget,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
         let payload =
@@ -566,7 +569,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_try_conversion(
         &mut self,
         ok: ValueId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let returned =
             self.workspace
@@ -585,7 +588,7 @@ impl<'a> Checker<'a, '_> {
     pub(super) fn finish_spawn(
         &mut self,
         caller: Caller,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let (returned, parent) = self
             .workspace
@@ -603,7 +606,7 @@ impl<'a> Checker<'a, '_> {
 
     pub(super) fn finish_scope_suspend(
         &mut self,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
         work.state.suspensions = work
@@ -618,7 +621,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         caller: Caller,
         original: WalkState,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let facts = work
             .state
@@ -636,7 +639,7 @@ impl<'a> Checker<'a, '_> {
         index: usize,
         tuple: bool,
         values: ValueListId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let (ExprKind::Tuple(items) | ExprKind::List(items)) =
             &self.ast(work.module).expr(expr).kind
@@ -670,7 +673,7 @@ impl<'a> Checker<'a, '_> {
         index: usize,
         tuple: bool,
         values: ValueListId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let values = self
             .workspace

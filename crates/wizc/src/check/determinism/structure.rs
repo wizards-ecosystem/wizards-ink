@@ -7,9 +7,9 @@ struct PatternStep {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum BoundType<'a> {
+pub(super) enum BoundType<'ty> {
     Missing,
-    Exact(&'a Ty),
+    Exact(&'ty Ty),
     Conflict,
 }
 
@@ -268,12 +268,12 @@ pub(super) fn ty_mentions_any_param(
     pending.finish(budget, result)
 }
 
-pub(super) fn bind_type_arg<'a>(
+pub(super) fn bind_type_arg<'template>(
     budget: &dyn Budget,
-    template: &'a Ty,
-    actual: &'a Ty,
+    template: &'template Ty,
+    actual: &'template Ty,
     parameter: u32,
-) -> Result<BoundType<'a>, CompilerError> {
+) -> Result<BoundType<'template>, CompilerError> {
     let mut pending = Stack::new(budget)?;
     if let Err(error) = pending.push(budget, (template, actual)) {
         return pending.finish(budget, Err(error));

@@ -1,7 +1,7 @@
 use super::walk::Continuation;
 use super::*;
 
-impl<'a> Compiler<'a> {
+impl<'checked> Compiler<'checked> {
     pub(super) fn intern_path(&mut self, path: Vec<Proj>) -> u32 {
         if let Some(index) = self.paths.get(&path) {
             return *index;
@@ -89,7 +89,7 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    pub(super) fn place_of(&mut self, expr: ExprId, next: Continuation<'a, (Root, u32)>) {
+    pub(super) fn place_of(&mut self, expr: ExprId, next: Continuation<'checked, (Root, u32)>) {
         let (cursor, steps) = self.projection_steps(expr);
         let root = match self.tables(self.module()).name_res.get(&cursor).copied() {
             Some(NameRes::Local(slot)) => Root::Local(slot),
@@ -110,7 +110,7 @@ impl<'a> Compiler<'a> {
         &mut self,
         mut steps: std::vec::IntoIter<ExprId>,
         mut projs: Vec<Proj>,
-        next: Continuation<'a, Vec<Proj>>,
+        next: Continuation<'checked, Vec<Proj>>,
     ) {
         let module = self.module();
         for step in steps.by_ref() {

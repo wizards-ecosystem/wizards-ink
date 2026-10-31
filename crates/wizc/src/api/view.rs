@@ -11,14 +11,14 @@ use crate::project::{self, ModuleData};
 
 /// Borrowed sources and tables from one published or prepared program.
 #[derive(Clone, Copy, Debug)]
-pub struct ProgramView<'a> {
-    pub(super) modules: &'a [ModuleData],
-    pub(super) checked: &'a Checked,
-    pub(super) indices: Option<&'a super::positions::ProgramIndices>,
+pub struct ProgramView<'modules> {
+    pub(super) modules: &'modules [ModuleData],
+    pub(super) checked: &'modules Checked,
+    pub(super) indices: Option<&'modules super::positions::ProgramIndices>,
 }
 
-impl<'a> ProgramView<'a> {
-    pub(super) fn new(modules: &'a [ModuleData], checked: &'a Checked) -> Self {
+impl<'modules> ProgramView<'modules> {
+    pub(super) fn new(modules: &'modules [ModuleData], checked: &'modules Checked) -> Self {
         Self {
             modules,
             checked,
@@ -27,9 +27,9 @@ impl<'a> ProgramView<'a> {
     }
 
     pub(super) fn indexed(
-        modules: &'a [ModuleData],
-        checked: &'a Checked,
-        indices: &'a super::positions::ProgramIndices,
+        modules: &'modules [ModuleData],
+        checked: &'modules Checked,
+        indices: &'modules super::positions::ProgramIndices,
     ) -> Self {
         Self {
             modules,
@@ -38,11 +38,11 @@ impl<'a> ProgramView<'a> {
         }
     }
 
-    pub fn modules(self) -> impl ExactSizeIterator<Item = &'a ModuleData> {
+    pub fn modules(self) -> impl ExactSizeIterator<Item = &'modules ModuleData> {
         self.modules.iter()
     }
 
-    pub fn checked(self) -> &'a Checked {
+    pub fn checked(self) -> &'modules Checked {
         self.checked
     }
 
@@ -88,7 +88,7 @@ impl<'a> ProgramView<'a> {
         Ok(None)
     }
 
-    pub fn source(self, file: &str) -> Result<Option<&'a str>, CompilerError> {
+    pub fn source(self, file: &str) -> Result<Option<&'modules str>, CompilerError> {
         super::publish_unbounded(|request| self.source_with_request(request, file))
     }
 
@@ -96,7 +96,7 @@ impl<'a> ProgramView<'a> {
         self,
         request: &CompilerRequest,
         file: &str,
-    ) -> Result<Option<&'a str>, CompilerError> {
+    ) -> Result<Option<&'modules str>, CompilerError> {
         let Some(index) = self.index_of_with_request(request, file)? else {
             return Ok(None);
         };
@@ -135,11 +135,11 @@ impl<'a> ProgramView<'a> {
         Ok(files)
     }
 
-    pub fn positions_with_request<'r>(
+    pub fn positions_with_request<'request>(
         self,
-        request: &'r CompilerRequest,
+        request: &'request CompilerRequest,
         file: &str,
-    ) -> Result<Option<SourcePositions<'r>>, CompilerError> {
+    ) -> Result<Option<SourcePositions<'request>>, CompilerError> {
         let meter = request.control();
         meter.work(1)?;
         let key = project::file_key_with_budget(meter, file)?;

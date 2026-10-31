@@ -237,11 +237,11 @@ pub(super) fn fmt(
 
     let prepared = if json {
         #[derive(serde::Serialize)]
-        struct Report<'a> {
+        struct Report<'changed> {
             applied: bool,
-            changed: &'a [String],
+            changed: &'changed [String],
             checked: usize,
-            problems: &'a [Problem],
+            problems: &'changed [Problem],
         }
         if let Err(error) = output.stdout().push_json_pretty(&Report {
             applied: !check_only && !failed,

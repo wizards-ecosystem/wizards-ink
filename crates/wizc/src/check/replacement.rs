@@ -40,10 +40,10 @@ struct Transfer {
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum Node<'a> {
+pub(super) enum Node<'stmt> {
     Expr(ExprId),
     Pat(ast::PatId),
-    Stmt(&'a ast::Stmt),
+    Stmt(&'stmt ast::Stmt),
 }
 
 #[derive(Clone, Copy)]
@@ -637,11 +637,11 @@ fn strict_read(
     pending.finish().finish_in(budget, result)
 }
 
-pub(super) fn walk_body<'a>(
+pub(super) fn walk_body<'ast>(
     budget: &dyn Budget,
-    ast: &'a ast::Module,
+    ast: &'ast ast::Module,
     body: ExprId,
-    visit: impl FnMut(Node<'a>) -> Result<bool>,
+    visit: impl FnMut(Node<'ast>) -> Result<bool>,
 ) -> Result<()> {
     let root = match ast.exprs.get(body.0 as usize).map(|expr| &expr.kind) {
         Some(ExprKind::Closure { body, .. }) => *body,
@@ -652,11 +652,11 @@ pub(super) fn walk_body<'a>(
 
 /// Visits a node and, while `visit` says so, what it contains, stopping at
 /// nested closures.
-pub(super) fn walk<'a>(
+pub(super) fn walk<'ast>(
     budget: &dyn Budget,
-    ast: &'a ast::Module,
-    root: Node<'a>,
-    mut visit: impl FnMut(Node<'a>) -> Result<bool>,
+    ast: &'ast ast::Module,
+    root: Node<'ast>,
+    mut visit: impl FnMut(Node<'ast>) -> Result<bool>,
 ) -> Result<()> {
     let mut pending = TransferredVec::new(budget)?;
     let result = (|| {

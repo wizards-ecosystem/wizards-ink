@@ -508,9 +508,9 @@ impl<T: Copy> Retirement for Plan<T> {
 }
 
 #[cfg(test)]
-struct MergeBuild<'a, 'plan, T: Copy, F> {
-    budget: &'a dyn Budget,
-    trie: &'a Trie<T>,
+struct MergeBuild<'budget, 'plan, T: Copy, F> {
+    budget: &'budget dyn Budget,
+    trie: &'budget Trie<T>,
     plan: &'plan mut Plan<T>,
     combine: F,
 }

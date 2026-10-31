@@ -65,12 +65,12 @@ impl Retirement for BodyTask {
     }
 }
 
-struct BodyContext<'a, 'b> {
-    world: &'a World,
-    ast: &'a ast::Module,
-    tables: &'a ModuleTables,
-    output: &'b mut ModuleOutput,
-    bodies: &'b mut Pending<BodyTask>,
+struct BodyContext<'world, 'output> {
+    world: &'world World,
+    ast: &'world ast::Module,
+    tables: &'world ModuleTables,
+    output: &'output mut ModuleOutput,
+    bodies: &'output mut Pending<BodyTask>,
     module: ModuleId,
 }
 

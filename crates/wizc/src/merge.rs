@@ -130,7 +130,7 @@ pub(crate) fn merge_with_request(
     Ok(Outcome::Merged(merged))
 }
 
-fn unique_clause<'a>(clauses: &'a [Clause], name: &str) -> Option<&'a Clause> {
+fn unique_clause<'clauses>(clauses: &'clauses [Clause], name: &str) -> Option<&'clauses Clause> {
     let mut found = clauses.iter().filter(|clause| clause.name == name);
     let clause = found.next()?;
     found.next().is_none().then_some(clause)

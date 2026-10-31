@@ -136,12 +136,12 @@ impl Plan {
             .is_ok()
     }
 
-    pub(super) fn ownership<'a>(
-        &'a self,
+    pub(super) fn ownership<'plan>(
+        &'plan self,
         module: ModuleId,
-        tables: &'a ModuleTables,
+        tables: &'plan ModuleTables,
         function: FnId,
-    ) -> Ownership<'a> {
+    ) -> Ownership<'plan> {
         let variant = self
             .variant(function)
             .filter(|variant| variant.module == module)
@@ -156,13 +156,13 @@ impl Plan {
 /// The ownership plan one frame runs: the checker's general tables, or a
 /// function's Copy plan over them.
 #[derive(Clone, Copy)]
-pub(crate) struct Ownership<'a> {
-    tables: &'a ModuleTables,
-    variant: Option<&'a Variant>,
+pub(crate) struct Ownership<'tables> {
+    tables: &'tables ModuleTables,
+    variant: Option<&'tables Variant>,
 }
 
-impl<'a> Ownership<'a> {
-    pub(super) fn general(tables: &'a ModuleTables) -> Self {
+impl<'tables> Ownership<'tables> {
+    pub(super) fn general(tables: &'tables ModuleTables) -> Self {
         Self {
             tables,
             variant: None,
@@ -196,28 +196,28 @@ impl<'a> Ownership<'a> {
         }
     }
 
-    pub(crate) fn drops(self, at: Span) -> Option<&'a [Drop]> {
+    pub(crate) fn drops(self, at: Span) -> Option<&'tables [Drop]> {
         match self.variant {
             Some(variant) => variant.output.drop_plan(at),
             None => self.tables.drops.get(&at).map(Vec::as_slice),
         }
     }
 
-    pub(crate) fn unwind_drops(self, at: Span) -> Option<&'a [Drop]> {
+    pub(crate) fn unwind_drops(self, at: Span) -> Option<&'tables [Drop]> {
         match self.variant {
             Some(variant) => variant.output.unwind_plan(at),
             None => self.tables.unwind_drops.get(&at).map(Vec::as_slice),
         }
     }
 
-    pub(crate) fn pre_call_drops(self, call: ExprId) -> Option<&'a [Drop]> {
+    pub(crate) fn pre_call_drops(self, call: ExprId) -> Option<&'tables [Drop]> {
         match self.variant {
             Some(variant) => variant.output.pre_call_plan(call),
             None => self.tables.pre_call_drops.get(&call).map(Vec::as_slice),
         }
     }
 
-    pub(crate) fn writeback_drops(self, call: ExprId, ordinal: u32) -> Option<&'a [Drop]> {
+    pub(crate) fn writeback_drops(self, call: ExprId, ordinal: u32) -> Option<&'tables [Drop]> {
         match self.variant {
             Some(variant) => variant.output.writeback_plan(call, ordinal),
             None => self
@@ -657,14 +657,14 @@ fn copied_entries(
     Ok(rejected.then_some(Decline::Unchecked))
 }
 
-struct Visitor<'a> {
-    budget: &'a dyn Budget,
-    world: &'a World,
-    ast: &'a ast::Module,
-    tables: &'a ModuleTables,
+struct Visitor<'budget> {
+    budget: &'budget dyn Budget,
+    world: &'budget World,
+    ast: &'budget ast::Module,
+    tables: &'budget ModuleTables,
     module: ModuleId,
-    bounds: &'a [TraitSet],
-    entries: &'a mut Entries,
+    bounds: &'budget [TraitSet],
+    entries: &'budget mut Entries,
     closures: TransferredVec<ExprId>,
     rejected: bool,
 }

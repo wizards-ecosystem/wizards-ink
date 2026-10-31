@@ -275,27 +275,27 @@ pub(super) fn direct_signature(module: &JITModule, kinds: &[DirectParameterKind]
     signature
 }
 
-pub(super) struct BodyCompile<'a> {
+pub(super) struct BodyCompile<'direct_functions> {
     pub(super) id: BodyId,
     pub(super) function: cranelift::module::FuncId,
-    pub(super) direct_functions: &'a [Option<cranelift::module::FuncId>],
+    pub(super) direct_functions: &'direct_functions [Option<cranelift::module::FuncId>],
     pub(super) machine_stride: usize,
     /// Whether this compiles the body's direct call entry rather than its
     /// resumable entry.
     pub(super) direct_entry: bool,
     /// Where the body's direct call entry hands its frame to the resumable
     /// entry, which must resume there.
-    pub(super) handoffs: &'a [usize],
-    pub(super) body: &'a Body,
-    pub(super) program: &'a Program,
-    pub(super) tree_schemas: &'a [TreeSchema],
-    pub(super) tree_schema_tags: &'a [Vec<u8>],
-    pub(super) direct_parameter_kinds: &'a [Vec<DirectParameterKind>],
-    pub(super) tree_results: &'a [bool],
-    pub(super) guarded_returns: &'a [Vec<DirectGuardedReturn>],
-    pub(super) kinds: &'a [Option<ScalarKind>],
-    pub(super) native: &'a [bool],
-    pub(super) entries: &'a [bool],
+    pub(super) handoffs: &'direct_functions [usize],
+    pub(super) body: &'direct_functions Body,
+    pub(super) program: &'direct_functions Program,
+    pub(super) tree_schemas: &'direct_functions [TreeSchema],
+    pub(super) tree_schema_tags: &'direct_functions [Vec<u8>],
+    pub(super) direct_parameter_kinds: &'direct_functions [Vec<DirectParameterKind>],
+    pub(super) tree_results: &'direct_functions [bool],
+    pub(super) guarded_returns: &'direct_functions [Vec<DirectGuardedReturn>],
+    pub(super) kinds: &'direct_functions [Option<ScalarKind>],
+    pub(super) native: &'direct_functions [bool],
+    pub(super) entries: &'direct_functions [bool],
     pub(super) direct: bool,
     pub(super) tree_read_only: bool,
 }

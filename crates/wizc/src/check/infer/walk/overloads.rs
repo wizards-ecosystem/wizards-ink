@@ -20,7 +20,7 @@ struct Overload {
     expected: Option<Ty>,
 }
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     pub(in super::super) fn overload(
         &mut self,
         expr: ExprId,
@@ -203,7 +203,7 @@ Ok(())
 
     fn overload_selected(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         state: Overload,
         first_ty: Ty,
         unresolved: bool,
@@ -330,7 +330,7 @@ Ok(())
 
     fn builtin_after_first(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         call: CallInput,
         name: String,
         id: BuiltinId,

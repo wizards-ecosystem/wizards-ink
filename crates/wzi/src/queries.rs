@@ -63,18 +63,18 @@ struct OpenProgram {
 }
 
 #[derive(Clone, Copy)]
-enum WorkspacePrograms<'a> {
-    Published(&'a [OpenProgram]),
-    Prepared(&'a [ProgramView<'a>]),
+enum WorkspacePrograms<'open_program> {
+    Published(&'open_program [OpenProgram]),
+    Prepared(&'open_program [ProgramView<'open_program>]),
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct WorkspaceView<'a> {
-    programs: WorkspacePrograms<'a>,
+pub(crate) struct WorkspaceView<'programs> {
+    programs: WorkspacePrograms<'programs>,
     current: Option<usize>,
 }
 
-impl<'a> WorkspaceView<'a> {
+impl<'programs> WorkspaceView<'programs> {
     fn len(self) -> usize {
         match self.programs {
             WorkspacePrograms::Published(programs) => programs.len(),
@@ -82,7 +82,7 @@ impl<'a> WorkspaceView<'a> {
         }
     }
 
-    fn get(self, index: usize) -> Option<ProgramView<'a>> {
+    fn get(self, index: usize) -> Option<ProgramView<'programs>> {
         match self.programs {
             WorkspacePrograms::Published(programs) => {
                 programs.get(index).map(|program| program.session.view())
@@ -91,7 +91,7 @@ impl<'a> WorkspaceView<'a> {
         }
     }
 
-    pub(crate) fn sessions(self) -> impl ExactSizeIterator<Item = ProgramView<'a>> {
+    pub(crate) fn sessions(self) -> impl ExactSizeIterator<Item = ProgramView<'programs>> {
         (0..self.len()).map(move |index| self.get(index).expect("workspace membership"))
     }
 
@@ -134,7 +134,7 @@ impl<'a> WorkspaceView<'a> {
     }
 
     #[cfg(test)]
-    pub(crate) fn session_of(self, file: &str) -> Option<ProgramView<'a>> {
+    pub(crate) fn session_of(self, file: &str) -> Option<ProgramView<'programs>> {
         self.get(self.find(file)?)
     }
 
@@ -142,18 +142,18 @@ impl<'a> WorkspaceView<'a> {
         self,
         request: &CompilerRequest,
         file: &str,
-    ) -> Result<Option<ProgramView<'a>>, CompilerError> {
+    ) -> Result<Option<ProgramView<'programs>>, CompilerError> {
         match self.find_with_request(request, file)? {
             Some(index) => Ok(self.get(index)),
             None => Ok(None),
         }
     }
 
-    pub(crate) fn positions_with_request<'r>(
+    pub(crate) fn positions_with_request<'request>(
         self,
-        request: &'r CompilerRequest,
+        request: &'request CompilerRequest,
         file: &str,
-    ) -> Result<Option<SourcePositions<'r>>, QueryError> {
+    ) -> Result<Option<SourcePositions<'request>>, QueryError> {
         request.work(1)?;
         if let Some(program) = self.current.and_then(|index| self.get(index))
             && let Some(positions) = program.positions_with_request(request, file)?
@@ -1119,10 +1119,10 @@ impl Default for Service {
     }
 }
 
-fn path_text_with_request<'a>(
+fn path_text_with_request<'path>(
     request: &CompilerRequest,
-    path: &'a Path,
-) -> Result<&'a str, CompilerError> {
+    path: &'path Path,
+) -> Result<&'path str, CompilerError> {
     wizc::project::module_path_text_with_request(request, path)
 }
 

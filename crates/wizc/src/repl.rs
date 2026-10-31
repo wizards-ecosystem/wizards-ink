@@ -1044,10 +1044,10 @@ fn render_repl_syntax_diagnostics(
     finish_repl_diagnostics(request, diagnostics, rendered)
 }
 
-fn render_repl_diagnostics<'a>(
+fn render_repl_diagnostics<'diagnostics>(
     request: &CompilerRequest,
     module: &ModuleData,
-    diagnostics: impl IntoIterator<Item = &'a Diagnostic>,
+    diagnostics: impl IntoIterator<Item = &'diagnostics Diagnostic>,
 ) -> Result<String, CompilerError> {
     let source = crate::diagnostics::Source::new_with_request(request, "repl", &module.source)?;
     let rendered = request.run_external_callback(|| {

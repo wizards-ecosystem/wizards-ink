@@ -21,18 +21,18 @@ pub fn render_debug(value: &Value, world: &World) -> String {
     // Everything still to write, innermost last. A composite value expands into
     // its own punctuation and its children, which is what the recursive form's
     // `format!` did: the pieces are just named now instead of nested.
-    enum Piece<'v> {
-        Value(&'v Value),
-        Key(KeyRef<'v>),
+    enum Piece<'value> {
+        Value(&'value Value),
+        Key(KeyRef<'value>),
         Owned(String),
         Text(&'static str),
     }
     /// `count` items separated by `", "`, pushed so they come back out in the
     /// order they were written: a stack pops backwards.
-    fn push_commas<'v>(
-        work: &mut Vec<Piece<'v>>,
+    fn push_commas<'work>(
+        work: &mut Vec<Piece<'work>>,
         count: usize,
-        mut push: impl FnMut(&mut Vec<Piece<'v>>, usize),
+        mut push: impl FnMut(&mut Vec<Piece<'work>>, usize),
     ) {
         for index in (0..count).rev() {
             push(work, index);

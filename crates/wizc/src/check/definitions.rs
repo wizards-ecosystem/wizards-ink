@@ -198,19 +198,19 @@ pub(crate) struct InferenceCounters {
     pub(crate) shape_component_solves: AtomicU64,
 }
 
-pub(crate) struct InferenceRequest<'a> {
-    pub(crate) sources: &'a [SourceModule<'a>],
-    pub(crate) previous_world: Option<WorldReuse<'a>>,
-    pub(crate) previous: Option<&'a InferenceArchive>,
-    pub(crate) counters: &'a InferenceCounters,
+pub(crate) struct InferenceRequest<'sources> {
+    pub(crate) sources: &'sources [SourceModule<'sources>],
+    pub(crate) previous_world: Option<WorldReuse<'sources>>,
+    pub(crate) previous: Option<&'sources InferenceArchive>,
+    pub(crate) counters: &'sources InferenceCounters,
     pub(crate) output: Option<InferenceArchive>,
 }
 
-pub(crate) struct WorldReuse<'a> {
-    pub(crate) checked: &'a super::Checked,
-    pub(crate) previous_modules: &'a [crate::project::ModuleData],
-    pub(crate) modules: &'a [crate::project::ModuleData],
-    pub(crate) fallback: Option<&'a crate::project::ModuleData>,
+pub(crate) struct WorldReuse<'checked> {
+    pub(crate) checked: &'checked super::Checked,
+    pub(crate) previous_modules: &'checked [crate::project::ModuleData],
+    pub(crate) modules: &'checked [crate::project::ModuleData],
+    pub(crate) fallback: Option<&'checked crate::project::ModuleData>,
 }
 
 impl WorldReuse<'_> {
@@ -1011,22 +1011,22 @@ impl Retirement for InferenceArchive {
     }
 }
 
-pub(super) struct InferencePass<'a> {
-    pub(super) world: &'a crate::check::world::World,
-    pub(super) coordinates: &'a components::Coordinates,
-    pub(super) identity: &'a rebind::Bindings,
-    pub(super) request: &'a InferenceRequest<'a>,
+pub(super) struct InferencePass<'world> {
+    pub(super) world: &'world crate::check::world::World,
+    pub(super) coordinates: &'world components::Coordinates,
+    pub(super) identity: &'world rebind::Bindings,
+    pub(super) request: &'world InferenceRequest<'world>,
     archive: InferenceArchive,
     capacities: [u64; 2],
 }
 
-impl<'a> InferencePass<'a> {
+impl<'world> InferencePass<'world> {
     pub(super) fn new(
         budget: &dyn Budget,
-        world: &'a crate::check::world::World,
-        coordinates: &'a components::Coordinates,
-        identity: &'a rebind::Bindings,
-        request: &'a InferenceRequest<'a>,
+        world: &'world crate::check::world::World,
+        coordinates: &'world components::Coordinates,
+        identity: &'world rebind::Bindings,
+        request: &'world InferenceRequest<'world>,
     ) -> Result<Self, CompilerError> {
         Ok(Self {
             world,
@@ -1553,14 +1553,14 @@ pub(super) mod globals {
         }
     }
 
-    pub(in crate::check) struct EffectPass<'a> {
-        pub(in crate::check) counters: &'a InferenceCounters,
-        pub(in crate::check) world: &'a World,
-        pub(in crate::check) catalog: &'a outline::Catalog,
-        pub(in crate::check) coordinates: &'a components::Coordinates,
-        pub(in crate::check) bindings: &'a rebind::Bindings,
-        pub(in crate::check) current: &'a mut InferenceArchive,
-        pub(in crate::check) previous: Option<&'a InferenceArchive>,
+    pub(in crate::check) struct EffectPass<'counters> {
+        pub(in crate::check) counters: &'counters InferenceCounters,
+        pub(in crate::check) world: &'counters World,
+        pub(in crate::check) catalog: &'counters outline::Catalog,
+        pub(in crate::check) coordinates: &'counters components::Coordinates,
+        pub(in crate::check) bindings: &'counters rebind::Bindings,
+        pub(in crate::check) current: &'counters mut InferenceArchive,
+        pub(in crate::check) previous: Option<&'counters InferenceArchive>,
     }
 
     impl EffectPass<'_> {
@@ -1879,14 +1879,14 @@ pub(super) mod globals {
         }
     }
 
-    pub(in crate::check) struct ReachPass<'a> {
-        pub(in crate::check) world: &'a World,
-        pub(in crate::check) catalog: &'a outline::Catalog,
-        pub(in crate::check) coordinates: &'a components::Coordinates,
-        pub(in crate::check) bindings: &'a rebind::Bindings,
-        pub(in crate::check) current: &'a mut InferenceArchive,
-        pub(in crate::check) previous: Option<&'a InferenceArchive>,
-        pub(in crate::check) counters: &'a InferenceCounters,
+    pub(in crate::check) struct ReachPass<'world> {
+        pub(in crate::check) world: &'world World,
+        pub(in crate::check) catalog: &'world outline::Catalog,
+        pub(in crate::check) coordinates: &'world components::Coordinates,
+        pub(in crate::check) bindings: &'world rebind::Bindings,
+        pub(in crate::check) current: &'world mut InferenceArchive,
+        pub(in crate::check) previous: Option<&'world InferenceArchive>,
+        pub(in crate::check) counters: &'world InferenceCounters,
     }
 
     impl ReachPass<'_> {
@@ -2305,14 +2305,14 @@ pub(super) mod globals {
             Ok(assembly)
         }
     }
-    pub(in crate::check) struct LinearityPass<'a> {
-        pub(in crate::check) world: &'a World,
-        pub(in crate::check) catalog: &'a outline::Catalog,
-        pub(in crate::check) coordinates: &'a components::Coordinates,
-        pub(in crate::check) bindings: &'a rebind::Bindings,
-        pub(in crate::check) current: &'a mut InferenceArchive,
-        pub(in crate::check) previous: Option<&'a InferenceArchive>,
-        pub(in crate::check) counters: &'a InferenceCounters,
+    pub(in crate::check) struct LinearityPass<'world> {
+        pub(in crate::check) world: &'world World,
+        pub(in crate::check) catalog: &'world outline::Catalog,
+        pub(in crate::check) coordinates: &'world components::Coordinates,
+        pub(in crate::check) bindings: &'world rebind::Bindings,
+        pub(in crate::check) current: &'world mut InferenceArchive,
+        pub(in crate::check) previous: Option<&'world InferenceArchive>,
+        pub(in crate::check) counters: &'world InferenceCounters,
     }
 
     impl LinearityPass<'_> {

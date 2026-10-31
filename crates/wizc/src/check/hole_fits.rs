@@ -70,11 +70,11 @@ where
     )
 }
 
-pub(crate) struct Candidate<'a> {
+pub(crate) struct Candidate<'name> {
     pub index: usize,
-    pub name: &'a str,
+    pub name: &'name str,
     pub ty: Ty,
-    pub effects: &'a [String],
+    pub effects: &'name [String],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -265,17 +265,21 @@ impl ReturnedChoices {
     }
 }
 
-pub(crate) struct HoleFits<'a> {
-    expected: &'a Ty,
-    allowed: &'a [String],
-    enclosing: Option<&'a str>,
+pub(crate) struct HoleFits<'expected> {
+    expected: &'expected Ty,
+    allowed: &'expected [String],
+    enclosing: Option<&'expected str>,
     exact: ExactChoices,
     refine: RefinedChoices,
 }
 
-impl<'a> HoleFits<'a> {
+impl<'expected> HoleFits<'expected> {
     #[cfg(test)]
-    pub(crate) fn new(expected: &'a Ty, allowed: &'a [String], enclosing: Option<&'a str>) -> Self {
+    pub(crate) fn new(
+        expected: &'expected Ty,
+        allowed: &'expected [String],
+        enclosing: Option<&'expected str>,
+    ) -> Self {
         super::types::materialize::ordinary(Self::new_for(
             &super::types::materialize::Ordinary,
             expected,
@@ -286,18 +290,18 @@ impl<'a> HoleFits<'a> {
 
     pub(crate) fn new_in(
         budget: &dyn Budget,
-        expected: &'a Ty,
-        allowed: &'a [String],
-        enclosing: Option<&'a str>,
+        expected: &'expected Ty,
+        allowed: &'expected [String],
+        enclosing: Option<&'expected str>,
     ) -> Result<Self, CompilerError> {
         Self::new_for(&Controlled(budget), expected, allowed, enclosing)
     }
 
     fn new_for<M: Producer>(
         meter: &M,
-        expected: &'a Ty,
-        allowed: &'a [String],
-        enclosing: Option<&'a str>,
+        expected: &'expected Ty,
+        allowed: &'expected [String],
+        enclosing: Option<&'expected str>,
     ) -> Result<Self, M::Error> {
         let exact = ExactChoices::new_for(meter)?;
         let refine = RefinedChoices::new_for(meter)?;
@@ -488,12 +492,12 @@ pub(crate) fn retire_choice_collection(
 }
 
 #[must_use]
-struct ShapeFrames<'a> {
-    values: Vec<(&'a Ty, &'a Ty)>,
+struct ShapeFrames<'values> {
+    values: Vec<(&'values Ty, &'values Ty)>,
     capacity: u64,
 }
 
-impl<'a> ShapeFrames<'a> {
+impl<'values> ShapeFrames<'values> {
     fn new_for<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.prepay_retirement(materializer_work(COLLECTION_SHELL_RETIREMENT_WORK))?;
         Ok(Self {
@@ -509,8 +513,8 @@ impl<'a> ShapeFrames<'a> {
     fn push<M: Producer>(
         &mut self,
         meter: &M,
-        candidate: &'a Ty,
-        expected: &'a Ty,
+        candidate: &'values Ty,
+        expected: &'values Ty,
     ) -> Result<(), M::Error> {
         meter.prepay_retirement(materializer_work(COLLECTION_ELEMENT_RETIREMENT_WORK))?;
         meter.prepay_retirement(SHAPE_FRAME_RETIREMENT_WORK)?;
@@ -520,7 +524,10 @@ impl<'a> ShapeFrames<'a> {
         Ok(())
     }
 
-    fn pop<M: Materializer>(&mut self, meter: &M) -> Result<Option<(&'a Ty, &'a Ty)>, M::Error> {
+    fn pop<M: Materializer>(
+        &mut self,
+        meter: &M,
+    ) -> Result<Option<(&'values Ty, &'values Ty)>, M::Error> {
         if self.values.is_empty() {
             return Ok(None);
         }
@@ -553,10 +560,10 @@ fn shape_matches(candidate: &Ty, expected: &Ty) -> bool {
     ))
 }
 
-fn shape_matches_for<'a, M: Producer>(
+fn shape_matches_for<'candidate, M: Producer>(
     meter: &M,
-    candidate: &'a Ty,
-    expected: &'a Ty,
+    candidate: &'candidate Ty,
+    expected: &'candidate Ty,
 ) -> Result<bool, M::Error> {
     let mut pending = ShapeFrames::new_for(meter)?;
     let result = (|| {

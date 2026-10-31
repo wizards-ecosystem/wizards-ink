@@ -4,7 +4,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use std::cmp::Ordering;
 
-impl<'a> Workspace<'a> {
+impl<'paths> Workspace<'paths> {
     pub(crate) fn text_cmp(
         &self,
         budget: &dyn Budget,
@@ -26,8 +26,8 @@ impl<'a> Workspace<'a> {
     pub(super) fn index_cmp(
         &self,
         budget: &dyn Budget,
-        left: IndexKey<'a>,
-        right: IndexKey<'a>,
+        left: IndexKey<'paths>,
+        right: IndexKey<'paths>,
     ) -> Result<Ordering, CompilerError> {
         budget.work(1)?;
         let rank = |key: IndexKey<'_>| match key {
@@ -58,8 +58,8 @@ impl<'a> Workspace<'a> {
     pub(super) fn projection_cmp(
         &self,
         budget: &dyn Budget,
-        left: Projection<'a>,
-        right: Projection<'a>,
+        left: Projection<'paths>,
+        right: Projection<'paths>,
     ) -> Result<Ordering, CompilerError> {
         budget.work(1)?;
         let rank = |projection: Projection<'_>| match projection {
@@ -91,7 +91,7 @@ impl<'a> Workspace<'a> {
     pub(crate) fn path_prepend(
         &mut self,
         budget: &dyn Budget,
-        head: Projection<'a>,
+        head: Projection<'paths>,
         tail: PathId,
     ) -> Result<PathId, CompilerError> {
         self.paths
@@ -99,7 +99,7 @@ impl<'a> Workspace<'a> {
             .map(Some)
     }
 
-    pub(crate) fn path_first(&self, path: PathId) -> Option<Projection<'a>> {
+    pub(crate) fn path_first(&self, path: PathId) -> Option<Projection<'paths>> {
         path.map(|id| self.paths.values[id].head)
     }
 
@@ -259,8 +259,8 @@ impl<'a> Workspace<'a> {
     pub(crate) fn index_keys_overlap(
         &self,
         budget: &dyn Budget,
-        left: IndexKey<'a>,
-        right: IndexKey<'a>,
+        left: IndexKey<'paths>,
+        right: IndexKey<'paths>,
     ) -> Result<bool, CompilerError> {
         if matches!(left, IndexKey::Any) || matches!(right, IndexKey::Any) {
             budget.work(1)?;

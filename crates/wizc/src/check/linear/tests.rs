@@ -1838,7 +1838,11 @@ fn late_module_conflict_keeps_prepared_earlier_modules_unpublished() {
     assert_storage_settled(&storage, 0);
 }
 
-fn merge_states<'a>(budget: &dyn Budget, ty: &'a Ty, count: u32) -> Result<(State<'a>, State<'a>)> {
+fn merge_states<'ty>(
+    budget: &dyn Budget,
+    ty: &'ty Ty,
+    count: u32,
+) -> Result<(State<'ty>, State<'ty>)> {
     let mut left = State::new(budget)?;
     let mut right = State::new(budget)?;
     for slot in 0..count {

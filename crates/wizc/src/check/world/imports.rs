@@ -20,13 +20,13 @@ enum ImportTarget {
     Interface(InterfaceId),
 }
 
-struct Declared<'a> {
-    names: HashSet<&'a str>,
+struct Declared<'names> {
+    names: HashSet<&'names str>,
     capacity: u64,
     key_bytes: usize,
 }
 
-impl<'a> Declared<'a> {
+impl<'names> Declared<'names> {
     fn new<M: Producer>(meter: &M) -> Result<Self, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
@@ -40,7 +40,7 @@ impl<'a> Declared<'a> {
         Ok(declared)
     }
 
-    fn insert<M: Producer>(&mut self, meter: &M, name: &'a str) -> Result<bool, M::Error> {
+    fn insert<M: Producer>(&mut self, meter: &M, name: &'names str) -> Result<bool, M::Error> {
         meter.work(meter.add(1, name.len())?)?;
         if self.names.contains(name) {
             meter.poll()?;

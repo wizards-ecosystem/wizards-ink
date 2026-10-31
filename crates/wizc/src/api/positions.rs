@@ -11,13 +11,16 @@ use crate::span::Span;
 /// before publishing the request that created this handle.
 #[must_use = "retire source positions with retire_with_request before publishing the request"]
 #[derive(Debug)]
-pub struct SourcePositions<'r> {
-    request: &'r CompilerRequest,
+pub struct SourcePositions<'request> {
+    request: &'request CompilerRequest,
     index: Index,
 }
 
-impl<'r> SourcePositions<'r> {
-    pub(super) fn new(request: &'r CompilerRequest, source: &str) -> Result<Self, CompilerError> {
+impl<'request> SourcePositions<'request> {
+    pub(super) fn new(
+        request: &'request CompilerRequest,
+        source: &str,
+    ) -> Result<Self, CompilerError> {
         let meter = request.control();
         let index = Index::new(meter, source)?;
         admit_aggregate_owner(meter)?;

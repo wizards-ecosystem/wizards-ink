@@ -39,24 +39,24 @@ impl Range {
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct TextEdit<'a> {
+pub(super) struct TextEdit<'new_text> {
     #[serde(rename = "newText")]
-    pub(super) new_text: Cow<'a, str>,
+    pub(super) new_text: Cow<'new_text, str>,
     pub(super) range: Range,
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct HoverReply<'a> {
-    pub(super) contents: MarkupContent<'a>,
+pub(super) struct HoverReply<'contents> {
+    pub(super) contents: MarkupContent<'contents>,
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct MarkupContent<'a> {
+pub(super) struct MarkupContent<'value> {
     pub(super) kind: &'static str,
-    pub(super) value: HoverText<'a>,
+    pub(super) value: HoverText<'value>,
 }
 
-pub(super) struct HoverText<'a>(pub(super) &'a Hover);
+pub(super) struct HoverText<'hover>(pub(super) &'hover Hover);
 
 impl fmt::Display for HoverText<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -87,9 +87,9 @@ impl serde::Serialize for HoverText<'_> {
     }
 }
 
-pub(super) struct CallableText<'a> {
-    pub(super) facts: &'a CallableFacts,
-    pub(super) required: Option<&'a [String]>,
+pub(super) struct CallableText<'facts> {
+    pub(super) facts: &'facts CallableFacts,
+    pub(super) required: Option<&'facts [String]>,
 }
 
 fn text_row(formatter: &mut fmt::Formatter<'_>, label: &str, values: &[String]) -> fmt::Result {
@@ -163,9 +163,9 @@ impl serde::Serialize for CallableText<'_> {
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct CallableDocumentation<'a> {
+pub(super) struct CallableDocumentation<'value> {
     pub(super) kind: &'static str,
-    pub(super) value: CallableText<'a>,
+    pub(super) value: CallableText<'value>,
 }
 
 #[derive(serde::Serialize)]
@@ -175,31 +175,31 @@ pub(super) struct DefinitionReply {
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct CompletionReply<'a> {
+pub(super) struct CompletionReply<'items> {
     #[serde(rename = "isIncomplete")]
     pub(super) is_incomplete: bool,
-    pub(super) items: &'a [CompletionItem<'a>],
+    pub(super) items: &'items [CompletionItem<'items>],
     /// Wizzy's answer for the text before the cursor, for a client that asked.
     #[serde(rename = "prefixTypability", skip_serializing_if = "Option::is_none")]
-    pub(super) prefix_typability: Option<&'a wizc::api::PrefixTypability>,
+    pub(super) prefix_typability: Option<&'items wizc::api::PrefixTypability>,
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct CompletionItem<'a> {
+pub(super) struct CompletionItem<'detail> {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) detail: Option<&'a str>,
+    pub(super) detail: Option<&'detail str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) documentation: Option<CallableDocumentation<'a>>,
+    pub(super) documentation: Option<CallableDocumentation<'detail>>,
     pub(super) kind: u32,
-    pub(super) label: &'a str,
+    pub(super) label: &'detail str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) preselect: Option<bool>,
     #[serde(rename = "sortText")]
-    pub(super) sort_text: SortText<'a>,
+    pub(super) sort_text: SortText<'detail>,
 }
 
-pub(super) struct SortText<'a> {
-    pub(super) name: &'a str,
+pub(super) struct SortText<'name> {
+    pub(super) name: &'name str,
     pub(super) rank: usize,
 }
 
@@ -257,8 +257,8 @@ pub(super) struct VersionedTextDocument {
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct TextDocumentEdit<'a> {
-    pub(super) edits: Vec<TextEdit<'a>>,
+pub(super) struct TextDocumentEdit<'edits> {
+    pub(super) edits: Vec<TextEdit<'edits>>,
     #[serde(rename = "textDocument")]
     pub(super) text_document: VersionedTextDocument,
 }
@@ -274,29 +274,29 @@ pub(super) struct RenameFile {
 
 #[derive(serde::Serialize)]
 #[serde(untagged)]
-pub(super) enum DocumentEdit<'a> {
-    Text(TextDocumentEdit<'a>),
+pub(super) enum DocumentEdit<'text_document_edit> {
+    Text(TextDocumentEdit<'text_document_edit>),
     Rename(RenameFile),
 }
 
 #[derive(serde::Serialize)]
 #[serde(untagged)]
-pub(super) enum WorkspaceEdit<'a> {
+pub(super) enum WorkspaceEdit<'document_changes> {
     DocumentChanges {
         #[serde(rename = "documentChanges")]
-        document_changes: Vec<DocumentEdit<'a>>,
+        document_changes: Vec<DocumentEdit<'document_changes>>,
     },
     Changes {
-        changes: WorkspaceChanges<'a>,
+        changes: WorkspaceChanges<'document_changes>,
     },
 }
 
-pub(super) struct WorkspaceChanges<'a> {
-    pub(super) entries: Vec<WorkspaceChangeEntry<'a>>,
+pub(super) struct WorkspaceChanges<'entries> {
+    pub(super) entries: Vec<WorkspaceChangeEntry<'entries>>,
 }
 
-pub(super) struct WorkspaceChangeEntry<'a> {
-    pub(super) edits: Vec<TextEdit<'a>>,
+pub(super) struct WorkspaceChangeEntry<'edits> {
+    pub(super) edits: Vec<TextEdit<'edits>>,
     pub(super) uri: String,
 }
 
@@ -313,17 +313,17 @@ impl serde::Serialize for WorkspaceChanges<'_> {
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct DiagnosticPublication<'a> {
-    pub(super) diagnostics: Vec<LspDiagnostic<'a>>,
+pub(super) struct DiagnosticPublication<'diagnostics> {
+    pub(super) diagnostics: Vec<LspDiagnostic<'diagnostics>>,
     pub(super) uri: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) version: Option<i64>,
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct LspDiagnostic<'a> {
-    pub(super) code: &'a str,
-    pub(super) message: &'a str,
+pub(super) struct LspDiagnostic<'code> {
+    pub(super) code: &'code str,
+    pub(super) message: &'code str,
     pub(super) range: Range,
     pub(super) severity: u8,
     pub(super) source: &'static str,
@@ -697,7 +697,7 @@ impl ClientCapabilities {
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct EmptyDiagnostics<'a> {
-    pub(super) diagnostics: &'a [()],
-    pub(super) uri: &'a str,
+pub(super) struct EmptyDiagnostics<'diagnostics> {
+    pub(super) diagnostics: &'diagnostics [()],
+    pub(super) uri: &'diagnostics str,
 }

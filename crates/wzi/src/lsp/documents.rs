@@ -31,9 +31,14 @@ fn charge_diagnostic_publications_retirement_walk(
     Ok(())
 }
 
-pub(super) enum DocumentChange<'a> {
-    Open { file: &'a str, source: &'a str },
-    Close { file: &'a str },
+pub(super) enum DocumentChange<'file> {
+    Open {
+        file: &'file str,
+        source: &'file str,
+    },
+    Close {
+        file: &'file str,
+    },
     Unchanged,
 }
 
@@ -45,17 +50,17 @@ pub(super) struct PreparedDocuments {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct DocumentState<'a> {
-    document_uris: &'a HashMap<String, String>,
-    versions: &'a HashMap<String, i64>,
-    published_uris: &'a HashMap<String, String>,
+pub(super) struct DocumentState<'document_uris> {
+    document_uris: &'document_uris HashMap<String, String>,
+    versions: &'document_uris HashMap<String, i64>,
+    published_uris: &'document_uris HashMap<String, String>,
 }
 
-impl<'a> DocumentState<'a> {
+impl<'document_uris> DocumentState<'document_uris> {
     pub(super) fn new(
-        document_uris: &'a HashMap<String, String>,
-        versions: &'a HashMap<String, i64>,
-        published_uris: &'a HashMap<String, String>,
+        document_uris: &'document_uris HashMap<String, String>,
+        versions: &'document_uris HashMap<String, i64>,
+        published_uris: &'document_uris HashMap<String, String>,
     ) -> Self {
         Self {
             document_uris,
@@ -408,13 +413,13 @@ pub(super) fn publish(
     }
 }
 
-pub(super) fn diagnostic_publications<'a>(
+pub(super) fn diagnostic_publications<'diagnostics>(
     request: &CompilerRequest,
     view: WorkspaceView<'_>,
     document_uris: &HashMap<String, String>,
     versions: &HashMap<String, i64>,
-    diagnostics: &'a [FileDiagnostic],
-) -> Result<Vec<(String, DiagnosticPublication<'a>)>, QueryError> {
+    diagnostics: &'diagnostics [FileDiagnostic],
+) -> Result<Vec<(String, DiagnosticPublication<'diagnostics>)>, QueryError> {
     request.work(1)?;
     if !diagnostics.is_empty() {
         admit_temporary_lsp_collection(request)?;

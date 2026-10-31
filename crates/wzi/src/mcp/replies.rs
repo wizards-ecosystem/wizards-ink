@@ -155,90 +155,90 @@ pub(super) fn prepare_modern_tool_response<T: serde::Serialize + ?Sized>(
 }
 
 #[derive(serde::Serialize)]
-struct LegacyToolReply<'a, T: ?Sized> {
-    id: &'a Value,
+struct LegacyToolReply<'id, T: ?Sized> {
+    id: &'id Value,
     jsonrpc: &'static str,
-    result: ToolResult<'a, T>,
+    result: ToolResult<'id, T>,
 }
 
 #[derive(serde::Serialize)]
-struct ModernToolReply<'a, T: ?Sized> {
-    id: &'a Value,
+struct ModernToolReply<'id, T: ?Sized> {
+    id: &'id Value,
     jsonrpc: &'static str,
-    result: ModernToolResult<'a, T>,
+    result: ModernToolResult<'id, T>,
 }
 
 #[derive(serde::Serialize)]
-struct LegacyToolFailureReply<'a> {
-    id: &'a Value,
+struct LegacyToolFailureReply<'id> {
+    id: &'id Value,
     jsonrpc: &'static str,
-    result: ToolFailureResult<'a>,
+    result: ToolFailureResult<'id>,
 }
 
 #[derive(serde::Serialize)]
-struct ModernToolFailureReply<'a> {
-    id: &'a Value,
+struct ModernToolFailureReply<'id> {
+    id: &'id Value,
     jsonrpc: &'static str,
-    result: ModernToolFailureResult<'a>,
+    result: ModernToolFailureResult<'id>,
 }
 
 #[derive(serde::Serialize)]
-struct ToolResult<'a, T: ?Sized> {
-    content: [ToolContent<'a, T>; 1],
+struct ToolResult<'content, T: ?Sized> {
+    content: [ToolContent<'content, T>; 1],
     #[serde(rename = "isError")]
     is_error: bool,
     #[serde(rename = "structuredContent")]
-    structured_content: &'a T,
+    structured_content: &'content T,
 }
 
 #[derive(serde::Serialize)]
-struct ModernToolResult<'a, T: ?Sized> {
+struct ModernToolResult<'content, T: ?Sized> {
     #[serde(rename = "_meta")]
     meta: ToolMetadata,
-    content: [ToolContent<'a, T>; 1],
+    content: [ToolContent<'content, T>; 1],
     #[serde(rename = "isError")]
     is_error: bool,
     #[serde(rename = "resultType")]
     result_type: &'static str,
     #[serde(rename = "structuredContent")]
-    structured_content: &'a T,
+    structured_content: &'content T,
 }
 
 #[derive(serde::Serialize)]
-struct ToolFailureResult<'a> {
-    content: [ToolFailureContent<'a>; 1],
+struct ToolFailureResult<'content> {
+    content: [ToolFailureContent<'content>; 1],
     #[serde(rename = "isError")]
     is_error: bool,
     #[serde(rename = "structuredContent")]
-    structured_content: StructuredToolError<'a>,
+    structured_content: StructuredToolError<'content>,
 }
 
 #[derive(serde::Serialize)]
-struct ModernToolFailureResult<'a> {
+struct ModernToolFailureResult<'content> {
     #[serde(rename = "_meta")]
     meta: ToolMetadata,
-    content: [ToolFailureContent<'a>; 1],
+    content: [ToolFailureContent<'content>; 1],
     #[serde(rename = "isError")]
     is_error: bool,
     #[serde(rename = "resultType")]
     result_type: &'static str,
     #[serde(rename = "structuredContent")]
-    structured_content: StructuredToolError<'a>,
+    structured_content: StructuredToolError<'content>,
 }
 
 #[derive(serde::Serialize)]
-struct ToolFailureContent<'a> {
-    text: DisplayError<'a>,
+struct ToolFailureContent<'text> {
+    text: DisplayError<'text>,
     #[serde(rename = "type")]
     kind: &'static str,
 }
 
 #[derive(serde::Serialize)]
-struct StructuredToolError<'a> {
-    error: &'a QueryError,
+struct StructuredToolError<'error> {
+    error: &'error QueryError,
 }
 
-struct DisplayError<'a>(&'a QueryError);
+struct DisplayError<'query_error>(&'query_error QueryError);
 
 impl serde::Serialize for DisplayError<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -247,8 +247,8 @@ impl serde::Serialize for DisplayError<'_> {
 }
 
 #[derive(serde::Serialize)]
-struct ToolContent<'a, T: ?Sized> {
-    text: PrettyJson<'a, T>,
+struct ToolContent<'text, T: ?Sized> {
+    text: PrettyJson<'text, T>,
     #[serde(rename = "type")]
     kind: &'static str,
 }
@@ -266,7 +266,7 @@ struct ToolServerInfo {
     version: &'static str,
 }
 
-struct PrettyJson<'a, T: ?Sized>(&'a T);
+struct PrettyJson<'value, T: ?Sized>(&'value T);
 
 impl<T: serde::Serialize + ?Sized> serde::Serialize for PrettyJson<'_, T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -285,14 +285,14 @@ impl<T: serde::Serialize + ?Sized> fmt::Display for PrettyJson<'_, T> {
     }
 }
 
-pub(super) struct Utf8FormatWriter<'a, W: ?Sized> {
-    output: &'a mut W,
+pub(super) struct Utf8FormatWriter<'output, W: ?Sized> {
+    output: &'output mut W,
     pending: [u8; 4],
     pending_len: usize,
 }
 
-impl<'a, W: ?Sized> Utf8FormatWriter<'a, W> {
-    pub(super) fn new(output: &'a mut W) -> Self {
+impl<'output, W: ?Sized> Utf8FormatWriter<'output, W> {
+    pub(super) fn new(output: &'output mut W) -> Self {
         Self {
             output,
             pending: [0; 4],

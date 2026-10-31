@@ -47,7 +47,7 @@ impl fmt::Debug for Request {
 }
 
 /// The request's one running operation, released when dropped.
-struct Claimed<'a>(&'a AtomicBool);
+struct Claimed<'flag>(&'flag AtomicBool);
 
 impl Drop for Claimed<'_> {
     fn drop(&mut self) {
@@ -61,16 +61,16 @@ enum RequestState<T> {
     Poisoned,
 }
 
-pub(super) struct RequestLease<'a, T> {
-    control: &'a CompilerControl,
-    state: &'a Mutex<RequestState<T>>,
+pub(super) struct RequestLease<'control, T> {
+    control: &'control CompilerControl,
+    state: &'control Mutex<RequestState<T>>,
     value: Option<T>,
 }
 
-impl<'a, T> RequestLease<'a, T> {
+impl<'control, T> RequestLease<'control, T> {
     fn take(
-        control: &'a CompilerControl,
-        state: &'a Mutex<RequestState<T>>,
+        control: &'control CompilerControl,
+        state: &'control Mutex<RequestState<T>>,
     ) -> Result<Self, CompilerError> {
         let value = match state.lock() {
             Ok(mut stored) => {
@@ -473,8 +473,8 @@ struct Inputs {
     modules_capacity: u64,
 }
 
-struct Entered<'a> {
-    context: &'a OperationContext,
+struct Entered<'context> {
+    context: &'context OperationContext,
 }
 
 impl OperationContext {

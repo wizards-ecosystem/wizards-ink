@@ -54,11 +54,11 @@ enum FenceSyntax {
 }
 
 #[derive(Clone, Copy)]
-struct Opening<'a> {
+struct Opening<'info> {
     indent: usize,
     marker: u8,
     length: usize,
-    info: &'a str,
+    info: &'info str,
 }
 
 struct ActiveFence {

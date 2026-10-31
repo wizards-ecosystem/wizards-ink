@@ -1039,11 +1039,11 @@ impl Catalog {
         )
     }
 
-    pub(in crate::check) fn dependency_closure<'a>(
-        &'a self,
+    pub(in crate::check) fn dependency_closure<'catalog>(
+        &'catalog self,
         budget: &dyn Budget,
-        outlines: &[&'a Outline],
-        additional: &[&'a Arc<Identity>],
+        outlines: &[&'catalog Outline],
+        additional: &[&'catalog Arc<Identity>],
     ) -> Result<Option<Vec<Arc<Version>>>, CompilerError> {
         budget.nodes(3)?;
         let mut pending = retire::admit(budget, 1, Vec::new)?;

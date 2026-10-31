@@ -49,7 +49,7 @@ impl Method {
     }
 }
 
-impl<'a> Walk<'a> {
+impl<'budget> Walk<'budget> {
     pub(super) fn method(&mut self, input: MethodInput) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let expr = input.call.expr;
@@ -275,7 +275,7 @@ impl<'a> Walk<'a> {
 
     fn method_base(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         input: MethodInput,
         map_place: Option<(Ty, bool)>,
     ) -> CheckResult<()> {
@@ -388,7 +388,7 @@ impl<'a> Walk<'a> {
 
     fn method_candidates(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         mut state: Method,
     ) -> CheckResult<()> {
         if let Some((place_ty, direct)) = state
@@ -502,7 +502,7 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    fn method_context(&mut self, checker: &mut Checker<'a>, state: Method) -> CheckResult<()> {
+    fn method_context(&mut self, checker: &mut Checker<'budget>, state: Method) -> CheckResult<()> {
         let needs_context = !checker.is_resolved(&state.recv_ty)?
             || checker.tables.diagnostics.len() > state.base_diagnostics;
         let target = match state.candidates.as_slice() {
@@ -556,7 +556,7 @@ impl<'a> Walk<'a> {
     /// names a numeric domain: `[0x89].to_bytes()` reaches `List<Byte>`.
     fn literal_receiver_target(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         state: &Method,
     ) -> CheckResult<Option<CallTarget>> {
         if !self.transaction_open(state.scope) {
@@ -575,7 +575,7 @@ impl<'a> Walk<'a> {
         Ok(checker.names_numeric_domain(&expected)?.then_some(target))
     }
 
-    fn method_commit(&mut self, checker: &mut Checker<'a>, state: Method) -> CheckResult<()> {
+    fn method_commit(&mut self, checker: &mut Checker<'budget>, state: Method) -> CheckResult<()> {
         self.commit(checker, state.scope)?;
         if state.candidates.len() > 1
             && let Some(never) = checker.unreached_call(
@@ -646,7 +646,7 @@ impl<'a> Walk<'a> {
 
     fn method_field_candidates(
         &mut self,
-        checker: &mut Checker<'a>,
+        checker: &mut Checker<'budget>,
         state: Method,
         field: Option<(u32, Ty)>,
         field_probe: Option<ProbeOutcome>,

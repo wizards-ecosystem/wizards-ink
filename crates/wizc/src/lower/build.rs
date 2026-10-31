@@ -59,10 +59,10 @@ pub(super) fn split<T>(
     Ok(result)
 }
 
-pub(super) struct Children<'s, 'm, 'db> {
-    meter: &'m PhaseMeter<'db>,
-    lexed: &'s Lexed,
-    children: std::slice::Iter<'s, Child>,
+pub(super) struct Children<'lexed, 'meter, 'db> {
+    meter: &'meter PhaseMeter<'db>,
+    lexed: &'lexed Lexed,
+    children: std::slice::Iter<'lexed, Child>,
 }
 
 impl Children<'_, '_, '_> {
@@ -93,8 +93,11 @@ impl Children<'_, '_, '_> {
     }
 }
 
-impl<'m, 'db> Lowerer<'_, 'm, 'db> {
-    pub(super) fn children(&self, node: NodeId) -> Result<Children<'_, 'm, 'db>, CompilerError> {
+impl<'meter, 'db> Lowerer<'_, 'meter, 'db> {
+    pub(super) fn children(
+        &self,
+        node: NodeId,
+    ) -> Result<Children<'_, 'meter, 'db>, CompilerError> {
         self.meter.work(1)?;
         Ok(Children {
             meter: self.meter,

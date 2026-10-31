@@ -203,10 +203,10 @@ pub trait RuntimeDriver {
     fn finish(&mut self) {}
 }
 
-pub struct ProductionDriver<'a> {
+pub struct ProductionDriver<'stdout> {
     args: Vec<String>,
-    stdout: &'a mut dyn Write,
-    stderr: &'a mut dyn Write,
+    stdout: &'stdout mut dyn Write,
+    stderr: &'stdout mut dyn Write,
     rng: u64,
     trace: Vec<EffectEvent>,
     exits: Vec<u8>,
@@ -220,12 +220,12 @@ impl fmt::Debug for ProductionDriver<'_> {
     }
 }
 
-impl<'a> ProductionDriver<'a> {
+impl<'stdout> ProductionDriver<'stdout> {
     pub fn new(
         args: Vec<String>,
         seed: u64,
-        stdout: &'a mut dyn Write,
-        stderr: &'a mut dyn Write,
+        stdout: &'stdout mut dyn Write,
+        stderr: &'stdout mut dyn Write,
     ) -> Self {
         Self {
             args,

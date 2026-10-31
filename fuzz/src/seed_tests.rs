@@ -19,7 +19,7 @@ fn corpus(target: &str) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-fn bytes<'a>(corpus: &'a BTreeMap<String, Vec<u8>>, name: &str) -> &'a [u8] {
+fn bytes<'corpus>(corpus: &'corpus BTreeMap<String, Vec<u8>>, name: &str) -> &'corpus [u8] {
     corpus
         .get(name)
         .unwrap_or_else(|| panic!("missing seed {name}"))

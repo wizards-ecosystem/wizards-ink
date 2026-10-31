@@ -84,10 +84,10 @@ impl Session {
     }
 }
 
-fn collect_machine_edits<'a>(
+fn collect_machine_edits<'edits>(
     request: &CompilerRequest,
-    edits: &mut EditSelection<'a>,
-    diagnostic: &'a Diagnostic,
+    edits: &mut EditSelection<'edits>,
+    diagnostic: &'edits Diagnostic,
 ) -> Result<(), CompilerError> {
     for fix in &diagnostic.fixits {
         request.work(1)?;

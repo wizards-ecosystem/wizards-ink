@@ -51,9 +51,9 @@ pub struct RequirementInfo {
 /// The names a requirement's signature reads with: the interface's own
 /// parameters, then `Self`.
 #[derive(Debug)]
-pub struct RequirementNames<'a> {
-    pub world: &'a World,
-    pub interface: &'a InterfaceInfo,
+pub struct RequirementNames<'world> {
+    pub world: &'world World,
+    pub interface: &'world InterfaceInfo,
 }
 
 impl TypeNames for RequirementNames<'_> {
@@ -245,9 +245,9 @@ pub(crate) enum Entailment {
 
 /// The bounds in force where a question is asked.
 #[derive(Clone, Copy)]
-pub(crate) struct BoundScope<'a> {
-    pub(crate) traits: &'a [TraitSet],
-    pub(crate) interfaces: &'a [BoundWitness],
+pub(crate) struct BoundScope<'traits> {
+    pub(crate) traits: &'traits [TraitSet],
+    pub(crate) interfaces: &'traits [BoundWitness],
 }
 
 impl Head {
@@ -786,7 +786,7 @@ fn applied<M: Producer>(meter: &M, generics: u32, args: &[Ty]) -> Result<Ty, M::
 }
 
 /// The arguments `ty`'s head is applied to, in order.
-fn arguments_of<'t, M: Producer>(meter: &M, ty: &'t Ty) -> Result<Vec<&'t Ty>, M::Error> {
+fn arguments_of<'ty, M: Producer>(meter: &M, ty: &'ty Ty) -> Result<Vec<&'ty Ty>, M::Error> {
     let mut values = bootstrap::materialize::vector(meter)?;
     let mut capacity = 0;
     for child in ty.children() {

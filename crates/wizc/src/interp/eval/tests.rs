@@ -575,12 +575,12 @@ pub(super) fn failure(result: Flow<Value>) -> Panic {
     }
 }
 
-fn resource_limit<'a>(
-    panic: &'a Panic,
+fn resource_limit<'panic>(
+    panic: &'panic Panic,
     limit: u32,
     attempted: u64,
     callee: &str,
-) -> &'a ResourceLimit {
+) -> &'panic ResourceLimit {
     let FailureCause::ResourceLimit(detail) = &panic.cause else {
         panic!("expected a resource limit: {panic:?}");
     };

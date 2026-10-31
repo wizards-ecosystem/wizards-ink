@@ -1,12 +1,12 @@
 use super::driver::{Frame, LoopTurn, Traversal};
 use super::*;
 
-impl<'a> Checker<'a, '_> {
+impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_stmt(
         &mut self,
         block: ExprId,
         index: usize,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
         let ExprKind::Block(body) = &self.ast(module).expr(block).kind else {
@@ -93,7 +93,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         target: PatId,
         value: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let callable = self.callable_value(work.module, value, work.env)?;
         work.env = self.bind_pattern(
@@ -111,7 +111,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         target: ExprId,
         value: ExprId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
         let callable = self.callable_value(module, value, work.env)?;
@@ -158,12 +158,15 @@ impl<'a> Checker<'a, '_> {
         Ok(())
     }
 
-    pub(super) fn finish_loop(&mut self, work: &mut Traversal<'a>) -> Result<(), CompilerError> {
+    pub(super) fn finish_loop(
+        &mut self,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
         work.state.loops = self.workspace.site_stack_pop(work.state.loops);
         self.budget.poll()
     }
 
-    fn loop_turn(&self, number: u32, work: &Traversal<'a>) -> LoopTurn {
+    fn loop_turn(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
         LoopTurn {
             entry: work.env,
             number,
@@ -179,7 +182,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         turn: LoopTurn,
         head: EnvId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<bool, CompilerError> {
         if self.workspace.env_covers(self.budget, turn.entry, head)? {
             return Ok(true);
@@ -203,7 +206,7 @@ impl<'a> Checker<'a, '_> {
         iterable: ExprId,
         body: ExprId,
         inout: bool,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let iterable_value = work.value;
         self.iter_turn(pat, iterable, body, inout, iterable_value, 0, work)
@@ -218,7 +221,7 @@ impl<'a> Checker<'a, '_> {
         inout: bool,
         iterable_value: ValueId,
         number: u32,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let turn = self.loop_turn(number, work);
         let element = self.workspace.value_projected(
@@ -253,7 +256,7 @@ impl<'a> Checker<'a, '_> {
         inout: bool,
         iterable_value: ValueId,
         turn: LoopTurn,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         if inout {
             self.budget.lookup(4)?;
@@ -291,7 +294,7 @@ impl<'a> Checker<'a, '_> {
         condition: ExprId,
         body: ExprId,
         turn: LoopTurn,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let after_condition = work.env;
         work.defer(
@@ -312,7 +315,7 @@ impl<'a> Checker<'a, '_> {
         body: ExprId,
         turn: LoopTurn,
         after_condition: EnvId,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let head = self
             .workspace
@@ -339,7 +342,7 @@ impl<'a> Checker<'a, '_> {
         &mut self,
         body: ExprId,
         turn: LoopTurn,
-        work: &mut Traversal<'a>,
+        work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let head = self
             .workspace

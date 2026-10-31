@@ -56,8 +56,8 @@ impl Parking {
     }
 }
 
-struct ObservedDriver<'a> {
-    inner: &'a mut SimulationDriver,
+struct ObservedDriver<'inner> {
+    inner: &'inner mut SimulationDriver,
     decisions: Vec<usize>,
     current: Option<usize>,
     cleanup: Option<usize>,

@@ -448,8 +448,8 @@ fn wire_len(request: &CompilerRequest, value: usize) -> Result<u64, QueryError> 
         .map_err(|_| QueryError::Compiler(request.fail(CompilerError::AllocationFailed)))
 }
 
-struct ExclusiveNames<'a> {
-    query: &'a Query,
+struct ExclusiveNames<'query> {
+    query: &'query Query,
     group: &'static str,
 }
 
@@ -469,11 +469,11 @@ impl fmt::Display for ExclusiveNames<'_> {
     }
 }
 
-pub(super) fn value_text<'a>(
+pub(super) fn value_text<'value>(
     request: &CompilerRequest,
-    value: &'a Value,
+    value: &'value Value,
     name: &str,
-) -> Result<&'a str, QueryError> {
+) -> Result<&'value str, QueryError> {
     request.work(1)?;
     request.lookup(wire_len(request, name.len())?)?;
     value

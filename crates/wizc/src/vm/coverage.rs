@@ -765,14 +765,14 @@ fn pair_sites(from: &[FailureSite], to: &[FailureSite]) -> Vec<Option<u32>> {
         .collect()
 }
 
-pub(crate) struct Driver<'a> {
-    inner: &'a mut dyn crate::runtime::RuntimeDriver,
+pub(crate) struct Driver<'inner> {
+    inner: &'inner mut dyn crate::runtime::RuntimeDriver,
     pub(crate) anchor: Option<CodeAnchor>,
     pub(crate) outcomes: Vec<HostObservation>,
 }
 
-impl<'a> Driver<'a> {
-    pub(crate) fn new(inner: &'a mut dyn crate::runtime::RuntimeDriver) -> Self {
+impl<'inner> Driver<'inner> {
+    pub(crate) fn new(inner: &'inner mut dyn crate::runtime::RuntimeDriver) -> Self {
         Self {
             inner,
             anchor: None,

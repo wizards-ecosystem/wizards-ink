@@ -475,10 +475,10 @@ pub(super) fn recording_extra(facts: &CaseFacts) -> Result<usize, AggregateReaso
     Ok(weight.0)
 }
 
-pub(super) fn changed_paths<'a, V: PartialEq>(
-    before: &'a BTreeMap<String, V>,
-    after: &'a BTreeMap<String, V>,
-) -> impl Iterator<Item = &'a String> {
+pub(super) fn changed_paths<'before, V: PartialEq>(
+    before: &'before BTreeMap<String, V>,
+    after: &'before BTreeMap<String, V>,
+) -> impl Iterator<Item = &'before String> {
     let mut old = before.keys().peekable();
     let mut new = after.keys().peekable();
     std::iter::from_fn(move || {

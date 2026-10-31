@@ -107,10 +107,10 @@ fn assemble_buffer_with_analyzer(
     Session::from_modules_with_request(request, modules, 0)
 }
 
-fn buffer_module_name_with_request<'a>(
+fn buffer_module_name_with_request<'file>(
     request: &CompilerRequest,
-    file: &'a str,
-) -> Result<&'a str, CompilerError> {
+    file: &'file str,
+) -> Result<&'file str, CompilerError> {
     let name = if project::is_virtual_uri_with_request(request, file)? {
         "buffer"
     } else {

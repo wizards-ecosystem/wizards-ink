@@ -3,26 +3,26 @@ use std::fmt;
 use super::{Row, Ty};
 
 #[derive(Clone, Copy)]
-enum Value<'a> {
-    Ty(&'a Ty),
-    List(&'a [Ty]),
+enum Value<'ty> {
+    Ty(&'ty Ty),
+    List(&'ty [Ty]),
     Id(&'static str, u32),
     Number(u32),
-    Row(&'a Row),
+    Row(&'ty Row),
 }
 
-enum Step<'a> {
-    Value(Value<'a>, usize),
+enum Step<'value> {
+    Value(Value<'value>, usize),
     Text(&'static str),
     Indent(usize),
 }
 
-fn fields<'a>(
+fn fields<'pending>(
     formatter: &mut fmt::Formatter<'_>,
-    pending: &mut Vec<Step<'a>>,
+    pending: &mut Vec<Step<'pending>>,
     depth: usize,
     delimiters: (&'static str, &'static str),
-    values: impl DoubleEndedIterator<Item = Value<'a>> + ExactSizeIterator,
+    values: impl DoubleEndedIterator<Item = Value<'pending>> + ExactSizeIterator,
 ) -> fmt::Result {
     formatter.write_str(delimiters.0)?;
     if values.len() == 0 {

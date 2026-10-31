@@ -100,7 +100,7 @@ fn reference_surfaces() -> Vec<PathBuf> {
 /// The number each record filename claims, paired with the filename, for the
 /// names shaped like a record: four digits, a dash, and the Markdown suffix.
 /// The index and any other file are ignored.
-fn decision_records<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<(String, String)> {
+fn decision_records<'names>(names: impl IntoIterator<Item = &'names str>) -> Vec<(String, String)> {
     let mut records: Vec<(String, String)> = names
         .into_iter()
         .filter(|name| {
