@@ -13,6 +13,8 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_set, reserve_vec};
 
+use super::components::{BindingContext, BodySite};
+
 pub(super) struct FrozenBodyResult {
     tables: ModuleTables,
 }
@@ -99,6 +101,12 @@ impl BodyResult {
     }
 }
 
+pub(super) struct CheckedBody<'body> {
+    pub(super) body: BodyResult,
+    pub(super) events: Vec<super::dependencies::Lookup>,
+    pub(super) constant_ty: Option<&'body crate::check::types::Ty>,
+}
+
 pub(super) struct StoredBody {
     key: Arc<super::identity::Identity>,
     source: String,
@@ -132,39 +140,28 @@ impl StoredBody {
         Ok(())
     }
 
-    #[expect(clippy::too_many_arguments)]
     pub(super) fn prepare(
         budget: &dyn Budget,
-        world: &crate::check::world::World,
-        catalog: &super::outline::Catalog,
-        coordinates: &super::components::Coordinates,
-        identity: &super::rebind::Bindings,
-        module: usize,
-        key: &Arc<super::identity::Identity>,
-        span: crate::span::Span,
+        site: BodySite<'_>,
         source: &str,
-        body: BodyResult,
-        events: Vec<super::dependencies::Lookup>,
-        constant_ty: Option<&crate::check::types::Ty>,
+        checked: CheckedBody<'_>,
         target: &mut ModuleTables,
         storage: &TableStorage,
     ) -> Result<Arc<Self>, CompilerError> {
-        use super::components::BindingCollector;
         use super::identity::{Identity, owned_text, source_slice};
+        let CheckedBody {
+            body,
+            events,
+            constant_ty,
+        } = checked;
+        let BodySite { key, span, .. } = site;
         let result = body.freeze(budget)?;
-        let collector = BindingCollector::new(budget)?;
-        let observer = |value| collector.observe(budget, value);
-        let rebinding = super::rebind::Rebinding {
-            budget,
-            bindings: identity,
-            module,
-            observer: Some(&observer),
-        };
-        rebinding.tables(&result.tables, target, storage)?;
-        let type_owner = RetirementPermit::new(budget, 1)?;
-        let constant_ty = constant_ty.map(|ty| rebinding.ty(ty)).transpose()?;
-        let constant_ty = type_owner.create(|| constant_ty).into_inner();
-        let projection = collector.finish(budget, world, catalog, coordinates, key, span)?;
+        let (constant_ty, projection) = site.observed(budget, |rebinding| {
+            rebinding.tables(&result.tables, target, storage)?;
+            let type_owner = RetirementPermit::new(budget, 1)?;
+            let constant_ty = constant_ty.map(|ty| rebinding.ty(ty)).transpose()?;
+            Ok(type_owner.create(|| constant_ty).into_inner())
+        })?;
         budget.nodes(1)?;
         let mut keys = retire::admit(budget, 1, Vec::new)?;
         let needed = projection
@@ -181,8 +178,13 @@ impl StoredBody {
             keys.push(retire::admit(budget, 1, || dependency)?);
         }
         let dependency_owner = RetirementPermit::new(budget, 1)?;
-        let dependencies =
-            super::dependencies::Dependencies::capture(budget, world, catalog, events, &keys);
+        let dependencies = super::dependencies::Dependencies::capture(
+            budget,
+            site.context.world,
+            site.context.catalog,
+            events,
+            &keys,
+        );
         let dependencies = match dependencies {
             Ok(dependencies) => {
                 retire::finish(budget, keys, Ok(()))?;
@@ -213,7 +215,7 @@ impl StoredBody {
             .create(|| Self {
                 key,
                 source,
-                module,
+                module: site.module,
                 result,
                 projection,
                 dependencies,
@@ -224,14 +226,10 @@ impl StoredBody {
         Ok(handle.create(|| Arc::new(body)).into_inner())
     }
 
-    #[expect(clippy::too_many_arguments)]
     pub(super) fn reuse(
         &self,
         budget: &dyn Budget,
-        world: &crate::check::world::World,
-        catalog: &super::outline::Catalog,
-        coordinates: &super::components::Coordinates,
-        current_identity: &super::rebind::Bindings,
+        context: BindingContext<'_>,
         source: &str,
         span: crate::span::Span,
         target: &mut ModuleTables,
@@ -245,41 +243,17 @@ impl StoredBody {
             budget,
             &self.source,
             source_slice(budget, source, span)?,
-        )? || !dependencies.valid(budget, world, catalog)?
+        )? || !dependencies.valid(budget, context.world, context.catalog)?
         {
             return Ok(None);
         }
-        let Some(bindings) = self.projection.resolve_bindings(
-            budget,
-            world,
-            catalog,
-            coordinates,
-            current_identity,
-        )?
-        else {
-            return Ok(None);
-        };
-        let rebinding = super::rebind::Rebinding {
-            budget,
-            bindings: &bindings,
-            module: self.module,
-            observer: None,
-        };
-        let assembly = rebinding
-            .tables(&self.result.tables, target, storage)
-            .and_then(|()| {
-                self.constant_ty
-                    .as_ref()
-                    .map(|ty| rebinding.ty_prepaid(ty))
-                    .transpose()
-            });
-        match assembly {
-            Ok(assembly) => {
-                retire::finish(budget, bindings, Ok(()))?;
-                Ok(Some(assembly))
-            }
-            Err(error) => Err(retire::reject_owner(budget, bindings, error)),
-        }
+        context.rebound(budget, &self.projection, self.module, |rebinding| {
+            rebinding.tables(&self.result.tables, target, storage)?;
+            self.constant_ty
+                .as_ref()
+                .map(|ty| rebinding.ty_prepaid(ty))
+                .transpose()
+        })
     }
 
     pub(super) fn share(budget: &dyn Budget, body: &Arc<Self>) -> Result<Arc<Self>, CompilerError> {

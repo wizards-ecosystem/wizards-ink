@@ -467,7 +467,7 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
                     owner,
                     owner.fields(),
                     owner.captured_work(),
-                    globals::StoredLinear::share,
+                    globals::share_handle,
                     controls,
                 );
             }
@@ -476,7 +476,7 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
                     owner,
                     owner.fields(),
                     owner.captured_work(),
-                    globals::StoredEffects::share,
+                    globals::share_handle,
                     controls,
                 );
             }
@@ -485,7 +485,7 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
                     owner,
                     owner.fields(),
                     owner.captured_work(),
-                    globals::StoredReach::share,
+                    globals::share_handle,
                     controls,
                 );
             }
@@ -494,7 +494,7 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
                     owner,
                     owner.fields(),
                     owner.captured_work(),
-                    globals::StoredDiagnostics::share,
+                    globals::share_handle,
                     controls,
                 );
             }
@@ -682,14 +682,19 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         let copied = result.rebound(&rebinding)?;
         let (assembly, stored) = globals::StoredLinear::prepare(
             budget,
-            checked.world(),
-            catalog,
-            coordinates,
-            bindings,
-            STD_MODULES,
-            entry.result.key(),
-            entry.span,
+            components::BodySite {
+                context: components::BindingContext {
+                    world: checked.world(),
+                    catalog,
+                    coordinates,
+                    bindings,
+                },
+                module: STD_MODULES,
+                key: entry.result.key(),
+                span: entry.span,
+            },
             copied,
+            crate::check::linear::AnalysisResult::rebound,
         )?;
         retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))?;
@@ -709,13 +714,17 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         }
         let (assembly, stored) = globals::StoredEffects::prepare(
             budget,
-            checked.world(),
-            catalog,
-            coordinates,
-            bindings,
-            STD_MODULES,
-            entry.result.key(),
-            entry.span,
+            components::BodySite {
+                context: components::BindingContext {
+                    world: checked.world(),
+                    catalog,
+                    coordinates,
+                    bindings,
+                },
+                module: STD_MODULES,
+                key: entry.result.key(),
+                span: entry.span,
+            },
             copied,
             dependencies,
         )?;
@@ -724,14 +733,19 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         let copied = entry.reach.as_ref().unwrap().result().rebound(&rebinding)?;
         let (assembly, stored) = globals::StoredReach::prepare(
             budget,
-            checked.world(),
-            catalog,
-            coordinates,
-            bindings,
-            STD_MODULES,
-            entry.result.key(),
-            entry.span,
+            components::BodySite {
+                context: components::BindingContext {
+                    world: checked.world(),
+                    catalog,
+                    coordinates,
+                    bindings,
+                },
+                module: STD_MODULES,
+                key: entry.result.key(),
+                span: entry.span,
+            },
             copied,
+            crate::check::determinism::ReachResult::rebound,
         )?;
         retire::finish(budget, assembly, Ok(()))?;
         retire::finish(budget, stored, Ok(()))?;
@@ -761,13 +775,17 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         }
         let (assembly, stored) = globals::StoredDiagnostics::prepare(
             budget,
-            checked.world(),
-            catalog,
-            coordinates,
-            bindings,
-            STD_MODULES,
-            entry.result.key(),
-            entry.span,
+            components::BodySite {
+                context: components::BindingContext {
+                    world: checked.world(),
+                    catalog,
+                    coordinates,
+                    bindings,
+                },
+                module: STD_MODULES,
+                key: entry.result.key(),
+                span: entry.span,
+            },
             copied,
             bodies,
             effects,
@@ -782,7 +800,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             entry.span,
             &mut capacities,
         )?;
-        current.bodies[0].linearity = Some(globals::StoredLinear::share(
+        current.bodies[0].linearity = Some(globals::share_handle(
             budget,
             entry.linearity.as_ref().unwrap(),
         )?);
@@ -1014,17 +1032,23 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     let mut left_tables = ModuleTables::default();
     let stored = StoredBody::prepare(
         &budget,
-        left.world(),
-        &left_catalog,
-        &left_coordinates,
-        &identity,
-        STD_MODULES,
-        &left_catalog.keys.functions[left_index],
-        left.world().fns[left_index].span,
+        components::BodySite {
+            context: components::BindingContext {
+                world: left.world(),
+                catalog: &left_catalog,
+                coordinates: &left_coordinates,
+                bindings: &identity,
+            },
+            module: STD_MODULES,
+            key: &left_catalog.keys.functions[left_index],
+            span: left.world().fns[left_index].span,
+        },
         &left_modules[0].source,
-        body,
-        events.finish(&budget).unwrap(),
-        None,
+        body::CheckedBody {
+            body,
+            events: events.finish(&budget).unwrap(),
+            constant_ty: None,
+        },
         &mut left_tables,
         &infer::TableStorage::default(),
     )
@@ -1049,10 +1073,12 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     stored
         .reuse(
             &budget,
-            right.world(),
-            &right_catalog,
-            &right_coordinates,
-            &right_identity,
+            components::BindingContext {
+                world: right.world(),
+                catalog: &right_catalog,
+                coordinates: &right_coordinates,
+                bindings: &right_identity,
+            },
             &right_modules[0].source,
             right.world().fns[right_index].span,
             &mut actual,

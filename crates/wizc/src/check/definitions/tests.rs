@@ -1,3 +1,4 @@
+mod authority_transition_headers;
 mod catalogs;
 mod components;
 mod identities;

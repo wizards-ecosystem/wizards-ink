@@ -529,7 +529,8 @@ fn semantic_owner_counts_keep_expired_weak_allocations_and_nested_bodies() {
 
 #[test]
 fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
-    use components::{BindingCollector, Coordinates, Projection};
+    use components::projection::BindingCollector;
+    use components::{Coordinates, Projection};
     let source = include_str!(
         "../../../../tests/fixtures/embedded/programs/incremental/unchanged_module_assembly-01.wzi"
     );
@@ -698,7 +699,8 @@ fn projection_bindings_borrow_only_exact_live_world_and_coordinates() {
 
 #[test]
 fn projection_weak_capture_and_borrowed_or_owned_carriers_have_exact_abnormal_boundaries() {
-    use components::{BindingCollector, Coordinates, Projection};
+    use components::projection::BindingCollector;
+    use components::{Coordinates, Projection};
     let (modules, checked, unbound) = evaluation_fixture();
     let sources = modules
         .iter()
