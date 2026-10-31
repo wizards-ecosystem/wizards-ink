@@ -1,5 +1,7 @@
+use std::fmt;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use super::limits::ResidentUsage;
 use super::*;
 use serde_json::json;
 use std::collections::HashSet;
