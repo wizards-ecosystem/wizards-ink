@@ -1418,7 +1418,7 @@ fn a_buffered_message_left_in_a_deferred_drop_is_still_closed() {
 /// The ownership-transition model of a task handoff ([ADR-0132]). It imports
 /// nothing from the runtime: it states the protocol as a four-state machine,
 /// checks its invariants over every bounded interleaving, and predicts what
-/// the runtime fixtures below must print.
+/// the runtime fixtures above must print.
 mod handoff_model {
     use std::collections::HashSet;
 

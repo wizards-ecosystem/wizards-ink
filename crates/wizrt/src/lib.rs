@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #![warn(clippy::unwrap_used)]
 
+extern crate alloc;
+
 mod codec;
 mod execute;
 mod image;
@@ -19,5 +21,3 @@ pub use image::{
 pub const ARTIFACT_ABI: &str = "wizzy.bytecode-v1";
 pub const RUNTIME_ABI: &str = "wizzy.runtime-v1";
 pub const EFFECTS_ABI: &str = "wizzy.effects-v1";
-
-extern crate alloc;

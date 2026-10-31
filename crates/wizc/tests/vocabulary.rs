@@ -18,7 +18,8 @@ const SHUT: &str = "Shut permanently and reserved only to power a direct diagnos
 
 /// Words a Wizzy program might plausibly use as a name, plus every word either
 /// list holds. A word the lexer starts reserving has to be added here to be
-/// caught, which is why the test above compares the lists directly as well.
+/// caught, which is why `the_spec_lists_exactly_the_words_the_lexer_knows` compares
+/// the lists directly as well.
 const CANDIDATES: &[&str] = &[
     "fn",
     "let",

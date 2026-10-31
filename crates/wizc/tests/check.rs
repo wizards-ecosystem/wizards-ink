@@ -58,7 +58,7 @@ fn check_messages(source: &str) -> Vec<String> {
 }
 
 /// Literal ranges are decided during lowering, before anything is typed, so
-/// these read the diagnostics [check_codes] insists are absent.
+/// the literal-range tests read the diagnostics [check_codes] insists are absent.
 fn literal_codes(source: &str) -> Vec<String> {
     let lexed = syntax::lex(source).unwrap();
     let parsed = syntax::parse(source).unwrap();

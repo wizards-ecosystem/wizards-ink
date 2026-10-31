@@ -190,7 +190,7 @@ fn explanations_name_the_current_collection_and_reserved_surfaces() {
 /// fifteen accumulated, including `hole`, which is one of the language's
 /// distinctive features.
 ///
-/// A code reaches this by being *emitted*: the programs below are the ones that
+/// A code reaches this by being *emitted*: `PROGRAMS` are the ones that
 /// draw it. A code with neither an entry here nor an explanation is still
 /// missed, which is what the list above is for, but a code that any of these
 /// programs produces cannot slip through.
