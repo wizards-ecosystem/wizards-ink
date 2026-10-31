@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[cfg(not(target_family = "wasm"))]
-#[cfg(not(target_family = "wasm"))]
 use wizc::check::Checked;
 #[cfg(not(target_family = "wasm"))]
 use wizc::check::types::FnId;

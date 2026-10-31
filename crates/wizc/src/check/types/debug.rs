@@ -18,19 +18,19 @@ enum Step<'a> {
 }
 
 fn fields<'a>(
-    f: &mut fmt::Formatter<'_>,
+    formatter: &mut fmt::Formatter<'_>,
     pending: &mut Vec<Step<'a>>,
     depth: usize,
     delimiters: (&'static str, &'static str),
     values: impl DoubleEndedIterator<Item = Value<'a>> + ExactSizeIterator,
 ) -> fmt::Result {
-    f.write_str(delimiters.0)?;
+    formatter.write_str(delimiters.0)?;
     if values.len() == 0 {
-        return f.write_str(delimiters.1);
+        return formatter.write_str(delimiters.1);
     }
     pending.push(Step::Text(delimiters.1));
-    if f.alternate() {
-        f.write_str("\n")?;
+    if formatter.alternate() {
+        formatter.write_str("\n")?;
         pending.push(Step::Indent(depth));
         for value in values.rev() {
             pending.push(Step::Text(",\n"));

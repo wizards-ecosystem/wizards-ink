@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 #[cfg(not(target_family = "wasm"))]
-#[cfg(not(target_family = "wasm"))]
 use wizc::api::Session;
 #[cfg(not(target_family = "wasm"))]
 use wizc::interp::ModuleUnit;
