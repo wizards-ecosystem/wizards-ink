@@ -16,7 +16,11 @@ use crate::interp::value::WzList;
 use crate::native::aggregates::TreeFieldPool;
 use crate::native::objects::NativeStartedTask;
 use crate::native::tasks::{NativeScalarTask, ScalarClosurePlan};
-use crate::native::{NativeChunk, NativeProgram, SLOT_INT, continuation};
+use crate::native::{
+    NativeChunk, NativeProgram, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
+    SLOT_INT_MAP_OBJECT, SLOT_PACKED_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
+    SLOT_SHARED_PACKED_BORROWED, continuation,
+};
 use crate::vm::code::{BodyId, Mode as OperandMode, Op, Operand, Place, Proj, Root, ScalarType};
 
 pub(super) const BOX: StructId = StructId(77);
@@ -26,9 +30,7 @@ pub(super) const PAIR: StructId = StructId(80);
 pub(super) const EMPTY: StructId = StructId(81);
 pub(super) const CHOICE: EnumId = EnumId(5);
 
-/// A state of `registers` registers over five tree schemas: `Box { Int }`,
-/// `Choice::Some(Int)`, `Wrapper { Box }` stored as a `Box`, `Nest { tree }`
-/// and the fieldless `Empty`.
+/// A state over five schemas: `Box { Int }`, `Choice::Some(Int)`, `Wrapper { Box }`, `Nest { tree }`, `Empty`.
 pub(super) fn state(registers: u32) -> NativeState {
     let (int, tree) = (SLOT_INT as u8, SLOT_TREE_OBJECT as u8);
     let schemas: Rc<[TreeSchema]> = vec![
@@ -57,7 +59,6 @@ pub(super) fn tag(state: &NativeState, reg: Reg) -> i64 {
     state.registers[reg as usize * 2 + 1]
 }
 
-/// The value `reg` owns, taken out of the state and printed.
 pub(super) fn take_value(state: &mut NativeState, reg: Reg) -> String {
     format!("{:?}", state.take_owned(reg).expect("an owned value"))
 }
@@ -397,9 +398,7 @@ fn every_helper_refuses_a_null_state() {
     unsafe { continuation::stage_call(null, window, 0, 1, 0, 0, 0, 1, window, 1, 1, 1) };
 }
 
-/// The JIT maps code and data segments separately, possibly more than 2 GiB
-/// apart, so no reference out of a function's own code may be PC-relative:
-/// every symbol and called function is non-colocated, an absolute address.
+/// The JIT maps code and data possibly over 2 GiB apart, so no outside reference is PC-relative.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run JIT code")]
 fn every_reference_out_of_a_function_is_absolute() {

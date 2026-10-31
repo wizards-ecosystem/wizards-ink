@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::rc::Rc;
 
 use crate::check::types::{EnumId, StructId};
 use crate::interp::value::{Heap, NativeIntList, TaskResult, Value as GuestValue, take_field};
@@ -9,15 +8,11 @@ use crate::vm::code::{Body, Reg};
 use super::aggregates::{NativeIntMap, PackedAggregate, PackedKind, TreeAggregate, TreeSchema};
 use super::objects::{NativeObject, NativeOwned};
 use super::preparation::scalar_kind_at;
-use super::state::NativeState;
+use super::state::{NativeState, borrowed_tag, tree_tag, view_tag};
 use super::tasks::{NativeScalarClosure, NativeTaskList, NativeTaskStatus};
 use super::{
-    HELPER_FALLBACK, HELPER_SUCCESS, NativeValue, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
-    SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
-    SLOT_PACKED_BORROWED, SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED,
-    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_SHARED_PACKED_BORROWED, SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT,
-    SLOT_UNINIT, ScalarKind,
+    HELPER_FALLBACK, HELPER_SUCCESS, NativeValue, SLOT_OBJECT, SLOT_OPAQUE, SLOT_PACKED_OBJECT,
+    SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarKind,
 };
 
 #[cfg(test)]
@@ -128,18 +123,9 @@ pub(super) fn materialize_tree_construction(
     count: u32,
     schema: u32,
 ) -> bool {
-    let mut chain = Vec::new();
-    let mut at = schema;
-    loop {
-        let Some(value) = state.tree_schemas.get(at as usize).copied() else {
-            return false;
-        };
-        chain.push(value);
-        if value.nested == u32::MAX {
-            break;
-        }
-        at = value.nested;
-    }
+    let Some(chain) = schema_chain(state, schema) else {
+        return false;
+    };
     let Some(storage) = chain.last().copied() else {
         return false;
     };
@@ -151,29 +137,9 @@ pub(super) fn materialize_tree_construction(
     };
     if !(start..end).all(|reg| can_take_materialized_slot(state, reg))
         || !can_discard_materialized_slot(state, dst)
+        || !materialized_handles_are_distinct(state, dst, start, end)
     {
         return false;
-    }
-    let destination_handle = (!(start..end).contains(&dst))
-        .then(|| {
-            materialized_slot_handle(
-                state,
-                state.registers[dst as usize * 2],
-                state.registers[dst as usize * 2 + 1],
-            )
-        })
-        .flatten();
-    let mut handles = HashSet::new();
-    for reg in start..end {
-        let at = reg as usize * 2;
-        let Some(handle) =
-            materialized_slot_handle(state, state.registers[at], state.registers[at + 1])
-        else {
-            continue;
-        };
-        if !handles.insert(handle) || destination_handle == Some(handle) {
-            return false;
-        }
     }
     let Some(fields) = (start..end)
         .map(|reg| take_materialized_slot(state, reg))
@@ -182,15 +148,9 @@ pub(super) fn materialize_tree_construction(
         return false;
     };
     let construct = |schema: TreeSchema, fields: Vec<GuestValue>| {
-        let fields = Heap::from_values(fields.into_iter());
-        match schema.kind() {
-            PackedKind::Struct(id) => GuestValue::Struct { id, fields },
-            PackedKind::Enum(id, variant) => GuestValue::Enum {
-                id,
-                variant,
-                payload: fields,
-            },
-        }
+        schema
+            .kind()
+            .into_guest(Heap::from_values(fields.into_iter()))
     };
     let mut value = construct(storage, fields);
     for wrapper in chain[..chain.len() - 1].iter().copied().rev() {
@@ -218,15 +178,7 @@ pub(super) fn take_materialized_slot(state: &mut NativeState, reg: Reg) -> Optio
     if tag == SLOT_TREE_OBJECT {
         state.registers[at + 1] = SLOT_UNINIT;
         state.sync_tree_storage();
-        return Some(
-            TreeAggregate {
-                storage: Rc::clone(&state.tree_storage),
-                schemas: Rc::clone(&state.tree_schemas),
-                schema_tags: Rc::clone(&state.tree_schema_tags),
-                handle: value,
-            }
-            .into_value(),
-        );
+        return Some(state.tree_aggregate(value).into_value());
     }
     let handle = materialized_slot_handle(state, value, tag)?;
     let object = state.objects.get_mut(handle)?.take()?;
@@ -277,7 +229,7 @@ pub(super) unsafe extern "C" fn construct_struct(
                 .take_native_object(start)
                 .expect("validated packed struct field is owned")
             else {
-                unreachable!()
+                unreachable!("a validated packed struct field")
             };
             state.write_native_object(
                 dst,
@@ -355,7 +307,7 @@ pub(super) unsafe extern "C" fn construct_enum(
                 .take_native_object(start)
                 .expect("validated packed enum field is owned")
             else {
-                unreachable!()
+                unreachable!("a validated packed enum field")
             };
             state.write_native_object(
                 dst,
@@ -417,8 +369,8 @@ pub(super) unsafe extern "C" fn construct_aggregate_pair(
         return HELPER_FALLBACK;
     }
     let (Some(first), Some(second)) = (
-        packed_kind(first_tag, first_id, first_variant),
-        packed_kind(second_tag, second_id, second_variant),
+        PackedKind::from_parts(first_tag, first_id, first_variant),
+        PackedKind::from_parts(second_tag, second_id, second_variant),
     ) else {
         return HELPER_FALLBACK;
     };
@@ -438,7 +390,7 @@ pub(super) unsafe extern "C" fn construct_aggregate_pair(
             .take_native_object(src)
             .expect("validated packed aggregate source is owned")
         else {
-            unreachable!()
+            unreachable!("a validated packed aggregate source")
         };
         state.clear_register(first_dst);
         state.clear_register(intermediate);
@@ -557,18 +509,10 @@ pub(super) unsafe extern "C" fn select_field_object(
             return HELPER_FALLBACK;
         }
     }
-    let selected = if matches!(
-        state.registers[src as usize * 2 + 1],
-        SLOT_TREE_OBJECT | SLOT_TREE_BORROWED
-    ) {
+    let selected = if tree_tag(state.registers[src as usize * 2 + 1]) {
         state.sync_tree_storage();
-        NativeObject::Tree(TreeAggregate {
-            storage: Rc::clone(&state.tree_storage),
-            schemas: Rc::clone(&state.tree_schemas),
-            schema_tags: Rc::clone(&state.tree_schema_tags),
-            handle: state.registers[src as usize * 2],
-        })
-        .select_fields(path, transfer != 0)
+        NativeObject::Tree(state.tree_aggregate(state.registers[src as usize * 2]))
+            .select_fields(path, transfer != 0)
     } else {
         let Some(handle) = source_handle else {
             return HELPER_FALLBACK;
@@ -617,68 +561,7 @@ pub(super) unsafe extern "C" fn list_push(
         return HELPER_FALLBACK;
     }
     let Some(NativeValue::Int(value_to_push)) = state.read(value) else {
-        if !state.owned(value) || !state.sync_object(handle) {
-            return HELPER_FALLBACK;
-        }
-        let compact_task = state.object_handle(value).is_some_and(|handle| {
-            matches!(
-                state.objects[handle].as_ref(),
-                Some(NativeObject::ScalarTask(_))
-            )
-        });
-        let compact_list = matches!(
-            state.objects[handle].as_ref(),
-            Some(NativeObject::IntList(items)) if items.values().is_empty()
-        ) || matches!(
-            state.objects[handle].as_ref(),
-            Some(NativeObject::TaskList(_))
-        );
-        if compact_task && compact_list {
-            let Some(NativeObject::ScalarTask(task)) = state.take_native_object(value) else {
-                unreachable!("validated compact task")
-            };
-            let Some(list) = state.take_native_object(list) else {
-                return HELPER_FALLBACK;
-            };
-            let mut list = match list {
-                NativeObject::IntList(list) => {
-                    NativeTaskList::from_empty(list).expect("validated empty list")
-                }
-                NativeObject::TaskList(list) => list,
-                _ => unreachable!("validated compact task list"),
-            };
-            list.push(task);
-            state.write_native_object(writeback, NativeObject::TaskList(list));
-            state.write(dst, NativeValue::Unit);
-            return HELPER_SUCCESS;
-        }
-        let list_is_supported = matches!(
-            state.objects[handle].as_ref(),
-            Some(NativeObject::IntList(items)) if items.values().is_empty()
-        ) || matches!(
-            state.objects[handle].as_ref(),
-            Some(NativeObject::Guest(GuestValue::List(_)) | NativeObject::TaskList(_))
-        );
-        if !list_is_supported {
-            return HELPER_FALLBACK;
-        }
-        let Some(value) = state.take_native_object(value) else {
-            return HELPER_FALLBACK;
-        };
-        let value = value.into_value();
-        let Some(list) = state.take_native_object(list) else {
-            return HELPER_FALLBACK;
-        };
-        let mut list = match list {
-            NativeObject::IntList(list) => list.into_list(),
-            NativeObject::Guest(GuestValue::List(list)) => list,
-            NativeObject::TaskList(list) => list.into_list(),
-            _ => unreachable!("validated native list"),
-        };
-        list.push(value);
-        state.write_object(writeback, GuestValue::List(list));
-        state.write(dst, NativeValue::Unit);
-        return HELPER_SUCCESS;
+        return push_object(state, dst, list, value, writeback, handle);
     };
     let view = *state.views[handle];
     let Some(object) = state.objects[handle].as_mut() else {
@@ -942,10 +825,7 @@ pub(super) unsafe extern "C" fn is_variant(
     if dst as usize >= state.register_count() || src as usize >= state.register_count() {
         return HELPER_FALLBACK;
     }
-    let matches = if matches!(
-        state.registers[src as usize * 2 + 1],
-        SLOT_TREE_OBJECT | SLOT_TREE_BORROWED
-    ) {
+    let matches = if tree_tag(state.registers[src as usize * 2 + 1]) {
         let (_, schema) = TreeAggregate::decode_handle(state.registers[src as usize * 2]);
         state
             .tree_schemas
@@ -1176,8 +1056,7 @@ pub(super) fn packed_field_tags(child: bool) -> &'static [u8] {
     if child { &CHILD } else { &[] }
 }
 
-/// The field tags a construction's schema records: each field's proven scalar
-/// kind at the construction, otherwise a tree.
+/// The field tags a construction's schema records: each field's proven scalar kind, otherwise a tree.
 pub(super) fn construction_tags(
     body: &Body,
     program: &Program,
@@ -1194,11 +1073,6 @@ pub(super) fn construction_tags(
         .collect()
 }
 
-pub(super) fn guest_scalar(value: &GuestValue) -> bool {
-    scalar_ref(value).is_some()
-}
-
-/// The native scalar a guest value is, if it is one.
 pub(crate) fn scalar_ref(value: &GuestValue) -> Option<NativeValue> {
     Some(match value {
         GuestValue::Int(value) => NativeValue::Int(*value),
@@ -1222,6 +1096,19 @@ pub(crate) fn native_value(value: NativeValue) -> GuestValue {
     }
 }
 
+fn schema_chain(state: &NativeState, schema: u32) -> Option<Vec<TreeSchema>> {
+    let mut chain = Vec::new();
+    let mut at = schema;
+    loop {
+        let value = state.tree_schemas.get(at as usize).copied()?;
+        chain.push(value);
+        if value.nested == u32::MAX {
+            return Some(chain);
+        }
+        at = value.nested;
+    }
+}
+
 fn can_take_materialized_slot(state: &NativeState, reg: Reg) -> bool {
     let at = reg as usize * 2;
     let value = state.registers[at];
@@ -1237,20 +1124,54 @@ fn can_discard_materialized_slot(state: &NativeState, reg: Reg) -> bool {
     let tag = state.registers[at + 1];
     ScalarKind::from_tag(tag).is_some()
         || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
-        || materialized_borrowed_tag(tag)
+        || borrowed_tag(tag)
         || materialized_slot_handle(state, value, tag).is_some()
 }
 
+fn materialized_handles_are_distinct(state: &NativeState, dst: Reg, start: Reg, end: Reg) -> bool {
+    let destination_handle = (!(start..end).contains(&dst))
+        .then(|| {
+            materialized_slot_handle(
+                state,
+                state.registers[dst as usize * 2],
+                state.registers[dst as usize * 2 + 1],
+            )
+        })
+        .flatten();
+    let mut handles = HashSet::new();
+    for reg in start..end {
+        let at = reg as usize * 2;
+        let Some(handle) =
+            materialized_slot_handle(state, state.registers[at], state.registers[at + 1])
+        else {
+            continue;
+        };
+        if !handles.insert(handle) || destination_handle == Some(handle) {
+            return false;
+        }
+    }
+    true
+}
+
+fn discard_materialized_slot(state: &mut NativeState, reg: Reg) -> bool {
+    let at = reg as usize * 2;
+    let value = state.registers[at];
+    let tag = state.registers[at + 1];
+    if materialized_slot_handle(state, value, tag).is_some() {
+        return take_materialized_slot(state, reg).is_some();
+    }
+    if ScalarKind::from_tag(tag).is_some()
+        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
+        || borrowed_tag(tag)
+    {
+        state.registers[at + 1] = SLOT_UNINIT;
+        return true;
+    }
+    false
+}
+
 fn materialized_slot_handle(state: &NativeState, value: i64, tag: i64) -> Option<usize> {
-    let handle = if matches!(
-        tag,
-        SLOT_INT_LIST_OBJECT
-            | SLOT_SHARED_INT_LIST_OBJECT
-            | SLOT_INT_MAP_OBJECT
-            | SLOT_SHARED_INT_MAP_OBJECT
-            | SLOT_PACKED_OBJECT
-            | SLOT_SHARED_PACKED_OBJECT
-    ) {
+    let handle = if view_tag(tag) {
         let address = value as usize;
         state
             .views
@@ -1266,55 +1187,91 @@ fn materialized_slot_handle(state: &NativeState, value: i64, tag: i64) -> Option
     Some(handle)
 }
 
-fn discard_materialized_slot(state: &mut NativeState, reg: Reg) -> bool {
-    let at = reg as usize * 2;
-    let value = state.registers[at];
-    let tag = state.registers[at + 1];
-    if materialized_slot_handle(state, value, tag).is_some() {
-        return take_materialized_slot(state, reg).is_some();
-    }
-    if ScalarKind::from_tag(tag).is_some()
-        || matches!(tag, SLOT_UNINIT | SLOT_OPAQUE | SLOT_TREE_OBJECT)
-        || materialized_borrowed_tag(tag)
-    {
-        state.registers[at + 1] = SLOT_UNINIT;
-        return true;
-    }
-    false
-}
-
-fn packed_kind(tag: u32, id: u32, variant: u32) -> Option<PackedKind> {
-    match tag {
-        0 => Some(PackedKind::Struct(StructId(id))),
-        1 => Some(PackedKind::Enum(EnumId(id), variant)),
-        _ => None,
-    }
-}
-
 fn wrap_guest(kind: PackedKind, value: GuestValue) -> GuestValue {
-    let fields = Heap::from_values(std::iter::once(value));
-    match kind {
-        PackedKind::Struct(id) => GuestValue::Struct { id, fields },
-        PackedKind::Enum(id, variant) => GuestValue::Enum {
-            id,
-            variant,
-            payload: fields,
-        },
-    }
+    kind.into_guest(Heap::from_values(std::iter::once(value)))
 }
 
-fn materialized_borrowed_tag(tag: i64) -> bool {
-    matches!(
-        tag,
-        SLOT_BORROWED
-            | SLOT_INT_LIST_BORROWED
-            | SLOT_SHARED_INT_LIST_BORROWED
-            | SLOT_INT_MAP_BORROWED
-            | SLOT_SHARED_INT_MAP_BORROWED
-            | SLOT_PACKED_BORROWED
-            | SLOT_SHARED_PACKED_BORROWED
-            | SLOT_TREE_BORROWED
-    )
+fn push_object(
+    state: &mut NativeState,
+    dst: u32,
+    list: u32,
+    value: u32,
+    writeback: u32,
+    handle: usize,
+) -> i32 {
+    if !state.owned(value) || !state.sync_object(handle) {
+        return HELPER_FALLBACK;
+    }
+    let compact_task = state.object_handle(value).is_some_and(|handle| {
+        matches!(
+            state.objects[handle].as_ref(),
+            Some(NativeObject::ScalarTask(_))
+        )
+    });
+    let list_object = state.objects[handle].as_ref();
+    let compact_list = matches!(
+        list_object,
+        Some(NativeObject::IntList(items)) if items.values().is_empty()
+    ) || matches!(list_object, Some(NativeObject::TaskList(_)));
+    if compact_task && compact_list {
+        return push_compact_task(state, dst, list, value, writeback);
+    }
+    if !compact_list && !matches!(list_object, Some(NativeObject::Guest(GuestValue::List(_)))) {
+        return HELPER_FALLBACK;
+    }
+    push_guest_value(state, dst, list, value, writeback)
+}
+
+fn push_compact_task(
+    state: &mut NativeState,
+    dst: u32,
+    list: u32,
+    value: u32,
+    writeback: u32,
+) -> i32 {
+    let Some(NativeObject::ScalarTask(task)) = state.take_native_object(value) else {
+        unreachable!("validated compact task")
+    };
+    let Some(list) = state.take_native_object(list) else {
+        return HELPER_FALLBACK;
+    };
+    let mut list = match list {
+        NativeObject::IntList(list) => {
+            NativeTaskList::from_empty(list).expect("validated empty list")
+        }
+        NativeObject::TaskList(list) => list,
+        _ => unreachable!("validated compact task list"),
+    };
+    list.push(task);
+    state.write_native_object(writeback, NativeObject::TaskList(list));
+    state.write(dst, NativeValue::Unit);
+    HELPER_SUCCESS
+}
+
+fn push_guest_value(
+    state: &mut NativeState,
+    dst: u32,
+    list: u32,
+    value: u32,
+    writeback: u32,
+) -> i32 {
+    let Some(value) = state.take_native_object(value) else {
+        return HELPER_FALLBACK;
+    };
+    let value = value.into_value();
+    let Some(list) = state.take_native_object(list) else {
+        return HELPER_FALLBACK;
+    };
+    let mut list = match list {
+        NativeObject::IntList(list) => list.into_list(),
+        NativeObject::Guest(GuestValue::List(list)) => list,
+        NativeObject::TaskList(list) => list.into_list(),
+        _ => unreachable!("validated native list"),
+    };
+    list.push(value);
+    state.write_object(writeback, GuestValue::List(list));
+    state.write(dst, NativeValue::Unit);
+    HELPER_SUCCESS
 }
 
 #[cfg(test)]

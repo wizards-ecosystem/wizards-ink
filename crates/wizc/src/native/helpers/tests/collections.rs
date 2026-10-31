@@ -1,8 +1,5 @@
 use super::*;
 
-/// `list_push` appends an Int to an Int list in place, gathers compact tasks
-/// into a task list, and appends any other owned value to a guest list,
-/// moving the list into the write-back register.
 #[test]
 fn list_push_appends_ints_tasks_and_other_values() {
     let mut state = state(4);
@@ -86,8 +83,7 @@ fn list_push_refuses_bad_registers_lists_and_values_unchanged() {
     assert_eq!(state.registers, before);
 }
 
-/// No compiled push names one register as both its list and its value; a
-/// push that does falls back once it has taken the list as the value.
+/// A push that names one register as both list and value falls back once it took the list.
 #[test]
 fn a_push_of_a_list_into_itself_falls_back() {
     let mut state = state(2);
@@ -97,8 +93,6 @@ fn a_push_of_a_list_into_itself_falls_back() {
     assert!(state.owns_nothing());
 }
 
-/// `clone_object` copies a scalar or a tree handle, and clones an object,
-/// marking an Int list the two registers now share as shared in both.
 #[test]
 fn clone_object_copies_scalars_trees_and_objects() {
     let mut state = state(4);
@@ -143,7 +137,6 @@ fn clone_object_refuses_bad_registers_and_missing_objects_unchanged() {
     }
 }
 
-/// `list_read` preserves the source and any borrow while selecting a scalar.
 #[test]
 fn list_read_reads_an_element_of_an_owned_or_borrowed_list() {
     let mut state = state(4);
@@ -227,7 +220,6 @@ fn list_read_refuses_bad_registers_indices_and_elements_unchanged() {
     }
 }
 
-/// `list_write` writes an Int element of an owned Int or guest list in place.
 #[test]
 fn list_write_writes_an_element_in_place() {
     let mut state = state(3);
@@ -303,9 +295,6 @@ fn list_new_and_map_new_write_an_empty_collection_in_range() {
     assert_eq!(state.registers, before);
 }
 
-/// `map_write` writes an Int entry of an owned Int map in place, and
-/// `map_read` preserves the map and reads an entry into an option; the option is
-/// compact unless allocations are materialized.
 #[test]
 fn map_write_and_map_read_write_and_read_an_entry() {
     for materialized in [false, true] {
@@ -386,9 +375,6 @@ fn map_write_and_map_read_refuse_bad_registers_keys_and_maps_unchanged() {
     );
 }
 
-/// `is_variant` compares the variant of an owned or borrowed tree, or of a
-/// packed, guest or optional enum, without consuming it; while allocations
-/// are materialized it reads the object through a clone.
 #[test]
 fn is_variant_compares_tree_and_object_variants() {
     let mut state = state(3);
@@ -489,13 +475,11 @@ fn release_object_clears_any_register_but_an_opaque_one() {
     assert_eq!(state.registers, before);
 }
 
-/// `iter_len` measures a guest list, an Int list or a task list, owned or
-/// borrowed.
 #[test]
 fn iter_len_measures_every_list_form() {
     let mut state = state(3);
     let mut tasks = NativeTaskList::from_empty(NativeIntList::new()).expect("an empty unique list");
-    assert!(tasks.push(NativeScalarTask::new(state.task_arena())));
+    tasks.push(NativeScalarTask::new(state.task_arena()));
     for (object, len) in [
         (NativeObject::from_value(list(vec![GuestValue::Unit; 3])), 3),
         (
@@ -513,8 +497,6 @@ fn iter_len_measures_every_list_form() {
     }
 }
 
-/// `iter_elem` reads an element of a guest list, an Int list or a task list,
-/// as a scalar or as an object, leaving the list in place.
 #[test]
 fn iter_elem_reads_every_list_form() {
     let mut state = state(3);
@@ -544,7 +526,7 @@ fn iter_elem_reads_every_list_form() {
     let mut tasks = NativeTaskList::from_empty(NativeIntList::new()).expect("an empty unique list");
     let task = NativeScalarTask::new(state.task_arena());
     task.set_done(NativeValue::Int(8));
-    assert!(tasks.push(task));
+    tasks.push(task);
     state.write_native_object(1, NativeObject::TaskList(tasks));
     state.write(2, NativeValue::Int(0));
     assert_eq!(iter_elem(&mut state, 0, 1, 2), HELPER_SUCCESS);

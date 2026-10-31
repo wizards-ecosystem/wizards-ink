@@ -4,7 +4,7 @@ use std::rc::Rc;
 use crate::ast::ClosureId;
 use crate::check::types::ModuleId;
 use crate::interp::value::{
-    Capture, ClosureValue, Heap, NativeIntList, TaskResult, Value as GuestValue, WzList,
+    Capture, ClosureValue, Heap, NativeIntList, TaskKey, TaskResult, Value as GuestValue, WzList,
 };
 use crate::vm::code::{BodyId, Reg, ScalarType};
 
@@ -49,10 +49,21 @@ impl NativeScalarClosure {
 
 #[derive(Clone, Copy)]
 enum NativeTaskState {
-    Running(crate::interp::value::TaskKey),
+    Running(TaskKey),
     Done(NativeValue),
     Cancelled,
     Exited,
+}
+
+impl NativeTaskState {
+    fn result(self) -> TaskResult {
+        match self {
+            Self::Running(id) => TaskResult::Running(id),
+            Self::Done(value) => TaskResult::Done(native_value(value)),
+            Self::Cancelled => TaskResult::Cancelled,
+            Self::Exited => TaskResult::Exited,
+        }
+    }
 }
 
 pub(super) struct NativeTaskEntry {
@@ -64,6 +75,20 @@ pub(super) struct NativeTaskEntry {
 pub(super) struct NativeTaskArena {
     pub(super) entries: Vec<Option<NativeTaskEntry>>,
     pub(super) free: Vec<usize>,
+}
+
+impl NativeTaskArena {
+    fn entry(&self, index: usize) -> &NativeTaskEntry {
+        self.entries[index]
+            .as_ref()
+            .expect("a live native task owns its arena entry")
+    }
+
+    fn entry_mut(&mut self, index: usize) -> &mut NativeTaskEntry {
+        self.entries[index]
+            .as_mut()
+            .expect("a live native task owns its arena entry")
+    }
 }
 
 pub(super) struct NativeTaskHandle {
@@ -114,7 +139,7 @@ impl NativeScalarTask {
         }
     }
 
-    pub(crate) fn set_running(&self, key: crate::interp::value::TaskKey) {
+    pub(crate) fn set_running(&self, key: TaskKey) {
         self.set_state(NativeTaskState::Running(key));
     }
 
@@ -133,20 +158,13 @@ impl NativeScalarTask {
     /// Whether nothing but the caller can still reach the result.
     pub(crate) fn is_unique(&self) -> bool {
         let arena = self.handle.arena.borrow();
-        let materialized = arena.entries[self.handle.index]
-            .as_ref()
-            .expect("a live native task owns its arena entry")
-            .materialized
-            .as_ref();
+        let materialized = arena.entry(self.handle.index).materialized.as_ref();
         Rc::strong_count(&self.handle) == 1 && materialized.is_none_or(Heap::is_unique)
     }
 
     pub(crate) fn status(&self) -> NativeTaskStatus {
         let arena = self.handle.arena.borrow();
-        let entry = arena.entries[self.handle.index]
-            .as_ref()
-            .expect("a live native task owns its arena entry");
-        match entry.state {
+        match arena.entry(self.handle.index).state {
             NativeTaskState::Running(_) => NativeTaskStatus::Running,
             NativeTaskState::Done(value) => NativeTaskStatus::Done(value),
             NativeTaskState::Cancelled => NativeTaskStatus::Cancelled,
@@ -156,17 +174,10 @@ impl NativeScalarTask {
 
     pub(super) fn into_value(self) -> GuestValue {
         let mut arena = self.handle.arena.borrow_mut();
-        let entry = arena.entries[self.handle.index]
-            .as_mut()
-            .expect("a live native task owns its arena entry");
-        let handle = entry.materialized.get_or_insert_with(|| {
-            Heap::new(RefCell::new(match entry.state {
-                NativeTaskState::Running(id) => TaskResult::Running(id),
-                NativeTaskState::Done(value) => TaskResult::Done(native_value(value)),
-                NativeTaskState::Cancelled => TaskResult::Cancelled,
-                NativeTaskState::Exited => TaskResult::Exited,
-            }))
-        });
+        let entry = arena.entry_mut(self.handle.index);
+        let handle = entry
+            .materialized
+            .get_or_insert_with(|| Heap::new(RefCell::new(entry.state.result())));
         let value = GuestValue::Task(handle.clone());
         drop(arena);
         value
@@ -174,17 +185,10 @@ impl NativeScalarTask {
 
     fn set_state(&self, state: NativeTaskState) {
         let mut arena = self.handle.arena.borrow_mut();
-        let entry = arena.entries[self.handle.index]
-            .as_mut()
-            .expect("a live native task owns its arena entry");
+        let entry = arena.entry_mut(self.handle.index);
         entry.state = state;
         if let Some(handle) = &entry.materialized {
-            *handle.borrow_mut() = match state {
-                NativeTaskState::Running(id) => TaskResult::Running(id),
-                NativeTaskState::Done(value) => TaskResult::Done(native_value(value)),
-                NativeTaskState::Cancelled => TaskResult::Cancelled,
-                NativeTaskState::Exited => TaskResult::Exited,
-            };
+            *handle.borrow_mut() = state.result();
         }
     }
 }
@@ -210,13 +214,12 @@ impl NativeTaskList {
         })
     }
 
-    pub(super) fn push(&mut self, task: NativeScalarTask) -> bool {
+    pub(super) fn push(&mut self, task: NativeScalarTask) {
         if Rc::get_mut(&mut self.tasks).is_none() {
             self.storage = WzList::new(Vec::new());
             crate::interp::heap::record_cow_clone(self.tasks.len());
         }
         Rc::make_mut(&mut self.tasks).push(task);
-        true
     }
 
     pub(super) fn len(&self) -> usize {

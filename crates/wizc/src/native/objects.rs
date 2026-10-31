@@ -55,9 +55,7 @@ impl NativeObject {
                     data,
                     len: len as u64,
                     capacity: capacity as u64,
-                    dirty: 0,
-                    handle: 0,
-                    root: 0,
+                    ..NativeView::default()
                 }
             }
             Self::IntMap(map) => {
@@ -71,9 +69,7 @@ impl NativeObject {
                     data,
                     len: len as u64,
                     capacity: if supports_raw_append { capacity } else { len } as u64,
-                    dirty: 0,
-                    handle: 0,
-                    root: 0,
+                    ..NativeView::default()
                 }
             }
             Self::Packed(value) => {
@@ -87,9 +83,8 @@ impl NativeObject {
                     data,
                     len: len as u64,
                     capacity: capacity as u64,
-                    dirty: 0,
-                    handle: 0,
                     root: u64::from(root),
+                    ..NativeView::default()
                 }
             }
             Self::Guest(_)
@@ -131,10 +126,7 @@ impl NativeObject {
             } else {
                 value.copy_fields(path)?
             };
-            return Some(match scalar_ref(&value) {
-                Some(value) => NativeOwned::Scalar(value),
-                None => NativeOwned::Object(Self::from_value(value)),
-            });
+            return Some(NativeOwned::from_value(value));
         }
         let mut selected = NativeOwned::Object(self.clone());
         for field in path {
@@ -144,38 +136,6 @@ impl NativeObject {
             selected = value.take_project(*field as usize)?;
         }
         Some(selected)
-    }
-
-    pub(crate) fn take_project(self, field: usize) -> Option<NativeOwned> {
-        match self {
-            Self::Guest(value) => {
-                match &value {
-                    GuestValue::Struct { fields, .. }
-                    | GuestValue::Enum {
-                        payload: fields, ..
-                    } if field < fields.len() => {}
-                    _ => return None,
-                }
-                let value = take_field(value, field);
-                Some(match scalar_ref(&value) {
-                    Some(value) => NativeOwned::Scalar(value),
-                    None => NativeOwned::Object(Self::from_value(value)),
-                })
-            }
-            Self::OptionalInt {
-                value: Some(value), ..
-            } if field == 0 => Some(NativeOwned::Scalar(NativeValue::Int(value))),
-            Self::Packed(value) => value
-                .take_field(field)
-                .map(|value| NativeOwned::Object(Self::Packed(value))),
-            Self::Tree(value) => value.take_field(field),
-            Self::IntList(_)
-            | Self::IntMap(_)
-            | Self::OptionalInt { .. }
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => None,
-        }
     }
 
     pub(crate) fn enum_tag(&self) -> Option<(EnumId, u32)> {
@@ -260,11 +220,48 @@ impl NativeObject {
             Self::IntList(_) => SLOT_SHARED_INT_LIST_OBJECT,
         }
     }
+
+    fn take_project(self, field: usize) -> Option<NativeOwned> {
+        match self {
+            Self::Guest(value) => {
+                match &value {
+                    GuestValue::Struct { fields, .. }
+                    | GuestValue::Enum {
+                        payload: fields, ..
+                    } if field < fields.len() => {}
+                    _ => return None,
+                }
+                Some(NativeOwned::from_value(take_field(value, field)))
+            }
+            Self::OptionalInt {
+                value: Some(value), ..
+            } if field == 0 => Some(NativeOwned::Scalar(NativeValue::Int(value))),
+            Self::Packed(value) => value
+                .take_field(field)
+                .map(|value| NativeOwned::Object(Self::Packed(value))),
+            Self::Tree(value) => value.take_field(field),
+            Self::IntList(_)
+            | Self::IntMap(_)
+            | Self::OptionalInt { .. }
+            | Self::ScalarClosure(_)
+            | Self::ScalarTask(_)
+            | Self::TaskList(_) => None,
+        }
+    }
 }
 
 pub(crate) enum NativeOwned {
     Scalar(NativeValue),
     Object(NativeObject),
+}
+
+impl NativeOwned {
+    fn from_value(value: GuestValue) -> Self {
+        match scalar_ref(&value) {
+            Some(value) => Self::Scalar(value),
+            None => Self::Object(NativeObject::from_value(value)),
+        }
+    }
 }
 
 pub(crate) struct NativeContinuation {
@@ -311,9 +308,7 @@ pub(crate) struct NativeSpawn {
     pub dst: NativeSpawnDestination,
 }
 
-/// A task compiled code started: its thunk, its handle in the parent, and the
-/// root permit reserved in its own call depth. The VM registers it before it
-/// acts on the chunk that started it.
+/// A task compiled code started; the VM registers it before it acts on the chunk that started it.
 pub(crate) struct NativeStartedTask {
     pub body: BodyId,
     pub captures: Vec<NativeValue>,

@@ -24,13 +24,7 @@ impl NativeIntMapData {
         {
             return Some(self.entries[at].1);
         }
-        let at = usize::try_from(key)
-            .ok()
-            .and_then(|key| self.dense.get(key))
-            .copied()
-            .flatten()
-            .or_else(|| self.sparse.get(&key).copied())?;
-        Some(self.entries[at].1)
+        Some(self.entries[self.indexed_position(key)?].1)
     }
 
     pub(super) fn insert(&mut self, key: i64, value: i64) {
@@ -40,13 +34,7 @@ impl NativeIntMapData {
             self.entries[at].1 = value;
             return;
         }
-        let existing = usize::try_from(key)
-            .ok()
-            .and_then(|key| self.dense.get(key))
-            .copied()
-            .flatten()
-            .or_else(|| self.sparse.get(&key).copied());
-        if let Some(at) = existing {
+        if let Some(at) = self.indexed_position(key) {
             self.entries[at].1 = value;
             return;
         }
@@ -62,8 +50,15 @@ impl NativeIntMapData {
         self.index_dense(dense_key, at);
     }
 
-    /// The dense index only ever grows: shrinking it would discard the
-    /// positions of larger keys already indexed.
+    fn indexed_position(&self, key: i64) -> Option<usize> {
+        usize::try_from(key)
+            .ok()
+            .and_then(|key| self.dense.get(key))
+            .copied()
+            .flatten()
+            .or_else(|| self.sparse.get(&key).copied())
+    }
+
     fn index_dense(&mut self, dense_key: usize, at: usize) {
         if dense_key < self.dense.len() {
             self.dense[dense_key] = Some(at);
@@ -90,16 +85,16 @@ impl NativeIntMapData {
             // append window by this unique Vec's capacity.
             unsafe { self.entries.set_len(len) };
         }
-        for at in start..len {
-            let key = self.entries[at].0;
-            if usize::try_from(key) == Ok(at) {
+        for index in start..len {
+            let key = self.entries[index].0;
+            if usize::try_from(key) == Ok(index) {
                 continue;
             }
             let Ok(dense_key) = usize::try_from(key) else {
-                self.sparse.insert(key, at);
+                self.sparse.insert(key, index);
                 continue;
             };
-            self.index_dense(dense_key, at);
+            self.index_dense(dense_key, index);
         }
     }
 }
@@ -180,6 +175,46 @@ pub(super) enum PackedKind {
     Enum(EnumId, u32),
 }
 
+impl PackedKind {
+    pub(super) fn from_parts(tag: u32, id: u32, variant: u32) -> Option<Self> {
+        match tag {
+            0 => Some(Self::Struct(StructId(id))),
+            1 => Some(Self::Enum(EnumId(id), variant)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn of_guest(value: &GuestValue) -> Option<(Self, &Heap<Vec<GuestValue>>)> {
+        match value {
+            GuestValue::Struct { id, fields } => Some((Self::Struct(*id), fields)),
+            GuestValue::Enum {
+                id,
+                variant,
+                payload,
+            } => Some((Self::Enum(*id, *variant), payload)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn into_guest(self, fields: Heap<Vec<GuestValue>>) -> GuestValue {
+        match self {
+            Self::Struct(id) => GuestValue::Struct { id, fields },
+            Self::Enum(id, variant) => GuestValue::Enum {
+                id,
+                variant,
+                payload: fields,
+            },
+        }
+    }
+
+    fn parts(self) -> (u32, u32, u32) {
+        match self {
+            Self::Struct(id) => (0, id.0, 0),
+            Self::Enum(id, variant) => (1, id.0, variant),
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub(super) struct PackedNode {
@@ -191,10 +226,7 @@ pub(super) struct PackedNode {
 
 impl PackedNode {
     fn new(kind: PackedKind, child: Option<u32>) -> Self {
-        let (tag, id, variant) = match kind {
-            PackedKind::Struct(id) => (0, id.0, 0),
-            PackedKind::Enum(id, variant) => (1, id.0, variant),
-        };
+        let (tag, id, variant) = kind.parts();
         Self {
             tag,
             id,
@@ -204,11 +236,8 @@ impl PackedNode {
     }
 
     fn kind(self) -> PackedKind {
-        match self.tag {
-            0 => PackedKind::Struct(StructId(self.id)),
-            1 => PackedKind::Enum(EnumId(self.id), self.variant),
-            _ => unreachable!("packed aggregate kind is valid"),
-        }
+        PackedKind::from_parts(self.tag, self.id, self.variant)
+            .expect("a packed node with a valid kind tag")
     }
 
     fn child(self) -> Option<u32> {
@@ -245,10 +274,8 @@ impl PackedAggregate {
                 Some(count) if packed_node_count_fits(0, count) => count,
                 _ => return Err(value),
             };
-            let fields = match cursor {
-                GuestValue::Struct { fields, .. } => fields,
-                GuestValue::Enum { payload, .. } => payload,
-                _ => return Err(value),
+            let Some((_, fields)) = PackedKind::of_guest(cursor) else {
+                return Err(value);
             };
             match fields.len() {
                 0 => break,
@@ -260,17 +287,10 @@ impl PackedAggregate {
         let mut kinds = Vec::new();
         let mut cursor = value;
         loop {
-            let (kind, count) = match &cursor {
-                GuestValue::Struct { id, fields } => (PackedKind::Struct(*id), fields.len()),
-                GuestValue::Enum {
-                    id,
-                    variant,
-                    payload,
-                } => (PackedKind::Enum(*id, *variant), payload.len()),
-                _ => unreachable!("validated packed aggregate chain"),
-            };
+            let (kind, fields) =
+                PackedKind::of_guest(&cursor).expect("a validated packed aggregate chain");
             kinds.push(kind);
-            if count == 0 {
+            if fields.is_empty() {
                 break;
             }
             cursor = take_field(cursor, 0);
@@ -342,6 +362,15 @@ impl PackedAggregate {
     }
 
     pub(super) fn into_value(self) -> GuestValue {
+        let mut value = None;
+        for kind in self.kind_chain().into_iter().rev() {
+            let fields = Heap::from_values(value.take().into_iter());
+            value = Some(kind.into_guest(fields));
+        }
+        value.expect("a packed aggregate has a root")
+    }
+
+    fn kind_chain(&self) -> Vec<PackedKind> {
         let mut chain = Vec::new();
         let mut at = Some(self.root);
         while let Some(index) = at {
@@ -349,19 +378,7 @@ impl PackedAggregate {
             chain.push(node.kind());
             at = node.child();
         }
-        let mut value = None;
-        for kind in chain.into_iter().rev() {
-            let fields = Heap::from_values(value.take().into_iter());
-            value = Some(match kind {
-                PackedKind::Struct(id) => GuestValue::Struct { id, fields },
-                PackedKind::Enum(id, variant) => GuestValue::Enum {
-                    id,
-                    variant,
-                    payload: fields,
-                },
-            });
-        }
-        value.expect("a packed aggregate has a root")
+        chain
     }
 
     fn sync(&mut self, len: usize, root: usize) {
@@ -422,8 +439,7 @@ pub(super) struct TreeSchema {
     pub(super) variant: u32,
     pub(super) fields: u32,
     pub(super) nested: u32,
-    /// Bit `i` is set when field `i` holds a scalar; bit 63 stands for every
-    /// field from 63 on.
+    /// Bit `i` is set when field `i` holds a scalar; bit 63 covers every later field.
     pub(super) scalar_fields: u64,
 }
 
@@ -453,18 +469,12 @@ impl TreeSchema {
     }
 
     pub(super) fn kind(self) -> PackedKind {
-        match self.tag {
-            0 => PackedKind::Struct(StructId(self.id)),
-            1 => PackedKind::Enum(EnumId(self.id), self.variant),
-            _ => unreachable!("tree aggregate kind is valid"),
-        }
+        PackedKind::from_parts(self.tag, self.id, self.variant)
+            .expect("a tree schema with a valid kind tag")
     }
 
     fn new(kind: PackedKind, fields: u32, nested: u32, scalar_fields: u64) -> Self {
-        let (tag, id, variant) = match kind {
-            PackedKind::Struct(id) => (0, id.0, 0),
-            PackedKind::Enum(id, variant) => (1, id.0, variant),
-        };
+        let (tag, id, variant) = kind.parts();
         Self {
             tag,
             id,
@@ -556,7 +566,6 @@ impl TreeAggregate {
         (handle as u32, (handle as u64 >> 32) as u32)
     }
 
-    /// The unnested schema of `kind` whose fields carry exactly `tags`.
     pub(super) fn simple_schema(
         schemas: &[TreeSchema],
         schema_tags: &[Vec<u8>],
@@ -570,6 +579,17 @@ impl TreeAggregate {
                 schema.nested == u32::MAX && schema.kind() == kind && schema_tags.as_slice() == tags
             })
             .and_then(|schema| u32::try_from(schema).ok())
+    }
+
+    pub(super) fn shares_arena(
+        &self,
+        storage: &Rc<RefCell<TreeStorage>>,
+        schemas: &Rc<[TreeSchema]>,
+        schema_tags: &Rc<[Vec<u8>]>,
+    ) -> bool {
+        Rc::ptr_eq(&self.storage, storage)
+            && Rc::ptr_eq(&self.schemas, schemas)
+            && Rc::ptr_eq(&self.schema_tags, schema_tags)
     }
 
     pub(super) fn storage_schema(schemas: &[TreeSchema], mut schema: u32) -> Option<u32> {
@@ -621,15 +641,7 @@ impl TreeAggregate {
             if scalar_ref(value).is_some() {
                 continue;
             }
-            let (kind, fields) = match value {
-                GuestValue::Struct { id, fields } => (PackedKind::Struct(*id), fields),
-                GuestValue::Enum {
-                    id,
-                    variant,
-                    payload,
-                } => (PackedKind::Enum(*id, *variant), payload),
-                _ => return None,
-            };
+            let (kind, fields) = PackedKind::of_guest(value)?;
             let tags: Vec<u8> = fields.iter().map(guest_field_tag).collect();
             Self::simple_schema(schemas, schema_tags, kind, &tags)?;
             fields_to_append = fields_to_append.checked_add(fields.len())?;
@@ -714,15 +726,8 @@ impl TreeAggregate {
         schema_tags: Rc<[Vec<u8>]>,
         value: PackedAggregate,
     ) -> Option<Self> {
-        let mut chain = Vec::new();
-        let mut at = Some(value.root);
-        while let Some(index) = at {
-            let node = value.storage.nodes[index as usize];
-            chain.push(node.kind());
-            at = node.child();
-        }
         let mut root: Option<Self> = None;
-        for kind in chain.into_iter().rev() {
+        for kind in value.kind_chain().into_iter().rev() {
             let schema = Self::simple_schema(
                 &schemas,
                 &schema_tags,
@@ -747,10 +752,7 @@ impl TreeAggregate {
         schema_tags: Rc<[Vec<u8>]>,
         value: Self,
     ) -> Option<Self> {
-        if Rc::ptr_eq(&storage, &value.storage)
-            && Rc::ptr_eq(&schemas, &value.schemas)
-            && Rc::ptr_eq(&schema_tags, &value.schema_tags)
-        {
+        if value.shares_arena(&storage, &schemas, &schema_tags) {
             return Some(value);
         }
         let before = storage.borrow().fields.len();
@@ -769,60 +771,15 @@ impl TreeAggregate {
         schema_tags: Rc<[Vec<u8>]>,
         value: GuestValue,
     ) -> Option<Self> {
-        enum Step {
-            Visit(GuestValue),
-            Finish { schema: u32, fields: usize },
-        }
-        enum Planned {
-            Scalar(NativeValue),
-            Aggregate { schema: u32, fields: usize },
-        }
-
         if !matches!(value, GuestValue::Struct { .. } | GuestValue::Enum { .. }) {
             return None;
         }
-        let mut work = vec![Step::Visit(value)];
-        let mut plan = Vec::new();
-        while let Some(step) = work.pop() {
-            match step {
-                Step::Visit(value) => {
-                    if let Some(value) = scalar_ref(&value) {
-                        plan.push(Planned::Scalar(value));
-                        continue;
-                    }
-                    let (kind, fields) = match value {
-                        GuestValue::Struct { id, fields } => (PackedKind::Struct(id), fields),
-                        GuestValue::Enum {
-                            id,
-                            variant,
-                            payload,
-                        } => (PackedKind::Enum(id, variant), payload),
-                        _ => return None,
-                    };
-                    let fields = match fields.try_unwrap() {
-                        Ok(fields) => fields,
-                        Err(fields) => fields.to_vec(),
-                    };
-                    let count = fields.len();
-                    let tags: Vec<u8> = fields.iter().map(guest_field_tag).collect();
-                    let schema = Self::simple_schema(&schemas, &schema_tags, kind, &tags)?;
-                    work.push(Step::Finish {
-                        schema,
-                        fields: count,
-                    });
-                    work.extend(fields.into_iter().rev().map(Step::Visit));
-                }
-                Step::Finish { schema, fields } => {
-                    plan.push(Planned::Aggregate { schema, fields });
-                }
-            }
-        }
-
+        let plan = Self::import_plan(&schemas, &schema_tags, value)?;
         let mut planned = Vec::with_capacity(plan.len());
         for step in plan {
             match step {
-                Planned::Scalar(value) => planned.push(TreeField::scalar(value)),
-                Planned::Aggregate { schema, fields } => {
+                ImportedField::Scalar(value) => planned.push(TreeField::scalar(value)),
+                ImportedField::Aggregate { schema, fields } => {
                     let start = planned.len().checked_sub(fields)?;
                     let fields = planned.split_off(start);
                     let value = Self::append(
@@ -851,34 +808,22 @@ impl TreeAggregate {
         if schema.nested != u32::MAX {
             return (field == 0).then(|| {
                 NativeOwned::Object(NativeObject::Tree(Self {
-                    storage: self.storage,
-                    schemas: self.schemas,
-                    schema_tags: self.schema_tags,
                     handle: Self::encode_handle(root, schema.nested),
+                    ..self
                 }))
             });
         }
-        let value = {
-            let storage = self.storage.borrow();
-            (field < schema.fields as usize).then(|| {
-                let at = root as usize + field;
-                TreeField {
-                    value: storage.fields[at],
-                    tag: i64::from(self.schema_tags[schema_id as usize][field]),
-                }
-            })?
-        };
-        value.scalar_value().map_or_else(
-            || {
-                Some(NativeOwned::Object(NativeObject::Tree(Self {
-                    storage: self.storage,
-                    schemas: self.schemas,
-                    schema_tags: self.schema_tags,
-                    handle: value.aggregate_handle()?,
-                })))
-            },
-            |value| Some(NativeOwned::Scalar(value)),
-        )
+        if field >= schema.fields as usize {
+            return None;
+        }
+        let value = self.field_at(&self.storage.borrow().fields, root, schema_id, field);
+        if let Some(value) = value.scalar_value() {
+            return Some(NativeOwned::Scalar(value));
+        }
+        Some(NativeOwned::Object(NativeObject::Tree(Self {
+            handle: value.aggregate_handle()?,
+            ..self
+        })))
     }
 
     pub(super) fn enum_tag(&self) -> Option<(EnumId, u32)> {
@@ -890,69 +835,122 @@ impl TreeAggregate {
     }
 
     pub(super) fn into_value(self) -> GuestValue {
-        enum Step {
-            Visit(i64),
-            Scalar(NativeValue),
-            Finish(PackedKind, usize),
-        }
-
         let storage = self.storage.borrow();
-        let mut work = vec![Step::Visit(self.handle)];
+        let mut work = vec![RebuildStep::Visit(self.handle)];
         let mut values = Vec::new();
         while let Some(step) = work.pop() {
             match step {
-                Step::Visit(handle) => {
-                    let (root, schema_id) = Self::decode_handle(handle);
-                    let schema = self.schemas[schema_id as usize];
-                    let kind = schema.kind();
-                    if schema.nested != u32::MAX {
-                        work.push(Step::Finish(kind, 1));
-                        work.push(Step::Visit(Self::encode_handle(root, schema.nested)));
-                    } else if root == u32::MAX {
-                        work.push(Step::Finish(kind, 0));
-                    } else {
-                        work.push(Step::Finish(kind, schema.fields as usize));
-                        for offset in (0..schema.fields).rev() {
-                            let at = root as usize + offset as usize;
-                            let field = TreeField {
-                                value: storage.fields[at],
-                                tag: i64::from(
-                                    self.schema_tags[schema_id as usize][offset as usize],
-                                ),
-                            };
-                            if let Some(value) = field.scalar_value() {
-                                work.push(Step::Scalar(value));
-                            } else {
-                                work.push(Step::Visit(
-                                    field
-                                        .aggregate_handle()
-                                        .expect("tree field schema and tag agree"),
-                                ));
-                            }
-                        }
-                    }
+                RebuildStep::Visit(handle) => {
+                    self.push_rebuild_steps(&storage.fields, handle, &mut work);
                 }
-                Step::Scalar(value) => values.push(native_value(value)),
-                Step::Finish(kind, count) => {
+                RebuildStep::Scalar(value) => values.push(native_value(value)),
+                RebuildStep::Finish(kind, count) => {
                     let start = values
                         .len()
                         .checked_sub(count)
                         .expect("tree schema has all of its fields");
                     let fields = Heap::from_values(values.split_off(start).into_iter());
-                    values.push(match kind {
-                        PackedKind::Struct(id) => GuestValue::Struct { id, fields },
-                        PackedKind::Enum(id, variant) => GuestValue::Enum {
-                            id,
-                            variant,
-                            payload: fields,
-                        },
-                    });
+                    values.push(kind.into_guest(fields));
                 }
             }
         }
         assert_eq!(values.len(), 1, "one native tree handle has one root");
         values.pop().expect("one native tree value")
     }
+
+    fn import_plan(
+        schemas: &[TreeSchema],
+        schema_tags: &[Vec<u8>],
+        value: GuestValue,
+    ) -> Option<Vec<ImportedField>> {
+        let mut work = vec![ImportStep::Visit(value)];
+        let mut plan = Vec::new();
+        while let Some(step) = work.pop() {
+            let value = match step {
+                ImportStep::Visit(value) => value,
+                ImportStep::Finish { schema, fields } => {
+                    plan.push(ImportedField::Aggregate { schema, fields });
+                    continue;
+                }
+            };
+            if let Some(value) = scalar_ref(&value) {
+                plan.push(ImportedField::Scalar(value));
+                continue;
+            }
+            let (kind, fields) = match value {
+                GuestValue::Struct { id, fields } => (PackedKind::Struct(id), fields),
+                GuestValue::Enum {
+                    id,
+                    variant,
+                    payload,
+                } => (PackedKind::Enum(id, variant), payload),
+                _ => return None,
+            };
+            let fields = match fields.try_unwrap() {
+                Ok(fields) => fields,
+                Err(fields) => fields.to_vec(),
+            };
+            let count = fields.len();
+            let tags: Vec<u8> = fields.iter().map(guest_field_tag).collect();
+            let schema = Self::simple_schema(schemas, schema_tags, kind, &tags)?;
+            work.push(ImportStep::Finish {
+                schema,
+                fields: count,
+            });
+            work.extend(fields.into_iter().rev().map(ImportStep::Visit));
+        }
+        Some(plan)
+    }
+
+    fn field_at(&self, fields: &[i64], root: u32, schema: u32, field: usize) -> TreeField {
+        TreeField {
+            value: fields[root as usize + field],
+            tag: i64::from(self.schema_tags[schema as usize][field]),
+        }
+    }
+
+    fn push_rebuild_steps(&self, fields: &[i64], handle: i64, work: &mut Vec<RebuildStep>) {
+        let (root, schema_id) = Self::decode_handle(handle);
+        let schema = self.schemas[schema_id as usize];
+        let kind = schema.kind();
+        if schema.nested != u32::MAX {
+            work.push(RebuildStep::Finish(kind, 1));
+            work.push(RebuildStep::Visit(Self::encode_handle(root, schema.nested)));
+            return;
+        }
+        if root == u32::MAX {
+            work.push(RebuildStep::Finish(kind, 0));
+            return;
+        }
+        work.push(RebuildStep::Finish(kind, schema.fields as usize));
+        for offset in (0..schema.fields as usize).rev() {
+            let field = self.field_at(fields, root, schema_id, offset);
+            work.push(match field.scalar_value() {
+                Some(value) => RebuildStep::Scalar(value),
+                None => RebuildStep::Visit(
+                    field
+                        .aggregate_handle()
+                        .expect("tree field schema and tag agree"),
+                ),
+            });
+        }
+    }
+}
+
+enum ImportStep {
+    Visit(GuestValue),
+    Finish { schema: u32, fields: usize },
+}
+
+enum ImportedField {
+    Scalar(NativeValue),
+    Aggregate { schema: u32, fields: usize },
+}
+
+enum RebuildStep {
+    Visit(i64),
+    Scalar(NativeValue),
+    Finish(PackedKind, usize),
 }
 
 impl NativeObject {
