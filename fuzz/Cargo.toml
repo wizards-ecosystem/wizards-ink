@@ -18,6 +18,8 @@ dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
 allow_attributes = "warn"
+single_char_lifetime_names = "warn"
+elidable_lifetime_names = "warn"
 
 [[bin]]
 name = "lexer"

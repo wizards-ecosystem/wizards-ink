@@ -38,6 +38,8 @@ allow_attributes = "warn"
 return_self_not_must_use = "warn"
 ref_option = "warn"
 ptr_arg = "warn"
+single_char_lifetime_names = "warn"
+elidable_lifetime_names = "warn"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.0.1" }

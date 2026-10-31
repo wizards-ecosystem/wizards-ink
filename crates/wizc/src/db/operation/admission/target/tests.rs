@@ -95,8 +95,8 @@ fn empty_target_exact_duplicate_and_refusal_precede_set_membership() {
     }
 }
 
-struct CancelAt<'a> {
-    control: &'a CompilerControl,
+struct CancelAt<'control> {
+    control: &'control CompilerControl,
     calls: Cell<u64>,
     at: u64,
 }
