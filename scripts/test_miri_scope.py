@@ -152,7 +152,7 @@ class FilterTests(unittest.TestCase):
                 "check::types::unifier::tests::"
                 "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
                 "native::continuation::",
-                "native::helper_tests::",
+                "native::helpers::tests::",
                 "native::tests::",
             ],
         )
@@ -204,24 +204,27 @@ class FilterTests(unittest.TestCase):
         self.assertGreater(len(blocks), 20)
 
     def test_the_native_tier_is_gated_and_its_jit_only_blocks_are_the_five_publications(self):
-        self.assertIn("crates/wizc/src/native.rs", miri_scope.FILES)
-        source = (miri_scope.ROOT / "crates/wizc/src/native.rs").read_text(encoding="utf-8")
-        lines = source.splitlines()
-        jit = [
-            lines[site.first - 1].strip()
-            for site in unsafe_sites(source)
-            if site.kind == "block" and miri_scope.jit_only(lines, site)
-        ]
-        self.assertEqual(
-            jit,
-            [
+        publications = {
+            "crates/wizc/src/native.rs": ["entry: unsafe {"],
+            "crates/wizc/src/native/aggregates.rs": [
                 "unsafe { self.entries.set_len(len) };",
                 "unsafe { nodes.set_len(len) };",
                 "unsafe { values.set_len(len) };",
-                "unsafe {",
-                "entry: unsafe {",
             ],
-        )
+            "crates/wizc/src/native/helpers.rs": [],
+            "crates/wizc/src/native/state.rs": ["unsafe {"],
+        }
+        for relative, expected in publications.items():
+            with self.subTest(file=relative):
+                self.assertIn(relative, miri_scope.FILES)
+                source = (miri_scope.ROOT / relative).read_text(encoding="utf-8")
+                lines = source.splitlines()
+                jit = [
+                    lines[site.first - 1].strip()
+                    for site in unsafe_sites(source)
+                    if site.kind == "block" and miri_scope.jit_only(lines, site)
+                ]
+                self.assertEqual(jit, expected)
 
 
 class ContinuationTests(unittest.TestCase):

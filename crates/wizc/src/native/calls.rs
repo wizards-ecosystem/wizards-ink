@@ -1,5 +1,20 @@
-use super::*;
+use cranelift::codegen::ir::MemFlagsData;
+use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, types};
 
+use crate::vm::code::{BodyId, Reg};
+
+use super::aggregates::TreeAggregate;
+use super::state::{
+    IMMUTABLE_MEMORY, STATE_CALL_ALLOWANCE, STATE_MACHINE_BASE, STATE_STACK_FLOOR, STATE_TREE_VIEW,
+    TREE_ENABLED,
+};
+use super::{
+    CLEARED_TAGS, DirectConstant, DirectParameterKind, EXIT_COUNT, EXIT_DST, EXIT_KIND, EXIT_PC,
+    EXIT_START, EXIT_STATUS, EXIT_TARGET, EXIT_VALUE, EmitContext, HEAP_OWNED_TAGS, SLOT_OPAQUE,
+    SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, STATUS_CALL, ScalarKind, clear_reg,
+    direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate, fallback_if, load_reg,
+    load_tag, store_exit, store_tagged,
+};
 /// A guest call to a direct body. It runs as a machine call with its
 /// admission counted inline when the call fits the allowance and the stack
 /// budget, leaves fuel after its entry and has a destination that owns

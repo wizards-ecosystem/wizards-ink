@@ -1,8 +1,12 @@
-use super::*;
+use crate::native::helpers::RELEASE_CALLS;
+use crate::native::{
+    DirectParameterKind, NativeProgram, collect_tree_schemas, direct_body_candidates,
+    direct_parameter_analysis, regional_kinds,
+};
 
 /// The direct parameter kinds of the program `source` compiles to, by body name.
 fn parameter_kinds(source: &str) -> Vec<(String, Vec<DirectParameterKind>)> {
-    let (_, program) = super::list_guard_tests::compile(source);
+    let (_, program) = crate::native::list_guard_tests::compile(source);
     let direct = direct_body_candidates(&program, &vec![false; program.bodies.len()]);
     let kinds: Vec<_> = program
         .bodies
@@ -159,9 +163,10 @@ fn main() uses io {
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears_it() {
     for (source, call_exits) in [(TAGGED_INT, 2), (TAGGED_LIST, 2_000)] {
-        let (checked, program) = super::list_guard_tests::compile(source);
+        let (checked, program) = crate::native::list_guard_tests::compile(source);
         let native = NativeProgram::compile(&program).expect("the program lowers natively");
-        let (_, transitions) = super::list_guard_tests::compare(&program, &checked, &native);
+        let (_, transitions) =
+            crate::native::list_guard_tests::compare(&program, &checked, &native);
         assert_eq!(transitions.call_exits, call_exits, "{transitions:?}");
     }
 }
@@ -189,16 +194,16 @@ fn main() uses io {
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn an_inout_loop_releases_its_elements_inline() {
-    let (checked, program) = super::list_guard_tests::compile(INOUT_LOOP);
+    let (checked, program) = crate::native::list_guard_tests::compile(INOUT_LOOP);
     let native = NativeProgram::compile(&program).expect("the program lowers natively");
     RELEASE_CALLS.set(0);
-    let (_, transitions) = super::list_guard_tests::compare(&program, &checked, &native);
+    let (_, transitions) = crate::native::list_guard_tests::compare(&program, &checked, &native);
     let refused: Vec<_> = program
         .bodies
         .iter()
         .enumerate()
         .flat_map(|(index, body)| {
-            let native = super::tests::native_instructions(&program, index);
+            let native = crate::native::tests::native_instructions(&program, index);
             body.code
                 .iter()
                 .enumerate()

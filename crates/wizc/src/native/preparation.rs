@@ -1,9 +1,13 @@
-use super::*;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use std::collections::HashSet;
+
+use crate::vm::Program;
+use crate::vm::code::{Body, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+
+use super::ScalarKind;
+use super::dataflow::{entry_reaches_without_write, reaching_writes, unique_reaching_assignment};
 
 #[cfg(test)]
 mod tests;
-
 type Query = (usize, Reg);
 
 struct ScalarFrame {

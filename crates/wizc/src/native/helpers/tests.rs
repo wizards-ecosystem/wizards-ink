@@ -1,7 +1,18 @@
-use super::*;
-use crate::ast::ItemId;
-use crate::execution::ExecutionOptions;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
+use crate::ast::{ClosureId, ItemId};
+use crate::check::types::ModuleId;
+use crate::execution::{CallDepth, ExecutionOptions, ExecutionProfile, TaskKey};
+use crate::interp::value::WzList;
+use crate::native::aggregates::TreeFieldPool;
+use crate::native::objects::NativeStartedTask;
+use crate::native::tasks::{NativeScalarTask, ScalarClosurePlan};
+use crate::native::{NativeChunk, NativeProgram, SLOT_INT, continuation};
+use crate::vm::code::{BodyId, Mode as OperandMode, Op, Operand, Place, Proj, Root, ScalarType};
+
+use super::*;
 const BOX: StructId = StructId(77);
 const WRAPPER: StructId = StructId(78);
 const NEST: StructId = StructId(79);
@@ -1982,7 +1993,7 @@ fn full_field_paths_walk_packed_and_tree_descriptors_without_consuming_ancestors
 #[cfg_attr(miri, ignore = "Miri cannot run JIT code")]
 fn full_field_paths_are_native_for_all_modes_and_keep_module_owned_constants() {
     for mode in [OperandMode::Copy, OperandMode::Borrow, OperandMode::Move] {
-        let mut program = super::tests::program(
+        let mut program = crate::native::tests::program(
             vec![
                 Op::Load(
                     1,
@@ -2213,7 +2224,7 @@ fn field_path_refuses_to_replace_the_owner_of_a_borrowed_source() {
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run JIT code")]
 fn every_reference_out_of_a_function_is_absolute() {
-    let mut program = super::tests::program(
+    let mut program = crate::native::tests::program(
         vec![
             Op::Load(
                 1,

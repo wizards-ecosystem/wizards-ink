@@ -1,9 +1,10 @@
-use super::*;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use std::mem;
+
+use crate::vm::Program;
+use crate::vm::code::{Body, CaptureSrc, Mode as OperandMode, Op, Operand, Place, Reg, Root};
 
 #[cfg(test)]
 pub(super) mod tests;
-
 /// No wildcard arm, so a new opcode must say where control goes.
 pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
     match body.code[pc] {

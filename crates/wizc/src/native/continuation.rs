@@ -1,4 +1,28 @@
-use super::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::mem;
+
+use crate::execution::{CallDepth, CallOwnership, FailureSite, TaskKey};
+use crate::interp::value::{Heap, TaskResult, Value as GuestValue};
+use crate::vm::code::{BodyId, Reg};
+
+use super::objects::{
+    NativeCallFrame, NativeCaller, NativeContinuation, NativeContinuationFrame, NativeObject,
+    NativePendingHandle, NativeSlot, NativeSpawn, NativeSpawnDestination, NativeStartedTask,
+};
+use super::state::NativeState;
+use super::tasks::NativeScalarTask;
+use super::{
+    HELPER_FALLBACK, HELPER_SUCCESS, NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeProgram,
+    NativeTrap, NativeTrapKind, SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
+    SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_PACKED_BORROWED,
+    SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
+    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_SHARED_PACKED_BORROWED,
+    SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, STATUS_CALL,
+    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
+    STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarKind, count_transition, direct_stack_floor,
+    owned_tag, stack,
+};
 
 impl NativeProgram {
     pub(crate) fn run_chunk(

@@ -1,9 +1,10 @@
-use super::*;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
 use crate::check::types::ModuleId;
 use crate::execution::FailureCause;
+use crate::interp::value::{Value as GuestValue, WzList};
 use crate::span::Span;
+use crate::vm::code::{Mode as OperandMode, Operand, Place};
+
+use super::*;
 
 pub(super) fn compile(source: &str) -> (crate::check::Checked, Program) {
     let modules = crate::project::with_prelude(vec![

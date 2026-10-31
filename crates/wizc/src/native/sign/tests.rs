@@ -1,12 +1,14 @@
-use super::*;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
 use crate::check::types::FnId;
 use crate::native::dataflow::tests::round_robin;
 use crate::native::tests::program;
+use crate::native::{NativeOutcome, NativeProgram, NativeTrap, NativeTrapKind, NativeValue};
 use crate::span::Span;
-use crate::vm::code::{CleanupDrop, CleanupPlan, PlanKind, Writeback};
+use crate::vm::code::{
+    BodyId, Callee, CleanupDrop, CleanupPlan, Mode as OperandMode, Operand, Place, PlanKind, Proj,
+    ScalarType, Writeback,
+};
 
+use super::*;
 fn scalar_results(code: &[Op]) -> Vec<Option<ScalarType>> {
     code.iter()
         .map(|op| match op {

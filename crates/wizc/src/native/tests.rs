@@ -1,7 +1,18 @@
-use super::*;
+use crate::ast::ClosureId;
 use crate::check::types::{EnumId, FnId, ModuleId};
+use crate::execution::CallOwnership;
+use crate::interp::value::{Heap, TaskResult, Value as GuestValue, WzList};
 use crate::span::Span;
 use crate::vm::code::Body;
+
+use super::aggregates::{
+    NativeIntMap, NativeIntMapData, PackedAggregate, TreeField, TreeStorage,
+    packed_node_count_fits, tree_field_count_fits,
+};
+use super::helpers::{materialize_tree_construction, take_materialized_slot};
+use super::objects::NativeCallFrame;
+use super::tasks::{NativeScalarClosure, NativeTaskArena};
+use super::*;
 
 fn materialized_tree_state() -> NativeState {
     let kind = PackedKind::Struct(StructId(77));

@@ -1,11 +1,21 @@
-use super::*;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use std::rc::Rc;
 
-use crate::check::types::FnId;
-use crate::execution::{ExecutionOptions, FailureCause};
+use crate::check::types::{EnumId, FnId, StructId};
+use crate::execution::{ExecutionOptions, ExecutionProfile, FailureCause};
+use crate::interp::value::WzList;
+use crate::native::aggregates::{
+    PackedAggregate, PackedKind, TreeAggregate, TreeField, TreeFieldPool, TreeSchema,
+};
+use crate::native::objects::NativeOwned;
 use crate::native::tests::program as scalar_program;
+use crate::native::{
+    NativeOutcome, NativeValue, SLOT_INT, SLOT_TREE_BORROWED, reset_transitions, transitions,
+};
 use crate::span::Span;
+use crate::vm::Program;
+use crate::vm::code::{Callee, Mode as OperandMode, Op, Operand, Place, Root, ScalarType};
 
+use super::*;
 fn profile(limit: u32) -> ExecutionProfile {
     ExecutionOptions {
         max_call_depth: limit,

@@ -3,7 +3,7 @@
 Miri runs a measured set rather than every `interp::` test: every `interp::heap::` test,
 the two tests outside the heap that reach the remaining unsafe blocks the interpreter
 and the compiler's own allocator execute, and the native tier's state and helper tests
-(`native::continuation::`, `native::helper_tests::` and `native::tests::`). The tier's
+(`native::continuation::`, `native::helpers::tests::` and `native::tests::`). The tier's
 analysis tests (dataflow, preparation, sign and the schema analysis) run no unsafe code
 and take hours under Miri, so they stay out. `--filters` prints the libtest arguments
 that select that set, one per line, so the workflow's coverage run, its Miri run and a
@@ -37,7 +37,7 @@ TESTS = (
     "check::types::unifier::tests::"
     "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
     "native::continuation::",
-    "native::helper_tests::",
+    "native::helpers::tests::",
     "native::tests::",
 )
 FILES = (
@@ -46,7 +46,10 @@ FILES = (
     "crates/wizc/src/compiler_control/allocation.rs",
     "crates/wizc/src/check/types/unify.rs",
     "crates/wizc/src/native.rs",
+    "crates/wizc/src/native/aggregates.rs",
     "crates/wizc/src/native/continuation.rs",
+    "crates/wizc/src/native/helpers.rs",
+    "crates/wizc/src/native/state.rs",
 )
 
 SOURCES = "crates/wizc/src"

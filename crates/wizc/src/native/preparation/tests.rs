@@ -1,8 +1,7 @@
-use super::*;
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
-
 use crate::native::tests::program;
+use crate::vm::code::{Mode as OperandMode, Operand, Place, Proj, ScalarType};
 
+use super::*;
 fn without_scalar_annotations(code: Vec<Op>, registers: u32) -> Program {
     let mut program = program(code, registers);
     let body = &mut program.bodies[0];

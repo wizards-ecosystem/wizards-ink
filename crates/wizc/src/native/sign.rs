@@ -1,11 +1,12 @@
-use super::dataflow::{forward, kills};
-use crate::vm::code::{Mode as OperandMode, Operand, Place};
+use std::collections::HashMap;
 
-use super::*;
+use crate::vm::Program;
+use crate::vm::code::{Body, Mode as OperandMode, Op, Operand, Place, Reg, Root};
+
+use super::dataflow::{forward, kills};
 
 #[cfg(test)]
 mod tests;
-
 const UNKNOWN: u64 = u64::MAX;
 const LARGEST: u64 = i64::MAX as u64;
 const RISES_BEFORE_WIDENING: u32 = 3;
