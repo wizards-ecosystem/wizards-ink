@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::mem;
 use std::rc::{Rc, Weak};
 
 use crate::check::types::{EnumId, StructId};
@@ -538,7 +537,7 @@ impl Drop for TreeStorage {
         let Ok(mut pool) = pool.try_borrow_mut() else {
             return;
         };
-        pool.recycle(mem::take(&mut self.fields));
+        pool.recycle(std::mem::take(&mut self.fields));
     }
 }
 

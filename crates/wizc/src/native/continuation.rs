@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::mem;
 
 use crate::execution::{CallDepth, CallOwnership, FailureSite, TaskKey};
 use crate::interp::value::{Heap, TaskResult, Value as GuestValue};
@@ -248,7 +247,7 @@ impl NativeState {
         let len = usize::try_from(registers).ok()?.checked_mul(2)?;
         if root {
             return (window == self.registers.as_ptr() && len == self.registers.len())
-                .then(|| mem::take(&mut self.registers));
+                .then(|| std::mem::take(&mut self.registers));
         }
         if !self.is_direct_window(window, len) {
             return None;
@@ -271,7 +270,7 @@ impl NativeState {
             child[dst * 2..dst * 2 + 2].copy_from_slice(&self.registers[at..at + 2]);
             self.registers[at + 1] = SLOT_UNINIT;
         }
-        let parent = mem::replace(&mut self.registers, child);
+        let parent = std::mem::replace(&mut self.registers, child);
         self.call_frames.push(NativeCallFrame {
             body: self.body,
             registers: parent,
@@ -325,7 +324,7 @@ impl NativeState {
             .call_frames
             .pop()
             .expect("a nested native call keeps its caller");
-        let child = mem::replace(&mut self.registers, frame.registers);
+        let child = std::mem::replace(&mut self.registers, frame.registers);
         self.register_pool.push(child);
         self.body = frame.body;
         self.pc = frame.pc;
@@ -349,7 +348,7 @@ impl NativeState {
             let Some(frame) = self.call_frames.pop() else {
                 break;
             };
-            let child = mem::replace(&mut self.registers, frame.registers);
+            let child = std::mem::replace(&mut self.registers, frame.registers);
             self.register_pool.push(child);
             self.body = frame.body;
             self.ownership = frame.ownership;
@@ -362,7 +361,7 @@ impl NativeState {
     }
 
     pub(crate) fn take_started_tasks(&mut self) -> Vec<NativeStartedTask> {
-        mem::take(&mut self.started)
+        std::mem::take(&mut self.started)
     }
 
     pub(super) fn start_task(&mut self, dst: Reg, src: Reg, pc: u32) -> i32 {
@@ -438,7 +437,7 @@ impl NativeState {
 
     pub(crate) fn into_continuation(mut self) -> NativeContinuation {
         count_transition(|count| count.exports += 1);
-        let mut windows = mem::take(&mut self.call_frames)
+        let mut windows = std::mem::take(&mut self.call_frames)
             .into_iter()
             .map(|frame| {
                 (
@@ -462,7 +461,7 @@ impl NativeState {
             self.pc,
             self.ownership.take(),
             None,
-            mem::take(&mut self.registers),
+            std::mem::take(&mut self.registers),
         ));
         let mut owners = HashMap::new();
         for (frame, (_, _, _, _, registers)) in windows.iter().enumerate() {
@@ -610,7 +609,7 @@ pub(super) unsafe extern "C" fn stage_call(
             .staged_active
             .take()
             .expect("a staged chain has an innermost frame");
-        let mut staged = mem::take(&mut state.staged);
+        let mut staged = std::mem::take(&mut state.staged);
         state.call_frames.extend(staged.drain(..).rev());
         state.staged = staged;
         state.body = body;

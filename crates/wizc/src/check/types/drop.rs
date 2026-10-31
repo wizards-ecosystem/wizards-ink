@@ -1,5 +1,3 @@
-use std::mem;
-
 use super::Ty;
 
 fn empty(ty: &Ty) -> bool {
@@ -46,7 +44,7 @@ fn descend(current: &mut Ty, ancestors: &mut Ty) -> bool {
         | Ty::Fn(_, inner, _) => inner.as_mut(),
         _ => unreachable!("a type with children"),
     };
-    let child = mem::replace(slot, ancestors.take());
+    let child = std::mem::replace(slot, ancestors.take());
     *ancestors = current.take();
     *current = child;
     true
@@ -58,7 +56,7 @@ fn resume(current: &mut Ty, ancestors: &mut Ty) -> bool {
             Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => {
                 let older = items.pop().expect("a retained ancestry slot");
                 if let Some(sibling) = items.last_mut() {
-                    *current = mem::replace(sibling, older);
+                    *current = std::mem::replace(sibling, older);
                     return true;
                 }
                 older

@@ -1,5 +1,3 @@
-use std::mem;
-
 use crate::vm::Program;
 use crate::vm::code::{Body, CaptureSrc, Mode as OperandMode, Op, Operand, Place, Reg, Root};
 
@@ -420,7 +418,7 @@ fn reaches_without(body: &Body, from: usize, target: usize, blocks: &dyn Fn(Op) 
         if pc == target {
             return true;
         }
-        if pc >= body.code.len() || mem::replace(&mut seen[pc], true) {
+        if pc >= body.code.len() || std::mem::replace(&mut seen[pc], true) {
             continue;
         }
         if blocks(body.code[pc]) {
@@ -607,7 +605,7 @@ pub(super) fn forward<D: Clone + PartialEq>(
             fixpoint.sweeps += 1;
         }
         for &start in &order {
-            if !mem::replace(&mut pending[start], false) {
+            if !std::mem::replace(&mut pending[start], false) {
                 continue;
             }
             let mut state = fixpoint.entries[start]

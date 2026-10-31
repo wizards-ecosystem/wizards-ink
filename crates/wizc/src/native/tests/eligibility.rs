@@ -455,7 +455,7 @@ fn unguarded_access(program: &Program, compiled: &NativeProgram, index: usize) -
             .map(|pc| (pc, runs_guard(pc)))
             .collect();
         while let Some((pc, holds)) = work.pop() {
-            if mem::replace(&mut seen[pc][usize::from(holds)], true) {
+            if std::mem::replace(&mut seen[pc][usize::from(holds)], true) {
                 continue;
             }
             if pc == access && !holds {
