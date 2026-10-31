@@ -288,7 +288,7 @@ pub struct TestRun {
 /// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 pub fn run_main(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     args: Vec<String>,
     seed: u64,
     out: &mut dyn Write,
@@ -328,7 +328,7 @@ pub(crate) fn entry_args(checked: &Checked, entry: MainEntry, launch: &Launch) -
 
 pub fn run_main_with_driver(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     launch: &Launch,
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> RunOutcome {
@@ -337,7 +337,7 @@ pub fn run_main_with_driver(
 
 pub fn run_main_with_profile(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     launch: &Launch,
     driver: &mut dyn crate::runtime::RuntimeDriver,
     profile: ExecutionProfile,
@@ -393,7 +393,7 @@ pub fn run_main_with_profile(
 pub(crate) fn main_outcome(
     result: Result<value::Value, Box<Panic>>,
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> RunOutcome {
     let outcome = match result {
@@ -469,7 +469,7 @@ pub fn selected(checked: &Checked, filter: Option<&str>) -> Vec<usize> {
 /// Runs the selected `test` blocks, each on its own output.
 pub fn run_tests(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     seed: u64,
     filter: Option<&str>,
 ) -> Result<TestOutcome, ExecutionError> {
@@ -478,7 +478,7 @@ pub fn run_tests(
 
 pub fn run_tests_with_profile(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     seed: u64,
     filter: Option<&str>,
     profile: ExecutionProfile,
@@ -526,7 +526,7 @@ fn unit_of<'a>(units: &'a [ModuleUnit<'a>], module: ModuleId) -> &'a ModuleUnit<
     })
 }
 
-pub fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {
+pub fn render_panic(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     let mut out = match &panic.cause {
         FailureCause::ResourceLimit(limit) => format!("{limit}\n"),
         _ => format!("panic: {}\n", panic.message),
@@ -565,7 +565,7 @@ pub fn render_panic(panic: &Panic, units: &[ModuleUnit]) -> String {
     out
 }
 
-fn render_suppressed(panic: &Panic, units: &[ModuleUnit]) -> String {
+fn render_suppressed(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     let mut out = String::new();
     for suppressed in suppressed_causes(panic) {
         if let Some(code) = suppressed.cause.termination() {
@@ -589,7 +589,7 @@ fn suppressed_causes(panic: &Panic) -> impl Iterator<Item = &Panic> {
     })
 }
 
-fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit], out: &mut String) {
+fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit<'_>], out: &mut String) {
     match &panic.cause {
         FailureCause::ResourceLimit(limit) => out.push_str(&format!("suppressed {limit}\n")),
         _ => out.push_str(&format!("suppressed panic: {}\n", panic.message)),
@@ -597,7 +597,7 @@ fn render_one_suppressed(panic: &Panic, units: &[ModuleUnit], out: &mut String) 
     out.push_str(&format!("  --> {}\n", failure_location(panic, units)));
 }
 
-fn failure_location(panic: &Panic, units: &[ModuleUnit]) -> String {
+fn failure_location(panic: &Panic, units: &[ModuleUnit<'_>]) -> String {
     match &panic.cause {
         FailureCause::ResourceLimit(limit) => match limit.site {
             FailureSite::HostEntry => "host entry (source caller unavailable)".to_string(),
@@ -610,7 +610,7 @@ fn failure_location(panic: &Panic, units: &[ModuleUnit]) -> String {
 /// How many frames to print at each end of a long stack trace.
 const TRACE_ENDS: usize = 8;
 
-fn locate(units: &[ModuleUnit], module: ModuleId, span: Span) -> String {
+fn locate(units: &[ModuleUnit<'_>], module: ModuleId, span: Span) -> String {
     let unit = unit_of(units, module);
     let span = unit.ast.shown_span(span);
     let index = line_index::LineIndex::new(unit.source);

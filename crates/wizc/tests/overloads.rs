@@ -16,7 +16,8 @@ fn session(source: &str) -> Session {
 
 /// Runs a checked session on the VM and returns what it printed.
 fn run(session: &Session) -> String {
-    let units: Vec<wizc::interp::ModuleUnit> = session.modules.iter().map(|m| m.unit()).collect();
+    let units: Vec<wizc::interp::ModuleUnit<'_>> =
+        session.modules.iter().map(|m| m.unit()).collect();
     let mut out = Vec::new();
     wizc::vm::run_main(
         &session.checked,
@@ -30,7 +31,8 @@ fn run(session: &Session) -> String {
 }
 
 fn run_tree(session: &Session) -> String {
-    let units: Vec<wizc::interp::ModuleUnit> = session.modules.iter().map(|m| m.unit()).collect();
+    let units: Vec<wizc::interp::ModuleUnit<'_>> =
+        session.modules.iter().map(|m| m.unit()).collect();
     let mut out = Vec::new();
     wizc::interp::run_main(
         &session.checked,

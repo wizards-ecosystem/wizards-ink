@@ -596,7 +596,7 @@ impl Repl {
                     };
                 }
             };
-        let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+        let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
 
         // Where this entry begins: the first instruction compiled from source
         // at or after it. Every opcode carries the span it came from, so the
@@ -891,7 +891,7 @@ impl Repl {
             (modules, checked)
         };
         let compiled = (|| -> Result<_, CompileError> {
-            let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+            let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
             let program = match vm::compile(&checked, &units) {
                 Ok(program) => program,
                 Err(error) => {

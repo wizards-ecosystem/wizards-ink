@@ -40,7 +40,7 @@ pub use testing::{
 /// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 pub fn run_main(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     args: Vec<String>,
     seed: u64,
     out: &mut dyn Write,
@@ -57,7 +57,7 @@ pub fn run_main(
 
 pub fn run_main_with_driver(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     launch: &crate::authority::Launch,
     driver: &mut dyn crate::runtime::RuntimeDriver,
 ) -> crate::interp::RunOutcome {
@@ -72,7 +72,7 @@ pub fn run_main_with_driver(
 
 pub fn run_main_with_profile(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     launch: &crate::authority::Launch,
     driver: &mut dyn crate::runtime::RuntimeDriver,
     profile: crate::execution::ExecutionProfile,
@@ -94,7 +94,7 @@ pub struct NativeTier<'a> {
 /// Without a native tier it compiles the program and runs it on the VM.
 pub fn run_main_on(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     launch: &crate::authority::Launch,
     driver: &mut dyn crate::runtime::RuntimeDriver,
     profile: crate::execution::ExecutionProfile,

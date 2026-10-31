@@ -568,6 +568,7 @@ fn load_project_directory(
     access: &impl SourceAccess,
     failure: LoadFailure,
     project: &mut ProjectModules<
+        '_,
         impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
     >,
 ) -> Result<(), CompilerError> {
@@ -656,6 +657,7 @@ fn load_project_module(
     access: &impl SourceAccess,
     failure: LoadFailure,
     project: &mut ProjectModules<
+        '_,
         impl FnMut(&str, &str, String, bool) -> Result<ModuleData, CompilerError>,
     >,
 ) -> Result<(), CompilerError> {

@@ -33,7 +33,7 @@ fn members_after(
 }
 
 fn run_both(session: &Session) -> String {
-    let units: Vec<wizc::interp::ModuleUnit> =
+    let units: Vec<wizc::interp::ModuleUnit<'_>> =
         session.modules.iter().map(|module| module.unit()).collect();
     let mut compiled = Vec::new();
     wizc::vm::run_main(

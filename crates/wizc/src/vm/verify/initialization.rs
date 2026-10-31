@@ -836,7 +836,7 @@ impl State {
 
     fn places(
         &mut self,
-        apply: impl FnOnce(&mut Places, &Slots) -> Result<(), ExecutionError>,
+        apply: impl FnOnce(&mut Places, &Slots<'_>) -> Result<(), ExecutionError>,
     ) -> Result<(), ExecutionError> {
         let Self {
             cells,

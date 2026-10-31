@@ -18,6 +18,7 @@ repository = "https://github.com/wizards-ecosystem/wizards-ink"
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_debug_implementations = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
 unreachable_pub = "warn"
 
 [workspace.lints.clippy]

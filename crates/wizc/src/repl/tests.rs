@@ -627,7 +627,7 @@ fn run_both(source: String) -> (String, String) {
     .unwrap();
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(!checked.has_errors(), "the saved session must still check");
-    let units: Vec<ModuleUnit> = modules.iter().map(|module| module.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
 
     let mut walked = Vec::new();
     crate::interp::run_main(&checked, &units, Vec::new(), 0, &mut walked)

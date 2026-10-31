@@ -126,7 +126,7 @@ impl Walk<'_> {
         &self,
         block: &Block,
         boundary: bool,
-        pending: &mut Pending<Step>,
+        pending: &mut Pending<'_, Step>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
         if let Some(tail) = block.tail {

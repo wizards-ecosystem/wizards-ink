@@ -5,7 +5,7 @@ use crate::interp::{ModuleUnit, TestOutcome, render_panic};
 /// Runs the selected `test` blocks on the VM.
 pub fn run_tests(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     seed: u64,
     filter: Option<&str>,
 ) -> Result<TestOutcome, crate::interp::ExecutionError> {
@@ -20,7 +20,7 @@ pub fn run_tests(
 
 pub fn run_tests_with_profile(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     seed: u64,
     filter: Option<&str>,
     profile: crate::execution::ExecutionProfile,
@@ -72,7 +72,7 @@ pub struct TestMatrix {
 
 pub fn run_tests_observed(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
     seed: u64,
     filter: Option<&str>,
     profile: crate::execution::ExecutionProfile,

@@ -53,7 +53,7 @@ fn scalar_type(ty: &Ty) -> Option<ScalarType> {
 /// Compiles a whole checked program.
 pub fn compile(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
 ) -> Result<Program, crate::interp::ExecutionError> {
     crate::interp::validate_execution(checked, units)?;
     compile_validated(checked, units)
@@ -61,7 +61,7 @@ pub fn compile(
 
 fn compile_validated(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
 ) -> Result<Program, crate::interp::ExecutionError> {
     let mut program = lower(checked, units)?;
     validate_enum_variant_arities(checked, &program)?;
@@ -101,7 +101,7 @@ fn validate_enum_variant_arities(
 
 fn lower(
     checked: &Checked,
-    units: &[ModuleUnit],
+    units: &[ModuleUnit<'_>],
 ) -> Result<Program, crate::interp::ExecutionError> {
     // The checker adds the prelude to what it checks whether or not a caller
     // did, so a caller that then runs the program is one module short of the

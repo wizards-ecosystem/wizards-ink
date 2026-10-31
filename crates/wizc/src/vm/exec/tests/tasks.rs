@@ -12,7 +12,7 @@ fn slots(source: &str) -> (usize, usize) {
         "{:?}",
         checked.module_tables[0].diagnostics
     );
-    let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
     let program = crate::vm::compile(&checked, &units).expect("program is executable");
     let mut out = Vec::new();
     let main = match checked.world.module(checked.entry).values.get("main") {
@@ -79,7 +79,7 @@ fn deep_task_trees_cancel_without_host_recursion() {
     .unwrap();
     let checked = project::check_modules(&modules, 0).unwrap();
     assert!(checked.module_tables[0].diagnostics.is_empty());
-    let units: Vec<ModuleUnit> = modules.iter().map(|module| module.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|module| module.unit()).collect();
     let program = crate::vm::compile(&checked, &units).expect("program is executable");
     let mut out = Vec::new();
     let mut stderr = Vec::new();
@@ -199,7 +199,7 @@ fn main() {
         "{:?}",
         checked.module_tables[0].diagnostics
     );
-    let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
     let program = crate::vm::compile(&checked, &units).expect("program is executable");
     let main = checked
         .world

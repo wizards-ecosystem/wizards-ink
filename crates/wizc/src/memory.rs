@@ -107,7 +107,7 @@ impl From<crate::interp::ExecutionError> for ExplainError {
 
 /// Reads the engine's decisions back out of the compiled program.
 pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
-    let units: Vec<ModuleUnit> = session.modules.iter().map(|m| m.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = session.modules.iter().map(|m| m.unit()).collect();
     let program = crate::vm::compile(&session.checked, &units)?;
 
     // A derived codec is generated from its declaration and decides nothing

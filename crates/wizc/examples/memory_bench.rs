@@ -59,7 +59,7 @@ fn main() -> Result<(), String> {
     if !diagnostics.is_empty() {
         return Err(format!("benchmark does not check: {diagnostics:?}"));
     }
-    let units: Vec<ModuleUnit> = session.modules.iter().map(|module| module.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = session.modules.iter().map(|module| module.unit()).collect();
     let program = wizc::vm::compile(&session.checked, &units).map_err(|error| error.to_string())?;
     let native = wizc::native::NativeProgram::compile(&program)?;
     if std::env::var_os("WIZZY_BENCH_DUMP").is_some() {

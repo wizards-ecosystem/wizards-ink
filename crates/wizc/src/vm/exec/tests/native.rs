@@ -1101,7 +1101,7 @@ fn native_execution_carries_the_root_capability() {
             .all(|tables| tables.diagnostics.is_empty()),
         "fixture must check"
     );
-    let units: Vec<ModuleUnit> = modules.iter().map(|m| m.unit()).collect();
+    let units: Vec<ModuleUnit<'_>> = modules.iter().map(|m| m.unit()).collect();
     let program = crate::vm::compile(&checked, &units).expect("program is executable");
     let native = crate::native::NativeProgram::compile(&program).expect("native program");
     let entry = checked.main_entry().expect("a capability entry");

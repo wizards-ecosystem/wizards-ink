@@ -138,7 +138,7 @@ impl Places {
         self.read(Owner::Local(reg), site)
     }
 
-    pub(super) fn shared(&self, slots: &Slots, site: Site) -> Result<(), ExecutionError> {
+    pub(super) fn shared(&self, slots: &Slots<'_>, site: Site) -> Result<(), ExecutionError> {
         site.require(
             self.owners.keys().all(|owner| match *owner {
                 Owner::Local(reg) => !(slots.may_cell)(reg),
@@ -333,7 +333,7 @@ impl Places {
         self.assign(Owner::Local(reg), holes);
     }
 
-    fn consume(&mut self, reg: Reg, slots: &Slots) {
+    fn consume(&mut self, reg: Reg, slots: &Slots<'_>) {
         if !(slots.cell)(reg) {
             self.owners.remove(&Owner::Local(reg));
         }
@@ -370,7 +370,7 @@ impl Places {
         program: &Program,
         op: Op,
         site: Site,
-        slots: &Slots,
+        slots: &Slots<'_>,
     ) -> Result<(), ExecutionError> {
         if self.owners.is_empty()
             && !matches!(op, |Op::Load(
