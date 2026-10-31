@@ -13,6 +13,7 @@ use super::{
     NativeValue, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_PACKED_OBJECT,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_OBJECT, SLOT_SHARED_PACKED_OBJECT,
 };
+
 pub(crate) enum NativePendingHandle {
     Heap(Heap<RefCell<TaskResult>>),
     Compact(NativeScalarTask),

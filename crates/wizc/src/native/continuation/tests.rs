@@ -16,6 +16,7 @@ use crate::vm::Program;
 use crate::vm::code::{Callee, Mode as OperandMode, Op, Operand, Place, Root, ScalarType};
 
 use super::*;
+
 fn profile(limit: u32) -> ExecutionProfile {
     ExecutionOptions {
         max_call_depth: limit,

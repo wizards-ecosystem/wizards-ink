@@ -8,6 +8,7 @@ use super::dataflow::{entry_reaches_without_write, reaching_writes, unique_reach
 
 #[cfg(test)]
 mod tests;
+
 type Query = (usize, Reg);
 
 struct ScalarFrame {

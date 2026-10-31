@@ -1,20 +1,37 @@
+use std::collections::HashSet;
+
+use cranelift::codegen::ir::UserFuncName;
+use cranelift::prelude::{
+    Block, FunctionBuilder, FunctionBuilderContext, InstBuilder, Signature, Type, Value, isa, types,
+};
+
 use crate::ast::ClosureId;
 use crate::check::types::{EnumId, FnId, ModuleId, StructId};
+use crate::check::world::Builtin;
 use crate::execution::CallOwnership;
 use crate::interp::value::{Heap, TaskResult, Value as GuestValue, WzList};
 use crate::span::Span;
-use crate::vm::code::{Body, CaptureSrc};
+use crate::vm::code::{Body, CaptureSrc, Mode as OperandMode, Operand, Place, Proj, Root};
 
 use super::aggregates::{
-    NativeIntMap, NativeIntMapData, PackedAggregate, TreeField, TreeStorage,
-    packed_node_count_fits, tree_field_count_fits,
+    NativeIntMap, NativeIntMapData, PackedAggregate, PackedKind, TreeAggregate, TreeField,
+    TreeStorage, packed_node_count_fits, tree_field_count_fits,
 };
-use super::dataflow::{entry_reaches_without_write, op_successors, reaching_writes};
-use super::guards::{ListGuards, invalidates_list_root};
+use super::dataflow::{
+    entry_reaches_without_write, op_successors, reaching_writes, unique_reaching_assignment,
+};
+use super::eligibility::list_index;
+use super::fusion::{FusedStruct, fused_struct_projects};
+use super::guards::{
+    ListGuard, ListGuards, guarded_loop_entries, invalidates_list_root, native_list_guards,
+    native_resume_points,
+};
 use super::helpers::{materialize_tree_construction, take_materialized_slot};
 use super::objects::NativeCallFrame;
-use super::preparation::{borrowed_list_origin, register_kinds};
-use super::regions::loop_regions;
+use super::preparation::{borrowed_list_origin, register_kinds, scalar_kind_at};
+use super::regions::{guaranteed_tree_value, loop_regions};
+use super::registers::{abnormal_cleanup_publication, initialized_registers, preserved_registers};
+use super::sign::SignFacts;
 use super::tasks::{NativeScalarClosure, NativeTaskArena};
 use super::*;
 

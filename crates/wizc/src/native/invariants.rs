@@ -1,4 +1,5 @@
-use super::{Body, Op, ScalarKind};
+use super::ScalarKind;
+use crate::vm::code::{Body, Op};
 
 #[cfg(test)]
 mod tests;

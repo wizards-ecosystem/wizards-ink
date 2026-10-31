@@ -23,6 +23,7 @@ use super::{
     SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarKind,
     count_transition, owned_tag,
 };
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(super) struct NativeView {

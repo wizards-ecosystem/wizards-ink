@@ -10,6 +10,7 @@ use crate::vm::code::{BodyId, Reg, ScalarType};
 
 use super::helpers::native_value;
 use super::{NativeValue, ScalarKind};
+
 #[derive(Clone)]
 pub(super) struct ScalarClosurePlan {
     pub(super) body: BodyId,

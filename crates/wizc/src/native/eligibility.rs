@@ -10,11 +10,12 @@ use super::dataflow::{
     entry_reaches_without_write, forward, kills, op_successors, reaching_writes,
     unique_reaching_assignment,
 };
+use super::emit::{native_number, native_numeric};
 use super::fusion::{DirectPredicate, aggregate_construction};
 use super::preparation::{register_kinds, scalar_kind_at};
 use super::registers::{list_push_writeback, native_regs};
 use super::tasks::ScalarClosurePlan;
-use super::{NativeValue, ScalarKind, native_number, native_numeric};
+use super::{NativeValue, ScalarKind};
 
 #[derive(Clone, Copy)]
 pub(super) enum DirectAbstract {

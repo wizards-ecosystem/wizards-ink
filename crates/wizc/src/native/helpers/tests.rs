@@ -13,6 +13,7 @@ use crate::native::{NativeChunk, NativeProgram, SLOT_INT, continuation};
 use crate::vm::code::{BodyId, Mode as OperandMode, Op, Operand, Place, Proj, Root, ScalarType};
 
 use super::*;
+
 const BOX: StructId = StructId(77);
 const WRAPPER: StructId = StructId(78);
 const NEST: StructId = StructId(79);

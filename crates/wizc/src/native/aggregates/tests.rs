@@ -1,8 +1,9 @@
-use crate::native::helpers::RELEASE_CALLS;
-use crate::native::{
-    DirectParameterKind, NativeProgram, collect_tree_schemas, direct_body_candidates,
-    direct_parameter_analysis, regional_kinds,
+use crate::native::NativeProgram;
+use crate::native::eligibility::{
+    DirectParameterKind, direct_body_candidates, direct_parameter_analysis, regional_kinds,
 };
+use crate::native::fusion::collect_tree_schemas;
+use crate::native::helpers::RELEASE_CALLS;
 
 /// The direct parameter kinds of the program `source` compiles to, by body name.
 fn parameter_kinds(source: &str) -> Vec<(String, Vec<DirectParameterKind>)> {

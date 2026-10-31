@@ -7,6 +7,7 @@ use super::dataflow::{forward, kills};
 
 #[cfg(test)]
 mod tests;
+
 const UNKNOWN: u64 = u64::MAX;
 const LARGEST: u64 = i64::MAX as u64;
 const RISES_BEFORE_WIDENING: u32 = 3;

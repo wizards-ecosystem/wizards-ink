@@ -12,9 +12,10 @@ use crate::vm::code::{
 
 use super::dataflow::{forward, kills};
 use super::eligibility::{DirectParameterKind, path_is_empty};
+use super::emit::{initialized_offset, register_offset, store_exit};
 use super::{
     EXIT_FUEL, EXIT_PC, EXIT_STATUS, EXIT_TRAP_BODY, SLOT_OPAQUE, SLOT_TREE_OBJECT, SLOT_UNINIT,
-    STATUS_HANDOFF, initialized_offset, register_offset, store_exit,
+    STATUS_HANDOFF,
 };
 
 pub(super) struct NativeRegisters {

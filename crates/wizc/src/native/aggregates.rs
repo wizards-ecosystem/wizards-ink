@@ -10,6 +10,7 @@ use super::helpers::{guest_field_tag, native_value, packed_field_tags, scalar_re
 use super::objects::{NativeObject, NativeOwned};
 use super::state::NativeView;
 use super::{NativeValue, SLOT_TREE_OBJECT, ScalarKind, count_transition};
+
 #[derive(Clone, Default)]
 pub(super) struct NativeIntMapData {
     pub(super) entries: Vec<(i64, i64)>,

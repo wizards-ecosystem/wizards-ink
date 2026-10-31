@@ -9,6 +9,7 @@ use crate::vm::code::{
 };
 
 use super::*;
+
 fn scalar_results(code: &[Op]) -> Vec<Option<ScalarType>> {
     code.iter()
         .map(|op| match op {

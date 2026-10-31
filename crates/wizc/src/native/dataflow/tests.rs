@@ -2,6 +2,7 @@ use crate::native::tests::program;
 use crate::vm::code::{BodyId, Callee, Mode as OperandMode, Operand, Place, Proj};
 
 use super::*;
+
 fn body(code: Vec<Op>, registers: u32) -> Body {
     program(code, registers).bodies.pop().expect("body")
 }
