@@ -1127,13 +1127,6 @@ fn copy_functions(program: &Program) -> Result<(), ExecutionError> {
     Ok(())
 }
 
-// A failure names the first bad entry by key, never this process's hash order.
-fn in_key_order<K: Ord, V>(map: &HashMap<K, V>) -> Vec<(&K, &V)> {
-    let mut entries: Vec<_> = map.iter().collect();
-    entries.sort_unstable_by(|left, right| left.0.cmp(right.0));
-    entries
-}
-
 fn default_bodies(program: &Program) -> Result<(), ExecutionError> {
     let site = Site::default();
     for (default, &function) in in_key_order(&program.default_fns) {
@@ -1267,6 +1260,13 @@ fn closure_maps(program: &Program) -> Result<(), ExecutionError> {
         )?;
     }
     Ok(())
+}
+
+// A failure names the first bad entry by key, never this process's hash order.
+fn in_key_order<K: Ord, V>(map: &HashMap<K, V>) -> Vec<(&K, &V)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_unstable_by(|left, right| left.0.cmp(right.0));
+    entries
 }
 
 fn block_starts(body: &Body) -> Vec<usize> {

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::vm::code::{Mode, Operand, Place, ScalarType};
 
-use super::{Body, Callee, ExecutionError, Op, Program, Reg, Root, Site, block_starts, successors};
+use super::{Body, Callee, ExecutionError, Op, Program, Reg, Root, Site, successors};
 
 const INT: u32 = 1;
 const FLOAT: u32 = 2;
@@ -101,6 +101,27 @@ fn watched_registers(program: &Program, body: &Body) -> BTreeSet<Reg> {
         }
     }
     watched
+}
+
+// A jump to the next instruction starts no block here: the worklist's first visit of a
+// join, and so the failure a bad program reports, follows this partition.
+fn block_starts(body: &Body) -> Vec<usize> {
+    let mut starts = BTreeSet::from([0]);
+    for (pc, &op) in body.code.iter().enumerate() {
+        let next = pc + 1;
+        let targets: Vec<_> = successors(op, next).into_iter().flatten().collect();
+        if targets != [next] {
+            starts.extend(
+                targets
+                    .into_iter()
+                    .chain([next])
+                    .filter(|&target| target < body.code.len()),
+            );
+        }
+    }
+    let mut starts: Vec<_> = starts.into_iter().collect();
+    starts.push(body.code.len());
+    starts
 }
 
 fn block_entries(

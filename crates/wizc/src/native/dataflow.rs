@@ -123,6 +123,8 @@ pub(super) fn reaching_writes(
 }
 
 /// A block's outgoing states are computed before any join, so its edge to itself reads the old state.
+/// `join` learns whether its edge is retreating: its target does not come after its source in reverse
+/// postorder. Every cycle has such an edge.
 pub(super) fn forward<D: Clone + PartialEq>(
     body: &Body,
     entry: D,

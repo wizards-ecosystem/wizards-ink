@@ -159,7 +159,8 @@ impl State {
         self.read_carrying(root, path, &[], site)
     }
 
-    /// The payload at `path`, whose `carried` holes move out with it.
+    /// The root's payload, once the part at `path`, whose `carried` holes move out
+    /// with it, is readable.
     fn read_carrying(
         &self,
         root: Root,

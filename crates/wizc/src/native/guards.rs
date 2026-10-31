@@ -15,6 +15,7 @@ pub(super) struct ListGuard {
 }
 
 /// The unchecked list accesses of a body and the loop-region guards that license them.
+/// Native code runs a region's guards wherever it enters the region.
 pub(super) struct ListGuards {
     pub(super) regions: Vec<usize>,
     /// Indexed by region.
@@ -25,7 +26,8 @@ pub(super) struct ListGuards {
     pub(super) borrows: Vec<bool>,
 }
 
-/// An access skips its checks only inside a loop region where no native instruction invalidates its owner.
+/// An access skips its checks only inside a loop region where no native instruction invalidates its owner;
+/// instructions the VM runs leave native code, which comes back only through a guarded entry.
 pub(super) fn native_list_guards(
     body: &Body,
     program: &Program,
