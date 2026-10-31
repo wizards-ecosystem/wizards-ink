@@ -26,7 +26,8 @@ fn query() -> Option<(usize, usize)> {
     (low != 0 && low < high).then_some((low, high))
 }
 
-/// The thread's stack as `(low, high)`, above the guard glibc reports.
+/// The thread's stack as `(low, high)`, above the guard glibc reports. On the
+/// main thread glibc derives the region from `RLIMIT_STACK` at query time.
 #[cfg(target_os = "linux")]
 fn query() -> Option<(usize, usize)> {
     let mut attr = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();

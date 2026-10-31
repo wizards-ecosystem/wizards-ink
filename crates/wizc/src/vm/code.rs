@@ -298,7 +298,8 @@ pub enum Op {
     WritePath(Place, Operand),
     /// Root, target path, tuple, source path: moves one tuple-assignment leaf, leaving a hole.
     TupleWrite(Root, u32, Reg, u32, OwnershipClass),
-    /// Root, path: walks a place for its trap alone; it is taken once the call is ready to run.
+    /// Root, path: walks a place for its trap alone; it is taken once the call is ready to run,
+    /// so nothing can run in between and read the hole.
     CheckPlace(Root, u32),
     Decompose(Reg, Operand, u32),
 

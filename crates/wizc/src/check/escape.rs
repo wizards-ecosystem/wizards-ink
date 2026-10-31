@@ -318,6 +318,8 @@ impl<'budget, T: Publication> Pending<'budget, T> {
 }
 
 /// Which of `params` no closure can outlive, by index; only a closure argument asks.
+// Errs one way only, never calling an escaping parameter non-escaping. Passing one through
+// counts as escape, since that needs a call-graph fixpoint, and so does shadowing its name.
 pub fn nonescaping_params(
     request: &CompilerRequest,
     module: &ast::Module,

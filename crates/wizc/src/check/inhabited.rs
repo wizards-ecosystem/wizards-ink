@@ -98,6 +98,8 @@ fn check_slots<D: DiagnosticSlots + ?Sized>(
     storage: &[TableStorage],
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
+    // Minimal DNF is canonical for monotone functions, so iteration from false terminates.
+    // From true a cycle reads as inhabited: uninhabited both ways has another cause, not ours.
     let truth = Table::solve(budget, world, false)?;
     let bottomed_out = Table::solve(budget, world, true)?;
     for index in 0..world.structs.len() {
