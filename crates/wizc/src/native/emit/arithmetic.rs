@@ -11,8 +11,8 @@ use crate::vm::Program;
 use crate::vm::code::{Op, Reg, ScalarType};
 
 use super::{
-    EmitContext, fallback_if, load_float, load_reg, load_tag, lost_scalar_eligibility,
-    store_condition, store_float, store_reg, trap_if,
+    EmitContext, fallback_if, load_float, lost_scalar_eligibility, store_condition, store_float,
+    store_reg, trap_if,
 };
 
 #[derive(Clone, Copy)]
@@ -80,7 +80,7 @@ pub(super) fn emit_count_ones(
     start: Reg,
 ) {
     let regs = context.regs;
-    let value = load_reg(builder, regs, start);
+    let value = regs.value(builder, start);
     // A narrow signed word is sign-extended; count only its own width.
     let value = match context.kinds[start as usize] {
         Some(ScalarKind::Fixed(kind)) if kind.bits() < 64 => {
@@ -143,7 +143,7 @@ pub(super) fn emit_arithmetic_op(
             emit_numeric(builder, context, pc, dst, (src, None), numeric);
         }
         Op::Not(dst, src) => {
-            let value = load_reg(builder, regs, src);
+            let value = regs.value(builder, src);
             let value = builder.ins().icmp_imm_s(IntCC::Equal, value, 0);
             store_condition(builder, regs, dst, value);
         }
@@ -197,8 +197,8 @@ fn emit_checked_int(
     op: CheckedOp,
 ) {
     let regs = context.regs;
-    let a = load_reg(builder, regs, a);
-    let b = load_reg(builder, regs, b);
+    let a = regs.value(builder, a);
+    let b = regs.value(builder, b);
     let value = emit_checked(builder, context, pc, op, a, b);
     store_reg(builder, regs, dst, value, ScalarKind::Int);
 }
@@ -212,7 +212,7 @@ fn emit_checked_imm(
     op: CheckedOp,
 ) {
     let regs = context.regs;
-    let value = load_reg(builder, regs, src);
+    let value = regs.value(builder, src);
     let fits = |combine: fn(u64, u64) -> Option<u64>| {
         u64::try_from(immediate).ok().is_some_and(|immediate| {
             context
@@ -247,8 +247,8 @@ fn emit_div(
     remainder: bool,
 ) {
     let (lhs, rhs) = operands;
-    let lhs = load_reg(builder, context.regs, lhs);
-    let rhs = load_reg(builder, context.regs, rhs);
+    let lhs = context.regs.value(builder, lhs);
+    let rhs = context.regs.value(builder, rhs);
     emit_checked_div(builder, context, pc, dst, (lhs, rhs), remainder);
 }
 
@@ -262,7 +262,7 @@ fn emit_div_imm(
 ) {
     let EmitContext { regs, sign, .. } = context;
     let (src, immediate) = operand;
-    let lhs = load_reg(builder, regs, src);
+    let lhs = regs.value(builder, src);
     let magnitude = immediate.unsigned_abs();
     if magnitude.is_power_of_two() {
         let mask = builder.ins().iconst(types::I64, (magnitude - 1) as i64);
@@ -308,7 +308,7 @@ fn emit_int_negate(
     src: Reg,
 ) {
     let regs = context.regs;
-    let value = load_reg(builder, regs, src);
+    let value = regs.value(builder, src);
     let minimum = builder.ins().iconst(types::I64, i64::MIN);
     let overflow = builder.ins().icmp(IntCC::Equal, value, minimum);
     trap_if(builder, context, overflow, pc, NativeTrapKind::NegOverflow);
@@ -374,8 +374,8 @@ fn emit_numeric(
         }
         NumKind::Int(kind) => kind,
     };
-    let lhs = load_reg(builder, regs, a);
-    let rhs = b.map(|operand| load_reg(builder, regs, operand));
+    let lhs = regs.value(builder, a);
+    let rhs = b.map(|operand| regs.value(builder, operand));
     let rhs = || rhs.expect("a binary operand");
     let wide = kind.bits() == 64;
     let mut outside = None;
@@ -488,8 +488,8 @@ fn emit_equality(
                 b,
             );
         }
-        let a = load_reg(builder, regs, a);
-        let b = load_reg(builder, regs, b);
+        let a = regs.value(builder, a);
+        let b = regs.value(builder, b);
         return builder.ins().icmp(
             if negated {
                 IntCC::NotEqual
@@ -500,8 +500,8 @@ fn emit_equality(
             b,
         );
     }
-    let a_tag = load_tag(builder, regs, a);
-    let b_tag = load_tag(builder, regs, b);
+    let a_tag = regs.tag(builder, a);
+    let b_tag = regs.tag(builder, b);
     let matching = builder.ins().icmp(IntCC::Equal, a_tag, b_tag);
     let mut scalar = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_INT);
     for tag in [SLOT_FLOAT, SLOT_BOOL, SLOT_UNIT] {
@@ -535,8 +535,8 @@ fn emit_equality(
     builder.ins().jump(joined, &value);
 
     builder.switch_to_block(integers);
-    let a = load_reg(builder, regs, a);
-    let b = load_reg(builder, regs, b);
+    let a = regs.value(builder, a);
+    let b = regs.value(builder, b);
     let value = builder.ins().icmp(
         if negated {
             IntCC::NotEqual
@@ -628,7 +628,7 @@ fn emit_raw(
         FloatKind::F64 => (types::F64, types::I64),
     };
     let load = |builder: &mut FunctionBuilder<'_>, reg: Reg| {
-        let bits = load_reg(builder, regs, reg);
+        let bits = regs.value(builder, reg);
         let bits = if word == types::I64 {
             bits
         } else {
@@ -694,8 +694,8 @@ fn emit_ordering(
     let kind = kinds[a as usize];
     match kind {
         Some(ScalarKind::Int) => {
-            let a = load_reg(builder, regs, a);
-            let b = load_reg(builder, regs, b);
+            let a = regs.value(builder, a);
+            let b = regs.value(builder, b);
             return builder.ins().icmp(integer, a, b);
         }
         Some(ScalarKind::Float) => {
@@ -704,8 +704,8 @@ fn emit_ordering(
             return builder.ins().fcmp(float, a, b);
         }
         Some(ScalarKind::Fixed(kind)) => {
-            let a = load_reg(builder, regs, a);
-            let b = load_reg(builder, regs, b);
+            let a = regs.value(builder, a);
+            let b = regs.value(builder, b);
             let condition = if kind.signed() {
                 integer
             } else {
@@ -715,8 +715,8 @@ fn emit_ordering(
         }
         _ => {}
     }
-    let a_tag = load_tag(builder, regs, a);
-    let b_tag = load_tag(builder, regs, b);
+    let a_tag = regs.tag(builder, a);
+    let b_tag = regs.tag(builder, b);
     let different = builder.ins().icmp(IntCC::NotEqual, a_tag, b_tag);
     let integer_tag = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_INT);
     let float_tag = builder.ins().icmp_imm_s(IntCC::Equal, a_tag, SLOT_FLOAT);
@@ -739,8 +739,8 @@ fn emit_ordering(
     builder.ins().jump(joined, &value);
 
     builder.switch_to_block(integers);
-    let a = load_reg(builder, regs, a);
-    let b = load_reg(builder, regs, b);
+    let a = regs.value(builder, a);
+    let b = regs.value(builder, b);
     let value = builder.ins().icmp(integer, a, b);
     let value = [value.into()];
     builder.ins().jump(joined, &value);

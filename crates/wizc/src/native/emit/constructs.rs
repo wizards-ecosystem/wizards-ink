@@ -16,11 +16,18 @@ use super::collections::{emit_int_list_push, resize_integer};
 use super::places::emit_scalar_shuffle;
 use super::trees::{emit_tree_construct, emit_tree_construct_schema};
 use super::{
-    EmitContext, Targets, clear_reg, emit_helper_call, emit_state_helper_call, helper_args,
-    load_reg, load_tag, lost_scalar_eligibility, store_tagged,
+    EmitContext, Targets, emit_helper_call, emit_state_helper_call, helper_args,
+    lost_scalar_eligibility,
 };
 
 #[derive(Clone, Copy)]
+struct StructCall {
+    dst: Reg,
+    start: Reg,
+    count: u32,
+    id: StructId,
+}
+
 struct PackedAppend {
     view: Value,
     view_pointer: Value,
@@ -70,7 +77,18 @@ pub(super) fn emit_call_op(
             if !context.direct
                 && let Some(fused) = context.fused_structs[pc]
             {
-                emit_fused_struct(builder, context, pc, fused, (dst, start, count, id));
+                emit_fused_struct(
+                    builder,
+                    context,
+                    pc,
+                    fused,
+                    StructCall {
+                        dst,
+                        start,
+                        count,
+                        id,
+                    },
+                );
                 return targets.continue_at(builder, pc, fused.next);
             }
             emit_struct_construct(builder, context, pc, dst, (start, count), id);
@@ -167,8 +185,8 @@ pub(super) fn emit_fused_tree_wrapper(
         fused.count,
         fused.schema,
     );
-    clear_reg(builder, regs, fused.inner_dst);
-    clear_reg(builder, regs, fused.intermediate);
+    regs.clear(builder, fused.inner_dst);
+    regs.clear(builder, fused.intermediate);
     let continuation = targets
         .get(pc, pc + 3)
         .ok_or_else(|| format!("fused aggregate at {pc} falls off the end of its body"))?;
@@ -189,12 +207,8 @@ pub(super) fn emit_fused_pair(
         helpers,
         ..
     } = context;
-    let encode = |kind| match kind {
-        PackedKind::Struct(id) => (0_i64, id.0 as i64, 0_i64),
-        PackedKind::Enum(id, variant) => (1_i64, id.0 as i64, variant as i64),
-    };
-    let (first_tag, first_id, first_variant) = encode(fused.first);
-    let (second_tag, second_id, second_variant) = encode(fused.second);
+    let (first_tag, first_id, first_variant) = encode_packed_kind(fused.first);
+    let (second_tag, second_id, second_variant) = encode_packed_kind(fused.second);
     let args = helper_args(
         builder,
         state,
@@ -221,7 +235,7 @@ pub(super) fn emit_fused_pair(
     let candidate = builder.create_block();
     let fast = builder.create_block();
     let joined = builder.create_block();
-    let tag = load_tag(builder, regs, fused.source);
+    let tag = regs.tag(builder, fused.source);
     let packed = builder
         .ins()
         .icmp_imm_s(IntCC::Equal, tag, SLOT_PACKED_OBJECT);
@@ -230,16 +244,7 @@ pub(super) fn emit_fused_pair(
     let view = emit_pair_room_check(builder, context, candidate, fused, (fast, slow));
 
     builder.switch_to_block(fast);
-    emit_pair_append(
-        builder,
-        context,
-        fused,
-        view,
-        [
-            (first_tag, first_id, first_variant),
-            (second_tag, second_id, second_variant),
-        ],
-    );
+    emit_pair_append(builder, context, fused, view);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
@@ -262,7 +267,12 @@ fn emit_fused_struct(
     context: EmitContext<'_>,
     pc: usize,
     fused: FusedStruct,
-    (dst, start, count, id): (Reg, Reg, u32, StructId),
+    StructCall {
+        dst,
+        start,
+        count,
+        id,
+    }: StructCall,
 ) {
     debug_assert_eq!(fused.construct, dst);
     debug_assert_eq!(fused.start, start);
@@ -324,6 +334,13 @@ fn emit_struct_construct(
     );
 }
 
+fn encode_packed_kind(kind: PackedKind) -> (i64, i64, i64) {
+    match kind {
+        PackedKind::Struct(id) => (0_i64, id.0 as i64, 0_i64),
+        PackedKind::Enum(id, variant) => (1_i64, id.0 as i64, variant as i64),
+    }
+}
+
 fn emit_pair_room_check(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -333,7 +350,7 @@ fn emit_pair_room_check(
 ) -> PackedAppend {
     let EmitContext { state, regs, .. } = context;
     builder.switch_to_block(candidate);
-    let view = load_reg(builder, regs, fused.source);
+    let view = regs.value(builder, fused.source);
     let pointer = builder.func.dfg.value_type(state);
     let view_pointer = resize_integer(builder, view, pointer);
     let len = builder
@@ -375,11 +392,9 @@ fn emit_pair_append(
     context: EmitContext<'_>,
     fused: FusedAggregatePair,
     append: PackedAppend,
-    [
-        (first_tag, first_id, first_variant),
-        (second_tag, second_id, second_variant),
-    ]: [(i64, i64, i64); 2],
 ) {
+    let (first_tag, first_id, first_variant) = encode_packed_kind(fused.first);
+    let (second_tag, second_id, second_variant) = encode_packed_kind(fused.second);
     let EmitContext { state, regs, .. } = context;
     let PackedAppend {
         view,
@@ -428,9 +443,9 @@ fn emit_pair_append(
     builder
         .ins()
         .store(MemFlagsData::trusted(), dirty, view_pointer, VIEW_DIRTY);
-    clear_reg(builder, regs, fused.source);
-    clear_reg(builder, regs, fused.first_dst);
-    clear_reg(builder, regs, fused.intermediate);
+    regs.clear(builder, fused.source);
+    regs.clear(builder, fused.first_dst);
+    regs.clear(builder, fused.intermediate);
     let packed = builder.ins().iconst(types::I64, SLOT_PACKED_OBJECT);
-    store_tagged(builder, regs, fused.final_dst, view, packed);
+    regs.set(builder, fused.final_dst, view, packed);
 }

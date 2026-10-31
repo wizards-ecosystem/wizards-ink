@@ -22,7 +22,7 @@ use super::dataflow::unique_reaching_assignment;
 use super::eligibility::{DirectParameterKind, field_path, list_index};
 use super::emit::{
     EmitContext, Targets, direct_scalar_kind_at, emit_int_list_guard, emit_op, emit_vm_fallback,
-    load_reg, store_exit, store_tagged,
+    store_exit,
 };
 use super::fusion::{
     DirectGuardedReturn, FusedAggregatePair, FusedStruct, FusedTreeWrapper, fused_aggregate_pairs,
@@ -886,8 +886,8 @@ fn emit_resume_entries(
                 && let Some(kind) = direct_scalar_kind_at(emit, pc, reg)
             {
                 let tag = builder.ins().iconst(types::I64, kind.tag());
-                let value = load_reg(builder, regs, reg);
-                store_tagged(builder, regs, reg, value, tag);
+                let value = regs.value(builder, reg);
+                regs.set(builder, reg, value, tag);
             }
         }
         if guarded_entries[pc] {

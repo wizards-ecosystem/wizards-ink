@@ -18,8 +18,7 @@ use super::trees::{
     direct_scalar_kind_at, emit_field_path_helper, emit_tree_field_is_scalar, emit_tree_project,
 };
 use super::{
-    EmitContext, Targets, clear_reg, emit_state_helper_call, fallback_if, load_reg, load_tag,
-    lost_scalar_eligibility, store_reg, store_tagged,
+    EmitContext, Targets, emit_state_helper_call, fallback_if, lost_scalar_eligibility, store_reg,
 };
 
 pub(super) fn emit_place_op(
@@ -200,14 +199,14 @@ fn copy_reg(
         return;
     }
     if let Some(kind) = kind {
-        let value = load_reg(builder, regs, src);
+        let value = regs.value(builder, src);
         if take {
-            clear_reg(builder, regs, src);
+            regs.clear(builder, src);
         }
         store_reg(builder, regs, dst, value, kind);
         return;
     }
-    let tag = load_tag(builder, regs, src);
+    let tag = regs.tag(builder, src);
     let uninitialized = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_UNINIT);
     let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
     let unsupported = builder.ins().bor(uninitialized, opaque);
@@ -264,11 +263,11 @@ fn copy_reg(
         builder.ins().bor(unsupported, borrowed)
     };
     fallback_if(builder, regs, unsupported, exit, pc);
-    let value = load_reg(builder, regs, src);
+    let value = regs.value(builder, src);
     if take {
-        clear_reg(builder, regs, src);
+        regs.clear(builder, src);
     }
-    store_tagged(builder, regs, dst, value, tag);
+    regs.set(builder, dst, value, tag);
 }
 
 fn emit_borrow_load(
@@ -284,8 +283,8 @@ fn emit_borrow_load(
     if kinds[src as usize].is_some() {
         copy_reg(builder, context, pc, dst, src, false);
     } else if context.guarded_borrows[pc] {
-        let view = load_reg(builder, regs, src);
-        let tag = load_tag(builder, regs, src);
+        let view = regs.value(builder, src);
+        let tag = regs.tag(builder, src);
         let shared = builder
             .ins()
             .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
@@ -294,7 +293,7 @@ fn emit_borrow_load(
             .iconst(types::I64, SLOT_SHARED_INT_LIST_BORROWED);
         let borrowed = builder.ins().iconst(types::I64, SLOT_INT_LIST_BORROWED);
         let borrowed = builder.ins().select(shared, shared_borrowed, borrowed);
-        store_tagged(builder, regs, dst, view, borrowed);
+        regs.set(builder, dst, view, borrowed);
     } else {
         borrow_reg(builder, regs, exit, pc, dst, src);
     }
@@ -359,7 +358,7 @@ fn emit_field_load(
         emit_field_path_helper(builder, context, pc, dst, src, path, mode);
         return Ok(());
     };
-    let source_tag = load_tag(builder, regs, src);
+    let source_tag = regs.tag(builder, src);
     let tree = builder
         .ins()
         .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_OBJECT);
@@ -379,7 +378,7 @@ fn emit_field_load(
         let tagged = builder.create_block();
         builder.ins().brif(tree, tagged, &[], slow, &[]);
         builder.switch_to_block(tagged);
-        let handle = load_reg(builder, regs, src);
+        let handle = regs.value(builder, src);
         let scalar = emit_tree_field_is_scalar(builder, context, handle, *field, &scalar_schemas);
         builder.ins().brif(scalar, slow, &[], fast, &[]);
     } else {
@@ -406,7 +405,7 @@ fn emit_cloning_copy(
     let cloned = builder.create_block();
     let scalar = builder.create_block();
     let joined = builder.create_block();
-    let tag = load_tag(builder, regs, src);
+    let tag = regs.tag(builder, src);
     let scalar_tag = builder.ins().iadd_imm_s(tag, -SLOT_INT);
     let scalar_source = builder
         .ins()
@@ -415,7 +414,7 @@ fn emit_cloning_copy(
         .ins()
         .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
     let direct_source = builder.ins().bor(scalar_source, tree_source);
-    let dst_tag = load_tag(builder, regs, dst);
+    let dst_tag = regs.tag(builder, dst);
     let generic_object = builder.ins().icmp_imm_s(IntCC::Equal, dst_tag, SLOT_OBJECT);
     let int_list = builder
         .ins()
@@ -440,8 +439,8 @@ fn emit_cloning_copy(
     builder.ins().brif(direct_source, scalar, &[], cloned, &[]);
 
     builder.switch_to_block(scalar);
-    let value = load_reg(builder, regs, src);
-    store_tagged(builder, regs, dst, value, tag);
+    let value = regs.value(builder, src);
+    regs.set(builder, dst, value, tag);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(cloned);

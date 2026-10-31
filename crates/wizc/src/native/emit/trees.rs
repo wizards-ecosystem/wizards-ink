@@ -20,8 +20,7 @@ use crate::vm::code::{BodyId, Callee, Mode as OperandMode, Op, Operand, Place, R
 
 use super::collections::resize_integer;
 use super::{
-    EmitContext, clear_reg, emit_helper_call, emit_register_helper_call, emit_state_helper_call,
-    load_reg, load_tag, store_reg, store_tagged,
+    EmitContext, emit_helper_call, emit_register_helper_call, emit_state_helper_call, store_reg,
 };
 
 pub(crate) fn direct_static_tree_body(
@@ -72,7 +71,7 @@ pub(super) fn emit_tree_project(
     src: Reg,
     field: u32,
 ) {
-    let handle = load_reg(builder, context.regs, src);
+    let handle = context.regs.value(builder, src);
     let result_kind = context.body.scalar_results[pc].map(ScalarKind::from);
     let projected_tag = result_kind.map_or(SLOT_TREE_OBJECT, ScalarKind::tag);
     if field != 0 || result_kind.is_some() {
@@ -82,7 +81,7 @@ pub(super) fn emit_tree_project(
             .ins()
             .load(types::I64, MemFlagsData::trusted(), field_pointer, 0);
         let tag = builder.ins().iconst(types::I64, projected_tag);
-        store_tagged(builder, context.regs, dst, value, tag);
+        context.regs.set(builder, dst, value, tag);
         return;
     }
     let nested_candidates = context
@@ -126,7 +125,7 @@ pub(super) fn emit_tree_project(
     let nested = builder.ins().ishl_imm_u(nested, 32);
     let value = builder.ins().bor(root, nested);
     let tag = builder.ins().iconst(types::I64, SLOT_TREE_OBJECT);
-    store_tagged(builder, context.regs, dst, value, tag);
+    context.regs.set(builder, dst, value, tag);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(project_field);
@@ -136,7 +135,7 @@ pub(super) fn emit_tree_project(
         .ins()
         .load(types::I64, MemFlagsData::trusted(), field_pointer, 0);
     let tag = builder.ins().iconst(types::I64, projected_tag);
-    store_tagged(builder, context.regs, dst, value, tag);
+    context.regs.set(builder, dst, value, tag);
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(joined);
 }
@@ -253,7 +252,7 @@ pub(super) fn emit_tree_construct_schema(
         {
             continue;
         }
-        let tag = load_tag(builder, regs, reg);
+        let tag = regs.tag(builder, reg);
         let field_valid = builder
             .ins()
             .icmp_imm_s(IntCC::Equal, tag, i64::from(expected));
@@ -267,13 +266,7 @@ pub(super) fn emit_tree_construct_schema(
     builder.ins().brif(fast_enough, fast, &[], slow, &[]);
 
     builder.switch_to_block(fast);
-    emit_tree_field_stores(
-        builder,
-        regs,
-        (view, field_len, next_field_len),
-        start,
-        count,
-    );
+    emit_tree_field_stores(builder, regs, view, field_len, next_field_len, start, count);
     let root = if count == 0 {
         builder.ins().iconst(types::I64, u32::MAX as i64)
     } else {
@@ -284,7 +277,7 @@ pub(super) fn emit_tree_construct_schema(
         .iconst(types::I64, ((u64::from(schema)) << 32) as i64);
     let handle = builder.ins().bor(root, schema_bits);
     let tree_tag = builder.ins().iconst(types::I64, SLOT_TREE_OBJECT);
-    store_tagged(builder, regs, dst, handle, tree_tag);
+    regs.set(builder, dst, handle, tree_tag);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
@@ -305,14 +298,14 @@ pub(crate) fn emit_direct_predicate(
     match predicate {
         DirectPredicate::ScalarEq { param, value } => {
             let source = start + param;
-            let source_value = load_reg(builder, regs, source);
+            let source_value = regs.value(builder, source);
             let same_value = builder
                 .ins()
                 .icmp_imm_s(IntCC::Equal, source_value, value.bits());
             if direct_scalar_kind_at(context, pc, source) == Some(value.kind()) {
                 return same_value;
             }
-            let source_tag = load_tag(builder, regs, source);
+            let source_tag = regs.tag(builder, source);
             let same_tag = builder
                 .ins()
                 .icmp_imm_s(IntCC::Equal, source_tag, value.kind().tag());
@@ -320,7 +313,7 @@ pub(crate) fn emit_direct_predicate(
         }
         DirectPredicate::Variant { param, id, variant } => {
             let source = start + param;
-            let tag = load_tag(builder, regs, source);
+            let tag = regs.tag(builder, source);
             let owned = builder
                 .ins()
                 .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
@@ -337,7 +330,7 @@ pub(crate) fn emit_direct_predicate(
                 .brif(tree, read_schema, &[], joined, &[not_tree.into()]);
 
             builder.switch_to_block(read_schema);
-            let handle = load_reg(builder, regs, source);
+            let handle = regs.value(builder, source);
             let matches = emit_tree_variant_match(builder, context, handle, id, variant);
             builder.ins().jump(joined, &[matches.into()]);
 
@@ -438,7 +431,7 @@ pub(super) fn emit_is_variant(
     variant: u32,
 ) {
     let regs = context.regs;
-    let source_tag = load_tag(builder, regs, src);
+    let source_tag = regs.tag(builder, src);
     let owned = builder
         .ins()
         .icmp_imm_s(IntCC::Equal, source_tag, SLOT_TREE_OBJECT);
@@ -476,7 +469,7 @@ pub(super) fn emit_tree_is_variant(
     id: EnumId,
     variant: u32,
 ) {
-    let handle = load_reg(builder, context.regs, src);
+    let handle = context.regs.value(builder, src);
     let matches = emit_tree_variant_match(builder, context, handle, id, variant);
     let matches = builder.ins().uextend(types::I64, matches);
     store_reg(builder, context.regs, dst, matches, ScalarKind::Bool);
@@ -520,7 +513,9 @@ fn tree_field_pointer(
 fn emit_tree_field_stores(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
-    (view, field_len, next_field_len): (Value, Value, Value),
+    view: Value,
+    field_len: Value,
+    next_field_len: Value,
     start: Reg,
     count: u32,
 ) {
@@ -533,7 +528,7 @@ fn emit_tree_field_stores(
         let index = resize_integer(builder, index, pointer);
         let byte_offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
         let field = builder.ins().iadd(fields, byte_offset);
-        let value = load_reg(builder, regs, reg);
+        let value = regs.value(builder, reg);
         builder
             .ins()
             .store(MemFlagsData::trusted(), value, field, 0);
@@ -545,7 +540,7 @@ fn emit_tree_field_stores(
         TREE_FIELD_LEN,
     );
     for reg in start..start + count {
-        clear_reg(builder, regs, reg);
+        regs.clear(builder, reg);
     }
 }
 

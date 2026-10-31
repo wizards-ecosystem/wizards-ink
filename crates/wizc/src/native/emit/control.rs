@@ -10,7 +10,7 @@ use crate::vm::code::Reg;
 
 use super::arithmetic::{CheckedOp, emit_checked};
 use super::trees::direct_scalar_kind_at;
-use super::{EmitContext, Targets, load_reg, load_tag, store_exit, store_reg};
+use super::{EmitContext, Targets, store_exit, store_reg};
 
 pub(super) fn emit_jump(
     builder: &mut FunctionBuilder<'_>,
@@ -49,7 +49,7 @@ pub(super) fn emit_condition_branch(
     let fallthrough = targets
         .get(pc, pc + 1)
         .ok_or_else(|| format!("branch {pc} falls off the end of its body"))?;
-    let value = load_reg(builder, regs, reg);
+    let value = regs.value(builder, reg);
     let taken = builder.ins().icmp_imm_s(condition, value, 0);
     builder.ins().brif(taken, target, &[], fallthrough, &[]);
     Ok(())
@@ -63,8 +63,8 @@ pub(super) fn emit_int_limit_branch(
     (value, limit): (Reg, Reg),
     target: u32,
 ) -> Result<(), String> {
-    let value = load_reg(builder, regs, value);
-    let limit = load_reg(builder, regs, limit);
+    let value = regs.value(builder, value);
+    let limit = regs.value(builder, limit);
     let taken = builder
         .ins()
         .icmp(IntCC::SignedGreaterThanOrEqual, value, limit);
@@ -86,7 +86,7 @@ pub(super) fn emit_increment(
     target: u32,
 ) -> Result<(), String> {
     let EmitContext { regs, exit, .. } = context;
-    let value = load_reg(builder, regs, reg);
+    let value = regs.value(builder, reg);
     let value = if context.guards.step_fits(pc, reg) {
         builder.ins().iadd_imm_s(value, 1)
     } else {
@@ -112,7 +112,7 @@ pub(super) fn emit_finish_return(
     reg: Reg,
 ) {
     let EmitContext { regs, exit, .. } = context;
-    let value = load_reg(builder, regs, reg);
+    let value = regs.value(builder, reg);
 
     regs.spill_return(builder, &context.spill_at[pc], context.body.param_count());
     regs.spill_fuel(builder, exit);
@@ -121,7 +121,7 @@ pub(super) fn emit_finish_return(
     store_exit(builder, exit, EXIT_TRAP, zero);
     let pc = builder.ins().iconst(types::I32, pc as i64);
     store_exit(builder, exit, EXIT_PC, pc);
-    let kind = load_tag(builder, regs, reg);
+    let kind = regs.tag(builder, reg);
     let kind = builder.ins().ireduce(types::I32, kind);
     store_exit(builder, exit, EXIT_KIND, kind);
     let status = builder.ins().iconst(types::I32, STATUS_FINISHED as i64);
@@ -188,8 +188,8 @@ pub(super) fn emit_direct_return(
     let EmitContext {
         regs, exit, body, ..
     } = context;
-    let value = load_reg(builder, regs, reg);
-    let tag = load_tag(builder, regs, reg);
+    let value = regs.value(builder, reg);
+    let tag = regs.tag(builder, reg);
     let deliverable = match (
         body.result_scalar,
         context.tree_results[regs.body_id.0 as usize],
@@ -213,7 +213,7 @@ pub(super) fn emit_direct_return(
         {
             continue;
         }
-        let tag = load_tag(builder, regs, other);
+        let tag = regs.tag(builder, other);
         let owns = emit_owns_heap_value(builder, tag);
         regs.handoff_if(builder, owns, exit, pc);
     }

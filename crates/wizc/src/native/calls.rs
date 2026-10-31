@@ -6,8 +6,8 @@ use crate::vm::code::{BodyId, Reg};
 use super::aggregates::TreeAggregate;
 use super::eligibility::DirectParameterKind;
 use super::emit::{
-    EmitContext, clear_reg, direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate,
-    fallback_if, load_reg, load_tag, store_exit, store_tagged,
+    EmitContext, direct_scalar_kind_at, direct_static_tree_body, emit_direct_predicate,
+    fallback_if, store_exit,
 };
 use super::fusion::{DirectConstant, DirectGuardedReturn};
 use super::registers::NativeRegisters;
@@ -67,7 +67,7 @@ pub(super) fn emit_call(
     let fueled = builder
         .ins()
         .icmp_imm_u(IntCC::UnsignedGreaterThan, fuel, 1);
-    let dst_tag = load_tag(builder, regs, dst);
+    let dst_tag = regs.tag(builder, dst);
     let dst_owns = emit_owns_heap_value(builder, dst_tag);
     let dst_free = builder.ins().icmp_imm_s(IntCC::Equal, dst_owns, 0);
     let floor = builder
@@ -94,14 +94,14 @@ pub(super) fn emit_call(
     let mut arguments = vec![state, remaining, allowance];
     for (offset, kind) in kinds.iter().enumerate() {
         let source = start + offset as Reg;
-        arguments.push(load_reg(builder, regs, source));
+        arguments.push(regs.value(builder, source));
         if *kind == DirectParameterKind::Tagged {
-            arguments.push(load_tag(builder, regs, source));
+            arguments.push(regs.tag(builder, source));
         }
     }
     arguments.extend([window, exit]);
     for reg in start..start + count {
-        clear_reg(builder, regs, reg);
+        regs.clear(builder, reg);
     }
     let callee =
         context.direct_functions[target.0 as usize].expect("a direct body has a direct call entry");
@@ -132,7 +132,7 @@ pub(super) fn emit_call(
         (None, true) => builder.ins().iconst(types::I64, SLOT_TREE_OBJECT),
         (None, false) => tag,
     };
-    store_tagged(builder, regs, dst, value, tag);
+    regs.set(builder, dst, value, tag);
     regs.set_fuel(builder, left);
     builder.ins().jump(continuation, &[]);
 }
@@ -172,11 +172,11 @@ fn emit_argument_checks(
             DirectParameterKind::Scalar(kind)
                 if direct_scalar_kind_at(context, pc, source) != Some(kind) =>
             {
-                let tag = load_tag(builder, regs, source);
+                let tag = regs.tag(builder, source);
                 builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag())
             }
             DirectParameterKind::Tree => {
-                let tag = load_tag(builder, regs, source);
+                let tag = regs.tag(builder, source);
                 let owned = builder
                     .ins()
                     .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
@@ -186,7 +186,7 @@ fn emit_argument_checks(
                 builder.ins().bor(owned, borrowed)
             }
             DirectParameterKind::Tagged => {
-                let tag = load_tag(builder, regs, source);
+                let tag = regs.tag(builder, source);
                 let supported = builder.ins().icmp_imm_s(IntCC::NotEqual, tag, SLOT_OPAQUE);
                 let initialized = builder.ins().icmp_imm_s(IntCC::NotEqual, tag, SLOT_UNINIT);
                 builder.ins().band(supported, initialized)
@@ -262,7 +262,7 @@ fn emit_guarded_returns(
         if *kind != DirectParameterKind::Tagged {
             continue;
         }
-        let tag = load_tag(builder, regs, start + offset as Reg);
+        let tag = regs.tag(builder, start + offset as Reg);
         let clears = emit_tag_in(builder, tag, &CLEARED_TAGS);
         cleared = Some(match cleared {
             Some(all) => builder.ins().band(all, clears),
@@ -282,11 +282,11 @@ fn emit_guarded_returns(
             builder.switch_to_block(inline);
         }
         for reg in start..start + count {
-            clear_reg(builder, regs, reg);
+            regs.clear(builder, reg);
         }
         let value = builder.ins().iconst(types::I64, value);
         let tag = builder.ins().iconst(types::I64, tag);
-        store_tagged(builder, regs, dst, value, tag);
+        regs.set(builder, dst, value, tag);
         regs.set_fuel(builder, remaining);
         builder.ins().jump(continuation, &[]);
         builder.switch_to_block(next_summary);

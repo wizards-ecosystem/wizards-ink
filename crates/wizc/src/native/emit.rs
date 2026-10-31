@@ -183,36 +183,6 @@ pub(super) fn fallback_if(
     exit_if(builder, regs, condition, exit, pc, STATUS_VM_FALLBACK);
 }
 
-pub(super) fn load_reg(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    reg: Reg,
-) -> Value {
-    regs.value(builder, reg)
-}
-
-pub(super) fn load_tag(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    reg: Reg,
-) -> Value {
-    regs.tag(builder, reg)
-}
-
-pub(super) fn store_tagged(
-    builder: &mut FunctionBuilder<'_>,
-    regs: &NativeRegisters,
-    reg: Reg,
-    value: Value,
-    tag: Value,
-) {
-    regs.set(builder, reg, value, tag);
-}
-
-pub(super) fn clear_reg(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) {
-    regs.clear(builder, reg);
-}
-
 pub(super) fn store_exit(
     builder: &mut FunctionBuilder<'_>,
     exit: Value,
@@ -398,7 +368,7 @@ fn store_reg(
     kind: ScalarKind,
 ) {
     let tag = builder.ins().iconst(types::I64, kind.tag());
-    store_tagged(builder, regs, reg, value, tag);
+    regs.set(builder, reg, value, tag);
 }
 
 fn helper_args(builder: &mut FunctionBuilder<'_>, state: Value, operands: &[i64]) -> Vec<Value> {
@@ -489,7 +459,7 @@ fn trap_if(
 }
 
 fn load_float(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: Reg) -> Value {
-    let bits = load_reg(builder, regs, reg);
+    let bits = regs.value(builder, reg);
     builder.ins().bitcast(types::F64, MemFlagsData::new(), bits)
 }
 
