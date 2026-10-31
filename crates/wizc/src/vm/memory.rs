@@ -71,8 +71,8 @@ impl OwnershipFlow {
             .partition_point(|start| *start <= pc)
             .saturating_sub(1);
         let mut state = self.states[block].clone();
-        for at in self.starts[block]..pc {
-            Self::step(program, body, at, &mut state);
+        for earlier in self.starts[block]..pc {
+            Self::step(program, body, earlier, &mut state);
         }
         state
     }

@@ -27,9 +27,9 @@ impl Layout {
             .after
             .iter()
             .map(|releases| {
-                let at = next;
+                let placed = next;
                 next += 1 + releases.len() as u32;
-                at
+                placed
             })
             .collect();
         let edge_at = plan
@@ -37,9 +37,9 @@ impl Layout {
             .iter()
             .map(|edges| {
                 (!edges.is_empty()).then(|| {
-                    let at = next;
+                    let placed = next;
                     next += edges.len() as u32 + 1;
-                    at
+                    placed
                 })
             })
             .collect();

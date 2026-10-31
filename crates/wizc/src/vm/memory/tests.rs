@@ -292,7 +292,7 @@ fn cleanup_callback_scratch_is_not_an_owner_to_release() {
     };
     program.cleanups.push(CleanupPlan {
         retiring: None,
-        entries: vec![super::super::code::CleanupDrop {
+        entries: vec![crate::vm::code::CleanupDrop {
             slot: 0,
             moved: Vec::new(),
         }],
@@ -331,7 +331,7 @@ fn ownership_flow_keeps_only_block_entries_and_replays_moves_and_cleanup() {
     program.cleanups.push(CleanupPlan {
         retiring: None,
         vacancies: Vec::new(),
-        entries: vec![super::super::code::CleanupDrop {
+        entries: vec![crate::vm::code::CleanupDrop {
             slot: 1,
             moved: Vec::new(),
         }],
@@ -722,7 +722,7 @@ fn call_argument_borrowing_refuses_owner_changes_and_unknown_intervals() {
             0,
             0,
         )],
-        vec![Op::CallDefault(4, super::super::code::BodyId(0))],
+        vec![Op::CallDefault(4, crate::vm::code::BodyId(0))],
         vec![Op::JumpIfFalse(0, 2)],
     ] {
         let mut program = argument_program(between);
@@ -857,7 +857,7 @@ fn call_argument_borrowing_checks_the_complete_call_boundary() {
             1
         ];
         program.paths.push(Vec::new());
-        program.writebacks.push(vec![super::super::code::Writeback {
+        program.writebacks.push(vec![crate::vm::code::Writeback {
             param: 0,
             ownership: crate::vm::code::OwnershipClass::Counted,
             source: crate::vm::code::Operand {

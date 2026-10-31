@@ -90,27 +90,27 @@ pub(super) fn solve_liveness(
     loop {
         let mut changed = false;
         for pc in (0..code.len()).rev() {
-            let mut out = vec![false; registers];
+            let mut live_after = vec![false; registers];
             for successor in verify::successors(code[pc], pc + 1).into_iter().flatten() {
                 if successor < code.len() {
-                    union(&mut out, &live_in[successor]);
+                    union(&mut live_after, &live_in[successor]);
                 }
             }
 
-            let mut input = out.clone();
+            let mut live_before = live_after.clone();
             for &reg in &flows[pc].defs {
-                input[reg as usize] = false;
+                live_before[reg as usize] = false;
             }
             for &reg in &flows[pc].uses {
-                input[reg as usize] = true;
+                live_before[reg as usize] = true;
             }
 
-            if live_out[pc] != out {
-                live_out[pc] = out;
+            if live_out[pc] != live_after {
+                live_out[pc] = live_after;
                 changed = true;
             }
-            if live_in[pc] != input {
-                live_in[pc] = input;
+            if live_in[pc] != live_before {
+                live_in[pc] = live_before;
                 changed = true;
             }
         }
@@ -301,28 +301,13 @@ pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
         }
 
         Op::Call(dst, callee, start, count, writeback) => {
-            if let Callee::Value(reg) = callee {
-                flow.read(reg);
-            }
-            let writebacks = &tables.writebacks[writeback as usize];
-            for param in 0..count {
-                if !writebacks.iter().any(|writeback| writeback.param == param) {
-                    flow.read(start + param);
-                }
-            }
-            for writeback in writebacks {
-                if let Some(reg) = root_local(writeback.source.place.root) {
-                    flow.read(reg);
-                    flow.define(reg);
-                }
-                flow.read_path(&tables.paths[writeback.source.place.path as usize]);
-            }
+            read_call(&mut flow, tables, callee, (start, count), writeback);
             flow.define(dst);
         }
 
-        Op::IterElem(dst, source, at) => {
+        Op::IterElem(dst, source, cursor) => {
             flow.read(whole_local(source));
-            flow.read(at);
+            flow.read(cursor);
             flow.define(dst);
         }
         Op::Store(..) | Op::Decompose(..) | Op::ReadPath(..) => {
@@ -348,6 +333,31 @@ fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
 fn union(into: &mut [bool], from: &[bool]) {
     for (into, from) in into.iter_mut().zip(from) {
         *into |= *from;
+    }
+}
+
+fn read_call(
+    flow: &mut Flow,
+    tables: Tables<'_>,
+    callee: Callee,
+    (start, count): (Reg, u32),
+    writeback: u32,
+) {
+    if let Callee::Value(reg) = callee {
+        flow.read(reg);
+    }
+    let writebacks = &tables.writebacks[writeback as usize];
+    for param in 0..count {
+        if !writebacks.iter().any(|writeback| writeback.param == param) {
+            flow.read(start + param);
+        }
+    }
+    for writeback in writebacks {
+        if let Some(reg) = root_local(writeback.source.place.root) {
+            flow.read(reg);
+            flow.define(reg);
+        }
+        flow.read_path(&tables.paths[writeback.source.place.path as usize]);
     }
 }
 

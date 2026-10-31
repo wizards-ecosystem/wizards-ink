@@ -68,16 +68,16 @@ pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32
     let Some(original) = continuations(body, mapping) else {
         return false;
     };
-    for (pc, &at) in mapping.iter().enumerate() {
-        let at = at as usize;
-        let Some(&op) = body.code.get(at) else {
+    for (pc, &new_pc) in mapping.iter().enumerate() {
+        let new_pc = new_pc as usize;
+        let Some(&op) = body.code.get(new_pc) else {
             return false;
         };
         if control(&original, op).is_none_or(|after| !same(before.code[pc], after))
-            || body.spans[at] != before.spans[pc]
-            || body.scalar_results[at] != before.scalars[pc]
-            || body.result_ownership[at] != before.ownership[pc]
-            || body.unwind[at] != before.unwind[pc]
+            || body.spans[new_pc] != before.spans[pc]
+            || body.scalar_results[new_pc] != before.scalars[pc]
+            || body.result_ownership[new_pc] != before.ownership[pc]
+            || body.unwind[new_pc] != before.unwind[pc]
         {
             return false;
         }
@@ -86,7 +86,7 @@ pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32
                 .failure_metadata
                 .as_ref()
                 .expect("failure metadata on a probed body")
-                .instructions[at]
+                .instructions[new_pc]
                 != probes[pc]
         {
             return false;
@@ -94,21 +94,21 @@ pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32
         if !matches!(
             op,
             Op::Jump(_) | Op::IncrementInt(..) | Op::Return(_) | Op::Panic(_) | Op::Unreachable
-        ) && original[at + 1] != pc + 1
+        ) && original[new_pc + 1] != pc + 1
         {
             return false;
         }
     }
-    for (at, &continuation) in original.iter().enumerate().take(body.code.len()) {
-        if mapping.binary_search(&(at as u32)).is_ok() {
+    for (new_pc, &continuation) in original.iter().enumerate().take(body.code.len()) {
+        if mapping.binary_search(&(new_pc as u32)).is_ok() {
             continue;
         }
         if continuation >= length {
             return false;
         }
-        if body.unwind[at] != before.unwind[continuation]
-            || body.scalar_results[at].is_some()
-            || body.result_ownership[at] != OwnershipClass::None
+        if body.unwind[new_pc] != before.unwind[continuation]
+            || body.scalar_results[new_pc].is_some()
+            || body.result_ownership[new_pc] != OwnershipClass::None
         {
             return false;
         }
@@ -117,7 +117,7 @@ pub(super) fn insertion(body: &Body, before: BeforeInsertion<'_>, mapping: &[u32
                 .failure_metadata
                 .as_ref()
                 .expect("failure metadata on a probed body");
-            if metadata.instructions[at].iter().any(|probe| {
+            if metadata.instructions[new_pc].iter().any(|probe| {
                 probe.phase != FailureProbePhase::Boundary || !probes[continuation].contains(probe)
             }) {
                 return false;
@@ -144,18 +144,18 @@ fn mode(before: Operand, after: Operand, borrow: bool) -> bool {
 fn continuations(body: &Body, mapping: &[u32]) -> Option<Vec<usize>> {
     let mut original = vec![usize::MAX; body.code.len() + 1];
     original[body.code.len()] = mapping.len();
-    for (pc, &at) in mapping.iter().enumerate() {
-        if at as usize >= body.code.len() {
+    for (pc, &new_pc) in mapping.iter().enumerate() {
+        if new_pc as usize >= body.code.len() {
             return None;
         }
-        original[at as usize] = pc;
+        original[new_pc as usize] = pc;
     }
-    for at in (0..body.code.len()).rev() {
-        if original[at] != usize::MAX {
+    for new_pc in (0..body.code.len()).rev() {
+        if original[new_pc] != usize::MAX {
             continue;
         }
-        original[at] = match body.code[at] {
-            Op::Release(_) => original[at + 1],
+        original[new_pc] = match body.code[new_pc] {
+            Op::Release(_) => original[new_pc + 1],
             Op::Jump(target) if target as usize == body.code.len() => mapping.len(),
             Op::Jump(target) => mapping.binary_search(&target).ok()?,
             _ => return None,
