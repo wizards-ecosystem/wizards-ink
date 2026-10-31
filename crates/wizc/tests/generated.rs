@@ -63,7 +63,7 @@ impl Verdict {
     fn is_compiler_bug(&self) -> bool {
         matches!(
             self,
-            Verdict::Crashed(_) | Verdict::BackendsDisagree { .. } | Verdict::FormatterBug(_)
+            Self::Crashed(_) | Self::BackendsDisagree { .. } | Self::FormatterBug(_)
         )
     }
 }

@@ -56,21 +56,21 @@ pub enum Ty {
     Never,
     /// A type that already produced a diagnostic; unifies silently.
     Error,
-    Tuple(Vec<Ty>),
-    List(Box<Ty>),
-    Map(Box<Ty>, Box<Ty>),
-    Set(Box<Ty>),
-    Deque(Box<Ty>),
+    Tuple(Vec<Self>),
+    List(Box<Self>),
+    Map(Box<Self>, Box<Self>),
+    Set(Box<Self>),
+    Deque(Box<Self>),
     /// A min-heap; a max-heap is `Heap<Desc<T>>` ([ADR-0094]).
-    Heap(Box<Ty>),
+    Heap(Box<Self>),
     /// Parameters, result, and the authority a call may exercise.
-    Fn(Vec<Ty>, Box<Ty>, Row),
+    Fn(Vec<Self>, Box<Self>, Row),
     /// A running or finished green thread, joined for its value.
-    Task(Box<Ty>),
+    Task(Box<Self>),
     /// A channel of values between green threads.
-    Chan(Box<Ty>),
-    Struct(StructId, Vec<Ty>),
-    Enum(EnumId, Vec<Ty>),
+    Chan(Box<Self>),
+    Struct(StructId, Vec<Self>),
+    Enum(EnumId, Vec<Self>),
     Param(u32),
     Var(u32),
 }
@@ -142,40 +142,40 @@ impl Row {
 
 impl Ty {
     /// The type of an integer domain.
-    pub fn integer(kind: IntKind) -> Ty {
+    pub fn integer(kind: IntKind) -> Self {
         match kind {
-            IntKind::I64 => Ty::Int,
-            kind => Ty::Fixed(kind),
+            IntKind::I64 => Self::Int,
+            kind => Self::Fixed(kind),
         }
     }
 
     /// The integer domain this type is, if it is one.
     pub fn int_kind(&self) -> Option<IntKind> {
         match self {
-            Ty::Int => Some(IntKind::I64),
-            Ty::Fixed(kind) => Some(*kind),
+            Self::Int => Some(IntKind::I64),
+            Self::Fixed(kind) => Some(*kind),
             _ => None,
         }
     }
 
-    pub(crate) fn take(&mut self) -> Ty {
-        std::mem::replace(self, Ty::Error)
+    pub(crate) fn take(&mut self) -> Self {
+        std::mem::replace(self, Self::Error)
     }
 
-    pub fn unit() -> Ty {
-        Ty::Tuple(Vec::new())
+    pub fn unit() -> Self {
+        Self::Tuple(Vec::new())
     }
 
     pub fn is_unit(&self) -> bool {
-        matches!(self, Ty::Tuple(elems) if elems.is_empty())
+        matches!(self, Self::Tuple(elems) if elems.is_empty())
     }
 
     /// Substitutes `Param(i)` with `args[i]`, instantiating a generic signature.
-    pub fn instantiate(&self, args: &[Ty]) -> Ty {
+    pub fn instantiate(&self, args: &[Self]) -> Self {
         ordinary(walk::instantiate(self, args, &Ordinary))
     }
 
-    pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Ty, CompilerError> {
+    pub(crate) fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
         walk::copy(self, &Controlled(budget))
     }
 
@@ -187,7 +187,7 @@ impl Ty {
         effects: impl FnMut(
             crate::check::effects::EffectId,
         ) -> Result<crate::check::effects::EffectId, CompilerError>,
-    ) -> Result<Ty, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         walk::copy_rebinding(self, budget, structs, enums, rebind_row(budget, effects))
     }
 
@@ -210,13 +210,13 @@ impl Ty {
         walk::copy_prepaid(self, &Controlled(budget))
     }
 
-    pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Ty, M::Error> {
+    pub(in crate::check) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         walk::copy(self, meter)
     }
 
     pub(in crate::check) fn equal_for<M: Producer>(
         &self,
-        other: &Ty,
+        other: &Self,
         meter: &M,
     ) -> Result<bool, M::Error> {
         walk::equal(self, other, meter)
@@ -225,7 +225,7 @@ impl Ty {
     /// Equality where an error type matches anything.
     pub(in crate::check) fn agrees_for<M: Producer>(
         &self,
-        other: &Ty,
+        other: &Self,
         meter: &M,
     ) -> Result<bool, M::Error> {
         walk::agree(self, other, meter)
@@ -234,16 +234,16 @@ impl Ty {
     pub(in crate::check) fn instantiate_for<M: Producer>(
         &self,
         meter: &M,
-        args: &[Ty],
-    ) -> Result<Ty, M::Error> {
+        args: &[Self],
+    ) -> Result<Self, M::Error> {
         walk::instantiate(self, args, meter)
     }
 
     pub(crate) fn instantiate_in(
         &self,
-        args: &[Ty],
+        args: &[Self],
         budget: &dyn Budget,
-    ) -> Result<Ty, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         walk::instantiate(self, args, &Controlled(budget))
     }
 
@@ -253,12 +253,12 @@ impl Ty {
         &self,
         budget: &dyn Budget,
         mut rewrite: impl FnMut(u32) -> Result<PrepaidTy, CompilerError>,
-    ) -> Result<Ty, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         let value = walk::rebuild_nominals(
             self,
             &Controlled(budget),
             |ty| match ty {
-                Ty::Var(index) => rewrite(*index).map(walk::Rewrite::prepaid),
+                Self::Var(index) => rewrite(*index).map(walk::Rewrite::prepaid),
                 _ => Ok(walk::Rewrite::Descend(ty)),
             },
             Ok,

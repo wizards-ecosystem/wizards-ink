@@ -5,9 +5,9 @@ pub enum Datum {
     Unit,
     Bool(bool),
     Int(i64),
-    List(Vec<Datum>),
-    Tuple(Vec<Datum>),
-    Some(Box<Datum>),
+    List(Vec<Self>),
+    Tuple(Vec<Self>),
+    Some(Box<Self>),
     Resource(u32),
 }
 

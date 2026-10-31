@@ -54,8 +54,8 @@ enum Format {
 }
 
 impl Format {
-    fn of(json: bool) -> Format {
-        if json { Format::Json } else { Format::Human }
+    fn of(json: bool) -> Self {
+        if json { Self::Json } else { Self::Human }
     }
 }
 
@@ -167,8 +167,8 @@ impl From<CompilerError> for Failure {
 }
 
 impl From<project::LoadError> for Failure {
-    fn from(error: project::LoadError) -> Failure {
-        Failure::Message {
+    fn from(error: project::LoadError) -> Self {
+        Self::Message {
             code: error.code,
             message: error.message,
         }
@@ -176,8 +176,8 @@ impl From<project::LoadError> for Failure {
 }
 
 impl From<ConfigurationError> for Failure {
-    fn from(error: ConfigurationError) -> Failure {
-        Failure::Message {
+    fn from(error: ConfigurationError) -> Self {
+        Self::Message {
             code: "execution-configuration",
             message: error.to_string(),
         }

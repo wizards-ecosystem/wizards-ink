@@ -112,9 +112,9 @@ impl LoadError {
         code: &'static str,
         path: String,
         message: String,
-    ) -> Result<LoadError, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         control.poll()?;
-        Ok(LoadError {
+        Ok(Self {
             code,
             path,
             message,
@@ -122,8 +122,8 @@ impl LoadError {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn unreadable(path: &Path, error: std::io::Error) -> LoadError {
-        LoadError {
+    fn unreadable(path: &Path, error: std::io::Error) -> Self {
+        Self {
             code: "cannot-read",
             path: path.display().to_string(),
             message: format!("cannot read {}: {error}", path.display()),
@@ -134,7 +134,7 @@ impl LoadError {
         control: &CompilerControl,
         path: &Path,
         error: &std::io::Error,
-    ) -> Result<LoadError, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
         let path = identity::path_text_with_control(control, path)?;
         let reason = controlled_io_error_reason(error);
@@ -143,8 +143,8 @@ impl LoadError {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn outside_root(path: &Path, root: &Path) -> LoadError {
-        LoadError {
+    fn outside_root(path: &Path, root: &Path) -> Self {
+        Self {
             code: "outside-root",
             path: path.display().to_string(),
             message: format!(
@@ -160,7 +160,7 @@ impl LoadError {
         control: &CompilerControl,
         path: &Path,
         root: &Path,
-    ) -> Result<LoadError, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
         let path = identity::path_text_with_control(control, path)?;
         let root = identity::path_text_with_control(control, root)?;
@@ -174,8 +174,8 @@ impl LoadError {
 
     #[cfg(test)]
     #[cfg(unix)]
-    fn invalid_module_path(path: &Path) -> LoadError {
-        LoadError {
+    fn invalid_module_path(path: &Path) -> Self {
+        Self {
             code: "invalid-module-path",
             path: path.display().to_string(),
             message: format!(
@@ -188,7 +188,7 @@ impl LoadError {
     fn invalid_module_path_with_control(
         control: &CompilerControl,
         path: &Path,
-    ) -> Result<LoadError, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
         let path = identity::path_text_with_control(control, path)?;
         let message = format_owned_text(
@@ -203,7 +203,7 @@ impl LoadError {
         name: &str,
         first: &Path,
         second: &Path,
-    ) -> Result<LoadError, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
         let first = identity::path_text_with_control(control, first)?;
         let second = identity::path_text_with_control(control, second)?;
@@ -220,7 +220,7 @@ impl LoadError {
     fn no_sources_with_control(
         control: &CompilerControl,
         root: &Path,
-    ) -> Result<LoadError, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
         let root = identity::path_text_with_control(control, root)?;
         let message = format_owned_text(
@@ -234,7 +234,7 @@ impl LoadError {
     pub fn missing_buffer_with_request(
         request: &CompilerRequest,
         file: &str,
-    ) -> Result<LoadError, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         let control = request.control();
         Self::admit(control)?;
         let path = copy_owned_text(control, file)?;
@@ -495,7 +495,7 @@ pub struct ConfinedSourceRoot {
 
 #[cfg(not(target_family = "wasm"))]
 impl ConfinedSourceRoot {
-    pub fn open(root: &Path) -> Result<ConfinedSourceRoot, LoadError> {
+    pub fn open(root: &Path) -> Result<Self, LoadError> {
         let ambient_base =
             std::env::current_dir().map_err(|error| LoadError::unreadable(root, error))?;
         let named = if root.is_absolute() {
@@ -516,7 +516,7 @@ impl ConfinedSourceRoot {
                 std::io::Error::other("the confinement root is not a directory"),
             ));
         }
-        Ok(ConfinedSourceRoot {
+        Ok(Self {
             named,
             ambient_base,
             directory,

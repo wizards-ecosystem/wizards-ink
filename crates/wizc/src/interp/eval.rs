@@ -122,7 +122,7 @@ impl<'a> Interp<'a> {
         profile: ExecutionProfile,
     ) -> Result<Self, crate::interp::ExecutionError> {
         driver.begin_execution(profile)?;
-        Ok(Interp {
+        Ok(Self {
             checked,
             units,
             consts: vec![None; checked.world.consts.len()],

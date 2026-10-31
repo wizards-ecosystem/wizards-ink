@@ -65,7 +65,7 @@ enum Owned {
         failure: Option<String>,
         helper: bool,
     },
-    Group(Vec<Owned>),
+    Group(Vec<Self>),
 }
 
 impl Owned {

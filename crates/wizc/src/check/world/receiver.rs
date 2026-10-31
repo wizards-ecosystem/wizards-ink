@@ -266,7 +266,7 @@ impl UfcsCandidates {
         push_scalar(budget, values, capacity, || *id)
     }
 
-    fn append(&mut self, budget: &dyn Budget, other: &UfcsCandidates) -> Result<()> {
+    fn append(&mut self, budget: &dyn Budget, other: &Self) -> Result<()> {
         for id in &other.functions {
             push_scalar(budget, &mut self.functions, &mut self.capacities[0], || *id)?;
         }

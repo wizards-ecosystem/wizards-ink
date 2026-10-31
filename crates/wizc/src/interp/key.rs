@@ -48,7 +48,7 @@ pub struct MapKey {
 }
 
 impl MapKey {
-    pub fn of(value: &Value) -> Option<MapKey> {
+    pub fn of(value: &Value) -> Option<Self> {
         enum Source<'a> {
             Value(&'a Value),
             Node(&'a KeyArena, usize),
@@ -248,7 +248,7 @@ impl MapKey {
         }
         let root = roots.pop().expect("one root from one value");
         debug_assert!(roots.is_empty());
-        Some(MapKey {
+        Some(Self {
             arena: Rc::new(KeyArena { nodes }),
             root,
         })
@@ -348,7 +348,7 @@ impl MapKey {
         values.pop().expect("one value from one key")
     }
 
-    fn detached_at(&self, root: usize) -> MapKey {
+    fn detached_at(&self, root: usize) -> Self {
         let mut reachable = HashSet::new();
         let mut work = vec![root];
         while let Some(current) = work.pop() {
@@ -368,7 +368,7 @@ impl MapKey {
             remap.insert(old, new);
         }
         let root = remap[&root];
-        MapKey {
+        Self {
             arena: Rc::new(KeyArena { nodes }),
             root,
         }
@@ -441,7 +441,7 @@ fn remap_node(node: &KeyNode, remap: &HashMap<usize, usize>) -> KeyNode {
 }
 
 impl PartialEq for MapKey {
-    fn eq(&self, other: &MapKey) -> bool {
+    fn eq(&self, other: &Self) -> bool {
         compare_nodes(&self.arena.nodes, self.root, &other.arena.nodes, other.root)
             == Ordering::Equal
     }
@@ -450,13 +450,13 @@ impl PartialEq for MapKey {
 impl Eq for MapKey {}
 
 impl PartialOrd for MapKey {
-    fn partial_cmp(&self, other: &MapKey) -> Option<Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl Ord for MapKey {
-    fn cmp(&self, other: &MapKey) -> Ordering {
+    fn cmp(&self, other: &Self) -> Ordering {
         compare_nodes(&self.arena.nodes, self.root, &other.arena.nodes, other.root)
     }
 }
@@ -694,8 +694,8 @@ impl<'a> KeyRef<'a> {
         }
     }
 
-    pub(crate) fn child(self, root: usize) -> KeyRef<'a> {
-        KeyRef {
+    pub(crate) fn child(self, root: usize) -> Self {
+        Self {
             arena: self.arena,
             root,
         }

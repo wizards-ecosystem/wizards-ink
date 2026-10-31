@@ -188,7 +188,7 @@ pub struct Panic {
     pub module: ModuleId,
     pub span: Span,
     pub stack: Vec<StackEntry>,
-    pub suppressed: Vec<Panic>,
+    pub suppressed: Vec<Self>,
     pub(crate) unwind_module: ModuleId,
     pub(crate) unwind_span: Span,
 }

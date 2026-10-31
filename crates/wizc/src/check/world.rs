@@ -272,14 +272,14 @@ impl ValueDef {
     /// only a call site can do: every other caller wants the sole one.
     pub fn sole_fn(&self) -> Option<FnId> {
         match self {
-            ValueDef::Fns(set) if set.len() == 1 => Some(set[0]),
+            Self::Fns(set) if set.len() == 1 => Some(set[0]),
             _ => None,
         }
     }
 
     pub fn fns(&self) -> &[FnId] {
         match self {
-            ValueDef::Fns(set) => set,
+            Self::Fns(set) => set,
             _ => &[],
         }
     }

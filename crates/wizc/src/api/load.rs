@@ -471,7 +471,7 @@ impl Session {
         control.charge_work(2)?;
         request.poll()?;
         let indices = positions::module_indices(request.control(), &modules, &[], &checked)?;
-        Ok(Session {
+        Ok(Self {
             modules,
             checked,
             entry,

@@ -1286,7 +1286,7 @@ pub(super) mod globals {
             let record = RetirementPermit::new(budget, 1)?;
             let handle = RetirementPermit::new(budget, 2)?;
             let stored = record
-                .create(|| StoredLinear {
+                .create(|| Self {
                     result,
                     projection,
                     module,
@@ -1377,7 +1377,7 @@ pub(super) mod globals {
             let record = RetirementPermit::new(budget, 1)?;
             let handle = RetirementPermit::new(budget, 2)?;
             let stored = record
-                .create(|| StoredReach {
+                .create(|| Self {
                     result,
                     projection,
                     module,

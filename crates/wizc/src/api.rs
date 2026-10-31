@@ -570,7 +570,7 @@ impl Session {
     }
 
     /// Replaces a rebuilt program while retaining per-file revision stamps.
-    pub fn refresh_from(&mut self, next: Session) -> Result<(), CompilerError> {
+    pub fn refresh_from(&mut self, next: Self) -> Result<(), CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::default());
         let prepared = self.prepare_refresh_with_request(&request, next)?;
         request.try_publish()?;

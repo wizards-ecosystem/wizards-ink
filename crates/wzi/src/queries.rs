@@ -199,8 +199,8 @@ enum ProjectLoadFailure {
 }
 
 impl Service {
-    pub fn new() -> Service {
-        Service {
+    pub fn new() -> Self {
+        Self {
             programs: Vec::new(),
             buffers: Vec::new(),
             current: None,
@@ -210,27 +210,27 @@ impl Service {
     }
 
     #[cfg(test)]
-    fn with_limits(limits: ServiceLimits) -> Service {
-        Service {
+    fn with_limits(limits: ServiceLimits) -> Self {
+        Self {
             limits,
-            ..Service::new()
+            ..Self::new()
         }
     }
 
-    pub(crate) fn within(root: Arc<wizc::project::ConfinedSourceRoot>) -> Service {
-        Service {
+    pub(crate) fn within(root: Arc<wizc::project::ConfinedSourceRoot>) -> Self {
+        Self {
             root: Some(root),
-            ..Service::new()
+            ..Self::new()
         }
     }
 
     pub(crate) fn within_with_request(
         request: &CompilerRequest,
         root: &Arc<wizc::project::ConfinedSourceRoot>,
-    ) -> Result<Service, CompilerError> {
+    ) -> Result<Self, CompilerError> {
         let retirement = service_base_retirement_work(request, false, true)?;
         request.work(retirement)?;
-        Ok(Service::within(Arc::clone(root)))
+        Ok(Self::within(Arc::clone(root)))
     }
 
     pub(crate) fn retirement_work_with_request(
@@ -1037,13 +1037,13 @@ impl ProgramTarget {
         failure: ProjectLoadFailure,
     ) -> Result<Session, CompilerError> {
         match self {
-            ProgramTarget::File(file) => match confined {
+            Self::File(file) => match confined {
                 Some(root) => {
                     Session::open_confined_with_sources_with_request(request, root, file, sources)
                 }
                 None => Session::open_with_sources_with_request(request, file, sources),
             },
-            ProgramTarget::Project(project) => match confined {
+            Self::Project(project) => match confined {
                 Some(root) => Session::open_project_confined_with_sources_with_request(
                     request, root, project, sources,
                 ),
@@ -1054,7 +1054,7 @@ impl ProgramTarget {
                 }
                 None => Session::open_project_with_sources_with_request(request, project, sources),
             },
-            ProgramTarget::Virtual(file) => {
+            Self::Virtual(file) => {
                 let mut found = None;
                 for (open, source) in sources {
                     request.work(1)?;
@@ -1076,18 +1076,17 @@ impl ProgramTarget {
     fn same_as_with_request(
         &self,
         request: &CompilerRequest,
-        other: &ProgramTarget,
+        other: &Self,
     ) -> Result<bool, CompilerError> {
         match (self, other) {
-            (ProgramTarget::File(left), ProgramTarget::File(right))
-            | (ProgramTarget::Project(left), ProgramTarget::Project(right)) => {
+            (Self::File(left), Self::File(right)) | (Self::Project(left), Self::Project(right)) => {
                 Ok(wizc::project::same_file_with_request(
                     request,
                     path_text_with_request(request, left)?,
                     path_text_with_request(request, right)?,
                 )?)
             }
-            (ProgramTarget::Virtual(left), ProgramTarget::Virtual(right)) => {
+            (Self::Virtual(left), Self::Virtual(right)) => {
                 Ok(wizc::project::same_file_with_request(request, left, right)?)
             }
             _ => Ok(false),
@@ -1097,22 +1096,19 @@ impl ProgramTarget {
     #[cfg(test)]
     fn is_document(&self, file: &str) -> bool {
         match self {
-            ProgramTarget::File(entry) => wizc::project::same_file(&entry.to_string_lossy(), file),
-            ProgramTarget::Virtual(open) => wizc::project::same_file(open, file),
-            ProgramTarget::Project(_) => false,
+            Self::File(entry) => wizc::project::same_file(&entry.to_string_lossy(), file),
+            Self::Virtual(open) => wizc::project::same_file(open, file),
+            Self::Project(_) => false,
         }
     }
 
     #[cfg(test)]
-    fn same_as(&self, other: &ProgramTarget) -> bool {
+    fn same_as(&self, other: &Self) -> bool {
         match (self, other) {
-            (ProgramTarget::File(left), ProgramTarget::File(right))
-            | (ProgramTarget::Project(left), ProgramTarget::Project(right)) => {
+            (Self::File(left), Self::File(right)) | (Self::Project(left), Self::Project(right)) => {
                 wizc::project::same_file(&left.to_string_lossy(), &right.to_string_lossy())
             }
-            (ProgramTarget::Virtual(left), ProgramTarget::Virtual(right)) => {
-                wizc::project::same_file(left, right)
-            }
+            (Self::Virtual(left), Self::Virtual(right)) => wizc::project::same_file(left, right),
             _ => false,
         }
     }
@@ -1120,7 +1116,7 @@ impl ProgramTarget {
 
 impl Default for Service {
     fn default() -> Self {
-        Service::new()
+        Self::new()
     }
 }
 

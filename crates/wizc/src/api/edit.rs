@@ -131,7 +131,7 @@ impl Session {
         request.poll()?;
         let retirement = session_without_modules_retirement_work(request, &self)?;
         request.work(retirement)?;
-        let Session {
+        let Self {
             modules,
             checked,
             entry,
@@ -265,7 +265,7 @@ impl Session {
     /// Prepares a rebuilt graph while retaining the published revision history.
     pub fn prepare_refresh(
         &mut self,
-        next: Session,
+        next: Self,
     ) -> Result<PreparedSessionEdit<'_>, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::default());
         let prepared = self.prepare_refresh_with_request(&request, next)?;
@@ -276,7 +276,7 @@ impl Session {
     pub fn prepare_refresh_with_request(
         &mut self,
         request: &CompilerRequest,
-        mut next: Session,
+        mut next: Self,
     ) -> Result<PreparedSessionEdit<'_>, CompilerError> {
         request.poll()?;
         request.work(3)?;

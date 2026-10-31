@@ -16,7 +16,7 @@ impl Sink for Vec<ExprId> {
         Ok(())
     }
     fn push(&mut self, expr: ExprId) -> Result<(), Self::Error> {
-        Vec::push(self, expr);
+        Self::push(self, expr);
         Ok(())
     }
 }

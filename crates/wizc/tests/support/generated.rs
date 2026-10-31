@@ -86,22 +86,22 @@ pub enum Ty {
 impl Ty {
     pub fn name(self) -> &'static str {
         match self {
-            Ty::Int => "Int",
-            Ty::Float => "Float",
-            Ty::Bool => "Bool",
-            Ty::Str => "String",
-            Ty::Ints => "List<Int>",
-            Ty::Rec => "P",
-            Ty::Tag => "E",
-            Ty::Pair => "Pair",
-            Ty::PairOpt => "Pair?",
-            Ty::Node => "Node",
-            Ty::NodeOpt => "Node?",
-            Ty::IntOpt => "Int?",
-            Ty::Holder => "Holder",
-            Ty::BoxInt => "Box<Int>",
-            Ty::BoxPair => "Box<Pair>",
-            Ty::Duo => "Duo",
+            Self::Int => "Int",
+            Self::Float => "Float",
+            Self::Bool => "Bool",
+            Self::Str => "String",
+            Self::Ints => "List<Int>",
+            Self::Rec => "P",
+            Self::Tag => "E",
+            Self::Pair => "Pair",
+            Self::PairOpt => "Pair?",
+            Self::Node => "Node",
+            Self::NodeOpt => "Node?",
+            Self::IntOpt => "Int?",
+            Self::Holder => "Holder",
+            Self::BoxInt => "Box<Int>",
+            Self::BoxPair => "Box<Pair>",
+            Self::Duo => "Duo",
         }
     }
 }
@@ -154,7 +154,7 @@ impl Code {
         self
     }
 
-    pub fn push(&mut self, other: Code) {
+    pub fn push(&mut self, other: Self) {
         self.traps |= other.traps;
         for part in other.parts {
             match (self.parts.last_mut(), part) {

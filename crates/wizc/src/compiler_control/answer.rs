@@ -104,7 +104,7 @@ pub(crate) fn prepare_text(control: &CompilerControl, text: &str) -> Result<Stri
 impl<'c> CompilerAnswer<'c> {
     pub(crate) fn new(control: &'c CompilerControl) -> Result<Self, CompilerError> {
         control.charge(CompilerUsage::default())?;
-        Ok(CompilerAnswer {
+        Ok(Self {
             control,
             output: Vec::new(),
             output_capacity: 0,

@@ -8,13 +8,13 @@ use crate::interp::heap::{record_byte_slice, record_bytes_copied, record_cow_clo
 use crate::numeric::{FixedInt, IntKind};
 
 impl Value {
-    pub(crate) fn byte(byte: u8) -> Value {
-        Value::Fixed(FixedInt::wrap(IntKind::U8, u128::from(byte)))
+    pub(crate) fn byte(byte: u8) -> Self {
+        Self::Fixed(FixedInt::wrap(IntKind::U8, u128::from(byte)))
     }
 
     /// The byte a `Byte` value holds.
     pub(crate) fn as_byte(&self) -> u8 {
-        let Value::Fixed(byte) = self else {
+        let Self::Fixed(byte) = self else {
             unreachable!("a Byte survived checking")
         };
         byte.bits() as u8

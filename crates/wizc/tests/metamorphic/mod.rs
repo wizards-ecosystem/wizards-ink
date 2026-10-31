@@ -26,11 +26,11 @@ pub enum Relation {
 impl Relation {
     pub fn choose(self, pieces: &[Piece], rng: &mut Rng) -> Option<Target> {
         match self {
-            Relation::Rename => transform::choose_rename(pieces, rng),
-            Relation::Reorder => transform::choose_reorder(pieces, rng),
-            Relation::Inline => transform::choose_inline(pieces, rng),
-            Relation::Extract => transform::choose_extract(pieces, rng),
-            Relation::DeadBranch => transform::choose_dead_branch(pieces, rng),
+            Self::Rename => transform::choose_rename(pieces, rng),
+            Self::Reorder => transform::choose_reorder(pieces, rng),
+            Self::Inline => transform::choose_inline(pieces, rng),
+            Self::Extract => transform::choose_extract(pieces, rng),
+            Self::DeadBranch => transform::choose_dead_branch(pieces, rng),
         }
     }
 
@@ -39,11 +39,11 @@ impl Relation {
     #[cfg(not(target_family = "wasm"))]
     fn complete_floor(self) -> usize {
         match self {
-            Relation::Rename => 50,
-            Relation::Reorder => 51,
-            Relation::Inline => 45,
-            Relation::Extract => 46,
-            Relation::DeadBranch => 50,
+            Self::Rename => 50,
+            Self::Reorder => 51,
+            Self::Inline => 45,
+            Self::Extract => 46,
+            Self::DeadBranch => 50,
         }
     }
 
@@ -51,11 +51,11 @@ impl Relation {
     /// backend differential's and each relation rewrites them its own way.
     fn salt(self) -> u64 {
         match self {
-            Relation::Rename => 0x5245_4e41_4d45,
-            Relation::Reorder => 0x5245_4f52_4452,
-            Relation::Inline => 0x494e_4c49_4e45,
-            Relation::Extract => 0x4558_5452_4143,
-            Relation::DeadBranch => 0x4445_4144_4252,
+            Self::Rename => 0x5245_4e41_4d45,
+            Self::Reorder => 0x5245_4f52_4452,
+            Self::Inline => 0x494e_4c49_4e45,
+            Self::Extract => 0x4558_5452_4143,
+            Self::DeadBranch => 0x4445_4144_4252,
         }
     }
 }

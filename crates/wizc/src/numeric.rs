@@ -26,67 +26,67 @@ pub enum IntKind {
 }
 
 impl IntKind {
-    pub const ALL: [IntKind; 10] = [
-        IntKind::I8,
-        IntKind::I16,
-        IntKind::I32,
-        IntKind::I64,
-        IntKind::I128,
-        IntKind::U8,
-        IntKind::U16,
-        IntKind::U32,
-        IntKind::U64,
-        IntKind::U128,
+    pub const ALL: [Self; 10] = [
+        Self::I8,
+        Self::I16,
+        Self::I32,
+        Self::I64,
+        Self::I128,
+        Self::U8,
+        Self::U16,
+        Self::U32,
+        Self::U64,
+        Self::U128,
     ];
 
     /// The canonical type name; `Int64` is spelled `Int` and `Uint8` keeps its
     /// own name, with `Byte` as its alias.
     pub fn name(self) -> &'static str {
         match self {
-            IntKind::I8 => "Int8",
-            IntKind::I16 => "Int16",
-            IntKind::I32 => "Int32",
-            IntKind::I64 => "Int",
-            IntKind::I128 => "Int128",
-            IntKind::U8 => "Uint8",
-            IntKind::U16 => "Uint16",
-            IntKind::U32 => "Uint32",
-            IntKind::U64 => "Uint64",
-            IntKind::U128 => "Uint128",
+            Self::I8 => "Int8",
+            Self::I16 => "Int16",
+            Self::I32 => "Int32",
+            Self::I64 => "Int",
+            Self::I128 => "Int128",
+            Self::U8 => "Uint8",
+            Self::U16 => "Uint16",
+            Self::U32 => "Uint32",
+            Self::U64 => "Uint64",
+            Self::U128 => "Uint128",
         }
     }
 
     /// The type a name denotes, aliases included.
-    pub fn named(name: &str) -> Option<IntKind> {
+    pub fn named(name: &str) -> Option<Self> {
         Some(match name {
-            "Int8" => IntKind::I8,
-            "Int16" => IntKind::I16,
-            "Int32" => IntKind::I32,
-            "Int" | "Int64" => IntKind::I64,
-            "Int128" => IntKind::I128,
-            "Uint8" | "Byte" => IntKind::U8,
-            "Uint16" => IntKind::U16,
-            "Uint32" => IntKind::U32,
-            "Uint64" => IntKind::U64,
-            "Uint128" => IntKind::U128,
+            "Int8" => Self::I8,
+            "Int16" => Self::I16,
+            "Int32" => Self::I32,
+            "Int" | "Int64" => Self::I64,
+            "Int128" => Self::I128,
+            "Uint8" | "Byte" => Self::U8,
+            "Uint16" => Self::U16,
+            "Uint32" => Self::U32,
+            "Uint64" => Self::U64,
+            "Uint128" => Self::U128,
             _ => return None,
         })
     }
 
     pub fn bits(self) -> u32 {
         match self {
-            IntKind::I8 | IntKind::U8 => 8,
-            IntKind::I16 | IntKind::U16 => 16,
-            IntKind::I32 | IntKind::U32 => 32,
-            IntKind::I64 | IntKind::U64 => 64,
-            IntKind::I128 | IntKind::U128 => 128,
+            Self::I8 | Self::U8 => 8,
+            Self::I16 | Self::U16 => 16,
+            Self::I32 | Self::U32 => 32,
+            Self::I64 | Self::U64 => 64,
+            Self::I128 | Self::U128 => 128,
         }
     }
 
     pub fn signed(self) -> bool {
         matches!(
             self,
-            IntKind::I8 | IntKind::I16 | IntKind::I32 | IntKind::I64 | IntKind::I128
+            Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::I128
         )
     }
 
@@ -120,15 +120,15 @@ pub enum FloatKind {
 impl FloatKind {
     pub fn name(self) -> &'static str {
         match self {
-            FloatKind::F32 => "Float32",
-            FloatKind::F64 => "Float64",
+            Self::F32 => "Float32",
+            Self::F64 => "Float64",
         }
     }
 
-    pub fn named(name: &str) -> Option<FloatKind> {
+    pub fn named(name: &str) -> Option<Self> {
         match name {
-            "Float32" => Some(FloatKind::F32),
-            "Float64" => Some(FloatKind::F64),
+            "Float32" => Some(Self::F32),
+            "Float64" => Some(Self::F64),
             _ => None,
         }
     }
@@ -136,24 +136,24 @@ impl FloatKind {
     /// The unsigned integer domain that carries its bits.
     pub fn bits_kind(self) -> IntKind {
         match self {
-            FloatKind::F32 => IntKind::U32,
-            FloatKind::F64 => IntKind::U64,
+            Self::F32 => IntKind::U32,
+            Self::F64 => IntKind::U64,
         }
     }
 
     /// The signed integer domain whose order is the IEEE total order.
     pub fn key_kind(self) -> IntKind {
         match self {
-            FloatKind::F32 => IntKind::I32,
-            FloatKind::F64 => IntKind::I64,
+            Self::F32 => IntKind::I32,
+            Self::F64 => IntKind::I64,
         }
     }
 
     /// The positive quiet NaN an arithmetic NaN becomes.
     pub fn canonical_nan(self) -> u64 {
         match self {
-            FloatKind::F32 => 0x7fc0_0000,
-            FloatKind::F64 => 0x7ff8_0000_0000_0000,
+            Self::F32 => 0x7fc0_0000,
+            Self::F64 => 0x7ff8_0000_0000_0000,
         }
     }
 }
@@ -185,18 +185,18 @@ pub enum NumOp {
 impl NumOp {
     pub fn spelling(self) -> &'static str {
         match self {
-            NumOp::Add => "+",
-            NumOp::Sub => "-",
-            NumOp::Mul => "*",
-            NumOp::Div => "/",
-            NumOp::Rem => "%",
-            NumOp::BitAnd => "&",
-            NumOp::BitOr => "|",
-            NumOp::BitXor => "^",
-            NumOp::Shl => "<<",
-            NumOp::Shr => ">>",
-            NumOp::Neg => "-",
-            NumOp::BitNot => "~",
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+            Self::Div => "/",
+            Self::Rem => "%",
+            Self::BitAnd => "&",
+            Self::BitOr => "|",
+            Self::BitXor => "^",
+            Self::Shl => "<<",
+            Self::Shr => ">>",
+            Self::Neg => "-",
+            Self::BitNot => "~",
         }
     }
 }
@@ -213,27 +213,27 @@ pub enum Target {
 impl Target {
     pub fn name(self) -> &'static str {
         match self {
-            Target::Int(kind) => kind.name(),
-            Target::Float => "Float",
-            Target::Raw(kind) => kind.name(),
+            Self::Int(kind) => kind.name(),
+            Self::Float => "Float",
+            Self::Raw(kind) => kind.name(),
         }
     }
 
     /// The `checked_` partner of the trapping conversion `T(x)`.
     pub fn checked_name(self) -> &'static str {
         match self {
-            Target::Int(IntKind::I8) => "checked_int8",
-            Target::Int(IntKind::I16) => "checked_int16",
-            Target::Int(IntKind::I32) => "checked_int32",
-            Target::Int(IntKind::I64) => "checked_int",
-            Target::Int(IntKind::I128) => "checked_int128",
-            Target::Int(IntKind::U8) => "checked_uint8",
-            Target::Int(IntKind::U16) => "checked_uint16",
-            Target::Int(IntKind::U32) => "checked_uint32",
-            Target::Int(IntKind::U64) => "checked_uint64",
-            Target::Int(IntKind::U128) => "checked_uint128",
-            Target::Float => "checked_float",
-            Target::Raw(_) => unreachable!("a conversion into a raw float always answers"),
+            Self::Int(IntKind::I8) => "checked_int8",
+            Self::Int(IntKind::I16) => "checked_int16",
+            Self::Int(IntKind::I32) => "checked_int32",
+            Self::Int(IntKind::I64) => "checked_int",
+            Self::Int(IntKind::I128) => "checked_int128",
+            Self::Int(IntKind::U8) => "checked_uint8",
+            Self::Int(IntKind::U16) => "checked_uint16",
+            Self::Int(IntKind::U32) => "checked_uint32",
+            Self::Int(IntKind::U64) => "checked_uint64",
+            Self::Int(IntKind::U128) => "checked_uint128",
+            Self::Float => "checked_float",
+            Self::Raw(_) => unreachable!("a conversion into a raw float always answers"),
         }
     }
 }
@@ -264,28 +264,28 @@ impl IntOp {
     /// The function name in a family, such as `wrapping_add`.
     pub fn name(self, family: Family) -> &'static str {
         match (family, self) {
-            (Family::Checked, IntOp::Add) => "checked_add",
-            (Family::Checked, IntOp::Sub) => "checked_sub",
-            (Family::Checked, IntOp::Mul) => "checked_mul",
-            (Family::Checked, IntOp::Div) => "checked_div",
-            (Family::Checked, IntOp::Rem) => "checked_rem",
-            (Family::Checked, IntOp::Neg) => "checked_neg",
-            (Family::Checked, IntOp::Abs) => "checked_abs",
-            (Family::Checked, IntOp::Shl) => "checked_shl",
-            (Family::Checked, IntOp::Shr) => "checked_shr",
-            (Family::Wrapping, IntOp::Add) => "wrapping_add",
-            (Family::Wrapping, IntOp::Sub) => "wrapping_sub",
-            (Family::Wrapping, IntOp::Mul) => "wrapping_mul",
-            (Family::Wrapping, IntOp::Div) => "wrapping_div",
-            (Family::Wrapping, IntOp::Neg) => "wrapping_neg",
-            (Family::Wrapping, IntOp::Abs) => "wrapping_abs",
-            (Family::Saturating, IntOp::Add) => "saturating_add",
-            (Family::Saturating, IntOp::Sub) => "saturating_sub",
-            (Family::Saturating, IntOp::Mul) => "saturating_mul",
-            (Family::Saturating, IntOp::Div) => "saturating_div",
-            (Family::Saturating, IntOp::Neg) => "saturating_neg",
-            (Family::Saturating, IntOp::Abs) => "saturating_abs",
-            (Family::Wrapping | Family::Saturating, IntOp::Rem | IntOp::Shl | IntOp::Shr) => {
+            (Family::Checked, Self::Add) => "checked_add",
+            (Family::Checked, Self::Sub) => "checked_sub",
+            (Family::Checked, Self::Mul) => "checked_mul",
+            (Family::Checked, Self::Div) => "checked_div",
+            (Family::Checked, Self::Rem) => "checked_rem",
+            (Family::Checked, Self::Neg) => "checked_neg",
+            (Family::Checked, Self::Abs) => "checked_abs",
+            (Family::Checked, Self::Shl) => "checked_shl",
+            (Family::Checked, Self::Shr) => "checked_shr",
+            (Family::Wrapping, Self::Add) => "wrapping_add",
+            (Family::Wrapping, Self::Sub) => "wrapping_sub",
+            (Family::Wrapping, Self::Mul) => "wrapping_mul",
+            (Family::Wrapping, Self::Div) => "wrapping_div",
+            (Family::Wrapping, Self::Neg) => "wrapping_neg",
+            (Family::Wrapping, Self::Abs) => "wrapping_abs",
+            (Family::Saturating, Self::Add) => "saturating_add",
+            (Family::Saturating, Self::Sub) => "saturating_sub",
+            (Family::Saturating, Self::Mul) => "saturating_mul",
+            (Family::Saturating, Self::Div) => "saturating_div",
+            (Family::Saturating, Self::Neg) => "saturating_neg",
+            (Family::Saturating, Self::Abs) => "saturating_abs",
+            (Family::Wrapping | Family::Saturating, Self::Rem | Self::Shl | Self::Shr) => {
                 unreachable!("a remainder or shift cannot overflow its domain")
             }
         }
@@ -295,15 +295,15 @@ impl IntOp {
     /// and saturating forms exist only where the operation can overflow.
     pub fn exists(self, family: Family, kind: IntKind) -> bool {
         match self {
-            IntOp::Add | IntOp::Sub | IntOp::Mul => true,
-            IntOp::Rem | IntOp::Shl | IntOp::Shr => family == Family::Checked,
-            IntOp::Div => family == Family::Checked || kind.signed(),
-            IntOp::Neg | IntOp::Abs => kind.signed(),
+            Self::Add | Self::Sub | Self::Mul => true,
+            Self::Rem | Self::Shl | Self::Shr => family == Family::Checked,
+            Self::Div => family == Family::Checked || kind.signed(),
+            Self::Neg | Self::Abs => kind.signed(),
         }
     }
 
     pub fn unary(self) -> bool {
-        matches!(self, IntOp::Neg | IntOp::Abs)
+        matches!(self, Self::Neg | Self::Abs)
     }
 
     /// The operation's answer, or `Ok(None)` when it has none; `Err` names a
@@ -317,28 +317,28 @@ impl IntOp {
     ) -> Result<Option<FixedInt>, IntFault> {
         let right = || right.expect("a binary operation's right operand");
         Ok(match (family, self) {
-            (Family::Checked, IntOp::Add) => left.checked_add(right()),
-            (Family::Checked, IntOp::Sub) => left.checked_sub(right()),
-            (Family::Checked, IntOp::Mul) => left.checked_mul(right()),
-            (Family::Checked, IntOp::Div) => left.divide(right()).ok(),
-            (Family::Checked, IntOp::Rem) => left.remainder(right()).ok(),
-            (Family::Checked, IntOp::Neg) => left.checked_neg(),
-            (Family::Checked, IntOp::Abs) => left.checked_abs(),
-            (Family::Checked, IntOp::Shl) => left.shift_left(count.expect("a shift count")),
-            (Family::Checked, IntOp::Shr) => left.shift_right(count.expect("a shift count")),
-            (Family::Wrapping, IntOp::Add) => Some(left.wrapping_add(right())),
-            (Family::Wrapping, IntOp::Sub) => Some(left.wrapping_sub(right())),
-            (Family::Wrapping, IntOp::Mul) => Some(left.wrapping_mul(right())),
-            (Family::Wrapping, IntOp::Div) => Some(left.wrapping_div(right())?),
-            (Family::Wrapping, IntOp::Neg) => Some(left.wrapping_neg()),
-            (Family::Wrapping, IntOp::Abs) => Some(left.wrapping_abs()),
-            (Family::Saturating, IntOp::Add) => Some(left.saturating_add(right())),
-            (Family::Saturating, IntOp::Sub) => Some(left.saturating_sub(right())),
-            (Family::Saturating, IntOp::Mul) => Some(left.saturating_mul(right())),
-            (Family::Saturating, IntOp::Div) => Some(left.saturating_div(right())?),
-            (Family::Saturating, IntOp::Neg) => Some(left.saturating_neg()),
-            (Family::Saturating, IntOp::Abs) => Some(left.saturating_abs()),
-            (Family::Wrapping | Family::Saturating, IntOp::Rem | IntOp::Shl | IntOp::Shr) => {
+            (Family::Checked, Self::Add) => left.checked_add(right()),
+            (Family::Checked, Self::Sub) => left.checked_sub(right()),
+            (Family::Checked, Self::Mul) => left.checked_mul(right()),
+            (Family::Checked, Self::Div) => left.divide(right()).ok(),
+            (Family::Checked, Self::Rem) => left.remainder(right()).ok(),
+            (Family::Checked, Self::Neg) => left.checked_neg(),
+            (Family::Checked, Self::Abs) => left.checked_abs(),
+            (Family::Checked, Self::Shl) => left.shift_left(count.expect("a shift count")),
+            (Family::Checked, Self::Shr) => left.shift_right(count.expect("a shift count")),
+            (Family::Wrapping, Self::Add) => Some(left.wrapping_add(right())),
+            (Family::Wrapping, Self::Sub) => Some(left.wrapping_sub(right())),
+            (Family::Wrapping, Self::Mul) => Some(left.wrapping_mul(right())),
+            (Family::Wrapping, Self::Div) => Some(left.wrapping_div(right())?),
+            (Family::Wrapping, Self::Neg) => Some(left.wrapping_neg()),
+            (Family::Wrapping, Self::Abs) => Some(left.wrapping_abs()),
+            (Family::Saturating, Self::Add) => Some(left.saturating_add(right())),
+            (Family::Saturating, Self::Sub) => Some(left.saturating_sub(right())),
+            (Family::Saturating, Self::Mul) => Some(left.saturating_mul(right())),
+            (Family::Saturating, Self::Div) => Some(left.saturating_div(right())?),
+            (Family::Saturating, Self::Neg) => Some(left.saturating_neg()),
+            (Family::Saturating, Self::Abs) => Some(left.saturating_abs()),
+            (Family::Wrapping | Family::Saturating, Self::Rem | Self::Shl | Self::Shr) => {
                 unreachable!("a remainder or shift cannot overflow its domain")
             }
         })
@@ -353,20 +353,20 @@ pub struct Exact {
 }
 
 impl Exact {
-    pub fn new(negative: bool, magnitude: u128) -> Exact {
-        Exact {
+    pub fn new(negative: bool, magnitude: u128) -> Self {
+        Self {
             negative: negative && magnitude != 0,
             magnitude,
         }
     }
 
-    pub fn from_i64(value: i64) -> Exact {
-        Exact::new(value < 0, u128::from(value.unsigned_abs()))
+    pub fn from_i64(value: i64) -> Self {
+        Self::new(value < 0, u128::from(value.unsigned_abs()))
     }
 
     /// Reads decimal digits, or hexadecimal after `0x` and binary after
     /// `0b`, with `_` separators.
-    pub fn parse(text: &str) -> Result<Exact, LiteralFault> {
+    pub fn parse(text: &str) -> Result<Self, LiteralFault> {
         let (radix, digits) = match text.get(..2) {
             Some("0x") => (16, &text[2..]),
             Some("0b") => (2, &text[2..]),
@@ -388,34 +388,34 @@ impl Exact {
             return Err(LiteralFault::Malformed);
         }
         magnitude
-            .map(|magnitude| Exact::new(false, magnitude))
+            .map(|magnitude| Self::new(false, magnitude))
             .ok_or(LiteralFault::TooLarge)
     }
 
-    pub fn succ(self) -> Option<Exact> {
+    pub fn succ(self) -> Option<Self> {
         if self.negative {
-            Some(Exact::new(true, self.magnitude - 1))
+            Some(Self::new(true, self.magnitude - 1))
         } else {
             self.magnitude
                 .checked_add(1)
-                .map(|magnitude| Exact::new(false, magnitude))
+                .map(|magnitude| Self::new(false, magnitude))
         }
     }
 
-    pub fn pred(self) -> Option<Exact> {
+    pub fn pred(self) -> Option<Self> {
         if self.negative {
             self.magnitude
                 .checked_add(1)
-                .map(|magnitude| Exact::new(true, magnitude))
+                .map(|magnitude| Self::new(true, magnitude))
         } else if self.magnitude == 0 {
-            Some(Exact::new(true, 1))
+            Some(Self::new(true, 1))
         } else {
-            Some(Exact::new(false, self.magnitude - 1))
+            Some(Self::new(false, self.magnitude - 1))
         }
     }
 
-    pub fn negated(self) -> Exact {
-        Exact::new(!self.negative, self.magnitude)
+    pub fn negated(self) -> Self {
+        Self::new(!self.negative, self.magnitude)
     }
 
     pub fn is_negative(self) -> bool {
@@ -436,7 +436,7 @@ impl Exact {
 }
 
 impl Ord for Exact {
-    fn cmp(&self, other: &Exact) -> Ordering {
+    fn cmp(&self, other: &Self) -> Ordering {
         match (self.negative, other.negative) {
             (false, false) => self.magnitude.cmp(&other.magnitude),
             (true, true) => other.magnitude.cmp(&self.magnitude),
@@ -447,7 +447,7 @@ impl Ord for Exact {
 }
 
 impl PartialOrd for Exact {
-    fn partial_cmp(&self, other: &Exact) -> Option<Ordering> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
@@ -489,40 +489,39 @@ pub struct FixedInt {
 
 impl FixedInt {
     /// The value whose two's-complement pattern is the low bits of `raw`.
-    pub fn wrap(kind: IntKind, raw: u128) -> FixedInt {
+    pub fn wrap(kind: IntKind, raw: u128) -> Self {
         let raw = raw & kind.mask();
-        FixedInt {
+        Self {
             kind,
             low: raw as u64,
             high: (raw >> 64) as u64,
         }
     }
 
-    pub fn from_i64(value: i64) -> FixedInt {
-        FixedInt::wrap(IntKind::I64, value as u128)
+    pub fn from_i64(value: i64) -> Self {
+        Self::wrap(IntKind::I64, value as u128)
     }
 
-    pub fn from_exact(kind: IntKind, value: Exact) -> Option<FixedInt> {
+    pub fn from_exact(kind: IntKind, value: Exact) -> Option<Self> {
         if kind.signed() {
             let limit = 1u128 << (kind.bits() - 1);
             if value.negative {
-                (value.magnitude <= limit)
-                    .then(|| FixedInt::wrap(kind, value.magnitude.wrapping_neg()))
+                (value.magnitude <= limit).then(|| Self::wrap(kind, value.magnitude.wrapping_neg()))
             } else {
-                (value.magnitude < limit).then(|| FixedInt::wrap(kind, value.magnitude))
+                (value.magnitude < limit).then(|| Self::wrap(kind, value.magnitude))
             }
         } else {
             (!value.negative && value.magnitude <= kind.mask())
-                .then(|| FixedInt::wrap(kind, value.magnitude))
+                .then(|| Self::wrap(kind, value.magnitude))
         }
     }
 
-    fn from_signed(kind: IntKind, value: i128) -> Option<FixedInt> {
-        FixedInt::from_exact(kind, Exact::new(value < 0, value.unsigned_abs()))
+    fn from_signed(kind: IntKind, value: i128) -> Option<Self> {
+        Self::from_exact(kind, Exact::new(value < 0, value.unsigned_abs()))
     }
 
-    fn from_unsigned(kind: IntKind, value: u128) -> Option<FixedInt> {
-        FixedInt::from_exact(kind, Exact::new(false, value))
+    fn from_unsigned(kind: IntKind, value: u128) -> Option<Self> {
+        Self::from_exact(kind, Exact::new(false, value))
     }
 
     pub fn kind(self) -> IntKind {
@@ -564,8 +563,8 @@ impl FixedInt {
         }
     }
 
-    pub fn from_word(kind: IntKind, word: i64) -> FixedInt {
-        FixedInt::wrap(kind, word as u128)
+    pub fn from_word(kind: IntKind, word: i64) -> Self {
+        Self::wrap(kind, word as u128)
     }
 
     /// The value of an `Int`; panics on any other domain.
@@ -578,45 +577,45 @@ impl FixedInt {
         self.exact().negative
     }
 
-    fn signed_pair(self, other: FixedInt) -> (i128, i128) {
+    fn signed_pair(self, other: Self) -> (i128, i128) {
         debug_assert_eq!(self.kind, other.kind);
         (self.signed_value(), other.signed_value())
     }
 
-    fn unsigned_pair(self, other: FixedInt) -> (u128, u128) {
+    fn unsigned_pair(self, other: Self) -> (u128, u128) {
         debug_assert_eq!(self.kind, other.kind);
         (self.bits(), other.bits())
     }
 
     fn exact_binary(
         self,
-        other: FixedInt,
+        other: Self,
         signed: fn(i128, i128) -> Option<i128>,
         unsigned: fn(u128, u128) -> Option<u128>,
-    ) -> Option<FixedInt> {
+    ) -> Option<Self> {
         let kind = self.kind;
         if kind.signed() {
             let (a, b) = self.signed_pair(other);
-            signed(a, b).and_then(|value| FixedInt::from_signed(kind, value))
+            signed(a, b).and_then(|value| Self::from_signed(kind, value))
         } else {
             let (a, b) = self.unsigned_pair(other);
-            unsigned(a, b).and_then(|value| FixedInt::from_unsigned(kind, value))
+            unsigned(a, b).and_then(|value| Self::from_unsigned(kind, value))
         }
     }
 
-    pub fn checked_add(self, other: FixedInt) -> Option<FixedInt> {
+    pub fn checked_add(self, other: Self) -> Option<Self> {
         self.exact_binary(other, i128::checked_add, u128::checked_add)
     }
 
-    pub fn checked_sub(self, other: FixedInt) -> Option<FixedInt> {
+    pub fn checked_sub(self, other: Self) -> Option<Self> {
         self.exact_binary(other, i128::checked_sub, u128::checked_sub)
     }
 
-    pub fn checked_mul(self, other: FixedInt) -> Option<FixedInt> {
+    pub fn checked_mul(self, other: Self) -> Option<Self> {
         self.exact_binary(other, i128::checked_mul, u128::checked_mul)
     }
 
-    pub fn divide(self, other: FixedInt) -> Result<FixedInt, IntFault> {
+    pub fn divide(self, other: Self) -> Result<Self, IntFault> {
         if other.bits() == 0 {
             return Err(IntFault::DivideByZero);
         }
@@ -625,44 +624,44 @@ impl FixedInt {
     }
 
     /// `MIN % -1` is 0, which every domain holds, so only a zero divisor fails.
-    pub fn remainder(self, other: FixedInt) -> Result<FixedInt, IntFault> {
+    pub fn remainder(self, other: Self) -> Result<Self, IntFault> {
         if other.bits() == 0 {
             return Err(IntFault::DivideByZero);
         }
         Ok(if self.kind.signed() {
             let (a, b) = self.signed_pair(other);
-            FixedInt::wrap(self.kind, a.wrapping_rem(b) as u128)
+            Self::wrap(self.kind, a.wrapping_rem(b) as u128)
         } else {
             let (a, b) = self.unsigned_pair(other);
-            FixedInt::wrap(self.kind, a % b)
+            Self::wrap(self.kind, a % b)
         })
     }
 
-    pub fn checked_neg(self) -> Option<FixedInt> {
-        FixedInt::from_exact(self.kind, self.exact().negated())
+    pub fn checked_neg(self) -> Option<Self> {
+        Self::from_exact(self.kind, self.exact().negated())
     }
 
-    pub fn checked_abs(self) -> Option<FixedInt> {
-        FixedInt::from_exact(self.kind, Exact::new(false, self.exact().magnitude))
+    pub fn checked_abs(self) -> Option<Self> {
+        Self::from_exact(self.kind, Exact::new(false, self.exact().magnitude))
     }
 
-    pub fn wrapping_add(self, other: FixedInt) -> FixedInt {
-        FixedInt::wrap(self.kind, self.bits().wrapping_add(other.bits()))
+    pub fn wrapping_add(self, other: Self) -> Self {
+        Self::wrap(self.kind, self.bits().wrapping_add(other.bits()))
     }
 
-    pub fn wrapping_sub(self, other: FixedInt) -> FixedInt {
-        FixedInt::wrap(self.kind, self.bits().wrapping_sub(other.bits()))
+    pub fn wrapping_sub(self, other: Self) -> Self {
+        Self::wrap(self.kind, self.bits().wrapping_sub(other.bits()))
     }
 
-    pub fn wrapping_mul(self, other: FixedInt) -> FixedInt {
-        FixedInt::wrap(self.kind, self.bits().wrapping_mul(other.bits()))
+    pub fn wrapping_mul(self, other: Self) -> Self {
+        Self::wrap(self.kind, self.bits().wrapping_mul(other.bits()))
     }
 
-    pub fn wrapping_neg(self) -> FixedInt {
-        FixedInt::wrap(self.kind, self.bits().wrapping_neg())
+    pub fn wrapping_neg(self) -> Self {
+        Self::wrap(self.kind, self.bits().wrapping_neg())
     }
 
-    pub fn wrapping_abs(self) -> FixedInt {
+    pub fn wrapping_abs(self) -> Self {
         if self.is_negative() {
             self.wrapping_neg()
         } else {
@@ -670,14 +669,14 @@ impl FixedInt {
         }
     }
 
-    pub fn wrapping_div(self, other: FixedInt) -> Result<FixedInt, IntFault> {
+    pub fn wrapping_div(self, other: Self) -> Result<Self, IntFault> {
         match self.divide(other) {
             Err(IntFault::Overflow) => Ok(self.kind.min()),
             answer => answer,
         }
     }
 
-    fn saturated(self, high: bool) -> FixedInt {
+    fn saturated(self, high: bool) -> Self {
         if high {
             self.kind.max()
         } else {
@@ -685,30 +684,30 @@ impl FixedInt {
         }
     }
 
-    pub fn saturating_add(self, other: FixedInt) -> FixedInt {
+    pub fn saturating_add(self, other: Self) -> Self {
         self.checked_add(other)
             .unwrap_or_else(|| self.saturated(!other.is_negative()))
     }
 
-    pub fn saturating_sub(self, other: FixedInt) -> FixedInt {
+    pub fn saturating_sub(self, other: Self) -> Self {
         self.checked_sub(other)
             .unwrap_or_else(|| self.saturated(other.is_negative()))
     }
 
-    pub fn saturating_mul(self, other: FixedInt) -> FixedInt {
+    pub fn saturating_mul(self, other: Self) -> Self {
         self.checked_mul(other)
             .unwrap_or_else(|| self.saturated(self.is_negative() == other.is_negative()))
     }
 
-    pub fn saturating_neg(self) -> FixedInt {
+    pub fn saturating_neg(self) -> Self {
         self.checked_neg().unwrap_or_else(|| self.kind.max())
     }
 
-    pub fn saturating_abs(self) -> FixedInt {
+    pub fn saturating_abs(self) -> Self {
         self.checked_abs().unwrap_or_else(|| self.kind.max())
     }
 
-    pub fn saturating_div(self, other: FixedInt) -> Result<FixedInt, IntFault> {
+    pub fn saturating_div(self, other: Self) -> Result<Self, IntFault> {
         match self.divide(other) {
             Err(IntFault::Overflow) => Ok(self.kind.max()),
             answer => answer,
@@ -723,39 +722,39 @@ impl FixedInt {
 
     /// Bits shifted past the width are discarded; a count outside the width
     /// has no answer ([ADR-0073]).
-    pub fn shift_left(self, count: i64) -> Option<FixedInt> {
+    pub fn shift_left(self, count: i64) -> Option<Self> {
         let count = self.shift_count(count)?;
-        Some(FixedInt::wrap(self.kind, self.bits() << count))
+        Some(Self::wrap(self.kind, self.bits() << count))
     }
 
     /// Arithmetic on a signed domain, logical on an unsigned one.
-    pub fn shift_right(self, count: i64) -> Option<FixedInt> {
+    pub fn shift_right(self, count: i64) -> Option<Self> {
         let count = self.shift_count(count)?;
         Some(if self.kind.signed() {
-            FixedInt::wrap(self.kind, (self.signed_value() >> count) as u128)
+            Self::wrap(self.kind, (self.signed_value() >> count) as u128)
         } else {
-            FixedInt::wrap(self.kind, self.bits() >> count)
+            Self::wrap(self.kind, self.bits() >> count)
         })
     }
 
-    pub fn bit_and(self, other: FixedInt) -> FixedInt {
-        FixedInt::wrap(self.kind, self.bits() & other.bits())
+    pub fn bit_and(self, other: Self) -> Self {
+        Self::wrap(self.kind, self.bits() & other.bits())
     }
 
-    pub fn bit_or(self, other: FixedInt) -> FixedInt {
-        FixedInt::wrap(self.kind, self.bits() | other.bits())
+    pub fn bit_or(self, other: Self) -> Self {
+        Self::wrap(self.kind, self.bits() | other.bits())
     }
 
-    pub fn bit_xor(self, other: FixedInt) -> FixedInt {
-        FixedInt::wrap(self.kind, self.bits() ^ other.bits())
+    pub fn bit_xor(self, other: Self) -> Self {
+        Self::wrap(self.kind, self.bits() ^ other.bits())
     }
 
-    pub fn bit_not(self) -> FixedInt {
-        FixedInt::wrap(self.kind, !self.bits())
+    pub fn bit_not(self) -> Self {
+        Self::wrap(self.kind, !self.bits())
     }
 
-    pub fn convert(self, to: IntKind) -> Option<FixedInt> {
-        FixedInt::from_exact(to, self.exact())
+    pub fn convert(self, to: IntKind) -> Option<Self> {
+        Self::from_exact(to, self.exact())
     }
 
     /// The nearest binary64 value, ties to even.
@@ -769,7 +768,7 @@ impl FixedInt {
 
     /// Truncates toward zero; `None` for a non-finite value or one the domain
     /// cannot hold.
-    pub fn from_float(kind: IntKind, value: f64) -> Option<FixedInt> {
+    pub fn from_float(kind: IntKind, value: f64) -> Option<Self> {
         let truncated = value.trunc();
         if !truncated.is_finite() {
             return None;
@@ -780,11 +779,11 @@ impl FixedInt {
             return None;
         }
         let exact = Exact::new(truncated < 0.0, truncated.abs() as u128);
-        FixedInt::from_exact(kind, exact)
+        Self::from_exact(kind, exact)
     }
 
     /// The order of values within one domain.
-    pub fn compare(self, other: FixedInt) -> Ordering {
+    pub fn compare(self, other: Self) -> Ordering {
         debug_assert_eq!(self.kind, other.kind);
         if self.kind.signed() {
             self.signed_value().cmp(&other.signed_value())
@@ -827,20 +826,20 @@ pub enum FloatOp {
 
 impl RawFloat {
     /// Transport: every bit is kept.
-    pub fn from_bits(kind: FloatKind, bits: u64) -> RawFloat {
+    pub fn from_bits(kind: FloatKind, bits: u64) -> Self {
         let bits = match kind {
             FloatKind::F32 => bits & u64::from(u32::MAX),
             FloatKind::F64 => bits,
         };
-        RawFloat { kind, bits }
+        Self { kind, bits }
     }
 
-    pub fn from_f32(value: f32) -> RawFloat {
-        RawFloat::from_bits(FloatKind::F32, u64::from(value.to_bits()))
+    pub fn from_f32(value: f32) -> Self {
+        Self::from_bits(FloatKind::F32, u64::from(value.to_bits()))
     }
 
-    pub fn from_f64(value: f64) -> RawFloat {
-        RawFloat::from_bits(FloatKind::F64, value.to_bits())
+    pub fn from_f64(value: f64) -> Self {
+        Self::from_bits(FloatKind::F64, value.to_bits())
     }
 
     pub fn kind(self) -> FloatKind {
@@ -868,30 +867,30 @@ impl RawFloat {
     }
 
     /// An arithmetic result: a NaN becomes the canonical quiet NaN.
-    fn computed(kind: FloatKind, value: f64) -> RawFloat {
+    fn computed(kind: FloatKind, value: f64) -> Self {
         if value.is_nan() {
-            return RawFloat::from_bits(kind, kind.canonical_nan());
+            return Self::from_bits(kind, kind.canonical_nan());
         }
         match kind {
-            FloatKind::F32 => RawFloat::from_f32(value as f32),
-            FloatKind::F64 => RawFloat::from_f64(value),
+            FloatKind::F32 => Self::from_f32(value as f32),
+            FloatKind::F64 => Self::from_f64(value),
         }
     }
 
-    fn computed32(value: f32) -> RawFloat {
+    fn computed32(value: f32) -> Self {
         if value.is_nan() {
-            RawFloat::from_bits(FloatKind::F32, FloatKind::F32.canonical_nan())
+            Self::from_bits(FloatKind::F32, FloatKind::F32.canonical_nan())
         } else {
-            RawFloat::from_f32(value)
+            Self::from_f32(value)
         }
     }
 
-    pub fn binary(self, op: FloatOp, other: RawFloat) -> RawFloat {
+    pub fn binary(self, op: FloatOp, other: Self) -> Self {
         debug_assert_eq!(self.kind, other.kind);
         match self.kind {
             FloatKind::F32 => {
                 let (a, b) = (self.f32(), other.f32());
-                RawFloat::computed32(match op {
+                Self::computed32(match op {
                     FloatOp::Add => a + b,
                     FloatOp::Sub => a - b,
                     FloatOp::Mul => a * b,
@@ -901,7 +900,7 @@ impl RawFloat {
             }
             FloatKind::F64 => {
                 let (a, b) = (self.value(), other.value());
-                RawFloat::computed(
+                Self::computed(
                     FloatKind::F64,
                     match op {
                         FloatOp::Add => a + b,
@@ -916,29 +915,29 @@ impl RawFloat {
     }
 
     /// Negation is arithmetic: a NaN operand gives the canonical NaN.
-    pub fn negated(self) -> RawFloat {
+    pub fn negated(self) -> Self {
         match self.kind {
-            FloatKind::F32 => RawFloat::computed32(-self.f32()),
-            FloatKind::F64 => RawFloat::computed(FloatKind::F64, -self.value()),
+            FloatKind::F32 => Self::computed32(-self.f32()),
+            FloatKind::F64 => Self::computed(FloatKind::F64, -self.value()),
         }
     }
 
     /// A width change is arithmetic too: binary64 to binary32 rounds to
     /// nearest, and a NaN becomes canonical.
-    pub fn convert(self, to: FloatKind) -> RawFloat {
+    pub fn convert(self, to: FloatKind) -> Self {
         if self.value().is_nan() {
-            return RawFloat::from_bits(to, to.canonical_nan());
+            return Self::from_bits(to, to.canonical_nan());
         }
         match to {
-            FloatKind::F32 => RawFloat::from_f32(self.value() as f32),
-            FloatKind::F64 => RawFloat::from_f64(self.value()),
+            FloatKind::F32 => Self::from_f32(self.value() as f32),
+            FloatKind::F64 => Self::from_f64(self.value()),
         }
     }
 
     /// From a finite `Float`: exact into binary64, rounded into binary32.
-    pub fn from_finite(kind: FloatKind, value: f64) -> RawFloat {
+    pub fn from_finite(kind: FloatKind, value: f64) -> Self {
         debug_assert!(value.is_finite());
-        RawFloat::computed(kind, value)
+        Self::computed(kind, value)
     }
 
     /// The finite `Float` this value is, if it is one.

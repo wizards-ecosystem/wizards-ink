@@ -105,28 +105,30 @@ fn prepaid_leaf<M: Producer>(ty: &Ty, materializer: &M) -> Result<Option<Prepaid
 }
 
 impl Ty {
-    pub(crate) fn children(&self) -> impl DoubleEndedIterator<Item = &Ty> {
-        let (items, first, last): (&[Ty], Option<&Ty>, Option<&Ty>) = match self {
-            Ty::Tuple(items) | Ty::Struct(_, items) | Ty::Enum(_, items) => (items, None, None),
-            Ty::List(inner)
-            | Ty::Set(inner)
-            | Ty::Deque(inner)
-            | Ty::Heap(inner)
-            | Ty::Task(inner)
-            | Ty::Chan(inner) => (&[], Some(inner), None),
-            Ty::Map(key, value) => (&[], Some(key), Some(value)),
-            Ty::Fn(params, ret, _) => (params, Some(ret), None),
-            Ty::Int
-            | Ty::Float
-            | Ty::Fixed(_)
-            | Ty::Raw(_)
-            | Ty::Bool
-            | Ty::Str
-            | Ty::Bytes
-            | Ty::Never
-            | Ty::Error
-            | Ty::Param(_)
-            | Ty::Var(_) => (&[], None, None),
+    pub(crate) fn children(&self) -> impl DoubleEndedIterator<Item = &Self> {
+        let (items, first, last): (&[Self], Option<&Self>, Option<&Self>) = match self {
+            Self::Tuple(items) | Self::Struct(_, items) | Self::Enum(_, items) => {
+                (items, None, None)
+            }
+            Self::List(inner)
+            | Self::Set(inner)
+            | Self::Deque(inner)
+            | Self::Heap(inner)
+            | Self::Task(inner)
+            | Self::Chan(inner) => (&[], Some(inner), None),
+            Self::Map(key, value) => (&[], Some(key), Some(value)),
+            Self::Fn(params, ret, _) => (params, Some(ret), None),
+            Self::Int
+            | Self::Float
+            | Self::Fixed(_)
+            | Self::Raw(_)
+            | Self::Bool
+            | Self::Str
+            | Self::Bytes
+            | Self::Never
+            | Self::Error
+            | Self::Param(_)
+            | Self::Var(_) => (&[], None, None),
         };
         items.iter().chain(first).chain(last)
     }

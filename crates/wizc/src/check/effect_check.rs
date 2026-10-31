@@ -51,7 +51,7 @@ impl Retirement for EffectAnalysis {
 
 impl Retirement for FnEffects {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        FnEffects::retirement_work_in(self, budget)
+        Self::retirement_work_in(self, budget)
     }
 }
 
@@ -100,19 +100,19 @@ impl BodyEffects {
 
 impl Retirement for SlotEffects {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        SlotEffects::retirement_work_in(self, budget)
+        Self::retirement_work_in(self, budget)
     }
 }
 
 impl Retirement for summary::OrderedSet<crate::check::types::FnId> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        summary::OrderedSet::retirement_work_in(self, budget)
+        Self::retirement_work_in(self, budget)
     }
 }
 
 impl Retirement for summary::OrderedSet<u32> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        summary::OrderedSet::retirement_work_in(self, budget)
+        Self::retirement_work_in(self, budget)
     }
 }
 

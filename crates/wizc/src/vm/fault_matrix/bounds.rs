@@ -325,7 +325,7 @@ impl Payload for Panic {
             if let crate::execution::FailureCause::ResourceLimit(limit) = &failure.cause {
                 limit.callee.name.extra(weight)?;
             }
-            weight.elements::<Panic>(failure.suppressed.len())?;
+            weight.elements::<Self>(failure.suppressed.len())?;
             reserve(&mut pending, failure.suppressed.len())?;
             pending.extend(&failure.suppressed);
         }

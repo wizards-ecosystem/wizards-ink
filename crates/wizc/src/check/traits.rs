@@ -59,33 +59,30 @@ pub const ALL: [Trait; 7] = [
 impl Trait {
     pub fn name(self) -> &'static str {
         match self {
-            Trait::Show => "Show",
-            Trait::Eq => "Eq",
-            Trait::Ord => "Ord",
-            Trait::Hash => "Hash",
-            Trait::Data => "Data",
-            Trait::Transfer => "Transfer",
-            Trait::Copy => "Copy",
+            Self::Show => "Show",
+            Self::Eq => "Eq",
+            Self::Ord => "Ord",
+            Self::Hash => "Hash",
+            Self::Data => "Data",
+            Self::Transfer => "Transfer",
+            Self::Copy => "Copy",
         }
     }
 
-    pub fn parse(name: &str) -> Option<Trait> {
+    pub fn parse(name: &str) -> Option<Self> {
         ordinary(bounds::parse_with(name, &Ordinary))
     }
 
-    pub(crate) fn parse_in(
-        budget: &dyn Budget,
-        name: &str,
-    ) -> Result<Option<Trait>, CompilerError> {
+    pub(crate) fn parse_in(budget: &dyn Budget, name: &str) -> Result<Option<Self>, CompilerError> {
         bounds::parse_with(name, &Controlled(budget))
     }
 
     /// Bounds a bound implies: an ordering and a hash both induce equality, so
     /// `T: Ord` never needs `+ Eq` beside it.
-    pub fn implied(self) -> &'static [Trait] {
+    pub fn implied(self) -> &'static [Self] {
         match self {
-            Trait::Ord | Trait::Hash => &[Trait::Eq],
-            Trait::Data => &[Trait::Transfer, Trait::Copy],
+            Self::Ord | Self::Hash => &[Self::Eq],
+            Self::Data => &[Self::Transfer, Self::Copy],
             _ => &[],
         }
     }
@@ -93,13 +90,13 @@ impl Trait {
     /// Why a type does not have this trait, in one clause.
     pub fn requirement(self) -> &'static str {
         match self {
-            Trait::Show => "have a text form",
-            Trait::Eq => "be compared with `==`",
-            Trait::Ord => "be ordered",
-            Trait::Hash => "be a map key",
-            Trait::Data => "contain only identity-free data",
-            Trait::Transfer => "cross between tasks",
-            Trait::Copy => "be copied",
+            Self::Show => "have a text form",
+            Self::Eq => "be compared with `==`",
+            Self::Ord => "be ordered",
+            Self::Hash => "be a map key",
+            Self::Data => "contain only identity-free data",
+            Self::Transfer => "cross between tasks",
+            Self::Copy => "be copied",
         }
     }
 }

@@ -641,7 +641,7 @@ enum Shuffle {
 
 impl Shuffle {
     fn destination(self) -> Reg {
-        if self == Shuffle::Construct { 1 } else { 5 }
+        if self == Self::Construct { 1 } else { 5 }
     }
 }
 

@@ -105,22 +105,22 @@ impl Site {
     /// Node allocations the scenario makes; the last is the target's.
     fn allocations(self) -> u64 {
         match self {
-            Site::Built | Site::Value | Site::Immortal => 1,
-            Site::BuiltAfterReuse | Site::ValueAfterReuse => 2,
+            Self::Built | Self::Value | Self::Immortal => 1,
+            Self::BuiltAfterReuse | Self::ValueAfterReuse => 2,
         }
     }
 
     fn reuses(self) -> bool {
-        matches!(self, Site::BuiltAfterReuse | Site::ValueAfterReuse)
+        matches!(self, Self::BuiltAfterReuse | Self::ValueAfterReuse)
     }
 
     fn builds(self) -> bool {
-        matches!(self, Site::Built | Site::BuiltAfterReuse)
+        matches!(self, Self::Built | Self::BuiltAfterReuse)
     }
 
     fn node_bytes(self) -> usize {
         match self {
-            Site::Immortal => size_of::<Node<String>>(),
+            Self::Immortal => size_of::<Node<String>>(),
             _ => size_of::<Node<Probe>>(),
         }
     }

@@ -34,7 +34,7 @@ struct Sides {
 }
 
 impl Sides {
-    fn new(name: &str, base: &str, ours: &str, theirs: &str) -> Sides {
+    fn new(name: &str, base: &str, ours: &str, theirs: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("wizzy-merge-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp");
@@ -43,7 +43,7 @@ impl Sides {
             std::fs::write(&path, text).expect("write");
             path
         };
-        Sides {
+        Self {
             base: write("base.wzi", base),
             ours: write("ours.wzi", ours),
             theirs: write("theirs.wzi", theirs),

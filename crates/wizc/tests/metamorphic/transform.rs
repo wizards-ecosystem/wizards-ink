@@ -33,32 +33,32 @@ pub enum Target {
 impl Target {
     pub fn apply(&self, pieces: &[Piece]) -> Option<Vec<Piece>> {
         match self {
-            Target::Rename { from, to } => rename(pieces, from, to),
-            Target::Reorder { first, second } => reorder(pieces, *first, *second),
-            Target::Inline { name } => inline(pieces, name),
-            Target::Extract { run } => extract(pieces, run),
-            Target::DeadBranch { at, body, reads } => dead_branch(pieces, *at, body, reads),
+            Self::Rename { from, to } => rename(pieces, from, to),
+            Self::Reorder { first, second } => reorder(pieces, *first, *second),
+            Self::Inline { name } => inline(pieces, name),
+            Self::Extract { run } => extract(pieces, run),
+            Self::DeadBranch { at, body, reads } => dead_branch(pieces, *at, body, reads),
         }
     }
 
     /// The same rewrite of the pieces a shrinker kept, which were at `kept` in
     /// the program it was chosen for.
-    pub fn after_shrinking(&self, kept: &[usize]) -> Option<Target> {
+    pub fn after_shrinking(&self, kept: &[usize]) -> Option<Self> {
         let position = |at: usize| kept.iter().position(|&original| original == at);
         Some(match self {
-            Target::Rename { .. } | Target::Inline { .. } => self.clone(),
-            Target::Reorder { first, second } => Target::Reorder {
+            Self::Rename { .. } | Self::Inline { .. } => self.clone(),
+            Self::Reorder { first, second } => Self::Reorder {
                 first: position(*first)?,
                 second: position(*second)?,
             },
-            Target::Extract { run } => {
+            Self::Extract { run } => {
                 let run: Vec<usize> = run.iter().filter_map(|&at| position(at)).collect();
                 if run.is_empty() {
                     return None;
                 }
-                Target::Extract { run }
+                Self::Extract { run }
             }
-            Target::DeadBranch { at, body, reads } => Target::DeadBranch {
+            Self::DeadBranch { at, body, reads } => Self::DeadBranch {
                 at: kept.iter().filter(|&&original| original < *at).count(),
                 body: body.clone(),
                 reads: reads.clone(),

@@ -732,7 +732,7 @@ impl<'a> Checker<'a> {
         let u = Unifier::new_in(budget)?;
         let probes = Probes::default();
         let resources = InferenceResources::new(&u, &tables, &bodies, &probes);
-        Ok(Checker {
+        Ok(Self {
             lookup_dependencies: None,
             derived_body: false,
             budget,

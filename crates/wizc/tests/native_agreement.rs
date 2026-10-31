@@ -840,14 +840,14 @@ enum Parts {
 impl Parts {
     fn compile(&self) -> Result<Compiled, Skip> {
         match self {
-            Parts::Modules { main, modules } => {
+            Self::Modules { main, modules } => {
                 let modules: Vec<_> = modules
                     .iter()
                     .map(|(name, source)| (name.as_str(), source.as_str()))
                     .collect();
                 compile_group(main, &modules)
             }
-            Parts::Project(root) => {
+            Self::Project(root) => {
                 let (modules, entry) = project::load_project(root).map_err(|_| Skip::Check)?;
                 compile(modules, entry)
             }

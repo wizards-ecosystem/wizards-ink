@@ -123,11 +123,11 @@ enum Slot {
 impl Slot {
     fn from_value(value: Value) -> Self {
         match value {
-            Value::Int(value) => Slot::Int(value),
-            Value::Float(value) => Slot::Float(value),
-            Value::Bool(value) => Slot::Bool(value),
-            Value::Unit => Slot::Unit,
-            value => Slot::Direct(value),
+            Value::Int(value) => Self::Int(value),
+            Value::Float(value) => Self::Float(value),
+            Value::Bool(value) => Self::Bool(value),
+            Value::Unit => Self::Unit,
+            value => Self::Direct(value),
         }
     }
 }
@@ -679,7 +679,7 @@ impl<'a> Vm<'a> {
     ) -> Self {
         let root_heap = TaskContext::new(true);
         let observing = driver.observing();
-        Vm {
+        Self {
             _running: heap::RunningMachine::new(),
             ownership: program
                 .bodies

@@ -18,7 +18,7 @@ pub(super) trait Reservation<T> {
 #[cfg(test)]
 impl<T> Reservation<T> for Box<MaybeUninit<T>> {
     fn write(self, value: T) -> Box<T> {
-        Box::write(self, value)
+        Self::write(self, value)
     }
 }
 

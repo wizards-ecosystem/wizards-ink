@@ -436,7 +436,7 @@ pub(super) struct ClientCapabilities {
 
 impl Default for ClientCapabilities {
     fn default() -> Self {
-        ClientCapabilities {
+        Self {
             document_changes: false,
             rename_files: false,
             code_action_literals: false,
@@ -449,7 +449,7 @@ impl Default for ClientCapabilities {
 
 impl ClientCapabilities {
     #[cfg(test)]
-    pub(super) fn from_initialize(params: &Value) -> Result<ClientCapabilities, QueryError> {
+    pub(super) fn from_initialize(params: &Value) -> Result<Self, QueryError> {
         let request = CompilerRequest::new(CompilerProfile::default());
         let capabilities = Self::from_initialize_with_request(&request, params);
         request.try_publish()?;
@@ -459,7 +459,7 @@ impl ClientCapabilities {
     pub(super) fn from_initialize_with_request(
         request: &CompilerRequest,
         params: &Value,
-    ) -> Result<ClientCapabilities, QueryError> {
+    ) -> Result<Self, QueryError> {
         request.work(1)?;
         if let Some(capabilities) = json_field_with_request(request, params, "capabilities")?
             && !capabilities.is_object()
@@ -669,7 +669,7 @@ impl ClientCapabilities {
                 }
                 mask
             }
-            None => ClientCapabilities::default().completion_kind_mask,
+            None => Self::default().completion_kind_mask,
         };
         let prefix_typability = match json_path_with_request(
             request,
@@ -684,7 +684,7 @@ impl ClientCapabilities {
             })?,
             None => false,
         };
-        Ok(ClientCapabilities {
+        Ok(Self {
             document_changes,
             rename_files: document_changes && rename_files,
             code_action_literals,

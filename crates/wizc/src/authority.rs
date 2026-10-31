@@ -132,7 +132,7 @@ impl Allowance {
     /// any effect at all is refused.
     pub fn parse(world: &World, allow: &[String], deny_all: bool) -> Result<Self, AllowanceError> {
         if allow.is_empty() && !deny_all {
-            return Ok(Allowance { effects: None });
+            return Ok(Self { effects: None });
         }
         let mut effects = BTreeSet::new();
         for grant in allow {
@@ -144,7 +144,7 @@ impl Allowance {
             }
             effects.insert(grant.clone());
         }
-        Ok(Allowance {
+        Ok(Self {
             effects: Some(effects),
         })
     }
@@ -211,12 +211,12 @@ pub enum LaunchRefusal {
 impl Launch {
     /// A program with no entry to check gets an empty root; whether that is a
     /// usage error belongs to whoever asked to run it.
-    pub fn authorize(checked: &Checked, allowance: &Allowance) -> Result<Launch, LaunchRefusal> {
+    pub fn authorize(checked: &Checked, allowance: &Allowance) -> Result<Self, LaunchRefusal> {
         let missing = allowance.missing(checked.world(), &required(checked));
         if !missing.is_empty() {
             return Err(LaunchRefusal::Withheld(missing));
         }
-        Ok(Launch {
+        Ok(Self {
             root: RootGrant {
                 effects: granted(checked),
             },
@@ -224,8 +224,8 @@ impl Launch {
     }
 
     /// The launch a run with no narrowing flags performs.
-    pub fn unflagged(checked: &Checked) -> Launch {
-        Launch {
+    pub fn unflagged(checked: &Checked) -> Self {
+        Self {
             root: RootGrant {
                 effects: granted(checked),
             },

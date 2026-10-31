@@ -35,8 +35,8 @@ struct Scratch {
 
 #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
 impl Scratch {
-    fn new() -> Scratch {
-        Scratch {
+    fn new() -> Self {
+        Self {
             words: Vec::new(),
             admitted_native_bytes: 0,
         }
@@ -1089,8 +1089,8 @@ struct AppleRecords<'a> {
 
 #[cfg(target_os = "macos")]
 impl<'a> AppleRecords<'a> {
-    fn new(request: &'a CompilerRequest, scratch: &'a Scratch, count: usize) -> AppleRecords<'a> {
-        AppleRecords {
+    fn new(request: &'a CompilerRequest, scratch: &'a Scratch, count: usize) -> Self {
+        Self {
             request,
             scratch,
             remaining: count,

@@ -250,23 +250,23 @@ pub(crate) struct BoundScope<'a> {
 }
 
 impl Head {
-    pub(crate) fn of(ty: &Ty) -> Option<Head> {
+    pub(crate) fn of(ty: &Ty) -> Option<Self> {
         Some(match ty {
-            Ty::Int => Head::Int,
-            Ty::Fixed(kind) => Head::Fixed(*kind),
-            Ty::Float => Head::Float,
-            Ty::Bool => Head::Bool,
-            Ty::Str => Head::Str,
-            Ty::Bytes => Head::Bytes,
-            Ty::List(_) => Head::List,
-            Ty::Map(..) => Head::Map,
-            Ty::Set(_) => Head::Set,
-            Ty::Deque(_) => Head::Deque,
-            Ty::Heap(_) => Head::Heap,
-            Ty::Task(_) => Head::Task,
-            Ty::Chan(_) => Head::Chan,
-            Ty::Struct(id, _) => Head::Struct(*id),
-            Ty::Enum(id, _) => Head::Enum(*id),
+            Ty::Int => Self::Int,
+            Ty::Fixed(kind) => Self::Fixed(*kind),
+            Ty::Float => Self::Float,
+            Ty::Bool => Self::Bool,
+            Ty::Str => Self::Str,
+            Ty::Bytes => Self::Bytes,
+            Ty::List(_) => Self::List,
+            Ty::Map(..) => Self::Map,
+            Ty::Set(_) => Self::Set,
+            Ty::Deque(_) => Self::Deque,
+            Ty::Heap(_) => Self::Heap,
+            Ty::Task(_) => Self::Task,
+            Ty::Chan(_) => Self::Chan,
+            Ty::Struct(id, _) => Self::Struct(*id),
+            Ty::Enum(id, _) => Self::Enum(*id),
             _ => return None,
         })
     }
@@ -275,8 +275,8 @@ impl Head {
     /// which the standard library owns.
     pub(crate) fn owner(self, world: &World) -> Option<ModuleId> {
         match self {
-            Head::Struct(id) => Some(world.struct_info(id).module),
-            Head::Enum(id) => Some(world.enum_info(id).module),
+            Self::Struct(id) => Some(world.struct_info(id).module),
+            Self::Enum(id) => Some(world.enum_info(id).module),
             _ => None,
         }
     }
@@ -290,32 +290,32 @@ impl Head {
     ) -> Result<Ty, M::Error> {
         let args = params(meter, count)?;
         meter.nodes(1)?;
-        if let Head::Struct(id) = self {
+        if let Self::Struct(id) = self {
             return Ok(Ty::Struct(id, args));
         }
-        if let Head::Enum(id) = self {
+        if let Self::Enum(id) = self {
             return Ok(Ty::Enum(id, args));
         }
         let mut args = args.into_iter();
         let mut next = || Box::new(args.next().unwrap_or(Ty::Error));
         Ok(match self {
-            Head::Int => Ty::Int,
-            Head::Fixed(kind) => Ty::Fixed(kind),
-            Head::Float => Ty::Float,
-            Head::Bool => Ty::Bool,
-            Head::Str => Ty::Str,
-            Head::Bytes => Ty::Bytes,
-            Head::List => Ty::List(next()),
-            Head::Set => Ty::Set(next()),
-            Head::Deque => Ty::Deque(next()),
-            Head::Heap => Ty::Heap(next()),
-            Head::Task => Ty::Task(next()),
-            Head::Chan => Ty::Chan(next()),
-            Head::Map => {
+            Self::Int => Ty::Int,
+            Self::Fixed(kind) => Ty::Fixed(kind),
+            Self::Float => Ty::Float,
+            Self::Bool => Ty::Bool,
+            Self::Str => Ty::Str,
+            Self::Bytes => Ty::Bytes,
+            Self::List => Ty::List(next()),
+            Self::Set => Ty::Set(next()),
+            Self::Deque => Ty::Deque(next()),
+            Self::Heap => Ty::Heap(next()),
+            Self::Task => Ty::Task(next()),
+            Self::Chan => Ty::Chan(next()),
+            Self::Map => {
                 let key = next();
                 Ty::Map(key, next())
             }
-            Head::Struct(_) | Head::Enum(_) => unreachable!("nominal heads returned above"),
+            Self::Struct(_) | Self::Enum(_) => unreachable!("nominal heads returned above"),
         })
     }
 }

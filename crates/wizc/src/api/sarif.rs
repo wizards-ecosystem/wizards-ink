@@ -96,7 +96,7 @@ impl OwnedSarifReport<'_> {
 
 impl RetireWithRequest for OwnedSarifReport<'_> {
     fn retire_with_request(self, _request: &CompilerRequest) -> Result<(), CompilerError> {
-        OwnedSarifReport::retire_with_request(self)
+        Self::retire_with_request(self)
     }
 }
 

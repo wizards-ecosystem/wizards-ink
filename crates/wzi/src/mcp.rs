@@ -389,11 +389,11 @@ fn tool_invocation(
 }
 
 impl Workspaces {
-    fn confined(root: &Path) -> std::io::Result<Workspaces> {
+    fn confined(root: &Path) -> std::io::Result<Self> {
         let root = wizc::project::ConfinedSourceRoot::open(root).map_err(|error| {
             std::io::Error::other(format!("cannot confine to `{}`: {error}", root.display()))
         })?;
-        Ok(Workspaces {
+        Ok(Self {
             open: Vec::new(),
             root: Arc::new(root),
         })

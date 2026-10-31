@@ -81,35 +81,35 @@ impl fmt::Debug for Ty {
                         )?;
                     }
                     Value::Ty(ty) => match ty {
-                        Ty::Int => f.write_str("Int")?,
-                        Ty::Float => f.write_str("Float")?,
-                        Ty::Fixed(kind) => write!(f, "Fixed({kind:?})")?,
-                        Ty::Raw(kind) => write!(f, "Raw({kind:?})")?,
-                        Ty::Bool => f.write_str("Bool")?,
-                        Ty::Str => f.write_str("Str")?,
-                        Ty::Bytes => f.write_str("Bytes")?,
-                        Ty::Never => f.write_str("Never")?,
-                        Ty::Error => f.write_str("Error")?,
-                        Ty::Tuple(items) => fields(
+                        Self::Int => f.write_str("Int")?,
+                        Self::Float => f.write_str("Float")?,
+                        Self::Fixed(kind) => write!(f, "Fixed({kind:?})")?,
+                        Self::Raw(kind) => write!(f, "Raw({kind:?})")?,
+                        Self::Bool => f.write_str("Bool")?,
+                        Self::Str => f.write_str("Str")?,
+                        Self::Bytes => f.write_str("Bytes")?,
+                        Self::Never => f.write_str("Never")?,
+                        Self::Error => f.write_str("Error")?,
+                        Self::Tuple(items) => fields(
                             f,
                             &mut pending,
                             depth,
                             ("Tuple(", ")"),
                             [Value::List(items)].into_iter(),
                         )?,
-                        Ty::List(inner)
-                        | Ty::Set(inner)
-                        | Ty::Deque(inner)
-                        | Ty::Heap(inner)
-                        | Ty::Task(inner)
-                        | Ty::Chan(inner) => {
+                        Self::List(inner)
+                        | Self::Set(inner)
+                        | Self::Deque(inner)
+                        | Self::Heap(inner)
+                        | Self::Task(inner)
+                        | Self::Chan(inner) => {
                             let start = match ty {
-                                Ty::List(_) => "List(",
-                                Ty::Set(_) => "Set(",
-                                Ty::Deque(_) => "Deque(",
-                                Ty::Heap(_) => "Heap(",
-                                Ty::Task(_) => "Task(",
-                                Ty::Chan(_) => "Chan(",
+                                Self::List(_) => "List(",
+                                Self::Set(_) => "Set(",
+                                Self::Deque(_) => "Deque(",
+                                Self::Heap(_) => "Heap(",
+                                Self::Task(_) => "Task(",
+                                Self::Chan(_) => "Chan(",
                                 _ => unreachable!(),
                             };
                             fields(
@@ -120,43 +120,43 @@ impl fmt::Debug for Ty {
                                 [Value::Ty(inner)].into_iter(),
                             )?;
                         }
-                        Ty::Map(key, value) => fields(
+                        Self::Map(key, value) => fields(
                             f,
                             &mut pending,
                             depth,
                             ("Map(", ")"),
                             [Value::Ty(key), Value::Ty(value)].into_iter(),
                         )?,
-                        Ty::Fn(args, result, row) if *row == Row::free() => fields(
+                        Self::Fn(args, result, row) if *row == Row::free() => fields(
                             f,
                             &mut pending,
                             depth,
                             ("Fn(", ")"),
                             [Value::List(args), Value::Ty(result)].into_iter(),
                         )?,
-                        Ty::Fn(args, result, row) => fields(
+                        Self::Fn(args, result, row) => fields(
                             f,
                             &mut pending,
                             depth,
                             ("Fn(", ")"),
                             [Value::List(args), Value::Ty(result), Value::Row(row)].into_iter(),
                         )?,
-                        Ty::Struct(id, args) => fields(
+                        Self::Struct(id, args) => fields(
                             f,
                             &mut pending,
                             depth,
                             ("Struct(", ")"),
                             [Value::Id("StructId(", id.0), Value::List(args)].into_iter(),
                         )?,
-                        Ty::Enum(id, args) => fields(
+                        Self::Enum(id, args) => fields(
                             f,
                             &mut pending,
                             depth,
                             ("Enum(", ")"),
                             [Value::Id("EnumId(", id.0), Value::List(args)].into_iter(),
                         )?,
-                        Ty::Param(number) | Ty::Var(number) => {
-                            let start = if matches!(ty, Ty::Param(_)) {
+                        Self::Param(number) | Self::Var(number) => {
+                            let start = if matches!(ty, Self::Param(_)) {
                                 "Param("
                             } else {
                                 "Var("

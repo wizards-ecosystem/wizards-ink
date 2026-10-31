@@ -51,7 +51,7 @@ impl BeforeImage for String {
 
 impl BeforeImage for Ty {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        Ty::copy_in(self, budget)
+        Self::copy_in(self, budget)
     }
 }
 
@@ -64,7 +64,7 @@ impl BeforeImage for Diagnostic {
 impl<T: BeforeImage> BeforeImage for Vec<T> {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
         record(budget)?;
-        let mut result = Vec::new();
+        let mut result = Self::new();
         materialize::reserve_vec(budget, &mut result, &mut 0, self.len())?;
         for value in self {
             budget.work(1)?;
@@ -90,7 +90,7 @@ impl<A: BeforeImage, B: BeforeImage> BeforeImage for (A, B) {
 
 impl BeforeImage for TraitSet {
     fn copy_in(&self, budget: &dyn Budget) -> Result<Self, CompilerError> {
-        TraitSet::copy_in(self, budget)
+        Self::copy_in(self, budget)
     }
 }
 

@@ -31,8 +31,8 @@ pub enum ItemId {
 }
 
 impl ClosureId {
-    pub(crate) fn new(owner: ItemId, ordinal: u32) -> ClosureId {
-        ClosureId { owner, ordinal }
+    pub(crate) fn new(owner: ItemId, ordinal: u32) -> Self {
+        Self { owner, ordinal }
     }
 }
 
@@ -624,41 +624,41 @@ impl BinOp {
     /// How it is written, for a message that shows an expression back.
     pub fn spelling(self) -> &'static str {
         match self {
-            BinOp::Add => "+",
-            BinOp::Sub => "-",
-            BinOp::Mul => "*",
-            BinOp::Div => "/",
-            BinOp::Rem => "%",
-            BinOp::BitAnd => "&",
-            BinOp::BitOr => "|",
-            BinOp::BitXor => "^",
-            BinOp::Shl => "<<",
-            BinOp::Shr => ">>",
-            BinOp::Eq => "==",
-            BinOp::Ne => "!=",
-            BinOp::Lt => "<",
-            BinOp::Le => "<=",
-            BinOp::Gt => ">",
-            BinOp::Ge => ">=",
-            BinOp::And => "&&",
-            BinOp::Or => "||",
-            BinOp::OrElse => "??",
+            Self::Add => "+",
+            Self::Sub => "-",
+            Self::Mul => "*",
+            Self::Div => "/",
+            Self::Rem => "%",
+            Self::BitAnd => "&",
+            Self::BitOr => "|",
+            Self::BitXor => "^",
+            Self::Shl => "<<",
+            Self::Shr => ">>",
+            Self::Eq => "==",
+            Self::Ne => "!=",
+            Self::Lt => "<",
+            Self::Le => "<=",
+            Self::Gt => ">",
+            Self::Ge => ">=",
+            Self::And => "&&",
+            Self::Or => "||",
+            Self::OrElse => "??",
         }
     }
 
     /// The operation an arithmetic or bit operator denotes.
     pub fn numeric(self) -> Option<NumOp> {
         Some(match self {
-            BinOp::Add => NumOp::Add,
-            BinOp::Sub => NumOp::Sub,
-            BinOp::Mul => NumOp::Mul,
-            BinOp::Div => NumOp::Div,
-            BinOp::Rem => NumOp::Rem,
-            BinOp::BitAnd => NumOp::BitAnd,
-            BinOp::BitOr => NumOp::BitOr,
-            BinOp::BitXor => NumOp::BitXor,
-            BinOp::Shl => NumOp::Shl,
-            BinOp::Shr => NumOp::Shr,
+            Self::Add => NumOp::Add,
+            Self::Sub => NumOp::Sub,
+            Self::Mul => NumOp::Mul,
+            Self::Div => NumOp::Div,
+            Self::Rem => NumOp::Rem,
+            Self::BitAnd => NumOp::BitAnd,
+            Self::BitOr => NumOp::BitOr,
+            Self::BitXor => NumOp::BitXor,
+            Self::Shl => NumOp::Shl,
+            Self::Shr => NumOp::Shr,
             _ => return None,
         })
     }
@@ -666,7 +666,7 @@ impl BinOp {
     pub fn is_bitwise(self) -> bool {
         matches!(
             self,
-            BinOp::BitAnd | BinOp::BitOr | BinOp::BitXor | BinOp::Shl | BinOp::Shr
+            Self::BitAnd | Self::BitOr | Self::BitXor | Self::Shl | Self::Shr
         )
     }
 
@@ -675,7 +675,7 @@ impl BinOp {
     pub fn is_comparison(self) -> bool {
         matches!(
             self,
-            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+            Self::Eq | Self::Ne | Self::Lt | Self::Le | Self::Gt | Self::Ge
         )
     }
 }

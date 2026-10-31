@@ -158,8 +158,8 @@ pub struct Rejection {
 }
 
 impl Rejection {
-    fn new(code: &'static str, text: String, taken: Option<String>) -> Rejection {
-        Rejection {
+    fn new(code: &'static str, text: String, taken: Option<String>) -> Self {
+        Self {
             code: Some(code),
             text,
             taken,
@@ -167,8 +167,8 @@ impl Rejection {
     }
 
     /// A refusal that is the session's own rule rather than a diagnostic.
-    fn bare(text: String) -> Rejection {
-        Rejection {
+    fn bare(text: String) -> Self {
+        Self {
             code: None,
             text,
             taken: None,
@@ -259,12 +259,12 @@ enum EntryAnswer {
 }
 
 impl Repl {
-    pub fn new() -> Repl {
+    pub fn new() -> Self {
         Self::with_profile(ExecutionProfile::default())
     }
 
-    pub fn with_profile(profile: ExecutionProfile) -> Repl {
-        Repl {
+    pub fn with_profile(profile: ExecutionProfile) -> Self {
+        Self {
             items: Vec::new(),
             statements: Vec::new(),
             state: MainState::default(),
@@ -280,7 +280,7 @@ impl Repl {
 
     /// A session that may do only what `--allow` granted. Grant names are
     /// checked against the effects the empty session knows, which is all of them.
-    pub fn with_grants(allow: &[String], deny_all: bool) -> Result<Repl, ReplError> {
+    pub fn with_grants(allow: &[String], deny_all: bool) -> Result<Self, ReplError> {
         Self::with_grants_and_profile(allow, deny_all, ExecutionProfile::default())
     }
 
@@ -288,8 +288,8 @@ impl Repl {
         allow: &[String],
         deny_all: bool,
         profile: ExecutionProfile,
-    ) -> Result<Repl, ReplError> {
-        let mut repl = Repl::with_profile(profile);
+    ) -> Result<Self, ReplError> {
+        let mut repl = Self::with_profile(profile);
         let request = CompilerRequest::new(CompilerProfile::default());
         let db = RootDatabase::default();
         let built = repl.compile(&request, &db)?;
@@ -1095,7 +1095,7 @@ where
 
 impl Default for Repl {
     fn default() -> Self {
-        Repl::new()
+        Self::new()
     }
 }
 

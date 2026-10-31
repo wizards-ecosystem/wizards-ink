@@ -97,12 +97,12 @@ impl Drop for Ty {
             return;
         }
         let mut current = self.take();
-        let mut ancestors = Ty::Error;
+        let mut ancestors = Self::Error;
         loop {
             if descend(&mut current, &mut ancestors) {
                 continue;
             }
-            current = Ty::Error;
+            current = Self::Error;
             if !resume(&mut current, &mut ancestors) {
                 break;
             }

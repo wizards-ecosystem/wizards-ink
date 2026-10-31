@@ -45,12 +45,12 @@ pub enum ScalarType {
 
 impl ScalarType {
     /// The slot representation of a numeric domain, when it has one.
-    pub fn of(kind: NumKind) -> Option<ScalarType> {
+    pub fn of(kind: NumKind) -> Option<Self> {
         match kind {
-            NumKind::Int(IntKind::I64) => Some(ScalarType::Int),
-            NumKind::Int(kind) if kind.bits() <= 64 => Some(ScalarType::Fixed(kind)),
+            NumKind::Int(IntKind::I64) => Some(Self::Int),
+            NumKind::Int(kind) if kind.bits() <= 64 => Some(Self::Fixed(kind)),
             NumKind::Int(_) => None,
-            NumKind::Raw(kind) => Some(ScalarType::Raw(kind)),
+            NumKind::Raw(kind) => Some(Self::Raw(kind)),
         }
     }
 }
@@ -58,8 +58,8 @@ impl ScalarType {
 impl Number {
     pub fn kind(self) -> NumKind {
         match self {
-            Number::Fixed(value) => NumKind::Int(value.kind()),
-            Number::Raw(value) => NumKind::Raw(value.kind()),
+            Self::Fixed(value) => NumKind::Int(value.kind()),
+            Self::Raw(value) => NumKind::Raw(value.kind()),
         }
     }
 }

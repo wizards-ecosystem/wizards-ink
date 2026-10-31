@@ -258,7 +258,7 @@ impl WzList {
         self.as_mut_slice().swap(a, b);
     }
 
-    pub(crate) fn replace_range(&mut self, range: Range<usize>, replacement: WzList) {
+    pub(crate) fn replace_range(&mut self, range: Range<usize>, replacement: Self) {
         debug_assert!(range.start <= range.end && range.end <= self.len);
         let replacement = replacement.into_vec();
         self.normalize();
@@ -267,7 +267,7 @@ impl WzList {
         self.len = values.len();
     }
 
-    pub(crate) fn concat(mut self, other: WzList) -> WzList {
+    pub(crate) fn concat(mut self, other: Self) -> Self {
         let other = other.into_vec();
         self.normalize();
         let values = self.storage.make_mut();
@@ -426,22 +426,22 @@ pub enum Value {
     Unit,
     Str(WzString),
     Bytes(WzBytes),
-    Tuple(Heap<Vec<Value>>),
+    Tuple(Heap<Vec<Self>>),
     List(WzList),
     Map(Heap<WzMap>),
     Set(Heap<WzSet>),
-    Deque(Heap<VecDeque<Value>>),
+    Deque(Heap<VecDeque<Self>>),
     /// A min-heap. The outer name is the language type; the inner is the
     /// reference-counted box every payload sits in.
-    Heap(Heap<Vec<Value>>),
+    Heap(Heap<Vec<Self>>),
     Struct {
         id: StructId,
-        fields: Heap<Vec<Value>>,
+        fields: Heap<Vec<Self>>,
     },
     Enum {
         id: EnumId,
         variant: u32,
-        payload: Heap<Vec<Value>>,
+        payload: Heap<Vec<Self>>,
     },
     Fn(FnValue),
     Builtin(BuiltinId),
@@ -573,39 +573,39 @@ pub(crate) enum ValueProjection {
 
 impl Value {
     /// The value of an integer domain; `Int` stays [`Value::Int`].
-    pub fn integer(value: FixedInt) -> Value {
+    pub fn integer(value: FixedInt) -> Self {
         match value.kind() {
-            IntKind::I64 => Value::Int(value.as_i64()),
-            _ => Value::Fixed(value),
+            IntKind::I64 => Self::Int(value.as_i64()),
+            _ => Self::Fixed(value),
         }
     }
 
     /// The integer this value is, in its domain.
     pub fn as_integer(&self) -> Option<FixedInt> {
         match self {
-            Value::Int(value) => Some(FixedInt::from_i64(*value)),
-            Value::Fixed(value) => Some(*value),
+            Self::Int(value) => Some(FixedInt::from_i64(*value)),
+            Self::Fixed(value) => Some(*value),
             _ => None,
         }
     }
 
     /// An integer literal in the domain the checker selected for it.
-    pub(crate) fn int_literal(value: Exact, ty: Option<&Ty>) -> Value {
+    pub(crate) fn int_literal(value: Exact, ty: Option<&Ty>) -> Self {
         let kind = ty.and_then(Ty::int_kind).unwrap_or(IntKind::I64);
-        Value::integer(
+        Self::integer(
             FixedInt::from_exact(kind, value).expect("the checker admits only literals that fit"),
         )
     }
 
-    pub(crate) fn float_literal(value: FloatLit, ty: Option<&Ty>) -> Value {
+    pub(crate) fn float_literal(value: FloatLit, ty: Option<&Ty>) -> Self {
         match ty {
-            Some(Ty::Raw(FloatKind::F32)) => Value::Raw(RawFloat::from_f32(
+            Some(Ty::Raw(FloatKind::F32)) => Self::Raw(RawFloat::from_f32(
                 value
                     .single
                     .expect("the checker admits only binary32 literals that fit"),
             )),
-            Some(Ty::Raw(FloatKind::F64)) => Value::Raw(RawFloat::from_f64(value.double)),
-            _ => Value::Float(
+            Some(Ty::Raw(FloatKind::F64)) => Self::Raw(RawFloat::from_f64(value.double)),
+            _ => Self::Float(
                 checked_float(value.double).expect("lowering admits only finite Float literals"),
             ),
         }
@@ -617,31 +617,31 @@ impl Value {
     pub(crate) fn crossing(&self, holders: usize) -> crate::runtime::observations::Crossing {
         use crate::runtime::observations::Crossing;
         let count = match self {
-            Value::Str(text) => match &text.repr {
+            Self::Str(text) => match &text.repr {
                 StringRepr::Heap(text) => text.strong_count(),
                 StringRepr::Inline(_) => return Crossing::Copy,
             },
-            Value::Bytes(bytes) => bytes.storage_count(),
-            Value::List(list) => list.storage.strong_count(),
-            Value::Tuple(values) | Value::Heap(values) => values.strong_count(),
-            Value::Struct { fields, .. } => fields.strong_count(),
-            Value::Enum { payload, .. } => payload.strong_count(),
-            Value::Map(map) => map.strong_count(),
-            Value::Set(set) => set.strong_count(),
-            Value::Deque(values) => values.strong_count(),
-            Value::Closure(closure) => closure.strong_count(),
-            Value::Task(task) => task.strong_count(),
-            Value::Chan(channel) => channel.strong_count(),
-            Value::Int(_)
-            | Value::Float(_)
-            | Value::Fixed(_)
-            | Value::Raw(_)
-            | Value::Bool(_)
-            | Value::Unit
-            | Value::Fn(_)
-            | Value::Builtin(_)
-            | Value::StructCtor(_)
-            | Value::VariantCtor(_, _) => return Crossing::Copy,
+            Self::Bytes(bytes) => bytes.storage_count(),
+            Self::List(list) => list.storage.strong_count(),
+            Self::Tuple(values) | Self::Heap(values) => values.strong_count(),
+            Self::Struct { fields, .. } => fields.strong_count(),
+            Self::Enum { payload, .. } => payload.strong_count(),
+            Self::Map(map) => map.strong_count(),
+            Self::Set(set) => set.strong_count(),
+            Self::Deque(values) => values.strong_count(),
+            Self::Closure(closure) => closure.strong_count(),
+            Self::Task(task) => task.strong_count(),
+            Self::Chan(channel) => channel.strong_count(),
+            Self::Int(_)
+            | Self::Float(_)
+            | Self::Fixed(_)
+            | Self::Raw(_)
+            | Self::Bool(_)
+            | Self::Unit
+            | Self::Fn(_)
+            | Self::Builtin(_)
+            | Self::StructCtor(_)
+            | Self::VariantCtor(_, _) => return Crossing::Copy,
         };
         if count <= holders {
             Crossing::Move
@@ -650,45 +650,42 @@ impl Value {
         }
     }
 
-    fn selected_ref(&self, path: &[ValueProjection]) -> Option<&Value> {
+    fn selected_ref(&self, path: &[ValueProjection]) -> Option<&Self> {
         let mut value = self;
         for projection in path {
             value = match (projection, value) {
                 (
                     ValueProjection::Field(index),
-                    Value::Struct { fields, .. }
-                    | Value::Tuple(fields)
-                    | Value::Enum {
+                    Self::Struct { fields, .. }
+                    | Self::Tuple(fields)
+                    | Self::Enum {
                         payload: fields, ..
                     },
                 ) => fields.get(*index)?,
                 (
                     ValueProjection::Field(index) | ValueProjection::Index(index),
-                    Value::List(items),
+                    Self::List(items),
                 ) => items.get(*index)?,
-                (ValueProjection::Key(key), Value::Map(map)) => map.get(key)?,
+                (ValueProjection::Key(key), Self::Map(map)) => map.get(key)?,
                 _ => return None,
             };
         }
         Some(value)
     }
 
-    fn selected_window(
-        &self,
-        path: &[ValueProjection],
-    ) -> Option<(&Value, Option<(usize, usize)>)> {
+    fn selected_window(&self, path: &[ValueProjection]) -> Option<(&Self, Option<(usize, usize)>)> {
         let mut value = self;
         let mut window = None;
         for (at, projection) in path.iter().enumerate() {
             match (projection, &value) {
-                (ValueProjection::Slice(start, end), Value::List(items)) => {
+                (ValueProjection::Slice(start, end), Self::List(items)) => {
                     let (offset, limit) = window.unwrap_or((0, items.len()));
                     if start > end || *end > limit - offset {
                         return None;
                     }
                     window = Some((offset + start, offset + end));
                 }
-                (ValueProjection::Slice(start, end), Value::Bytes(bytes)) => {
+                (ValueProjection::Slice(start, end), Self::Bytes(bytes)) => {
                     let (offset, limit) = window.unwrap_or((0, bytes.len()));
                     if start > end || *end > limit - offset {
                         return None;
@@ -696,7 +693,7 @@ impl Value {
                     window = Some((offset + start, offset + end));
                 }
                 // A byte is the last step of a path: the window is that byte.
-                (ValueProjection::Index(index), Value::Bytes(bytes)) => {
+                (ValueProjection::Index(index), Self::Bytes(bytes)) => {
                     let (offset, limit) = window.unwrap_or((0, bytes.len()));
                     if *index >= limit - offset || at + 1 != path.len() {
                         return None;
@@ -705,7 +702,7 @@ impl Value {
                 }
                 (
                     ValueProjection::Index(index) | ValueProjection::Field(index),
-                    Value::List(items),
+                    Self::List(items),
                 ) => {
                     let (offset, limit) = window.unwrap_or((0, items.len()));
                     if *index >= limit - offset {
@@ -731,25 +728,23 @@ impl Value {
     pub(crate) fn selected_list_len(&self, path: &[ValueProjection]) -> Option<usize> {
         let (value, window) = self.selected_window(path)?;
         let len = match value {
-            Value::List(items) => items.len(),
-            Value::Bytes(bytes) => bytes.len(),
+            Self::List(items) => items.len(),
+            Self::Bytes(bytes) => bytes.len(),
             _ => return None,
         };
         Some(window.map_or(len, |(start, end)| end - start))
     }
 
-    pub(crate) fn copy_selected(&self, path: &[ValueProjection]) -> Option<Value> {
+    pub(crate) fn copy_selected(&self, path: &[ValueProjection]) -> Option<Self> {
         let (value, window) = self.selected_window(path)?;
         match (value, window) {
-            (Value::List(items), Some((start, end))) => Some(Value::List(items.slice(start, end))),
-            (Value::Bytes(bytes), Some((start, _)))
+            (Self::List(items), Some((start, end))) => Some(Self::List(items.slice(start, end))),
+            (Self::Bytes(bytes), Some((start, _)))
                 if matches!(path.last(), Some(ValueProjection::Index(_))) =>
             {
-                Some(Value::byte(bytes.as_slice()[start]))
+                Some(Self::byte(bytes.as_slice()[start]))
             }
-            (Value::Bytes(bytes), Some((start, end))) => {
-                Some(Value::Bytes(bytes.slice(start, end)))
-            }
+            (Self::Bytes(bytes), Some((start, end))) => Some(Self::Bytes(bytes.slice(start, end))),
             (value, None) => Some(value.clone()),
             _ => None,
         }
@@ -761,7 +756,7 @@ impl Value {
         for (at, projection) in path.iter().enumerate() {
             match projection {
                 ValueProjection::Slice(start, end) => {
-                    let Value::List(items) = value else {
+                    let Self::List(items) = value else {
                         return false;
                     };
                     let (offset, limit) = window.unwrap_or((0, items.len()));
@@ -771,7 +766,7 @@ impl Value {
                     window = Some((offset + start, offset + end));
                 }
                 ValueProjection::Index(index) => {
-                    let Value::List(items) = value else {
+                    let Self::List(items) = value else {
                         return false;
                     };
                     let (offset, limit) = window.unwrap_or((0, items.len()));
@@ -779,7 +774,7 @@ impl Value {
                         return false;
                     }
                     if at + 1 == path.len() {
-                        if !matches!(items.as_slice()[offset + index], Value::Unit) {
+                        if !matches!(items.as_slice()[offset + index], Self::Unit) {
                             return false;
                         }
                         drop(items.remove(offset + index));
@@ -793,9 +788,9 @@ impl Value {
                         return false;
                     }
                     let fields = match value {
-                        Value::Struct { fields, .. }
-                        | Value::Tuple(fields)
-                        | Value::Enum {
+                        Self::Struct { fields, .. }
+                        | Self::Tuple(fields)
+                        | Self::Enum {
                             payload: fields, ..
                         } => fields,
                         _ => return false,
@@ -809,7 +804,7 @@ impl Value {
                     if window.is_some() {
                         return false;
                     }
-                    let Value::Map(map) = value else {
+                    let Self::Map(map) = value else {
                         return false;
                     };
                     let Some(selected) = map.make_mut().get_mut(key) else {
@@ -822,34 +817,32 @@ impl Value {
         false
     }
 
-    fn field_path_ref(&self, fields: &[u32]) -> Option<&Value> {
+    fn field_path_ref(&self, fields: &[u32]) -> Option<&Self> {
         let mut value = self;
         for field in fields {
             value = match value {
-                Value::Struct { fields, .. } | Value::Tuple(fields) => {
-                    fields.get(*field as usize)?
-                }
-                Value::Enum { payload, .. } => payload.get(*field as usize)?,
-                Value::List(items) => items.get(*field as usize)?,
+                Self::Struct { fields, .. } | Self::Tuple(fields) => fields.get(*field as usize)?,
+                Self::Enum { payload, .. } => payload.get(*field as usize)?,
+                Self::List(items) => items.get(*field as usize)?,
                 _ => return None,
             };
         }
         Some(value)
     }
 
-    pub(crate) fn copy_fields(&self, fields: &[u32]) -> Option<Value> {
+    pub(crate) fn copy_fields(&self, fields: &[u32]) -> Option<Self> {
         self.field_path_ref(fields).cloned()
     }
 
-    pub(crate) fn take_fields(&mut self, path: &[u32]) -> Option<Value> {
+    pub(crate) fn take_fields(&mut self, path: &[u32]) -> Option<Self> {
         self.field_path_ref(path)?;
         let mut value = self;
         let mut remaining = path;
         while let Some((first, rest)) = remaining.split_first() {
             value = match value {
-                Value::Struct { fields, .. }
-                | Value::Tuple(fields)
-                | Value::Enum {
+                Self::Struct { fields, .. }
+                | Self::Tuple(fields)
+                | Self::Enum {
                     payload: fields, ..
                 } => {
                     if !fields.is_unique() {
@@ -857,42 +850,42 @@ impl Value {
                     }
                     fields.make_mut().get_mut(*first as usize)?
                 }
-                Value::List(items) => items.as_mut_slice().get_mut(*first as usize)?,
+                Self::List(items) => items.as_mut_slice().get_mut(*first as usize)?,
                 _ => return None,
             };
             remaining = rest;
         }
-        Some(std::mem::replace(value, Value::unit()))
+        Some(std::mem::replace(value, Self::unit()))
     }
 
-    pub(crate) fn decompose(self, nominal: StructId, arity: usize) -> Result<Value, Value> {
+    pub(crate) fn decompose(self, nominal: StructId, arity: usize) -> Result<Self, Self> {
         match self {
-            Value::Struct { id, fields } if id == nominal && fields.len() == arity => {
-                Ok(Value::Tuple(fields))
+            Self::Struct { id, fields } if id == nominal && fields.len() == arity => {
+                Ok(Self::Tuple(fields))
             }
             other => Err(other),
         }
     }
 
-    pub fn unit() -> Value {
-        Value::Unit
+    pub fn unit() -> Self {
+        Self::Unit
     }
 
-    pub fn str(s: impl AsRef<str>) -> Value {
-        Value::Str(WzString::new(s.as_ref()))
+    pub fn str(s: impl AsRef<str>) -> Self {
+        Self::Str(WzString::new(s.as_ref()))
     }
 
-    pub(crate) fn character(character: char) -> Value {
-        Value::Str(WzString::from_char(character))
+    pub(crate) fn character(character: char) -> Self {
+        Self::Str(WzString::from_char(character))
     }
 
-    pub(crate) fn interned_str(s: &str) -> Value {
+    pub(crate) fn interned_str(s: &str) -> Self {
         if let Some(character) = s.chars().next()
             && character.len_utf8() == s.len()
         {
             return Self::character(character);
         }
-        Value::Str(WzString::from_heap(Heap::literal(s)))
+        Self::Str(WzString::from_heap(Heap::literal(s)))
     }
 }
 
@@ -1062,15 +1055,15 @@ pub enum Capture {
 impl Capture {
     pub(crate) fn take(&mut self) -> Value {
         match self {
-            Capture::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
-            Capture::Snapshot(value) => std::mem::replace(value, Value::unit()),
+            Self::Cell(cell) => std::mem::replace(&mut *cell.borrow_mut(), Value::unit()),
+            Self::Snapshot(value) => std::mem::replace(value, Value::unit()),
         }
     }
 
     pub fn read(&self) -> Value {
         match self {
-            Capture::Cell(cell) => cell.borrow().clone(),
-            Capture::Snapshot(value) => value.clone(),
+            Self::Cell(cell) => cell.borrow().clone(),
+            Self::Snapshot(value) => value.clone(),
         }
     }
 }
@@ -1266,7 +1259,7 @@ pub(crate) fn drain_deferred(budget: usize) {
 
 impl HeapPayload for Value {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
-        work.push(std::mem::replace(self, Value::Unit));
+        work.push(std::mem::replace(self, Self::Unit));
     }
 }
 
@@ -1315,7 +1308,7 @@ impl HeapPayload for ClosureValue {
 
 impl HeapPayload for TaskResult {
     fn drain_into(&mut self, work: &mut Vec<Value>) {
-        if let TaskResult::Done(value) = std::mem::replace(self, TaskResult::Cancelled) {
+        if let Self::Done(value) = std::mem::replace(self, Self::Cancelled) {
             super::heap::retire_owned(std::iter::once(value), work);
         }
     }

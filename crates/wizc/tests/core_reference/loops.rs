@@ -51,7 +51,7 @@ pub enum Pass {
 impl Pass {
     pub fn locals(&self) -> usize {
         match self {
-            Pass::Next { locals, .. } | Pass::Test { locals, .. } | Pass::Decide { locals, .. } => {
+            Self::Next { locals, .. } | Self::Test { locals, .. } | Self::Decide { locals, .. } => {
                 *locals
             }
         }

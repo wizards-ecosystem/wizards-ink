@@ -32,10 +32,10 @@ pub struct Param {
 pub enum Expr {
     Int(i64),
     Local(String),
-    Add(Box<Expr>, Box<Expr>),
-    Sub(Box<Expr>, Box<Expr>),
-    Less(Box<Expr>, Box<Expr>),
-    Equal(Box<Expr>, Box<Expr>),
+    Add(Box<Self>, Box<Self>),
+    Sub(Box<Self>, Box<Self>),
+    Less(Box<Self>, Box<Self>),
+    Equal(Box<Self>, Box<Self>),
     /// A direct call of the function at this index.
     Call(usize, Vec<Arg>),
 }
@@ -56,7 +56,7 @@ pub enum Stmt {
     AddAssign(String, Expr),
     /// `print("{label}:{value}")`.
     Print(char, Expr),
-    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    If(Expr, Vec<Self>, Vec<Self>),
     Loop(Loop),
     Break,
     Continue,
@@ -72,15 +72,15 @@ enum Value {
 impl Value {
     fn int(self) -> i64 {
         match self {
-            Value::Int(value) => value,
-            Value::Bool(_) => panic!("an Int operand"),
+            Self::Int(value) => value,
+            Self::Bool(_) => panic!("an Int operand"),
         }
     }
 
     fn bool(self) -> bool {
         match self {
-            Value::Bool(value) => value,
-            Value::Int(_) => panic!("a Bool operand"),
+            Self::Bool(value) => value,
+            Self::Int(_) => panic!("a Bool operand"),
         }
     }
 }

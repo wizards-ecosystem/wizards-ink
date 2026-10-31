@@ -876,7 +876,7 @@ impl<T: ?Sized> Retirement for &T {
 
 impl Retirement for Ty {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        Ty::retirement_work_in(self, budget)
+        Self::retirement_work_in(self, budget)
     }
 }
 
@@ -930,7 +930,7 @@ impl<K: Retirement + Eq + Hash> Retirement for HashSet<K> {
 
 impl Retirement for TraitSet {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        TraitSet::retirement_work_in(self, budget)
+        Self::retirement_work_in(self, budget)
     }
 }
 

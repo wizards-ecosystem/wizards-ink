@@ -362,23 +362,23 @@ pub enum NativeValue {
 impl NativeValue {
     fn kind(self) -> ScalarKind {
         match self {
-            NativeValue::Int(_) => ScalarKind::Int,
-            NativeValue::Float(_) => ScalarKind::Float,
-            NativeValue::Fixed(value) => ScalarKind::Fixed(value.kind()),
-            NativeValue::Raw(value) => ScalarKind::Raw(value.kind()),
-            NativeValue::Bool(_) => ScalarKind::Bool,
-            NativeValue::Unit => ScalarKind::Unit,
+            Self::Int(_) => ScalarKind::Int,
+            Self::Float(_) => ScalarKind::Float,
+            Self::Fixed(value) => ScalarKind::Fixed(value.kind()),
+            Self::Raw(value) => ScalarKind::Raw(value.kind()),
+            Self::Bool(_) => ScalarKind::Bool,
+            Self::Unit => ScalarKind::Unit,
         }
     }
 
     fn bits(self) -> i64 {
         match self {
-            NativeValue::Int(value) => value,
-            NativeValue::Float(value) => value.to_bits() as i64,
-            NativeValue::Fixed(value) => value.word(),
-            NativeValue::Raw(value) => value.bits() as i64,
-            NativeValue::Bool(value) => i64::from(value),
-            NativeValue::Unit => 0,
+            Self::Int(value) => value,
+            Self::Float(value) => value.to_bits() as i64,
+            Self::Fixed(value) => value.word(),
+            Self::Raw(value) => value.bits() as i64,
+            Self::Bool(value) => i64::from(value),
+            Self::Unit => 0,
         }
     }
 }
@@ -1168,12 +1168,12 @@ enum ScalarKind {
 impl From<ScalarType> for ScalarKind {
     fn from(value: ScalarType) -> Self {
         match value {
-            ScalarType::Int => ScalarKind::Int,
-            ScalarType::Float => ScalarKind::Float,
-            ScalarType::Fixed(kind) => ScalarKind::Fixed(kind),
-            ScalarType::Raw(kind) => ScalarKind::Raw(kind),
-            ScalarType::Bool => ScalarKind::Bool,
-            ScalarType::Unit => ScalarKind::Unit,
+            ScalarType::Int => Self::Int,
+            ScalarType::Float => Self::Float,
+            ScalarType::Fixed(kind) => Self::Fixed(kind),
+            ScalarType::Raw(kind) => Self::Raw(kind),
+            ScalarType::Bool => Self::Bool,
+            ScalarType::Unit => Self::Unit,
         }
     }
 }
@@ -1181,30 +1181,30 @@ impl From<ScalarType> for ScalarKind {
 impl ScalarKind {
     fn tag(self) -> i64 {
         match self {
-            ScalarKind::Int => SLOT_INT,
-            ScalarKind::Float => SLOT_FLOAT,
-            ScalarKind::Fixed(kind) => SLOT_FIXED + kind as i64,
-            ScalarKind::Raw(kind) => SLOT_RAW + kind as i64,
-            ScalarKind::Bool => SLOT_BOOL,
-            ScalarKind::Unit => SLOT_UNIT,
+            Self::Int => SLOT_INT,
+            Self::Float => SLOT_FLOAT,
+            Self::Fixed(kind) => SLOT_FIXED + kind as i64,
+            Self::Raw(kind) => SLOT_RAW + kind as i64,
+            Self::Bool => SLOT_BOOL,
+            Self::Unit => SLOT_UNIT,
         }
     }
 
     fn from_tag(tag: i64) -> Option<Self> {
         Some(match tag {
-            SLOT_INT => ScalarKind::Int,
-            SLOT_FLOAT => ScalarKind::Float,
-            SLOT_BOOL => ScalarKind::Bool,
-            SLOT_UNIT => ScalarKind::Unit,
+            SLOT_INT => Self::Int,
+            SLOT_FLOAT => Self::Float,
+            SLOT_BOOL => Self::Bool,
+            SLOT_UNIT => Self::Unit,
             _ => {
                 if let Some(kind) = IntKind::ALL.into_iter().find(|kind| {
                     kind.bits() <= 64 && *kind != IntKind::I64 && tag == SLOT_FIXED + *kind as i64
                 }) {
-                    ScalarKind::Fixed(kind)
+                    Self::Fixed(kind)
                 } else if tag == SLOT_RAW {
-                    ScalarKind::Raw(FloatKind::F32)
+                    Self::Raw(FloatKind::F32)
                 } else if tag == SLOT_RAW + 1 {
-                    ScalarKind::Raw(FloatKind::F64)
+                    Self::Raw(FloatKind::F64)
                 } else {
                     return None;
                 }
@@ -1214,23 +1214,23 @@ impl ScalarKind {
 
     fn name(self) -> &'static str {
         match self {
-            ScalarKind::Int => "Int",
-            ScalarKind::Float => "Float",
-            ScalarKind::Fixed(kind) => kind.name(),
-            ScalarKind::Raw(kind) => kind.name(),
-            ScalarKind::Bool => "Bool",
-            ScalarKind::Unit => "Unit",
+            Self::Int => "Int",
+            Self::Float => "Float",
+            Self::Fixed(kind) => kind.name(),
+            Self::Raw(kind) => kind.name(),
+            Self::Bool => "Bool",
+            Self::Unit => "Unit",
         }
     }
 
     fn decode(self, value: i64) -> NativeValue {
         match self {
-            ScalarKind::Int => NativeValue::Int(value),
-            ScalarKind::Float => NativeValue::Float(f64::from_bits(value as u64)),
-            ScalarKind::Fixed(kind) => NativeValue::Fixed(FixedInt::from_word(kind, value)),
-            ScalarKind::Raw(kind) => NativeValue::Raw(RawFloat::from_bits(kind, value as u64)),
-            ScalarKind::Bool => NativeValue::Bool(value != 0),
-            ScalarKind::Unit => NativeValue::Unit,
+            Self::Int => NativeValue::Int(value),
+            Self::Float => NativeValue::Float(f64::from_bits(value as u64)),
+            Self::Fixed(kind) => NativeValue::Fixed(FixedInt::from_word(kind, value)),
+            Self::Raw(kind) => NativeValue::Raw(RawFloat::from_bits(kind, value as u64)),
+            Self::Bool => NativeValue::Bool(value != 0),
+            Self::Unit => NativeValue::Unit,
         }
     }
 }

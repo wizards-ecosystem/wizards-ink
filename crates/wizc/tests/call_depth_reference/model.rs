@@ -29,7 +29,7 @@ pub enum Cause {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub cause: Cause,
-    pub suppressed: Vec<Failure>,
+    pub suppressed: Vec<Self>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
