@@ -52,6 +52,7 @@ enum Cursor {
 }
 
 impl Cursor {
+    #[must_use]
     fn join(self, other: Self) -> Self {
         match (self, other) {
             (left, right) if left == right => left,

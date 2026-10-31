@@ -1594,6 +1594,7 @@ impl Delims {
         }
     }
 
+    #[must_use]
     fn keeping_comma(mut self, keep: bool) -> Self {
         self.keep_trailing_comma = keep;
         self

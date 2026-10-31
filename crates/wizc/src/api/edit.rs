@@ -7,12 +7,14 @@ use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::{ModuleFile, Program};
 use crate::project::{self, ModuleData};
 
+#[derive(Debug)]
 enum Change {
     Unchanged,
     Edited(Box<Edited>),
     Refreshed(Box<Session>),
 }
 
+#[derive(Debug)]
 struct Edited {
     index: usize,
     module_file: ModuleFile,
@@ -26,6 +28,7 @@ struct Edited {
 /// published session; the version it staged and its query work remain the
 /// session's spare, available for reuse.
 #[must_use]
+#[derive(Debug)]
 pub struct PreparedSessionEdit<'session> {
     session: &'session mut Session,
     change: Change,

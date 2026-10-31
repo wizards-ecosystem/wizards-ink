@@ -83,7 +83,7 @@ pub fn run_main_with_profile(
 /// A program compiled from the checked program being launched, with its
 /// native lowering: the tier [`run_main_on`] runs it on.
 #[cfg(not(target_family = "wasm"))]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct NativeTier<'a> {
     pub program: &'a Program,
     pub native: &'a crate::native::NativeProgram,

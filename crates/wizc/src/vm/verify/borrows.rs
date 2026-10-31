@@ -29,6 +29,7 @@ impl Provenance {
         }
     }
 
+    #[must_use]
     pub(super) fn borrow(&self, owner: Reg, path: u32) -> Self {
         let mut result = self.clone();
         result.locals.entry(owner).or_default().insert(path);

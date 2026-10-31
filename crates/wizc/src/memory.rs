@@ -34,7 +34,7 @@ pub fn stop_runtime_counters() {
 
 /// One place the engine decided not to copy, or a value it hands to another
 /// task.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Decision {
     /// `threaded`: a `&` argument, moved out of its place and put back.
     /// `written`: an assignment through a path, which threads the same way.
@@ -62,7 +62,7 @@ pub struct Decision {
     pub at: Location,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct FnMemory {
     pub function: String,
     pub at: Location,

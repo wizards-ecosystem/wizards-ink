@@ -3,7 +3,7 @@ mod acceptance;
 
 use wizc::stack_profile::document;
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
     document::require_default_stack_environment()?;
     let main = acceptance::exercise();
     let spawned = std::thread::spawn(acceptance::exercise)

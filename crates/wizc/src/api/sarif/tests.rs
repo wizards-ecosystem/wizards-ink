@@ -327,8 +327,7 @@ fn owned_report_lifecycle_has_exact_one_under_and_cancelled_boundaries() {
         ..complete
     });
     let error = owned_sarif_report_with_request(&no_storage, diagnostic(true), &[("main.wzi", "")])
-        .err()
-        .expect("one-under report storage is refused");
+        .expect_err("one-under report storage is refused");
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(no_storage.try_publish(), Err(error));
 

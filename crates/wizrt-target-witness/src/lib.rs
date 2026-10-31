@@ -11,7 +11,7 @@ pub enum BufferError {
     AllocationFailed,
 }
 
-#[derive(Default)]
+#[derive(Default, Debug)]
 pub struct BufferPlatform {
     stdout: String,
     stderr: String,

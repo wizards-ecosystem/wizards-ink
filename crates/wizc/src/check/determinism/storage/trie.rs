@@ -584,6 +584,7 @@ impl Branch {
         if one { self.one } else { self.zero }
     }
 
+    #[must_use]
     fn with_child(self, one: bool, child: usize) -> Self {
         if one {
             Self {

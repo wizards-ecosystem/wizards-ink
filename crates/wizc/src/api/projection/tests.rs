@@ -206,8 +206,7 @@ fn projection_cache_retirement_has_an_exact_success_and_one_under_boundary() {
             Ok(location)
         },
     )
-    .err()
-    .expect("one unit below projection retirement");
+    .expect_err("one unit below projection retirement");
     assert!(
         located.get(),
         "the refusal must occur during cache retirement"

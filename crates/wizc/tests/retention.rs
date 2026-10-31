@@ -830,8 +830,7 @@ fn budget_failures(project: &Project, cycles: usize) -> Measurement {
             let request = CompilerRequest::new(profile);
             let refused = session
                 .prepare_edit_with_request(&request, &file, &project.variant(0, cycle % 8))
-                .err()
-                .expect("one unit short of the cheapest edit cannot finish one");
+                .expect_err("one unit short of the cheapest edit cannot finish one");
             assert_eq!(refused.code(), "compiler-budget-exceeded");
         },
     )
@@ -1096,8 +1095,7 @@ fn withdrawal_is_classified_by_the_phase_it_reaches() {
     assert!(early.cancel());
     let refused = session
         .prepare_edit_with_request(&request, &file, &project.variant(0, 0))
-        .err()
-        .expect("a withdrawn request refuses before work");
+        .expect_err("a withdrawn request refuses before work");
     assert_eq!(refused.code(), "compiler-cancelled");
     assert_eq!(
         request.try_publish().map_err(|error| error.code()),

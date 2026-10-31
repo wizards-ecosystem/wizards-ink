@@ -211,6 +211,14 @@ pub struct ProductionDriver<'a> {
     exits: Vec<u8>,
 }
 
+impl std::fmt::Debug for ProductionDriver<'_> {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output
+            .debug_struct("ProductionDriver")
+            .finish_non_exhaustive()
+    }
+}
+
 impl<'a> ProductionDriver<'a> {
     pub fn new(
         args: Vec<String>,
@@ -375,6 +383,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     }
 }
 
+#[derive(Debug)]
 pub struct SimulationDriver {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
@@ -424,6 +433,7 @@ impl SimulationDriver {
         Self::with_profile(seed, ExecutionProfile::default())
     }
 
+    #[must_use]
     pub fn with_profile(seed: u64, profile: ExecutionProfile) -> Self {
         Self {
             args: Vec::new(),

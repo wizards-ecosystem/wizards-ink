@@ -621,6 +621,12 @@ pub struct Vm<'a> {
     teardown: Teardown,
 }
 
+impl std::fmt::Debug for Vm<'_> {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.debug_struct("Vm").finish_non_exhaustive()
+    }
+}
+
 /// The heap task teardown runs under. Retiring it moves whatever the machine's
 /// own fields deferred onto the orphaned queue, and then it takes synthetic
 /// turns under the scheduler's bound until that queue is empty ([ADR-0140]).

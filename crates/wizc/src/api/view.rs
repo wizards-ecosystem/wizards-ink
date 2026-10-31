@@ -10,7 +10,7 @@ use crate::diagnostics::Diagnostic;
 use crate::project::{self, ModuleData};
 
 /// Borrowed sources and tables from one published or prepared program.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct ProgramView<'a> {
     pub(super) modules: &'a [ModuleData],
     pub(super) checked: &'a Checked,

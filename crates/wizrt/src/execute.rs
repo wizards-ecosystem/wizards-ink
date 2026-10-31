@@ -29,6 +29,7 @@ impl ExecutionLimits {
         }
     }
 
+    #[must_use]
     pub const fn with_max_output_bytes(mut self, max_output_bytes: usize) -> Self {
         self.max_output_bytes = max_output_bytes;
         self

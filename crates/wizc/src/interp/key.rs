@@ -348,6 +348,7 @@ impl MapKey {
         values.pop().expect("one value from one key")
     }
 
+    #[must_use]
     fn detached_at(&self, root: usize) -> Self {
         let mut reachable = HashSet::new();
         let mut work = vec![root];
@@ -694,6 +695,7 @@ impl<'a> KeyRef<'a> {
         }
     }
 
+    #[must_use]
     pub(crate) fn child(self, root: usize) -> Self {
         Self {
             arena: self.arena,

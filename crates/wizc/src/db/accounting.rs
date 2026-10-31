@@ -236,20 +236,11 @@ fn source_cell(key: PhaseKey) -> usize {
     }
 }
 
+#[derive(Default)]
 struct Programs<S = RandomState> {
     arena: Arena<ProgramRecord>,
     buckets: Buckets<ProgramHandle>,
     hasher: S,
-}
-
-impl<S: Default> Default for Programs<S> {
-    fn default() -> Self {
-        Self {
-            arena: Arena::default(),
-            buckets: Buckets::default(),
-            hasher: S::default(),
-        }
-    }
 }
 
 impl<S: BuildHasher> Programs<S> {
@@ -840,6 +831,12 @@ pub(crate) struct ArenaStore {
     returned: Condvar,
     #[cfg(test)]
     inside_next_lease: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl std::fmt::Debug for ArenaStore {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.debug_struct("ArenaStore").finish_non_exhaustive()
+    }
 }
 
 struct StoreLease<'a> {

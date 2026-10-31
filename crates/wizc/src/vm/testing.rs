@@ -53,6 +53,7 @@ pub fn run_tests_with_profile(
     Ok(TestOutcome { tests })
 }
 
+#[derive(Debug)]
 pub struct ObservedTestOutcome {
     pub outcome: TestOutcome,
     pub coverage: super::coverage::Report,
@@ -62,7 +63,7 @@ pub struct ObservedTestOutcome {
     pub matrix_usage: Option<super::fault_matrix::AggregateUsage>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestMatrix {
     pub test: String,

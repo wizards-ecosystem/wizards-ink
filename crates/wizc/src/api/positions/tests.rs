@@ -94,7 +94,7 @@ fn index_construction_charges_scans_records_and_actual_sequence_growth() {
                 assert_eq!(meter.usage(), before);
                 assert_eq!(meter.try_publish(), Err(CompilerError::Cancelled));
             } else {
-                let error = result.err().expect("a refused complete index");
+                let error = result.expect_err("a refused complete index");
                 assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
                 assert_eq!(meter.try_publish(), Err(error));
             }

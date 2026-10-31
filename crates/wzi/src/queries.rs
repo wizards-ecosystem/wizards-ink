@@ -210,6 +210,7 @@ impl Service {
     }
 
     #[cfg(test)]
+    #[must_use]
     fn with_limits(limits: ServiceLimits) -> Self {
         Self {
             limits,

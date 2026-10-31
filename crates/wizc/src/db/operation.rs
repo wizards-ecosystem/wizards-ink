@@ -39,6 +39,12 @@ pub struct Request {
     operating: Arc<AtomicBool>,
 }
 
+impl std::fmt::Debug for Request {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.debug_struct("Request").finish_non_exhaustive()
+    }
+}
+
 /// The request's one running operation, released when dropped.
 struct Claimed<'a>(&'a AtomicBool);
 

@@ -100,6 +100,7 @@ impl From<ConfigurationError> for ExecutionError {
 pub const VM_ONLY: &str = "structured concurrency needs the bytecode VM: drop `--tree-walk`";
 
 /// One loaded module: name, on-disk path, source, and lowered AST.
+#[derive(Debug)]
 pub struct ModuleUnit<'a> {
     pub name: String,
     pub path: String,
@@ -220,6 +221,7 @@ pub struct StackEntry {
     pub span: Span,
 }
 
+#[derive(Debug)]
 pub struct TestOutcome {
     /// Every test, in the order they were written.
     pub tests: Vec<TestRun>,

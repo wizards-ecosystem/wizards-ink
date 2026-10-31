@@ -67,6 +67,7 @@ impl ProbeBudget {
 
     /// Asks `available` at every charge, poll and stop whether the lock it
     /// watches is free.
+    #[must_use]
     pub(in crate::db) fn watching(self, available: impl Fn() -> bool + 'static) -> Self {
         Self {
             lock: Some(Box::new(available)),

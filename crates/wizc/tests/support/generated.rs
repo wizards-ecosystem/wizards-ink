@@ -149,6 +149,7 @@ impl Code {
         }
     }
 
+    #[must_use]
     fn trapping(mut self) -> Self {
         self.traps = true;
         self

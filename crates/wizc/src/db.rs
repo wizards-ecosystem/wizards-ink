@@ -101,6 +101,12 @@ pub struct RootDatabase {
     database: Database,
 }
 
+impl std::fmt::Debug for RootDatabase {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.debug_struct("RootDatabase").finish_non_exhaustive()
+    }
+}
+
 impl RootDatabase {
     pub fn semantic_query_counts(&self) -> SemanticQueryCounts {
         let counters = &self.database.counters.inference;

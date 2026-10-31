@@ -183,6 +183,7 @@ impl WzList {
         }
     }
 
+    #[must_use]
     pub(crate) fn slice(&self, start: usize, end: usize) -> Self {
         debug_assert!(start <= end && end <= self.len);
         Self {
@@ -267,6 +268,7 @@ impl WzList {
         self.len = values.len();
     }
 
+    #[must_use]
     pub(crate) fn concat(mut self, other: Self) -> Self {
         let other = other.into_vec();
         self.normalize();

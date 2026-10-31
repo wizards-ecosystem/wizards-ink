@@ -26,17 +26,20 @@ pub trait Host {
     fn raise(&self, module: ModuleId, span: Span, message: String) -> Box<Panic>;
 }
 
+#[derive(Debug)]
 pub struct BuiltinFailure {
     pub panic: Box<Panic>,
     pub owned: Vec<OwnedValue>,
 }
 
+#[derive(Debug)]
 pub struct BuiltinSuccess {
     pub value: Value,
     pub writeback: Option<Value>,
     pub owned: Vec<OwnedValue>,
 }
 
+#[derive(Debug)]
 pub struct OwnedValue {
     pub param: usize,
     pub value: Value,

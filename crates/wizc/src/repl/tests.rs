@@ -66,8 +66,7 @@ fn literal_session_rejections_obey_the_answer_boundary() {
     }));
     let error = one_under_repl
         .feed_with_request("    && true", &one_under, &RootDatabase::default())
-        .err()
-        .expect("one answer byte below the leading-continuation report");
+        .expect_err("one answer byte below the leading-continuation report");
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under_repl.statements, ["let n = 1"]);
     assert_eq!(one_under.try_publish(), Err(error));
@@ -324,8 +323,7 @@ fn duplicate_name_takeover_has_an_exact_and_rollback_boundary() {
     let values = refused_repl.values;
     let error = refused_repl
         .feed_with_request("let x = 2", &one_under, &RootDatabase::default())
-        .err()
-        .expect("one work unit below duplicate-name retirement");
+        .expect_err("one work unit below duplicate-name retirement");
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.usage().work, complete.work - 1);
     assert_eq!(one_under.usage().answer_bytes, complete.answer_bytes);

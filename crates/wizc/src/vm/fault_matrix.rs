@@ -576,7 +576,7 @@ pub struct MatrixReport {
     pub complete: bool,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct MatrixRequest<'a> {
     pub test: usize,
     pub seed: u64,

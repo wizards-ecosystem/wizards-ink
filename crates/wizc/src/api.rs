@@ -68,6 +68,7 @@ pub use rename::{FileRename, RenameError, RenameFailure, WorkspaceChange, Worksp
 pub use retirement::RetireWithRequest;
 
 /// One open program: its sources, and everything the checker learned.
+#[derive(Debug)]
 pub struct Session {
     pub modules: Vec<ModuleData>,
     pub checked: Arc<Checked>,
@@ -108,7 +109,7 @@ pub struct At {
     pub column: u32,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Location {
     pub file: String,
     pub span: Span,
@@ -125,7 +126,7 @@ pub struct FileDiagnostic {
     pub diagnostic: Diagnostic,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SymbolKind {
     Binding,
@@ -139,7 +140,7 @@ pub enum SymbolKind {
     Module,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Symbol {
     pub name: String,
     pub kind: SymbolKind,
@@ -153,7 +154,7 @@ pub struct Symbol {
 }
 
 /// What the compiler knows about one position.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Hover {
     pub what: String,
     pub ty: Option<String>,
@@ -163,7 +164,7 @@ pub struct Hover {
     pub span: Option<Location>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct FnEffects {
     pub module: String,
     pub function: String,
@@ -194,7 +195,7 @@ pub struct FnEffects {
 }
 
 /// Checked callable facts; incomplete inference is a known lower bound.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct CallableFacts {
     pub inferred: Vec<String>,
     pub declared: Option<Vec<String>>,
@@ -211,7 +212,7 @@ pub struct CallableFacts {
     pub row: Option<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct CaptureOrigin {
     pub module: String,
     pub effect: String,
@@ -219,7 +220,7 @@ pub struct CaptureOrigin {
 }
 
 /// One way to fill a hole, ranked.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Fit {
     /// What to write.
     pub text: String,
@@ -318,7 +319,7 @@ fn settled(ty: &str) -> bool {
 /// nearby. Assembling that is a compiler question, so it is a compiler query
 /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md); ChatLSP, OOPSLA 2024
 /// measured it beating plain retrieval).
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct HoleContext {
     #[serde(flatten)]
     pub hole: HoleAt,
@@ -345,7 +346,7 @@ pub enum FactState {
 }
 
 /// Capture provenance of the authority the enclosing function or test exercises.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct AuthorityInScope {
     pub state: FactState,
     pub reason: Option<&'static str>,
@@ -364,7 +365,7 @@ pub enum BindingOwnership {
 }
 
 /// A linear binding in scope, as the linear checker holds it at the position.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct OwnedBinding {
     pub name: String,
     pub ty: String,
@@ -372,7 +373,7 @@ pub struct OwnedBinding {
     pub declared_at: Location,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct OwnershipInScope {
     pub state: FactState,
     pub reason: Option<&'static str>,
@@ -391,14 +392,14 @@ pub enum CleanupKind {
 }
 
 /// What scope exit must clean for one binding in scope.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct CleanupObligation {
     pub name: String,
     pub ty: String,
     pub cleanup: CleanupKind,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct CleanupInScope {
     pub state: FactState,
     pub reason: Option<&'static str>,
@@ -413,14 +414,14 @@ pub enum SuspensionState {
 }
 
 /// Whether code written at the position may suspend.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct SuspensionAt {
     pub state: SuspensionState,
     pub reason: &'static str,
 }
 
 /// One declaration, as a reader of the hole would need to see it.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Definition {
     /// `struct User`, `fn quiet`, `enum Shape`.
     pub what: String,
@@ -432,7 +433,7 @@ pub struct Definition {
 }
 
 /// Everything the compiler can say about a `???`.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct HoleAt {
     pub at: Location,
     pub expected: String,

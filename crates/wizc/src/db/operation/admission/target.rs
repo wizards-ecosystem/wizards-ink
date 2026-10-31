@@ -19,6 +19,7 @@ pub(in crate::db) struct AdmittedProgram {
     pub(in crate::db) implicit_prelude: Option<AdmittedModule>,
 }
 
+#[derive(Default)]
 pub(in crate::db::operation) struct TargetRegistry<S = RandomState> {
     values: Vec<AdmittedProgram>,
     values_capacity: u64,
@@ -26,19 +27,6 @@ pub(in crate::db::operation) struct TargetRegistry<S = RandomState> {
     hasher: S,
     texts: HashMap<usize, (Arc<str>, u64)>,
     texts_capacity: u64,
-}
-
-impl<S: Default> Default for TargetRegistry<S> {
-    fn default() -> Self {
-        Self {
-            values: Vec::new(),
-            values_capacity: 0,
-            buckets: Buckets::default(),
-            hasher: S::default(),
-            texts: HashMap::new(),
-            texts_capacity: 0,
-        }
-    }
 }
 
 pub(super) fn prepare(

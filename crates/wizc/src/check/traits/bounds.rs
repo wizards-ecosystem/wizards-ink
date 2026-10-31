@@ -178,6 +178,7 @@ impl<'a> Extend<&'a Trait> for TraitSet {
     }
 }
 
+#[derive(Debug)]
 pub struct Iter {
     bits: u8,
 }

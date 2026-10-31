@@ -239,6 +239,7 @@ impl Diagnostic {
         }
     }
 
+    #[must_use]
     pub fn with_fixit(
         mut self,
         message: impl Into<String>,
@@ -266,6 +267,7 @@ pub(crate) struct SourcePosition {
     pub(crate) column: u32,
 }
 
+#[derive(Debug)]
 struct WideCharacter {
     start: u32,
     end: u32,
@@ -290,6 +292,7 @@ impl WideCharacter {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct SourceIndex {
     length: u32,
     newlines: Vec<u32>,
@@ -503,6 +506,7 @@ fn partition_index<T>(
 }
 
 /// One file, prepared to render diagnostics against.
+#[derive(Debug)]
 pub struct Source<'a> {
     path: &'a str,
     text: &'a str,
@@ -514,6 +518,7 @@ pub struct Source<'a> {
 /// Call [`SourceWithRequest::retire_with_request`] after rendering and before
 /// publishing the request that created this handle.
 #[must_use = "retire the prepared source before publishing its compiler request"]
+#[derive(Debug)]
 pub struct SourceWithRequest<'r, 'a> {
     request: &'r CompilerRequest,
     source: Source<'a>,

@@ -39,6 +39,7 @@ fn sarif_with_request(
 /// Call [`SarifReport::retire_with_request`] after serialization and before
 /// publishing the request that prepared this report.
 #[must_use = "retire the SARIF report before publishing its compiler request"]
+#[derive(Debug)]
 pub struct SarifReport<'source, 'request> {
     request: &'request CompilerRequest,
     found: &'source [FileDiagnostic],
@@ -68,6 +69,7 @@ impl SarifReport<'_, '_> {
 /// An owned metered SARIF report for a response that outlives query assembly.
 #[doc(hidden)]
 #[must_use = "retire the owned SARIF report before publishing its compiler request"]
+#[derive(Debug)]
 pub struct OwnedSarifReport<'request> {
     request: &'request CompilerRequest,
     found: Vec<FileDiagnostic>,
@@ -168,20 +170,24 @@ struct WorkingFile<'request> {
     positions: SourcePositions<'request>,
 }
 
+#[derive(Debug)]
 struct PreparedFile {
     uri: String,
 }
 
+#[derive(Debug)]
 struct PreparedResult {
     file: usize,
     fixes: Vec<PreparedFix>,
 }
 
+#[derive(Debug)]
 struct PreparedFix {
     index: usize,
     regions: Vec<SarifRegion>,
 }
 
+#[derive(Debug)]
 struct PreparedRule {
     code: &'static str,
     explanation: Option<&'static str>,
@@ -707,7 +713,7 @@ struct SarifArtifactLocation<'a> {
     uri: &'a str,
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize)]
 struct SarifRegion {
     #[serde(rename = "endColumn")]
     end_column: u32,

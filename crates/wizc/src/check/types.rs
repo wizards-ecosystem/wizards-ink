@@ -158,6 +158,7 @@ impl Ty {
         }
     }
 
+    #[must_use]
     pub(crate) fn take(&mut self) -> Self {
         std::mem::replace(self, Self::Error)
     }
@@ -171,6 +172,7 @@ impl Ty {
     }
 
     /// Substitutes `Param(i)` with `args[i]`, instantiating a generic signature.
+    #[must_use]
     pub fn instantiate(&self, args: &[Self]) -> Self {
         ordinary(walk::instantiate(self, args, &Ordinary))
     }
@@ -783,6 +785,12 @@ pub trait TypeNames {
 pub struct WithParams<'a> {
     pub names: &'a dyn TypeNames,
     pub params: &'a [String],
+}
+
+impl std::fmt::Debug for WithParams<'_> {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.debug_struct("WithParams").finish_non_exhaustive()
+    }
 }
 
 impl TypeNames for WithParams<'_> {

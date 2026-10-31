@@ -487,6 +487,7 @@ pub(crate) fn replace_file_name_with_request(
 
 /// A retained directory capability for source loading without ambient path access.
 #[cfg(not(target_family = "wasm"))]
+#[derive(Debug)]
 pub struct ConfinedSourceRoot {
     named: PathBuf,
     ambient_base: PathBuf,
@@ -741,7 +742,7 @@ fn forbidden_windows_path(_path: &Path) -> bool {
     false
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct ModuleData {
     pub name: String,
     pub path: String,

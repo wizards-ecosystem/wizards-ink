@@ -17,7 +17,7 @@ pub enum PrefixVerdict {
     Unknown,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct PrefixSource {
     pub file: String,
     pub revision: u64,
@@ -25,7 +25,7 @@ pub struct PrefixSource {
 
 /// The fixed inputs an answer holds for: the prefix is the file's bytes before
 /// `offset` at `revision`; every source listed stays exactly as published.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct PrefixScope {
     pub entry: String,
     pub file: String,
@@ -35,13 +35,13 @@ pub struct PrefixScope {
 }
 
 /// A diagnostic inside the prefix that no appended suffix can remove.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct PrefixArgument {
     pub reason: &'static str,
     pub diagnostic: FileDiagnostic,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct PrefixTypability {
     pub verdict: PrefixVerdict,
     /// For `possible`: the suffix that, appended to the prefix, checks with no

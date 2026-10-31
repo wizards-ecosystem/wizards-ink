@@ -16,6 +16,7 @@ pub(in crate::db) struct AdmittedModule {
     pub(in crate::db) is_standard: bool,
 }
 
+#[derive(Default)]
 pub(in crate::db::operation) struct ModuleRegistry<S = RandomState> {
     files: Vec<FileEntry>,
     files_capacity: u64,
@@ -39,17 +40,6 @@ struct Identity {
 struct Version {
     original_path: Arc<str>,
     text: Arc<str>,
-}
-
-impl<S: Default> Default for ModuleRegistry<S> {
-    fn default() -> Self {
-        Self {
-            files: Vec::new(),
-            files_capacity: 0,
-            buckets: Buckets::default(),
-            hasher: S::default(),
-        }
-    }
 }
 
 struct Found {

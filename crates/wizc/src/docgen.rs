@@ -16,7 +16,7 @@ use crate::check::types::{Row, Ty, WithParams, display};
 use crate::check::world::{RequirementNames, World};
 
 /// One documented item, in the order the source declares it.
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Entry {
     pub kind: &'static str,
     pub name: String,
@@ -71,7 +71,7 @@ fn function_type_notes<'a>(
         .collect()
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct Module {
     pub name: String,
     pub items: Vec<Entry>,

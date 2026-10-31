@@ -28,7 +28,7 @@ enum Progress {
     Publishing,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct CancellationHandle {
     operation: Weak<Operation>,
 }

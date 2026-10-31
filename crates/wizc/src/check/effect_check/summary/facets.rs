@@ -181,6 +181,7 @@ impl<const N: usize> From<[BehaviorFacet; N]> for FacetSet {
         values.into_iter().collect()
     }
 }
+#[derive(Debug)]
 pub struct Iter {
     bits: u8,
 }

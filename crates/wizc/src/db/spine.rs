@@ -72,6 +72,7 @@ pub(super) fn checked_recording(
 /// A session's roots in its database. The active one owns the published
 /// version; the spare one owns the version an edit prepared or the one a
 /// commit displaced.
+#[derive(Debug)]
 pub(crate) struct Versions {
     active: ScopedRoot,
     spare: Option<ScopedRoot>,

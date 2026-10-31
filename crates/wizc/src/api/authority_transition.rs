@@ -25,7 +25,7 @@ pub enum CeilingChange {
     Incomplete,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct CeilingDelta {
     pub complete: bool,
     pub change: CeilingChange,
@@ -58,13 +58,13 @@ pub enum TransitionOutcome {
     Invalid,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct TransitionProfile {
     pub accounting_version: u32,
     pub limits: CompilerLimits,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct TransitionSource {
     pub module: String,
     pub file: String,
@@ -72,7 +72,7 @@ pub struct TransitionSource {
     pub revision: Option<u64>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct TransitionSourcePair {
     pub entry: String,
     pub file: String,
@@ -83,7 +83,7 @@ pub struct TransitionSourcePair {
     pub context: Vec<TransitionSource>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct TransitionDeclaration {
     pub module: String,
     pub name: String,
@@ -97,7 +97,7 @@ pub struct TransitionDeclaration {
     pub nonescaping_positions: Vec<u32>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct TransitionSnapshot {
     pub outcome: TransitionOutcome,
     pub inference_complete: bool,
@@ -105,14 +105,14 @@ pub struct TransitionSnapshot {
     pub declaration: Option<TransitionDeclaration>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct NominalAuthority {
     pub module: String,
     pub file: Option<String>,
     pub effect: String,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct AuthorityDelta {
     pub complete: bool,
     pub change: AuthorityChange,
@@ -120,28 +120,28 @@ pub struct AuthorityDelta {
     pub removed: Vec<NominalAuthority>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct PositionDelta {
     pub complete: bool,
     pub added: Vec<u32>,
     pub removed: Vec<u32>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct TextDelta {
     pub complete: bool,
     pub added: Vec<String>,
     pub removed: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct OriginDelta {
     pub complete: bool,
     pub added: Vec<CaptureOrigin>,
     pub removed: Vec<CaptureOrigin>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct AuthorityTransition {
     pub source_pair: TransitionSourcePair,
     pub profile: TransitionProfile,

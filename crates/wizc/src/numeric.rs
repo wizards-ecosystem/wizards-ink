@@ -414,6 +414,7 @@ impl Exact {
         }
     }
 
+    #[must_use]
     pub fn negated(self) -> Self {
         Self::new(!self.negative, self.magnitude)
     }
@@ -645,22 +646,27 @@ impl FixedInt {
         Self::from_exact(self.kind, Exact::new(false, self.exact().magnitude))
     }
 
+    #[must_use]
     pub fn wrapping_add(self, other: Self) -> Self {
         Self::wrap(self.kind, self.bits().wrapping_add(other.bits()))
     }
 
+    #[must_use]
     pub fn wrapping_sub(self, other: Self) -> Self {
         Self::wrap(self.kind, self.bits().wrapping_sub(other.bits()))
     }
 
+    #[must_use]
     pub fn wrapping_mul(self, other: Self) -> Self {
         Self::wrap(self.kind, self.bits().wrapping_mul(other.bits()))
     }
 
+    #[must_use]
     pub fn wrapping_neg(self) -> Self {
         Self::wrap(self.kind, self.bits().wrapping_neg())
     }
 
+    #[must_use]
     pub fn wrapping_abs(self) -> Self {
         if self.is_negative() {
             self.wrapping_neg()
@@ -676,6 +682,7 @@ impl FixedInt {
         }
     }
 
+    #[must_use]
     fn saturated(self, high: bool) -> Self {
         if high {
             self.kind.max()
@@ -684,25 +691,30 @@ impl FixedInt {
         }
     }
 
+    #[must_use]
     pub fn saturating_add(self, other: Self) -> Self {
         self.checked_add(other)
             .unwrap_or_else(|| self.saturated(!other.is_negative()))
     }
 
+    #[must_use]
     pub fn saturating_sub(self, other: Self) -> Self {
         self.checked_sub(other)
             .unwrap_or_else(|| self.saturated(other.is_negative()))
     }
 
+    #[must_use]
     pub fn saturating_mul(self, other: Self) -> Self {
         self.checked_mul(other)
             .unwrap_or_else(|| self.saturated(self.is_negative() == other.is_negative()))
     }
 
+    #[must_use]
     pub fn saturating_neg(self) -> Self {
         self.checked_neg().unwrap_or_else(|| self.kind.max())
     }
 
+    #[must_use]
     pub fn saturating_abs(self) -> Self {
         self.checked_abs().unwrap_or_else(|| self.kind.max())
     }
@@ -737,18 +749,22 @@ impl FixedInt {
         })
     }
 
+    #[must_use]
     pub fn bit_and(self, other: Self) -> Self {
         Self::wrap(self.kind, self.bits() & other.bits())
     }
 
+    #[must_use]
     pub fn bit_or(self, other: Self) -> Self {
         Self::wrap(self.kind, self.bits() | other.bits())
     }
 
+    #[must_use]
     pub fn bit_xor(self, other: Self) -> Self {
         Self::wrap(self.kind, self.bits() ^ other.bits())
     }
 
+    #[must_use]
     pub fn bit_not(self) -> Self {
         Self::wrap(self.kind, !self.bits())
     }
@@ -885,6 +901,7 @@ impl RawFloat {
         }
     }
 
+    #[must_use]
     pub fn binary(self, op: FloatOp, other: Self) -> Self {
         debug_assert_eq!(self.kind, other.kind);
         match self.kind {
@@ -915,6 +932,7 @@ impl RawFloat {
     }
 
     /// Negation is arithmetic: a NaN operand gives the canonical NaN.
+    #[must_use]
     pub fn negated(self) -> Self {
         match self.kind {
             FloatKind::F32 => Self::computed32(-self.f32()),
@@ -924,6 +942,7 @@ impl RawFloat {
 
     /// A width change is arithmetic too: binary64 to binary32 rounds to
     /// nearest, and a NaN becomes canonical.
+    #[must_use]
     pub fn convert(self, to: FloatKind) -> Self {
         if self.value().is_nan() {
             return Self::from_bits(to, to.canonical_nan());

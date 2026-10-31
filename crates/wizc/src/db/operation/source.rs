@@ -18,6 +18,7 @@ pub(in crate::db) struct AdmittedSource {
     pub(in crate::db) text: Arc<str>,
 }
 
+#[derive(Default)]
 pub(super) struct SourceRegistry<S = RandomState> {
     files: Vec<FileEntry>,
     files_capacity: u64,
@@ -46,19 +47,6 @@ enum FilePlan {
         versions: Vec<Arc<str>>,
         versions_capacity: u64,
     },
-}
-
-impl<S: Default> Default for SourceRegistry<S> {
-    fn default() -> Self {
-        Self {
-            files: Vec::new(),
-            files_capacity: 0,
-            file_buckets: Buckets::default(),
-            hasher: S::default(),
-            immutable: HashMap::new(),
-            immutable_capacity: 0,
-        }
-    }
 }
 
 impl Request {

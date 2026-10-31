@@ -368,20 +368,21 @@ impl Kind {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct Stamp {
     sequence: u64,
     nanos: Option<u64>,
     site: Option<SourceSite>,
 }
 
+#[derive(Debug)]
 struct TaskState {
     task: Task,
     queued: Option<Stamp>,
     parked: Option<(Wait, u64, Stamp)>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Collector {
     schema_version: u32,
@@ -860,6 +861,14 @@ pub struct ObservedDriver<'a> {
     pub collector: Collector,
     site: Option<SourceSite>,
     task: Option<Task>,
+}
+
+impl std::fmt::Debug for ObservedDriver<'_> {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output
+            .debug_struct("ObservedDriver")
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> ObservedDriver<'a> {

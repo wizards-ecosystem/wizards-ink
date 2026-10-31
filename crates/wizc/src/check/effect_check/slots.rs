@@ -15,6 +15,7 @@ const KEY_BYTES: usize = 8;
 /// What every bound function slot is known to do, owned by one walk, and
 /// what every row variable of the walked body holds: the function values
 /// that flowed into it.
+#[derive(Debug)]
 pub struct SlotEffects {
     entries: HashMap<SlotKey, FnEffects>,
     capacity: u64,

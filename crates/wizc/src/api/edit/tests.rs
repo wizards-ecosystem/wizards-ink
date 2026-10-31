@@ -183,8 +183,7 @@ fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
             assert_eq!(
                 session
                     .prepare_edit_with_request(&request, "main.wzi", &source)
-                    .err()
-                    .expect("edit preparation is bounded"),
+                    .expect_err("edit preparation is bounded"),
                 expected
             );
             assert_eq!(request.try_publish(), Err(expected));
@@ -225,8 +224,7 @@ fn source_and_work_limits_refuse_edits_before_creating_spare_inputs() {
     );
     let error = session
         .prepare_edit_with_request(&request, "absent.wzi", MAIN)
-        .err()
-        .expect("even a missing-file lookup is bounded");
+        .expect_err("even a missing-file lookup is bounded");
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(request.poll(), Err(error.clone()));
     assert_eq!(request.try_publish(), Err(error));
@@ -506,7 +504,7 @@ fn stopped_requests_refuse_even_unchanged_preparations() {
             CompilerError::Cancelled
         };
         let result = session.prepare_edit_with_request(&request, "main.wzi", MAIN);
-        assert_eq!(result.err().expect("stopped request"), expected);
+        assert_eq!(result.expect_err("stopped request"), expected);
     }
     assert_eq!(answers(&session), before);
     assert_eq!(session.query_counts(), counts);
@@ -528,7 +526,7 @@ fn a_shared_request_stops_before_batch_publication_and_a_fresh_request_can_commi
     request.cancel_handle().cancel();
     let result = second.prepare_edit_with_request(&request, "values.wzi", CHANGED);
     assert_eq!(
-        result.err().expect("cancelled preparation"),
+        result.expect_err("cancelled preparation"),
         CompilerError::Cancelled
     );
     assert_eq!(request.try_publish(), Err(CompilerError::Cancelled));
@@ -642,7 +640,7 @@ fn refresh_admits_foreign_cached_work_before_publishing_its_original_assembly() 
             }
         };
         let result = current.prepare_refresh_with_request(&request, replacement());
-        assert_eq!(result.err().expect("refresh must be admitted"), expected);
+        assert_eq!(result.expect_err("refresh must be admitted"), expected);
         assert_eq!(request.try_publish(), Err(expected));
         assert_eq!(answers(&current), before);
         assert!(Arc::ptr_eq(&current.checked, &checked));
@@ -818,9 +816,7 @@ fn edit_publication_retirement_refuses_one_under_without_publishing() {
             assert_eq!(session.revision("values.wzi").unwrap(), Some(1));
             assert_fresh(&session);
         } else {
-            let error = result
-                .err()
-                .expect("the final publication reserve is indivisible");
+            let error = result.expect_err("the final publication reserve is indivisible");
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
             assert_eq!(request.usage().work, work);
             assert_eq!(request.poll(), Err(error.clone()));
@@ -889,9 +885,7 @@ fn refresh_retirement_refuses_one_under_without_replacing_the_session() {
             assert_eq!(session.revision("extra.wzi").unwrap(), Some(0));
             assert_fresh(&session);
         } else {
-            let error = result
-                .err()
-                .expect("the final refresh reserve is indivisible");
+            let error = result.expect_err("the final refresh reserve is indivisible");
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
             assert!(request.usage().work < work);
             assert_eq!(request.poll(), Err(error.clone()));
@@ -913,8 +907,7 @@ fn revision_overflow_is_sticky_and_never_publishes_the_candidate() {
     let request = CompilerRequest::new(CompilerProfile::default());
     let error = edited_session
         .prepare_edit_with_request(&request, "values.wzi", CHANGED)
-        .err()
-        .expect("the revision cannot saturate");
+        .expect_err("the revision cannot saturate");
     assert_eq!(error, CompilerError::Invalidated);
     assert_eq!(request.poll(), Err(error.clone()));
     assert_eq!(request.try_publish(), Err(error));
@@ -934,8 +927,7 @@ fn revision_overflow_is_sticky_and_never_publishes_the_candidate() {
     let request = CompilerRequest::new(CompilerProfile::default());
     let error = current
         .prepare_refresh_with_request(&request, next)
-        .err()
-        .expect("the refreshed revision cannot wrap");
+        .expect_err("the refreshed revision cannot wrap");
     assert_eq!(error, CompilerError::Invalidated);
     assert_eq!(request.poll(), Err(error.clone()));
     assert_eq!(request.try_publish(), Err(error));

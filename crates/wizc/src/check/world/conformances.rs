@@ -50,6 +50,7 @@ pub struct RequirementInfo {
 
 /// The names a requirement's signature reads with: the interface's own
 /// parameters, then `Self`.
+#[derive(Debug)]
 pub struct RequirementNames<'a> {
     pub world: &'a World,
     pub interface: &'a InterfaceInfo,

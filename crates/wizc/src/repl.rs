@@ -53,6 +53,12 @@ pub struct Repl {
     last_failure: Option<Panic>,
 }
 
+impl std::fmt::Debug for Repl {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.debug_struct("Repl").finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug)]
 struct RetainedClosureDecl {
     site: (crate::check::types::ModuleId, crate::ast::ClosureId),
@@ -242,6 +248,7 @@ impl From<CompileError> for ReplError {
     }
 }
 
+#[derive(Debug)]
 pub enum Answer {
     /// Nothing to say: an item, or a statement with no value.
     Quiet,
@@ -263,6 +270,7 @@ impl Repl {
         Self::with_profile(ExecutionProfile::default())
     }
 
+    #[must_use]
     pub fn with_profile(profile: ExecutionProfile) -> Self {
         Self {
             items: Vec::new(),

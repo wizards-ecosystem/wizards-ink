@@ -10,6 +10,7 @@ use crate::span::Span;
 /// Call [`SourcePositions::retire_with_request`] after the last projection and
 /// before publishing the request that created this handle.
 #[must_use = "retire source positions with retire_with_request before publishing the request"]
+#[derive(Debug)]
 pub struct SourcePositions<'r> {
     request: &'r CompilerRequest,
     index: Index,
@@ -80,6 +81,7 @@ impl<'r> SourcePositions<'r> {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct Index(SourceIndex);
 
 impl Index {
@@ -125,13 +127,14 @@ fn at(position: SourcePosition) -> At {
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 struct RangeNode {
     span: Span,
     item: u32,
     end: u32,
 }
 
+#[derive(Debug)]
 pub(super) struct Ranges(Vec<RangeNode>);
 
 impl Ranges {
@@ -229,6 +232,7 @@ impl Ranges {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct ModuleIndex {
     pub(super) module: crate::project::ModuleData,
     pub(super) file: String,
@@ -317,6 +321,7 @@ impl ModuleIndex {
     }
 }
 
+#[derive(Debug)]
 pub(super) struct ProgramIndices {
     pub(super) values: Vec<std::sync::Arc<ModuleIndex>>,
     checked: std::sync::Weak<crate::check::Checked>,

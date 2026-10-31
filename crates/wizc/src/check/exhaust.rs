@@ -177,6 +177,7 @@ impl<T> Arena<T> {
     }
 }
 
+#[derive(Debug)]
 pub struct MatchInput<'a> {
     pub scrutinee: &'a Ty,
     pub arms: &'a [ast::MatchArm],

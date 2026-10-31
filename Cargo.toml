@@ -17,6 +17,7 @@ repository = "https://github.com/wizards-ecosystem/wizards-ink"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
 
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "deny"
@@ -32,6 +33,7 @@ clone_on_ref_ptr = "warn"
 derive_partial_eq_without_eq = "warn"
 manual_let_else = "warn"
 allow_attributes = "warn"
+return_self_not_must_use = "warn"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.0.1" }

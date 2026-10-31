@@ -61,6 +61,7 @@ impl Flow {
         self == Self::Diverged
     }
 
+    #[must_use]
     fn join(self, other: Self) -> Self {
         if self.diverges() { other } else { self }
     }

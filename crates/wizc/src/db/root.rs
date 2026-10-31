@@ -117,6 +117,7 @@ impl RootSet {
 }
 
 /// A root released when the scope ends, however the scope ends.
+#[derive(Debug)]
 pub(super) struct ScopedRoot {
     store: Arc<ArenaStore>,
     root: RootHandle,

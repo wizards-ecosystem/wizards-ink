@@ -149,20 +149,11 @@ pub(super) struct Text {
 
 pub(super) type TextHandle = Handle<Text>;
 
+#[derive(Default)]
 pub(super) struct Interner<S = RandomState> {
     texts: Arena<Text>,
     buckets: Buckets<TextHandle>,
     hasher: S,
-}
-
-impl<S: Default> Default for Interner<S> {
-    fn default() -> Self {
-        Self {
-            texts: Arena::default(),
-            buckets: Buckets::default(),
-            hasher: S::default(),
-        }
-    }
 }
 
 impl<S: BuildHasher> Interner<S> {

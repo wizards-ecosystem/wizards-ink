@@ -99,6 +99,7 @@ impl TableStorage {
     }
 
     #[cfg(test)]
+    #[must_use]
     pub(in crate::check) fn with_diagnostics(capacity: u64) -> Self {
         Self {
             diagnostics: Cell::new(capacity),

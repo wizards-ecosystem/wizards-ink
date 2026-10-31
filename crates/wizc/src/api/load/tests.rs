@@ -36,8 +36,7 @@ fn refused_loader_inputs_do_not_register_files_or_start_queries() {
         let mut inputs = DatabaseModules::new(check_role("a.wzi"));
         let error = inputs
             .analyze(&request, "a", "./a.wzi", "\n".to_string(), false)
-            .err()
-            .expect("input admission refused");
+            .expect_err("input admission refused");
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert!(inputs.files.is_empty());
         assert_eq!(inputs.db.query_counts(), QueryCounts::default());
@@ -369,8 +368,7 @@ fn recoverable_duplicate(
     sources: &[(String, String)],
 ) -> CompilerError {
     Session::open_project_recoverable_with_sources_with_request(request, root, sources)
-        .err()
-        .expect("duplicate project is refused")
+        .expect_err("duplicate project is refused")
 }
 
 fn prepare_load_warning(
@@ -447,8 +445,7 @@ fn recoverable_duplicate_project_retirement_has_exact_abnormal_boundaries() {
     let terminal = CompilerRequest::new(CompilerProfile::default());
     let terminal_error =
         Session::open_project_with_sources_with_request(&terminal, &root, &sources)
-            .err()
-            .expect("ordinary duplicate is refused");
+            .expect_err("ordinary duplicate is refused");
     assert!(matches!(terminal_error, CompilerError::Load(_)));
     assert_eq!(sources, unchanged);
     assert_eq!(terminal.try_publish(), Err(terminal_error));

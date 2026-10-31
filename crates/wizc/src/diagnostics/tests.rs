@@ -216,8 +216,7 @@ fn controlled_rendering_observes_cancellation_and_keeps_the_first_stop_sticky() 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     assert!(cancelled.cancel_handle().cancel());
     let error = Source::new_with_request(&cancelled, "main.wzi", source)
-        .err()
-        .expect("cancelled construction");
+        .expect_err("cancelled construction");
     assert_eq!(error, CompilerError::Cancelled);
     assert_eq!(cancelled.usage(), CompilerUsage::default());
     assert_eq!(cancelled.try_publish(), Err(error));

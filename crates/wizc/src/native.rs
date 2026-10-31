@@ -439,6 +439,12 @@ pub struct NativeProgram {
     program_identity: Arc<()>,
 }
 
+impl std::fmt::Debug for NativeProgram {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        output.debug_struct("NativeProgram").finish_non_exhaustive()
+    }
+}
+
 fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
     let mut flags = settings::builder();
     flags

@@ -25,7 +25,7 @@ use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 /// it beside the others (the hole the NDSS Deno study found).
 const FULL_AUTHORITY: &[&str] = &["unsafe", "ffi", "proc"];
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Requirement {
     pub effect: String,
     /// Whether reaching it is equivalent to full authority.
@@ -34,7 +34,7 @@ pub struct Requirement {
     pub reached_by: Vec<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Manifest {
     /// What running `fn main()` can do.
     pub program: ManifestCategory,
@@ -61,13 +61,13 @@ pub struct Manifest {
     pub unsound: Option<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ManifestCategory {
     pub inferred: Vec<Requirement>,
     pub declarations: Vec<ManifestDeclaration>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct ManifestDeclaration {
     pub module: String,
     pub name: String,
