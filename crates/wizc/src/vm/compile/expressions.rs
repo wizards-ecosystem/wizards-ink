@@ -1,6 +1,6 @@
 use crate::ast::{self, BinOp, ExprId, ExprKind, UnOp};
 use crate::check::types::{ModuleId, Ty};
-use crate::check::{CallTarget, IndexKind};
+use crate::check::{CallTarget, CaptureSource, IndexKind};
 use crate::numeric::NumOp;
 use crate::span::Span;
 use crate::vm::code::{
@@ -8,6 +8,7 @@ use crate::vm::code::{
     FailureSiteKind, Mode as OperandMode, Numeric, Op, Operand, OwnershipClass, Proj, Reg, Root,
 };
 
+use super::values::Chain;
 use super::{Compiler, moved_or_copied};
 
 impl Compiler<'_> {
@@ -26,8 +27,8 @@ impl Compiler<'_> {
             ExprKind::Missing(_) => unreachable!("missing expressions never survive checking"),
             ExprKind::Int(value) => self.emit_int(dst, value, self.expr_ty(expr), span),
             ExprKind::Float(value) => self.emit_float(dst, value, self.expr_ty(expr), span),
-            ExprKind::Bool(b) => {
-                self.emit(Op::Bool(dst, b), span);
+            ExprKind::Bool(value) => {
+                self.emit(Op::Bool(dst, value), span);
             }
             ExprKind::Str(parts) => self.string(parts, dst, span),
             ExprKind::Name(_) => self.resolved_name(expr, dst, span),
@@ -93,11 +94,11 @@ impl Compiler<'_> {
             }
             ExprKind::Return(value) => self.return_expr(value, span),
             ExprKind::Try(inner) => self.try_expr(expr, inner, dst, span),
-            ExprKind::Tuple(elems) if elems.is_empty() => {
+            ExprKind::Tuple(elements) if elements.is_empty() => {
                 self.emit(Op::Unit(dst), span);
             }
-            ExprKind::List(elems) | ExprKind::Tuple(elems) => {
-                self.sequence_expr(expr, elems, dst, span)
+            ExprKind::List(elements) | ExprKind::Tuple(elements) => {
+                self.sequence_expr(expr, elements, dst, span)
             }
             ExprKind::MapLit(entries) => self.map_literal(expr, entries, dst, span),
         }
@@ -119,8 +120,7 @@ impl Compiler<'_> {
         diverges: bool,
         dst: Reg,
     ) {
-        // A diverging expression writes no value: it keeps the class an enclosing
-        // expression declared for `dst`, or declares none.
+        // A diverging expression writes no value, so it keeps any class declared for `dst`.
         if diverges || matches!(ty, Some(Ty::Never)) {
             if self
                 .frame()
@@ -165,7 +165,6 @@ impl Compiler<'_> {
                 this.release(mark);
                 return;
             }
-            // `?.` short-circuits: the whole chain is `None`.
             let to_none = this.jump_unless_some(base_reg, span);
             let payload = this.borrow_payload(base_reg, span);
             this.emit_field(dst, payload, OperandMode::Copy, index, span);
@@ -206,12 +205,15 @@ impl Compiler<'_> {
         span: Span,
     ) {
         let module = self.module();
-        let target = self.tables(module).call_res.get(&expr).map(|r| r.target);
+        let target = self
+            .tables(module)
+            .call_res
+            .get(&expr)
+            .map(|resolution| resolution.target);
         if let Some(CallTarget::Value) = target {
             return self.call_value(expr, callee, args, dst, span);
         }
-        // `a.f(b)` parses as a call of a field expression; the checker
-        // says which is the receiver.
+        // `a.f(b)` parses as a call of a field expression; the checker says which is the receiver.
         let receiver = match &self.ast(module).expr(callee).kind {
             ExprKind::Field { base, .. } if !self.tables(module).name_res.contains_key(&callee) => {
                 Some(*base)
@@ -301,7 +303,7 @@ impl Compiler<'_> {
 
     fn chain_expr(&mut self, operands: Vec<ExprId>, ops: Vec<BinOp>, dst: Reg, span: Span) {
         let mark = self.mark();
-        let chain = super::values::Chain {
+        let chain = Chain {
             operands,
             ops,
             exits: Vec::new(),
@@ -350,8 +352,8 @@ impl Compiler<'_> {
                 this.emit(Op::Unit(dst), span);
             }),
         }
-        for stmt in block.stmts.into_iter().rev() {
-            self.defer(move |this| this.stmt(stmt));
+        for statement in block.stmts.into_iter().rev() {
+            self.defer(move |this| this.statement(statement));
         }
     }
 
@@ -360,8 +362,10 @@ impl Compiler<'_> {
         let copy_variant = self.current_frame().copy_variant;
         let body = self.closure_body(module, expr, copy_variant);
         let info = self.tables(module).closures.get(&expr);
-        let escaping = info.is_some_and(|c| c.escaping);
-        let capture_cells = info.map(|c| c.capture_cells.clone()).unwrap_or_default();
+        let escaping = info.is_some_and(|closure| closure.escaping);
+        let capture_cells = info
+            .map(|closure| closure.capture_cells.clone())
+            .unwrap_or_default();
         let moved: Vec<u32> = self
             .tables(module)
             .bodies
@@ -374,12 +378,12 @@ impl Compiler<'_> {
             })
             .unwrap_or_default();
         let roots: Vec<Root> = info
-            .map(|c| c.captures.clone())
+            .map(|closure| closure.captures.clone())
             .unwrap_or_default()
             .iter()
             .map(|source| match *source {
-                crate::check::CaptureSource::Local(slot) => Root::Local(slot),
-                crate::check::CaptureSource::Capture(outer) => self.capture_root(outer),
+                CaptureSource::Local(slot) => Root::Local(slot),
+                CaptureSource::Capture(outer) => self.capture_root(outer),
             })
             .collect();
         let declarations = roots
@@ -406,9 +410,7 @@ impl Compiler<'_> {
             .into_iter()
             .enumerate()
             .map(|(index, root)| {
-                // Exactly the tree-walker's rule: a non-escaping closure
-                // shares the frame's cell, an escaping one takes a copy:
-                // boxed only when it mutates what it captured.
+                // A non-escaping closure shares the frame's cell; an escaping one copies, boxed if it mutates.
                 let boxed = capture_cells.contains(&(index as u32));
                 match (escaping, boxed) {
                     (false, _) => CaptureSrc::Shared(root),
@@ -435,16 +437,16 @@ impl Compiler<'_> {
 
     fn spawn_expr(&mut self, thunk: ExprId, dst: Reg, span: Span) {
         let mark = self.mark();
-        self.after_temp(thunk, move |this, f| {
-            if this.frame().ownership.get(f as usize) == Some(&Some(OwnershipClass::Linear)) {
+        self.after_temp(thunk, move |this, closure| {
+            if this.frame().ownership.get(closure as usize) == Some(&Some(OwnershipClass::Linear)) {
                 // A refused child leaves what it took with the closure.
                 let resume = this.scope_plan(span);
-                let mut entries = vec![CleanupDrop::intact(f)];
+                let mut entries = vec![CleanupDrop::intact(closure)];
                 entries.extend(this.program.cleanups[resume as usize].entries.clone());
                 let plan = this.intern_plan(CleanupPlan::pending_call(entries, resume));
-                this.emit_planned(Op::Spawn(dst, f), span, plan);
+                this.emit_planned(Op::Spawn(dst, closure), span, plan);
             } else {
-                this.emit(Op::Spawn(dst, f), span);
+                this.emit(Op::Spawn(dst, closure), span);
             }
             this.release(mark);
         });
@@ -529,13 +531,13 @@ impl Compiler<'_> {
         });
     }
 
-    fn sequence_expr(&mut self, expr: ExprId, elems: Vec<ExprId>, dst: Reg, span: Span) {
+    fn sequence_expr(&mut self, expr: ExprId, elements: Vec<ExprId>, dst: Reg, span: Span) {
         let module = self.module();
         let mark = self.mark();
         let tuple = matches!(self.ast(module).expr(expr).kind, ExprKind::Tuple(_));
-        let count = elems.len() as u32;
+        let count = elements.len() as u32;
         self.expr_values(
-            elems.into_iter(),
+            elements.into_iter(),
             Vec::new(),
             Box::new(move |this, values| {
                 let start = this.temps(count);

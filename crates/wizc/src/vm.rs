@@ -1,11 +1,4 @@
 //! The bytecode backend: compile the typed AST once, then run it.
-//!
-//! The VM and the tree-walker are two backends over one meaning. The spec plus
-//! the decided designs define what a program does; a backend only changes how
-//! fast it does it ([docs/design/compiler-architecture.md]). That pledge is
-//! kept by a differential gate, not by hope: the shared non-concurrent corpus
-//! and semantics probes must produce byte-identical output on both. VM-only
-//! concurrency must run there while the tree walker refuses it explicitly.
 
 pub mod code;
 mod compile;
@@ -28,8 +21,7 @@ use std::io::Write;
 use crate::check::Checked;
 use crate::interp::ModuleUnit;
 
-/// A program compiled from the checked program being launched, with its
-/// native lowering: the tier [`run_main_on`] runs it on.
+/// A program and its native lowering: the tier [`run_main_on`] runs it on.
 #[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy, Debug)]
 pub struct NativeTier<'program> {
@@ -37,15 +29,7 @@ pub struct NativeTier<'program> {
     pub native: &'program crate::native::NativeProgram,
 }
 
-/// Runs `fn main()` on the VM, writing guest stdout to `out`.
-///
-/// The returned error is the rendered entry error, panic report, explicit
-/// nonzero exit, or captured guest stderr explaining a failed run. Use
-/// [`run_main_with_driver`] when the host needs the complete outcome and
-/// separate output streams.
-///
-/// `seed` fixes every draw `std.random` makes; scheduling is deterministic
-/// already, so a seeded program is reproducible from it
+/// `fn main()` on the VM with guest stdout in `out`; `seed` fixes every `std.random` draw
 /// ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 pub fn run_main(
     checked: &Checked,
@@ -89,9 +73,7 @@ pub fn run_main_with_profile(
     run_main_on(checked, units, launch, driver, profile, None)
 }
 
-/// The one launcher of `fn main()`: validation, the entry's arguments, the
-/// `Launch`'s root capability and the exit code are the same on either tier.
-/// Without a native tier it compiles the program and runs it on the VM.
+/// The one launcher of `fn main()` on either tier; without a native tier it compiles for the VM.
 pub fn run_main_on(
     checked: &Checked,
     units: &[ModuleUnit<'_>],

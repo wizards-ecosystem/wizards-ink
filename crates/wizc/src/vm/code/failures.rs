@@ -2,7 +2,7 @@ use crate::check::types::ModuleId;
 use crate::check::world::Builtin;
 use crate::span::Span;
 
-use super::{Body, Callee, Op, OwnershipClass, Program};
+use super::{Body, Callee, Op, OwnershipClass, ParamDecl, Program};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FailureSiteId(pub u32);
@@ -78,11 +78,7 @@ impl FailureMetadata {
             site,
             phase: FailureProbePhase::Boundary,
         });
-        if body
-            .params
-            .iter()
-            .any(crate::vm::code::ParamDecl::owns_linear)
-        {
+        if body.params.iter().any(ParamDecl::owns_linear) {
             let site = self.declare(FailureSiteKind::Cleanup, FailureOrigin::HostEntry);
             self.entry_probes.push(FailureProbe {
                 site,
@@ -203,7 +199,7 @@ pub(crate) fn cleanup_boundaries(program: &Program, body: &Body) -> Vec<bool> {
     if !body.has_linear() {
         return boundaries;
     }
-    super::super::memory::OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
+    crate::vm::memory::OwnershipFlow::new(program, body).walk(program, body, |pc, classes| {
         if let Op::Call(_, _, start, count, _) = body.code[pc] {
             boundaries[pc] |=
                 classes[start as usize..(start + count) as usize].contains(&OwnershipClass::Linear);

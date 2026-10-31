@@ -5,8 +5,7 @@ use crate::vm::code::{Mode as OperandMode, Numeric, Op, Reg};
 
 use super::Compiler;
 
-/// An ordering chain being compiled: every comparison writes `dst`, and each
-/// one but the last jumps to the end when it fails.
+/// An ordering chain: every comparison writes `dst`, and each but the last jumps to the end on failure.
 pub(super) struct Chain {
     pub(super) operands: Vec<ExprId>,
     pub(super) ops: Vec<BinOp>,
@@ -17,8 +16,7 @@ pub(super) struct Chain {
 }
 
 impl Compiler<'_> {
-    /// Reads the operand at `index`, compares it with `left` when there is
-    /// one, and keeps its register for the comparison after it.
+    /// One chain step: operand `index`, compared with `left` when there is one, kept for the next.
     pub(super) fn chain(&mut self, mut chain: Chain, left: Option<Reg>, index: usize) {
         let operand = chain.operands[index];
         self.after_read(operand, move |this, right| {
@@ -214,17 +212,17 @@ impl Compiler<'_> {
 
     fn arithmetic(&mut self, op: BinOp, lhs: ExprId, rhs: ExprId, dst: Reg, span: Span) {
         let mark = self.mark();
-        self.after_read(lhs, move |this, a| {
+        self.after_read(lhs, move |this, left| {
             if matches!(this.expr_ty(lhs), Some(Ty::Int))
                 && let ExprKind::Int(value) = this.ast(this.module()).expr(rhs).kind
                 && let Some(value) = value.as_i64()
             {
                 let immediate = match op {
-                    BinOp::Add => Some(Op::AddIntImm(dst, a, value)),
-                    BinOp::Sub => Some(Op::SubIntImm(dst, a, value)),
-                    BinOp::Mul => Some(Op::MulIntImm(dst, a, value)),
-                    BinOp::Div => Some(Op::DivIntImm(dst, a, value)),
-                    BinOp::Rem => Some(Op::RemIntImm(dst, a, value)),
+                    BinOp::Add => Some(Op::AddIntImm(dst, left, value)),
+                    BinOp::Sub => Some(Op::SubIntImm(dst, left, value)),
+                    BinOp::Mul => Some(Op::MulIntImm(dst, left, value)),
+                    BinOp::Div => Some(Op::DivIntImm(dst, left, value)),
+                    BinOp::Rem => Some(Op::RemIntImm(dst, left, value)),
                     _ => None,
                 };
                 if let Some(immediate) = immediate {
@@ -233,7 +231,7 @@ impl Compiler<'_> {
                     return;
                 }
             }
-            this.after_read(rhs, move |this, b| {
+            this.after_read(rhs, move |this, right| {
                 let float = this.is_float(lhs);
                 let numeric = op.numeric().and_then(|numeric| {
                     Some(Numeric {
@@ -241,32 +239,39 @@ impl Compiler<'_> {
                         kind: this.numeric_kind(lhs, numeric)?,
                     })
                 });
-                this.emit(binary_op(op, float, numeric, dst, a, b), span);
+                this.emit(binary_op(op, float, numeric, dst, left, right), span);
                 this.release(mark);
             });
         });
     }
 }
 
-fn binary_op(op: BinOp, float: bool, numeric: Option<Numeric>, dst: Reg, a: Reg, b: Reg) -> Op {
+fn binary_op(
+    op: BinOp,
+    float: bool,
+    numeric: Option<Numeric>,
+    dst: Reg,
+    left: Reg,
+    right: Reg,
+) -> Op {
     match (op, float) {
-        _ if let Some(numeric) = numeric => Op::Numeric(dst, a, b, numeric),
-        (BinOp::Add, false) => Op::AddInt(dst, a, b),
-        (BinOp::Sub, false) => Op::SubInt(dst, a, b),
-        (BinOp::Mul, false) => Op::MulInt(dst, a, b),
-        (BinOp::Div, false) => Op::DivInt(dst, a, b),
-        (BinOp::Rem, false) => Op::RemInt(dst, a, b),
-        (BinOp::Add, true) => Op::AddFloat(dst, a, b),
-        (BinOp::Sub, true) => Op::SubFloat(dst, a, b),
-        (BinOp::Mul, true) => Op::MulFloat(dst, a, b),
-        (BinOp::Div, true) => Op::DivFloat(dst, a, b),
-        (BinOp::Rem, true) => Op::RemFloat(dst, a, b),
-        (BinOp::Eq, _) => Op::Eq(dst, a, b),
-        (BinOp::Ne, _) => Op::Ne(dst, a, b),
-        (BinOp::Lt, _) => Op::Lt(dst, a, b),
-        (BinOp::Le, _) => Op::Le(dst, a, b),
-        (BinOp::Gt, _) => Op::Gt(dst, a, b),
-        (BinOp::Ge, _) => Op::Ge(dst, a, b),
+        _ if let Some(numeric) = numeric => Op::Numeric(dst, left, right, numeric),
+        (BinOp::Add, false) => Op::AddInt(dst, left, right),
+        (BinOp::Sub, false) => Op::SubInt(dst, left, right),
+        (BinOp::Mul, false) => Op::MulInt(dst, left, right),
+        (BinOp::Div, false) => Op::DivInt(dst, left, right),
+        (BinOp::Rem, false) => Op::RemInt(dst, left, right),
+        (BinOp::Add, true) => Op::AddFloat(dst, left, right),
+        (BinOp::Sub, true) => Op::SubFloat(dst, left, right),
+        (BinOp::Mul, true) => Op::MulFloat(dst, left, right),
+        (BinOp::Div, true) => Op::DivFloat(dst, left, right),
+        (BinOp::Rem, true) => Op::RemFloat(dst, left, right),
+        (BinOp::Eq, _) => Op::Eq(dst, left, right),
+        (BinOp::Ne, _) => Op::Ne(dst, left, right),
+        (BinOp::Lt, _) => Op::Lt(dst, left, right),
+        (BinOp::Le, _) => Op::Le(dst, left, right),
+        (BinOp::Gt, _) => Op::Gt(dst, left, right),
+        (BinOp::Ge, _) => Op::Ge(dst, left, right),
         (BinOp::And | BinOp::Or | BinOp::OrElse, _) => {
             unreachable!("handled above")
         }

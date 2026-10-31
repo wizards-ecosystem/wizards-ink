@@ -4,8 +4,7 @@ use crate::vm::code::{Mode as OperandMode, Op, Operand, OwnershipClass, Reg};
 
 use super::{Compiler, scalar_type};
 
-pub(super) type Continuation<'compiler, T = ()> =
-    Box<dyn FnOnce(&mut Compiler<'compiler>, T) + 'compiler>;
+pub(super) type Continuation<'this, T = ()> = Box<dyn FnOnce(&mut Compiler<'this>, T) + 'this>;
 
 pub(super) enum Step<'continuation> {
     Expr(ExprId, Reg),
@@ -34,8 +33,8 @@ impl<'checked> Compiler<'checked> {
                     }
                     self.set_scalar_hint(dst, scalar);
                     *self.frame().result_contexts.entry(dst).or_default() += 1;
-                    self.defer(move |compiler| {
-                        let contexts = &mut compiler.frame().result_contexts;
+                    self.defer(move |this| {
+                        let contexts = &mut this.frame().result_contexts;
                         let count = contexts
                             .get_mut(&dst)
                             .expect("an expression result context");
@@ -43,7 +42,7 @@ impl<'checked> Compiler<'checked> {
                         if *count == 0 {
                             contexts.remove(&dst);
                         }
-                        compiler.clear_scalar_hint(dst);
+                        this.clear_scalar_hint(dst);
                     });
                     self.expr_inner(expr, dst);
                 }
@@ -61,17 +60,17 @@ impl<'checked> Compiler<'checked> {
             .copied()
             .flatten()
             .unwrap_or(OwnershipClass::None);
-        self.defer(move |compiler| {
+        self.defer(move |this| {
             if terminate {
-                compiler.emit(Op::Unreachable, span);
+                this.emit(Op::Unreachable, span);
             }
-            compiler.note_ownership(dst, declared);
+            this.note_ownership(dst, declared);
         });
     }
 
     pub(super) fn defer(&mut self, next: impl FnOnce(&mut Self) + 'checked) {
         self.work
-            .push(Step::Then(Box::new(move |compiler, ()| next(compiler))));
+            .push(Step::Then(Box::new(move |this, ()| next(this))));
     }
 
     pub(super) fn schedule_expr(&mut self, expr: ExprId, dst: Reg) {
@@ -97,7 +96,7 @@ impl<'checked> Compiler<'checked> {
             .ownership()
             .linear_temp(expr)
             .unwrap_or_else(|| self.temp());
-        self.after_expr(expr, dst, move |compiler| next(compiler, dst));
+        self.after_expr(expr, dst, move |this| next(this, dst));
     }
 
     pub(super) fn after_read_expr(
@@ -155,12 +154,12 @@ impl<'checked> Compiler<'checked> {
         next: Continuation<'checked, Vec<Reg>>,
     ) {
         if let Some(expr) = expressions.next() {
-            self.after_temp(expr, move |compiler, value| {
+            self.after_temp(expr, move |this, value| {
                 values.push(value);
-                compiler.expr_values(expressions, values, next);
+                this.expr_values(expressions, values, next);
             });
         } else {
-            self.defer(move |compiler| next(compiler, values));
+            self.defer(move |this| next(this, values));
         }
     }
 }

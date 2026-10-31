@@ -4,7 +4,7 @@ use crate::check::IndexKind;
 use crate::project;
 use crate::vm::code::{Callee, ParamDecl};
 
-fn compile_source(source: &str) -> Program {
+fn compiled(source: &str) -> Program {
     let module = project::analyze_source("main", "main.wzi", source.to_string()).unwrap();
     assert!(module.syntax_diagnostics().is_empty());
     let modules = project::with_prelude(vec![module]).unwrap();
@@ -330,7 +330,7 @@ fn retained_corpus_moves_validate_at_both_ownership_boundaries() {
 
 #[test]
 fn dictionary_calls_keep_the_formal_lexical_contract_and_hidden_witnesses() {
-    let program = compile_source(include_str!(
+    let program = compiled(include_str!(
         "../../../tests/fixtures/embedded/programs/interfaces/an_interface_bound_dispatches_on_every_backend-01.wzi"
     ));
     let body = program
@@ -385,7 +385,7 @@ fn dictionary_calls_keep_the_formal_lexical_contract_and_hidden_witnesses() {
                 .all(|(erased, concrete)| erased.mode == concrete.mode)
         );
     }
-    let nested = compile_source(include_str!(
+    let nested = compiled(include_str!(
         "../../../tests/fixtures/embedded/programs/interfaces/a_serializer_and_decoder_conform_explicitly-01.wzi"
     ));
     assert!(
@@ -402,7 +402,7 @@ fn dictionary_calls_keep_the_formal_lexical_contract_and_hidden_witnesses() {
 
 #[test]
 fn stable_repeated_arguments_still_borrow_after_value_lowering() {
-    let program = compile_source(include_str!(
+    let program = compiled(include_str!(
         "../../../tests/fixtures/embedded/programs/concurrency/one_local_passed_twice_keeps_its_borrowed_argument_alive-01.wzi"
     ));
     let main = program
@@ -567,7 +567,7 @@ fn call_and_index_continuations_keep_evaluation_order_on_an_ordinary_stack() {
 
 #[test]
 fn instruction_scalar_facts_do_not_leak_between_reused_temporaries() {
-    let program = compile_source(include_str!(
+    let program = compiled(include_str!(
         "../../../tests/fixtures/embedded/programs/vm/native_wrapper_projection_uses_pointwise_scalar_proof-01.wzi"
     ));
     let mut scalar_field = false;
@@ -624,7 +624,7 @@ fn pattern_projections_of_scalar_payloads_record_their_scalar_results() {
             .collect()
     }
 
-    let enums = compile_source(include_str!(
+    let enums = compiled(include_str!(
         "../../../tests/fixtures/embedded/programs/native_agreement/a_pattern_payload_keeps_its_scalar_kind-01.wzi"
     ));
     assert_eq!(projected(&enums, "first"), [Some(ScalarType::Int)]);
@@ -638,7 +638,7 @@ fn pattern_projections_of_scalar_payloads_record_their_scalar_results() {
     );
     assert_eq!(describe.iter().filter(|scalar| scalar.is_none()).count(), 2);
 
-    let structs = compile_source(include_str!(
+    let structs = compiled(include_str!(
         "../../../tests/fixtures/embedded/programs/native_agreement/a_pattern_payload_keeps_its_scalar_kind-02.wzi"
     ));
     assert_eq!(
@@ -649,7 +649,7 @@ fn pattern_projections_of_scalar_payloads_record_their_scalar_results() {
 
 #[test]
 fn body_results_retain_declared_scalar_representations() {
-    let program = compile_source(
+    let program = compiled(
         r#"
 struct Parcel { value: Int }
 fn int_value() -> Int { 1 }
@@ -678,7 +678,7 @@ fn main() {}
 #[test]
 fn map_literals_plan_collision_cleanup_only_for_linear_values() {
     let cleanup_flag = |source: &str| {
-        let program = compile_source(source);
+        let program = compiled(source);
         program
             .bodies
             .iter()

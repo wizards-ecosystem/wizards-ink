@@ -175,7 +175,6 @@ impl Compiler<'_> {
         self.note_ownership(dst, ownership);
     }
 
-    /// An integer constant in the domain the checker gave it.
     pub(super) fn emit_int(&mut self, dst: Reg, value: Exact, ty: Option<&Ty>, span: Span) {
         let kind = ty.and_then(Ty::int_kind).unwrap_or(IntKind::I64);
         let value =

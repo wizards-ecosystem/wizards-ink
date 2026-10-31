@@ -1,14 +1,4 @@
-//! The bytecode: a register machine, specialised by static type.
-//!
-//! Registers are frame-local slots on one contiguous per-task value stack, and
-//! arithmetic opcodes are chosen at compile time from the checked type
-//! (`AddInt` vs `AddFloat`): no tags to test, no inline caches, because Wizzy
-//! is not a dynamic language ([docs/design/compiler-architecture.md]).
-//!
-//! Anything whose *meaning* is already settled (projecting through a path,
-//! comparing values, formatting a hole, a builtin) is one opcode that calls
-//! the same code the tree-walker calls. The VM changes how a program is
-//! sequenced, never what it means.
+//! The bytecode: a register machine whose arithmetic opcodes are chosen from the checked type.
 
 mod failures;
 
@@ -36,8 +26,7 @@ pub struct BodyId(pub u32);
 pub enum ScalarType {
     Int,
     Float,
-    /// An integer domain of at most 64 bits other than `Int`; a 128-bit value
-    /// is not a scalar slot.
+    /// An integer domain of at most 64 bits other than `Int`; a 128-bit value is not a scalar slot.
     Fixed(IntKind),
     Raw(FloatKind),
     Bool,
@@ -56,7 +45,7 @@ impl ScalarType {
     }
 }
 
-/// Where a place is rooted. Every assignable path starts at a binding.
+/// Where a place is rooted.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Root {
     Local(u32),
@@ -129,8 +118,7 @@ pub struct Writeback {
     pub param: u32,
     pub source: Operand,
     pub ownership: OwnershipClass,
-    /// The place, so a trap on the way out points where a trap on the way in
-    /// would have.
+    /// The place, so a trap on the way out points where one on the way in would.
     pub span: Span,
     /// The scope plan the caller runs when writing this parameter back fails.
     pub return_plan: u32,
@@ -154,23 +142,20 @@ impl CleanupDrop {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PlanKind {
     Scope,
-    /// The instruction holds argument owners it has taken so far; `resume` is
-    /// the scope plan that applies once it no longer does.
+    /// The instruction holds argument owners so far; `resume` applies once it no longer does.
     PendingCall {
         resume: u32,
     },
 }
 
-/// One interned abnormal-exit plan ([ADR-0147]). A pending-call plan runs the
-/// owners its call has taken, newest first, before its entries.
+/// One interned abnormal-exit plan ([ADR-0147]); a pending call runs its owners first, newest first.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct CleanupPlan {
     /// Vacant list positions removed before their remaining owner is closed.
     pub vacancies: Vec<Place>,
     pub entries: Vec<CleanupDrop>,
     pub kind: PlanKind,
-    /// The register holding a `close`'s argument still whole: its fields
-    /// close after the entries, never the argument itself.
+    /// The register holding a `close`'s whole argument: its fields close after the entries.
     pub retiring: Option<Reg>,
 }
 
@@ -209,12 +194,10 @@ pub enum Callee {
     Builtin(BuiltinId),
     Struct(StructId),
     Variant(EnumId, u32),
-    /// The callee is a function value in a register.
     Value(Reg),
 }
 
-/// A fixed-width integer or raw float constant. It lives in a pool because a
-/// 128-bit value would widen every instruction.
+/// A fixed-width integer or raw float constant, pooled because a 128-bit value would widen `Op`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Number {
     Fixed(FixedInt),
@@ -230,8 +213,7 @@ impl Number {
     }
 }
 
-/// An operator on one fixed-width integer or raw float domain, or a bit
-/// operator on `Int`.
+/// An operator on one fixed-width integer or raw float domain, or a bit operator on `Int`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Numeric {
     pub op: NumOp,
@@ -310,22 +292,17 @@ pub enum Op {
     /// `dst`, body, index into the capture table.
     Closure(Reg, BodyId, u32),
 
-    /// `dst`, base register, index into the path table. A missing map key
-    /// reads as `None`: this is `m[k]` as an expression.
+    /// `dst`, base register, index into the path table; a missing map key reads as `None`.
     ReadPath(Reg, Operand),
     /// Root, path, value: rewrites the binding through the path.
     WritePath(Place, Operand),
-    /// Root, target path, tuple, source path: transfers one tuple-assignment
-    /// leaf while leaving a hole the source temporary can unwind around.
+    /// Root, target path, tuple, source path: moves one tuple-assignment leaf, leaving a hole.
     TupleWrite(Root, u32, Reg, u32, OwnershipClass),
-    /// Root, path: walks a place for its trap alone. A place is checked
-    /// where it is written and taken from only once the call is ready to run,
-    /// so nothing can run in between and read the hole.
+    /// Root, path: walks a place for its trap alone; it is taken once the call is ready to run.
     CheckPlace(Root, u32),
     Decompose(Reg, Operand, u32),
 
-    /// `dst`, callee, first argument register, count, index into the
-    /// writeback table (`0` is the empty entry).
+    /// `dst`, callee, first argument register, count, writeback table index (`0` is empty).
     Call(Reg, Callee, Reg, u32, u32),
     /// A default argument, compiled as its own body in the callee's module.
     CallDefault(Reg, BodyId),
@@ -341,22 +318,18 @@ pub enum Op {
     None(Reg),
     /// The number of elements a `for` will visit.
     IterLen(Reg, Reg),
-    /// Steps the cursor past the tombstones a map removal left ([ADR-0095]);
-    /// emitted only when the iterable is a map.
+    /// Steps the cursor past a map removal's tombstones ([ADR-0095]); emitted only for a map.
     IterAdvance(Reg, Reg),
     /// The element at an index: a list item, or a `(key, value)` pair.
     IterElem(Reg, Operand, Reg),
     Panic(Reg),
-    /// Ends a path its types prove never continues: it follows a diverging
-    /// operand, so no instruction ever reaches it.
+    /// Ends a path its types prove never continues, after a diverging operand.
     Unreachable,
 
-    /// Starts the thunk in `src` on a new green thread, attached to the
-    /// innermost open scope.
+    /// Starts the thunk in `src` on a green thread attached to the innermost open scope.
     Spawn(Reg, Reg),
     ScopeEnter,
-    /// Waits for every task the innermost scope started. Re-runs when it
-    /// parks, so waiting needs no separate resume point.
+    /// Waits for every task of the innermost scope; re-runs when it parks, so it has no resume point.
     ScopeExit,
 }
 
@@ -548,16 +521,14 @@ pub struct Body {
     pub name: String,
     pub module: ModuleId,
     pub span: Span,
-    /// For a closure body, its source-stable site, which survives a REPL
-    /// recompilation even when this program's dense body IDs move.
+    /// For a closure body, its source-stable site, which survives a REPL recompilation.
     pub site: Option<(ModuleId, ClosureId)>,
     pub params: Vec<ParamDecl>,
     pub captures: Vec<CaptureDecl>,
     pub registers: u32,
     /// Registers proven to contain only immediate scalar values.
     pub scalar: Vec<bool>,
-    /// The one scalar representation a register has for its whole lifetime.
-    /// Reused temporaries with different scalar types remain `None`.
+    /// The one scalar representation a register ever has; a temporary reused across types is `None`.
     pub scalar_types: Vec<Option<ScalarType>>,
     /// Exact scalar representation written by each instruction, when any.
     pub scalar_results: Vec<Option<ScalarType>>,
@@ -653,7 +624,7 @@ impl Program {
             Callee::Dictionary(index) => self
                 .dictionary_calls
                 .get(index as usize)
-                .map(|decl| decl.function),
+                .map(|declaration| declaration.function),
             _ => None,
         }
     }
@@ -666,7 +637,7 @@ impl Program {
             Callee::Dictionary(index) => self
                 .dictionary_calls
                 .get(index as usize)
-                .map(|decl| decl.params.as_slice()),
+                .map(|declaration| declaration.params.as_slice()),
             _ => None,
         }
     }
@@ -748,9 +719,7 @@ impl Program {
         self.copy_of.get(&body).copied().unwrap_or(body)
     }
 
-    /// The body a closure value runs: its site's Copy body when the frame that
-    /// created it ran a Copy plan. A REPL entry is refused before it runs unless
-    /// every retained closure's body, of either plan, is still there.
+    /// The body a closure value runs: its site's Copy body when the creating frame ran a Copy plan.
     pub(crate) fn closure_target(&self, closure: &crate::interp::value::ClosureValue) -> BodyId {
         let key = (closure.module.0, closure.site);
         let bodies = if closure.copy {
@@ -772,8 +741,7 @@ impl Program {
         Some(self.call_target(function, copy))
     }
 
-    /// The body a call enters: its callee's Copy body from a call site
-    /// compiled for it, otherwise the general one.
+    /// The body a call enters: the callee's Copy body from a site compiled for it, else the general one.
     pub(crate) fn call_target(&self, function: FnId, copy: bool) -> BodyId {
         match self.copy_fns.get(function.0 as usize).copied().flatten() {
             Some(body) if copy => body,
@@ -792,7 +760,7 @@ impl Program {
     }
 
     pub(crate) fn intern_string(&mut self, text: &str) -> u32 {
-        if let Some(index) = self.strings.iter().position(|s| s == text) {
+        if let Some(index) = self.strings.iter().position(|string| string == text) {
             return index as u32;
         }
         self.strings.push(text.to_string());
@@ -800,7 +768,7 @@ impl Program {
     }
 
     pub(crate) fn intern_number(&mut self, number: Number) -> u32 {
-        if let Some(index) = self.numbers.iter().position(|n| *n == number) {
+        if let Some(index) = self.numbers.iter().position(|pooled| *pooled == number) {
             return index as u32;
         }
         self.numbers.push(number);
@@ -808,7 +776,7 @@ impl Program {
     }
 
     pub(crate) fn intern_spec(&mut self, spec: FormatSpec) -> u32 {
-        if let Some(index) = self.specs.iter().position(|s| *s == spec) {
+        if let Some(index) = self.specs.iter().position(|pooled| *pooled == spec) {
             return index as u32;
         }
         self.specs.push(spec);

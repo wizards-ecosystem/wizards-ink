@@ -62,8 +62,7 @@ fn defaults_and_named_arguments_keep_source_acquisition_order() {
             .map(|drop| drop.slot)
             .collect::<Vec<_>>()
     };
-    // A seat, default or call holds its argument owners before dispatch and
-    // resumes with the checker's plan at its span after.
+    // A seat, default or call holds its argument owners before dispatch, then resumes at its span.
     let plans = |pc: usize| {
         let plan = &program.cleanups[body.unwind[pc] as usize];
         let PlanKind::PendingCall { resume } = plan.kind else {

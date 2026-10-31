@@ -1,14 +1,5 @@
-//! Typed AST → bytecode.
-//!
-//! Locals keep the slot numbers the checker already assigned, so slot *is*
-//! register; temporaries stack above them and are released at each statement
-//! boundary. Everything the checker decided (which name resolves to what,
-//! which call target, which arm of a `?.`, which parameter each argument fills)
-//! is read out of `ModuleTables` rather than worked out again.
-//!
-//! Evaluation order is the tree-walker's, exactly: receiver, then arguments in
-//! source order, then defaults in parameter order. Two backends that disagree
-//! about order would disagree about output.
+//! Typed AST to bytecode: a checker slot is a register, and temporaries stack above the slots.
+//! Evaluation order is the tree-walker's: receiver, arguments in source order, defaults in parameter order.
 
 mod bodies;
 mod call_plans;
@@ -28,7 +19,7 @@ use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::traits::TraitSet;
 use crate::check::types::{FnId, ModuleId, Ty};
 use crate::check::{Checked, ModuleTables, NameRes};
-use crate::interp::ModuleUnit;
+use crate::interp::{ExecutionError, ModuleUnit};
 use crate::numeric::{IntKind, NumKind, NumOp};
 use crate::span::Span;
 use crate::vm::code::{
@@ -38,10 +29,8 @@ use crate::vm::code::{
 };
 
 struct LoopContext {
-    /// Open scopes when the loop started: `break` has to close whatever the
-    /// body opened on its way out.
+    /// Open scopes when the loop started, which `break` closes down to.
     scopes: u32,
-    /// `break` jumps, patched when the loop ends.
     breaks: Vec<usize>,
     continues: Vec<usize>,
     inout: Option<InoutCommit>,
@@ -70,9 +59,7 @@ struct FrameBuilder {
     /// Linear captures of a spawned body and the slots they move into first.
     entry_captures: Vec<(u32, u32)>,
     slot_ownership: Vec<OwnershipClass>,
-    /// A function's first dictionary register, after its parameters. A
-    /// closure has none: it carries its function's dictionaries as its first
-    /// captures.
+    /// A function's first dictionary register; a closure carries its dictionaries as first captures.
     dictionaries: Option<u32>,
     lexical_fn: Option<FnId>,
     copy_variant: Option<FnId>,
@@ -88,12 +75,10 @@ struct FrameBuilder {
     scalar_hints: Vec<Option<Option<ScalarType>>>,
     scalar_results: Vec<Option<ScalarType>>,
     result_ownership: Vec<OwnershipClass>,
-    /// The class each register's writes declare; a temporary declares none
-    /// until its producer notes one.
+    /// The class each register's writes declare; a temporary has none until its producer notes one.
     ownership: Vec<Option<OwnershipClass>>,
 
     unwind: Vec<u32>,
-    /// The scope plan already interned for each span of this body.
     span_plans: HashMap<Span, u32>,
     acquisitions: Vec<crate::vm::memory::Acquisition>,
     result_contexts: HashMap<Reg, u32>,
@@ -114,7 +99,6 @@ struct Compiler<'checked> {
     checked: &'checked Checked,
     units: &'checked [ModuleUnit<'checked>],
     program: Program,
-    /// Every interned plan, so an emit finds its plan without a scan.
     plans: HashMap<CleanupPlan, u32>,
     paths: HashMap<Vec<Proj>, u32>,
     frames: Vec<FrameBuilder>,
@@ -146,7 +130,6 @@ impl<'checked> Compiler<'checked> {
         self.checked.tables(module)
     }
 
-    /// The ownership plan of the body being compiled.
     fn ownership(&self) -> crate::check::Ownership<'checked> {
         let frame = self.current_frame();
         self.checked.ownership(frame.module, frame.copy_variant)
@@ -156,8 +139,7 @@ impl<'checked> Compiler<'checked> {
         self.frames.last_mut().expect("a body is being compiled")
     }
 
-    /// Where a capture lives in the current body: a spawned body's linear
-    /// captures live in the slots they moved into.
+    /// A spawned body's linear captures live in the slots they moved into.
     fn capture_root(&self, index: u32) -> Root {
         let frame = self.current_frame();
         match frame
@@ -269,8 +251,6 @@ impl<'checked> Compiler<'checked> {
         self.release(mark);
     }
 
-    /// Arithmetic opcodes are picked by static type: the checker recorded which
-    /// expressions are `Float`, so nothing is re-derived here.
     fn is_float(&self, expr: ExprId) -> bool {
         let module = self.module();
         self.tables(module).float_exprs.contains(&expr)
@@ -286,8 +266,7 @@ impl<'checked> Compiler<'checked> {
         self.tables(module).pat_tys.get(&pat)
     }
 
-    /// The domain a numeric operator on this operand computes in, when it is
-    /// not the dedicated `Int` and `Float` arithmetic.
+    /// The domain a numeric operator computes in, when it is not the dedicated `Int` or `Float` form.
     fn numeric_kind(&self, operand: ExprId, op: NumOp) -> Option<NumKind> {
         match self.expr_ty(operand)? {
             Ty::Fixed(kind) => Some(NumKind::Int(*kind)),
@@ -304,8 +283,7 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    /// Closes the resources a path leaves behind, newest first. The checker
-    /// worked out exactly which ones are live here ([crate::check::linear]).
+    /// Closes the resources a path leaves behind, newest first ([crate::check::linear]).
     fn abandon_unless_block(&mut self, expr: ExprId) {
         if !matches!(self.ast(self.module()).expr(expr).kind, ExprKind::Block(_)) {
             self.abandon(self.expr_span(expr));
@@ -317,9 +295,7 @@ impl<'checked> Compiler<'checked> {
         self.leave_scopes(at, open);
     }
 
-    /// Abandons what an exit at `at` leaves while leaving the scopes above
-    /// `depth`: each closes after what was acquired inside it and before
-    /// what it found live.
+    /// Each scope above `depth` closes after what it acquired and before what it found live.
     fn leave_scopes(&mut self, at: Span, depth: u32) {
         let open = self.frame().scopes.len();
         let Some(drops) = self.ownership().drops(at) else {
@@ -444,11 +420,7 @@ impl<'checked> Compiler<'checked> {
     }
 }
 
-/// Compiles a whole checked program.
-pub fn compile(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-) -> Result<Program, crate::interp::ExecutionError> {
+pub fn compile(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, ExecutionError> {
     crate::interp::validate_execution(checked, units)?;
     compile_validated(checked, units)
 }
@@ -468,7 +440,7 @@ fn moved_or_copied(moved: bool) -> OperandMode {
 fn compile_validated(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
-) -> Result<Program, crate::interp::ExecutionError> {
+) -> Result<Program, ExecutionError> {
     let mut program = lower(checked, units)?;
     validate_enum_variant_arities(checked, &program)?;
     crate::vm::verify::verify(&program)?;
@@ -490,13 +462,8 @@ fn scalar_type(ty: &Ty) -> Option<ScalarType> {
     }
 }
 
-fn lower(
-    checked: &Checked,
-    units: &[ModuleUnit<'_>],
-) -> Result<Program, crate::interp::ExecutionError> {
-    // The checker adds the prelude to what it checks whether or not a caller
-    // did, so a caller that then runs the program is one module short of the
-    // code it compiled: a silent index off the end, once.
+fn lower(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Program, ExecutionError> {
+    // The checker adds the prelude whether or not a caller did, so its module needs a unit too.
     assert_eq!(
         units.len(),
         checked.module_tables.len(),
@@ -505,8 +472,7 @@ fn lower(
     let mut compiler = new_compiler(checked, units)?;
     compiler.reserve_checked_bodies();
     compiler.compile_pending_bodies();
-    // Copy function bodies come after every body the first pass reserved; a Copy
-    // default body was reserved there when a Copy call first filled it.
+    // A Copy default body was reserved in the first pass, when a Copy call first filled it.
     compiler.reserve_copy_bodies();
     compiler.compile_pending_bodies();
     compiler.program.finish_places();
@@ -518,7 +484,7 @@ fn lower(
 fn validate_enum_variant_arities(
     checked: &Checked,
     program: &Program,
-) -> Result<(), crate::interp::ExecutionError> {
+) -> Result<(), ExecutionError> {
     let valid = program.enum_variant_arities.len() == checked.world.enums.len()
         && program
             .enum_variant_arities
@@ -534,7 +500,7 @@ fn validate_enum_variant_arities(
     if valid {
         Ok(())
     } else {
-        Err(crate::interp::ExecutionError::InvalidBytecode {
+        Err(ExecutionError::InvalidBytecode {
             body: None,
             pc: None,
             invariant: "enum variant arities match every checked declaration",
@@ -545,7 +511,7 @@ fn validate_enum_variant_arities(
 fn new_compiler<'checked>(
     checked: &'checked Checked,
     units: &'checked [ModuleUnit<'checked>],
-) -> Result<Compiler<'checked>, crate::interp::ExecutionError> {
+) -> Result<Compiler<'checked>, ExecutionError> {
     Ok(Compiler {
         checked,
         units,
@@ -576,7 +542,7 @@ fn new_compiler<'checked>(
     })
 }
 
-fn enum_variant_arities(checked: &Checked) -> Result<Vec<Vec<u32>>, crate::interp::ExecutionError> {
+fn enum_variant_arities(checked: &Checked) -> Result<Vec<Vec<u32>>, ExecutionError> {
     checked
         .world
         .enums
@@ -585,12 +551,10 @@ fn enum_variant_arities(checked: &Checked) -> Result<Vec<Vec<u32>>, crate::inter
             info.variants
                 .iter()
                 .map(|(_, payload)| {
-                    u32::try_from(payload.len()).map_err(|_| {
-                        crate::interp::ExecutionError::InvalidBytecode {
-                            body: None,
-                            pc: None,
-                            invariant: "enum payload arities fit the bytecode representation",
-                        }
+                    u32::try_from(payload.len()).map_err(|_| ExecutionError::InvalidBytecode {
+                        body: None,
+                        pc: None,
+                        invariant: "enum payload arities fit the bytecode representation",
                     })
                 })
                 .collect()

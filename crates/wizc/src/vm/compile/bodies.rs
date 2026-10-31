@@ -10,8 +10,7 @@ use crate::vm::code::{
 
 use super::{Compiler, FrameBuilder, ScalarState, is_scalar_ty, param_mode, scalar_type};
 
-/// Everything one body needs to be compiled. `info_key` is the checker's key
-/// for the frame layout: a closure's is its expression, not its block.
+/// `info_key` is the checker's key for the frame layout: a closure's is its expression, not its block.
 struct BodyPlan {
     module: ModuleId,
     body: ExprId,
@@ -125,8 +124,7 @@ impl Compiler<'_> {
         }
     }
 
-    /// The body for a closure expression, compiled once and shared: under the
-    /// Copy plan of the function named, when one is.
+    /// The body for a closure expression, compiled once and shared, under the named Copy plan if any.
     pub(super) fn closure_body(
         &mut self,
         module: ModuleId,
@@ -161,8 +159,7 @@ impl Compiler<'_> {
         id
     }
 
-    /// A default argument runs in its callee's module, in its own frame, under
-    /// the callee's Copy plan when the call enters it.
+    /// A default argument runs in its callee's module and frame, under the callee's Copy plan when entered.
     pub(super) fn default_body(
         &mut self,
         module: ModuleId,
@@ -421,7 +418,7 @@ impl Compiler<'_> {
                 Some(bounds) => bounds.to_vec(),
                 None => self.tables(module).bodies[&bounds_key].param_bounds.clone(),
             };
-        let slots = info.map_or(0, |b| b.slots);
+        let slots = info.map_or(0, |info| info.slots);
         let slot_ownership = info
             .map(|info| {
                 info.slot_tys
@@ -529,9 +526,9 @@ impl Compiler<'_> {
             ..
         } = plan;
         let info = self.tables(module).bodies.get(&info_key);
-        let slots = info.map_or(0, |b| b.slots);
+        let slots = info.map_or(0, |info| info.slots);
         let mut cells: Vec<u32> = info
-            .map(|b| b.cells.iter().copied().collect())
+            .map(|info| info.cells.iter().copied().collect())
             .unwrap_or_default();
         cells.sort_unstable();
         let frame = self.frames.pop().expect("frame");

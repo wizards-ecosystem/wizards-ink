@@ -34,8 +34,7 @@ impl<'checked> Compiler<'checked> {
         self.emit(Op::Load(dst, operand), span)
     }
 
-    /// A linear place a `read` parameter borrows: a binding and its fields,
-    /// the places the ownership checker tracks.
+    /// A linear place a `read` parameter borrows: a binding and its fields.
     pub(super) fn read_place(&self, expr: ExprId) -> bool {
         let (root, steps) = self.projection_steps(expr);
         matches!(
@@ -86,14 +85,14 @@ impl<'checked> Compiler<'checked> {
         let module = self.module();
         let mut frames = vec![targets.iter().enumerate()];
         let mut path = Vec::new();
-        let mut out = Vec::new();
+        let mut targets_with_paths = Vec::new();
         while let Some(frame) = frames.last_mut() {
             if let Some((index, target)) = frame.next() {
                 path.push(Proj::Field(index as u32));
                 if let ExprKind::Tuple(nested) = &self.ast(module).expr(*target).kind {
                     frames.push(nested.iter().enumerate());
                 } else {
-                    out.push((*target, path.clone()));
+                    targets_with_paths.push((*target, path.clone()));
                     path.pop();
                 }
             } else {
@@ -101,7 +100,7 @@ impl<'checked> Compiler<'checked> {
                 path.pop();
             }
         }
-        out
+        targets_with_paths
     }
 
     fn projection_steps(&self, expr: ExprId) -> (ExprId, Vec<ExprId>) {

@@ -1,11 +1,11 @@
 use crate::ast::{self, ExprId, ExprKind};
-use crate::check::types::{ConformanceId, FnId, ModuleId, Ty};
+use crate::check::types::{ConformanceId, FnId, InterfaceId, ModuleId, Ty};
 use crate::check::world::Evidence;
-use crate::check::{ArgSource, CallTarget};
+use crate::check::{ArgSource, CallRes, CallTarget, InoutMode};
 use crate::span::Span;
 use crate::vm::code::{
-    Callee, CleanupDrop, CleanupPlan, Mode as OperandMode, Op, Operand, OwnershipClass, ParamDecl,
-    ParamMode, Place, Proj, Reg, Root, ScalarType, Writeback,
+    Callee, CleanupDrop, CleanupPlan, DictionaryCallDecl, Mode as OperandMode, Op, Operand,
+    OwnershipClass, ParamDecl, ParamMode, Place, Proj, Reg, Root, ScalarType, Writeback,
 };
 
 use super::{Compiler, moved_or_copied, param_mode, scalar_type};
@@ -13,7 +13,7 @@ use super::{Compiler, moved_or_copied, param_mode, scalar_type};
 struct CallState {
     expr: ExprId,
     module: ModuleId,
-    res: crate::check::CallRes,
+    resolution: CallRes,
     mark: u32,
     window: Reg,
     args: std::iter::Enumerate<std::vec::IntoIter<ast::Arg>>,
@@ -35,7 +35,7 @@ struct CallState {
 
 impl CallState {
     fn seat(&self, want: &dyn Fn(&ArgSource) -> bool) -> Option<(Reg, u32)> {
-        self.res
+        self.resolution
             .args
             .iter()
             .position(want)
@@ -85,8 +85,7 @@ struct DefaultSeat {
     span: Span,
 }
 
-/// A dictionary being built: its conformance's index sits at `start`, and
-/// the dictionaries for that conformance's own bounds follow it.
+/// A dictionary being built: its conformance's index at `start`, then its own bounds' dictionaries.
 struct OpenDictionary {
     dst: Reg,
     start: Reg,
@@ -95,8 +94,7 @@ struct OpenDictionary {
 }
 
 impl<'checked> Compiler<'checked> {
-    /// The `Err` a converting `try` returns: the operand's error moves into
-    /// the conversion the checker chose, and its result is wrapped in `Err`.
+    /// The `Err` a converting `try` returns: the operand's error, converted as the checker chose, wrapped.
     pub(super) fn convert_error(
         &mut self,
         expr: ExprId,
@@ -105,18 +103,18 @@ impl<'checked> Compiler<'checked> {
         span: Span,
     ) -> Reg {
         let module = self.module();
-        let res = self.tables(module).call_res[&expr].clone();
+        let resolution = self.tables(module).call_res[&expr].clone();
         let Ty::Enum(_, parts) = &self.tables(module).expr_tys[&operand] else {
             unreachable!("a checked try operand is a Result")
         };
         let error_ty = parts[1].clone();
-        let target_ty = self.conversion_target_ty(expr, res.target);
-        let window = self.temps(1 + self.dictionary_registers(res.target));
+        let target_ty = self.conversion_target_ty(expr, resolution.target);
+        let window = self.temps(1 + self.dictionary_registers(resolution.target));
         self.move_error_into_window(operand, value, window, &error_ty, span);
         let converted = self.temp();
         let target_ownership = self.declare_value(converted, module, &target_ty);
         let table = self.program.intern_writebacks(Vec::new());
-        self.call_conversion(expr, res.target, converted, window, table, span);
+        self.call_conversion(expr, resolution.target, converted, window, table, span);
         self.wrap_converted_error(converted, target_ownership, table, span)
     }
 
@@ -195,18 +193,22 @@ impl<'checked> Compiler<'checked> {
         span: Span,
     ) {
         let module = self.module();
-        let res = self.tables(module).call_res[&expr].clone();
+        let resolution = self.tables(module).call_res[&expr].clone();
         let mark = self.mark();
-        let takes_receiver = res.args.iter().any(|s| matches!(s, ArgSource::Receiver));
-        let first_inout = self.first_param_inout(res.target);
-        let window = self.temps(res.args.len() as u32 + self.dictionary_registers(res.target));
-        let filled = vec![false; res.args.len()];
-        let borrowed = vec![false; res.args.len()];
+        let takes_receiver = resolution
+            .args
+            .iter()
+            .any(|source| matches!(source, ArgSource::Receiver));
+        let first_inout = self.first_param_inout(resolution.target);
+        let window =
+            self.temps(resolution.args.len() as u32 + self.dictionary_registers(resolution.target));
+        let filled = vec![false; resolution.args.len()];
+        let borrowed = vec![false; resolution.args.len()];
         let given = Vec::with_capacity(args.len());
         let mut state = CallState {
             expr,
             module,
-            res,
+            resolution,
             mark,
             window,
             args: args.into_iter().enumerate(),
@@ -229,7 +231,7 @@ impl<'checked> Compiler<'checked> {
         if first_inout {
             self.inout_receiver(state, base, seat);
         } else if let Some((_, param)) = seat
-            && self.read_borrows(&state.res.target, param, base)
+            && self.read_borrows(&state.resolution.target, param, base)
         {
             state.borrowed[param as usize] = true;
             self.borrowed_receiver(state, base);
@@ -261,8 +263,7 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    /// The registers a call's window holds after its arguments: one per
-    /// dictionary it passes.
+    /// The window registers after a call's arguments: one per dictionary it passes.
     fn dictionary_registers(&self, target: CallTarget) -> u32 {
         let world = &self.checked.world;
         match target {
@@ -404,7 +405,7 @@ impl<'checked> Compiler<'checked> {
                 .fn_info(id)
                 .params
                 .first()
-                .is_some_and(|p| p.inout),
+                .is_some_and(|param| param.inout),
             CallTarget::Builtin(id) => self.checked.world.builtin(id).first_inout,
             CallTarget::Requirement {
                 interface,
@@ -413,7 +414,7 @@ impl<'checked> Compiler<'checked> {
             } => self.checked.world.interface_info(interface).requirements[requirement as usize]
                 .params
                 .first()
-                .is_some_and(|p| p.inout),
+                .is_some_and(|param| param.inout),
             _ => false,
         }
     }
@@ -442,7 +443,7 @@ impl<'checked> Compiler<'checked> {
         let seat =
             state.seat(&|source| matches!(source, ArgSource::Given(i) if *i as usize == index));
         if let Some((_, param)) = seat
-            && self.read_borrows(&state.res.target, param, arg.value)
+            && self.read_borrows(&state.resolution.target, param, arg.value)
         {
             state.borrowed[param as usize] = true;
             self.after_borrow(arg.value, state, move |this, mut state, value| {
@@ -470,8 +471,7 @@ impl<'checked> Compiler<'checked> {
         );
     }
 
-    /// Whether `param` is `read` and its argument linear, so the call borrows
-    /// the argument and the caller keeps it.
+    /// Whether `param` is `read` and its argument linear, so the call borrows and the caller keeps it.
     fn read_borrows(&self, target: &CallTarget, param: u32, arg: ExprId) -> bool {
         self.checked.world.param_is_read(target, param as usize)
             && self.ownership().linear_expr(arg)
@@ -501,9 +501,7 @@ impl<'checked> Compiler<'checked> {
         });
     }
 
-    /// Builds the dictionaries a call passes into the registers from `first`
-    /// on, and says how many there are. Each is a tuple of its conformance's
-    /// index and the dictionaries for that conformance's own bounds.
+    /// The count of dictionaries seated from `first` on, each its conformance's index and its bounds'.
     fn pass_dictionaries(
         &mut self,
         first: Reg,
@@ -564,14 +562,11 @@ impl<'checked> Compiler<'checked> {
         passed
     }
 
-    /// Calls the implementation the dictionary for `bound` names: it compares
-    /// the dictionary's conformance with each conformance to the interface,
-    /// and passes the dictionaries for that conformance's own bounds after the
-    /// arguments.
+    /// A call of the implementation the `bound` dictionary names, its own dictionaries after the arguments.
     fn call_through_bound(
         &mut self,
         call: BoundCall,
-        interface: crate::check::types::InterfaceId,
+        interface: InterfaceId,
         requirement: u32,
         bound: u32,
         pending: &[CleanupDrop],
@@ -634,7 +629,7 @@ impl<'checked> Compiler<'checked> {
             state.read_temps,
         );
         let mut pending = self.call_plan(expr);
-        let copy = match state.res.target {
+        let copy = match state.resolution.target {
             CallTarget::Fn(id)
                 if self.checked.copy_call(
                     self.module(),
@@ -646,8 +641,15 @@ impl<'checked> Compiler<'checked> {
             }
             _ => None,
         };
-        if let CallTarget::StructUpdate(_) = state.res.target {
-            self.struct_update(expr, &state.res.args, &state.given, dst, &mut pending, span);
+        if let CallTarget::StructUpdate(_) = state.resolution.target {
+            self.struct_update(
+                expr,
+                &state.resolution.args,
+                &state.given,
+                dst,
+                &mut pending,
+                span,
+            );
             self.release(mark);
             return;
         }
@@ -682,7 +684,7 @@ impl<'checked> Compiler<'checked> {
     ) {
         state.filled[param as usize] = true;
         let fact = state
-            .res
+            .resolution
             .inout_sources
             .iter()
             .find(|fact| fact.param == param)
@@ -698,8 +700,7 @@ impl<'checked> Compiler<'checked> {
         });
     }
 
-    /// Evaluates a borrowed argument: a place is borrowed where it stands, and
-    /// anything else into the temporary the call cleans after it returns.
+    /// A place is borrowed where it stands; anything else goes in a temporary the call cleans after.
     fn after_borrow(
         &mut self,
         expr: ExprId,
@@ -745,7 +746,7 @@ impl<'checked> Compiler<'checked> {
 
     fn erased_requirement(
         &self,
-        interface: crate::check::types::InterfaceId,
+        interface: InterfaceId,
         requirement: u32,
         bound: u32,
     ) -> ErasedRequirement {
@@ -784,11 +785,7 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    fn conformance_arms(
-        &self,
-        interface: crate::check::types::InterfaceId,
-        requirement: u32,
-    ) -> Vec<DictionaryArm> {
+    fn conformance_arms(&self, interface: InterfaceId, requirement: u32) -> Vec<DictionaryArm> {
         self.checked
             .world
             .conformances
@@ -809,7 +806,7 @@ impl<'checked> Compiler<'checked> {
 
     fn panic_without_conformance(
         &mut self,
-        interface: crate::check::types::InterfaceId,
+        interface: InterfaceId,
         span: Span,
         pending: &[CleanupDrop],
     ) {
@@ -879,19 +876,17 @@ impl<'checked> Compiler<'checked> {
         };
         self.note_ownership(target, return_ownership);
         let declaration = self.program.dictionary_calls.len() as u32;
-        self.program
-            .dictionary_calls
-            .push(crate::vm::code::DictionaryCallDecl {
-                function: implementation,
-                params: erased
-                    .iter()
-                    .copied()
-                    .chain((0..size).map(|_| ParamDecl {
-                        mode: ParamMode::ByValue,
-                        ownership: OwnershipClass::Counted,
-                    }))
-                    .collect(),
-            });
+        self.program.dictionary_calls.push(DictionaryCallDecl {
+            function: implementation,
+            params: erased
+                .iter()
+                .copied()
+                .chain((0..size).map(|_| ParamDecl {
+                    mode: ParamMode::ByValue,
+                    ownership: OwnershipClass::Counted,
+                }))
+                .collect(),
+        });
         self.emit_pending(
             Op::Call(
                 target,
@@ -911,8 +906,7 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    /// The base value becomes the result, and each replacement is written into
-    /// it: storage nothing else holds is reused in place.
+    /// The base becomes the result and each replacement is written in: unshared storage is reused.
     fn struct_update(
         &mut self,
         expr: ExprId,
@@ -965,12 +959,16 @@ impl<'checked> Compiler<'checked> {
         copy: Option<FnId>,
         pending: &mut Vec<CleanupDrop>,
     ) -> SeatedArguments {
-        let (res, filled, borrowed, given) =
-            (&state.res, &state.filled, &state.borrowed, &state.given);
+        let (resolution, filled, borrowed, given) = (
+            &state.resolution,
+            &state.filled,
+            &state.borrowed,
+            &state.given,
+        );
         let (window, receiver_reg, span) = (state.window, state.receiver_reg, state.span);
         let mut lent = Vec::new();
         let mut read_defaults = Vec::new();
-        for (param, source) in res.args.iter().enumerate() {
+        for (param, source) in resolution.args.iter().enumerate() {
             let slot = window + param as u32;
             if filled[param] {
                 continue;
@@ -1003,7 +1001,7 @@ impl<'checked> Compiler<'checked> {
                         copy,
                         span,
                     };
-                    if let Some(owner) = self.seat_default(res.target, seat, pending) {
+                    if let Some(owner) = self.seat_default(resolution.target, seat, pending) {
                         lent.push(slot);
                         read_defaults.push(owner);
                     }
@@ -1022,7 +1020,7 @@ impl<'checked> Compiler<'checked> {
         mut writebacks: Vec<Writeback>,
         pending: &[CleanupDrop],
     ) -> u32 {
-        let (expr, res) = (state.expr, &state.res);
+        let (expr, resolution) = (state.expr, &state.resolution);
         writebacks.sort_by_key(|entry| entry.param);
         for entry in &writebacks {
             let Place { root, path } = entry.source.place;
@@ -1032,14 +1030,14 @@ impl<'checked> Compiler<'checked> {
         }
         for (ordinal, entry) in writebacks.iter_mut().enumerate() {
             entry.return_plan = self.writeback_plan(expr, ordinal as u32);
-            let fact = res
+            let fact = resolution
                 .inout_sources
                 .iter()
                 .find(|fact| fact.param == entry.param)
                 .expect("a checked inout source");
             entry.source.mode = match fact.mode {
-                crate::check::InoutMode::Copy => OperandMode::Copy,
-                crate::check::InoutMode::Move => OperandMode::Move,
+                InoutMode::Copy => OperandMode::Copy,
+                InoutMode::Move => OperandMode::Move,
             };
         }
         self.program.intern_writebacks(writebacks)
@@ -1053,9 +1051,9 @@ impl<'checked> Compiler<'checked> {
         pending: &[CleanupDrop],
     ) {
         let (expr, window, dst, span) = (state.expr, state.window, state.dst, state.span);
-        let res = &state.res;
-        let count = res.args.len() as u32;
-        let callee = match res.target {
+        let resolution = &state.resolution;
+        let count = resolution.args.len() as u32;
+        let callee = match resolution.target {
             CallTarget::Fn(id) => Some(Callee::Fn(id)),
             CallTarget::Builtin(id) => Some(Callee::Builtin(id)),
             CallTarget::StructCtor(id) => Some(Callee::Struct(id)),

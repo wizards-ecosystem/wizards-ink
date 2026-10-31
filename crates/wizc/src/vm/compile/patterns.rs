@@ -144,8 +144,7 @@ impl<'checked> Compiler<'checked> {
         self.abandon(discarded);
     }
 
-    /// Whether binding this pattern does anything: it names a binding or
-    /// takes a resource apart.
+    /// Whether binding this pattern names a binding or takes a resource apart.
     fn pattern_binds(&self, pat: PatId) -> bool {
         let mut pending = vec![pat];
         while let Some(pat) = pending.pop() {
@@ -210,7 +209,7 @@ impl<'checked> Compiler<'checked> {
         match kind {
             ast::PatKind::Missing(_) => unreachable!("missing pattern survived checking"),
             ast::PatKind::Wildcard(_) => self.store_pattern_binding(pat, value, span, mode),
-            ast::PatKind::Tuple(elems) => self.tuple_pattern(walk, pat, value, elems),
+            ast::PatKind::Tuple(elements) => self.tuple_pattern(walk, pat, value, elements),
             ast::PatKind::Path { .. } => match self.tables(module).pat_res.get(&pat) {
                 Some(PatRes::Binding(_)) => self.store_pattern_binding(pat, value, span, mode),
                 Some(PatRes::Variant {
@@ -227,19 +226,19 @@ impl<'checked> Compiler<'checked> {
                 self.bind_alternatives(walk, pat, value, alternatives)
             }
             _ if matches!(mode, Mode::Bind) => self.store_pattern_binding(pat, value, span, mode),
-            ast::PatKind::LitInt(n) => {
+            ast::PatKind::LitInt(literal) => {
                 let mark = self.mark();
                 let expected = self.temp();
                 let same = self.temp();
-                self.emit_int(expected, *n, self.pat_ty(pat), span);
+                self.emit_int(expected, *literal, self.pat_ty(pat), span);
                 self.equality_test(walk, same, value, expected);
                 self.release(mark);
             }
-            ast::PatKind::LitBool(b) => {
+            ast::PatKind::LitBool(literal) => {
                 let mark = self.mark();
                 let expected = self.temp();
                 let same = self.temp();
-                self.emit(Op::Bool(expected, *b), span);
+                self.emit(Op::Bool(expected, *literal), span);
                 self.equality_test(walk, same, value, expected);
                 self.release(mark);
             }
@@ -416,12 +415,12 @@ impl<'checked> Compiler<'checked> {
         walk: &mut PatternWalk<'_, 'checked>,
         pat: PatId,
         value: Reg,
-        elems: &[PatId],
+        elements: &[PatId],
     ) {
         let mode = walk.mode;
         walk.pending.push(Step::Release(self.mark()));
         if matches!(mode, Mode::Bind) && self.ownership().linear_pat(pat) {
-            let moved = elems
+            let moved = elements
                 .iter()
                 .enumerate()
                 .filter(|(_, pat)| self.ownership().linear_pat(**pat))
@@ -430,11 +429,11 @@ impl<'checked> Compiler<'checked> {
             walk.pending.push(Step::Dispose(value, moved));
         }
         walk.pending.extend(
-            elems
+            elements
                 .iter()
                 .enumerate()
                 .rev()
-                .map(|(index, &elem)| Step::Project(elem, value, index as u32)),
+                .map(|(index, &element)| Step::Project(element, value, index as u32)),
         );
     }
 

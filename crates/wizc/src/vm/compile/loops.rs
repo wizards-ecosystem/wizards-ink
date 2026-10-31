@@ -33,7 +33,7 @@ struct InoutFor {
 }
 
 impl Compiler<'_> {
-    pub(super) fn loop_stmt(&mut self, loop_kind: ast::LoopKind, span: Span) {
+    pub(super) fn loop_statement(&mut self, loop_kind: ast::LoopKind, span: Span) {
         match loop_kind {
             ast::LoopKind::Iter {
                 inout: true,
@@ -85,8 +85,7 @@ impl Compiler<'_> {
             self.tables(module).expr_tys.get(&iterable),
             Some(Ty::Struct(id, _)) if *id == self.checked.world.range
         );
-        // Only the tombstoned containers have positions the cursor has
-        // to step past ([ADR-0095], [ADR-0097]).
+        // Only tombstoned containers have positions the cursor steps past ([ADR-0095], [ADR-0097]).
         let tombstoned = matches!(
             self.tables(module).expr_tys.get(&iterable),
             Some(Ty::Map(_, _) | Ty::Set(_))
@@ -292,8 +291,7 @@ impl Compiler<'_> {
         let top = self.here();
         let test = self.temp();
         let mut exits = Vec::new();
-        // The cursor moves before the limit is tested, because
-        // stepping past a trailing tombstone is what ends the loop.
+        // Stepping past a trailing tombstone is what ends the loop, so the cursor moves first.
         if tombstoned {
             self.emit(Op::IterAdvance(index, collection), span);
         }
@@ -380,9 +378,7 @@ impl Compiler<'_> {
         } = for_loop;
         let context = self.leave_loop_body(body);
         let step = self.here();
-        // The step past the last element of an inclusive range ending
-        // at `Int.MAX` is the one that would overflow, and it is also
-        // the one after which there is nothing left to do.
+        // The step past an inclusive range's end at `Int.MAX` would overflow, so the loop leaves first.
         let done = match limit_kind {
             LoopLimit::Exclusive => None,
             LoopLimit::Inclusive => {

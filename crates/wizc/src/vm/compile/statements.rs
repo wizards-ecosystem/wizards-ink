@@ -9,11 +9,11 @@ use crate::vm::code::{
 use super::Compiler;
 
 impl Compiler<'_> {
-    pub(super) fn stmt(&mut self, stmt: ast::Stmt) {
-        let span = stmt.span;
+    pub(super) fn statement(&mut self, statement: ast::Stmt) {
+        let span = statement.span;
         let mark = self.mark();
         self.defer(move |this| this.release(mark));
-        match stmt.kind {
+        match statement.kind {
             ast::StmtKind::RejectedFunction(_) => {
                 unreachable!("rejected declaration survived checking")
             }
@@ -27,7 +27,7 @@ impl Compiler<'_> {
                     this.complete_expr(expr, result, span, true)
                 });
             }
-            ast::StmtKind::Loop(loop_kind) => self.loop_stmt(loop_kind, span),
+            ast::StmtKind::Loop(loop_kind) => self.loop_statement(loop_kind, span),
             ast::StmtKind::Assert { cond, message } => self.assertion(cond, message, span),
         }
     }
@@ -180,8 +180,7 @@ impl Compiler<'_> {
         }
     }
 
-    /// A replacement of a value whose linear parts were all moved abandons what
-    /// is left of the old value first, as the checker planned at `target`.
+    /// A replacement of a value whose linear parts all moved abandons what is left of it first.
     fn abandon_residue(&mut self, target: ExprId, root: Root, path: u32) {
         let span = self.expr_span(target);
         let Root::Local(slot) = root else {
