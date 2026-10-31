@@ -2,7 +2,7 @@
 
 This corpus measures the Cranelift tier after parsing, checking, and WIR-M compilation.
 Operations not yet lowered natively cross the generic VM boundary described by ADR-0086;
-the package gate additionally requires every committed workload's hot path to be natively
+the package gate also requires every committed workload's hot path to be natively
 lowered. The Wizzy runner verifies that requirement over reachable control-flow and
 recursive call cycles before it warms the workload. Each runner then repeats it until at
 least 250 ms has elapsed and reports time per iteration. The Wizzy runner times with
@@ -19,7 +19,7 @@ The seven committed workloads cover recursive allocation churn, unique and share
 100k green-thread fan-out, a one-million-node iterative drop, same-frame reuse, and mixed
 list/map churn. Every pair must print the same checksum. `cow_clones`, balanced
 allocation/free totals, deferred queue peaks and drain batches are evidence from the
-untimed run, not benchmark decoration.
+untimed run.
 
 Run under PowerShell 7 on Windows or Linux, with Go on `PATH` or named by `-GoExe`, or name a
 portable compiler directly:
@@ -43,8 +43,8 @@ The script verifies the supplied SHA-256 before execution. Schema-3 output, whic
 the runner emits, retains every raw runner response, the computed medians, toolchain
 versions, executable hashes, and the hashes of `reference.go`, this script, and every
 workload. It adds what schema 2 lacked: the commit and tree the measurement was taken
-from, and whether that source was clean. That binding is the whole point of the schema
-bump, because a number nobody can trace to reachable source is not evidence. Counter sets
+from, and whether that source was clean. The schema was bumped for that binding,
+because a number nobody can trace to reachable source is not evidence. Counter sets
 may grow within a schema; a removed or renamed field bumps it.
 `-RequireGate` requires `-Out` and exits nonzero unless every measured case is at most
 1.5× its Go reference. Preserve that JSON with any gate claim; a failed gate is a result

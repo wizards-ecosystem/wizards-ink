@@ -213,8 +213,7 @@ The practice that follows, binding for Beat 1 and after:
    and the corpus policy directly rather than asserting review happened.
 4. **Audit the history before publishing it.** Commit messages, docs, and README lines
    must not contain claims the code cannot back, because third parties will diff them.
-   Published provenance becomes the best marketing asset or the obituary; publish only
-   what has actually been reviewed.
+   Publish only what has been reviewed.
 5. **Ship the adversarial evidence skeptics demand from AI-heavy projects:** fuzzing
    or adversarial parser behavior, malformed-input handling, and honest baseline
    numbers. When a thread demands a specific missing test, the correct response is to

@@ -55,7 +55,7 @@ occurrence. Hashes and output lengths do not substitute for complete answers.
 | --- | --- |
 | LC3 | 100,000 characters; exact longest distinct-scalar window length. Broader all-distinct scalar maxima are separate extensions |
 | LC5 | 1,000 English letters/digits; any maximum palindromic source substring |
-| LC17 | Current primary input has 1–4 digits from 2–9; all 256 words at `7777` or `9999`. Historical empty input remains an extension |
+| LC17 | Current primary input has 1 to 4 digits from 2 to 9; all 256 words at `7777` or `9999`. Historical empty input remains an extension |
 | LC20 | 10,000 bracket characters, including deep, crossed and unfinished stacks |
 | LC22 | Every `n` from 1 through 8; all 1,430 balanced length-16 strings at 8 |
 | LC43 | Two 200-digit canonical decimal strings; complete product, without BigInteger or whole-operand numeric conversion in any solver |

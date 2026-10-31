@@ -43,7 +43,7 @@ existing receipts are never overwritten.
 The same runner also consumes `--family numeric-sequences` for the separate
 [seventeen-task family](../numeric-sequences/README.md). Omitting `--family`
 continues to select arrays, whose full native population remains required.
-Build continuation additionally binds the selected family, shared input helper
+Build continuation also binds the selected family, shared input helper
 and selected oracle. Historical array measurements keep their original runner,
 case and compiler identities; they are not relabeled as new measurements.
 

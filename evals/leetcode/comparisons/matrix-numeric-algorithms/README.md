@@ -122,7 +122,7 @@ they do not replace complete family correctness or allocation evidence.
 Sorted copies in LC56, digit copies in LC66 and nested row copies before LC200 visited
 mutation are inside the public solver intervals. Read-only input remains unchanged.
 Output storage, stacks, bounded heaps and deques are charged separately in source cost
-reasoning. Python LC57 additionally materializes a tail slice before extending output;
+reasoning. Python LC57 also materializes a tail slice before extending output;
 Go/Rust append borrowed tail slices. LC239 uses an actual bounded deque in every
 reference, including Go's ring of capacity `k`.
 

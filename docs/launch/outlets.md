@@ -53,7 +53,7 @@ community, expects self-promotion to remain a minority of participation, and cur
 prevents accounts in their first 70 days from submitting new domains or using `show` or
 `announce`. It also treats content without meaningful human authorship as spam.
 
-Lobsters additionally contains AI-built project posts under a dedicated `vibecoding`
+Lobsters also contains AI-built project posts under a dedicated `vibecoding`
 tag, and its moderation removes showcases of AI-built work "unless they're a deep dive
 into implementation"
 ([tag announcement](https://lobste.rs/s/lkngrz/new_tag_vibecoding), verified

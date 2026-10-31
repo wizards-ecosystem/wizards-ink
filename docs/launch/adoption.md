@@ -82,7 +82,7 @@ Owned below in the contributor ladder.
   mandatory; it is free distribution to the exact audience that subscribes to language
   news, and aggregators and newsletter curators read it.
 - **Devlog between releases.** A low-ceremony, RSS-enabled devlog in the Zig style,
-  roughly weekly and assembled from what actually landed, keeps the audience warm
+  roughly weekly and assembled from what landed, keeps the audience warm
   between releases for about an hour a week. Entries are engineering notes, not
   announcements, and follow the same claims discipline as everything else.
 - **Newsletter: do not run one.** A maintainer-run newsletter is a standing cost with

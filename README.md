@@ -64,25 +64,30 @@ lists commands and defaults.
 
 ## What the language does
 
-- **Value semantics:** assigning or passing a value is a semantic copy. Mutation through
-  one name never changes another value. An `inout` parameter and `&place` at the call
-  site explicitly update the caller's variable; the compiler infers moves and reuse.
-- **Errors as values:** fallible functions return `Result<T, E>`. Prefix `try` returns
-  an `Err` to the caller; panics are for bugs and are never caught.
-- **Checked effects:** the compiler infers what functions may do across calls and checks
-  their `uses` clauses. `wzi fix` writes those clauses. Effect rows in stored function
-  types are not built yet.
-- **Scoped concurrency:** `spawn` starts a green task, a runtime-managed task, inside
-  `scope`; leaving the scope waits for its tasks. Any function may suspend, without
-  `async` or `await`. The bytecode VM runs tasks on one host thread.
-- **Launch authority:** `wzi capabilities` reports inferred effects, and
-  `wzi run --allow` refuses a program that exceeds its grant before `main` runs.
-  The root capability cannot yet be narrowed below the entry; this whole-program
-  check is not a sandbox.
-- **Compiler queries:** diagnostics, expected types, typed holes, ranked fits, and rename
-  share one compiler model through the CLI, `wzi serve`, `wzi lsp`, and `wzi mcp`.
-  Generated edits face the same checks as human edits; passing is not proof of
-  correctness. No LLM is needed to parse, compile, or run Wizzy.
+**Value semantics.** Assigning or passing a value is a semantic copy. Mutation through
+one name never changes another value. An `inout` parameter and `&place` at the call
+site explicitly update the caller's variable; the compiler infers moves and reuse.
+
+**Errors as values.** Fallible functions return `Result<T, E>`. Prefix `try` returns
+an `Err` to the caller; panics are for bugs and are never caught.
+
+**Checked effects.** The compiler infers what functions may do across calls and checks
+their `uses` clauses. `wzi fix` writes those clauses. Effect rows in stored function
+types are not built yet.
+
+**Scoped concurrency.** `spawn` starts a green task, a runtime-managed task, inside
+`scope`; leaving the scope waits for its tasks. Any function may suspend, without
+`async` or `await`. The bytecode VM runs tasks on one host thread.
+
+**Launch authority.** `wzi capabilities` reports inferred effects, and
+`wzi run --allow` refuses a program that exceeds its grant before `main` runs.
+The root capability cannot yet be narrowed below the entry; this whole-program
+check is not a sandbox.
+
+**Compiler queries.** Diagnostics, expected types, typed holes, ranked fits, and rename
+share one compiler model through the CLI, `wzi serve`, `wzi lsp`, and `wzi mcp`.
+Generated edits face the same checks as human edits; passing is not proof of
+correctness. No LLM is needed to parse, compile, or run Wizzy.
 
 `wzi build` and the detached `wizrun` runner support a
 [closed scalar bytecode subset](docs/design/portable-bytecode.md). Unsupported language

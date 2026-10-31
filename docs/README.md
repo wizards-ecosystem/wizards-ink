@@ -76,17 +76,22 @@ to it, or teaches around it without restating it.
 
 ## Lifecycle labels
 
-- **Law**: accepted records and the specification. Changed only by supersession.
-- **Design**: decided architecture. Corrected to match law when the two disagree.
-- **Current state**: STATUS.md and the foundation matrix. Changed whenever the tree changes.
-- **Plan**: ROADMAP.md, docs/lanes.md, and the readiness gates. Changed by an owner
-  decision, never by drift.
-- **Evidence**: dated studies, measurements and declarations under research/. Keep the
-  source revision and limitations of evidence that supports a decision or claim. Delete
-  superseded handoffs and obsolete plans once their live obligations have reached the
-  canonical owner and their links have been updated; do not retain them as session logs.
-- **View**: the site, the README's copied blocks, the agent skill's generated reference, and
-  the machine-readable exports. Regenerated, never edited by hand.
+**Law.** Accepted records and the specification. Changed only by supersession.
+
+**Design.** Decided architecture. Corrected to match law when the two disagree.
+
+**Current state.** STATUS.md and the foundation matrix. Changed whenever the tree changes.
+
+**Plan.** ROADMAP.md, docs/lanes.md, and the readiness gates. Changed by an owner
+decision, never by drift.
+
+**Evidence.** Dated studies, measurements and declarations under research/. Keep the
+source revision and limitations of evidence that supports a decision or claim. Delete
+superseded handoffs and obsolete plans once their live obligations have reached the
+canonical owner and their links have been updated; do not retain them as session logs.
+
+**View.** The site, the README's copied blocks, the agent skill's generated reference, and
+the machine-readable exports. Regenerated, never edited by hand.
 
 ## Changing a fact
 

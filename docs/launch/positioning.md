@@ -12,7 +12,7 @@ Wizzy is a frontier-first, human-first, evidence-bound programming language. Its
 Readability is not the reason to choose Wizzy. It is a non-negotiable constraint on how Wizzy delivers technical power: the compiler carries the difficult, mechanically checkable reasoning while the programmer-facing model stays small, useful, and predictable. Human engineers receive the complete language, tooling, diagnostics, and documentation without any AI system; rich compiler facts also give coding agents less room to guess. Every claim about what the language guarantees names its evidence, and public wording never outruns the strongest retained evidence.
 <!-- thesis:end -->
 
-The strongest truthful story is not "another syntax." It is one connected contract:
+The strongest truthful story is one connected contract, not "another syntax":
 
 1. value semantics make ownership the normal case without lifetime syntax;
 2. structured concurrency keeps task lifetime and cancellation inside visible scopes;

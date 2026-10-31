@@ -144,7 +144,7 @@ with `WIZZY_RETENTION_SOAK=1` in the environment. Retain its JSON as
 `soak-<date>.json` beside this file and name the machine and commit in
 [RESULTS.md](RESULTS.md).
 
-The service half of the same question — that a client's buffers and programs return to
-nothing — is `repeated_buffer_cycles_leave_no_program_or_buffer_behind` in
+The service half of the same question, that a client's buffers and programs return to
+nothing, is `repeated_buffer_cycles_leave_no_program_or_buffer_behind` in
 `crates/wzi/src/queries.rs`, because the shared service's buffer list is internal to the
 `wzi` binary.
