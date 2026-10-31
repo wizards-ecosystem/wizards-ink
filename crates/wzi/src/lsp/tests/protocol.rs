@@ -1,0 +1,403 @@
+use serde_json::json;
+use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+
+use crate::lsp::identity::to_uri;
+use crate::lsp::protocol::ClientCapabilities;
+use crate::queries::QueryError;
+use crate::serve::tests::PROGRAM;
+
+use super::*;
+
+#[test]
+fn initialize_announces_what_the_server_can_do() {
+    let out = talk(&script(&[
+        &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
+        &bye(),
+    ]));
+    let capabilities = &out[0]["result"]["capabilities"];
+    assert_eq!(capabilities["hoverProvider"], json!(true));
+    assert_eq!(capabilities["definitionProvider"], json!(true));
+    assert_eq!(capabilities["renameProvider"], json!(true));
+    assert_eq!(capabilities["documentFormattingProvider"], json!(true));
+    assert_eq!(capabilities["codeActionProvider"], json!(false));
+    // Positions cross the wire in UTF-16, and the server says so.
+    assert_eq!(capabilities["positionEncoding"], json!("utf-16"));
+
+    let supported = talk(&script(&[
+        &[json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": code_action_initialize_params(),
+        })],
+        &bye(),
+    ]));
+    assert_eq!(
+        supported[0]["result"]["capabilities"]["codeActionProvider"]["codeActionKinds"],
+        json!(["quickfix"])
+    );
+}
+
+#[test]
+fn requests_wait_for_exactly_one_initialize() {
+    let out = talk(&script(&[
+        &[
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "textDocument/hover",
+                "params": {},
+            }),
+            json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {} }),
+            json!({ "jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {} }),
+        ],
+        &bye(),
+    ]));
+    assert_eq!(reply(&out, 1)["error"]["code"], -32002);
+    assert!(reply(&out, 2)["result"].is_object());
+    assert_eq!(reply(&out, 3)["error"]["code"], -32600);
+}
+
+#[test]
+fn initialize_refuses_a_position_encoding_the_server_cannot_honor() {
+    let out = talk(&[
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "capabilities": { "general": { "positionEncodings": ["utf-8"] } },
+            },
+        }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {} }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown", "params": {} }),
+        json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
+    ]);
+    assert_eq!(reply(&out, 1)["error"]["code"], -32602);
+    assert!(reply(&out, 2)["result"].is_object());
+}
+
+#[test]
+fn initialized_publishes_the_workspace_loaded_during_initialize() {
+    let root = std::env::temp_dir().join(format!(
+        "wzi-lsp-initialized-{}-{}",
+        std::process::id(),
+        std::thread::current()
+            .name()
+            .unwrap_or("test")
+            .replace("::", "_")
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).expect("project source directory");
+    std::fs::write(root.join("src/main.wzi"), BROKEN).expect("broken project entry");
+    let out = talk(&script(&[
+        &[
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": { "rootPath": root.to_string_lossy() },
+            }),
+            json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+        ],
+        &bye(),
+    ]));
+    let diagnostics =
+        publishes(&out, "main.wzi").expect("workspace diagnostics")["params"]["diagnostics"]
+            .as_array()
+            .expect("diagnostics");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic["code"] == "missing-effect"),
+        "{diagnostics:?}"
+    );
+    std::fs::remove_dir_all(root).expect("remove scratch project");
+}
+
+#[test]
+fn initialize_projection_has_exact_request_boundaries() {
+    use wizc::compiler_control::{CompilerLimits, CompilerUsage};
+
+    let project = std::env::temp_dir().join(format!(
+        "wzi-lsp-initialize-boundary-{}-{}",
+        std::process::id(),
+        std::thread::current()
+            .name()
+            .unwrap_or("test")
+            .replace("::", "_")
+    ));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(project.join("src")).expect("project source directory");
+    std::fs::write(project.join("src/main.wzi"), PROGRAM).expect("project entry");
+    let root_uri = to_uri(&project.to_string_lossy());
+    let params = json!({
+        "rootUri": root_uri,
+        "capabilities": {
+            "general": { "positionEncodings": ["utf-8", "utf-16"] },
+            "workspace": {
+                "workspaceEdit": {
+                    "documentChanges": true,
+                    "resourceOperations": ["create", "rename"],
+                },
+            },
+            "textDocument": {
+                "codeAction": {
+                    "codeActionLiteralSupport": {
+                        "codeActionKind": { "valueSet": ["", "quickfix"] },
+                    },
+                },
+                "completion": {
+                    "completionItem": { "preselectSupport": true },
+                    "completionItemKind": { "valueSet": [1, 7, 21, 118115] },
+                },
+            },
+        },
+    });
+    let run = |request: &CompilerRequest, service: &mut crate::queries::Service| {
+        let capabilities = ClientCapabilities::from_initialize_with_request(request, &params)?;
+        let root = crate::lsp::identity::root_path_with_request(request, &params)?
+            .expect("the fixture declares a root");
+        let id = json!(7);
+        let result = crate::lsp::protocol::initialize_result(capabilities);
+        let (response, warning) =
+            crate::lsp::prepare_initialize(request, service, Some(&root), Some(&id), &result)?;
+        Ok::<_, QueryError>((
+            (
+                capabilities.document_changes,
+                capabilities.rename_files,
+                capabilities.code_action_literals,
+                capabilities.completion_preselect,
+                capabilities.completion_kind_mask,
+            ),
+            root,
+            response.expect("initialize request response"),
+            warning,
+        ))
+    };
+
+    let mut service = crate::queries::Service::new();
+    let baseline = CompilerRequest::new(CompilerProfile::default());
+    let expected = run(&baseline, &mut service).unwrap();
+    let usage = baseline.usage();
+    assert!(usage.work > 0);
+    assert!(usage.storage > 0);
+    assert!(usage.answer_bytes > 0);
+    assert_eq!(service.sessions().count(), 1);
+    assert!(!baseline.cancel_handle().cancel());
+    assert_eq!(baseline.try_publish(), Err(CompilerError::Invalidated));
+
+    let profile = |work, storage, answer_bytes| {
+        CompilerLimits {
+            work,
+            storage,
+            answer_bytes,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap()
+    };
+    let mut service = crate::queries::Service::new();
+    let exact = CompilerRequest::new(profile(usage.work, usage.storage, usage.answer_bytes));
+    assert_eq!(run(&exact, &mut service).unwrap(), expected);
+    assert_eq!(exact.usage(), usage);
+    assert_eq!(service.sessions().count(), 1);
+    assert!(!exact.cancel_handle().cancel());
+    assert_eq!(exact.try_publish(), Err(CompilerError::Invalidated));
+
+    for (work, storage, answer_bytes) in [
+        (
+            usage.work - 1,
+            CompilerLimits::V1.storage,
+            CompilerLimits::V1.answer_bytes,
+        ),
+        (
+            CompilerLimits::V1.work,
+            usage.storage - 1,
+            CompilerLimits::V1.answer_bytes,
+        ),
+        (
+            CompilerLimits::V1.work,
+            CompilerLimits::V1.storage,
+            usage.answer_bytes - 1,
+        ),
+    ] {
+        let mut service = crate::queries::Service::new();
+        let request = CompilerRequest::new(profile(work, storage, answer_bytes));
+        let failure = run(&request, &mut service).expect_err("initialization must be refused");
+        assert!(matches!(
+            failure,
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(
+            run(&request, &mut service).expect_err("failure must be sticky"),
+            failure
+        );
+        assert_eq!(service.sessions().count(), 0);
+        let QueryError::Compiler(error) = failure else {
+            unreachable!()
+        };
+        assert_eq!(request.try_publish(), Err(error));
+    }
+
+    let mut service = crate::queries::Service::new();
+    let cancelled = CompilerRequest::new(profile(usage.work, usage.storage, usage.answer_bytes));
+    assert!(cancelled.cancel_handle().cancel());
+    assert!(matches!(
+        run(&cancelled, &mut service),
+        Err(QueryError::Compiler(CompilerError::Cancelled))
+    ));
+    assert_eq!(service.sessions().count(), 0);
+    assert_eq!(cancelled.usage(), CompilerUsage::default());
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+    std::fs::remove_dir_all(project).expect("remove scratch project");
+}
+
+#[test]
+fn initialize_recovers_from_root_load_errors_at_exact_boundaries() {
+    use wizc::compiler_control::{CompilerLimits, CompilerUsage};
+
+    let project = std::env::temp_dir().join(format!(
+        "wzi-lsp-initialize-load-error-{}-{}",
+        std::process::id(),
+        std::thread::current()
+            .name()
+            .unwrap_or("test")
+            .replace("::", "_")
+    ));
+    let _ = std::fs::remove_dir_all(&project);
+    std::fs::create_dir_all(&project).expect("empty project directory");
+    let root = project.display().to_string();
+    let id = json!(7);
+    let result = json!({ "capabilities": {} });
+    let run = |request: &CompilerRequest, service: &mut crate::queries::Service| {
+        crate::lsp::prepare_initialize(request, service, Some(&root), Some(&id), &result)
+    };
+
+    let mut service = crate::queries::Service::new();
+    let baseline = CompilerRequest::new(CompilerProfile::default());
+    let expected = run(&baseline, &mut service).expect("load error becomes a warning");
+    let usage = baseline.usage();
+    assert!(expected.0.is_some());
+    assert!(
+        expected
+            .1
+            .as_deref()
+            .is_some_and(|warning| warning.contains("workspace was not loaded")
+                && warning.contains("no .wzi files"))
+    );
+    assert!(usage.work > 0);
+    assert!(usage.storage > 0);
+    assert!(usage.answer_bytes > 0);
+    assert_eq!(service.sessions().count(), 0);
+    assert!(!baseline.cancel_handle().cancel());
+    assert_eq!(baseline.try_publish(), Err(CompilerError::Invalidated));
+
+    let profile = |work, storage, answer_bytes| {
+        CompilerLimits {
+            work,
+            storage,
+            answer_bytes,
+            ..CompilerLimits::V1
+        }
+        .validate()
+        .unwrap()
+    };
+    let mut service = crate::queries::Service::new();
+    let exact = CompilerRequest::new(profile(usage.work, usage.storage, usage.answer_bytes));
+    assert_eq!(
+        run(&exact, &mut service).expect("exact request succeeds"),
+        expected
+    );
+    assert_eq!(exact.usage(), usage);
+    assert_eq!(service.sessions().count(), 0);
+    assert!(!exact.cancel_handle().cancel());
+    assert_eq!(exact.try_publish(), Err(CompilerError::Invalidated));
+
+    for (work, storage, answer_bytes) in [
+        (
+            usage.work - 1,
+            CompilerLimits::V1.storage,
+            CompilerLimits::V1.answer_bytes,
+        ),
+        (
+            CompilerLimits::V1.work,
+            usage.storage - 1,
+            CompilerLimits::V1.answer_bytes,
+        ),
+        (
+            CompilerLimits::V1.work,
+            CompilerLimits::V1.storage,
+            usage.answer_bytes - 1,
+        ),
+    ] {
+        let mut service = crate::queries::Service::new();
+        let request = CompilerRequest::new(profile(work, storage, answer_bytes));
+        let failure = run(&request, &mut service).expect_err("one-under request is refused");
+        assert!(matches!(
+            failure,
+            QueryError::Compiler(CompilerError::BudgetExceeded { .. })
+        ));
+        assert_eq!(
+            run(&request, &mut service).expect_err("failure is sticky"),
+            failure
+        );
+        assert_eq!(service.sessions().count(), 0);
+        let QueryError::Compiler(error) = failure else {
+            unreachable!()
+        };
+        assert_eq!(request.try_publish(), Err(error));
+    }
+
+    let mut service = crate::queries::Service::new();
+    let cancelled = CompilerRequest::new(profile(usage.work, usage.storage, usage.answer_bytes));
+    assert!(cancelled.cancel_handle().cancel());
+    assert_eq!(
+        run(&cancelled, &mut service),
+        Err(QueryError::Compiler(CompilerError::Cancelled))
+    );
+    assert_eq!(service.sessions().count(), 0);
+    assert_eq!(cancelled.usage(), CompilerUsage::default());
+    assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
+
+    let terminal = CompilerRequest::new(CompilerProfile::default());
+    let error = match wizc::api::Session::open_project_with_request(&terminal, &project) {
+        Ok(_) => panic!("ordinary project loads must remain terminal"),
+        Err(error) => error,
+    };
+    assert!(matches!(error, CompilerError::Load(_)));
+    assert_eq!(terminal.poll(), Err(error.clone()));
+    assert_eq!(terminal.try_publish(), Err(error));
+
+    std::fs::remove_dir_all(project).expect("remove scratch project");
+}
+
+#[test]
+fn shutdown_closes_the_door_and_exit_needs_it() {
+    let out = talk(&script(&[
+        &[json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })],
+        &[json!({ "jsonrpc": "2.0", "id": 2, "method": "shutdown", "params": {} })],
+        &[json!({ "jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {} })],
+        &[json!({ "jsonrpc": "2.0", "method": "exit", "params": {} })],
+    ]));
+    assert_eq!(reply(&out, 3)["error"]["code"], json!(-32600));
+
+    // Exiting without a shutdown is a failure, as LSP requires.
+    let (_, ok) = talk_raw(&frame(&[
+        json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
+    ]));
+    assert!(!ok);
+}
+
+#[test]
+fn initialize_accepts_a_workspace_folder_when_legacy_roots_are_absent() {
+    let expected = if cfg!(windows) { "C:/a b" } else { "/C:/a b" };
+    assert_eq!(
+        crate::lsp::identity::root_path(&json!({
+            "rootUri": null,
+            "rootPath": null,
+            "workspaceFolders": [{ "uri": "file:///C:/a%20b", "name": "a b" }],
+        })),
+        Ok(Some(expected.to_string()))
+    );
+}
