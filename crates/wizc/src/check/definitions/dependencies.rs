@@ -1315,7 +1315,7 @@ impl Dependencies {
         world: &crate::check::world::World,
         catalog: &super::outline::Catalog,
     ) -> Result<bool, CompilerError> {
-        let same_namespace = catalog.same_namespace(budget, world, &self.namespace)?;
+        let same_namespace = catalog.same_namespace(budget, world, self.namespace.as_ref())?;
         catalog.with_evaluations(budget, |evaluations| {
             if !same_namespace {
                 for (lookup, previous) in &self.lookups {

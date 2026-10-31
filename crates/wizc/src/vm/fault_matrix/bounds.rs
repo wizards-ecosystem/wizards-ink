@@ -506,14 +506,18 @@ pub(super) fn changed_paths<'a, V: PartialEq>(
 }
 
 pub(super) fn execution_extra(
-    failure: &Option<Panic>,
-    refusal: &Option<MatrixLimit>,
+    failure: Option<&Panic>,
+    refusal: Option<&MatrixLimit>,
     coverage: &crate::vm::coverage::Report,
     driver: &SimulationDriver,
 ) -> Result<usize, AggregateReason> {
     let mut weight = Weight::default();
-    failure.extra(&mut weight)?;
-    refusal.extra(&mut weight)?;
+    if let Some(failure) = failure {
+        failure.extra(&mut weight)?;
+    }
+    if let Some(refusal) = refusal {
+        refusal.extra(&mut weight)?;
+    }
     coverage.extra(&mut weight)?;
     driver.stdout.extra(&mut weight)?;
     driver.stderr.extra(&mut weight)?;

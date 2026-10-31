@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use super::{Ty, Unifier, UnifierCheckpoint};
-use crate::check::transaction::retire::{Retirement, add};
+use crate::check::transaction::retire::add;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map};
 
 struct Restored<'a> {
-    values: HashMap<u32, &'a Option<Ty>>,
+    values: HashMap<u32, Option<&'a Ty>>,
     capacity: u64,
 }
 
@@ -21,7 +21,7 @@ impl<'a> Restored<'a> {
             .into_inner())
     }
 
-    fn get(&self, var: &u32, budget: &dyn Budget) -> Result<Option<&'a Option<Ty>>, CompilerError> {
+    fn get(&self, var: &u32, budget: &dyn Budget) -> Result<Option<Option<&'a Ty>>, CompilerError> {
         budget.lookup(4)?;
         Ok(self.values.get(var).copied())
     }
@@ -29,7 +29,7 @@ impl<'a> Restored<'a> {
     fn remember(
         &mut self,
         var: u32,
-        old: &'a Option<Ty>,
+        old: Option<&'a Ty>,
         seen: bool,
         budget: &dyn Budget,
     ) -> Result<(), CompilerError> {
@@ -93,6 +93,14 @@ impl<'a> Restored<'a> {
     }
 }
 
+fn binding_work(binding: Option<&Ty>, budget: &dyn Budget) -> Result<u64, CompilerError> {
+    budget.work(1)?;
+    match binding {
+        Some(ty) => add(budget, 1, ty.retirement_work_in(budget)?),
+        None => Ok(1),
+    }
+}
+
 pub(super) fn work(
     unifier: &Unifier,
     checkpoint: &UnifierCheckpoint,
@@ -129,8 +137,8 @@ pub(super) fn work(
                 };
                 // Pop the trail record, assign its old value, and dispose the overwritten Option.
                 future = add(budget, future, 2)?;
-                future = add(budget, future, current.retirement_work_in(budget)?)?;
-                restored.remember(*var, old, seen, budget)?;
+                future = add(budget, future, binding_work(current, budget)?)?;
+                restored.remember(*var, old.as_ref(), seen, budget)?;
             }
             for _ in checkpoint.row_trail..unifier.row_trail.len() {
                 budget.work(1)?;
@@ -156,7 +164,7 @@ pub(super) fn work(
                     Some(binding) => binding,
                     None => unifier.bindings[index].variable(),
                 };
-                future = add(budget, future, binding.retirement_work_in(budget)?)?;
+                future = add(budget, future, binding_work(binding, budget)?)?;
             }
             Ok(())
         })();
@@ -166,7 +174,7 @@ pub(super) fn work(
             budget.work(1)?;
             let (_, binding) = &unifier.trail[index];
             future = add(budget, future, 2)?;
-            future = add(budget, future, binding.retirement_work_in(budget)?)?;
+            future = add(budget, future, binding_work(binding.as_ref(), budget)?)?;
         }
         for _ in 0..unifier.row_trail.len() {
             budget.work(1)?;

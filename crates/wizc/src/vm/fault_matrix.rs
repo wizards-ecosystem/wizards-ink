@@ -535,6 +535,10 @@ pub struct CaseFacts {
     pub coverage: super::coverage::Report,
 }
 
+#[expect(
+    clippy::ref_option,
+    reason = "serialize_with hands the field over by reference"
+)]
 fn serialize_failure<S>(
     failure: &Option<crate::interp::Panic>,
     serializer: S,
@@ -1307,8 +1311,8 @@ fn execute(
         Ok(refusal) => refusal,
         Err(reason) => return Ok(Err(reason)),
     };
-    let admitted =
-        bounds::execution_extra(&failure, &refusal, &coverage, driver).and_then(|bytes| {
+    let admitted = bounds::execution_extra(failure.as_ref(), refusal.as_ref(), &coverage, driver)
+        .and_then(|bytes| {
             let owner_bytes = std::mem::size_of::<CaseFacts>()
                 .checked_add(bytes)
                 .ok_or(AggregateReason::ReportBytes)?;

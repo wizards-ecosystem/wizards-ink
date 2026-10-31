@@ -122,10 +122,10 @@ impl State {
         }
     }
 
-    fn slot(&self, root: Root) -> &Option<Payload> {
+    fn slot(&self, root: Root) -> Option<&Payload> {
         match root {
-            Root::Local(reg) => &self.locals[reg as usize],
-            Root::Capture(index) => &self.captures[index as usize],
+            Root::Local(reg) => self.locals[reg as usize].as_ref(),
+            Root::Capture(index) => self.captures[index as usize].as_ref(),
         }
     }
 
@@ -148,7 +148,7 @@ impl State {
         carried: &[Hole],
         site: Site,
     ) -> Result<&Payload, ExecutionError> {
-        let payload = self.slot(root).as_ref();
+        let payload = self.slot(root);
         site.require(payload.is_some(), READ)?;
         let payload = payload.expect("checked payload");
         site.require(
@@ -363,10 +363,7 @@ impl State {
                 self.changing(program, reg, site)?;
                 self.invalidate_cursor(reg);
             }
-            site.require(
-                !self.slot(place.root).as_ref().is_some_and(Payload::linear),
-                DISPOSE,
-            )?;
+            site.require(!self.slot(place.root).is_some_and(Payload::linear), DISPOSE)?;
             let mut payload = payload;
             if let Root::Local(reg) = place.root {
                 if body.cells.contains(&reg) {

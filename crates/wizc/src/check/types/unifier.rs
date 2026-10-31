@@ -17,9 +17,9 @@ pub(super) enum Slot {
 }
 
 impl Slot {
-    pub(super) fn variable(&self) -> &Option<Ty> {
+    pub(super) fn variable(&self) -> Option<&Ty> {
         match self {
-            Self::Variable(value) => value,
+            Self::Variable(value) => value.as_ref(),
             Self::Term { .. } => panic!("an immutable term is not a unification variable"),
             Self::Row(_) => panic!("a row variable is not a type variable"),
         }

@@ -93,7 +93,7 @@ fn deep_suspended_candidate_scopes_restore_history_on_a_default_thread() {
                             let audit = probe.tainted_audit.as_ptr();
                             let types = probe.tainted_expr_tys.as_ptr();
                             walk.next(move |checker, _| {
-                                let probe = checker.probes.test_candidate().as_ref().unwrap();
+                                let probe = checker.probes.test_candidate().unwrap();
                                 assert_eq!(probe.tainted_audit.as_ptr(), audit);
                                 assert_eq!(probe.tainted_expr_tys.as_ptr(), types);
                                 assert!(!probe.missing);

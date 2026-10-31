@@ -381,6 +381,10 @@ impl PartialChecked {
     clippy::too_many_arguments,
     reason = "the shared walk keeps every PartialChecked and Checked owner field explicit"
 )]
+#[expect(
+    clippy::ref_option,
+    reason = "each owner's retirement work is metered through its own type; a reference charges a flat unit"
+)]
 fn prepare_checked_drop(
     budget: &dyn Budget,
     world: &Arc<super::world::World>,

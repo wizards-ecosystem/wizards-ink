@@ -659,8 +659,8 @@ impl Probes {
     }
 
     #[cfg(test)]
-    pub(super) fn test_candidate(&self) -> &Option<CandidateProbe> {
-        &self.candidate
+    pub(super) fn test_candidate(&self) -> Option<&CandidateProbe> {
+        self.candidate.as_ref()
     }
 
     #[cfg(test)]

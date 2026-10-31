@@ -440,14 +440,14 @@ fn nested_candidate_probes_restore_the_enclosing_probe() {
     with_pair(|checker, untouched| {
         checker
             .probe_call(|outer| {
-                let before = outer.probes.test_candidate().clone();
+                let before = outer.probes.test_candidate().cloned();
                 outer.probe_call(|inner| {
                     inner.probes.missing(inner.budget)?;
                     inner.push_scope(Span::new(10, 20))?;
                     inner.mark_used(0, 0)?;
                     Ok(())
                 })?;
-                assert_eq!(*outer.probes.test_candidate(), before);
+                assert_eq!(outer.probes.test_candidate(), before.as_ref());
                 Ok(())
             })
             .unwrap();
@@ -485,7 +485,7 @@ fn nested_transactions_retain_the_enclosing_candidate_history_without_copying() 
                         inner.probes.missing(inner.budget)?;
                         Ok(())
                     })?;
-                    let probe = outer.probes.test_candidate().as_ref().unwrap();
+                    let probe = outer.probes.test_candidate().unwrap();
                     assert_eq!(probe.tainted_audit.as_ptr(), audit);
                     assert_eq!(probe.tainted_expr_tys.as_ptr(), types);
                 }

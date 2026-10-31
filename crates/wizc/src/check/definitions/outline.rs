@@ -1027,7 +1027,7 @@ impl Catalog {
         &self,
         budget: &dyn Budget,
         world: &crate::check::world::World,
-        captured: &Option<Weak<crate::check::world::World>>,
+        captured: Option<&Weak<crate::check::world::World>>,
     ) -> Result<bool, CompilerError> {
         budget.work(1)?;
         budget.poll()?;

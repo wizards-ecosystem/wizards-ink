@@ -122,7 +122,7 @@ fn trail_capacity_refusal_precedes_the_binding_change() {
             assert_eq!(storage.trail.get(), 0);
         } else {
             assert_eq!(result, Ok(Ok(())));
-            assert_eq!(unifier.bindings[0].variable(), &Some(Ty::Int));
+            assert_eq!(unifier.bindings[0].variable(), Some(Ty::Int).as_ref());
             assert_eq!(unifier.trail.len(), 1);
             assert_eq!(storage.trail.get(), 4);
         }

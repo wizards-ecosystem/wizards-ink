@@ -70,7 +70,7 @@ impl Arena<'_> {
         Ok(true)
     }
 
-    fn uses(&self, uses: &Option<UsesClause>) -> Result<bool, CompilerError> {
+    fn uses(&self, uses: Option<&UsesClause>) -> Result<bool, CompilerError> {
         if let Some(uses) = uses {
             if !self.span(uses.span)? {
                 return Ok(false);
@@ -155,7 +155,7 @@ impl Arena<'_> {
                     && self.generics(&item.generics)?
                     && self.params(&item.params)?
                     && self.optional_type(item.ret)?
-                    && self.uses(&item.uses)?
+                    && self.uses(item.uses.as_ref())?
                     && self.expr(item.body)?
                     && self.span(Span::new(item.sig_end, item.sig_end))?
                     && item.conformance.is_none_or(|index| {
@@ -192,7 +192,7 @@ impl Arena<'_> {
                         || !self.generics(&requirement.generics)?
                         || !self.params(&requirement.params)?
                         || !self.optional_type(requirement.ret)?
-                        || !self.uses(&requirement.uses)?
+                        || !self.uses(requirement.uses.as_ref())?
                     {
                         return Ok(false);
                     }
@@ -339,7 +339,7 @@ impl Arena<'_> {
                                 || !self.generics(&function.generics)?
                                 || !self.params(&function.params)?
                                 || !self.optional_type(function.ret)?
-                                || !self.uses(&function.uses)?
+                                || !self.uses(function.uses.as_ref())?
                                 || !self.span(Span::new(function.sig_end, function.sig_end))?
                             {
                                 return Ok(false);
@@ -454,7 +454,7 @@ impl Arena<'_> {
             TypeRefKind::Tuple(children) => children.as_slice(),
             TypeRefKind::Optional(child) => std::slice::from_ref(child),
             TypeRefKind::Fn { params, ret, uses } => {
-                if !self.uses(uses)? {
+                if !self.uses(uses.as_ref())? {
                     return Ok(false);
                 }
                 if let Some(ret) = ret

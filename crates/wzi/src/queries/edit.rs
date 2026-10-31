@@ -432,7 +432,7 @@ impl Service {
                         file,
                         source.ok_or_else(|| request.fail(CompilerError::Invalidated))?,
                     )?;
-                    !same_optional_texts_with_request(request, &before, &after)?
+                    !same_optional_texts_with_request(request, before.as_deref(), after.as_deref())?
                 } else {
                     false
                 }
@@ -587,8 +587,8 @@ impl Service {
 
 fn same_optional_texts_with_request(
     request: &CompilerRequest,
-    left: &Option<Vec<String>>,
-    right: &Option<Vec<String>>,
+    left: Option<&[String]>,
+    right: Option<&[String]>,
 ) -> Result<bool, CompilerError> {
     request.work(1)?;
     match (left, right) {

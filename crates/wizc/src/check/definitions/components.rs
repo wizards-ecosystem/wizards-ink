@@ -1034,7 +1034,7 @@ mod projection {
         ) -> Result<Option<ProjectionBindings<'a>>, CompilerError> {
             budget.nodes(1)?;
             let owner = RetirementPermit::new(budget, 1)?;
-            if catalog.same_namespace(budget, world, &self.world)?
+            if catalog.same_namespace(budget, world, self.world.as_ref())?
                 && coordinates.same_data(budget, &self.coordinates)?
             {
                 budget.poll()?;

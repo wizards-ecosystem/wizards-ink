@@ -259,12 +259,12 @@ fn namespace_proofs_preserve_constant_versions_and_unbound_fallback() {
     let anchor = bound.share_namespace(&budget, checked.world()).unwrap();
     assert!(
         bound
-            .same_namespace(&budget, checked.world(), &anchor)
+            .same_namespace(&budget, checked.world(), anchor.as_ref())
             .unwrap()
     );
     assert!(
         !unbound
-            .same_namespace(&budget, checked.world(), &anchor)
+            .same_namespace(&budget, checked.world(), anchor.as_ref())
             .unwrap()
     );
     let reuse = CompilerControl::new(CompilerProfile::default());
@@ -281,7 +281,7 @@ fn namespace_proofs_preserve_constant_versions_and_unbound_fallback() {
         .unwrap();
     assert!(
         bound
-            .same_namespace(&budget, checked.world(), &anchor)
+            .same_namespace(&budget, checked.world(), anchor.as_ref())
             .unwrap()
     );
     assert!(!previous.valid(&budget, checked.world(), &bound).unwrap());
@@ -357,12 +357,20 @@ fn namespace_proofs_revalidate_negative_lookups_on_a_new_world() {
     .unwrap()
     .unwrap();
     let anchor = before.share_namespace(&budget, old.world()).unwrap();
-    assert!(!after.same_namespace(&budget, new.world(), &anchor).unwrap());
+    assert!(
+        !after
+            .same_namespace(&budget, new.world(), anchor.as_ref())
+            .unwrap()
+    );
     assert!(previous.valid(&budget, old.world(), &before).unwrap());
     assert!(!previous.valid(&budget, new.world(), &after).unwrap());
     drop(old);
     assert_eq!(anchor.as_ref().unwrap().strong_count(), 0);
-    assert!(!after.same_namespace(&budget, new.world(), &anchor).unwrap());
+    assert!(
+        !after
+            .same_namespace(&budget, new.world(), anchor.as_ref())
+            .unwrap()
+    );
     retire::finish(&budget, anchor, Ok(())).unwrap();
     retire::finish(&budget, previous, Ok(())).unwrap();
     retire::finish(&budget, before, Ok(())).unwrap();
@@ -387,11 +395,11 @@ fn namespace_weak_owners_have_exact_and_abnormal_boundaries() {
         let original = outline::bind_namespace(budget, Some(&checked.world))?;
         let empty = outline::bind_namespace(budget, None)?;
         assert!(empty.is_none());
-        assert!(bound.same_namespace(budget, checked.world(), &original)?);
+        assert!(bound.same_namespace(budget, checked.world(), original.as_ref())?);
         let shared = bound.share_namespace(budget, checked.world())?;
-        assert!(bound.same_namespace(budget, checked.world(), &shared)?);
+        assert!(bound.same_namespace(budget, checked.world(), shared.as_ref())?);
         let absent = unbound.share_namespace(budget, checked.world())?;
-        assert!(!bound.same_namespace(budget, checked.world(), &absent)?);
+        assert!(!bound.same_namespace(budget, checked.world(), absent.as_ref())?);
         retire::finish(budget, original, Ok(()))?;
         retire::finish(budget, shared, Ok(()))?;
         retire::finish(budget, absent, Ok(())).and_then(|()| retire::finish(budget, empty, Ok(())))
