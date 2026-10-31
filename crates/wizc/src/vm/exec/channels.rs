@@ -1,0 +1,365 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
+
+use crate::check::types::ModuleId;
+use crate::check::world;
+use crate::execution::{CallOwnership, FailureCause};
+use crate::interp::Panic;
+use crate::interp::value::{ChanSender, ChanState, Heap, TaskResult, Value};
+use crate::runtime::observations::CrossingSite;
+use crate::span::Span;
+
+use super::calls::blocking;
+use super::{DeliveryTarget, Site, TaskResume, Trap, Vm, WaitReason, WaitToken};
+
+impl Vm<'_> {
+    // ---- the scheduling builtins ----
+
+    /// `Some` when the builtin is a scheduling primitive: the machine runs
+    /// those itself, because only the machine can park the caller. `Ok(None)`
+    /// inside means the thread parked and the instruction will run again.
+    pub(super) fn concurrency(
+        &mut self,
+        kind: world::Builtin,
+        args: &[Value],
+        site: Site,
+    ) -> Option<Trap<Option<Value>>> {
+        if !blocking(kind) {
+            return None;
+        }
+        use world::Builtin as B;
+        if let Some(panic) = self.pending_failure(site) {
+            return Some(Err(panic));
+        }
+        match kind {
+            B::TaskJoin => Some(self.join_task(&args[0], site)),
+            B::ChanNew => Some(self.new_chan(&args[0], site)),
+            B::ChanSend => Some(self.chan_send(&args[0], args[1].clone(), site)),
+            B::ChanReceive => Some(self.chan_receive(&args[0], site)),
+            B::ChanClose => Some(self.chan_close(&args[0])),
+            _ => None,
+        }
+    }
+
+    /// A scheduling operation that fails hands back what it still owns: its
+    /// arguments, unless a completed send already gave its value away, and a
+    /// value delivered to it that it never took.
+    pub(super) fn fail_handoff(
+        &mut self,
+        target: DeliveryTarget,
+        mut owned: Vec<Value>,
+        panic: Box<Panic>,
+    ) -> Trap<Option<Value>> {
+        match self.task_mut(self.current).resume.take() {
+            Some(TaskResume::ChannelSent(_)) => owned.clear(),
+            Some(TaskResume::ChannelReceived(_, Some(value))) => owned.push(value),
+            Some(TaskResume::ChannelReceived(_, None)) | None => {}
+        }
+        self.finish_delivery(target, owned, None, Some(panic), CallOwnership::Synthetic)
+    }
+
+    fn join_task(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
+        let Value::Task(handle) = handle else {
+            unreachable!("join takes a task")
+        };
+        // A linear result moves out to its one joiner; the handle is gone.
+        let linear = self
+            .frames
+            .last()
+            .is_some_and(|frame| self.result_linear(frame.body, frame.pc.wrapping_sub(1)));
+        if linear && matches!(&*handle.borrow(), TaskResult::Done(_)) {
+            let TaskResult::Done(value) =
+                std::mem::replace(&mut *handle.borrow_mut(), TaskResult::Cancelled)
+            else {
+                unreachable!("a finished result")
+            };
+            return Ok(Some(value));
+        }
+        let running = match &*handle.borrow() {
+            TaskResult::Done(value) => return Ok(Some(value.clone())),
+            TaskResult::Cancelled => {
+                return Err(self.raise_boxed(
+                    site.module,
+                    site.span,
+                    "joined a task that its scope cancelled".to_string(),
+                ));
+            }
+            TaskResult::Exited => {
+                return Err(self.raise_boxed(
+                    site.module,
+                    site.span,
+                    TASK_SCOPE_EXITED.to_string(),
+                ));
+            }
+            TaskResult::Running(key) => *key,
+        };
+        let current = self.current_key();
+        let target = self
+            .task_by_key_mut(running)
+            .expect("a running task handle names its live generation");
+        if !target.joiners.contains(&current) {
+            target.joiners.push_back(current);
+        }
+        self.retry();
+        if let Err(panic) = self.park(Some(WaitReason::Join(running)), site) {
+            self.task_by_key_mut(running)
+                .expect("a deadlocked join target stays live")
+                .joiners
+                .retain(|joiner| *joiner != current);
+            return Err(panic);
+        }
+        Ok(None)
+    }
+
+    fn new_chan(&mut self, capacity: &Value, site: Site) -> Trap<Option<Value>> {
+        let Value::Int(capacity) = capacity else {
+            unreachable!("a capacity is an Int")
+        };
+        if *capacity < 0 {
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                format!("channel capacity {capacity} is negative"),
+            ));
+        }
+        let id = self.next_channel;
+        self.next_channel = id.checked_add(1).expect("channel identities are exhausted");
+        Ok(Some(Value::Chan(Heap::new(RefCell::new(ChanState {
+            id,
+            capacity: *capacity as usize,
+            queue: VecDeque::new(),
+            closed: false,
+            senders: VecDeque::new(),
+            receivers: VecDeque::new(),
+        })))))
+    }
+
+    fn chan_send(&mut self, handle: &Value, value: Value, site: Site) -> Trap<Option<Value>> {
+        let chan = chan_of(handle);
+        let id = chan.borrow().id;
+        if let Some(reply) = self.take_resume(WaitToken::ChannelSend(id)) {
+            let TaskResume::ChannelSent(reply_id) = reply else {
+                unreachable!("a channel-send wake has a send reply")
+            };
+            debug_assert_eq!(reply_id, id);
+            return Ok(Some(Value::unit()));
+        }
+        if chan.borrow().closed {
+            return Err(self.raise_boxed(
+                site.module,
+                site.span,
+                "sent on a closed channel".to_string(),
+            ));
+        }
+        let receiver = {
+            let mut state = chan.borrow_mut();
+            loop {
+                let Some(receiver) = state.receivers.pop_front() else {
+                    break None;
+                };
+                if self.is_waiting(receiver, WaitToken::ChannelReceive(id)) {
+                    break Some(receiver);
+                }
+            }
+        };
+        // The sender's register, its argument list and `value` hold it.
+        const SENDING: usize = 3;
+        if let Some(receiver) = receiver {
+            self.observe_crossing(CrossingSite::Send, &value, SENDING);
+            assert!(self.wake_with(
+                receiver,
+                WaitToken::ChannelReceive(id),
+                Some(TaskResume::ChannelReceived(id, Some(value))),
+            ));
+            return Ok(Some(Value::unit()));
+        }
+        let room = {
+            let state = chan.borrow();
+            state.queue.len() < state.capacity
+        };
+        if room {
+            self.observe_crossing(CrossingSite::Send, &value, SENDING);
+            let mut state = chan.borrow_mut();
+            state.queue.push_back(value);
+            return Ok(Some(Value::unit()));
+        }
+
+        let current = self.current_key();
+        chan.borrow_mut().senders.push_back(ChanSender {
+            task: current,
+            value,
+        });
+        self.retry();
+        let reason = WaitReason::ChannelSend {
+            id,
+            channel: chan.clone(),
+        };
+        if let Err(panic) = self.park(Some(reason), site) {
+            chan.borrow_mut()
+                .senders
+                .retain(|sender| sender.task != current);
+            return Err(panic);
+        }
+        Ok(None)
+    }
+
+    fn chan_receive(&mut self, handle: &Value, site: Site) -> Trap<Option<Value>> {
+        let chan = chan_of(handle);
+        let id = chan.borrow().id;
+        if let Some(reply) = self.take_resume(WaitToken::ChannelReceive(id)) {
+            let TaskResume::ChannelReceived(reply_id, value) = reply else {
+                unreachable!("a channel-receive wake has a receive reply")
+            };
+            debug_assert_eq!(reply_id, id);
+            return Ok(Some(
+                value.map_or_else(|| self.none(), |value| self.some(value)),
+            ));
+        }
+
+        let taken = chan.borrow_mut().queue.pop_front();
+        if let Some(value) = taken {
+            let sender = {
+                let mut state = chan.borrow_mut();
+                loop {
+                    let Some(sender) = state.senders.pop_front() else {
+                        break None;
+                    };
+                    if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
+                        break Some(sender);
+                    }
+                }
+            };
+            if let Some(sender) = sender {
+                // The parked sender's register and its entry hold it.
+                self.observe_crossing(CrossingSite::Send, &sender.value, 2);
+                chan.borrow_mut().queue.push_back(sender.value);
+                assert!(self.wake_with(
+                    sender.task,
+                    WaitToken::ChannelSend(id),
+                    Some(TaskResume::ChannelSent(id)),
+                ));
+            }
+            return Ok(Some(self.some(value)));
+        }
+
+        let sender = {
+            let mut state = chan.borrow_mut();
+            loop {
+                let Some(sender) = state.senders.pop_front() else {
+                    break None;
+                };
+                if self.is_waiting(sender.task, WaitToken::ChannelSend(id)) {
+                    break Some(sender);
+                }
+            }
+        };
+        if let Some(sender) = sender {
+            // A rendezvous completes the send first: the sender re-runs, hands
+            // its value over, and only then does this receive resume. Its
+            // parked copy of the value is dropped with the entry.
+            assert!(self.wake(sender.task, WaitToken::ChannelSend(id)));
+        } else if chan.borrow().closed {
+            return Ok(Some(self.none()));
+        }
+        let current = self.current_key();
+        chan.borrow_mut().receivers.push_back(current);
+        self.retry();
+        let reason = WaitReason::ChannelReceive {
+            id,
+            channel: chan.clone(),
+        };
+        if let Err(panic) = self.park(Some(reason), site) {
+            chan.borrow_mut()
+                .receivers
+                .retain(|receiver| *receiver != current);
+            return Err(panic);
+        }
+        Ok(None)
+    }
+
+    fn chan_close(&mut self, handle: &Value) -> Trap<Option<Value>> {
+        let chan = chan_of(handle);
+        let id = chan.borrow().id;
+        let (receivers, senders) = {
+            let mut state = chan.borrow_mut();
+            state.closed = true;
+            let mut receivers = Vec::new();
+            while let Some(receiver) = state.receivers.pop_front() {
+                if self.is_waiting(receiver, WaitToken::ChannelReceive(id)) {
+                    receivers.push((receiver, state.queue.pop_front()));
+                }
+            }
+            let senders: Vec<_> = state
+                .senders
+                .drain(..)
+                .filter_map(|sender| {
+                    self.is_waiting(sender.task, WaitToken::ChannelSend(id))
+                        .then_some(sender.task)
+                })
+                .collect();
+            (receivers, senders)
+        };
+        for (receiver, value) in receivers {
+            assert!(self.wake_with(
+                receiver,
+                WaitToken::ChannelReceive(id),
+                Some(TaskResume::ChannelReceived(id, value)),
+            ));
+        }
+        for sender in senders {
+            self.wake(sender, WaitToken::ChannelSend(id));
+        }
+        Ok(Some(Value::unit()))
+    }
+
+    fn some(&self, value: Value) -> Value {
+        Value::Enum {
+            id: self.checked.world.option,
+            variant: 0,
+            payload: Heap::new(vec![value]),
+        }
+    }
+
+    fn none(&self) -> Value {
+        Value::Enum {
+            id: self.checked.world.option,
+            variant: 1,
+            payload: Heap::new(Vec::new()),
+        }
+    }
+
+    pub(super) fn raise_boxed(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
+        Box::new(Panic {
+            message,
+            module,
+            span,
+            stack: self.stack.as_ref().clone(),
+            suppressed: Vec::new(),
+            unwind_module: module,
+            unwind_span: span,
+            cause: FailureCause::Panic,
+        })
+    }
+
+    pub(super) fn deadlock(&self, site: Site) -> Box<Panic> {
+        let mut panic = self.raise_boxed(site.module, site.span, DEADLOCK.to_string());
+        panic.cause = FailureCause::Deadlock;
+        panic
+    }
+
+    pub(super) fn cancellation(&self, site: Site) -> Box<Panic> {
+        let mut panic = self.raise_boxed(site.module, site.span, "task cancelled".to_string());
+        panic.cause = FailureCause::Cancellation;
+        panic
+    }
+}
+
+const DEADLOCK: &str = "every task is blocked: the program cannot make progress";
+const TASK_SCOPE_EXITED: &str = "joined a task after the scope that started it exited";
+
+fn chan_of(handle: &Value) -> Heap<RefCell<ChanState>> {
+    match handle {
+        Value::Chan(state) => state.clone(),
+        other => unreachable!("a channel op takes a channel, found {other:?}"),
+    }
+}

@@ -1,0 +1,588 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::check::world;
+use crate::execution::CallOwnership;
+use crate::interp::builtins::{Host, RetainMask};
+use crate::interp::value::{Capture, ClosureValue, Heap, Value, cleanup_plan, cleanup_values};
+use crate::interp::{CallAdmission, Panic, StackEntry};
+use crate::vm::code::{
+    BodyId, Callee, CaptureSrc, Mode as OperandMode, Operand, Place, Reg, Root, Writeback,
+};
+
+use super::{Cleanup, CleanupAfter, DeliveryTarget, Invocation, Ret, Site, Slot, Trap, Vm};
+
+impl Vm<'_> {
+    // ---- calls ----
+
+    fn retained_call_args(
+        &self,
+        frame: usize,
+        callee: Callee,
+        start: Reg,
+        count: u32,
+        writebacks: u32,
+    ) -> RetainMask {
+        let owner = &self.frames[frame];
+        let pc = owner
+            .pc
+            .checked_sub(1)
+            .expect("a call instruction is active");
+        let body = self.program.body(owner.body);
+        let writebacks = &self.program.writebacks[writebacks as usize];
+        let ownership = self.ownership[owner.body.0 as usize].state_before(self.program, body, pc);
+        let mut retain = RetainMask::default();
+        for offset in 0..count {
+            let kept = ownership[(start + offset) as usize]
+                == crate::vm::code::OwnershipClass::Linear
+                && !self.program.reads_param(callee, offset as usize)
+                || writebacks.iter().any(|entry| entry.param == offset);
+            retain.push(kept);
+        }
+        retain
+    }
+
+    fn finish_builtin(
+        &mut self,
+        frame: usize,
+        base: usize,
+        dst: Reg,
+        writebacks: u32,
+        site: Site,
+        outcome: crate::interp::builtins::Outcome,
+    ) -> Trap<Option<Value>> {
+        let entries = self.program.writebacks[writebacks as usize].clone();
+        let (value, mut owned, primary) = match outcome {
+            Ok(mut success) => {
+                let mut primary = None;
+                if let Some(new_first) = success.writeback {
+                    let entry = entries
+                        .first()
+                        .copied()
+                        .expect("an inout builtin has a place");
+                    if let Err(failure) = self.write_place(
+                        frame,
+                        entry.source.place.root,
+                        entry.source.place.path,
+                        new_first,
+                        base,
+                        site,
+                    ) {
+                        self.frames[frame].plan = entry.return_plan;
+                        primary = Some(failure.panic);
+                        success.owned.push(crate::interp::builtins::OwnedValue {
+                            param: entry.param as usize,
+                            value: failure.value,
+                        });
+                    }
+                }
+                (Some(success.value), success.owned, primary)
+            }
+            Err(failure) => (None, failure.owned, Some(failure.panic)),
+        };
+        owned.sort_by_key(|owned| owned.param);
+        self.finish_delivery(
+            DeliveryTarget {
+                frame,
+                base,
+                dst,
+                site,
+            },
+            owned.into_iter().map(|owned| owned.value).collect(),
+            value,
+            primary,
+            CallOwnership::Synthetic,
+        )
+    }
+
+    pub(super) fn finish_delivery(
+        &mut self,
+        target: DeliveryTarget,
+        owned: Vec<Value>,
+        mut value: Option<Value>,
+        mut primary: Option<Box<Panic>>,
+        ownership: CallOwnership,
+    ) -> Trap<Option<Value>> {
+        let mut leaves = cleanup_values(owned, &self.checked.world);
+        if primary.is_some()
+            && let Some(pending) = value.take()
+        {
+            leaves.extend(cleanup_plan(pending, &self.checked.world, &[]));
+        }
+        if leaves.is_empty() {
+            if let Some(panic) = primary {
+                ownership.retire(&mut self.task_mut(self.current).depth);
+                return Err(panic);
+            }
+            self.set_reg(
+                target.base,
+                target.dst,
+                value.expect("a successful builtin has a value"),
+            );
+            ownership.retire(&mut self.task_mut(self.current).depth);
+            return Ok(None);
+        }
+        let shield_depth = self.task(self.current).open.len();
+        let observations = self.cleanup_observations(
+            self.frames[target.frame].observed_anchor,
+            crate::vm::coverage::CleanupMode::Delivery,
+            &leaves,
+        );
+        self.frames[target.frame].cleanup = Some(Cleanup {
+            pc: self.frames[target.frame].pc,
+            leaves,
+            observations,
+            pending_call: None,
+            pending_signal: None,
+            shield_depth,
+            site: target.site,
+            arg: target.dst,
+            after: CleanupAfter::Delivery {
+                dst: target.dst,
+                value,
+                ownership,
+            },
+        });
+        self.frames[target.frame].deferred = primary.take();
+        self.drive_frame_cleanup(target.frame)
+    }
+
+    pub(super) fn call(
+        &mut self,
+        frame: usize,
+        base: usize,
+        call: Invocation,
+        site: Site,
+        admission: CallAdmission,
+    ) -> Trap<Option<Value>> {
+        let Site { module, span } = site;
+        let Invocation {
+            dst,
+            callee,
+            start,
+            count,
+            writebacks,
+            copy,
+        } = call;
+        match self.program.resolve_callee(callee) {
+            Callee::Fn(id) => {
+                let body = self.program.call_target(id, copy);
+                let name = self.checked.world.fn_info(id).name.clone();
+                let args = self.collect_slots(base, start, count);
+                Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
+                self.push_frame_slots(
+                    body,
+                    args,
+                    Vec::new(),
+                    Ret {
+                        dst,
+                        caller_base: base,
+                        writebacks,
+                        named: true,
+                        cache_const: None,
+                    },
+                    site,
+                    admission,
+                )?;
+                Ok(None)
+            }
+            Callee::Builtin(id) => {
+                let kind = self.checked.world.builtin(id).kind;
+                let retain = self.retained_call_args(frame, callee, start, count, writebacks);
+                let args = self.collect(base, start, count, blocking(kind));
+                if let Some(outcome) = self.concurrency(kind, &args, site) {
+                    let finished = !matches!(outcome, Ok(None));
+                    if finished {
+                        for offset in 0..count {
+                            let at = base + (start + offset) as usize;
+                            if !matches!(self.regs[at], Slot::Cell(_)) {
+                                self.regs[at] = Slot::Uninit;
+                            }
+                        }
+                    }
+                    return match outcome {
+                        Ok(Some(value)) => {
+                            self.set_reg(base, dst, value);
+                            Ok(None)
+                        }
+                        Ok(None) => Ok(None),
+                        Err(panic) => self.fail_handoff(
+                            DeliveryTarget {
+                                frame,
+                                base,
+                                dst,
+                                site,
+                            },
+                            args,
+                            panic,
+                        ),
+                    };
+                }
+                let host: &mut dyn Host = self;
+                let called = host.builtin(kind, args, retain.as_slice(), module, span);
+                self.finish_builtin(frame, base, dst, writebacks, site, called)
+            }
+            Callee::Struct(id) => {
+                let fields = self.collect_heap(base, start, count);
+                self.set_reg(base, dst, Value::Struct { id, fields });
+                Ok(None)
+            }
+            Callee::Variant(enm, variant) => {
+                let payload = self.collect_heap(base, start, count);
+                self.set_reg(
+                    base,
+                    dst,
+                    Value::Enum {
+                        id: enm,
+                        variant,
+                        payload,
+                    },
+                );
+                Ok(None)
+            }
+            Callee::Dictionary(_) => unreachable!("dictionary calls resolve before dispatch"),
+            Callee::Value(reg) => {
+                let value = self.read_reg(base, reg);
+                // A blocking builtin behind a value parks and re-runs this
+                // instruction, so its argument window must survive the retry.
+                let restartable = matches!(&value, Value::Builtin(id)
+                    if blocking(self.checked.world.builtin(*id).kind));
+                let retain = if matches!(&value, Value::Builtin(_)) {
+                    self.retained_call_args(frame, callee, start, count, writebacks)
+                } else {
+                    RetainMask::default()
+                };
+                let args = self.collect(base, start, count, restartable);
+                if let Some(result) = self.enter_value(value, args, retain, dst, base, site)? {
+                    if restartable {
+                        for offset in 0..count {
+                            let at = base + (start + offset) as usize;
+                            if !matches!(self.regs[at], Slot::Cell(_)) {
+                                self.regs[at] = Slot::Uninit;
+                            }
+                        }
+                    }
+                    self.set_reg(base, dst, result);
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    /// Calls whatever a function value turns out to be. `Some(value)` means it
+    /// finished immediately; `None` means a frame was pushed and the loop must
+    /// keep running.
+    fn enter_value(
+        &mut self,
+        value: Value,
+        args: Vec<Value>,
+        retain: RetainMask,
+        dst: Reg,
+        base: usize,
+        site: Site,
+    ) -> Trap<Option<Value>> {
+        let Site { module, span } = site;
+        match value {
+            Value::Fn(value) => {
+                let id = self.checked.world.fn_id(value.module, value.site);
+                let body = self.program.fns[id.0 as usize];
+                let name = self.checked.world.fn_info(id).name.clone();
+                Rc::make_mut(&mut self.stack).push(StackEntry { name, module, span });
+                self.push_frame(
+                    body,
+                    args,
+                    Vec::new(),
+                    Ret {
+                        dst,
+                        caller_base: base,
+                        writebacks: 0,
+                        named: true,
+                        cache_const: None,
+                    },
+                    site,
+                    CallAdmission::Guest,
+                )?;
+                Ok(None)
+            }
+            Value::Closure(closure) => {
+                let body = self.program.closure_target(&closure);
+                Rc::make_mut(&mut self.stack).push(StackEntry {
+                    name: "fn(..)".to_string(),
+                    module,
+                    span,
+                });
+                self.push_frame(
+                    body,
+                    args,
+                    closure.captures.clone(),
+                    Ret {
+                        dst,
+                        caller_base: base,
+                        writebacks: 0,
+                        named: true,
+                        cache_const: None,
+                    },
+                    site,
+                    CallAdmission::Guest,
+                )?;
+                Ok(None)
+            }
+            Value::Builtin(id) => {
+                let kind = self.checked.world.builtin(id).kind;
+                if let Some(outcome) = self.concurrency(kind, &args, site) {
+                    return match outcome {
+                        Err(panic) => self.fail_handoff(
+                            DeliveryTarget {
+                                frame: self.frames.len() - 1,
+                                base,
+                                dst,
+                                site,
+                            },
+                            args,
+                            panic,
+                        ),
+                        outcome => outcome,
+                    };
+                }
+                let host: &mut dyn Host = self;
+                let called = host.builtin(kind, args, retain.as_slice(), module, span);
+                self.finish_builtin(self.frames.len() - 1, base, dst, 0, site, called)
+            }
+            Value::StructCtor(id) => Ok(Some(Value::Struct {
+                id,
+                fields: Heap::new(args),
+            })),
+            Value::VariantCtor(enm, variant) => Ok(Some(Value::Enum {
+                id: enm,
+                variant,
+                payload: Heap::new(args),
+            })),
+            other => unreachable!("calling {other:?} survived checking"),
+        }
+    }
+
+    pub(super) fn finish_frame_slot(&mut self, value: Slot) -> Trap<Value> {
+        let frame = self.frames.last().expect("returning frame");
+        let call = frame.observed_call;
+        let signal = frame.observed_anchor;
+        let cleanup = frame.cleanup_observation;
+        let result = self.finish_frame_slot_inner(value);
+        let deferred = if let Ok((_, Some(owner))) = &result {
+            let delivery = self.frames[*owner]
+                .cleanup
+                .as_mut()
+                .expect("delivery retains its actual owner");
+            delivery.pending_call = call;
+            delivery.pending_signal = signal;
+            true
+        } else {
+            false
+        };
+        if let Some(collector) = &mut self.coverage {
+            if result.is_ok()
+                && !deferred
+                && let Some(anchor) = signal
+            {
+                collector.observe(
+                    anchor,
+                    crate::vm::code::FailureSiteKind::TryPropagation,
+                    "signal",
+                    "failed",
+                );
+            }
+            if let Some(anchor) = call.filter(|_| !deferred) {
+                collector.observe_panic(
+                    anchor,
+                    "boundary",
+                    result.as_ref().err().map(|failure| &failure.cause),
+                );
+            }
+            if let Some(id) = cleanup {
+                match &result {
+                    Ok(_) => collector.cleanup_completed(id),
+                    Err(failure) => collector.cleanup_failed(id, failure.message.clone()),
+                }
+            }
+        }
+        result.map(|(value, _)| value)
+    }
+
+    fn finish_frame_slot_inner(&mut self, value: Slot) -> Trap<(Value, Option<usize>)> {
+        let frame = self.frames.last().expect("a frame");
+        let (base, dst, caller_base, writebacks, cache_const) = (
+            frame.base,
+            frame.dst,
+            frame.caller_base,
+            frame.writebacks,
+            frame.cache_const,
+        );
+        let entries = self.program.writebacks[writebacks as usize].clone();
+        let finals: Vec<(Writeback, Value)> = entries
+            .into_iter()
+            .map(|w| (w, self.take_cleanup_reg(base, w.param)))
+            .collect();
+        let retired = self.pop_frame();
+        if let Some(id) = cache_const {
+            self.consts[id.0 as usize] = Some(self.slot_value(&value));
+        }
+        if caller_base == usize::MAX {
+            let value = self.materialize(value);
+            retired
+                .ownership
+                .retire(&mut self.task_mut(self.current).depth);
+            return Ok((value, None));
+        }
+        let mut finals = finals.into_iter();
+        while let Some((writeback, final_value)) = finals.next() {
+            let frame = self.frames.len() - 1;
+            let caller_frame = self.frames.last().expect("caller");
+            let caller = caller_frame.base;
+            let module = self.program.body(caller_frame.body).module;
+            let at = writeback.span;
+            // The callee can invalidate the place it was handed (shortening
+            // the list the inout argument pointed into) so writing back is a
+            // second chance to trap, not a formality.
+            if let Err(failure) = self.write_place(
+                frame,
+                writeback.source.place.root,
+                writeback.source.place.path,
+                final_value,
+                caller,
+                Site { module, span: at },
+            ) {
+                self.frames[frame].plan = writeback.return_plan;
+                let mut owned = vec![failure.value];
+                owned.extend(finals.map(|(_, value)| value));
+                let pending = self.materialize(value);
+                let cleanup = self.finish_delivery(
+                    DeliveryTarget {
+                        frame,
+                        base: caller,
+                        dst,
+                        site: Site { module, span: at },
+                    },
+                    owned,
+                    Some(pending),
+                    Some(failure.panic),
+                    retired.ownership,
+                )?;
+                debug_assert!(cleanup.is_none(), "a failed delivery has no value");
+                return Ok((Value::Unit, Some(frame)));
+            }
+        }
+        self.set_slot(caller_base, dst, value);
+        retired
+            .ownership
+            .retire(&mut self.task_mut(self.current).depth);
+        Ok((Value::Unit, None))
+    }
+
+    /// Empties the argument window into the call.
+    ///
+    /// A window register is dead the moment the call reads it (writebacks
+    /// read the *callee's* parameters) so moving keeps an argument uniquely
+    /// held all the way to the callee, which is what makes `inout` free. A
+    /// blocking op is the exception: it parks by rewinding onto its own
+    /// instruction, so its window has to survive to be read again.
+    fn collect(&mut self, base: usize, start: Reg, count: u32, restartable: bool) -> Vec<Value> {
+        (0..count)
+            .map(|i| {
+                if restartable {
+                    self.read_reg(base, start + i)
+                } else {
+                    self.take_reg(base, start + i)
+                }
+            })
+            .collect()
+    }
+
+    fn collect_slots(&mut self, base: usize, start: Reg, count: u32) -> Vec<Slot> {
+        (0..count)
+            .map(|offset| self.move_reg(base, start + offset))
+            .collect()
+    }
+
+    pub(super) fn collect_heap(&mut self, base: usize, start: Reg, count: u32) -> Heap<Vec<Value>> {
+        Heap::from_values((0..count).map(|offset| self.take_reg(base, start + offset)))
+    }
+
+    pub(super) fn make_closure(&mut self, frame: usize, body: BodyId, captures: u32) -> Value {
+        let info = self.program.body(body);
+        let (module, site) = info.site.expect("a closure body knows its site");
+        let sources = self.program.captures[captures as usize].clone();
+        let base = self.frames[frame].base;
+        let captured = sources
+            .iter()
+            .map(|source| match source {
+                CaptureSrc::Shared(Root::Local(slot)) => match &self.regs[base + *slot as usize] {
+                    Slot::Cell(cell) => Capture::Cell(cell.clone()),
+                    _ => unreachable!("shared capture slots live in cells"),
+                },
+                CaptureSrc::Boxed(Root::Local(slot)) => {
+                    Capture::Cell(Heap::new(RefCell::new(self.read_reg(base, *slot))))
+                }
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Local(slot),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                }) => Capture::Snapshot(self.read_reg(base, *slot)),
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Local(slot),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                }) => Capture::Snapshot(self.take_reg(base, *slot)),
+                CaptureSrc::Shared(Root::Capture(index)) => {
+                    match &self.frames[frame].captures[*index as usize] {
+                        Capture::Cell(cell) => Capture::Cell(cell.clone()),
+                        Capture::Snapshot(_) => unreachable!("shared sources live in cells"),
+                    }
+                }
+                CaptureSrc::Boxed(Root::Capture(index)) => Capture::Cell(Heap::new(RefCell::new(
+                    self.frames[frame].captures[*index as usize].read(),
+                ))),
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Copy,
+                }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].read()),
+                CaptureSrc::Snapshot(Operand {
+                    place:
+                        Place {
+                            root: Root::Capture(index),
+                            path: 0,
+                        },
+                    mode: OperandMode::Move,
+                }) => Capture::Snapshot(self.frames[frame].captures[*index as usize].take()),
+                CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
+            })
+            .collect();
+        Value::Closure(Heap::new(ClosureValue {
+            module,
+            site,
+            captures: captured,
+            copy: self.program.copy_of.contains_key(&body),
+        }))
+    }
+}
+
+/// Whether a builtin can park, and so can be run more than once.
+///
+/// Every one of these is written to be restartable: waking up re-runs the
+/// instruction rather than resuming inside it, so a spurious wake-up costs
+/// nothing and the scheduler needs no resume points.
+pub(super) fn blocking(kind: world::Builtin) -> bool {
+    use world::Builtin as B;
+    matches!(
+        kind,
+        B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose
+    )
+}

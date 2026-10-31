@@ -1,0 +1,611 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use crate::execution::{CallOwnership, CallableIdentity, DepthRefusal, FailureCause, FailureSite};
+use crate::interp::heap::FrameContext;
+use crate::interp::value::{Capture, Heap, TaskKey, Value};
+use crate::interp::{CallAdmission, Panic, heap};
+use crate::vm::code::{BodyId, Reg, Root};
+
+use super::{Frame, MainState, Ret, Site, Slot, Trap, Vm};
+
+impl Vm<'_> {
+    // ---- frames ----
+
+    pub(super) fn push_frame(
+        &mut self,
+        body: BodyId,
+        args: Vec<Value>,
+        captures: Vec<Capture>,
+        ret: Ret,
+        site: Site,
+        admission: CallAdmission,
+    ) -> Trap<()> {
+        let args = args.into_iter().map(Slot::from_value).collect();
+        self.push_frame_slots(body, args, captures, ret, site, admission)
+    }
+
+    pub(super) fn push_frame_slots(
+        &mut self,
+        body: BodyId,
+        args: Vec<Slot>,
+        captures: Vec<Capture>,
+        ret: Ret,
+        site: Site,
+        admission: CallAdmission,
+    ) -> Trap<()> {
+        let failure_site = if ret.caller_base == usize::MAX {
+            FailureSite::HostEntry
+        } else {
+            site.into()
+        };
+        let (ownership, refusal) = match self.task_mut(self.current).depth.enter(admission) {
+            Ok(ownership) => (ownership, None),
+            Err(refusal) => (CallOwnership::Refused, Some(refusal)),
+        };
+        if admission == CallAdmission::Guest {
+            let anchor = if ret.caller_base == usize::MAX {
+                Some(crate::vm::coverage::CodeAnchor {
+                    body: body.0,
+                    pc: None,
+                })
+            } else {
+                self.frames.last().and_then(|frame| frame.observed_anchor)
+            };
+            if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
+                collector.observe(
+                    anchor,
+                    crate::vm::code::FailureSiteKind::ResourceLimit,
+                    "boundary",
+                    if refusal.is_some() { "failed" } else { "clear" },
+                );
+            }
+        }
+        if refusal.is_none() {
+            self.fuel = self.fuel.saturating_sub(1);
+        }
+        self.push_owned_frame(body, args, captures, ret, site, ownership);
+        if admission == CallAdmission::Cleanup {
+            self.frames.last_mut().expect("close frame").observed_call = None;
+        }
+        if let Some(refusal) = refusal {
+            return Err(self.depth_failure(refusal, self.current_key(), body, failure_site));
+        }
+        Ok(())
+    }
+
+    pub(super) fn push_owned_frame(
+        &mut self,
+        body: BodyId,
+        args: Vec<Slot>,
+        captures: Vec<Capture>,
+        ret: Ret,
+        site: Site,
+        ownership: CallOwnership,
+    ) {
+        let Ret {
+            dst,
+            caller_base,
+            writebacks,
+            named,
+            cache_const,
+        } = ret;
+        let info = self.program.body(body);
+        let base = self.regs.len();
+        let entry_params = Some(args.len());
+        let cells: HashSet<u32> = info.cells.iter().copied().collect();
+        for _ in 0..info.registers {
+            self.regs.push(Slot::Uninit);
+        }
+        if cache_const.is_some() {
+            self.const_frames += 1;
+        }
+        self.frames.push(Frame {
+            heap: FrameContext::new(info.reuse_capacity as usize),
+            ownership,
+            body,
+            observed_anchor: None,
+            observed_call: if self.coverage.is_some() && caller_base != usize::MAX {
+                self.frames.last().and_then(|frame| frame.observed_anchor)
+            } else {
+                None
+            },
+            cleanup_observation: None,
+            base,
+            pc: 0,
+            dst,
+            caller_base,
+            captures,
+            cells,
+            writebacks,
+            named,
+            cache_const,
+            persistent_slots: None,
+            cleanup: None,
+            deferred: None,
+            entry_params,
+            plan: 0,
+            taken: Vec::new(),
+            call_site: site,
+            #[cfg(not(target_family = "wasm"))]
+            native: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_resident: false,
+            #[cfg(not(target_family = "wasm"))]
+            native_suppressed_pc: None,
+            #[cfg(not(target_family = "wasm"))]
+            native_refused: Vec::new(),
+            #[cfg(not(target_family = "wasm"))]
+            native_chunk: None,
+        });
+        for (index, slot) in args.into_iter().enumerate() {
+            let index = index as u32;
+            if self
+                .frames
+                .last()
+                .expect("new frame")
+                .cells
+                .contains(&index)
+            {
+                let value = self.materialize(slot);
+                self.write_slot(base, index, value);
+            } else {
+                self.regs[base + index as usize] = slot;
+            }
+        }
+    }
+
+    pub(super) fn depth_failure(
+        &self,
+        refusal: DepthRefusal,
+        task: TaskKey,
+        body: BodyId,
+        site: FailureSite,
+    ) -> Box<Panic> {
+        let info = self.program.body(body);
+        let cause = refusal.at(
+            task,
+            site,
+            CallableIdentity {
+                module: info.module,
+                span: info.span,
+                name: info.name.clone(),
+            },
+        );
+        let (module, span) = match site {
+            FailureSite::Source { module, span } => (module, span),
+            FailureSite::HostEntry => (info.module, info.span),
+        };
+        let mut failure = self.raise_boxed(module, span, cause.to_string());
+        failure.cause = FailureCause::ResourceLimit(cause);
+        failure.unwind_module = info.module;
+        failure.unwind_span = info.span;
+        failure
+    }
+
+    fn write_slot(&mut self, base: usize, slot: u32, value: Value) {
+        self.write_slot_slot(base, slot, Slot::from_value(value));
+    }
+
+    pub(super) fn write_slot_slot(&mut self, base: usize, slot: u32, held: Slot) {
+        let is_cell = self
+            .frames
+            .last()
+            .is_some_and(|frame| frame.base == base && frame.cells.contains(&slot));
+        if is_cell {
+            let value = self.materialize(held);
+            let entry = &mut self.regs[base + slot as usize];
+            match entry {
+                Slot::Cell(cell) => *cell.borrow_mut() = value,
+                _ => *entry = Slot::Cell(Heap::new(RefCell::new(value))),
+            }
+            return;
+        }
+        let entry = &mut self.regs[base + slot as usize];
+        *entry = held;
+    }
+
+    pub(super) fn read_reg(&self, base: usize, reg: Reg) -> Value {
+        self.read_absolute(base + reg as usize)
+    }
+
+    pub(super) fn clone_absolute_slot(&self, slot: usize) -> Slot {
+        match self.resolved_slot(slot) {
+            Slot::Int(value) => Slot::Int(*value),
+            Slot::Float(value) => Slot::Float(*value),
+            Slot::Bool(value) => Slot::Bool(*value),
+            Slot::Unit => Slot::Unit,
+            Slot::Direct(value) => Slot::Direct(value.clone()),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => Slot::Native(value.clone()),
+            Slot::Cell(cell) => Slot::from_value(cell.borrow().clone()),
+            Slot::BorrowedPlace { owner, path } => {
+                Slot::from_value(self.read_borrowed_place(*owner, path))
+            }
+            Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
+            Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
+        }
+    }
+
+    pub(super) fn read_borrowed_place(
+        &self,
+        owner: usize,
+        path: &[crate::interp::value::ValueProjection],
+    ) -> Value {
+        match self.resolved_slot(owner) {
+            Slot::Direct(value) => value.copy_selected(path),
+            Slot::Cell(cell) => cell.borrow().copy_selected(path),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => value.clone().into_value().copy_selected(path),
+            _ => None,
+        }
+        .expect("a verified field borrow reaches its live selected value")
+    }
+
+    pub(super) fn borrow_place(
+        &mut self,
+        base: usize,
+        dst: Reg,
+        src: Reg,
+        path: u32,
+        site: Site,
+    ) -> Trap<()> {
+        let projections = &self.program.paths[path as usize];
+        let mut fields = Vec::new();
+        let mut owner = base + src as usize;
+        loop {
+            match &self.regs[owner] {
+                Slot::Borrowed(parent) => owner = *parent,
+                Slot::BorrowedPlace {
+                    owner: parent,
+                    path: prefix,
+                } => {
+                    let mut combined = prefix.clone();
+                    combined.append(&mut fields);
+                    fields = combined;
+                    owner = *parent;
+                }
+                _ => break,
+            }
+        }
+        fields = self.resolve_projection_slot(owner, &fields, projections, base, site)?;
+        self.regs[base + dst as usize] = Slot::BorrowedPlace {
+            owner,
+            path: fields,
+        };
+        Ok(())
+    }
+
+    pub(super) fn read_absolute(&self, slot: usize) -> Value {
+        match self.resolved_slot(slot) {
+            Slot::Int(value) => Value::Int(*value),
+            Slot::Float(value) => Value::Float(*value),
+            Slot::Bool(value) => Value::Bool(*value),
+            Slot::Unit => Value::Unit,
+            Slot::Direct(value) => value.clone(),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => value.clone().into_value(),
+            Slot::Cell(cell) => cell.borrow().clone(),
+            Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(*owner, path),
+            Slot::Borrowed(_) => unreachable!("resolved slots are not borrowed"),
+            Slot::Uninit => unreachable!("the checker guarantees definite assignment"),
+        }
+    }
+
+    pub(super) fn read_int(&self, base: usize, reg: Reg) -> i64 {
+        self.read_absolute_int(base + reg as usize)
+    }
+
+    pub(super) fn read_absolute_int(&self, slot: usize) -> i64 {
+        match self.resolved_slot(slot) {
+            Slot::Int(value) => *value,
+            Slot::Direct(Value::Int(value)) => *value,
+            Slot::BorrowedPlace { owner, path } => match self.read_borrowed_place(*owner, path) {
+                Value::Int(value) => value,
+                _ => unreachable!("a verified scalar field borrow has its declared representation"),
+            },
+            Slot::Cell(cell) => match &*cell.borrow() {
+                Value::Int(value) => *value,
+                _ => unreachable!("an Int register survived checking with another value"),
+            },
+            _ => unreachable!("an Int register survived checking with another slot kind"),
+        }
+    }
+
+    pub(super) fn read_float(&self, base: usize, reg: Reg) -> f64 {
+        self.read_absolute_float(base + reg as usize)
+    }
+
+    pub(super) fn read_absolute_float(&self, slot: usize) -> f64 {
+        match self.resolved_slot(slot) {
+            Slot::Float(value) => *value,
+            Slot::Direct(Value::Float(value)) => *value,
+            Slot::BorrowedPlace { owner, path } => match self.read_borrowed_place(*owner, path) {
+                Value::Float(value) => value,
+                _ => unreachable!("a verified scalar field borrow has its declared representation"),
+            },
+            Slot::Cell(cell) => match &*cell.borrow() {
+                Value::Float(value) => *value,
+                _ => unreachable!("a Float register survived checking with another value"),
+            },
+            _ => unreachable!("a Float register survived checking with another slot kind"),
+        }
+    }
+
+    pub(super) fn read_bool(&self, base: usize, reg: Reg) -> bool {
+        self.read_absolute_bool(base + reg as usize)
+    }
+
+    pub(super) fn read_absolute_bool(&self, slot: usize) -> bool {
+        match self.resolved_slot(slot) {
+            Slot::Bool(value) => *value,
+            Slot::Direct(Value::Bool(value)) => *value,
+            Slot::BorrowedPlace { owner, path } => match self.read_borrowed_place(*owner, path) {
+                Value::Bool(value) => value,
+                _ => unreachable!("a verified scalar field borrow has its declared representation"),
+            },
+            Slot::Cell(cell) => match &*cell.borrow() {
+                Value::Bool(value) => *value,
+                _ => unreachable!("a Bool register survived checking with another value"),
+            },
+            _ => unreachable!("a Bool register survived checking with another slot kind"),
+        }
+    }
+
+    pub(super) fn resolved_slot(&self, mut slot: usize) -> &Slot {
+        loop {
+            match &self.regs[slot] {
+                Slot::Borrowed(owner) => slot = *owner,
+                value => return value,
+            }
+        }
+    }
+
+    pub(super) fn scalar_equal(&self, base: usize, a: Reg, b: Reg) -> Option<bool> {
+        match (
+            self.resolved_slot(base + a as usize),
+            self.resolved_slot(base + b as usize),
+        ) {
+            (Slot::Int(a), Slot::Int(b)) => Some(a == b),
+            (Slot::Float(a), Slot::Float(b)) => Some(a == b),
+            (Slot::Bool(a), Slot::Bool(b)) => Some(a == b),
+            (Slot::Unit, Slot::Unit) => Some(true),
+            _ => None,
+        }
+    }
+
+    pub(super) fn native_variant_difference(&self, base: usize, a: Reg, b: Reg) -> Option<bool> {
+        #[cfg(not(target_family = "wasm"))]
+        fn tag(slot: &Slot) -> Option<(crate::check::types::EnumId, u32)> {
+            match slot {
+                Slot::Native(value) => value.enum_tag(),
+                Slot::Direct(Value::Enum { id, variant, .. }) => Some((*id, *variant)),
+                _ => None,
+            }
+        }
+
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let a = tag(self.resolved_slot(base + a as usize))?;
+            let b = tag(self.resolved_slot(base + b as usize))?;
+            (a != b).then_some(false)
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = (base, a, b);
+            None
+        }
+    }
+
+    pub(super) fn scalar_ordering(
+        &self,
+        base: usize,
+        a: Reg,
+        b: Reg,
+    ) -> Option<std::cmp::Ordering> {
+        match (
+            self.resolved_slot(base + a as usize),
+            self.resolved_slot(base + b as usize),
+        ) {
+            (Slot::Int(a), Slot::Int(b)) => Some(a.cmp(b)),
+            (Slot::Float(a), Slot::Float(b)) => a.partial_cmp(b),
+            (Slot::Bool(a), Slot::Bool(b)) => Some(a.cmp(b)),
+            (Slot::Unit, Slot::Unit) => Some(std::cmp::Ordering::Equal),
+            _ => None,
+        }
+    }
+
+    pub(super) fn set_reg(&mut self, base: usize, reg: Reg, value: Value) {
+        let entry = &mut self.regs[base + reg as usize];
+        match entry {
+            Slot::Cell(cell) => *cell.borrow_mut() = value,
+            _ => *entry = Slot::from_value(value),
+        }
+    }
+
+    pub(super) fn set_slot(&mut self, base: usize, reg: Reg, slot: Slot) {
+        let at = base + reg as usize;
+        if matches!(self.regs[at], Slot::Cell(_)) {
+            let value = self.materialize(slot);
+            let Slot::Cell(cell) = &self.regs[at] else {
+                unreachable!()
+            };
+            *cell.borrow_mut() = value;
+        } else {
+            self.regs[at] = slot;
+        }
+    }
+
+    pub(super) fn set_int(&mut self, base: usize, reg: Reg, value: i64) {
+        self.set_slot(base, reg, Slot::Int(value));
+    }
+
+    pub(super) fn set_float(&mut self, base: usize, reg: Reg, value: f64) {
+        self.set_slot(base, reg, Slot::Float(value));
+    }
+
+    pub(super) fn set_bool(&mut self, base: usize, reg: Reg, value: bool) {
+        self.set_slot(base, reg, Slot::Bool(value));
+    }
+
+    pub(super) fn materialize(&self, slot: Slot) -> Value {
+        match slot {
+            Slot::Int(value) => Value::Int(value),
+            Slot::Float(value) => Value::Float(value),
+            Slot::Bool(value) => Value::Bool(value),
+            Slot::Unit => Value::Unit,
+            Slot::Direct(value) => value,
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => value.into_value(),
+            Slot::Cell(cell) => cell.borrow().clone(),
+            Slot::Borrowed(owner) => self.read_absolute(owner),
+            Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(owner, &path),
+            Slot::Uninit => unreachable!("an initialized slot is materialized"),
+        }
+    }
+
+    pub(super) fn slot_value(&self, slot: &Slot) -> Value {
+        match slot {
+            Slot::Int(value) => Value::Int(*value),
+            Slot::Float(value) => Value::Float(*value),
+            Slot::Bool(value) => Value::Bool(*value),
+            Slot::Unit => Value::Unit,
+            Slot::Direct(value) => value.clone(),
+            #[cfg(not(target_family = "wasm"))]
+            Slot::Native(value) => value.clone().into_value(),
+            Slot::Cell(cell) => cell.borrow().clone(),
+            Slot::Borrowed(owner) => self.read_absolute(*owner),
+            Slot::BorrowedPlace { owner, path } => self.read_borrowed_place(*owner, path),
+            Slot::Uninit => unreachable!("an initialized slot is read"),
+        }
+    }
+
+    pub(super) fn move_reg(&mut self, base: usize, reg: Reg) -> Slot {
+        let at = base + reg as usize;
+        match std::mem::replace(&mut self.regs[at], Slot::Uninit) {
+            Slot::Cell(cell) => {
+                let value = std::mem::replace(&mut *cell.borrow_mut(), Value::unit());
+                self.regs[at] = Slot::Cell(cell);
+                Slot::from_value(value)
+            }
+            slot => slot,
+        }
+    }
+
+    /// Moves a register's value out, leaving a hole.
+    ///
+    /// Only for a register the compiler knows is dead: an argument window
+    /// after the call reads it, a place after ownership passes to the callee.
+    pub(super) fn take_reg(&mut self, base: usize, reg: Reg) -> Value {
+        let slot = self.move_reg(base, reg);
+        self.materialize(slot)
+    }
+
+    /// Takes a cleanup owner out of its place, emptying a captured cell rather
+    /// than copying out of it. The checker's drop tables name owners, so both
+    /// backends must consume them alike: a copy left beside the value would
+    /// hand `close` a second reference the interpreter never makes.
+    pub(super) fn take_cleanup_reg(&mut self, base: usize, reg: Reg) -> Value {
+        let at = base + reg as usize;
+        match std::mem::replace(&mut self.regs[at], Slot::Uninit) {
+            Slot::Cell(cell) => {
+                let value = std::mem::replace(&mut *cell.borrow_mut(), Value::unit());
+                self.regs[at] = Slot::Cell(cell);
+                value
+            }
+            Slot::Borrowed(_) | Slot::BorrowedPlace { .. } => {
+                unreachable!("cleanup owners are not borrowed")
+            }
+            slot => self.materialize(slot),
+        }
+    }
+
+    pub(super) fn take_root(&mut self, frame: usize, root: Root) -> Value {
+        let slot = self.take_root_slot(frame, root);
+        self.materialize(slot)
+    }
+
+    pub(super) fn take_root_slot(&mut self, frame: usize, root: Root) -> Slot {
+        let f = &mut self.frames[frame];
+        match root {
+            Root::Local(slot) => {
+                let base = f.base;
+                self.move_reg(base, slot)
+            }
+            Root::Capture(index) => Slot::from_value(f.captures[index as usize].take()),
+        }
+    }
+
+    pub(super) fn read_root(&self, frame: usize, root: Root) -> Value {
+        self.materialize(self.read_root_slot(frame, root))
+    }
+
+    pub(super) fn read_root_slot(&self, frame: usize, root: Root) -> Slot {
+        let f = &self.frames[frame];
+        match root {
+            Root::Local(slot) => self.clone_absolute_slot(f.base + slot as usize),
+            Root::Capture(index) => Slot::from_value(f.captures[index as usize].read()),
+        }
+    }
+
+    pub(super) fn write_root(&mut self, root: Root, value: Value) {
+        self.write_root_slot(root, Slot::from_value(value));
+    }
+
+    pub(super) fn write_root_slot(&mut self, root: Root, slot: Slot) {
+        let index = self.frames.len() - 1;
+        let base = self.frames[index].base;
+        match root {
+            Root::Local(root) => self.write_slot_slot(base, root, slot),
+            Root::Capture(capture) => match &self.frames[index].captures[capture as usize] {
+                Capture::Cell(cell) => *cell.borrow_mut() = self.materialize(slot),
+                Capture::Snapshot(_) => unreachable!("the checker rejects snapshot mutation"),
+            },
+        }
+    }
+
+    pub(super) fn pop_frame(&mut self) -> Frame {
+        let mut frame = self.frames.pop().expect("a frame");
+        if frame.cache_const.is_some() {
+            self.const_frames -= 1;
+        }
+        if let Some(slots) = frame.persistent_slots {
+            debug_assert_eq!(frame.base, 0);
+            debug_assert_eq!(frame.caller_base, usize::MAX);
+            let slots = self
+                .regs
+                .get(..slots)
+                .expect("a resumed main has one register per logical local")
+                .iter()
+                .map(|slot| match slot {
+                    Slot::Uninit => None,
+                    Slot::Int(value) => Some(Value::Int(*value)),
+                    Slot::Float(value) => Some(Value::Float(*value)),
+                    Slot::Bool(value) => Some(Value::Bool(*value)),
+                    Slot::Unit => Some(Value::Unit),
+                    Slot::Direct(value) => Some(value.clone()),
+                    #[cfg(not(target_family = "wasm"))]
+                    Slot::Native(value) => Some(value.clone().into_value()),
+                    Slot::Cell(cell) => Some(cell.borrow().clone()),
+                    Slot::Borrowed(owner) => Some(self.read_absolute(*owner)),
+                    Slot::BorrowedPlace { owner, path } => {
+                        Some(self.read_borrowed_place(*owner, path))
+                    }
+                })
+                .collect();
+            self.saved_main = Some(MainState { slots });
+        }
+        self.regs.truncate(frame.base);
+        frame.heap.finish();
+        if let Some(caller) = self.frames.last() {
+            caller.heap.activate();
+        } else {
+            heap::deactivate_frame();
+        }
+        if frame.named {
+            Rc::make_mut(&mut self.stack).pop();
+        }
+        frame
+    }
+}

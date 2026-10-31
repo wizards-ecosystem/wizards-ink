@@ -1,0 +1,673 @@
+use crate::check::world;
+use crate::interp::value::{TaskKey, Value, drain_deferred};
+use crate::interp::{CallAdmission, heap};
+use crate::runtime::RuntimeDriver;
+use crate::runtime::observations::CrossingSite;
+use crate::vm::code::{BodyId, Callee, Op};
+
+use super::{
+    DEFERRED_DROP_BUDGET, FUEL, Ret, Saved, Scope, Site, Task, TaskExit, TaskResume, TaskState,
+    Trap, Vm, WaitReason, WaitToken,
+};
+
+impl Vm<'_> {
+    // ---- the loop ----
+
+    /// Runs one body as the program's first green thread, and keeps the
+    /// scheduler turning until that thread is done.
+    pub(super) fn run_root(&mut self, body: BodyId, args: Vec<Value>) -> Trap<Value> {
+        let info = self.program.body(body);
+        let (module, span) = (info.module, info.span);
+        assert_eq!(
+            args.len(),
+            info.params.len(),
+            "the root frame takes exactly the parameters its body declares"
+        );
+        let entry = self.push_frame(
+            body,
+            args,
+            Vec::new(),
+            Ret {
+                dst: 0,
+                caller_base: usize::MAX,
+                writebacks: 0,
+                named: false,
+                cache_const: None,
+            },
+            Site { module, span },
+            CallAdmission::Guest,
+        );
+        if let Err(failure) = entry {
+            self.begin_unwind(failure);
+        }
+        self.run_scheduled(Site { module, span })
+    }
+
+    pub(super) fn run_scheduled(&mut self, root_site: Site) -> Trap<Value> {
+        loop {
+            if let Some(panic) = self.root_failure.take() {
+                return Err(panic);
+            }
+            let step = self.step();
+            if self
+                .matrix_refusal()
+                .is_some_and(|refusal| refusal.cleanup_incomplete)
+            {
+                let bodies = self.unfinished_bodies();
+                self.matrix_control
+                    .as_mut()
+                    .expect("matrix control")
+                    .unfinished(bodies);
+                return Err(self.raise_boxed(
+                    root_site.module,
+                    root_site.span,
+                    "matrix cleanup step limit reached".to_string(),
+                ));
+            }
+            match step {
+                Ok(Some(value)) if self.frames.is_empty() => {
+                    if self.current == 0 {
+                        return Ok(value);
+                    }
+                    let site = root_site;
+                    if self.task(self.current).cancelling {
+                        let panic = self.cancellation(site);
+                        self.fail_task(panic)?;
+                    } else {
+                        self.finish_task(value, site)?;
+                    }
+                }
+                Ok(_) => {}
+                Err(panic) => {
+                    let site = Site {
+                        module: panic.module,
+                        span: panic.span,
+                    };
+                    if panic.cause.termination().is_some()
+                        && self.termination_owner == Some(self.current)
+                    {
+                        self.start_global_exit(panic);
+                        if let Some(panic) = self.root_failure.take() {
+                            return Err(panic);
+                        }
+                        self.schedule(site)?;
+                    } else if self.task(self.current).global_cancel {
+                        self.absorb_global_signal(*panic);
+                        if self.current == 0 {
+                            self.start_exit(0, TaskExit::GlobalRoot);
+                        } else {
+                            self.start_exit(self.current, TaskExit::Child);
+                        }
+                        if let Some(panic) = self.root_failure.take() {
+                            return Err(panic);
+                        }
+                        self.schedule(site)?;
+                    } else if self.current == 0 {
+                        self.start_exit(0, TaskExit::Root(panic));
+                        if let Some(panic) = self.root_failure.take() {
+                            return Err(panic);
+                        }
+                        self.schedule(site)?;
+                    } else {
+                        self.fail_task(panic)?;
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- green threads ----
+
+    pub(super) fn task(&self, id: usize) -> &Task {
+        self.tasks[id].as_ref().expect("a live thread")
+    }
+
+    pub(super) fn task_mut(&mut self, id: usize) -> &mut Task {
+        self.tasks[id].as_mut().expect("a live thread")
+    }
+
+    pub(super) fn current_key(&self) -> TaskKey {
+        self.task(self.current).key
+    }
+
+    pub(super) fn task_by_key(&self, key: TaskKey) -> Option<&Task> {
+        self.tasks
+            .get(key.slot as usize)
+            .and_then(Option::as_ref)
+            .filter(|task| task.key == key)
+    }
+
+    pub(super) fn task_by_key_mut(&mut self, key: TaskKey) -> Option<&mut Task> {
+        self.tasks
+            .get_mut(key.slot as usize)
+            .and_then(Option::as_mut)
+            .filter(|task| task.key == key)
+    }
+
+    pub(super) fn scope(&self, id: usize) -> &Scope {
+        self.scopes[id].as_ref().expect("an open scope")
+    }
+
+    pub(super) fn scope_mut(&mut self, id: usize) -> &mut Scope {
+        self.scopes[id].as_mut().expect("an open scope")
+    }
+
+    fn take_state(&mut self) -> Saved {
+        debug_assert_eq!(self.const_frames, 0);
+        heap::deactivate_frame();
+        heap::deactivate_task();
+        Saved {
+            frames: std::mem::take(&mut self.frames),
+            regs: std::mem::take(&mut self.regs),
+            stack: std::mem::take(&mut self.stack),
+            fuel: self.fuel,
+            unwind: self.unwind.take(),
+        }
+    }
+
+    fn install(&mut self, saved: Saved) {
+        if let Some(heap) = &self.task(self.current).heap {
+            heap.activate();
+        }
+        self.frames = saved.frames;
+        self.regs = saved.regs;
+        self.stack = saved.stack;
+        self.fuel = saved.fuel;
+        self.unwind = saved.unwind;
+        if let Some(frame) = self.frames.last() {
+            frame.heap.activate();
+        } else {
+            heap::deactivate_frame();
+        }
+    }
+
+    /// Re-runs the current instruction when this thread wakes. Every blocking
+    /// op is written to be restartable, so a wake-up needs no resume point and
+    /// a spurious one costs nothing.
+    pub(super) fn retry(&mut self) {
+        self.frames.last_mut().expect("a frame").pc -= 1;
+    }
+
+    fn runnable(&self) -> bool {
+        !self.ready.is_empty()
+    }
+
+    /// No task is ready and the unwinding owner `schedule` would wake next is
+    /// `joining`, the task asking, or none.
+    pub(super) fn nothing_can_run(&self, joining: Option<TaskKey>) -> bool {
+        !self.runnable()
+            && self
+                .stuck_owner(joining)
+                .is_none_or(|owner| Some(owner) == joining)
+    }
+
+    pub(super) fn enqueue_ready(&mut self, id: usize) {
+        if std::mem::replace(&mut self.ready_queued[id], true) {
+            return;
+        }
+        self.ready.push_back(id);
+        let key = self.task(id).key;
+        self.observe_transition(key, crate::runtime::observations::Kind::Queued, None);
+    }
+
+    pub(super) fn observed_site(&self, site: Site) -> crate::runtime::observations::SourceSite {
+        let anchor = self.frames.last().and_then(|frame| {
+            let body = self.program.body(frame.body);
+            if body.module != site.module {
+                return None;
+            }
+            [frame.pc.saturating_sub(1), frame.pc]
+                .into_iter()
+                .find(|pc| body.spans.get(*pc) == Some(&site.span))
+                .map(|pc| (frame.body.0, pc as u32))
+        });
+        crate::runtime::observations::SourceSite {
+            module: site.module.0,
+            span: site.span,
+            body: anchor.map(|(body, _)| body),
+            pc: anchor.map(|(_, pc)| pc),
+        }
+    }
+
+    pub(super) fn observe_crossing(&mut self, site: CrossingSite, value: &Value, holders: usize) {
+        let mode = value.crossing(holders);
+        heap::record_crossing(mode);
+        self.observe_transition(
+            self.current_key(),
+            crate::runtime::observations::Kind::Crossed { site, mode },
+            None,
+        );
+    }
+
+    pub(super) fn observe_transition(
+        &mut self,
+        key: TaskKey,
+        kind: crate::runtime::observations::Kind,
+        site: Option<Site>,
+    ) {
+        let site = site.or_else(|| {
+            self.frames.last().map(|frame| {
+                let body = self.program.body(frame.body);
+                Site {
+                    module: body.module,
+                    span: body
+                        .spans
+                        .get(frame.pc.saturating_sub(1))
+                        .copied()
+                        .unwrap_or(body.span),
+                }
+            })
+        });
+        let site = site.map(|site| self.observed_site(site));
+        self.driver
+            .observe(crate::runtime::observations::Observation {
+                task: Some(crate::runtime::observations::Task {
+                    slot: key.slot,
+                    generation: key.generation,
+                }),
+                site,
+                kind,
+            });
+    }
+
+    pub(super) fn remove_ready(&mut self, id: usize) {
+        if !std::mem::replace(&mut self.ready_queued[id], false) {
+            return;
+        }
+        let at = self
+            .ready
+            .iter()
+            .position(|candidate| *candidate == id)
+            .expect("a queued task is present");
+        self.ready.remove(at);
+        self.observe_transition(
+            self.task(id).key,
+            crate::runtime::observations::Kind::QueueAbandoned,
+            None,
+        );
+    }
+
+    pub(super) fn begin_observed_wait(&mut self, key: TaskKey) -> u64 {
+        if let Some(next) = self.next_observation_wait.checked_add(1) {
+            self.next_observation_wait = next;
+        } else {
+            self.observe_transition(
+                key,
+                crate::runtime::observations::Kind::Refused {
+                    reason: crate::runtime::observations::Refusal::IdentityExhausted,
+                },
+                None,
+            );
+        }
+        self.task_by_key_mut(key)
+            .expect("the waiting task stays live")
+            .observation_wait = self.next_observation_wait;
+        self.next_observation_wait
+    }
+
+    pub(super) fn is_waiting(&self, key: TaskKey, token: WaitToken) -> bool {
+        self.task_by_key(key).is_some_and(|task| {
+            matches!(
+                &task.state,
+                TaskState::Blocked(_, reason) | TaskState::Waiting(_, reason)
+                    if reason.token() == token
+            )
+        })
+    }
+
+    pub(super) fn take_resume(&mut self, token: WaitToken) -> Option<TaskResume> {
+        let task = self.task_mut(self.current);
+        if task
+            .resume
+            .as_ref()
+            .is_some_and(|reply| reply.token() == token)
+        {
+            task.resume.take()
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn park(&mut self, reason: Option<WaitReason>, site: Site) -> Trap<()> {
+        // A non-root task leaves the deadlock to the root's wake in `schedule`.
+        if reason.is_some() && self.current == 0 && self.nothing_can_run(None) {
+            return Err(self.deadlock(site));
+        }
+        let kind = match &reason {
+            Some(reason) => crate::runtime::observations::Kind::Parked {
+                wait: reason.token().observation(),
+                instance: self.begin_observed_wait(self.current_key()),
+            },
+            None => crate::runtime::observations::Kind::QuantumYield,
+        };
+        self.observe_transition(self.current_key(), kind, Some(site));
+        drain_deferred(DEFERRED_DROP_BUDGET);
+        let saved = self.take_state();
+        let current = self.current;
+        self.task_mut(current).state = match reason {
+            Some(reason) => TaskState::Blocked(saved, reason),
+            None => {
+                self.enqueue_ready(current);
+                TaskState::Ready(saved)
+            }
+        };
+        self.schedule(site)
+    }
+
+    pub(super) fn schedule(&mut self, site: Site) -> Trap<()> {
+        while !self.ready.is_empty() {
+            let choice = self
+                .driver
+                .choose_queued_task(&self.ready, self.schedule_event);
+            self.schedule_event += 1;
+            let at = choice.min(self.ready.len() - 1);
+            let id = self.ready.remove(at).expect("the ready queue is nonempty");
+            self.ready_queued[id] = false;
+            let Some(task) = self.tasks[id].as_mut() else {
+                unreachable!("the ready queue contains only live tasks")
+            };
+            let (cancelling, deadlocked) = (task.cancelling, task.deadlocked);
+            let task_state = std::mem::replace(&mut task.state, TaskState::Running);
+            self.current = id;
+            let key = self.current_key();
+            let resumed = match &task_state {
+                TaskState::Ready(saved) => saved.frames.last().map(|frame| (frame.body, frame.pc)),
+                TaskState::ReadyStart(pending) => Some((pending.body, 0)),
+                #[cfg(not(target_family = "wasm"))]
+                TaskState::ReadyNative(pending) => Some((pending.body, 0)),
+                _ => None,
+            }
+            .map(|(id, pc)| {
+                let body = self.program.body(id);
+                crate::runtime::observations::SourceSite {
+                    module: body.module.0,
+                    span: body.spans.get(pc).copied().unwrap_or(body.span),
+                    body: Some(id.0),
+                    pc: Some(pc as u32),
+                }
+            });
+            self.driver
+                .observe(crate::runtime::observations::Observation {
+                    task: Some(crate::runtime::observations::Task {
+                        slot: key.slot,
+                        generation: key.generation,
+                    }),
+                    site: resumed,
+                    kind: crate::runtime::observations::Kind::Resumed,
+                });
+            if !self.run_ready(id, task_state) {
+                continue;
+            }
+            let shielded = cancelling && self.cleanup_shielded();
+            // A task woken into cancellation or a deadlock inside a handoff takes
+            // it at that operation, which hands back what the operation still owns.
+            if (deadlocked || cancelling && !shielded) && self.parked_in_handoff() {
+                return Ok(());
+            }
+            let mut anchor = None;
+            if let (Some(_), Some(frame)) = (&self.coverage, self.frames.last_mut())
+                && frame.pc < self.program.body(frame.body).code.len()
+            {
+                frame.observed_anchor = Some(crate::vm::coverage::CodeAnchor {
+                    body: frame.body.0,
+                    pc: Some(frame.pc as u32),
+                });
+                anchor = frame.observed_anchor;
+            }
+            let site = self.current_site(site);
+            if deadlocked {
+                self.task_mut(id).deadlocked = false;
+                self.begin_unwind(self.deadlock(site));
+            } else if self.cancellation_checkpoint(site, anchor) {
+                self.begin_unwind(self.cancellation(site));
+            }
+            return Ok(());
+        }
+        if self.root_failure.is_some() {
+            return Ok(());
+        }
+        // Nothing can run, so a wait that may end by deadlock runs again: an
+        // unwinding owner's wait for its scope first, then the root's wait.
+        if let Some(owner) = self.stuck_owner(None) {
+            self.abandon_wait(owner);
+            return self.schedule(site);
+        }
+        if let Some(root) = self.tasks.first_mut().and_then(Option::as_mut) {
+            // A root held by a failed scope takes the deadlock where it resumes.
+            if let TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) = &root.state
+                && saved.unwind.is_none()
+            {
+                root.deadlocked = true;
+            }
+            let root = root.key;
+            if self.abandon_wait(root) {
+                return self.schedule(site);
+            }
+        }
+        Err(self.deadlock(site))
+    }
+
+    /// An unwinding task parked in a wait for its own scope (or `joining`,
+    /// about to park in one), none of whose descendants is also one.
+    fn stuck_owner(&self, joining: Option<TaskKey>) -> Option<TaskKey> {
+        let owners: Vec<TaskKey> = self
+            .tasks
+            .iter()
+            .skip(1)
+            .flatten()
+            .filter(|task| {
+                Some(task.key) == joining
+                    || match &task.state {
+                        TaskState::Blocked(saved, WaitReason::Scope(_))
+                        | TaskState::Waiting(saved, WaitReason::ScopeFailure(_)) => saved
+                            .unwind
+                            .as_ref()
+                            .is_some_and(|unwind| unwind.waiting.is_none()),
+                        _ => false,
+                    }
+            })
+            .map(|task| task.key)
+            .collect();
+        let mut ancestor = vec![false; self.tasks.len()];
+        for owner in &owners {
+            let mut at = *owner;
+            while let Some(scope) = self.task_by_key(at).and_then(|task| task.scope) {
+                at = self.scope(scope).owner;
+                if std::mem::replace(&mut ancestor[at.slot as usize], true) {
+                    break;
+                }
+            }
+        }
+        owners
+            .into_iter()
+            .find(|owner| !ancestor[owner.slot as usize])
+    }
+
+    /// Records one cancellation checkpoint of the current task; `true` when
+    /// it delivers the cancellation.
+    pub(super) fn cancellation_checkpoint(
+        &mut self,
+        site: Site,
+        anchor: Option<crate::vm::coverage::CodeAnchor>,
+    ) -> bool {
+        let cancelling = self.task(self.current).cancelling;
+        let shielded = cancelling && self.cleanup_shielded();
+        self.observe_transition(
+            self.current_key(),
+            crate::runtime::observations::Kind::CancellationCheckpoint {
+                outcome: if !cancelling {
+                    crate::runtime::observations::Checkpoint::Clear
+                } else if shielded {
+                    crate::runtime::observations::Checkpoint::Deferred
+                } else {
+                    crate::runtime::observations::Checkpoint::Delivered
+                },
+            },
+            Some(site),
+        );
+        if let (Some(collector), Some(anchor)) = (&mut self.coverage, anchor) {
+            collector.observe(
+                anchor,
+                crate::vm::code::FailureSiteKind::Cancellation,
+                "boundary",
+                if !cancelling {
+                    "clear"
+                } else if shielded {
+                    "deferred"
+                } else {
+                    "failed"
+                },
+            );
+        }
+        cancelling && !shielded
+    }
+
+    fn parked_in_handoff(&self) -> bool {
+        let Some(frame) = self.frames.last() else {
+            return false;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        if frame.native_resident {
+            return false;
+        }
+        if frame.cleanup.is_some() {
+            return false;
+        }
+        let Some(Op::Call(_, Callee::Builtin(id), ..)) =
+            self.program.body(frame.body).code.get(frame.pc)
+        else {
+            return false;
+        };
+        use world::Builtin as B;
+        matches!(
+            self.checked.world.builtin(*id).kind,
+            B::TaskJoin | B::ChanSend | B::ChanReceive
+        )
+    }
+
+    /// Makes the chosen ready task the running one. False when a native task's
+    /// first chunk finished it without a frame, so the scheduler chooses again.
+    fn run_ready(&mut self, id: usize, task_state: TaskState) -> bool {
+        match task_state {
+            TaskState::Ready(saved) => self.install(saved),
+            TaskState::ReadyStart(pending) => {
+                self.task(id)
+                    .heap
+                    .as_ref()
+                    .expect("a VM task has a heap context")
+                    .activate();
+                self.stack = pending.stack;
+                self.fuel = FUEL;
+                self.enter_task(pending.body, pending.captures, pending.site);
+            }
+            #[cfg(not(target_family = "wasm"))]
+            TaskState::ReadyNative(pending) => {
+                return self.start_native_task(id, pending);
+            }
+            _ => unreachable!("the ready queue contains only ready tasks"),
+        }
+        true
+    }
+
+    pub(super) fn wake(&mut self, key: TaskKey, token: WaitToken) -> bool {
+        self.wake_with(key, token, None)
+    }
+
+    pub(super) fn wake_with(
+        &mut self,
+        key: TaskKey,
+        token: WaitToken,
+        resume: Option<TaskResume>,
+    ) -> bool {
+        {
+            let Some(task) = self.task_by_key_mut(key) else {
+                return false;
+            };
+            let state = std::mem::replace(&mut task.state, TaskState::Running);
+            let saved = match state {
+                TaskState::Blocked(saved, reason) | TaskState::Waiting(saved, reason)
+                    if reason.token() == token =>
+                {
+                    saved
+                }
+                state => {
+                    task.state = state;
+                    return false;
+                }
+            };
+            // A scope-failure wake leaves a value delivered before it in place.
+            if resume.is_some() {
+                debug_assert!(task.resume.is_none());
+                task.resume = resume;
+            }
+            task.state = TaskState::Ready(saved);
+        }
+        self.observe_transition(
+            key,
+            crate::runtime::observations::Kind::Woken {
+                wait: token.observation(),
+                instance: self
+                    .task_by_key(key)
+                    .expect("the woken task stays live")
+                    .observation_wait,
+            },
+            None,
+        );
+        self.enqueue_ready(key.slot as usize);
+        true
+    }
+
+    pub(super) fn unlink_wait(&mut self, key: TaskKey, reason: &WaitReason) {
+        match reason {
+            WaitReason::Join(target) => {
+                if let Some(task) = self.task_by_key_mut(*target) {
+                    task.joiners.retain(|joiner| *joiner != key);
+                }
+            }
+            WaitReason::ChannelSend { id, channel } => {
+                if channel.borrow().id == *id {
+                    channel
+                        .borrow_mut()
+                        .senders
+                        .retain(|sender| sender.task != key);
+                }
+            }
+            WaitReason::ChannelReceive { id, channel } => {
+                if channel.borrow().id == *id {
+                    channel
+                        .borrow_mut()
+                        .receivers
+                        .retain(|waiter| *waiter != key);
+                }
+            }
+            WaitReason::Scope(_) | WaitReason::ScopeFailure(_) => {}
+        }
+    }
+
+    pub(super) fn cleanup_shielded(&self) -> bool {
+        self.unwind.is_some() || self.frames.iter().any(|frame| frame.cleanup.is_some())
+    }
+
+    /// The current program point: the top frame's, or, when that frame holds
+    /// a resident native continuation, its innermost frame's.
+    pub(super) fn current_site(&self, fallback: Site) -> Site {
+        let Some(frame) = self.frames.last() else {
+            return fallback;
+        };
+        #[cfg(not(target_family = "wasm"))]
+        let (body, pc) = match &frame.native {
+            Some(state) if frame.native_resident => {
+                let (body, pc) = state.current();
+                (body, pc as usize)
+            }
+            _ => (frame.body, frame.pc),
+        };
+        #[cfg(target_family = "wasm")]
+        let (body, pc) = (frame.body, frame.pc);
+        let body = self.program.body(body);
+        Site {
+            module: body.module,
+            span: body.spans.get(pc).copied().unwrap_or(body.span),
+        }
+    }
+}
