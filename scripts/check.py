@@ -3,11 +3,11 @@
 `commit` (the default) derives the checks from the paths changed since the base:
 formatting, Clippy on each touched crate, and only the tests that cover the change.
 `merge` runs once, on the day's combined tree before `main` moves to it (ADR-0150), and
-what it runs follows the same paths (ADR-0173): the full suite for a source change, the
-documentation tests and the site workflow's checks for a documentation or site change,
-the script tests for a script or workflow change. The full suite's WebAssembly Clippy
-pass needs the `wasm32-unknown-unknown` target installed, which rustup does from
-`rust-toolchain.toml`.
+what it runs follows the committed paths (ADR-0173): the full suite for a source change,
+the site workflow's blocking steps for a documentation or site change, with the
+documentation tests when the full suite does not run, and the script tests, lane check
+and agent reference check every time. The full suite's WebAssembly Clippy pass needs the
+`wasm32-unknown-unknown` target installed, which rustup does from `rust-toolchain.toml`.
 
 A pass is stamped against the exact tree state, so running the same tier again on an
 unchanged tree does nothing. `--report DIR` writes a manifest a declaration can cite;
@@ -49,15 +49,20 @@ AUDIT_HARNESS = "evals/leetcode/harness"
 SCRIPT_TESTS = (PY, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py")
 LANE_CHECK = (PY, "scripts/lanes.py", "--check")
 AGENT_REFERENCE_CHECK = ("node", "scripts/generate_agent_reference.mjs", "--check")
+FULL_TEST = ("cargo", "test", "--locked")
+SITE_INSTALL = ("pnpm", "--dir", "site", "install", "--frozen-lockfile")
 SITE = (
+    SITE_INSTALL,
     ("cargo", "build", "--release", "--locked", "-p", "wzi"),
     ("pnpm", "--dir", "site", "examples:verify"),
     ("pnpm", "--dir", "site", "format:check"),
     ("pnpm", "--dir", "site", "check"),
     ("pnpm", "--dir", "site", "build"),
     ("pnpm", "--dir", "site", "links:internal"),
+    ("pnpm", "--dir", "site", "dlx", "wrangler@4.129.0", "deploy", "--dry-run"),
 )
 MERGE = (
+    SITE_INSTALL,
     ("cargo", "fmt", "--all", "--", "--check"),
     ("cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"),
     (
@@ -68,7 +73,7 @@ MERGE = (
         "cargo", "clippy", "-p", "wizc", "--target", "wasm32-unknown-unknown", "--locked",
         "--", "-D", "warnings",
     ),
-    ("cargo", "test", "--locked"),
+    FULL_TEST,
     SCRIPT_TESTS,
     LANE_CHECK,
     AGENT_REFERENCE_CHECK,
@@ -97,10 +102,10 @@ def git(root: Path, *args: str) -> bytes:
     return done.stdout
 
 
-def changed_paths(root: Path, base: str) -> list[str]:
-    diff = git(root, "diff", "--name-only", "-z", base).split(b"\0")
+def changed_paths(root: Path, base: str, *, untracked: bool = True) -> list[str]:
+    diff = git(root, "diff", "--name-only", "--no-renames", "-z", base).split(b"\0")
     new = git(root, "ls-files", "--others", "--exclude-standard", "-z").split(b"\0")
-    return sorted({path.decode() for path in diff + new if path})
+    return sorted({path.decode() for path in diff + (new if untracked else []) if path})
 
 
 def default_base(root: Path) -> str:
@@ -197,30 +202,27 @@ def commit_plan(paths: list[str], root: Path) -> list[tuple[str, ...]]:
 
 
 def merge_plan(paths: list[str]) -> list[tuple[str, ...]]:
-    """The merge tier a candidate needs; a path no class names, or no path at all, is source."""
-    documents = scripts = False
+    """The plan of every class a candidate touches; a path no class names, or no path at all, is source."""
+    source = not paths
+    documents = False
     for path in paths:
-        if path.endswith(".md") or path.startswith(DOC_PREFIXES):
+        if path.startswith(DOC_PREFIXES) or (path.endswith(".md") and "/fixtures/" not in path):
             documents = True
-        elif path.startswith(".github/workflows/") or (
-            path.startswith("scripts/") and path.endswith(".py")
+        elif not (
+            path.startswith(".github/workflows/")
+            or (path.startswith("scripts/") and path.endswith(".py"))
         ):
-            scripts = True
-        else:
-            return list(MERGE)
-    if not paths:
-        return list(MERGE)
-    plan: list[tuple[str, ...]] = []
+            source = True
+    plan: list[tuple[str, ...]] = list(MERGE) if source else []
     if documents:
-        targets = [arg for test in DOC_TESTS for arg in ("--test", test)]
-        plan.append(("cargo", "test", "-p", "wizc", "--locked", *targets))
-        for crate, test in sorted({DOC_READERS[path] for path in paths if path in DOC_READERS}):
-            plan.append(("cargo", "test", "-p", crate, "--locked", "--test", test))
+        if not source:
+            targets = [arg for test in DOC_TESTS for arg in ("--test", test)]
+            plan.append(("cargo", "test", "-p", "wizc", "--locked", *targets))
+            for crate, test in sorted({DOC_READERS[path] for path in paths if path in DOC_READERS}):
+                plan.append(("cargo", "test", "-p", crate, "--locked", "--test", test))
         plan.extend(SITE)
-    if scripts:
-        plan.append(SCRIPT_TESTS)
-    plan.extend((LANE_CHECK, AGENT_REFERENCE_CHECK))
-    return plan
+    plan.extend((SCRIPT_TESTS, LANE_CHECK, AGENT_REFERENCE_CHECK))
+    return list(dict.fromkeys(plan))
 
 
 def tree_state(root: Path) -> str:
@@ -315,9 +317,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--report", type=Path, help="write a manifest.json into this directory")
     args = parser.parse_args(argv)
     try:
-        base = args.base or default_base(ROOT)
-        paths = changed_paths(ROOT, base)
-        plan = merge_plan(paths) if args.tier == "merge" else commit_plan(paths, ROOT)
+        base = git(ROOT, "rev-parse", args.base or default_base(ROOT)).decode().strip()
+        merging = args.tier == "merge"
+        paths = changed_paths(ROOT, base, untracked=not merging)
+        plan = merge_plan(paths) if merging else commit_plan(paths, ROOT)
+        scope = {"base": base, "changed_paths": paths}
+        if merging and FULL_TEST not in plan:
+            scope["kind"] = "merge-scoped"
         if args.dry_run:
             for argv in plan:
                 print(" ".join(argv))
@@ -329,7 +335,7 @@ def main(argv: list[str] | None = None) -> int:
             force=args.force,
             keep_going=args.keep_going,
             report=args.report,
-            scope={"base": base, "changed_paths": paths},
+            scope=scope,
         )
     except CheckError as error:
         print(error, file=sys.stderr)

@@ -4,6 +4,7 @@
 - Date: 2026-10-23
 - Amends: [ADR-0003](0003-value-semantics-inout.md) in the set of parameter modes, and [spec 12](../spec/12-resources.md) in what does not move a resource
 - Extends: [ADR-0145](0145-wir-m-states-every-move.md), whose `borrow` operand the new mode lowers to
+- Excepts: [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) under G-055: `read` is parameter syntax added after the syntax faucet closed, by owner decision with an accepted program
 
 ## Problem
 
@@ -58,12 +59,6 @@ The prelude queries whose receiver may hold a resource read that receiver: `len`
 `List`, `Deque` and `Map`; `contains_key` and `keys` on `Map`; `is_some` and `is_none` on
 `Option`; and `is_ok` and `is_err` on `Result`. Consuming operations remain by value.
 `read` is contextual before a parameter type and remains an ordinary name elsewhere.
-
-> **Citation note, 2026-10-31.** `read` is parameter syntax added after the syntax faucet
-> closed, so this record is the exception
-> [ADR-0136](0136-six-ergonomic-changes-close-the-syntax-faucet.md) and G-055 require: a
-> superseding owner decision with an accepted program. This note changes nothing this record
-> decides.
 
 ## Rejected
 

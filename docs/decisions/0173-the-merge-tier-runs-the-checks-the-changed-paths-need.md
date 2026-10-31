@@ -25,19 +25,20 @@ sense". `merge_plan` in `scripts/check.py` is the rule.
 ## Decision
 
 **The merge tier runs what the candidate's changed paths need, and any path it cannot classify
-runs the full suite.** The paths are those changed since the merge base with `main`, the set the
-commit tier already reads.
+runs the full suite.** The paths are the tracked ones changed since the merge base with `main`,
+both sides of a rename, and a candidate runs the plan of every class it touches.
 
 | Changed paths | What the merge tier runs |
 | --- | --- |
-| Markdown anywhere, `docs/`, `site/`, `skills/`, `examples/site/expected/`, `scripts/generate_agent_reference.mjs` | The documentation tests, the test target that reads a changed page where one does (`prelude`, `cli`), and the site workflow's blocking steps: the release `wzi`, example verification, formatting, `pnpm --dir site check`, the production build and the internal link check |
-| `scripts/*.py`, `.github/workflows/` | The script tests |
+| Markdown outside test fixtures, `docs/`, `site/`, `skills/`, `examples/site/expected/`, `scripts/generate_agent_reference.mjs` | The site workflow's blocking steps: the frozen install, the release `wzi`, example verification, formatting, `pnpm --dir site check`, the production build, the internal link check and the Worker bundle's dry run. When the full suite does not run, also the documentation tests and the test target that reads a changed page (`prelude`, `cli`) |
+| `scripts/*.py`, `.github/workflows/` | Only what every candidate runs |
 | Anything else, or no changed path | The full suite of [CONTRIBUTING.md](../../CONTRIBUTING.md#checks-run-in-tiers) |
-| Every candidate | The lane check and the agent reference check, which take seconds |
+| Every candidate | The script tests, the lane check and the agent reference check |
 
 The tier's other rules stand: it runs once, before `main` moves, and a failure blocks the merge.
-A report names its base and changed paths, so a scoped report is evidence for what it ran and
-nothing else; a declaration's Rust evidence stays a full run.
+A report names its base and changed paths, and a run without the full suite is labeled
+`merge-scoped`, so a declaration that cites it says what ran. A row whose acceptance needs Rust
+evidence cites a full run.
 
 ## Rejected
 
@@ -53,8 +54,8 @@ nothing else; a declaration's Rust evidence stays a full run.
 
 - **Memory, effects, authority, concurrency:** none. No Wizzy program changes meaning.
 - **Tooling:** `scripts/check.py` derives the merge plan from the changed paths and writes its
-  base and paths into the report. `.github/workflows/ci.yml` and `site.yml` still run on every
-  push, and a push to the laptop's `main` still starts the nightly tier.
+  base and paths into the report. `.github/workflows/ci.yml` and `site.yml` keep their triggers,
+  and a push to the laptop's `main` still starts the nightly tier.
 - **Native and component boundaries:** none.
 - **Self-hosting:** none.
 
@@ -66,8 +67,9 @@ created.
 
 ## Acceptance
 
-`test_the_merge_plan_follows_what_the_candidate_changes` in `scripts/test_check.py` holds the
-classes above, and `the_check_tiers_agree_with_their_record` in `crates/wizc/tests/law.rs` holds
+`test_the_merge_plan_follows_what_the_candidate_changes` and
+`test_a_rename_names_both_paths_and_the_merge_tier_reads_only_tracked_ones` in
+`scripts/test_check.py` hold the classes above, and `the_check_tiers_agree_with_their_record` in `crates/wizc/tests/law.rs` holds
 the tier section of `CONTRIBUTING.md` to name this record.
 
 ## Rationale

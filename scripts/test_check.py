@@ -133,17 +133,21 @@ class MergePlanTests(unittest.TestCase):
         self.assertIn(f"- run: {' '.join(self.WASM_CLIPPY)}\n", ci)
 
     def test_the_merge_plan_follows_what_the_candidate_changes(self):
+        build = ("pnpm", "--dir", "site", "build")
         full = list(check.MERGE)
         self.assertEqual(check.merge_plan([]), full)
-        self.assertEqual(check.merge_plan(["docs/writing.md", "crates/wizc/src/lib.rs"]), full)
         self.assertEqual(check.merge_plan(["examples/site/authority.wzi"]), full)
+        self.assertEqual(check.merge_plan(["crates/wizc/tests/fixtures/embedded/notes.md"]), full)
+        mixed = check.merge_plan(["docs/writing.md", "crates/wizc/src/lib.rs"])
+        self.assertIn(check.FULL_TEST, mixed)
+        self.assertIn(build, mixed)
         site = check.merge_plan(["site/src/pages/index.astro", "examples/site/expected/authority.txt"])
-        self.assertIn(("pnpm", "--dir", "site", "build"), site)
-        self.assertNotIn(("cargo", "test", "--locked"), site)
-        self.assertNotIn(check.SCRIPT_TESTS, site)
+        self.assertIn(build, site)
+        self.assertIn(check.SCRIPT_TESTS, site)
+        self.assertNotIn(check.FULL_TEST, site)
         scripts = check.merge_plan(["scripts/lanes.py"])
         self.assertIn(check.SCRIPT_TESTS, scripts)
-        self.assertNotIn(("pnpm", "--dir", "site", "check"), scripts)
+        self.assertNotIn(build, scripts)
 
     def test_the_toolchain_installs_the_target_the_merge_plan_needs(self):
         toolchain = tomllib.loads((self.ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))
@@ -218,6 +222,16 @@ class ExecuteTests(unittest.TestCase):
         manifest = json.loads((out / "manifest.json").read_text())
         self.assertIsNone(manifest["revision"])
         self.assertEqual(manifest["status"], "fail")
+
+    def test_a_rename_names_both_paths_and_the_merge_tier_reads_only_tracked_ones(self):
+        (self.root / "docs").mkdir()
+        subprocess.run(["git", "mv", "README.md", "docs/README.md"], cwd=self.root, check=True)
+        tree(self.root, "HANDOFF.md")
+        self.assertEqual(
+            check.changed_paths(self.root, "HEAD", untracked=False),
+            ["README.md", "docs/README.md"],
+        )
+        self.assertIn("HANDOFF.md", check.changed_paths(self.root, "HEAD"))
 
     def test_an_empty_plan_runs_nothing(self):
         self.assertEqual(self.execute(self.runner(), plan=()), 0)

@@ -55,7 +55,7 @@ run is its evidence.
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate, and the unit tests of the module being changed, for example `cargo test -p wizc --lib check::infer` | Seconds |
 | Commit | Every commit | `cargo fmt --all`; `cargo clippy -p <crate> --all-targets --locked -- -D warnings` for each touched crate; the touched modules' unit tests and the integration test files that cover the change or that its acceptance names, for example `cargo test -p wizc --test vm` | Minutes |
-| Merge | Once, before a lane's work merges to `main` | What the changed paths need: the full suite below for a source change; the documentation tests and the site workflow's checks for a documentation or site change; the script tests for a script or workflow change; the full suite for any other path | Minutes for a scoped run, about an hour for the full suite |
+| Merge | Once, before a lane's work merges to `main` | What the committed paths need: the full suite below for a source change or any path no class names; the site workflow's blocking steps for a documentation or site change, with the documentation tests when the full suite does not run; the script tests, the lane check and the agent reference check every time | Minutes for a scoped run, about an hour for the full suite |
 | Nightly | Unattended on the Linux runner | The scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, AddressSanitizer, and soak, plus coverage | Overnight |
 
 The full suite, from the repository root:
