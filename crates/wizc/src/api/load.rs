@@ -54,7 +54,7 @@ impl Session {
         request: &CompilerRequest,
         entry: &Path,
     ) -> Result<Self, CompilerError> {
-        Self::open_with_sources_with_request(request, entry, &[])
+        Self::open_from_sources_with_request(request, entry, &[])
     }
 
     /// Opens a program with editor-held source taking precedence over disk.
@@ -62,10 +62,10 @@ impl Session {
         entry: &Path,
         sources: &[(String, String)],
     ) -> Result<Self, CompilerError> {
-        publish_default(|request| Self::open_with_sources_with_request(request, entry, sources))
+        publish_default(|request| Self::open_from_sources_with_request(request, entry, sources))
     }
 
-    pub fn open_with_sources_with_request(
+    pub fn open_from_sources_with_request(
         request: &CompilerRequest,
         entry: &Path,
         sources: &[(String, String)],
@@ -90,12 +90,12 @@ impl Session {
         sources: &[(String, String)],
     ) -> Result<Self, CompilerError> {
         publish_default(|request| {
-            Self::open_confined_with_sources_with_request(request, root, entry, sources)
+            Self::open_confined_from_sources_with_request(request, root, entry, sources)
         })
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub fn open_confined_with_sources_with_request(
+    pub fn open_confined_from_sources_with_request(
         request: &CompilerRequest,
         root: &project::ConfinedSourceRoot,
         entry: &Path,
@@ -123,7 +123,7 @@ impl Session {
         request: &CompilerRequest,
         root: &Path,
     ) -> Result<Self, CompilerError> {
-        Self::open_project_with_sources_with_request(request, root, &[])
+        Self::open_project_from_sources_with_request(request, root, &[])
     }
 
     /// Opens a project with editor-held source taking precedence over disk.
@@ -132,11 +132,11 @@ impl Session {
         sources: &[(String, String)],
     ) -> Result<Self, CompilerError> {
         publish_default(|request| {
-            Self::open_project_with_sources_with_request(request, root, sources)
+            Self::open_project_from_sources_with_request(request, root, sources)
         })
     }
 
-    pub fn open_project_with_sources_with_request(
+    pub fn open_project_from_sources_with_request(
         request: &CompilerRequest,
         root: &Path,
         sources: &[(String, String)],
@@ -145,7 +145,7 @@ impl Session {
     }
 
     #[doc(hidden)]
-    pub fn open_project_recoverable_with_sources_with_request(
+    pub fn open_project_recoverable_from_sources_with_request(
         request: &CompilerRequest,
         root: &Path,
         sources: &[(String, String)],
@@ -161,12 +161,12 @@ impl Session {
         sources: &[(String, String)],
     ) -> Result<Self, CompilerError> {
         publish_default(|request| {
-            Self::open_project_confined_with_sources_with_request(request, confined, root, sources)
+            Self::open_project_confined_from_sources_with_request(request, confined, root, sources)
         })
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub fn open_project_confined_with_sources_with_request(
+    pub fn open_project_confined_from_sources_with_request(
         request: &CompilerRequest,
         confined: &project::ConfinedSourceRoot,
         root: &Path,

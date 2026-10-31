@@ -78,7 +78,7 @@ fn recoverable_duplicate(
     root: &std::path::Path,
     sources: &[(String, String)],
 ) -> CompilerError {
-    Session::open_project_recoverable_with_sources_with_request(request, root, sources)
+    Session::open_project_recoverable_from_sources_with_request(request, root, sources)
         .expect_err("duplicate project is refused")
 }
 
@@ -472,7 +472,7 @@ fn recoverable_duplicate_project_retirement_has_exact_abnormal_boundaries() {
 
     let terminal = CompilerRequest::new(CompilerProfile::default());
     let terminal_error =
-        Session::open_project_with_sources_with_request(&terminal, &root, &sources)
+        Session::open_project_from_sources_with_request(&terminal, &root, &sources)
             .expect_err("ordinary duplicate is refused");
     assert!(matches!(terminal_error, CompilerError::Load(_)));
     assert_eq!(sources, unchanged);

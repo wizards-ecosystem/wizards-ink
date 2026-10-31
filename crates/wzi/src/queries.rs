@@ -1040,20 +1040,20 @@ impl ProgramTarget {
         match self {
             Self::File(file) => match confined {
                 Some(root) => {
-                    Session::open_confined_with_sources_with_request(request, root, file, sources)
+                    Session::open_confined_from_sources_with_request(request, root, file, sources)
                 }
-                None => Session::open_with_sources_with_request(request, file, sources),
+                None => Session::open_from_sources_with_request(request, file, sources),
             },
             Self::Project(project) => match confined {
-                Some(root) => Session::open_project_confined_with_sources_with_request(
+                Some(root) => Session::open_project_confined_from_sources_with_request(
                     request, root, project, sources,
                 ),
                 None if failure == ProjectLoadFailure::Recover => {
-                    Session::open_project_recoverable_with_sources_with_request(
+                    Session::open_project_recoverable_from_sources_with_request(
                         request, project, sources,
                     )
                 }
-                None => Session::open_project_with_sources_with_request(request, project, sources),
+                None => Session::open_project_from_sources_with_request(request, project, sources),
             },
             Self::Virtual(file) => {
                 let mut found = None;
