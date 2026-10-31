@@ -234,8 +234,6 @@ fn labelled_first_arguments_resolve_only_plain_name_overloads() {
     );
 }
 
-// ---- bindings and mutation ----
-
 #[test]
 fn let_is_immutable() {
     assert_code(
@@ -346,8 +344,6 @@ fn same_scope_shadowing_rejected() {
     ));
 }
 
-// ---- numerics and operators ----
-
 #[test]
 fn int_float_never_mix() {
     assert_code(
@@ -398,8 +394,6 @@ fn or_else_needs_option() {
     ));
 }
 
-// ---- statements ----
-
 #[test]
 fn unused_results_are_errors() {
     assert_code(
@@ -432,8 +426,6 @@ fn if_as_value_needs_else() {
         "fixtures/embedded/programs/check/if_as_value_needs_else-02.wzi"
     ));
 }
-
-// ---- calls: labels, defaults, inout ----
 
 #[test]
 fn wrong_label_rejected() {
@@ -703,8 +695,6 @@ fn exclusive_projections_stay_held_through_two_phase_calls() {
         "fixtures/embedded/programs/check/arguments_evaluate_before_exclusive_access_begins-12.wzi"
     ));
 }
-
-// ---- structs and enums ----
 
 #[test]
 fn struct_construction_needs_all_labels() {
@@ -1068,8 +1058,6 @@ fn stored_callables_have_only_their_structural_interface() {
     assert_code(diagnostics, "arity");
 }
 
-// ---- match ----
-
 #[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
@@ -1135,8 +1123,6 @@ fn struct_patterns_check_fields() {
         "missing-fields",
     );
 }
-
-// ---- errors and try ----
 
 #[test]
 fn try_needs_result_return() {
@@ -1207,8 +1193,6 @@ fn a_try_with_nothing_after_it_is_ordinary() {
     }
 }
 
-// ---- UFCS ----
-
 #[test]
 fn ufcs_dot_and_free_form_agree() {
     assert_clean(include_str!(
@@ -1234,8 +1218,6 @@ fn inout_first_param_dot_callable() {
     );
 }
 
-// ---- optional chaining ----
-
 #[test]
 fn optional_chaining_flattens() {
     let s = include_str!("fixtures/embedded/programs/check/optional_chaining_flattens-01.wzi");
@@ -1250,8 +1232,6 @@ fn optional_chaining_flattens() {
         "type-mismatch",
     );
 }
-
-// ---- closures ----
 
 #[test]
 fn closure_params_infer_from_context() {
@@ -1374,8 +1354,6 @@ fn fn_params_do_not_escape() {
     ));
 }
 
-// ---- collections ----
-
 #[test]
 fn map_keys_restricted() {
     assert_code(
@@ -1455,8 +1433,6 @@ fn string_positions_are_not_assignable() {
     }
 }
 
-// ---- consts ----
-
 #[test]
 fn const_cycle_rejected() {
     assert_code(
@@ -1475,8 +1451,6 @@ fn const_must_be_compile_time() {
         "fixtures/embedded/programs/check/const_must_be_compile_time-02.wzi"
     ));
 }
-
-// ---- modules ----
 
 #[test]
 fn std_imports_resolve() {
@@ -1675,8 +1649,6 @@ fn main_signature_validated() {
     );
 }
 
-// ---- structs: Point.x style misuse ----
-
 #[test]
 fn enum_needs_variant_construction() {
     assert_code(
@@ -1722,8 +1694,6 @@ fn a_jump_fits_where_a_value_is_wanted() {
         "fixtures/embedded/programs/check/a_jump_fits_where_a_value_is_wanted-02.wzi"
     ));
 }
-
-// ---- signed literals in patterns ----
 
 /// `Int` is signed, so a pattern can name a negative one.
 ///
@@ -1786,8 +1756,6 @@ fn an_out_of_range_pattern_literal_is_reported_once() {
         "and no complaint about arms that a marked pattern makes look wrong"
     );
 }
-
-// ---- literals ----
 
 /// Literal ranges are decided during lowering, before anything is typed, so
 /// these read the diagnostics [check_codes] insists are absent.

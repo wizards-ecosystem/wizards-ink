@@ -1327,8 +1327,6 @@ fn return_exits_a_test_body_on_both_backends() {
     assert_eq!(walked.tests, compiled.tests);
 }
 
-// ---- semantics probes, run through both backends ----
-
 #[test]
 fn callable_fields_and_optional_short_circuit_agree() {
     let source = include_str!(

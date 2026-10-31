@@ -831,8 +831,6 @@ impl Session {
         Ok(shown.into_inner())
     }
 
-    // ---- diagnostics ----
-
     /// Syntax and semantic diagnostics in module and source order.
     pub fn diagnostics(&self) -> Result<Vec<FileDiagnostic>, CompilerError> {
         self.view().diagnostics()
@@ -844,8 +842,6 @@ impl Session {
     ) -> Result<Vec<FileDiagnostic>, CompilerError> {
         self.view().diagnostics_with_request(request)
     }
-
-    // ---- positions ----
 
     /// A line and column as a person counts them, turned into the byte
     /// offset everything here uses.
@@ -903,8 +899,6 @@ impl Session {
     pub fn at_utf16(&self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
         self.view().at_utf16(file, offset)
     }
-
-    // ---- the queries ----
 
     /// The type of the expression at a position: what a hover shows, and what
     /// an agent asks before writing the next token.

@@ -97,8 +97,6 @@ fn run_panics(source: &str) -> String {
     }
 }
 
-// ---- the acceptance corpus ----
-
 /// Every `.wzi` in one example directory, sorted.
 fn corpus(version: &str) -> Vec<std::path::PathBuf> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -212,8 +210,6 @@ fn v03_example_test_blocks_all_pass() {
     assert!(corpus_test_blocks("v0.3") >= 1);
 }
 
-// ---- semantics probes beyond the corpus ----
-
 #[test]
 fn ordinary_arguments_snapshot_before_later_inout_and_callback_mutation() {
     for source in [
@@ -280,8 +276,6 @@ fn project_modules_run_qualified() {
     result.expect("runs clean");
     assert_eq!(out, "5.0 0.0\n");
 }
-
-// ---- panics: traps are real and carry positions ----
 
 #[test]
 fn int_overflow_traps() {

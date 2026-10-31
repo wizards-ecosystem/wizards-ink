@@ -365,8 +365,6 @@ struct Compiler<'a> {
 }
 
 impl<'a> Compiler<'a> {
-    // ---- plumbing ----
-
     fn reserve(&mut self, name: String, module: ModuleId, span: Span) -> BodyId {
         self.program.bodies.push(Body {
             failure_metadata: None,
@@ -934,8 +932,6 @@ impl<'a> Compiler<'a> {
         self.note_ownership(dst, ownership);
     }
 
-    // ---- bodies ----
-
     fn compile_pending(&mut self, job: Pending) {
         match job {
             Pending::Fn { id, fn_id, copy } => {
@@ -1355,8 +1351,6 @@ impl<'a> Compiler<'a> {
     fn copy_bounds(&self, copy_variant: Option<FnId>) -> Option<&'a [TraitSet]> {
         copy_variant.and_then(|function| self.checked.copy_bounds(function))
     }
-
-    // ---- expressions ----
 
     fn move_into(&mut self, dst: Reg, src: Reg, span: Span) {
         if dst != src {

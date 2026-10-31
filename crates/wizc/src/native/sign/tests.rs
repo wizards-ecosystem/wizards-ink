@@ -139,8 +139,6 @@ pub(super) fn loop_review() -> Program {
     )
 }
 
-// ---- the concrete oracle ----
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Slot {
     Uninit,
@@ -380,12 +378,6 @@ pub(super) fn step(op: Op, machine: &mut Machine) -> Result<Option<(Reg, Reg, u3
     Ok(None)
 }
 
-// ---- range guards ----
-
 pub(super) fn guards(program: &Program) -> RangeGuards {
     RangeGuards::analyze(&program.bodies[0], program)
 }
-
-// ---- compiled loop forms ----
-
-// ---- native execution ----

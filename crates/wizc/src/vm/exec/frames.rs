@@ -11,8 +11,6 @@ use crate::vm::code::{BodyId, Reg, Root};
 use super::{Frame, MainState, Ret, Site, Slot, Trap, Vm};
 
 impl Vm<'_> {
-    // ---- frames ----
-
     pub(super) fn push_frame(
         &mut self,
         body: BodyId,

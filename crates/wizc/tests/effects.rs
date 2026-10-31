@@ -105,8 +105,6 @@ fn the_full_capture_summary_keeps_behavior_unknown_and_provenance() {
     assert!(shown.get("effects").is_none());
 }
 
-// ---- the contract ----
-
 #[test]
 fn a_bare_signature_proves_authority_freedom() {
     clean(include_str!(
@@ -278,8 +276,6 @@ fn public_authority_transitions_separate_ceilings_from_exercise() {
     }
 }
 
-// ---- higher-order functions are effect-polymorphic, silently ----
-
 #[test]
 fn a_higher_order_caller_absorbs_its_callbacks_effects() {
     // `map` says nothing about effects; the caller pays for the closure it passes.
@@ -329,8 +325,6 @@ fn effects_flow_through_two_levels_of_forwarding() {
     clean(source);
 }
 
-// ---- the rank-1 boundary ----
-
 #[test]
 fn an_effectful_function_value_may_not_escape() {
     assert!(
@@ -374,8 +368,6 @@ fn a_local_closure_carries_its_effects_to_its_call_site() {
             .contains(&"missing-effect")
     );
 }
-
-// ---- rows in function types ----
 
 const HANDLERS: &str = include_str!("fixtures/embedded/programs/effects/handlers-01.wzi");
 
@@ -753,8 +745,6 @@ fn a_public_function_is_kept_under_its_ceiling() {
     );
 }
 
-// ---- declaring effects ----
-
 #[test]
 fn a_module_may_declare_its_own_effect() {
     // The compiler has no built-in effect list; `ai` is as real as `io`.
@@ -806,8 +796,6 @@ fn an_undeclared_effect_name_is_an_error() {
     );
 }
 
-// ---- recursion, consts, and tests ----
-
 #[test]
 fn recursion_reaches_a_fixpoint() {
     clean(include_str!(
@@ -848,8 +836,6 @@ fn test_blocks_need_no_clause() {
     ));
 }
 
-// ---- the corpus stays honest ----
-
 #[test]
 fn the_v01_corpus_is_effect_honest() {
     corpus_is_effect_honest("v0.1");
@@ -886,8 +872,6 @@ fn corpus_is_effect_honest(version: &str) {
         );
     }
 }
-
-// ---- every defect the effect-system audit found, kept as a test ----
 
 /// The audit's headline hole: a slot assigned *after* it is read still counts.
 /// A single source-order walk called this `main` pure, and running it printed
@@ -1173,8 +1157,6 @@ fn the_fixpoint_is_not_quadratic_in_call_depth() {
         "work at 1, 300 and 600 levels: {base}, {shallow}, {deep}"
     );
 }
-
-// ---- authority across the resolution paths that moved ----
 
 fn check_project(modules: &[(&str, &str)]) -> Checked {
     let loaded: Vec<_> = modules

@@ -194,8 +194,6 @@ impl<'a> Interp<'a> {
         }))
     }
 
-    // ---- entry points ----
-
     pub fn call_named_fn(&mut self, id: FnId) -> Flow<Value> {
         self.call_named_fn_with(id, Vec::new())
     }
@@ -292,8 +290,6 @@ impl<'a> Interp<'a> {
         }
     }
 
-    // ---- frames ----
-
     /// A frame for a body the checker walked, sized by what it found there.
     fn new_frame(&self, module: ModuleId, body: ExprId) -> Frame {
         // Every body the checker walks is recorded, so a missing one is not a
@@ -386,8 +382,6 @@ impl<'a> Interp<'a> {
         }
     }
 
-    // ---- constants ----
-
     fn const_value(&mut self, id: ConstId) -> Flow<Value> {
         if let Some(value) = &self.consts[id.0 as usize] {
             return Ok(value.clone());
@@ -466,8 +460,6 @@ impl<'a> Interp<'a> {
             .clone())
     }
 
-    // ---- expressions ----
-
     fn eval_expr(&mut self, frame: &mut Frame, expr: ExprId) -> Flow<Value> {
         machine::evaluate(self, frame, expr)
     }
@@ -517,8 +509,6 @@ impl<'a> Interp<'a> {
             }
         }
     }
-
-    // ---- calls ----
 
     /// Calls a function value: closure, named function, constructor, builtin.
     fn make_closure(&mut self, frame: &Frame, expr: ExprId) -> Value {
@@ -575,8 +565,6 @@ impl<'a> Interp<'a> {
         }))
     }
 
-    // ---- option plumbing ----
-
     fn none_value(&self) -> Value {
         Value::Enum {
             id: self.world().option,
@@ -624,8 +612,6 @@ impl<'a> Interp<'a> {
             self.some_value(value)
         }
     }
-
-    // ---- operators ----
 
     pub(crate) fn apply_binop(
         &self,
@@ -709,8 +695,6 @@ impl<'a> Interp<'a> {
         })
     }
 
-    // ---- indexing ----
-
     fn slice_bounds(
         &self,
         range: &Value,
@@ -721,8 +705,6 @@ impl<'a> Interp<'a> {
         range_slice_bounds(range, self.world().range, len)
             .map_err(|message| self.panic_at(module, span, message))
     }
-
-    // ---- patterns ----
 
     fn initialize_wildcards(&mut self, frame: &mut Frame, pat: PatId) {
         let module = frame.module;
@@ -805,8 +787,6 @@ impl<'a> Interp<'a> {
             },
         }
     }
-
-    // ---- blocks and statements ----
 
     /// The resources inside fields a terminal `..` omits: binding transfers
     /// every other part, so these are abandoned when the pattern binds.

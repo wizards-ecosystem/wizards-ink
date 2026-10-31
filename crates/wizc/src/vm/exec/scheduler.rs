@@ -11,8 +11,6 @@ use super::{
 };
 
 impl Vm<'_> {
-    // ---- the loop ----
-
     /// Runs one body as the program's first green thread, and keeps the
     /// scheduler turning until that thread is done.
     pub(super) fn run_root(&mut self, body: BodyId, args: Vec<Value>) -> Trap<Value> {
@@ -115,8 +113,6 @@ impl Vm<'_> {
             }
         }
     }
-
-    // ---- green threads ----
 
     pub(super) fn task(&self, id: usize) -> &Task {
         self.tasks[id].as_ref().expect("a live thread")

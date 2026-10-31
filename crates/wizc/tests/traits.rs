@@ -70,8 +70,6 @@ fn run(source: &str) -> String {
     .expect("no panic")
 }
 
-// ---- Show ----
-
 #[test]
 fn interpolation_needs_a_text_form() {
     clean(include_str!(
@@ -101,8 +99,6 @@ fn a_generic_needs_a_show_bound_to_interpolate() {
     ));
 }
 
-// ---- Eq ----
-
 #[test]
 fn equality_is_structural_and_derived() {
     clean(include_str!(
@@ -127,8 +123,6 @@ fn an_ord_bound_induces_eq() {
         "fixtures/embedded/programs/traits/an_ord_bound_induces_eq-01.wzi"
     ));
 }
-
-// ---- Ord ----
 
 #[test]
 fn ordering_covers_every_structural_type() {
@@ -201,8 +195,6 @@ fn desc_traits_follow_the_payload() {
     );
 }
 
-// ---- Hash ----
-
 #[test]
 fn any_hashable_type_is_a_map_key() {
     assert_eq!(
@@ -263,8 +255,6 @@ fn map_keys_ignore_insertion_order() {
         "same\n"
     );
 }
-
-// ---- bounds at the call site ----
 
 #[test]
 fn a_bound_is_checked_where_the_generic_is_used() {
@@ -349,8 +339,6 @@ fn recursive_derivation_tracks_transformed_arguments_without_expanding_them() {
     ));
 }
 
-// ---- identity-free data ----
-
 #[test]
 fn data_is_a_public_structural_bound() {
     clean(include_str!(
@@ -400,8 +388,6 @@ fn an_unknown_trait_name_is_an_error() {
         "unknown-trait",
     );
 }
-
-// ---- explicit interfaces (ADR-0133) ----
 
 /// `interface` and `conform` are keywords, and a program that uses either as a
 /// name is told which record took the word.
@@ -1921,8 +1907,6 @@ fn one_conformance_per_pair_per_package_graph() {
         );
     }
 }
-
-// ---- crossing between tasks (ADR-0132) ----
 
 fn messages(source: &str) -> Vec<String> {
     let modules = project::with_prelude(vec![

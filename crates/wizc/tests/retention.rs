@@ -70,8 +70,6 @@ fn live_bytes() -> usize {
     LIVE.load(Ordering::Relaxed)
 }
 
-// ---- the project under edit ----
-
 /// Small modules on purpose: this measures what a session retains per
 /// operation, not how long one check takes. A one-token edit re-checks the
 /// whole program today, so every function here is one the gate pays for.
@@ -183,8 +181,6 @@ impl Project {
         source
     }
 }
-
-// ---- sampling ----
 
 #[derive(Clone, Copy)]
 struct Sample {
@@ -729,8 +725,6 @@ fn measure(
     }
 }
 
-// ---- workloads ----
-
 fn alternating_edits(project: &Project, cycles: usize) -> Measurement {
     let mut session = project.session();
     let file = project.file(&session, 0);
@@ -1022,8 +1016,6 @@ fn session_cycles(project: &Project, cycles: usize) -> Measurement {
         drop(session);
     })
 }
-
-// ---- the gate ----
 
 fn soak() -> bool {
     std::env::var_os("WIZZY_RETENTION_SOAK").is_some_and(|value| value != "0")

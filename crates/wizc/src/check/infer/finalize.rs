@@ -275,8 +275,6 @@ impl Checker<'_> {
         Ok(best.map(|(_, name)| name))
     }
 
-    // ---- expressions ----
-
     pub(super) fn require(
         &mut self,
         ty: &Ty,

@@ -213,7 +213,6 @@ pub struct Numeric {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Op {
-    // ---- literals and moves ----
     Int(Reg, i64),
     Float(Reg, f64),
     /// `dst`, index into the number pool.
@@ -232,12 +231,10 @@ pub enum Op {
     VariantRef(Reg, EnumId, u32),
     ConstRef(Reg, ConstId),
 
-    // ---- bindings ----
     /// Reads a binding, following a cell or a capture.
     Load(Reg, Operand),
     /// Writes a binding, through a cell when the slot has one.
     Store(Place, Operand),
-    // ---- arithmetic, chosen by static type ----
     AddInt(Reg, Reg, Reg),
     SubInt(Reg, Reg, Reg),
     MulInt(Reg, Reg, Reg),
@@ -265,7 +262,6 @@ pub enum Op {
     Gt(Reg, Reg, Reg),
     Ge(Reg, Reg, Reg),
 
-    // ---- control ----
     Jump(u32),
     JumpIfFalse(Reg, u32),
     JumpIfTrue(Reg, u32),
@@ -277,7 +273,6 @@ pub enum Op {
     /// Structurally closes one reverse-lexical scope plan.
     Cleanup(Reg, u32),
 
-    // ---- aggregates ----
     /// `dst`, first register of the run, how many.
     List(Reg, Reg, u32),
     Tuple(Reg, Reg, u32),
@@ -288,7 +283,6 @@ pub enum Op {
     /// `dst`, body, index into the capture table.
     Closure(Reg, BodyId, u32),
 
-    // ---- projection ----
     /// `dst`, base register, index into the path table. A missing map key
     /// reads as `None`: this is `m[k]` as an expression.
     ReadPath(Reg, Operand),
@@ -303,20 +297,17 @@ pub enum Op {
     CheckPlace(Root, u32),
     Decompose(Reg, Operand, u32),
 
-    // ---- calls ----
     /// `dst`, callee, first argument register, count, index into the
     /// writeback table (`0` is the empty entry).
     Call(Reg, Callee, Reg, u32, u32),
     /// A default argument, compiled as its own body in the callee's module.
     CallDefault(Reg, BodyId),
 
-    // ---- strings ----
     /// `dst`, first part register, count: parts render in display form.
     Concat(Reg, Reg, u32),
     /// `dst`, source, index into the format-spec table.
     Format(Reg, Reg, u32),
 
-    // ---- enums, iteration, and traps ----
     /// `dst` is true when `src` is that variant.
     IsVariant(Reg, Reg, EnumId, u32),
     Some(Reg, Operand),
@@ -333,7 +324,6 @@ pub enum Op {
     /// operand, so no instruction ever reaches it.
     Unreachable,
 
-    // ---- structured concurrency ----
     /// Starts the thunk in `src` on a new green thread, attached to the
     /// innermost open scope.
     Spawn(Reg, Reg),

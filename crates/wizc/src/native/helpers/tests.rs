@@ -105,8 +105,6 @@ pub(super) fn profile(limit: u32) -> ExecutionProfile {
     .expect("a portable profile")
 }
 
-// The helpers' safe forms, each over an exclusive borrow of a live state.
-
 pub(super) fn construct_tree_at(
     state: &mut NativeState,
     registers: *mut i64,

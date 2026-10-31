@@ -87,8 +87,6 @@ fn v01_examples_lower_clean() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// ---- the v0.2 and v0.3 corpora ----
-
 fn parse_failures(version: &str) -> Vec<String> {
     let mut failures = Vec::new();
     for path in corpus(version) {

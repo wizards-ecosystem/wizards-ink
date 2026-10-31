@@ -571,8 +571,6 @@ impl<'s> Parser<'s, '_, '_> {
         Ok(())
     }
 
-    // ---- module and items ----
-
     fn module(&mut self) -> Result<(), CompilerError> {
         let m = self.open()?;
         loop {

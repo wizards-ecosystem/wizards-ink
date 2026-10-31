@@ -13,8 +13,6 @@ use crate::vm::code::{
 use super::{Cleanup, CleanupAfter, DeliveryTarget, Invocation, Ret, Site, Slot, Trap, Vm};
 
 impl Vm<'_> {
-    // ---- calls ----
-
     fn retained_call_args(
         &self,
         frame: usize,

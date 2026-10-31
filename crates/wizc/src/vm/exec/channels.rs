@@ -13,8 +13,6 @@ use super::calls::blocking;
 use super::{DeliveryTarget, Site, TaskResume, Trap, Vm, WaitReason, WaitToken};
 
 impl Vm<'_> {
-    // ---- the scheduling builtins ----
-
     /// `Some` when the builtin is a scheduling primitive: the machine runs
     /// those itself, because only the machine can park the caller. `Ok(None)`
     /// inside means the thread parked and the instruction will run again.

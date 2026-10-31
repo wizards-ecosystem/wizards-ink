@@ -228,8 +228,6 @@ struct Builder<'a> {
 }
 
 impl<'a> Builder<'a> {
-    // ---- raw token plumbing ----
-
     fn kind(&self, index: usize) -> T {
         self.lexed.tokens[index].kind
     }
@@ -575,8 +573,6 @@ impl<'a> Builder<'a> {
     ) -> FResult<Buffer<Piece>> {
         self.walk_sequence(elements, emit, blank_between, tail_flag)
     }
-
-    // ---- module and items ----
 
     fn module(&mut self) -> FResult<DocId> {
         Ok({
@@ -1252,8 +1248,6 @@ impl<'a> Builder<'a> {
         })
     }
 
-    // ---- blocks and statements ----
-
     /// `head` + `{ ... }` where the braced part holds a newline-separated
     /// sequence (struct fields, enum variants, requirements, or a conformance's
     /// functions, which take the blank line items take).
@@ -1323,8 +1317,6 @@ impl<'a> Builder<'a> {
             }
         }
     }
-
-    // ---- expressions ----
 
     fn expr(&mut self, node: NodeId, stmt_pos: bool) -> FResult<DocId> {
         self.walk(node, walk::Emit::Expr(stmt_pos))
@@ -1415,8 +1407,6 @@ impl<'a> Builder<'a> {
         Ok(false)
     }
 
-    // ---- types ----
-
     fn type_ref(&mut self, node: NodeId) -> FResult<DocId> {
         self.walk(node, walk::Emit::Type)
     }
@@ -1450,8 +1440,6 @@ impl<'a> Builder<'a> {
         }
         Ok(false)
     }
-
-    // ---- shared delimiter machinery ----
 
     /// Splits a delimited node into its opening token, closing token, and
     /// element nodes; separator commas stay in the token stream for `comma_list`.

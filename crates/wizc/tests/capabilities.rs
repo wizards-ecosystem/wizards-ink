@@ -70,8 +70,6 @@ const CARRIED: &str = include_str!(
     "fixtures/embedded/programs/capabilities/a_root_capability_is_carried_but_never_opened-01.wzi"
 );
 
-// ---- the entry ABI ----
-
 #[test]
 fn the_entry_takes_nothing_or_the_root_capability() {
     for (source, abi) in [
@@ -120,8 +118,6 @@ fn every_other_entry_signature_is_refused() {
         );
     }
 }
-
-// ---- what opacity seals ----
 
 #[test]
 fn a_root_capability_is_carried_but_never_opened() {
@@ -240,8 +236,6 @@ fn a_launch_grants_least_authority() {
         "an authority-free entry gets nothing even unflagged"
     );
 }
-
-// ---- what the backends do with it ----
 
 const PRINTS_THROUGH_THE_ROOT: &str = include_str!(
     "fixtures/embedded/programs/capabilities/native_execution_carries_the_root_capability-01.wzi"

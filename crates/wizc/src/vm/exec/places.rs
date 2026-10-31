@@ -6,8 +6,6 @@ use crate::vm::code::{Place, Proj, Reg, Root};
 use super::{Site, Slot, Trap, Vm, WriteFailure};
 
 impl Vm<'_> {
-    // ---- projection ----
-
     pub(super) fn validate_place(
         &mut self,
         frame: usize,
