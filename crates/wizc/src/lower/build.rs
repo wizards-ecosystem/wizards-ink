@@ -93,7 +93,7 @@ impl Children<'_, '_, '_> {
     }
 }
 
-impl<'s, 'm, 'db> Lowerer<'s, 'm, 'db> {
+impl<'m, 'db> Lowerer<'_, 'm, 'db> {
     pub(super) fn children(&self, node: NodeId) -> Result<Children<'_, 'm, 'db>, CompilerError> {
         self.meter.work(1)?;
         Ok(Children {

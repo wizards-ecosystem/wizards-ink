@@ -13,7 +13,7 @@ pub(super) enum BoundType<'a> {
     Conflict,
 }
 
-impl<'a> Checker<'a, '_> {
+impl Checker<'_, '_> {
     pub(super) fn assignment_place(
         &mut self,
         module: ModuleId,

@@ -11,7 +11,7 @@ use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, copy_owned_text, push_prepaid, text_eq,
 };
 
-impl<'session, 'request> Projection<'session, 'request> {
+impl Projection<'_, '_> {
     fn function_ty<'a>(
         &self,
         params: impl IntoIterator<Item = &'a Ty>,

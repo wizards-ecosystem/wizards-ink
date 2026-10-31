@@ -48,7 +48,7 @@ fn suspended_transactions_restore_all_state_after_early_completion_and_unwind() 
     }
 }
 
-fn nested_probe<'a>(walk: &mut Walk<'a>, depth: usize) {
+fn nested_probe(walk: &mut Walk<'_>, depth: usize) {
     if depth == 0 {
         walk.next(|checker, _| {
             checker.mark_used(0, 0).unwrap();

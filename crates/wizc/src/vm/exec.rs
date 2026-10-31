@@ -2381,7 +2381,7 @@ impl<'a> Vm<'a> {
     }
 }
 
-impl<'a> Host for Vm<'a> {
+impl Host for Vm<'_> {
     fn world(&self) -> &world::World {
         &self.checked.world
     }

@@ -1,7 +1,7 @@
 use super::walk::*;
 use super::*;
 
-impl<'a> Builder<'a> {
+impl Builder<'_> {
     pub(super) fn emit_delimited(
         &mut self,
         node: NodeId,

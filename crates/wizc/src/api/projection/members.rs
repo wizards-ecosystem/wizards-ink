@@ -25,7 +25,7 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-impl<'session, 'request> Projection<'session, 'request> {
+impl Projection<'_, '_> {
     pub(super) fn widening(&self, index: usize, offset: u32) -> Result<Vec<ExprId>, CompilerError> {
         let meter = self.meter();
         let module = &self.session.modules[index].lowered.module;

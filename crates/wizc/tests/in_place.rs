@@ -25,7 +25,7 @@ fn session(source: &str) -> Session {
     session
 }
 
-fn units<'a>(session: &'a Session) -> Vec<wizc::interp::ModuleUnit<'a>> {
+fn units(session: &Session) -> Vec<wizc::interp::ModuleUnit<'_>> {
     session.modules.iter().map(|m| m.unit()).collect()
 }
 

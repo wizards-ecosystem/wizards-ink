@@ -669,9 +669,9 @@ fn moved_exact(
     Ok(false)
 }
 
-fn forward_path<'a>(
+fn forward_path(
     budget: &dyn Budget,
-    workspace: &mut Workspace<'a>,
+    workspace: &mut Workspace<'_>,
     mut reverse: PathId,
 ) -> Result<PathId, CompilerError> {
     let mut path = None;

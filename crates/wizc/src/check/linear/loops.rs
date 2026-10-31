@@ -58,7 +58,7 @@ pub(super) struct LoopExits<'a> {
     pub(super) continues: StateList<'a>,
 }
 
-impl<'a> LoopExits<'a> {
+impl LoopExits<'_> {
     fn new(budget: &dyn Budget) -> Result<Self> {
         Ok(Self {
             breaks: StateList::new(budget)?,

@@ -1,7 +1,7 @@
 use super::*;
 use crate::vm::code::{Mode as OperandMode, Operand, Root};
 
-impl<'a> Compiler<'a> {
+impl Compiler<'_> {
     pub(super) fn expr_inner(&mut self, expr: ExprId, dst: Reg) {
         let module = self.module();
         let diverging =

@@ -127,9 +127,9 @@ enum SarifSources<'a> {
 }
 
 impl<'source> SarifSources<'source> {
-    fn prepare<'request>(
+    fn prepare(
         self,
-        prepared: &mut Preparation<'source, 'request>,
+        prepared: &mut Preparation<'source, '_>,
         after: &mut dyn FnMut(PreparationEvent) -> Result<(), CompilerError>,
     ) -> Result<(), CompilerError> {
         match self {
@@ -357,11 +357,11 @@ impl PreparedReport {
         })
     }
 
-    fn into_owned<'request>(
+    fn into_owned(
         self,
-        request: &'request CompilerRequest,
+        request: &CompilerRequest,
         found: Vec<FileDiagnostic>,
-    ) -> Result<OwnedSarifReport<'request>, CompilerError> {
+    ) -> Result<OwnedSarifReport<'_>, CompilerError> {
         admit_aggregate_owner(request.control())?;
         retire_aggregate_owner(request.control())?;
         Ok(OwnedSarifReport {

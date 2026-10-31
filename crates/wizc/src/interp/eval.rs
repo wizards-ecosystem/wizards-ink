@@ -1312,7 +1312,7 @@ pub fn fresh_seed() -> u64 {
 }
 
 /// The tree-walker as a builtin host, so both backends share one `print`.
-impl<'a> crate::interp::builtins::Host for Interp<'a> {
+impl crate::interp::builtins::Host for Interp<'_> {
     fn world(&self) -> &crate::check::world::World {
         &self.checked.world
     }

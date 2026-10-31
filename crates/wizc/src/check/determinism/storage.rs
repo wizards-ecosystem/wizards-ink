@@ -716,7 +716,7 @@ const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
 const TRIE_CARRIERS: u64 = 8;
 pub(super) const EMPTY_WORKSPACE_RETIREMENT: u64 = WORKSPACE_SHELL_RETIREMENT + 16;
 
-impl<'a> Workspace<'a> {
+impl Workspace<'_> {
     #[cfg(test)]
     pub(super) fn local_binding_count(&self) -> usize {
         self.bindings.leaf_count()

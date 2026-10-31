@@ -1,7 +1,7 @@
 use super::*;
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
-impl<'a> Compiler<'a> {
+impl Compiler<'_> {
     pub(super) fn stmt(&mut self, stmt: ast::Stmt) {
         let span = stmt.span;
         let mark = self.mark();

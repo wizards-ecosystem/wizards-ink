@@ -1,6 +1,6 @@
 use super::*;
 
-impl<'a> Walk<'a> {
+impl Walk<'_> {
     pub(super) fn ignored_arguments(&mut self, args: Vec<ast::Arg>) -> CheckResult<()> {
         for arg in args.into_iter().rev() {
             self.discard()?;

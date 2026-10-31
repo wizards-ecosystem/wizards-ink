@@ -12,7 +12,7 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
-impl<'session, 'request> Projection<'session, 'request> {
+impl Projection<'_, '_> {
     pub(crate) fn variant_symbol(
         &mut self,
         name: &str,

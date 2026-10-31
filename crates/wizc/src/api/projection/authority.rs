@@ -17,7 +17,7 @@ pub(super) enum ManifestKind {
     Tests,
 }
 
-impl<'session, 'request> Projection<'session, 'request> {
+impl Projection<'_, '_> {
     pub(super) fn authority_unsoundness(&self) -> Result<Option<String>, CompilerError> {
         let meter = self.meter();
         let diagnostics = self.session.diagnostics_with_request(self.request)?;

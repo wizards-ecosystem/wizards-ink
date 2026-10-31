@@ -1,7 +1,7 @@
 use super::walk::*;
 use super::*;
 
-impl<'a> Builder<'a> {
+impl Builder<'_> {
     pub(super) fn emit_if(&mut self, node: NodeId, statement: bool, group: bool) -> FResult<()> {
         let statement = statement
             || self

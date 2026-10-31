@@ -20,7 +20,7 @@ pub(super) enum VariantMatch {
     Many,
 }
 
-impl<'session, 'request> Projection<'session, 'request> {
+impl Projection<'_, '_> {
     pub(crate) fn fn_at(&self, index: usize, offset: u32) -> Result<Option<FnId>, CompilerError> {
         let meter = self.meter();
         let module = module_id(index);

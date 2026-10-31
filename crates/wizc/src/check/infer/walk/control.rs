@@ -513,7 +513,7 @@ impl Checker<'_> {
     }
 }
 
-impl<'a> Walk<'a> {
+impl Walk<'_> {
     pub(super) fn rejected_function(&mut self, function: ast::RejectedFunction) -> CheckResult<()> {
         self.next(move |checker, walk| {
             checker.bind_rejected_name(&function.name, function.span)?;

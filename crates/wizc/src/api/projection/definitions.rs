@@ -18,7 +18,7 @@ use crate::compiler_control::materialize::{
 };
 use crate::span::Span;
 
-impl<'session, 'request> Projection<'session, 'request> {
+impl Projection<'_, '_> {
     pub(crate) fn locate(&mut self, index: usize, span: Span) -> Result<Location, CompilerError> {
         let meter = self.request.control();
         meter.work(1)?;

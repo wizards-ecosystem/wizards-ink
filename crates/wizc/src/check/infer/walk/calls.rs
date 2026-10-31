@@ -25,7 +25,7 @@ struct FunctionCall {
     next: usize,
 }
 
-impl<'a> Walk<'a> {
+impl Walk<'_> {
     pub(in super::super) fn method_ufcs(
         &mut self,
         expr: ExprId,

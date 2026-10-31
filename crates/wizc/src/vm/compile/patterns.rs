@@ -30,7 +30,7 @@ enum Step<'a> {
     },
 }
 
-impl<'a> Compiler<'a> {
+impl Compiler<'_> {
     fn pattern_needs_test(&self, pat: PatId) -> bool {
         let mut pending = vec![pat];
         while let Some(pat) = pending.pop() {

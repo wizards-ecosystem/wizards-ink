@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{
     u64_len,
 };
 
-impl<'session, 'request> Projection<'session, 'request> {
+impl Projection<'_, '_> {
     pub(super) fn expression_callable(
         &self,
         index: usize,

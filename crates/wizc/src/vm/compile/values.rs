@@ -12,7 +12,7 @@ pub(super) struct Chain {
     pub(super) span: Span,
 }
 
-impl<'a> Compiler<'a> {
+impl Compiler<'_> {
     /// Reads the operand at `index`, compares it with `left` when there is
     /// one, and keeps its register for the comparison after it.
     pub(super) fn chain(&mut self, mut chain: Chain, left: Option<Reg>, index: usize) {

@@ -50,14 +50,14 @@ impl SyntaxTree {
         self.node(id).kind
     }
 
-    pub fn child_nodes<'t>(&'t self, id: NodeId) -> impl Iterator<Item = NodeId> + 't {
+    pub fn child_nodes(&self, id: NodeId) -> impl Iterator<Item = NodeId> + '_ {
         self.node(id).children.iter().filter_map(|c| match c {
             Child::Node(n) => Some(*n),
             Child::Token(_) => None,
         })
     }
 
-    pub fn nodes_of<'t>(&'t self, id: NodeId, kind: NodeKind) -> impl Iterator<Item = NodeId> + 't {
+    pub fn nodes_of(&self, id: NodeId, kind: NodeKind) -> impl Iterator<Item = NodeId> + '_ {
         self.child_nodes(id).filter(move |n| self.kind(*n) == kind)
     }
 

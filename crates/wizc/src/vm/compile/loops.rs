@@ -1,7 +1,7 @@
 use super::*;
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
-impl<'a> Compiler<'a> {
+impl Compiler<'_> {
     fn inout_for(&mut self, pat: PatId, iterable: ExprId, body: ExprId, span: Span) {
         let module = self.module();
         let mark = self.mark();

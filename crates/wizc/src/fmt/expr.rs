@@ -1,7 +1,7 @@
 use super::walk::*;
 use super::*;
 
-impl<'a> Builder<'a> {
+impl Builder<'_> {
     pub(super) fn emit_expr(&mut self, node: NodeId, statement: bool) -> FResult<()> {
         match self.tree.kind(node) {
             K::NameExpr | K::LiteralExpr => {

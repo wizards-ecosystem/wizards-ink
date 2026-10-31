@@ -201,7 +201,7 @@ impl<'a> Work<'a> {
     }
 }
 
-impl<'a> Walk<'a> {
+impl Walk<'_> {
     pub(super) fn expr(&mut self, expr: ExprId) -> Result<Flow> {
         let mut work = Work::new(self.budget)?;
         work.push(|| Frame::Expr(expr, Use::Value))?;
