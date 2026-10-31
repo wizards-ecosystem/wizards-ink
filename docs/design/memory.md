@@ -49,8 +49,8 @@ worried about complexity, and Lobster demonstrates the alternative posture: Rust
 lifetime analysis used as an invisible optimizer (~95% of RC ops elided), never as a
 gatekeeper.
 
-**No pauses, no safepoints, no write barriers.** None of these complicates the
-green-thread scheduler; Lean 4's two-mode (non-atomic/atomic) split is production evidence.
+**No pauses, no safepoints, no write barriers.** The green-thread scheduler has
+none of them to work around; Lean 4's two-mode (non-atomic/atomic) split is production evidence.
 
 **WebAssembly-friendly.** RC is plain loads/stores in linear memory, with no shadow stack,
 and **never WasmGC** (a tracing object model with no interior pointers, no refcounts,
@@ -104,8 +104,8 @@ value-semantic copies to reclamation accounting, are a decision point in
 **Confinement contract.** Non-atomic counts are justified by *green-thread*
 confinement, not OS-thread confinement: a green thread's objects travel with it when
 the scheduler migrates it, and the scheduler's release/acquire fence at every
-park/steal/resume is a load-bearing memory-model obligation, verified by a TSan stress
-suite that forces migration. This binds the multicore scheduler; today's scheduler uses one
+park/steal/resume is a load-bearing memory-model obligation, to be verified by a TSan stress
+suite that forces migration (G-093's acceptance). This binds the multicore scheduler; today's scheduler uses one
 OS thread. **Biased RC is rejected** (bias keys on OS-thread identity, so every
 post-migration op would hit the slow path).
 
