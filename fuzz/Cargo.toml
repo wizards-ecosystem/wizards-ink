@@ -13,6 +13,11 @@ wizrt = { path = "../crates/wizrt" }
 members = ["."]
 resolver = "3"
 
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+
 [[bin]]
 name = "lexer"
 path = "fuzz_targets/lexer.rs"

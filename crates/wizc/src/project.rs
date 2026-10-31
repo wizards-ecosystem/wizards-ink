@@ -172,7 +172,8 @@ impl LoadError {
         Self::finish(control, "outside-root", path, message)
     }
 
-    #[cfg(all(test, unix))]
+    #[cfg(test)]
+    #[cfg(unix)]
     fn invalid_module_path(path: &Path) -> LoadError {
         LoadError {
             code: "invalid-module-path",
@@ -977,7 +978,8 @@ fn check_modules_inner_with_inference(
     checked.bind_execution_modules(budget, modules, bound_fallback)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 fn module_name(path: &Path) -> Result<String, LoadError> {
     path.file_stem()
         .and_then(|stem| stem.to_str())
