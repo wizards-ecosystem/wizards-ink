@@ -27,7 +27,7 @@ impl BindingSpec<'_> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LocalOrigin {
     Parameter,
-    Body,
+    Other,
 }
 
 enum BindingTy<'ty> {
@@ -539,7 +539,7 @@ impl Checker<'_> {
         let origin = if parameter {
             LocalOrigin::Parameter
         } else {
-            LocalOrigin::Body
+            LocalOrigin::Other
         };
         let slot = self.push_local(
             assignable,
@@ -557,7 +557,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn reserve_hidden(&mut self, ty: Ty) -> CheckResult<u32> {
-        self.push_local(false, LocalOrigin::Body, ty, None, true)
+        self.push_local(false, LocalOrigin::Other, ty, None, true)
     }
 
     pub(super) fn attach_param_name(

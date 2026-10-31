@@ -570,7 +570,7 @@ pub struct Arg {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MatchSource {
     Match,
-    IfLet { has_else: bool },
+    IfLet { with_else: bool },
     WhileLet,
 }
 

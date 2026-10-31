@@ -15,7 +15,7 @@ conservative behavior, not a newly qualified result or permission to expand capt
 - Law: [closure capture rules](../../../docs/spec/05-functions.md#closure-capture-rules)
   and [ADR-0018](../../../docs/decisions/0018-research-pass-refinements.md).
 - Source: ordinary closure expressions enter inference as escaping in
-  [the expression walker](../../../crates/wizc/src/check/infer/walk/expr.rs); capture
+  [the expression walker](../../../crates/wizc/src/check/infer/walk/expressions.rs); capture
   mutability is enforced by [the binding owner](../../../crates/wizc/src/check/infer/bindings.rs).
 
 The [probe](../probes/diag_let_bound_closure.wzi) binds `add` to a closure that writes

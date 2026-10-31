@@ -416,7 +416,7 @@ impl<'budget> Walk<'budget> {
                         materialize::unit_type(checker.budget)?
                     }
                     None => body_ty,
-                    Some(then_branch) if source == ast::MatchSource::IfLet { has_else: false } => {
+                    Some(then_branch) if source == ast::MatchSource::IfLet { with_else: false } => {
                         checker.unify_at(
                             &result,
                             &body_ty,

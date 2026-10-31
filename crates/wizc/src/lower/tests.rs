@@ -884,7 +884,7 @@ fn conditional_patterns_lower_onto_match_and_loop() {
     else {
         panic!()
     };
-    assert_eq!(*kind, MatchSource::IfLet { has_else: false });
+    assert_eq!(*kind, MatchSource::IfLet { with_else: false });
     assert!(matches!(module.pat(arms[1].pat).kind, PatKind::Wildcard(_)));
     assert!(module.pat(arms[1].pat).span.is_empty());
     assert!(matches!(

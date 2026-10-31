@@ -141,7 +141,7 @@ impl Session {
         root: &Path,
         sources: &[(String, String)],
     ) -> Result<Self, CompilerError> {
-        Self::open_project_with_sources_policy(request, root, sources, false)
+        Self::open_project_from_sources_policy(request, root, sources, false)
     }
 
     #[doc(hidden)]
@@ -150,7 +150,7 @@ impl Session {
         root: &Path,
         sources: &[(String, String)],
     ) -> Result<Self, CompilerError> {
-        Self::open_project_with_sources_policy(request, root, sources, true)
+        Self::open_project_from_sources_policy(request, root, sources, true)
     }
 
     /// Opens a project through a retained source-directory capability.
@@ -332,7 +332,7 @@ impl Session {
         Self::assemble_database(request, inputs, entry, complete_project)
     }
 
-    fn open_project_with_sources_policy(
+    fn open_project_from_sources_policy(
         request: &CompilerRequest,
         root: &Path,
         sources: &[(String, String)],

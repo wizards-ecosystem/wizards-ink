@@ -390,7 +390,7 @@ impl Lowerer<'_, '_, '_> {
                 let scrutinee = children.next().expect("an if let value").expr();
                 let then_branch = children.next().expect("a then branch").expr();
                 let otherwise = children.next().map(Built::expr);
-                let has_else = otherwise.is_some();
+                let with_else = otherwise.is_some();
                 let otherwise = match otherwise {
                     Some(otherwise) => otherwise,
                     None => self.alloc_expr(
@@ -405,7 +405,7 @@ impl Lowerer<'_, '_, '_> {
                 ExprKind::Match {
                     scrutinee,
                     arms,
-                    source: MatchSource::IfLet { has_else },
+                    source: MatchSource::IfLet { with_else },
                 }
             }
             N::IfExpr => ExprKind::If {
