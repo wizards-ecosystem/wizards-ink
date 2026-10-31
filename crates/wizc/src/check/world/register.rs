@@ -3,9 +3,10 @@ use std::collections::HashSet;
 use super::super::infer::TableStorage;
 use super::super::transaction::TransferredVec;
 use super::super::types::materialize::{Controlled, Ordinary, ordinary};
-use super::bootstrap::materialize::{record, text, text_record, tuple, vector};
+use super::bootstrap::materialize::{record, set, text, text_record, tuple, vector};
 use super::declarations::{key_of_with, resolve_bounds_after_with, resolve_bounds_with};
 use super::policy::Policy;
+use super::storage::SiteStorage;
 use super::*;
 
 struct FunctionRegistration<'conformance, D> {
@@ -21,6 +22,69 @@ struct FunctionRegistration<'conformance, D> {
     site_id_capacity: &'conformance mut u64,
     site_id_hash_work: &'conformance mut usize,
     diagnostics: &'conformance mut D,
+}
+
+struct StagedModule {
+    effects: effects::EffectDeclarations,
+    conformances: Vec<ConformanceInfo>,
+    conformances_capacity: u64,
+    interfaces: Vec<InterfaceInfo>,
+    interfaces_capacity: u64,
+    tests: Vec<TestInfo>,
+    tests_capacity: u64,
+    consts: Vec<ConstInfo>,
+    consts_capacity: u64,
+    site_ids: HashSet<ast::ItemId>,
+    site_ids_capacity: u64,
+    site_ids_hash_work: usize,
+    fn_sites: Vec<((ModuleId, ast::ItemId), FnId)>,
+    fn_sites_capacity: u64,
+    fns: Vec<FnInfo>,
+    fns_capacity: u64,
+    enums: Vec<EnumInfo>,
+    enums_capacity: u64,
+    structs: Vec<StructInfo>,
+    structs_capacity: u64,
+    info: ModuleInfo,
+}
+
+impl StagedModule {
+    fn new<M: Policy>(meter: &M, name: &str) -> Result<Self, M::Error> {
+        Ok(Self {
+            info: bootstrap::module(meter, &[], name, &[], &[])?,
+            structs: vector(meter)?,
+            structs_capacity: 0,
+            enums: vector(meter)?,
+            enums_capacity: 0,
+            fns: vector(meter)?,
+            fns_capacity: 0,
+            fn_sites: vector(meter)?,
+            fn_sites_capacity: 0,
+            site_ids: set(meter)?,
+            site_ids_capacity: 0,
+            site_ids_hash_work: 0,
+            consts: vector(meter)?,
+            consts_capacity: 0,
+            tests: vector(meter)?,
+            tests_capacity: 0,
+            interfaces: vector(meter)?,
+            interfaces_capacity: 0,
+            conformances: vector(meter)?,
+            conformances_capacity: 0,
+            effects: effects::EffectDeclarations::new_for(meter)?,
+        })
+    }
+}
+
+struct WorldCapacities {
+    modules: u64,
+    structs: u64,
+    enums: u64,
+    fns: u64,
+    consts: u64,
+    tests: u64,
+    interfaces: u64,
+    conformances: u64,
 }
 
 impl World {
@@ -110,315 +174,77 @@ impl World {
             .expect("module diagnostic staging");
         meter.work(1)?;
         let module_id = ModuleId(meter.index(self.modules.len())?);
-        let mut info = bootstrap::module(meter, &[], name, &[], &[])?;
-        let mut staged_structs = vector(meter)?;
-        let mut structs_capacity = 0;
-        let mut staged_enums = vector(meter)?;
-        let mut enums_capacity = 0;
-        let mut staged_fns = vector(meter)?;
-        let mut fns_capacity = 0;
-        let mut staged_fn_sites = vector(meter)?;
-        let mut fn_sites_capacity = 0;
-        meter.nodes(1)?;
-        meter.prepay_retirement(1)?;
-        let mut staged_site_ids = HashSet::new();
-        let mut site_ids_capacity = 0;
-        let mut site_ids_hash_work = 0;
-        let mut staged_consts = vector(meter)?;
-        let mut consts_capacity = 0;
-        let mut staged_tests = vector(meter)?;
-        let mut tests_capacity = 0;
-        let mut staged_interfaces = vector(meter)?;
-        let mut interfaces_capacity = 0;
-        let mut staged_conformances: Vec<ConformanceInfo> = vector(meter)?;
-        let mut conformances_capacity = 0;
-        let mut staged_effects = effects::EffectDeclarations::new_for(meter)?;
+        let mut staged = StagedModule::new(meter, name)?;
         for (index, item) in module.written_items().iter().enumerate() {
             meter.work(1)?;
             match item {
                 ast::Item::Struct(def) => {
-                    if !check_type_name(meter, &def.name, &info, staged_diagnostics)? {
-                        continue;
-                    }
-                    let id = StructId(
-                        meter.index(meter.add(self.structs.len(), staged_structs.len())?)?,
-                    );
-                    let value = record(meter, || {
-                        Ok(StructInfo {
-                            module: module_id,
-                            name: text(meter, &def.name.text)?,
-                            name_span: def.name.span,
-                            docs: text(meter, &def.docs)?,
-                            generics: meter.index(def.generics.len())?,
-                            generic_names: generic_names(meter, &def.generics)?,
-                            bounds: resolve_bounds_with(meter, module, &def.generics)?,
-                            fields: vector(meter)?,
-                            public: def.public,
-                            opaque: def.opaque,
-                            resource: def.resource,
-                            close: None,
-                            span: def.span,
-                        })
-                    })?;
-                    let key = key_of_with(meter, &def.name)?;
-                    meter.work(1)?;
-                    info.storage
-                        .types
-                        .insert(meter, &mut info.types, &key, || {
-                            record(meter, || Ok(TypeDef::Struct(id)))
-                        })?;
-                    meter.work(1)?;
-                    drop(key);
-                    push_staged(meter, &mut staged_structs, &mut structs_capacity, value)?;
-                }
-                ast::Item::Enum(def) => {
-                    if !check_type_name(meter, &def.name, &info, staged_diagnostics)? {
-                        continue;
-                    }
-                    let id = EnumId(meter.index(meter.add(self.enums.len(), staged_enums.len())?)?);
-                    let value = record(meter, || {
-                        Ok(EnumInfo {
-                            module: module_id,
-                            name: text(meter, &def.name.text)?,
-                            name_span: def.name.span,
-                            docs: text(meter, &def.docs)?,
-                            generics: meter.index(def.generics.len())?,
-                            generic_names: generic_names(meter, &def.generics)?,
-                            bounds: resolve_bounds_with(meter, module, &def.generics)?,
-                            variants: vector(meter)?,
-                            labels: vector(meter)?,
-                            public: def.public,
-                            opaque: def.opaque,
-                            span: def.span,
-                        })
-                    })?;
-                    let key = key_of_with(meter, &def.name)?;
-                    meter.work(1)?;
-                    info.storage
-                        .types
-                        .insert(meter, &mut info.types, &key, || {
-                            record(meter, || Ok(TypeDef::Enum(id)))
-                        })?;
-                    meter.work(1)?;
-                    drop(key);
-                    push_staged(meter, &mut staged_enums, &mut enums_capacity, value)?;
-                }
-                ast::Item::Fn(def) => {
-                    let mut conformance = None;
-                    if let Some(item) = def.conformance {
-                        for (position, info) in staged_conformances.iter().enumerate() {
-                            meter.work(1)?;
-                            if info.item == item {
-                                let id = ConformanceId(
-                                    meter.index(meter.add(self.conformances.len(), position)?)?,
-                                );
-                                conformance = Some((id, info));
-                                break;
-                            }
-                        }
-                    }
-                    // `check_overloads` tells a name's several functions apart once signatures exist.
-                    self.register_function(
+                    self.stage_struct(
                         meter,
+                        module_id,
                         module,
                         def,
-                        FunctionRegistration {
-                            module_id,
-                            conformance,
-                            info: &mut info,
-                            functions: &mut staged_fns,
-                            function_capacity: &mut fns_capacity,
-                            sites: &mut staged_fn_sites,
-                            site_capacity: &mut fn_sites_capacity,
-                            site_ids: &mut staged_site_ids,
-                            site_id_capacity: &mut site_ids_capacity,
-                            site_id_hash_work: &mut site_ids_hash_work,
-                            diagnostics: staged_diagnostics,
-                        },
+                        &mut staged,
+                        staged_diagnostics,
+                    )?;
+                }
+                ast::Item::Enum(def) => {
+                    self.stage_enum(
+                        meter,
+                        module_id,
+                        module,
+                        def,
+                        &mut staged,
+                        staged_diagnostics,
+                    )?;
+                }
+                ast::Item::Fn(def) => {
+                    self.stage_function(
+                        meter,
+                        module_id,
+                        module,
+                        def,
+                        &mut staged,
+                        staged_diagnostics,
                     )?;
                 }
                 ast::Item::Const(def) => {
-                    let key = key_of_with(meter, &def.name)?;
-                    meter.work(meter.add(key.len(), 1)?)?;
-                    if info.values.contains_key(&key) {
-                        meter.staged_diagnostic(
-                            staged_diagnostics,
-                            "duplicate-name",
-                            def.name.span,
-                            format_args!("`{}` is already defined in this module", def.name.text),
-                        )?;
-                        meter.work(1)?;
-                        drop(key);
-                        continue;
-                    }
-                    let id =
-                        ConstId(meter.index(meter.add(self.consts.len(), staged_consts.len())?)?);
-                    let value = record(meter, || {
-                        Ok(ConstInfo {
-                            module: module_id,
-                            name: text(meter, &def.name.text)?,
-                            name_span: def.name.span,
-                            docs: text(meter, &def.docs)?,
-                            annotation: None,
-                            value: def.value,
-                            public: def.public,
-                            span: def.span,
-                        })
-                    })?;
-                    meter.work(1)?;
-                    info.storage
-                        .values
-                        .insert(meter, &mut info.values, &key, || {
-                            record(meter, || Ok(ValueDef::Const(id)))
-                        })?;
-                    meter.work(1)?;
-                    drop(key);
-                    push_staged(meter, &mut staged_consts, &mut consts_capacity, value)?;
+                    self.stage_const(meter, module_id, def, &mut staged, staged_diagnostics)?;
                 }
                 ast::Item::Effect(def) => {
                     declare_effect(
                         meter,
                         &self.effects,
-                        &mut staged_effects,
+                        &mut staged.effects,
                         module_id,
                         def,
                         staged_diagnostics,
                     )?;
                 }
-                ast::Item::Test(def) => {
-                    let value = record(meter, || {
-                        Ok(TestInfo {
-                            module: module_id,
-                            name: text(meter, &def.name)?,
-                            body: def.body,
-                            span: def.span,
-                        })
-                    })?;
-                    push_staged(meter, &mut staged_tests, &mut tests_capacity, value)?;
-                }
+                ast::Item::Test(def) => stage_test(meter, module_id, def, &mut staged)?,
                 ast::Item::Import(_) => {}
                 ast::Item::Interface(def) => {
-                    if !check_interface_name(meter, &def.name, &info, staged_diagnostics)? {
-                        continue;
-                    }
-                    let id = InterfaceId(
-                        meter.index(meter.add(self.interfaces.len(), staged_interfaces.len())?)?,
-                    );
-                    let value =
-                        interface_record(meter, module_id, module, def, staged_diagnostics)?;
-                    let key = key_of_with(meter, &def.name)?;
-                    meter.work(1)?;
-                    info.storage
-                        .interfaces
-                        .insert(meter, &mut info.interfaces, &key, || {
-                            record(meter, || Ok(id))
-                        })?;
-                    meter.work(1)?;
-                    drop(key);
-                    push_staged(
+                    self.stage_interface(
                         meter,
-                        &mut staged_interfaces,
-                        &mut interfaces_capacity,
-                        value,
+                        module_id,
+                        module,
+                        def,
+                        &mut staged,
+                        staged_diagnostics,
                     )?;
                 }
                 ast::Item::Conform(def) => {
-                    let start = def
-                        .target
-                        .first()
-                        .map_or(def.span.start, |name| name.span.start);
-                    let end = module.ty(def.interface).span.end.max(start);
-                    let value = record(meter, || {
-                        Ok(ConformanceInfo {
-                            module: module_id,
-                            item: meter.index(index)?,
-                            span: Span::new(start, end),
-                            generics: meter.index(def.generics.len())?,
-                            generic_names: generic_names(meter, &def.generics)?,
-                            bounds: resolve_bounds_with(meter, module, &def.generics)?,
-                            witnesses: vector(meter)?,
-                            head: None,
-                            interface: None,
-                            args: vector(meter)?,
-                            implementations: vector(meter)?,
-                            derived: false,
-                        })
-                    })?;
-                    push_staged(
-                        meter,
-                        &mut staged_conformances,
-                        &mut conformances_capacity,
-                        value,
-                    )?;
+                    stage_conformance(meter, module_id, module, index, def, &mut staged)?;
                 }
             }
         }
-
-        let mut modules_capacity = self.storage.modules;
-        meter.grow(&mut self.modules, &mut modules_capacity, 1)?;
-        let mut world_structs_capacity = self.storage.structs;
-        prepare_append(
-            meter,
-            &mut self.structs,
-            &mut world_structs_capacity,
-            staged_structs.len(),
-        )?;
-        let mut world_enums_capacity = self.storage.enums;
-        prepare_append(
-            meter,
-            &mut self.enums,
-            &mut world_enums_capacity,
-            staged_enums.len(),
-        )?;
-        let mut world_fns_capacity = self.storage.fns;
-        prepare_append(
-            meter,
-            &mut self.fns,
-            &mut world_fns_capacity,
-            staged_fns.len(),
-        )?;
-        let mut world_consts_capacity = self.storage.consts;
-        prepare_append(
-            meter,
-            &mut self.consts,
-            &mut world_consts_capacity,
-            staged_consts.len(),
-        )?;
-        let mut world_tests_capacity = self.storage.tests;
-        prepare_append(
-            meter,
-            &mut self.tests,
-            &mut world_tests_capacity,
-            staged_tests.len(),
-        )?;
-        let mut world_interfaces_capacity = self.storage.interfaces;
-        prepare_append(
-            meter,
-            &mut self.interfaces,
-            &mut world_interfaces_capacity,
-            staged_interfaces.len(),
-        )?;
-        let mut world_conformances_capacity = self.storage.conformances;
-        prepare_append(
-            meter,
-            &mut self.conformances,
-            &mut world_conformances_capacity,
-            staged_conformances.len(),
-        )?;
+        let capacities = self.reserve_for_staged(meter, &staged)?;
         let prepared_sites =
             self.storage
                 .fn_sites
-                .prepare(meter, &mut self.fn_sites, &staged_fn_sites)?;
-        staged_effects.prepare(&mut self.effects, meter)?;
-        prepare_transfer_and_staging_retirement(meter, &staged_structs)?;
-        prepare_transfer_and_staging_retirement(meter, &staged_enums)?;
-        prepare_transfer_and_staging_retirement(meter, &staged_fns)?;
-        prepare_transfer_and_staging_retirement(meter, &staged_fn_sites)?;
-        prepare_set_retirement(meter, &staged_site_ids)?;
-        prepare_transfer_and_staging_retirement(meter, &staged_consts)?;
-        prepare_transfer_and_staging_retirement(meter, &staged_tests)?;
-        prepare_transfer_and_staging_retirement(meter, &staged_interfaces)?;
-        prepare_transfer_and_staging_retirement(meter, &staged_conformances)?;
+                .prepare(meter, &mut self.fn_sites, &staged.fn_sites)?;
+        staged.effects.prepare(&mut self.effects, meter)?;
+        prepare_staged_retirement(meter, &staged)?;
         meter.work(1)?;
         let prepared_trait_tables = self.prepare_unsettle_trait_tables_with(meter)?;
         let staged_diagnostics = diagnostic_staging
@@ -429,31 +255,302 @@ impl World {
         meter.commit_diagnostics(prepared_diagnostics)?;
 
         self.commit_unsettle_trait_tables(prepared_trait_tables);
-        staged_effects.commit(&mut self.effects);
-        self.structs.append(&mut staged_structs);
-        self.enums.append(&mut staged_enums);
-        self.fns.append(&mut staged_fns);
-        self.consts.append(&mut staged_consts);
-        self.tests.append(&mut staged_tests);
-        self.interfaces.append(&mut staged_interfaces);
-        self.conformances.append(&mut staged_conformances);
-        self.storage
-            .fn_sites
-            .commit(&mut self.fn_sites, &mut staged_fn_sites, prepared_sites);
-        self.storage.modules = modules_capacity;
-        self.storage.structs = world_structs_capacity;
-        self.storage.enums = world_enums_capacity;
-        self.storage.fns = world_fns_capacity;
-        self.storage.consts = world_consts_capacity;
-        self.storage.tests = world_tests_capacity;
-        self.storage.interfaces = world_interfaces_capacity;
-        self.storage.conformances = world_conformances_capacity;
-        self.modules.push(info);
+        self.commit_staged_module(staged, capacities, prepared_sites);
         Ok(module_id)
     }
 
-    fn register_function<M: Policy>(
+    fn stage_struct<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        module: &ast::Module,
+        def: &ast::StructDef,
+        staged: &mut StagedModule,
+        diagnostics: &mut M::DiagnosticStaging,
+    ) -> Result<(), M::Error> {
+        let info = &mut staged.info;
+        if !check_type_name(meter, &def.name, info, diagnostics)? {
+            return Ok(());
+        }
+        let id = StructId(meter.index(meter.add(self.structs.len(), staged.structs.len())?)?);
+        let value = record(meter, || {
+            Ok(StructInfo {
+                module: module_id,
+                name: text(meter, &def.name.text)?,
+                name_span: def.name.span,
+                docs: text(meter, &def.docs)?,
+                generics: meter.index(def.generics.len())?,
+                generic_names: generic_names(meter, &def.generics)?,
+                bounds: resolve_bounds_with(meter, module, &def.generics)?,
+                fields: vector(meter)?,
+                public: def.public,
+                opaque: def.opaque,
+                resource: def.resource,
+                close: None,
+                span: def.span,
+            })
+        })?;
+        let key = key_of_with(meter, &def.name)?;
+        meter.work(1)?;
+        info.storage
+            .types
+            .insert(meter, &mut info.types, &key, || {
+                record(meter, || Ok(TypeDef::Struct(id)))
+            })?;
+        meter.work(1)?;
+        drop(key);
+        push_staged(
+            meter,
+            &mut staged.structs,
+            &mut staged.structs_capacity,
+            value,
+        )?;
+        Ok(())
+    }
+
+    fn stage_enum<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        module: &ast::Module,
+        def: &ast::EnumDef,
+        staged: &mut StagedModule,
+        diagnostics: &mut M::DiagnosticStaging,
+    ) -> Result<(), M::Error> {
+        let info = &mut staged.info;
+        if !check_type_name(meter, &def.name, info, diagnostics)? {
+            return Ok(());
+        }
+        let id = EnumId(meter.index(meter.add(self.enums.len(), staged.enums.len())?)?);
+        let value = record(meter, || {
+            Ok(EnumInfo {
+                module: module_id,
+                name: text(meter, &def.name.text)?,
+                name_span: def.name.span,
+                docs: text(meter, &def.docs)?,
+                generics: meter.index(def.generics.len())?,
+                generic_names: generic_names(meter, &def.generics)?,
+                bounds: resolve_bounds_with(meter, module, &def.generics)?,
+                variants: vector(meter)?,
+                labels: vector(meter)?,
+                public: def.public,
+                opaque: def.opaque,
+                span: def.span,
+            })
+        })?;
+        let key = key_of_with(meter, &def.name)?;
+        meter.work(1)?;
+        info.storage
+            .types
+            .insert(meter, &mut info.types, &key, || {
+                record(meter, || Ok(TypeDef::Enum(id)))
+            })?;
+        meter.work(1)?;
+        drop(key);
+        push_staged(meter, &mut staged.enums, &mut staged.enums_capacity, value)?;
+        Ok(())
+    }
+
+    fn stage_function<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        module: &ast::Module,
+        def: &ast::FnDef,
+        staged: &mut StagedModule,
+        diagnostics: &mut M::DiagnosticStaging,
+    ) -> Result<(), M::Error> {
+        let mut conformance = None;
+        if let Some(item) = def.conformance {
+            for (position, info) in staged.conformances.iter().enumerate() {
+                meter.work(1)?;
+                if info.item == item {
+                    let id =
+                        ConformanceId(meter.index(meter.add(self.conformances.len(), position)?)?);
+                    conformance = Some((id, info));
+                    break;
+                }
+            }
+        }
+        // `check_overloads` tells a name's several functions apart once signatures exist.
+        self.register_function(
+            meter,
+            module,
+            def,
+            FunctionRegistration {
+                module_id,
+                conformance,
+                info: &mut staged.info,
+                functions: &mut staged.fns,
+                function_capacity: &mut staged.fns_capacity,
+                sites: &mut staged.fn_sites,
+                site_capacity: &mut staged.fn_sites_capacity,
+                site_ids: &mut staged.site_ids,
+                site_id_capacity: &mut staged.site_ids_capacity,
+                site_id_hash_work: &mut staged.site_ids_hash_work,
+                diagnostics,
+            },
+        )
+    }
+
+    fn stage_const<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        def: &ast::ConstDef,
+        staged: &mut StagedModule,
+        diagnostics: &mut M::DiagnosticStaging,
+    ) -> Result<(), M::Error> {
+        let info = &mut staged.info;
+        let key = key_of_with(meter, &def.name)?;
+        meter.work(meter.add(key.len(), 1)?)?;
+        if info.values.contains_key(&key) {
+            meter.staged_diagnostic(
+                diagnostics,
+                "duplicate-name",
+                def.name.span,
+                format_args!("`{}` is already defined in this module", def.name.text),
+            )?;
+            meter.work(1)?;
+            drop(key);
+            return Ok(());
+        }
+        let id = ConstId(meter.index(meter.add(self.consts.len(), staged.consts.len())?)?);
+        let value = record(meter, || {
+            Ok(ConstInfo {
+                module: module_id,
+                name: text(meter, &def.name.text)?,
+                name_span: def.name.span,
+                docs: text(meter, &def.docs)?,
+                annotation: None,
+                value: def.value,
+                public: def.public,
+                span: def.span,
+            })
+        })?;
+        meter.work(1)?;
+        info.storage
+            .values
+            .insert(meter, &mut info.values, &key, || {
+                record(meter, || Ok(ValueDef::Const(id)))
+            })?;
+        meter.work(1)?;
+        drop(key);
+        push_staged(
+            meter,
+            &mut staged.consts,
+            &mut staged.consts_capacity,
+            value,
+        )?;
+        Ok(())
+    }
+
+    fn stage_interface<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        module: &ast::Module,
+        def: &ast::InterfaceDef,
+        staged: &mut StagedModule,
+        diagnostics: &mut M::DiagnosticStaging,
+    ) -> Result<(), M::Error> {
+        let info = &mut staged.info;
+        if !check_interface_name(meter, &def.name, info, diagnostics)? {
+            return Ok(());
+        }
+        let id =
+            InterfaceId(meter.index(meter.add(self.interfaces.len(), staged.interfaces.len())?)?);
+        let value = interface_record(meter, module_id, module, def, diagnostics)?;
+        let key = key_of_with(meter, &def.name)?;
+        meter.work(1)?;
+        info.storage
+            .interfaces
+            .insert(meter, &mut info.interfaces, &key, || {
+                record(meter, || Ok(id))
+            })?;
+        meter.work(1)?;
+        drop(key);
+        push_staged(
+            meter,
+            &mut staged.interfaces,
+            &mut staged.interfaces_capacity,
+            value,
+        )?;
+        Ok(())
+    }
+
+    fn reserve_for_staged<M: Policy>(
         &mut self,
+        meter: &M,
+        staged: &StagedModule,
+    ) -> Result<WorldCapacities, M::Error> {
+        let mut capacities = WorldCapacities {
+            modules: self.storage.modules,
+            structs: self.storage.structs,
+            enums: self.storage.enums,
+            fns: self.storage.fns,
+            consts: self.storage.consts,
+            tests: self.storage.tests,
+            interfaces: self.storage.interfaces,
+            conformances: self.storage.conformances,
+        };
+        meter.grow(&mut self.modules, &mut capacities.modules, 1)?;
+        meter.grow(
+            &mut self.structs,
+            &mut capacities.structs,
+            staged.structs.len(),
+        )?;
+        meter.grow(&mut self.enums, &mut capacities.enums, staged.enums.len())?;
+        meter.grow(&mut self.fns, &mut capacities.fns, staged.fns.len())?;
+        meter.grow(
+            &mut self.consts,
+            &mut capacities.consts,
+            staged.consts.len(),
+        )?;
+        meter.grow(&mut self.tests, &mut capacities.tests, staged.tests.len())?;
+        meter.grow(
+            &mut self.interfaces,
+            &mut capacities.interfaces,
+            staged.interfaces.len(),
+        )?;
+        meter.grow(
+            &mut self.conformances,
+            &mut capacities.conformances,
+            staged.conformances.len(),
+        )?;
+        Ok(capacities)
+    }
+
+    fn commit_staged_module(
+        &mut self,
+        mut staged: StagedModule,
+        capacities: WorldCapacities,
+        prepared_sites: SiteStorage,
+    ) {
+        staged.effects.commit(&mut self.effects);
+        self.structs.append(&mut staged.structs);
+        self.enums.append(&mut staged.enums);
+        self.fns.append(&mut staged.fns);
+        self.consts.append(&mut staged.consts);
+        self.tests.append(&mut staged.tests);
+        self.interfaces.append(&mut staged.interfaces);
+        self.conformances.append(&mut staged.conformances);
+        self.storage
+            .fn_sites
+            .commit(&mut self.fn_sites, &mut staged.fn_sites, prepared_sites);
+        self.storage.modules = capacities.modules;
+        self.storage.structs = capacities.structs;
+        self.storage.enums = capacities.enums;
+        self.storage.fns = capacities.fns;
+        self.storage.consts = capacities.consts;
+        self.storage.tests = capacities.tests;
+        self.storage.interfaces = capacities.interfaces;
+        self.storage.conformances = capacities.conformances;
+        self.modules.push(staged.info);
+    }
+
+    fn register_function<M: Policy>(
+        &self,
         meter: &M,
         module: &ast::Module,
         def: &ast::FnDef,
@@ -557,6 +654,72 @@ impl World {
         push_staged(meter, functions, function_capacity, value)?;
         Ok(())
     }
+}
+
+fn stage_test<M: Policy>(
+    meter: &M,
+    module_id: ModuleId,
+    def: &ast::TestDef,
+    staged: &mut StagedModule,
+) -> Result<(), M::Error> {
+    let value = record(meter, || {
+        Ok(TestInfo {
+            module: module_id,
+            name: text(meter, &def.name)?,
+            body: def.body,
+            span: def.span,
+        })
+    })?;
+    push_staged(meter, &mut staged.tests, &mut staged.tests_capacity, value)
+}
+
+fn stage_conformance<M: Policy>(
+    meter: &M,
+    module_id: ModuleId,
+    module: &ast::Module,
+    index: usize,
+    def: &ast::ConformDef,
+    staged: &mut StagedModule,
+) -> Result<(), M::Error> {
+    let start = def
+        .target
+        .first()
+        .map_or(def.span.start, |name| name.span.start);
+    let end = module.ty(def.interface).span.end.max(start);
+    let value = record(meter, || {
+        Ok(ConformanceInfo {
+            module: module_id,
+            item: meter.index(index)?,
+            span: Span::new(start, end),
+            generics: meter.index(def.generics.len())?,
+            generic_names: generic_names(meter, &def.generics)?,
+            bounds: resolve_bounds_with(meter, module, &def.generics)?,
+            witnesses: vector(meter)?,
+            head: None,
+            interface: None,
+            args: vector(meter)?,
+            implementations: vector(meter)?,
+            derived: false,
+        })
+    })?;
+    push_staged(
+        meter,
+        &mut staged.conformances,
+        &mut staged.conformances_capacity,
+        value,
+    )
+}
+
+fn prepare_staged_retirement<M: Policy>(meter: &M, staged: &StagedModule) -> Result<(), M::Error> {
+    prepare_transfer_and_staging_retirement(meter, &staged.structs)?;
+    prepare_transfer_and_staging_retirement(meter, &staged.enums)?;
+    prepare_transfer_and_staging_retirement(meter, &staged.fns)?;
+    prepare_transfer_and_staging_retirement(meter, &staged.fn_sites)?;
+    prepare_set_retirement(meter, &staged.site_ids)?;
+    prepare_transfer_and_staging_retirement(meter, &staged.consts)?;
+    prepare_transfer_and_staging_retirement(meter, &staged.tests)?;
+    prepare_transfer_and_staging_retirement(meter, &staged.interfaces)?;
+    prepare_transfer_and_staging_retirement(meter, &staged.conformances)
 }
 
 fn check_type_name<M: Policy>(
@@ -743,15 +906,6 @@ fn interface_record<M: Policy>(
             span: def.span,
         })
     })
-}
-
-fn prepare_append<M: Policy, T>(
-    meter: &M,
-    target: &mut Vec<T>,
-    capacity: &mut u64,
-    additional: usize,
-) -> Result<(), M::Error> {
-    meter.grow(target, capacity, additional)
 }
 
 fn prepare_transfer_and_staging_retirement<M: Policy, T>(

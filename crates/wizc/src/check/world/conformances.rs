@@ -1770,84 +1770,50 @@ impl World {
                 .unwrap_or("the receiver")
         };
         let span = function.name_span;
+        let mut report = |message: fmt::Arguments<'_>| {
+            meter.staged_diagnostic(staged, "requirement-mismatch", span, message)
+        };
         match mismatch {
-            Mismatch::TypeParameters => meter.staged_diagnostic(
-                staged,
-                "requirement-mismatch",
-                span,
-                format_args!(
-                    "`{name}` does not match `{owner}.{name}`: an implementation declares no type parameters of its own, only its conformance's"
-                ),
-            ),
-            Mismatch::Arity => meter.staged_diagnostic(
-                staged,
-                "requirement-mismatch",
-                span,
-                format_args!(
-                    "`{name}` does not match `{owner}.{name}`: it takes {} parameter{}, and the requirement takes {}",
-                    function.params.len(),
-                    if function.params.len() == 1 { "" } else { "s" },
-                    requirement.params.len()
-                ),
-            ),
-            Mismatch::Inout(index) => meter.staged_diagnostic(
-                staged,
-                "requirement-mismatch",
-                span,
-                format_args!(
-                    "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `inout` in only one of them",
-                    label(index)
-                ),
-            ),
-            Mismatch::Read(index) => meter.staged_diagnostic(
-                staged,
-                "requirement-mismatch",
-                span,
-                format_args!(
-                    "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `read` in only one of them",
-                    label(index)
-                ),
-            ),
-            Mismatch::Name(index) => meter.staged_diagnostic(
-                staged,
-                "requirement-mismatch",
-                span,
-                format_args!(
-                    "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `{}` in the requirement, so a labelled call reads the same through a bound",
-                    label(index),
-                    requirement.params[index].label.as_deref().unwrap_or("unnamed")
-                ),
-            ),
-            Mismatch::Default(index) => meter.staged_diagnostic(
-                staged,
-                "requirement-mismatch",
-                span,
-                format_args!(
-                    "`{name}` does not match `{owner}.{name}`: its parameter `{}` has a default, and a requirement's parameters have none",
-                    label(index)
-                ),
-            ),
-            Mismatch::Escapes(index) => meter.staged_diagnostic(
-                staged,
-                "requirement-mismatch",
-                span,
-                format_args!(
-                    "`{name}` does not match `{owner}.{name}`: its parameter `{}` is a function the requirement lends for the call, and this stores, returns or captures it",
-                    label(index)
-                ),
-            ),
+            Mismatch::TypeParameters => report(format_args!(
+                "`{name}` does not match `{owner}.{name}`: an implementation declares no type parameters of its own, only its conformance's"
+            )),
+            Mismatch::Arity => report(format_args!(
+                "`{name}` does not match `{owner}.{name}`: it takes {} parameter{}, and the requirement takes {}",
+                function.params.len(),
+                if function.params.len() == 1 { "" } else { "s" },
+                requirement.params.len()
+            )),
+            Mismatch::Inout(index) => report(format_args!(
+                "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `inout` in only one of them",
+                label(index)
+            )),
+            Mismatch::Read(index) => report(format_args!(
+                "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `read` in only one of them",
+                label(index)
+            )),
+            Mismatch::Name(index) => report(format_args!(
+                "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `{}` in the requirement, so a labelled call reads the same through a bound",
+                label(index),
+                requirement.params[index]
+                    .label
+                    .as_deref()
+                    .unwrap_or("unnamed")
+            )),
+            Mismatch::Default(index) => report(format_args!(
+                "`{name}` does not match `{owner}.{name}`: its parameter `{}` has a default, and a requirement's parameters have none",
+                label(index)
+            )),
+            Mismatch::Escapes(index) => report(format_args!(
+                "`{name}` does not match `{owner}.{name}`: its parameter `{}` is a function the requirement lends for the call, and this stores, returns or captures it",
+                label(index)
+            )),
             Mismatch::Type(index, expected) => {
                 let wanted = meter.type_text(&expected, &names)?;
                 let given = meter.type_text(&function.params[index].ty, &names)?;
-                meter.staged_diagnostic(
-                    staged,
-                    "requirement-mismatch",
-                    span,
-                    format_args!(
-                        "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `{given}`, and the requirement's, read for this conformance, is `{wanted}`",
-                        label(index)
-                    ),
-                )?;
+                report(format_args!(
+                    "`{name}` does not match `{owner}.{name}`: its parameter `{}` is `{given}`, and the requirement's, read for this conformance, is `{wanted}`",
+                    label(index)
+                ))?;
                 meter.work(2)?;
                 prepare_ty_drop(&expected, meter)?;
                 drop((wanted, given, expected));
@@ -1856,14 +1822,9 @@ impl World {
             Mismatch::Result(expected) => {
                 let wanted = meter.type_text(&expected, &names)?;
                 let given = meter.type_text(&function.ret, &names)?;
-                meter.staged_diagnostic(
-                    staged,
-                    "requirement-mismatch",
-                    span,
-                    format_args!(
-                        "`{name}` does not match `{owner}.{name}`: it returns `{given}`, and the requirement, read for this conformance, returns `{wanted}`"
-                    ),
-                )?;
+                report(format_args!(
+                    "`{name}` does not match `{owner}.{name}`: it returns `{given}`, and the requirement, read for this conformance, returns `{wanted}`"
+                ))?;
                 meter.work(2)?;
                 prepare_ty_drop(&expected, meter)?;
                 drop((wanted, given, expected));

@@ -286,6 +286,15 @@ impl Retirement for FunctionBuffer {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ReceiverQuery<'query> {
+    module: ModuleId,
+    name: &'query str,
+    receiver: &'query Ty,
+    caller_bounds: &'query [TraitSet],
+    scope: ReceiverCandidateScope,
+}
+
 impl World {
     pub(crate) fn ufcs_candidates_in(
         &self,
@@ -296,11 +305,13 @@ impl World {
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
         self.receiver_candidates(
-            module,
-            name,
-            receiver,
-            caller_bounds,
-            ReceiverCandidateScope::Dot,
+            ReceiverQuery {
+                module,
+                name,
+                receiver,
+                caller_bounds,
+                scope: ReceiverCandidateScope::Dot,
+            },
             budget,
         )
     }
@@ -314,11 +325,13 @@ impl World {
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
         self.receiver_candidates(
-            module,
-            name,
-            receiver,
-            caller_bounds,
-            ReceiverCandidateScope::Direct,
+            ReceiverQuery {
+                module,
+                name,
+                receiver,
+                caller_bounds,
+                scope: ReceiverCandidateScope::Direct,
+            },
             budget,
         )
     }
@@ -333,12 +346,14 @@ impl World {
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
         self.shadowed_candidates(
-            module,
-            name,
-            receiver,
+            ReceiverQuery {
+                module,
+                name,
+                receiver,
+                caller_bounds,
+                scope: ReceiverCandidateScope::Dot,
+            },
             receiver_use,
-            caller_bounds,
-            ReceiverCandidateScope::Dot,
             budget,
         )
     }
@@ -352,12 +367,14 @@ impl World {
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
         self.shadowed_candidates(
-            module,
-            name,
-            receiver,
+            ReceiverQuery {
+                module,
+                name,
+                receiver,
+                caller_bounds,
+                scope: ReceiverCandidateScope::Direct,
+            },
             ReceiverUse::Any,
-            caller_bounds,
-            ReceiverCandidateScope::Direct,
             budget,
         )
     }
@@ -498,15 +515,10 @@ impl World {
 
     fn receiver_candidates(
         &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        caller_bounds: &[TraitSet],
-        scope: ReceiverCandidateScope,
+        query: ReceiverQuery<'_>,
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
-        let mut tiers =
-            self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope, budget)?;
+        let mut tiers = self.receiver_candidate_tiers(query, budget)?;
         let result = (|| {
             let mut selected = None;
             for (index, tier) in tiers.iter().enumerate() {
@@ -524,19 +536,13 @@ impl World {
         tiers.finish(budget, result)
     }
 
-    #[expect(clippy::too_many_arguments)]
     fn shadowed_candidates(
         &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
+        query: ReceiverQuery<'_>,
         receiver_use: ReceiverUse,
-        caller_bounds: &[TraitSet],
-        scope: ReceiverCandidateScope,
         budget: &dyn Budget,
     ) -> Result<UfcsCandidates> {
-        let tiers =
-            self.receiver_candidate_tiers(module, name, receiver, caller_bounds, scope, budget)?;
+        let tiers = self.receiver_candidate_tiers(query, budget)?;
         let mut shadowed = match UfcsCandidates::new_in(budget) {
             Ok(shadowed) => shadowed,
             Err(error) => return finish_error(budget, tiers, error),
@@ -651,13 +657,16 @@ impl World {
 
     fn receiver_candidate_tiers(
         &self,
-        module: ModuleId,
-        name: &str,
-        receiver: &Ty,
-        caller_bounds: &[TraitSet],
-        scope: ReceiverCandidateScope,
+        query: ReceiverQuery<'_>,
         budget: &dyn Budget,
     ) -> Result<CandidateTiers> {
+        let ReceiverQuery {
+            module,
+            name,
+            receiver,
+            caller_bounds,
+            scope,
+        } = query;
         budget.work(1)?;
         let mut tiers = CandidateTiers::new_in(budget)?;
         if matches!(receiver, Ty::Error) {

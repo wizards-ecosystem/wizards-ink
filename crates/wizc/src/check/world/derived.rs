@@ -309,73 +309,10 @@ impl World {
                 return Err(meter.0.stop_error(CompilerError::Invalidated));
             };
             let written = &requirements[requirement];
-            let mut params = bootstrap::materialize::vector(meter)?;
-            meter.grow(&mut params, &mut 0, written.params.len())?;
-            for (wanted, param) in written.params.iter().zip(&def.params) {
-                let ty = wanted.ty.instantiate_for(meter, &substitution)?;
-                let owned = copy_ty_for_world(&ty, meter)?;
-                prepare_ty_drop(&ty, meter)?;
-                drop(ty);
-                let label = match &wanted.label {
-                    Some(label) => Some(bootstrap::materialize::text(meter, label)?),
-                    None => None,
-                };
-                params.push(bootstrap::materialize::record(meter, || {
-                    Ok(ParamSig {
-                        label,
-                        pattern: param.pattern,
-                        inout: wanted.inout,
-                        read: wanted.read,
-                        ty: owned,
-                        default: None,
-                        span: conformance.span,
-                        nonescaping: wanted.nonescaping,
-                    })
-                })?);
-            }
-            let ret = written.ret.instantiate_for(meter, &substitution)?;
-            let owned_ret = copy_ty_for_world(&ret, meter)?;
-            prepare_ty_drop(&ret, meter)?;
-            drop(ret);
+            let (params, owned_ret) =
+                codec_signature(meter, written, def, conformance, &substitution)?;
             let fn_id = FnId(meter.index(meter.add(self.fns.len(), functions.len())?)?);
-            let leading = self.leading_witnesses(
-                meter,
-                &conformance.witnesses,
-                bootstrap::materialize::vector(meter)?,
-            )?;
-            let mut names = bootstrap::materialize::vector(meter)?;
-            meter.grow(&mut names, &mut 0, conformance.generic_names.len())?;
-            for name in &conformance.generic_names {
-                names.push(bootstrap::materialize::text_record(meter, name)?);
-            }
-            let info = bootstrap::materialize::record(meter, || {
-                Ok(FnInfo {
-                    module: candidate.module,
-                    site: def.site,
-                    name: bootstrap::materialize::text(meter, &def.name.text)?,
-                    name_span: conformance.span,
-                    docs: bootstrap::materialize::text(meter, "")?,
-                    generics: conformance.generics,
-                    generic_names: names,
-                    bounds: declarations::resolve_bounds_after_with(
-                        meter,
-                        candidate.ast,
-                        &conformance.bounds,
-                        &[],
-                    )?,
-                    witnesses: leading,
-                    conformance: Some(id),
-                    params,
-                    ret: owned_ret,
-                    declared_effects: EffectSet::new_for(meter)?,
-                    uses_span: None,
-                    sig_end: conformance.span.end,
-                    effect_params: bootstrap::materialize::vector(meter)?,
-                    body: def.body,
-                    public: false,
-                    span: conformance.span,
-                })
-            })?;
+            let info = self.codec_function(meter, id, candidate, def, params, owned_ret)?;
             meter.grow(&mut functions, &mut capacity, 1)?;
             functions.push(info);
             meter.grow(&mut sites, &mut sites_capacity, 1)?;
@@ -401,6 +338,56 @@ impl World {
         Ok(())
     }
 
+    fn codec_function(
+        &self,
+        meter: &Controlled<'_>,
+        id: ConformanceId,
+        candidate: &Candidate<'_>,
+        def: &ast::FnDef,
+        params: Vec<ParamSig>,
+        owned_ret: Ty,
+    ) -> Result<FnInfo, CompilerError> {
+        let conformance = self.conformance_info(id);
+        let leading = self.leading_witnesses(
+            meter,
+            &conformance.witnesses,
+            bootstrap::materialize::vector(meter)?,
+        )?;
+        let mut names = bootstrap::materialize::vector(meter)?;
+        meter.grow(&mut names, &mut 0, conformance.generic_names.len())?;
+        for name in &conformance.generic_names {
+            names.push(bootstrap::materialize::text_record(meter, name)?);
+        }
+        bootstrap::materialize::record(meter, || {
+            Ok(FnInfo {
+                module: candidate.module,
+                site: def.site,
+                name: bootstrap::materialize::text(meter, &def.name.text)?,
+                name_span: conformance.span,
+                docs: bootstrap::materialize::text(meter, "")?,
+                generics: conformance.generics,
+                generic_names: names,
+                bounds: declarations::resolve_bounds_after_with(
+                    meter,
+                    candidate.ast,
+                    &conformance.bounds,
+                    &[],
+                )?,
+                witnesses: leading,
+                conformance: Some(id),
+                params,
+                ret: owned_ret,
+                declared_effects: EffectSet::new_for(meter)?,
+                uses_span: None,
+                sig_end: conformance.span.end,
+                effect_params: bootstrap::materialize::vector(meter)?,
+                body: def.body,
+                public: false,
+                span: conformance.span,
+            })
+        })
+    }
+
     /// A derived codec's type: its parameters' names and bounds, and its declaration, which the generated source has no text for.
     fn declaration_of(&self, head: Head) -> (&[String], &[TraitSet], Span) {
         match head {
@@ -415,4 +402,42 @@ impl World {
             _ => unreachable!("a derived codec is written for a struct or an enum"),
         }
     }
+}
+
+fn codec_signature(
+    meter: &Controlled<'_>,
+    written: &RequirementInfo,
+    def: &ast::FnDef,
+    conformance: &ConformanceInfo,
+    substitution: &[Ty],
+) -> Result<(Vec<ParamSig>, Ty), CompilerError> {
+    let mut params = bootstrap::materialize::vector(meter)?;
+    meter.grow(&mut params, &mut 0, written.params.len())?;
+    for (wanted, param) in written.params.iter().zip(&def.params) {
+        let ty = wanted.ty.instantiate_for(meter, substitution)?;
+        let owned = copy_ty_for_world(&ty, meter)?;
+        prepare_ty_drop(&ty, meter)?;
+        drop(ty);
+        let label = match &wanted.label {
+            Some(label) => Some(bootstrap::materialize::text(meter, label)?),
+            None => None,
+        };
+        params.push(bootstrap::materialize::record(meter, || {
+            Ok(ParamSig {
+                label,
+                pattern: param.pattern,
+                inout: wanted.inout,
+                read: wanted.read,
+                ty: owned,
+                default: None,
+                span: conformance.span,
+                nonescaping: wanted.nonescaping,
+            })
+        })?);
+    }
+    let ret = written.ret.instantiate_for(meter, substitution)?;
+    let owned_ret = copy_ty_for_world(&ret, meter)?;
+    prepare_ty_drop(&ret, meter)?;
+    drop(ret);
+    Ok((params, owned_ret))
 }

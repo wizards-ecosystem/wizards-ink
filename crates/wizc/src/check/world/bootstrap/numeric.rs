@@ -8,11 +8,21 @@ pub(super) fn append<M: BootstrapProducer>(
     output: &mut Vec<BuiltinSig>,
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
+    conversions(meter, output, capacity)?;
+    integer_operations(meter, output, capacity)?;
+    raw_float_bits(meter, output, capacity)?;
+    meter.poll()
+}
+
+fn conversions<M: BootstrapProducer>(
+    meter: &M,
+    output: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
     use Builtin as B;
     let option = EnumId(0);
     let integers = IntKind::ALL.map(Target::Int);
     let raws = [Target::Raw(FloatKind::F32), Target::Raw(FloatKind::F64)];
-
     for to in integers {
         for from in integers.into_iter().chain([Target::Float]) {
             if from == to {
@@ -77,7 +87,16 @@ pub(super) fn append<M: BootstrapProducer>(
             push(meter, output, capacity, sig)?;
         }
     }
+    Ok(())
+}
 
+fn integer_operations<M: BootstrapProducer>(
+    meter: &M,
+    output: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    use Builtin as B;
+    let option = EnumId(0);
     for kind in IntKind::ALL {
         let value = Target::Int(kind);
         let count = Target::Int(IntKind::I64);
@@ -145,7 +164,15 @@ pub(super) fn append<M: BootstrapProducer>(
             push(meter, output, capacity, sig)?;
         }
     }
+    Ok(())
+}
 
+fn raw_float_bits<M: BootstrapProducer>(
+    meter: &M,
+    output: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+) -> Result<(), M::Error> {
+    use Builtin as B;
     for raw in [FloatKind::F32, FloatKind::F64] {
         let float = Target::Raw(raw);
         let bits = Target::Int(raw.bits_kind());
@@ -166,7 +193,7 @@ pub(super) fn append<M: BootstrapProducer>(
             push(meter, output, capacity, sig)?;
         }
     }
-    meter.poll()
+    Ok(())
 }
 
 fn types<M: Producer>(meter: &M, targets: &[Target]) -> Result<Vec<Ty>, M::Error> {

@@ -128,111 +128,139 @@ impl World {
         diagnostics: &mut Vec<Diagnostic>,
         storage: &M::Diagnostics,
     ) -> Result<(), M::Error> {
-        let module = self.module(module_id);
         with_diagnostic_batch(meter, diagnostics, storage, |staged| {
-            for def in module.values.values() {
-                meter.work(1)?;
-                match def {
-                    ValueDef::Fns(ids) => {
-                        for &id in ids {
-                            meter.work(1)?;
-                            let info = self.fn_info(id);
-                            if !info.public {
-                                continue;
-                            }
-                            let what = public_surface_text(
-                                meter,
-                                "the signature of `pub fn ",
-                                &info.name,
-                            )?;
-                            for param in &info.params {
-                                meter.work(1)?;
-                                self.report_private_types_with(
-                                    meter, staged, module_id, &param.ty, param.span, &what,
-                                )?;
-                            }
-                            self.report_private_types_with(
-                                meter, staged, module_id, &info.ret, info.span, &what,
-                            )?;
-                        }
-                    }
-                    ValueDef::Const(id) => {
-                        let info = self.const_info(*id);
-                        if let (true, Some(ty)) = (info.public, info.annotation.as_ref()) {
-                            let what =
-                                public_surface_text(meter, "the type of `pub let ", &info.name)?;
-                            self.report_private_types_with(
-                                meter, staged, module_id, ty, info.span, &what,
-                            )?;
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            for id in module.interfaces.values() {
-                meter.work(1)?;
-                let info = self.interface_info(*id);
-                if info.module != module_id || !info.public {
-                    continue;
-                }
-                let what =
-                    public_surface_text(meter, "the requirements of `pub interface ", &info.name)?;
-                for requirement in &info.requirements {
-                    meter.work(1)?;
-                    for param in &requirement.params {
-                        meter.work(1)?;
-                        self.report_private_types_with(
-                            meter, staged, module_id, &param.ty, param.span, &what,
-                        )?;
-                    }
-                    self.report_private_types_with(
-                        meter,
-                        staged,
-                        module_id,
-                        &requirement.ret,
-                        requirement.span,
-                        &what,
-                    )?;
-                }
-            }
-            for def in module.types.values() {
-                meter.work(1)?;
-                match *def {
-                    TypeDef::Struct(id) => {
-                        let info = self.struct_info(id);
-                        if !info.public || info.opaque {
-                            continue;
-                        }
-                        let what =
-                            public_surface_text(meter, "the fields of `pub struct ", &info.name)?;
-                        for (_, ty) in &info.fields {
-                            meter.work(1)?;
-                            self.report_private_types_with(
-                                meter, staged, module_id, ty, info.span, &what,
-                            )?;
-                        }
-                    }
-                    TypeDef::Enum(id) => {
-                        let info = self.enum_info(id);
-                        if !info.public || info.opaque {
-                            continue;
-                        }
-                        let what =
-                            public_surface_text(meter, "the payloads of `pub enum ", &info.name)?;
-                        for (_, payload) in &info.variants {
-                            meter.work(1)?;
-                            for ty in payload {
-                                meter.work(1)?;
-                                self.report_private_types_with(
-                                    meter, staged, module_id, ty, info.span, &what,
-                                )?;
-                            }
-                        }
-                    }
-                }
-            }
+            self.check_public_values(meter, module_id, staged)?;
+            self.check_public_interfaces(meter, module_id, staged)?;
+            self.check_public_types(meter, module_id, staged)?;
             meter.poll()
         })
+    }
+
+    fn check_public_values<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        staged: &mut M::DiagnosticStaging,
+    ) -> Result<(), M::Error> {
+        let module = self.module(module_id);
+        for def in module.values.values() {
+            meter.work(1)?;
+            match def {
+                ValueDef::Fns(ids) => {
+                    for &id in ids {
+                        meter.work(1)?;
+                        let info = self.fn_info(id);
+                        if !info.public {
+                            continue;
+                        }
+                        let what =
+                            public_surface_text(meter, "the signature of `pub fn ", &info.name)?;
+                        for param in &info.params {
+                            meter.work(1)?;
+                            self.report_private_types_with(
+                                meter, staged, module_id, &param.ty, param.span, &what,
+                            )?;
+                        }
+                        self.report_private_types_with(
+                            meter, staged, module_id, &info.ret, info.span, &what,
+                        )?;
+                    }
+                }
+                ValueDef::Const(id) => {
+                    let info = self.const_info(*id);
+                    if let (true, Some(ty)) = (info.public, info.annotation.as_ref()) {
+                        let what = public_surface_text(meter, "the type of `pub let ", &info.name)?;
+                        self.report_private_types_with(
+                            meter, staged, module_id, ty, info.span, &what,
+                        )?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn check_public_interfaces<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        staged: &mut M::DiagnosticStaging,
+    ) -> Result<(), M::Error> {
+        let module = self.module(module_id);
+        for id in module.interfaces.values() {
+            meter.work(1)?;
+            let info = self.interface_info(*id);
+            if info.module != module_id || !info.public {
+                continue;
+            }
+            let what =
+                public_surface_text(meter, "the requirements of `pub interface ", &info.name)?;
+            for requirement in &info.requirements {
+                meter.work(1)?;
+                for param in &requirement.params {
+                    meter.work(1)?;
+                    self.report_private_types_with(
+                        meter, staged, module_id, &param.ty, param.span, &what,
+                    )?;
+                }
+                self.report_private_types_with(
+                    meter,
+                    staged,
+                    module_id,
+                    &requirement.ret,
+                    requirement.span,
+                    &what,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_public_types<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        staged: &mut M::DiagnosticStaging,
+    ) -> Result<(), M::Error> {
+        let module = self.module(module_id);
+        for def in module.types.values() {
+            meter.work(1)?;
+            match *def {
+                TypeDef::Struct(id) => {
+                    let info = self.struct_info(id);
+                    if !info.public || info.opaque {
+                        continue;
+                    }
+                    let what =
+                        public_surface_text(meter, "the fields of `pub struct ", &info.name)?;
+                    for (_, ty) in &info.fields {
+                        meter.work(1)?;
+                        self.report_private_types_with(
+                            meter, staged, module_id, ty, info.span, &what,
+                        )?;
+                    }
+                }
+                TypeDef::Enum(id) => {
+                    let info = self.enum_info(id);
+                    if !info.public || info.opaque {
+                        continue;
+                    }
+                    let what =
+                        public_surface_text(meter, "the payloads of `pub enum ", &info.name)?;
+                    for (_, payload) in &info.variants {
+                        meter.work(1)?;
+                        for ty in payload {
+                            meter.work(1)?;
+                            self.report_private_types_with(
+                                meter, staged, module_id, ty, info.span, &what,
+                            )?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn private_types_in_with<M: Producer>(

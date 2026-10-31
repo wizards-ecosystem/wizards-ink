@@ -7,9 +7,11 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 use crate::diagnostics::Diagnostic;
 use crate::naming::NameClass;
+use crate::span::Span;
 
+use super::bootstrap::materialize::record;
 use super::policy::Policy;
-use super::{InterfaceId, ModuleId, STD_MODULES, TypeDef, World};
+use super::{InterfaceId, ModuleId, ModuleInfo, STD_MODULES, TypeDef, World};
 
 enum ImportTarget {
     Module(ModuleId),
@@ -151,18 +153,7 @@ impl World {
             }
             meter.work(1)?;
             let info = &self.modules[module_id.0 as usize];
-            meter.work(meter.add(1, alias.len())?)?;
-            let collision = if info.values.contains_key(alias) {
-                true
-            } else {
-                meter.work(meter.add(1, alias.len())?)?;
-                if info.types.contains_key(alias) {
-                    true
-                } else {
-                    meter.work(meter.add(1, alias.len())?)?;
-                    info.interfaces.contains_key(alias)
-                }
-            };
+            let collision = import_name_taken(meter, info, alias)?;
             if collision {
                 meter.diagnostic(
                     diagnostics,
@@ -178,59 +169,7 @@ impl World {
             let target = self.import_target_with(meter, import, user_modules, diagnostics, bank)?;
             meter.work(1)?;
             let info = &mut self.modules[module_id.0 as usize];
-            match target {
-                None => {
-                    info.storage
-                        .marked_imports
-                        .insert(meter, &mut info.marked_imports, alias)?;
-                }
-                Some(ImportTarget::Module(id)) => {
-                    meter.work(meter.add(1, alias.len())?)?;
-                    assert!(
-                        !info.imports.contains_key(alias),
-                        "an import binding was overwritten"
-                    );
-                    info.storage
-                        .imports
-                        .insert(meter, &mut info.imports, alias, || {
-                            meter.work(1)?;
-                            meter.nodes(1)?;
-                            meter.prepay_retirement(1)?;
-                            Ok(id)
-                        })?;
-                }
-                Some(ImportTarget::Type(def)) => {
-                    info.storage
-                        .types
-                        .insert(meter, &mut info.types, alias, || {
-                            meter.work(1)?;
-                            meter.nodes(1)?;
-                            meter.prepay_retirement(1)?;
-                            Ok(def)
-                        })?;
-                }
-                Some(ImportTarget::Interface(_)) if meter.parse_trait(alias)?.is_some() => {
-                    meter.diagnostic(
-                        diagnostics,
-                        bank,
-                        "reserved-interface-name",
-                        binding.span,
-                        format_args!(
-                            "`{alias}` is a derived trait, so no interface takes its name, imported or declared: a bound `T: {alias}` always means the trait"
-                        ),
-                    )?;
-                }
-                Some(ImportTarget::Interface(id)) => {
-                    info.storage
-                        .interfaces
-                        .insert(meter, &mut info.interfaces, alias, || {
-                            meter.work(1)?;
-                            meter.nodes(1)?;
-                            meter.prepay_retirement(1)?;
-                            Ok(id)
-                        })?;
-                }
-            }
+            bind_import(meter, info, alias, binding.span, target, diagnostics, bank)?;
         }
         declared.prepare_drop(meter)?;
         meter.poll()
@@ -308,7 +247,65 @@ impl World {
             }
             _ => (&import.path[..], None),
         };
-        let id = match module_path {
+        let Some(id) =
+            self.import_module_id(meter, module_path, import, user_modules, diagnostics, bank)?
+        else {
+            return Ok(None);
+        };
+        let Some(type_name) = type_name else {
+            meter.poll()?;
+            return Ok(Some(ImportTarget::Module(id)));
+        };
+        let found = self.declared_type_with(meter, id, type_name)?;
+        if let Some(def) = found
+            && self.type_is_pub_with(meter, def)?
+        {
+            meter.poll()?;
+            return Ok(Some(ImportTarget::Type(def)));
+        }
+        let interface = if found.is_none() {
+            self.declared_interface_with(meter, id, type_name)?
+        } else {
+            None
+        };
+        if let Some(interface) = interface
+            && self.interface_info(interface).public
+        {
+            meter.poll()?;
+            return Ok(Some(ImportTarget::Interface(interface)));
+        }
+        meter.work(1)?;
+        let module_name = &self.modules[id.0 as usize].name;
+        if found.is_some() || interface.is_some() {
+            meter.diagnostic(
+                diagnostics,
+                bank,
+                "unknown-type",
+                import.span,
+                format_args!("`{type_name}` is not `pub` in `{module_name}`"),
+            )?;
+        } else {
+            meter.diagnostic(
+                diagnostics,
+                bank,
+                "unknown-type",
+                import.span,
+                format_args!("`{module_name}` has no type or interface `{type_name}`"),
+            )?;
+        }
+        Ok(None)
+    }
+
+    fn import_module_id<M: Policy>(
+        &self,
+        meter: &M,
+        module_path: &[ast::Name],
+        import: &ast::Import,
+        user_modules: &HashMap<String, ModuleId>,
+        diagnostics: &mut Vec<Diagnostic>,
+        bank: &M::Diagnostics,
+    ) -> Result<Option<ModuleId>, M::Error> {
+        Ok(Some(match module_path {
             [root, name] if meter.text_eq(&root.text, "std")? => {
                 match self.std_module_id_with(meter, &name.text)? {
                     Some(id) => id,
@@ -370,49 +367,7 @@ impl World {
                 )?;
                 return Ok(None);
             }
-        };
-        let Some(type_name) = type_name else {
-            meter.poll()?;
-            return Ok(Some(ImportTarget::Module(id)));
-        };
-        let found = self.declared_type_with(meter, id, type_name)?;
-        if let Some(def) = found
-            && self.type_is_pub_with(meter, def)?
-        {
-            meter.poll()?;
-            return Ok(Some(ImportTarget::Type(def)));
-        }
-        let interface = if found.is_none() {
-            self.declared_interface_with(meter, id, type_name)?
-        } else {
-            None
-        };
-        if let Some(interface) = interface
-            && self.interface_info(interface).public
-        {
-            meter.poll()?;
-            return Ok(Some(ImportTarget::Interface(interface)));
-        }
-        meter.work(1)?;
-        let module_name = &self.modules[id.0 as usize].name;
-        if found.is_some() || interface.is_some() {
-            meter.diagnostic(
-                diagnostics,
-                bank,
-                "unknown-type",
-                import.span,
-                format_args!("`{type_name}` is not `pub` in `{module_name}`"),
-            )?;
-        } else {
-            meter.diagnostic(
-                diagnostics,
-                bank,
-                "unknown-type",
-                import.span,
-                format_args!("`{module_name}` has no type or interface `{type_name}`"),
-            )?;
-        }
-        Ok(None)
+        }))
     }
 
     /// The interface `module` itself declares under `name`.
@@ -432,6 +387,77 @@ impl World {
         meter.poll()?;
         Ok(found)
     }
+}
+
+fn import_name_taken<M: Policy>(
+    meter: &M,
+    info: &ModuleInfo,
+    alias: &str,
+) -> Result<bool, M::Error> {
+    meter.work(meter.add(1, alias.len())?)?;
+    Ok(if info.values.contains_key(alias) {
+        true
+    } else {
+        meter.work(meter.add(1, alias.len())?)?;
+        if info.types.contains_key(alias) {
+            true
+        } else {
+            meter.work(meter.add(1, alias.len())?)?;
+            info.interfaces.contains_key(alias)
+        }
+    })
+}
+
+fn bind_import<M: Policy>(
+    meter: &M,
+    info: &mut ModuleInfo,
+    alias: &str,
+    span: Span,
+    target: Option<ImportTarget>,
+    diagnostics: &mut Vec<Diagnostic>,
+    bank: &M::Diagnostics,
+) -> Result<(), M::Error> {
+    match target {
+        None => {
+            info.storage
+                .marked_imports
+                .insert(meter, &mut info.marked_imports, alias)?;
+        }
+        Some(ImportTarget::Module(id)) => {
+            meter.work(meter.add(1, alias.len())?)?;
+            assert!(
+                !info.imports.contains_key(alias),
+                "an import binding was overwritten"
+            );
+            info.storage
+                .imports
+                .insert(meter, &mut info.imports, alias, || record(meter, || Ok(id)))?;
+        }
+        Some(ImportTarget::Type(def)) => {
+            info.storage
+                .types
+                .insert(meter, &mut info.types, alias, || record(meter, || Ok(def)))?;
+        }
+        Some(ImportTarget::Interface(_)) if meter.parse_trait(alias)?.is_some() => {
+            meter.diagnostic(
+                        diagnostics,
+                        bank,
+                        "reserved-interface-name",
+                        span,
+                        format_args!(
+                            "`{alias}` is a derived trait, so no interface takes its name, imported or declared: a bound `T: {alias}` always means the trait"
+                        ),
+                    )?;
+        }
+        Some(ImportTarget::Interface(id)) => {
+            info.storage
+                .interfaces
+                .insert(meter, &mut info.interfaces, alias, || {
+                    record(meter, || Ok(id))
+                })?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
