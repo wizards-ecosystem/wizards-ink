@@ -144,6 +144,8 @@ class MergePlanTests(unittest.TestCase):
     def test_the_merge_plan_follows_what_the_candidate_changes(self):
         build = ("pnpm", "--dir", "site", "build")
         full = list(check.MERGE)
+        self.assertEqual(full[0], check.SITE_INSTALL)
+        self.assertLess(full.index(check.RELEASE_WZI), full.index(check.EXAMPLES_VERIFY))
         self.assertEqual(check.merge_plan([]), full)
         self.assertEqual(check.merge_plan(["examples/site/authority.wzi"]), full)
         self.assertEqual(check.merge_plan(["crates/wizc/tests/fixtures/embedded/notes.md"]), full)

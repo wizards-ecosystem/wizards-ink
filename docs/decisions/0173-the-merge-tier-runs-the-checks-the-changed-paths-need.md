@@ -12,9 +12,10 @@ ADR-0148 defines the merge tier as the full suite, and ADR-0150 runs it on every
 suite builds and runs every Rust target, about 45 minutes on the owner's desktop, whatever the
 candidate changes. A candidate that corrects a site page pays for a compiler run that cannot
 change its result, and most of the checks it could fail, the site workflow's example
-verification, formatting, build and link checks, are not in that suite. A compiler change
-could also leave a site example behind without the suite noticing: the declaration commit
-`a4c76251` passed the merge tier and failed the site workflow after `main` moved.
+verification, formatting, build and link checks, were not in that tier. A compiler change could
+also leave a site example behind without the tier noticing: example verification failed from
+`9fb967c5` on, and the declaration commit `a4c76251` still passed the merge tier and then failed
+the site workflow after `main` moved.
 
 ## Program
 
@@ -34,7 +35,7 @@ both sides of a rename, and a candidate runs the plan of every class it touches.
 | --- | --- |
 | Markdown outside test fixtures, `docs/`, `site/`, `skills/`, `examples/site/expected/`, `scripts/generate_agent_reference.mjs` | The site workflow's blocking steps: the frozen install, the release `wzi`, example verification, formatting, `pnpm --dir site check`, the production build, the internal link check and the Worker bundle's dry run. When the full suite does not run, also the documentation tests and the test target that reads a changed page (`prelude`, `cli`) |
 | `scripts/*.py`, `.github/workflows/` | Only what every candidate runs |
-| Anything else, or no changed path | The full suite of [CONTRIBUTING.md](../../CONTRIBUTING.md#checks-run-in-tiers), which now includes the release `wzi` and example verification |
+| Anything else, or no changed path | The full suite of [CONTRIBUTING.md](../../CONTRIBUTING.md#checks-run-in-tiers), the release `wzi` and example verification |
 | Every candidate | The script tests, the lane check and the agent reference check |
 
 The tier's other rules stand: it runs once, before `main` moves, and a failure blocks the merge.

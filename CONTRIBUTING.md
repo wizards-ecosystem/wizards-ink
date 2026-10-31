@@ -72,7 +72,7 @@ Each must succeed. The feature-enabled Clippy command checks the G-020 measureme
 runner, which `--all-targets` alone does not build; the WebAssembly Clippy command checks
 the code paths that compile only without the native backend. For a source change,
 `python scripts/check.py --tier merge` runs these five, the script tests, the lane check,
-the site's example verification, and the
+the release `wzi` build, the site's example verification, and the
 [documentation checks](docs/README.md#changing-a-fact).
 [CI](.github/workflows/ci.yml) also defines Linux, macOS, and Windows tests, crate
 packaging, WebAssembly compilation, dependency advisory and license checks, and CLI
