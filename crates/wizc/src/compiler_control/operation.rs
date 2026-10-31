@@ -265,10 +265,7 @@ impl Operation {
         if !self.stopped.load(Ordering::Acquire) && !self.state.is_poisoned() {
             return None;
         }
-        let state = self
-            .state
-            .lock()
-            .expect("a poisoned operation state stops polling");
+        let state = self.state.lock().expect("an unpoisoned operation state");
         match &state.progress {
             Progress::Stopped(error) => Some(Arc::clone(error)),
             Progress::Running | Progress::Publishing => None,
