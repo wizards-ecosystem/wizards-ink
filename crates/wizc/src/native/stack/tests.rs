@@ -1,7 +1,6 @@
 use super::*;
 
-/// The query is platform code this repository runs on Windows and Linux;
-/// the macOS arm compiles there but is not exercised here.
+/// The macOS arm compiles there but is not exercised here.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot call pthread_getattr_np")]
 fn a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away() {
@@ -13,9 +12,7 @@ fn a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away() 
             let here = std::hint::black_box(&raw const here) as usize;
             let low = stack_low_below(here).expect("the platform reports stack bounds");
             assert!(low < here, "{low:#x} below {here:#x}");
-            // Only a lower limit holds: glibc may hand a thread a cached
-            // stack larger than it asked for, and reports that mapping.
-            // The thread's own record and TLS sit above this frame.
+            // Only a lower limit holds: glibc may hand a thread a larger cached stack.
             assert!(
                 here - low >= SIZE - 64 * 1024,
                 "a {SIZE}-byte thread's frame lies only {} bytes above its low bound",
@@ -28,8 +25,6 @@ fn a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away() 
         .expect("the query stays on the thread's stack");
 }
 
-/// A stack pointer outside the thread's own stack, as on a fiber, has no
-/// known bound, so no direct call is made there.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot call pthread_getattr_np")]
 fn an_address_outside_the_thread_stack_has_no_known_bound() {

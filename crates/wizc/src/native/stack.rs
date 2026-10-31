@@ -1,6 +1,5 @@
-//! The running thread's stack bounds, which the direct-call stack floor stays
-//! above. It serves compiled native code and asks the platform through calls
-//! Miri cannot make, so it sits outside the Miri scope's coverage gate.
+//! The running thread's stack bounds, which the direct-call stack floor stays above.
+//! Outside the Miri scope's gate: it asks the platform through calls Miri cannot make.
 
 use std::cell::OnceCell;
 
@@ -9,16 +8,13 @@ thread_local! {
     static BOUNDS: OnceCell<Option<(usize, usize)>> = const { OnceCell::new() };
 }
 
-/// The lowest address the stack holding `here` may use, or `None` where the
-/// platform does not say or `here` lies outside the thread's stack, as on a
-/// fiber or a coroutine's own stack.
+/// The lowest address the stack holding `here` may use, `None` off the thread's own stack.
 pub(super) fn stack_low_below(here: usize) -> Option<usize> {
     let (low, high) = BOUNDS.with(|bounds| *bounds.get_or_init(query))?;
     (low < here && here <= high).then_some(low)
 }
 
-/// The thread's stack as `(low, high)`: Windows reports the reservation, whose
-/// lowest pages are the guard page, the last page and the stack guarantee.
+/// The thread's stack as `(low, high)`; the reservation's lowest pages are guard pages.
 #[cfg(windows)]
 fn query() -> Option<(usize, usize)> {
     let (mut low, mut high) = (0_usize, 0_usize);
@@ -30,8 +26,7 @@ fn query() -> Option<(usize, usize)> {
     (low != 0 && low < high).then_some((low, high))
 }
 
-/// The thread's stack as `(low, high)`, above the guard glibc reports. On the
-/// main thread glibc derives the region from `RLIMIT_STACK` at query time.
+/// The thread's stack as `(low, high)`, above the guard glibc reports.
 #[cfg(target_os = "linux")]
 fn query() -> Option<(usize, usize)> {
     let mut attr = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();

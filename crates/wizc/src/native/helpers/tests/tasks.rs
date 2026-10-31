@@ -1,7 +1,5 @@
 use super::*;
 
-/// `construct_closure` captures the registers its plan names, moving out the
-/// ones the plan moves.
 #[test]
 fn construct_closure_captures_the_registers_its_plan_names() {
     let mut state = state(3);
@@ -50,8 +48,6 @@ fn construct_closure_refuses_a_missing_plan_or_capture_unchanged() {
     assert_eq!(state.registers, before);
 }
 
-/// `task_join` takes the result of a finished guest task, consuming its
-/// handle.
 #[test]
 fn task_join_takes_a_finished_guest_result() {
     let mut state = state(2);
@@ -109,9 +105,6 @@ fn task_join_refuses_unfinished_tasks_and_other_values_unchanged() {
     assert_eq!(state.registers, before);
 }
 
-/// `start_task` admits a spawned closure's root in the task's own call depth,
-/// publishes its handle, compact unless allocations are materialized, and
-/// records the task for the VM.
 #[test]
 fn start_task_starts_a_closure_in_its_own_call_depth() {
     for materialized in [false, true] {
@@ -166,9 +159,6 @@ fn start_task_refuses_a_refused_root_or_a_source_that_is_no_closure_unchanged() 
     assert!(state.take_started_tasks().is_empty());
 }
 
-/// `stage_call` copies a direct call chain leaving compiled code, innermost
-/// callee first, from the entry's direct-call windows into the state's call
-/// frames, and counts each staged frame for admission.
 #[test]
 fn stage_call_stages_a_chain_from_the_direct_call_windows() {
     let mut state = state(1);
@@ -208,10 +198,6 @@ fn stage_call_stages_a_chain_from_the_direct_call_windows() {
     );
 }
 
-/// A staging fails, and stays failed, for a stray callee or caller window, a
-/// callee wider than a window, an argument range or destination outside the
-/// caller, a root window that is not the state's own, or a root of another
-/// body, and nothing is staged.
 #[test]
 fn stage_call_fails_the_staging_for_a_bad_window_range_or_root() {
     let mut windows = [0_i64; 8];

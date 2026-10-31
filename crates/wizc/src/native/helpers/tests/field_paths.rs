@@ -40,7 +40,6 @@ fn nested_guest() -> GuestValue {
     )
 }
 
-/// Selection and an explicit release retire the structural residue.
 #[test]
 fn select_and_release_takes_tree_and_object_fields() {
     let mut state = state(3);

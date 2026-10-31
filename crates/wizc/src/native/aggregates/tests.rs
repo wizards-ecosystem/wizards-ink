@@ -73,7 +73,6 @@ fn main() uses io {
 }
 ";
 
-/// The direct parameter kinds of the program `source` compiles to, by body name.
 fn parameter_kinds(source: &str) -> Vec<(String, Vec<DirectParameterKind>)> {
     let (_, program) = crate::native::guards::tests::compile(source);
     let direct = direct_body_candidates(&program, &vec![false; program.bodies.len()]);
@@ -103,10 +102,7 @@ fn kinds_of<'kinds>(
         .1
 }
 
-/// `b.item` has no scalar result in the generic `measure`, and the schema
-/// table holds an `Int` in `Box`'s field: the payload is not proven a tree, so
-/// `weight` takes it with its tag. `measure`'s own argument is a box every
-/// caller constructs, so it stays a tree.
+/// A schema holds an `Int` in `Box`'s field, so `weight` takes the payload with its tag.
 #[test]
 fn a_projection_is_a_tree_only_where_no_schema_holds_a_scalar_there() {
     let kinds = parameter_kinds(
@@ -135,10 +131,7 @@ fn main() uses io {
     assert!(kinds_of(&kinds, "measure") == [DirectParameterKind::Tree]);
 }
 
-/// `Node` holds an `Int` in its field 0, the field a `Some` payload occupies.
-/// The match arm's variant test narrows the payload projection's schemas to
-/// `Some`'s, which hold a tree there, so the payload, `node.left` and
-/// `node.right` are trees and `sum` keeps its tree parameter.
+/// The arm's variant test narrows the payload's schemas to `Some`'s, past `Node`'s `Int` field 0.
 #[test]
 fn a_match_arm_reads_the_schemas_of_its_variant() {
     let kinds = parameter_kinds(
@@ -171,10 +164,7 @@ fn main() uses io {
     assert!(kinds_of(&kinds, "sum") == [DirectParameterKind::Tree]);
 }
 
-/// A guarded constant return stands for a direct call wherever releasing the
-/// arguments is clearing them. `weight` takes its argument with its tag: given
-/// an `Int` it returns inline, and given a list, which a release must drop, it
-/// is called through the trampoline at every turn.
+/// `weight` returns inline given an `Int`, and a list, which a release must drop, takes the trampoline.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears_it() {
@@ -186,11 +176,7 @@ fn a_tagged_argument_takes_a_guarded_return_inline_only_where_its_release_clears
     }
 }
 
-/// A release clears inline a register that holds nothing, a scalar or a tree.
-/// Each step of an inout loop over `Int`s releases the `Int` it loaded from the
-/// binder and the `Unit` hole its commit leaves there, both inline; the 20
-/// rounds call the release helper once each, for the list borrow that reads the
-/// loop's length.
+/// Each step releases its `Int` and `Unit` hole inline; each of the 20 rounds calls the helper once.
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot run the code Cranelift compiles")]
 fn an_inout_loop_releases_its_elements_inline() {

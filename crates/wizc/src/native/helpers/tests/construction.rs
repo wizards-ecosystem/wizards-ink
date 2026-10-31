@@ -1,9 +1,5 @@
 use super::*;
 
-/// `construct_tree_at` stores a tree of any field count, scalar or nested, in
-/// the state's own register window or in a direct call's window; while
-/// allocations are materialized it builds the guest value instead, and only in
-/// the state's own window.
 #[test]
 fn construct_tree_at_builds_in_its_own_or_a_direct_window() {
     let mut state = state(2);
@@ -123,9 +119,6 @@ fn construct_tree_at_refuses_bad_registers_schemas_and_tags_unchanged() {
     assert!(state.objects.is_empty());
 }
 
-/// `construct_struct` packs a fieldless struct, wraps a packed field in place,
-/// stores a struct a schema describes as a tree, and builds any other struct,
-/// or any struct while allocations are materialized, as a guest value.
 #[test]
 fn construct_struct_packs_wraps_stores_or_builds_its_struct() {
     let mut state = state(3);
@@ -183,10 +176,6 @@ fn construct_struct_packs_wraps_stores_or_builds_its_struct() {
     assert!(state.owns_nothing());
 }
 
-/// `construct_enum` packs a fieldless variant, wraps a packed field in place,
-/// stores a variant a schema describes as a tree, and builds any other
-/// variant, or any variant while allocations are materialized, as a guest
-/// value.
 #[test]
 fn construct_enum_packs_wraps_stores_or_builds_its_variant() {
     let mut state = state(3);
@@ -272,8 +261,6 @@ fn construct_struct_and_construct_enum_refuse_bad_registers_unchanged() {
     }
 }
 
-/// `construct_aggregate_pair` wraps a packed source twice in place and any
-/// other source as a guest value, clearing the two intermediate registers.
 #[test]
 fn construct_aggregate_pair_wraps_its_source_twice() {
     let mut state = state(4);
@@ -356,9 +343,6 @@ fn construct_aggregate_pair_refuses_bad_registers_and_kinds_unchanged() {
     }
 }
 
-/// `construct_project_struct` moves out the projected field of a struct it
-/// never keeps, building and dropping the struct only while allocations are
-/// materialized, and clears every other register it names.
 #[test]
 fn construct_project_struct_moves_the_projected_field() {
     for materialized in [false, true] {
