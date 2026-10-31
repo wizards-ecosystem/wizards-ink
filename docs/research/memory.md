@@ -1,4 +1,4 @@
-# Research: Memory — Round 2 Deep-Dive on the Chosen Engine
+# Research: Memory, Round 2 Deep-Dive on the Chosen Engine
 
 Date: 2026-08-23 · Status: findings adopted via
 [ADR-0018](../decisions/0018-research-pass-refinements.md) · Normative text:
@@ -16,12 +16,12 @@ Date: 2026-08-23 · Status: findings adopted via
 
 ## A. Findings
 
-### 1. Perceus in practice — what Koka changed post-2021
+### 1. Perceus in practice: what Koka changed post-2021
 
 **Original Perceus reuse was fragile and could blow up peak memory.** "Reference Counting
 with Frame-Limited Reuse" (Lorenzen & Leijen, OOPSLA 2022) states prior reuse analysis
 was "fragile with respect to small program transformations, or can cause an arbitrary
-increase in the peak heap usage" — a reuse token could keep a dead cell alive across a
+increase in the peak heap usage"; a reuse token could keep a dead cell alive across a
 call frame of unbounded lifetime. The fix, **drop-guided reuse**, runs plain Perceus
 first, then derives reuse *from the actual drop instructions*; it is provably
 frame-limited and finds *more* reuse. **Implement drop-guided reuse from day one; skip
@@ -32,23 +32,23 @@ borrow inference remains heuristic/roadmap in Koka and is in tension with reuse 
 values can't donate tokens); TRMC (tail-recursion-modulo-cons) was needed for `map`-like
 functions to reach C++ speed.
 
-### 2. Swift's decade of ARC+COW pain — top 5 lessons
+### 2. Swift's decade of ARC+COW pain: top 5 lessons
 
-1. **The uniqueness check must see the true count** — Swift passes the buffer `inout`
+1. **The uniqueness check must see the true count**: Swift passes the buffer `inout`
    into `isKnownUniquelyReferenced` because a normal argument pass adds a temporary
    retain and falsely reports shared. No hidden +1 at the check site is a *compiler
    invariant*.
 2. **Retain/release churn comes from ownership-convention mismatches** at abstraction
-   boundaries — SE-0377's `borrowing`/`consuming` exist to pin conventions. Default
+   boundaries: SE-0377's `borrowing`/`consuming` exist to pin conventions. Default
    loop-invariant reads to borrowed.
-3. **Exclusivity is the soundness foundation of COW-during-inout** — refcount==1 →
+3. **Exclusivity is the soundness foundation of COW-during-inout**: refcount==1 →
    mutate-in-place is only sound because no alias can be read mid-mutation; escaping
    closures capturing `inout` must be banned (Wizzy already does).
-4. **Nested mutation needs yield-once coroutines or equivalent** — `d["k"].list.push(x)`
+4. **Nested mutation needs yield-once coroutines or equivalent**: `d["k"].list.push(x)`
    under plain get/set copies out and back at *each* level, and the copied-out temporary
    makes RC==2, forcing a spurious COW clone. Swift's `_read`/`_modify` (now SE-0474) fix
    this. Biggest single COW footgun.
-5. **Accidental copies need diagnostics, not folklore** — a decade of Swift blog posts
+5. **Accidental copies need diagnostics, not folklore**: a decade of Swift blog posts
    exists because copy sites are invisible in source. Ship implicit-copy warnings and a
    "why did this COW-clone?" profiler event from v1.
 
@@ -62,32 +62,32 @@ immortal objects, deferred RC) are alternative de-atomization schemes.
 
 **The migration analysis:** non-atomic RC is sound iff no two OS threads ever touch the
 same count concurrently *with happens-before between successive accessors*. Green-thread
-migration under work stealing does **not** break this — the confinement unit was never
+migration under work stealing does **not** break this. The confinement unit was never
 the OS thread: every correct work-stealing scheduler establishes a release/acquire edge
 at park/steal/resume, and a green thread's confined objects travel with it. **But the ADR
 wording must change to green-thread confinement, and the scheduler handoff fence becomes
 a load-bearing, TSan-tested memory-model obligation.** What migration *does* break:
-**biased RC** (bias keyed to OS-thread ID — every post-migration op hits the slow path;
+**biased RC** (bias keyed to OS-thread ID: every post-migration op hits the slow path;
 reject it) and **the allocator** (alloc-thread ≠ free-thread becomes routine → needs
 mimalloc-style cross-thread delayed free; mimalloc is Koka's allocator). Worth stealing
 from Python regardless: **immortal counts** (sentinel RC, ops are no-ops) for interned
-strings, type metadata, compile-time constants — freely shareable with no promotion.
+strings, type metadata, compile-time constants, freely shareable with no promotion.
 
 ### 4. `inout` + RC without count churn
 
-Model `inout` as **ownership threading**: compile `f(&x)` as `x = f(x_owned)` — moves are
+Model `inout` as **ownership threading**: compile `f(&x)` as `x = f(x_owned)`: moves are
 free, the value arrives owned and typically unique, and drop-guided reuse turns
 deconstruct+reconstruct into in-place mutation (how Lean's `Array.set` is O(1)). For
 nested lvalue paths (`a.b[i].c`): Swift settled on yield-once coroutines after ~7 years;
 for a bytecode VM the equivalent-and-simpler design is a **uniquify-chain** opcode
-sequence — walk the path, COW-clone any non-unique hop once, then yield a raw interior
+sequence: walk the path, COW-clone any non-unique hop once, then yield a raw interior
 pointer valid for the exclusivity-protected mutation. Build that first.
 
 ### 5. Deep-drop pauses and recursive-drop stack overflow
 
 Rust's `Drop` recursion overflows at ~300k depth (rust-lang/rust #58068, essentially
 unfixed). VM answer Rust can't use: **use the dead objects themselves as the worklist**
-(pointer-reversal / freed-memory link list) — O(1) auxiliary space, no overflow. For the
+(pointer-reversal / freed-memory link list): O(1) auxiliary space, no overflow. For the
 10M-node *pause*: per-green-thread deferred-free queue drained N objects per scheduler
 tick, threshold-triggered so small drops stay eager (preserving garbage-free promptness
 and reuse tokens).
@@ -104,12 +104,12 @@ backtraces. Compiled out in release; ORC-style collector stays the escape valve.
 ### 7. Wasm reality check (2025-2026)
 
 Wasm 3.0 completed Sept 2025 (GC, EH, tail calls). **WasmGC is mature but cannot host
-Wizzy's design** — tracing object model, no interior pointers, no refcounts, no
+Wizzy's design**: tracing object model, no interior pointers, no refcounts, no
 drop-on-unique reuse. Use **RC in linear memory** (mimalloc-class allocator ~KBs; same
-engine as native — a feature). **Stack-switching**: Phase 3, native in Wasmtime, no
-browser. **JSPI**: Phase 4, shipped Chrome/Firefox — async JS interop only, not M:N
+engine as native, a feature). **Stack-switching**: Phase 3, native in Wasmtime, no
+browser. **JSPI**: Phase 4, shipped Chrome/Firefox: async JS interop only, not M:N
 threads. Go ships goroutines on Wasm via its own state-machine scheme; TinyGo uses
-Asyncify (~1.3x mean slowdown). **Decisive**: a bytecode-VM-on-Wasm needs none of this —
+Asyncify (~1.3x mean slowdown). **Decisive**: a bytecode-VM-on-Wasm needs none of this:
 green threads are heap objects in linear memory and the interpreter switches its own
 frames. Only AOT-compiled-Wizzy-to-Wasm waits on stack-switching.
 
@@ -119,7 +119,7 @@ frames. Only AOT-compiled-Wizzy-to-Wasm waits on stack-switching.
    happens-before contract, TSan-tested.
 2. Biased RC must be **explicitly rejected** (incompatible with migration).
 3. **Allocator coupling missing** from the ADR: cross-thread delayed free required.
-4. "Atomic promotion as later optimization" underspecified — eager `mark_mt` is
+4. "Atomic promotion as later optimization" underspecified: eager `mark_mt` is
    irreversible poisoning; the real later-optimization is **move-on-send**.
 5. Shared substructures silently defeat reuse → needs observability tooling.
 6. Recursive drop overflows unless **iterative from day one**.
@@ -148,7 +148,7 @@ frames. Only AOT-compiled-Wizzy-to-Wasm waits on stack-switching.
    sentinel + ST/MT bit) + type tag.
 2. Non-atomic RC ops + `is_unique` intrinsic; immortal constants.
 3. Iterative drop; per-type drop specialization.
-4. Perceus insertion (owned/borrowed, precise dup/drop) — garbage-free baseline + RC-op
+4. Perceus insertion (owned/borrowed, precise dup/drop): garbage-free baseline + RC-op
    counters.
 5. Drop-guided reuse + reuse/reset opcodes; verify frame-limited behavior on
    rbtree/map benches.

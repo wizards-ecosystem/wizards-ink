@@ -1,4 +1,4 @@
-# Research: Effects — Adversarial Stress-Test of Dial 3
+# Research: Effects, Adversarial Stress-Test of Dial 3
 
 Date: 2026-08-23 · Status: findings adopted via
 [ADR-0018](../decisions/0018-research-pass-refinements.md) · Normative text:
@@ -6,7 +6,7 @@ Date: 2026-08-23 · Status: findings adopted via
 
 ## A. Findings
 
-### 1. Implicit effect polymorphism — soundness, decidability, crack points
+### 1. Implicit effect polymorphism: soundness, decidability, crack points
 
 **Koka** infers row-polymorphic effects Hindley-Milner-style; lambdas carry body effects,
 and `map` gets `(a -> e b, list<a>) -> e list<b>` without user syntax in the common case.
@@ -15,15 +15,15 @@ closed, more restrictive types because inferred rows leak variables (`<exn,div|e
 every public signature and error message ([Koka paper](https://arxiv.org/abs/1406.2061)).
 **Flix** replaced rows with Boolean/set effect formulas precisely because rows cause
 "effect poisoning"; its HOFs are explicitly effect-polymorphic in source:
-`def map(f: a -> b \ ef, l: List[a]): List[b] \ ef` — the effect variable is *written*
+`def map(f: a -> b \ ef, l: List[a]): List[b] \ ef`. The effect variable is *written*
 ([Flix OOPSLA'20](https://cs.au.dk/~magnusm/papers/oopsla20/paper_b.pdf)). Set semantics
 with sound *and complete* inference under higher-rank polymorphism was only solved in
-2025 ("[Deciding not to Decide](https://arxiv.org/abs/2510.20532)") — rank-1 set-based
+2025 ("[Deciding not to Decide](https://arxiv.org/abs/2510.20532)"); rank-1 set-based
 inference is a solved, decidable problem.
 
 **Where every language forces annotations:** Unison's `A -> B` means "infer some
 existential e," producing notoriously confusing ability-check errors. **Effekt** makes
-all functions second-class ("blocks") so effect polymorphism is free — but first-class
+all functions second-class ("blocks") so effect polymorphism is free, but first-class
 functions must be **boxed** with their capability set written in the type
 ([Effekt OOPSLA'20](https://dl.acm.org/doi/10.1145/3428194)). **Scala Caprese**: storing
 closures in fields requires boxing; annotations concentrate at data boundaries
@@ -32,7 +32,7 @@ entirely: untyped effects, runtime `Effect.Unhandled` crashes, widely criticized
 
 **Conclusion:** rank-1 implicit effect polymorphism for *directly-passed* function
 arguments is sound and proven (Koka). The universal crack: **functions that escape into
-data or across abstraction boundaries** — stored closures, fields, trait methods,
+data or across abstraction boundaries**: stored closures, fields, trait methods,
 returned closures. Every surveyed language forces syntax exactly there.
 
 ### 2. Effects in data
@@ -44,15 +44,15 @@ effectful `fn` flowing through generic `T` is invisible to the effect system unl
 *type* carries the effect. Wizzy cannot avoid giving function **types** an effect
 component; the only question is the default for a bare-written type.
 
-### 3. Machine-maintained signatures — precedent and failure modes
+### 3. Machine-maintained signatures: precedent and failure modes
 
 Precedents: Python autotyping, TypeScript migration codemods, Facebook codemod, Rust
 `cargo fix`. The closest structural precedent is **F# signature files**, a cautionary
 tale: `.fsi` files "get out of sync quite rapidly"
 ([dotnet/fsharp #13215](https://github.com/dotnet/fsharp/issues/13215)). Failure modes to
-plan for: (a) **diff noise** — one leaf function gaining `net` rewrites every transitive
-caller's signature; (b) **merge conflicts** on `uses` lines; (c) **annotation blindness**
-— reviewers stop reading machine-written clauses, destroying the audit value; (d)
+plan for: (a) **diff noise**: one leaf function gaining `net` rewrites every transitive
+caller's signature; (b) **merge conflicts** on `uses` lines; (c) **annotation blindness**:
+reviewers stop reading machine-written clauses, destroying the audit value; (d)
 formatting churn. Working mitigations: deterministic canonical ordering (gofmt lesson),
 semantic merge drivers, CI failing on stale clauses.
 
@@ -62,9 +62,9 @@ Koka compiles handlers via evidence vectors with "significant runtime overhead" 
 heavy optimization ([Generalized Evidence Passing, ICFP'21](https://xnning.github.io/papers/multip.pdf)).
 Effekt's capability-passing style shows the cheap path: when handlers are
 tail-resumptive (call `resume` exactly once, in tail position), a "handler" is just a
-record of functions — a capability value — with zero continuation machinery. Zig 0.16's
+record of functions, a capability value, with zero continuation machinery. Zig 0.16's
 `std.Io` demonstrates the degenerate-but-sufficient version: pass an interface value,
-swap it in tests. **Test mocking of fs/net/time/random is always tail-resumptive** — a
+swap it in tests. **Test mocking of fs/net/time/random is always tail-resumptive**: a
 fake clock never needs to capture a continuation. Multi-shot continuations are *poison*
 for Perceus + non-atomic refcounting (continuation capture duplicates stack references).
 
@@ -73,38 +73,38 @@ for Perceus + non-atomic refcounting (continuation capture duplicates stack refe
 No shipping language tracks suspension as an inferred effect. Kotlin's `suspend` is an
 explicit color; Go/Loom track nothing; Zig's 2026 `Io`-parameter design revives a
 parameter-shaped color. The precise analysis: **a tracked-and-displayed effect is a color
-by definition** — it propagates to callers and appears in signatures. What rescues Wizzy
-is that the color is cheap in both directions: calling a suspending fn from a
-non-suspending one requires no syntax, no wrapper, no await — nothing changes at the call
+by definition**: it propagates to callers and appears in signatures. Wizzy's color
+is cheap in both directions: calling a suspending fn from a
+non-suspending one requires no syntax, no wrapper, no await; nothing changes at the call
 site. The residual coloring pressure lands at higher-order boundaries and stored
 functions (a `List<fn() -> Unit>` of callbacks: may they suspend?) and trait methods (the
 Rust keyword-generics quagmire). One more danger: with green threads nearly every I/O
 function suspends, so `uses fs.read, suspend` is a tautology that doubles diff churn for
 zero audit value.
 
-### 6. Purity as absence — gotchas
+### 6. Purity as absence: gotchas
 
 Haskell's unmarked purity needed escape hatches that are lies (`unsafePerformIO`,
-`Debug.Trace.trace` — "not referentially transparent" but indispensable). Koka's `total`
+`Debug.Trace.trace`: "not referentially transparent" but indispensable). Koka's `total`
 tracks `exn`/`div` with a deliberately *local* termination checker. Implications: panics
-untracked → "pure" fns can abort (fine); divergence untracked (correct — Koka's `div`
+untracked → "pure" fns can abort (fine); divergence untracked (correct: Koka's `div`
 inference is its most-complained-about feature); allocation untracked (fine under
 Perceus); **debug logging needs a sanctioned effect-exempt intrinsic** or every debugging
 session starts an autofixer cascade rewriting twenty signatures.
 
 ## B. Cracks found
 
-1. **Bare function types in data are ambiguous** — pure-by-default silently bans
+1. **Bare function types in data are ambiguous**: pure-by-default silently bans
    effectful callbacks; effect-open-by-default destroys "bare = purity proof." Either way
    forces effect syntax at the first stored closure.
-2. **Trait methods pre-commit effects** — either the trait declares an effect budget or
+2. **Trait methods pre-commit effects**: either the trait declares an effect budget or
    effectful impls are rejected; no surveyed language solves this without syntax.
-3. **`suspend` in clauses is a redundant color** — tautological under green threads.
+3. **`suspend` in clauses is a redundant color**: tautological under green threads.
 4. **Autofix cascades create review blindness and merge storms** (F# `.fsi` amplified).
-5. **HOFs' bare-looking signatures are poly, not pure** — "bare = pure" misleads unless
+5. **HOFs' bare-looking signatures are poly, not pure**: "bare = pure" misleads unless
    the parameter-position exception is documented loudly.
 6. **Returned closures**: the effect must live in the return *type*, not the `uses`
-   clause — clause-only tracking is unsound here.
+   clause; clause-only tracking is unsound here.
 7. **Debug tracing** mutates signatures without an exemption.
 
 ## C. Recommendations (adopted)

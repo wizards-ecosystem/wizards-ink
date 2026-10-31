@@ -11,41 +11,41 @@ Date: 2026-08-23 · Status: findings adopted via
 
 Hylo (ex-Val) is the existence proof for Wizzy's core bet. Racordon et al.'s framing
 ([MVS paper](https://arxiv.org/abs/2106.12678)) is precise: mutable value semantics works
-because **references are second-class — created implicitly only at function boundaries,
-never storable** — so access lifetimes coincide with the call stack and need no names.
+because **references are second-class: created implicitly only at function boundaries,
+never storable**, so access lifetimes coincide with the call stack and need no names.
 That single restriction is what buys "no lifetime annotations." Hylo discovered a
 value-semantics language **must** also solve *accessing parts of values without copying*:
-its answer is **subscripts/projections** — coroutine-like accessors yielding temporary
+its answer is **subscripts/projections**, coroutine-like accessors yielding temporary
 access to a part (`&matrix[i, j] += 1`), obeying exclusivity, unable to escape,
 annotation-free. Hylo's parameter conventions map onto Wizzy: `let` ≈ by-value (optimized
 to borrow), `inout` = ours, `sink` ≈ `resource` moves; `set` is an optimization detail we
 skip. Swift's SE-0176 exclusivity is enforced statically for locals/inout and
-*dynamically* for globals/class properties/escaping-closure captures — Swift needs the
+*dynamically* for globals/class properties/escaping-closure captures; Swift needs the
 dynamic half **only because** it has reference types and by-reference capture. **Wizzy's
-no-references + capture-by-value design makes purely static enforcement sufficient** — a
-major earned simplification; the closure rules below protect it.
+no-references + capture-by-value design makes purely static enforcement sufficient**, a
+simplification; the closure rules below protect it.
 
-### 2. The slice/view problem — the confirmed hole
+### 2. The slice/view problem: the confirmed hole
 
 Whole-value `inout` alone can't express: mutating `xs[i]` through a call, substring
-without O(n) copy, iterate-and-mutate. Rust answers with first-class borrows (lifetimes —
+without O(n) copy, iterate-and-mutate. Rust answers with first-class borrows (lifetimes,
 rejected); Swift with COW `Slice`/`Substring` values + `_modify` accessors; Hylo with
-projections. The sharp edge both hit: `swap(&xs[i], &xs[j])` — same-base disjointness is
+projections. The sharp edge both hit: `swap(&xs[i], &xs[j])`; same-base disjointness is
 statically undecidable (Swift inserts a dynamic check). Simplest sound v0.1 answer:
 reject overlapping same-base inout paths, provide `xs.swap(i, j)`.
 
 ### 3. Closure capture by value
 
 Capture-by-value breaks the classic stateful callback (`on_click(fn() { count += 1 })`
-increments a dead copy — *silent* wrong behavior). Swift captures by reference by default
+increments a dead copy: *silent* wrong behavior). Swift captures by reference by default
 and pays with retain cycles, `[weak self]` folklore, and dynamic exclusivity checks.
 Swift's SE-0035 marks the sound middle: **inout capture is fine iff the closure cannot
 escape.** Hylo does exactly this; Roc shows the architectural answer for long-lived state
-(no stateful closures at all — reducer-style `update: State, Event -> State`, made
+(no stateful closures at all: reducer-style `update: State, Event -> State`, made
 in-place by Perceus). Verdict: capture-by-value is workable if (a) non-escaping HOF
 closures may use inout captures, (b) escaping mutation attempts are **compile errors**
 (never silent copies), (c) the reducer pattern is documented as the standard architecture.
-It does not force `Shared<T>` everywhere — Roc proves an ecosystem runs without it.
+It does not force `Shared<T>` everywhere; Roc proves an ecosystem runs without it.
 
 ### 4. Equality, ordering, floats
 
@@ -61,8 +61,8 @@ records the signed-zero law that the implementation later made explicit.
 Monomorphization = fastest code, at compile-time/binary-size cost; Swift's witness-table
 hybrid exists for ABI resilience Wizzy doesn't need. **An interpreter gains almost
 nothing from monomorphized bytecode** (dispatch dominates; duplicated bytecode bloats
-caches). Julia's shape — one generic definition, specialize where a compiler can exploit
-it — is right. Since v0.1 generics have no bounds, they are purely parametric: type
+caches). Julia's shape is right: one generic definition, specialize where a compiler can
+exploit it. Since v0.1 generics have no bounds, they are purely parametric: type
 erasure is trivially sound.
 
 ### 6. Trait system for v0.2
@@ -75,12 +75,12 @@ predictability. Show/Eq/Ord/Hash need no associated types. Auto-derivation
 
 ## B. Cracks found
 
-1. In-place nested update through a call (`heal(&party.members[i])`) — inexpressible.
-2. Substring/slice without copying — tokenizers become quadratic.
+1. In-place nested update through a call (`heal(&party.members[i])`): inexpressible.
+2. Substring/slice without copying: tokenizers become quadratic.
 3. Iterate-and-mutate has no idiom.
-4. `swap(&xs[i], &xs[j])` — undecidable disjointness.
-5. Stateful callback mutates a frozen copy — silent wrong behavior.
-6. Memoization — closures can't own a growing cache.
+4. `swap(&xs[i], &xs[j])`: undecidable disjointness.
+5. Stateful callback mutates a frozen copy: silent wrong behavior.
+6. Memoization: closures can't own a growing cache.
 
 ## C. Recommendations (adopted)
 
