@@ -48,8 +48,8 @@ became `Point::SourceWritten`, so the replaced-project-file race is now run agai
 `src/main.wzi`: the same race, against a file that still exists. `racing_scaffolds_publish_one_complete_project`
 asserts the four members and asserts that `wzi.toml` does not exist.
 
-Two other places wrote a manifest only because the scaffold implied one was required —
-`crates/wizc/examples/scale_bench.rs` and `crates/wizc/tests/project.rs` — and no longer
+Two other places wrote a manifest only because the scaffold implied one was required,
+`crates/wizc/examples/scale_bench.rs` and `crates/wizc/tests/project.rs`, and no longer
 do. The live docs that presented it as configuration were corrected: the spec's project
 layout, the tooling table, the first-project page, the language skill, and the status
 block in `STATUS.md`, `README.md` and the site copy.
@@ -85,8 +85,8 @@ a global mutex across a world solve is not. No promise or single-flight subsyste
 added: there is no evidence duplicate simultaneous computation matters.
 
 The four new tests use a `Budget` implementation that blocks the first charge a
-`Table::solve` makes for its own storage — the first charge `TableCache::solve` does not
-make — so "slow" needs no production hook.
+`Table::solve` makes for its own storage, the first charge `TableCache::solve` does not
+make, so "slow" needs no production hook.
 `unrelated_cache_hits_do_not_wait_for_a_slow_miss` and
 `racing_publish_leaves_a_valid_canonical_entry` both deadlock against the previous code.
 
@@ -114,7 +114,7 @@ rather than a total.
 candidates, 25,000 budget-refused edits, 25,000 withdrawn edits, 50,000 edits cycling
 through 100 files, and 50,000 whole session lifecycles, every workload's retained floor
 moves by 1,568 to 1,792 bytes in total, and the figure is the same at 25,000 operations
-as at 100,000 — it is the benchmark's own sample vector, not the session. No owner
+as at 100,000; it is the benchmark's own sample vector, not the session. No owner
 repair was needed, because the measurement found nothing to repair. No database
 compaction was built, for the same reason.
 
@@ -135,7 +135,7 @@ kind of benchmark lies:
   growth, and the first full soak failed on exactly that. The rule compares floors: a
   leak raises the floor of the distribution and a warm candidate does not.
 
-The service half — that a client's buffers and open programs return to nothing — is
+The service half, that a client's buffers and open programs return to nothing, is
 `repeated_buffer_cycles_leave_no_program_or_buffer_behind` in `crates/wzi/src/queries.rs`,
 because the shared service's buffer list is internal to the `wzi` binary.
 

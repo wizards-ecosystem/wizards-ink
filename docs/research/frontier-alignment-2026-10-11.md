@@ -41,7 +41,7 @@ retain their existing roadmap stages.
 [Statically Contextualizing Large Language Models with Typed Holes,
 arXiv 2409.00921v1](https://arxiv.org/html/2409.00921v1), submitted 2024-09-02, evaluates
 static retrieval and bounded error correction in Hazel. Its five MVU application
-sketches, model choices and context construction bound the results (§2.8–2.10).
+sketches, model choices and context construction bound the results (§2.8 to 2.10).
 The paper records irrelevant-header sensitivity and latency limits. Those sections
 and its artifact declaration were inspected; its password-protected benchmark artifact
 was not executed.

@@ -80,7 +80,7 @@ Three repaired cancellation tests pass fifteen boundary observations: six scalar
 paths, three resource VM paths and six named/reordered or partial-inout VM paths. These
 private host-controlled checkpoints distinguish reverse source acquisition before transfer
 from reverse parameter cleanup after transfer; they do not claim guest control of those
-checkpoints. Three public default tests additionally pass nine tree/VM/native-enabled VM
+checkpoints. Three public default tests also pass nine tree/VM/native-enabled VM
 paths for later-default arithmetic failure, partial constructor failure and successful
 explicit override. Resource-bearing native-enabled execution retains its mixed-runtime
 eligibility boundary. The initial cancellation failure remains retained as historical evidence.
@@ -208,7 +208,7 @@ accepted plan, not a claim that every internal event under an ID is publicly obs
 
 The added case 10 variant derives primary `leaf` and suppressed `cleanup_leaf`, both
 attempted 3 at limit 2, followed by failing-child, waiting-child and root cleanup. Its
-companion test additionally checks distinct concrete child identities, full failure replay
+companion test also checks distinct concrete child identities, full failure replay
 at seeds 41/1234 and changed-profile refusal before effects. The separate artifact test
 checks entry at 0/1, chain at 3/4, twenty arithmetic iterations at 1 and twenty sequential
 calls at 2, each as decoded and encoded compiler-produced images: twelve observations.

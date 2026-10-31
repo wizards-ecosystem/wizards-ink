@@ -24,7 +24,7 @@ and `12a0c0bcc2e60d39a88b309ea14648a7dd432c73d02a34b0fb23c2dfb4ab47b1`.
 The [integration test](../../crates/wizc/tests/native_fallback_cost.rs) runs each backend
 on a fresh OS thread, then runs a second activation on that thread. Each result below
 holds for both activations. Preparatory frontend, WIR and native compilation precede
-the counter reset. The VM launcher additionally lowers WIR inside its activation; native
+the counter reset. The VM launcher also lowers WIR inside its activation; native
 execution reuses the supplied program. These are guest-heap counters over that launcher
 interval, not host allocation totals or CLI startup and JIT timings. Fresh-thread
 execution is not fresh-process execution.
