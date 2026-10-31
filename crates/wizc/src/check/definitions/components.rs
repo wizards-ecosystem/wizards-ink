@@ -13,6 +13,7 @@ use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_map
 use crate::span::Span;
 
 use super::identity::{DefinitionKeys, Identity, SourceModule};
+use super::reserve_next;
 
 type OwnerBuckets = HashMap<u64, (Vec<(usize, usize)>, u64)>;
 
@@ -551,11 +552,7 @@ impl Coordinates {
                 let (positions, capacity) = owners
                     .get_mut(&fingerprint)
                     .expect("admitted source owner bucket");
-                let needed = positions
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, positions, capacity, needed)?;
+                reserve_next(budget, positions, capacity)?;
                 budget.nodes(1)?;
                 positions.push(retire::admit(budget, 3, || (module_index, owner_index))?);
             }

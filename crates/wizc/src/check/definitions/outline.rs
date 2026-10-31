@@ -10,6 +10,7 @@ use crate::compiler_control::materialize::{
 };
 
 use super::identity::{DefinitionKeys, Identity, SourceModule, owned_text, source_slice};
+use super::reserve_next;
 
 pub(in crate::check) enum Atom {
     Scalar(u64),
@@ -114,11 +115,7 @@ impl Outline {
         let mut capacity = 0;
         let outcome = (|| {
             let mut append = |pending: &mut Vec<_>, ty| {
-                let needed = pending
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, pending, &mut capacity, needed)?;
+                reserve_next(budget, pending, &mut capacity)?;
                 budget.nodes(1)?;
                 pending.push(retire::admit(budget, 1, || ty)?);
                 Ok::<_, CompilerError>(())
@@ -654,6 +651,122 @@ impl Retirement for Version {
     }
 }
 
+struct VersionRows {
+    versions: Vec<Arc<Version>>,
+    buckets: HashMap<u64, (Vec<usize>, u64)>,
+    version_capacity: u64,
+    bucket_capacity: u64,
+}
+
+impl VersionRows {
+    fn append(
+        &mut self,
+        budget: &dyn Budget,
+        key: &Arc<Identity>,
+        outline: Outline,
+        index: u32,
+    ) -> Result<(), CompilerError> {
+        budget.work(1)?;
+        budget.nodes(2)?;
+        budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
+        let record = RetirementPermit::new(budget, 1)?;
+        let handle = RetirementPermit::new(budget, 2)?;
+        let key = Identity::share(budget, key)?;
+        let fingerprint = key.fingerprint;
+        let version = record
+            .create(|| Version {
+                key,
+                outline,
+                index,
+            })
+            .into_inner();
+        let version = handle.create(|| Arc::new(version)).into_inner();
+        reserve_next(budget, &mut self.versions, &mut self.version_capacity)?;
+        let slot = self.versions.len();
+        self.versions.push(version);
+        budget.lookup(8)?;
+        if !self.buckets.contains_key(&fingerprint) {
+            let needed = self
+                .buckets
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_map(budget, &mut self.buckets, &mut self.bucket_capacity, needed)?;
+            budget.nodes(3)?;
+            let pair = RetirementPermit::new(budget, 2)?;
+            let bucket = RetirementPermit::new(budget, 2)?;
+            let values = retire::admit(budget, 1, Vec::new)?;
+            let bucket = bucket.create(|| (values, 0)).into_inner();
+            let (key, bucket) = pair.create(|| (fingerprint, bucket)).into_inner();
+            self.buckets.insert(key, bucket);
+        }
+        budget.lookup(8)?;
+        let (values, capacity) = self
+            .buckets
+            .get_mut(&fingerprint)
+            .expect("admitted definition bucket");
+        reserve_next(budget, values, capacity)?;
+        budget.nodes(1)?;
+        values.push(retire::admit(budget, 1, || slot)?);
+        Ok(())
+    }
+
+    fn append_declarations(
+        &mut self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+    ) -> Result<(), CompilerError> {
+        for (index, key) in keys.effects.iter().enumerate() {
+            let id = crate::check::effects::EffectId(
+                u32::try_from(index).map_err(|_| budget.overflow_error())?,
+            );
+            let mut outline = Outline::new(budget)?;
+            budget.lookup(4)?;
+            outline.scalar(budget, u64::from(world.effects.is_declared(id)))?;
+            let public = world
+                .effects
+                .declaration_owner(id)
+                .is_none_or(|(_, public)| public);
+            outline.scalar(budget, u64::from(public))?;
+            self.append(budget, key, outline, id.0)?;
+        }
+        for (index, key) in keys.structs.iter().enumerate() {
+            self.append(
+                budget,
+                key,
+                Outline::structure(budget, world, keys, index)?,
+                u32::try_from(index).map_err(|_| budget.overflow_error())?,
+            )?;
+        }
+        for (index, key) in keys.enums.iter().enumerate() {
+            self.append(
+                budget,
+                key,
+                Outline::enumeration(budget, world, keys, index)?,
+                u32::try_from(index).map_err(|_| budget.overflow_error())?,
+            )?;
+        }
+        for (index, key) in keys.interfaces.iter().enumerate() {
+            self.append(
+                budget,
+                key,
+                Outline::interface(budget, world, keys, index)?,
+                u32::try_from(index).map_err(|_| budget.overflow_error())?,
+            )?;
+        }
+        for (index, key) in keys.conformances.iter().enumerate() {
+            self.append(
+                budget,
+                key,
+                Outline::conformance(budget, world, keys, index)?,
+                u32::try_from(index).map_err(|_| budget.overflow_error())?,
+            )?;
+        }
+        Ok(())
+    }
+}
+
 pub(in crate::check) struct CatalogFacts {
     pub(in crate::check) keys: DefinitionKeys,
     versions: Vec<Arc<Version>>,
@@ -891,11 +1004,7 @@ impl Catalog {
         let mut version_capacity = 0;
         let outcome = (|| {
             let mut append = |pending: &mut Vec<_>, key| {
-                let needed = pending
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, pending, &mut pending_capacity, needed)?;
+                reserve_next(budget, pending, &mut pending_capacity)?;
                 budget.nodes(1)?;
                 pending.push(retire::admit(budget, 1, || key)?);
                 Ok::<_, CompilerError>(())
@@ -935,11 +1044,7 @@ impl Catalog {
                 reserve_set(budget, &mut found, &mut found_capacity, needed)?;
                 budget.nodes(1)?;
                 found.insert(retire::admit(budget, 1, || identity)?);
-                let needed = versions
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, &mut versions, &mut version_capacity, needed)?;
+                reserve_next(budget, &mut versions, &mut version_capacity)?;
                 versions.push(Version::share(budget, version)?);
                 for key in version.outline.definitions() {
                     append(&mut pending, key)?;
@@ -1001,105 +1106,16 @@ impl Catalog {
         let owner = RetirementPermit::new(budget, 1)?;
         let namespace = bind_namespace(budget, namespace)?;
         let keys = DefinitionKeys::create(budget, world, sources)?;
-        let mut versions = retire::admit(budget, 1, Vec::new)?;
-        let mut buckets = retire::admit(budget, 1, HashMap::new)?;
-        let mut version_capacity = 0;
-        let mut bucket_capacity = 0;
-        let mut append = |key: &Arc<Identity>, outline, index| {
-            budget.work(1)?;
-            budget.nodes(2)?;
-            budget.storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
-            let record = RetirementPermit::new(budget, 1)?;
-            let handle = RetirementPermit::new(budget, 2)?;
-            let key = Identity::share(budget, key)?;
-            let fingerprint = key.fingerprint;
-            let version = record
-                .create(|| Version {
-                    key,
-                    outline,
-                    index,
-                })
-                .into_inner();
-            let version = handle.create(|| Arc::new(version)).into_inner();
-            let needed = versions
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, &mut versions, &mut version_capacity, needed)?;
-            let slot = versions.len();
-            versions.push(version);
-            budget.lookup(8)?;
-            if !buckets.contains_key(&fingerprint) {
-                let needed = buckets
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_map(budget, &mut buckets, &mut bucket_capacity, needed)?;
-                budget.nodes(3)?;
-                let pair = RetirementPermit::new(budget, 2)?;
-                let bucket = RetirementPermit::new(budget, 2)?;
-                let values = retire::admit(budget, 1, Vec::new)?;
-                let bucket = bucket.create(|| (values, 0)).into_inner();
-                let (key, bucket) = pair.create(|| (fingerprint, bucket)).into_inner();
-                buckets.insert(key, bucket);
-            }
-            budget.lookup(8)?;
-            let (values, capacity) = buckets
-                .get_mut(&fingerprint)
-                .expect("admitted definition bucket");
-            let needed = values
-                .len()
-                .checked_add(1)
-                .ok_or_else(|| budget.overflow_error())?;
-            reserve_vec(budget, values, capacity, needed)?;
-            budget.nodes(1)?;
-            values.push(retire::admit(budget, 1, || slot)?);
-            Ok::<_, CompilerError>(())
+        let mut rows = VersionRows {
+            versions: retire::admit(budget, 1, Vec::new)?,
+            buckets: retire::admit(budget, 1, HashMap::new)?,
+            version_capacity: 0,
+            bucket_capacity: 0,
         };
-        for (index, key) in keys.effects.iter().enumerate() {
-            let id = crate::check::effects::EffectId(
-                u32::try_from(index).map_err(|_| budget.overflow_error())?,
-            );
-            let mut outline = Outline::new(budget)?;
-            budget.lookup(4)?;
-            outline.scalar(budget, u64::from(world.effects.is_declared(id)))?;
-            let public = world
-                .effects
-                .declaration_owner(id)
-                .is_none_or(|(_, public)| public);
-            outline.scalar(budget, u64::from(public))?;
-            append(key, outline, id.0)?;
-        }
-        for (index, key) in keys.structs.iter().enumerate() {
-            append(
-                key,
-                Outline::structure(budget, world, &keys, index)?,
-                u32::try_from(index).map_err(|_| budget.overflow_error())?,
-            )?;
-        }
-        for (index, key) in keys.enums.iter().enumerate() {
-            append(
-                key,
-                Outline::enumeration(budget, world, &keys, index)?,
-                u32::try_from(index).map_err(|_| budget.overflow_error())?,
-            )?;
-        }
-        for (index, key) in keys.interfaces.iter().enumerate() {
-            append(
-                key,
-                Outline::interface(budget, world, &keys, index)?,
-                u32::try_from(index).map_err(|_| budget.overflow_error())?,
-            )?;
-        }
-        for (index, key) in keys.conformances.iter().enumerate() {
-            append(
-                key,
-                Outline::conformance(budget, world, &keys, index)?,
-                u32::try_from(index).map_err(|_| budget.overflow_error())?,
-            )?;
-        }
+        rows.append_declarations(budget, world, &keys)?;
         for (index, key) in keys.functions.iter().enumerate() {
-            append(
+            rows.append(
+                budget,
                 key,
                 Outline::function(budget, world, &keys, sources, index)?,
                 u32::try_from(index).map_err(|_| budget.overflow_error())?,
@@ -1110,12 +1126,16 @@ impl Catalog {
             let ty = const_tys
                 .get(index)
                 .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            append(
+            rows.append(
+                budget,
                 key,
                 Outline::constant(budget, world, &keys, index, ty)?,
                 u32::try_from(index).map_err(|_| budget.overflow_error())?,
             )?;
         }
+        let VersionRows {
+            versions, buckets, ..
+        } = rows;
         let mut initial_types = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut initial_types, &mut 0, const_tys.len())?;
         for ty in const_tys {

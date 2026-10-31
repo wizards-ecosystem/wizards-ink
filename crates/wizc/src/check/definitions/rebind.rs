@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::hash::Hash;
 
@@ -295,71 +296,52 @@ impl Rebinding<'_> {
             expr_tys,
             pat_tys,
         } = source;
-        macro_rules! expr_map {
-            ($field:ident, $copy:expr) => {
+        macro_rules! map {
+            ($key:ident, $field:ident, $copy:expr) => {
                 self.map(
                     $field,
                     &mut target.$field,
                     &storage.$field,
-                    |key| self.expr(key),
+                    |key| self.$key(key),
                     $copy,
                 )?;
             };
         }
-        macro_rules! pat_map {
-            ($field:ident, $copy:expr) => {
-                self.map(
-                    $field,
-                    &mut target.$field,
-                    &storage.$field,
-                    |key| self.pat(key),
-                    $copy,
-                )?;
-            };
-        }
-        expr_map!(name_res, |value| self.scalar(self.name(*value)?));
-        expr_map!(marked_names, |value| self.owned(|| Ok(
+        map!(expr, name_res, |value| self.scalar(self.name(*value)?));
+        map!(expr, marked_names, |value| self.owned(|| Ok(
             crate::check::MarkedName {
                 declaration: self.span(value.declaration)?,
                 boundary: self.span(value.boundary)?,
             }
         )));
-        expr_map!(storage_roots, |value| self.owned(|| Ok(StorageRoot {
-            body: self.expr(value.body)?,
-            slot: value.slot,
-        })));
-        expr_map!(call_res, |value| self.call(value));
-        expr_map!(call_type_args, |value| self.vector(value, |ty| self.ty(ty)));
-        expr_map!(dictionaries, |value| self
-            .vector(value, |evidence| self.scalar(self.evidence(*evidence)?)));
-        expr_map!(field_res, |value| self.scalar(*value));
-        expr_map!(index_kind, |value| self.scalar(*value));
-        pat_map!(pat_res, |value| self.pattern(value));
-        expr_map!(iter_slots, |value| self.scalar(*value));
-        expr_map!(bodies, |value| self.body(value));
-        expr_map!(closures, |value| self.closure(value));
-        expr_map!(opt_flatten, |value| self.scalar(*value));
-        expr_map!(linear_exprs, |value| self.ty(value));
-        expr_map!(linear_temps, |value| self.scalar(*value));
-        pat_map!(linear_pats, |value| self.ty(value));
-        expr_map!(pre_call_drops, |value| self.drop_plan(value));
-        expr_map!(fn_flows, |value| self.row(value));
-        expr_map!(expr_tys, |value| self.ty(value));
-        pat_map!(pat_tys, |value| self.ty(value));
-        self.map(
-            drops,
-            &mut target.drops,
-            &storage.drops,
-            |span| self.span(span),
-            |value| self.drop_plan(value),
-        )?;
-        self.map(
-            unwind_drops,
-            &mut target.unwind_drops,
-            &storage.unwind_drops,
-            |span| self.span(span),
-            |value| self.drop_plan(value),
-        )?;
+        map!(expr, storage_roots, |value| self.owned(|| Ok(
+            StorageRoot {
+                body: self.expr(value.body)?,
+                slot: value.slot,
+            }
+        )));
+        map!(expr, call_res, |value| self.call(value));
+        map!(expr, call_type_args, |value| self
+            .vector(value, |ty| self.ty(ty)));
+        map!(expr, dictionaries, |value| self
+            .vector(value, |evidence| self
+                .scalar(self.evidence(*evidence)?)));
+        map!(expr, field_res, |value| self.scalar(*value));
+        map!(expr, index_kind, |value| self.scalar(*value));
+        map!(pat, pat_res, |value| self.pattern(value));
+        map!(expr, iter_slots, |value| self.scalar(*value));
+        map!(expr, bodies, |value| self.body(value));
+        map!(expr, closures, |value| self.closure(value));
+        map!(expr, opt_flatten, |value| self.scalar(*value));
+        map!(expr, linear_exprs, |value| self.ty(value));
+        map!(expr, linear_temps, |value| self.scalar(*value));
+        map!(pat, linear_pats, |value| self.ty(value));
+        map!(expr, pre_call_drops, |value| self.drop_plan(value));
+        map!(expr, fn_flows, |value| self.row(value));
+        map!(expr, expr_tys, |value| self.ty(value));
+        map!(pat, pat_tys, |value| self.ty(value));
+        map!(span, drops, |value| self.drop_plan(value));
+        map!(span, unwind_drops, |value| self.drop_plan(value));
         self.map(
             writeback_drops,
             &mut target.writeback_drops,
@@ -367,33 +349,8 @@ impl Rebinding<'_> {
             |(expr, ordinal)| Ok((self.expr(expr)?, ordinal)),
             |value| self.drop_plan(value),
         )?;
-        let mut capacity = storage.float_exprs.get();
-        let required = target
-            .float_exprs
-            .len()
-            .checked_add(float_exprs.len())
-            .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_set(
-            self.budget,
-            &mut target.float_exprs,
-            &mut capacity,
-            required,
-        )?;
-        storage.float_exprs.set(capacity);
-        for expr in float_exprs {
-            target.float_exprs.insert(self.scalar(self.expr(*expr)?)?);
-        }
-        let mut capacity = storage.hole_owed.get();
-        let required = target
-            .hole_owed
-            .len()
-            .checked_add(hole_owed.len())
-            .ok_or_else(|| self.budget.overflow_error())?;
-        reserve_set(self.budget, &mut target.hole_owed, &mut capacity, required)?;
-        storage.hole_owed.set(capacity);
-        for expr in hole_owed {
-            target.hole_owed.insert(self.scalar(self.expr(*expr)?)?);
-        }
+        self.expr_set(float_exprs, &mut target.float_exprs, &storage.float_exprs)?;
+        self.expr_set(hole_owed, &mut target.hole_owed, &storage.hole_owed)?;
         self.append(
             diagnostics,
             &mut target.diagnostics,
@@ -401,33 +358,10 @@ impl Rebinding<'_> {
             |value| self.diagnostic(value),
         )?;
         self.append(bindings, &mut target.bindings, &storage.bindings, |value| {
-            self.owned(|| {
-                Ok(Binding {
-                    name: self.text(&value.name)?,
-                    ty: self.ty(&value.ty)?,
-                    decl: self.span(value.decl)?,
-                    visible_from: self
-                        .span(Span::new(value.visible_from, value.visible_from))?
-                        .start,
-                    over: self.span(value.over)?,
-                    assignable: value.assignable,
-                    parameter: value.parameter,
-                })
-            })
+            self.binding(value)
         })?;
         self.append(holes, &mut target.holes, &storage.holes, |value| {
-            self.owned(|| {
-                Ok(Hole {
-                    expr: self.expr(value.expr)?,
-                    span: self.span(value.span)?,
-                    ty: self.ty(&value.ty)?,
-                    expected: value
-                        .expected
-                        .as_deref()
-                        .map(|text| self.text(text))
-                        .transpose()?,
-                })
-            })
+            self.hole(value)
         })?;
         self.budget.poll()
     }
@@ -655,6 +589,22 @@ impl Rebinding<'_> {
         }
     }
 
+    fn binding(&self, value: &Binding) -> Result<Binding, CompilerError> {
+        self.owned(|| {
+            Ok(Binding {
+                name: self.text(&value.name)?,
+                ty: self.ty(&value.ty)?,
+                decl: self.span(value.decl)?,
+                visible_from: self
+                    .span(Span::new(value.visible_from, value.visible_from))?
+                    .start,
+                over: self.span(value.over)?,
+                assignable: value.assignable,
+                parameter: value.parameter,
+            })
+        })
+    }
+
     fn text(&self, text: &str) -> Result<String, CompilerError> {
         self.owned(|| copy_text(self.budget, text))
     }
@@ -729,6 +679,25 @@ impl Rebinding<'_> {
         })
     }
 
+    fn expr_set(
+        &self,
+        source: &HashSet<ExprId>,
+        target: &mut HashSet<ExprId>,
+        storage: &Cell<u64>,
+    ) -> Result<(), CompilerError> {
+        let mut capacity = storage.get();
+        let required = target
+            .len()
+            .checked_add(source.len())
+            .ok_or_else(|| self.budget.overflow_error())?;
+        reserve_set(self.budget, target, &mut capacity, required)?;
+        storage.set(capacity);
+        for expr in source {
+            target.insert(self.scalar(self.expr(*expr)?)?);
+        }
+        Ok(())
+    }
+
     fn append<T, U>(
         &self,
         source: &[T],
@@ -753,6 +722,21 @@ impl Rebinding<'_> {
     fn diagnostic(&self, value: &Diagnostic) -> Result<Diagnostic, CompilerError> {
         self.diagnostic_transferred(value)
             .map(retire::Transferred::into_inner)
+    }
+
+    fn hole(&self, value: &Hole) -> Result<Hole, CompilerError> {
+        self.owned(|| {
+            Ok(Hole {
+                expr: self.expr(value.expr)?,
+                span: self.span(value.span)?,
+                ty: self.ty(&value.ty)?,
+                expected: value
+                    .expected
+                    .as_deref()
+                    .map(|text| self.text(text))
+                    .transpose()?,
+            })
+        })
     }
 
     fn module(&self, module: usize) -> Result<&ModuleBinding, CompilerError> {

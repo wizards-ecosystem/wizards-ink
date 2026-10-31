@@ -186,8 +186,6 @@ fn semantic_outlines_compare_nominal_identity_instead_of_dense_ids() {
     assert!(!left.same(&budget, &right).unwrap());
 }
 
-/// A signature whose function type changes only its row changes its outline,
-/// so a body that relied on the old row is checked again.
 #[test]
 fn a_function_types_row_is_part_of_its_outline() {
     use crate::check::types::{EffectRow, Row, Ty};

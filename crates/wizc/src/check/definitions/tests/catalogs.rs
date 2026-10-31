@@ -363,8 +363,8 @@ fn request_mapping_restores_detached_storage_at_every_abnormal_boundary() {
     );
     let _ = mappings.retirement_work_in(&trace).unwrap();
     for (admission, index) in (1..=trace.admissions.get())
-        .map(|i| (true, i))
-        .chain((1..=trace.polls.get()).map(|i| (false, i)))
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
             let budget = Stops::new(Some((admission, index, kind)));
@@ -460,12 +460,12 @@ fn request_catalog_mapping_follows_constant_replacement_and_collision_checks() {
 fn request_mapping_cold_warm_and_growth_have_exact_limits() {
     let setup = CompilerControl::new(CompilerProfile::default());
     let keys = (0..12)
-        .map(|i| {
+        .map(|index| {
             identity::Identity::create(
                 &setup,
                 identity::Kind::Function,
                 "main",
-                &i.to_string(),
+                &index.to_string(),
                 "",
                 "",
             )
@@ -474,14 +474,14 @@ fn request_mapping_cold_warm_and_growth_have_exact_limits() {
         .collect::<Vec<_>>();
     let run = |budget: &dyn Budget| {
         let mappings = identity::Mappings::<(usize, usize)>::new(budget)?;
-        for (i, key) in keys.iter().enumerate() {
+        for (index, key) in keys.iter().enumerate() {
             assert_eq!(
-                mappings.resolve(budget, key, || Ok(Some((0, i))))?,
-                Some((0, i))
+                mappings.resolve(budget, key, || Ok(Some((0, index))))?,
+                Some((0, index))
             );
             assert_eq!(
                 mappings.resolve(budget, key, || panic!("warm mapping recomputed"))?,
-                Some((0, i))
+                Some((0, index))
             );
         }
         retire::finish(budget, mappings, Ok(()))

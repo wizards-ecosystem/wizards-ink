@@ -12,6 +12,7 @@ use crate::compiler_control::materialize::{
 };
 
 use super::identity::{DefinitionKeys, Identity, owned_text};
+use super::reserve_next;
 
 pub(in crate::check) enum Lookup {
     Value {
@@ -294,11 +295,7 @@ impl LookupRecorder {
         let mut capacity = 0;
         let outcome = (|| {
             let mut append = |values: &mut Vec<_>, id| {
-                let needed = values
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, values, &mut capacity, needed)?;
+                reserve_next(budget, values, &mut capacity)?;
                 budget.nodes(1)?;
                 values.push(retire::admit(budget, 1, || id)?);
                 Ok::<_, CompilerError>(())
@@ -394,11 +391,7 @@ impl LookupRecorder {
         budget.poll()?;
         let mut values = self.values.borrow_mut();
         let mut capacity = self.capacity.get();
-        let needed = values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut values, &mut capacity, needed)?;
+        reserve_next(budget, &mut values, &mut capacity)?;
         self.capacity.set(capacity);
         values.push(value);
         Ok(())
@@ -488,192 +481,48 @@ impl StableLookup {
             }
             Self::Receiver {
                 name, receiver_use, ..
-            } => {
-                output.scalar(
-                    budget,
-                    match receiver_use {
-                        ReceiverUse::Any => 0,
-                        ReceiverUse::Read => 1,
-                        ReceiverUse::Inout => 2,
-                    },
-                )?;
-                let candidates =
-                    world.ufcs_candidate_pool_in(module.expect("receiver module"), name, budget)?;
-                let outcome = (|| {
-                    output.scalar(
-                        budget,
-                        u64::try_from(candidates.functions().len())
-                            .map_err(|_| budget.overflow_error())?,
-                    )?;
-                    for id in candidates.functions() {
-                        output.definition(budget, &keys.functions[id.0 as usize])?;
-                    }
-                    output.scalar(
-                        budget,
-                        u64::try_from(candidates.builtins().len())
-                            .map_err(|_| budget.overflow_error())?,
-                    )?;
-                    for id in candidates.builtins() {
-                        output.scalar(budget, u64::from(id.0))?;
-                    }
-                    Ok(())
-                })();
-                retire::finish(budget, candidates, outcome)?;
+            } => Self::receiver_candidates(
+                &mut output,
+                budget,
+                world,
+                keys,
+                module.expect("receiver module"),
+                name,
+                *receiver_use,
+            )?,
+            Self::Interface(key) => {
+                Self::interface_conformances(&mut output, budget, world, catalog, key)?
             }
-            Self::Interface(key) => match catalog.find(budget, key)? {
-                Some(version) => {
-                    output.scalar(budget, 1)?;
-                    output.definition(budget, &version.key)?;
-                    for (index, conformance) in world.conformances.iter().enumerate() {
-                        budget.work(1)?;
-                        if conformance
-                            .interface
-                            .is_some_and(|id| id.0 == version.index)
-                        {
-                            output.definition(budget, &keys.conformances[index])?;
-                        }
-                    }
-                }
-                None => output.scalar(budget, 0)?,
-            },
             Self::ConstantSignature(key) => {
-                let signature = match catalog.find(budget, key)? {
-                    Some(version) => {
-                        Outline::constant_signature(budget, world, keys, version.index as usize)?
-                    }
-                    None => {
-                        output.scalar(budget, 0)?;
-                        return Ok(output);
-                    }
+                let Some(version) = catalog.find(budget, key)? else {
+                    output.scalar(budget, 0)?;
+                    return Ok(output);
                 };
+                let signature =
+                    Outline::constant_signature(budget, world, keys, version.index as usize)?;
                 retire::finish(budget, output, Ok(()))?;
                 return Ok(signature);
             }
             Self::Type { path, .. } => {
-                let mut current = module.expect("type module");
-                for (index, segment) in path.iter().enumerate() {
-                    budget.lookup(segment.len() as u64)?;
-                    let info = world.module(current);
-                    if index + 1 == path.len() {
-                        Self::type_fact(&mut output, budget, keys, info.types.get(segment))?;
-                        budget.lookup(segment.len() as u64)?;
-                        match info.interfaces.get(segment) {
-                            Some(id) => {
-                                output.definition(budget, &keys.interfaces[id.0 as usize])?
-                            }
-                            None => output.scalar(budget, 0)?,
-                        }
-                        budget.lookup(segment.len() as u64)?;
-                        output.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
-                    } else {
-                        match info.imports.get(segment) {
-                            Some(next) => {
-                                current = *next;
-                                output.definition(budget, &keys.modules[current.0 as usize])?;
-                            }
-                            None => {
-                                output.scalar(budget, 0)?;
-                                budget.lookup(segment.len() as u64)?;
-                                output.scalar(
-                                    budget,
-                                    u64::from(info.marked_imports.contains(segment)),
-                                )?;
-                                break;
-                            }
-                        }
-                    }
-                }
+                Self::type_path(
+                    &mut output,
+                    budget,
+                    world,
+                    keys,
+                    module.expect("type module"),
+                    path,
+                )?;
             }
             Self::Effect { path, .. } => {
-                budget.nodes(1)?;
-                let mut text = retire::admit(budget, 1, String::new)?;
-                let mut capacity = 0;
-                let outcome = (|| {
-                    for (index, segment) in path.iter().enumerate() {
-                        if index > 0 {
-                            crate::compiler_control::materialize::append_text(
-                                budget,
-                                &mut text,
-                                &mut capacity,
-                                ".",
-                            )?;
-                        }
-                        crate::compiler_control::materialize::append_text(
-                            budget,
-                            &mut text,
-                            &mut capacity,
-                            segment,
-                        )?;
-                    }
-                    let effect = world.effects.lookup_for(
-                        &crate::check::types::materialize::Controlled(budget),
-                        module,
-                        &text,
-                    )?;
-                    match effect {
-                        Some(effect) => {
-                            output.scalar(budget, 1)?;
-                            output.effect(budget, world, effect)
-                        }
-                        None => output.scalar(budget, 0),
-                    }
-                })();
-                retire::finish(budget, text, outcome)?;
+                Self::effect_path(&mut output, budget, world, module, path)?
             }
-            Self::Suggestions { .. } => {
-                let info = world.module(module.expect("suggestion module"));
-                for values in [&info.values, &world.prelude_values] {
-                    let entries = sorted_entries(budget, values)?;
-                    let outcome = (|| {
-                        output.scalar(
-                            budget,
-                            u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?,
-                        )?;
-                        for (name, definition) in &entries {
-                            output.text(budget, name)?;
-                            Self::value_fact(&mut output, budget, keys, Some(definition))?;
-                        }
-                        Ok(())
-                    })();
-                    retire::finish(budget, entries, outcome)?;
-                }
-                let entries = sorted_entries(budget, &info.types)?;
-                let outcome = (|| {
-                    output.scalar(
-                        budget,
-                        u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?,
-                    )?;
-                    for (name, definition) in &entries {
-                        output.text(budget, name)?;
-                        Self::type_fact(&mut output, budget, keys, Some(definition))?;
-                    }
-                    Ok(())
-                })();
-                retire::finish(budget, entries, outcome)?;
-                let entries = sorted_entries(budget, &world.prelude_fns)?;
-                let outcome = (|| {
-                    for (name, functions) in &entries {
-                        output.text(budget, name)?;
-                        for id in *functions {
-                            output.definition(budget, &keys.functions[id.0 as usize])?;
-                        }
-                    }
-                    Ok(())
-                })();
-                retire::finish(budget, entries, outcome)?;
-                let entries = sorted_entries(budget, &info.variants)?;
-                let outcome = (|| {
-                    for (name, variants) in &entries {
-                        output.text(budget, name)?;
-                        for (id, index) in *variants {
-                            output.definition(budget, &keys.enums[id.0 as usize])?;
-                            output.scalar(budget, u64::from(*index))?;
-                        }
-                    }
-                    Ok(())
-                })();
-                retire::finish(budget, entries, outcome)?;
-            }
+            Self::Suggestions { .. } => Self::suggestions(
+                &mut output,
+                budget,
+                world,
+                keys,
+                module.expect("suggestion module"),
+            )?,
         }
         budget.poll()?;
         Ok(output)
@@ -800,6 +649,194 @@ impl StableLookup {
             }
             None => output.scalar(budget, 0),
         }
+    }
+
+    fn receiver_candidates(
+        output: &mut super::outline::Outline,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        module: ModuleId,
+        name: &str,
+        receiver_use: ReceiverUse,
+    ) -> Result<(), CompilerError> {
+        output.scalar(
+            budget,
+            match receiver_use {
+                ReceiverUse::Any => 0,
+                ReceiverUse::Read => 1,
+                ReceiverUse::Inout => 2,
+            },
+        )?;
+        let candidates = world.ufcs_candidate_pool_in(module, name, budget)?;
+        let outcome = (|| {
+            output.scalar(
+                budget,
+                u64::try_from(candidates.functions().len()).map_err(|_| budget.overflow_error())?,
+            )?;
+            for id in candidates.functions() {
+                output.definition(budget, &keys.functions[id.0 as usize])?;
+            }
+            output.scalar(
+                budget,
+                u64::try_from(candidates.builtins().len()).map_err(|_| budget.overflow_error())?,
+            )?;
+            for id in candidates.builtins() {
+                output.scalar(budget, u64::from(id.0))?;
+            }
+            Ok(())
+        })();
+        retire::finish(budget, candidates, outcome)
+    }
+
+    fn interface_conformances(
+        output: &mut super::outline::Outline,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        catalog: &super::outline::Catalog,
+        key: &Arc<Identity>,
+    ) -> Result<(), CompilerError> {
+        let Some(version) = catalog.find(budget, key)? else {
+            return output.scalar(budget, 0);
+        };
+        output.scalar(budget, 1)?;
+        output.definition(budget, &version.key)?;
+        for (index, conformance) in world.conformances.iter().enumerate() {
+            budget.work(1)?;
+            if conformance
+                .interface
+                .is_some_and(|id| id.0 == version.index)
+            {
+                output.definition(budget, &catalog.keys.conformances[index])?;
+            }
+        }
+        Ok(())
+    }
+
+    fn type_path(
+        output: &mut super::outline::Outline,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        module: ModuleId,
+        path: &[String],
+    ) -> Result<(), CompilerError> {
+        let mut current = module;
+        for (index, segment) in path.iter().enumerate() {
+            budget.lookup(segment.len() as u64)?;
+            let info = world.module(current);
+            if index + 1 == path.len() {
+                Self::type_fact(output, budget, keys, info.types.get(segment))?;
+                budget.lookup(segment.len() as u64)?;
+                match info.interfaces.get(segment) {
+                    Some(id) => output.definition(budget, &keys.interfaces[id.0 as usize])?,
+                    None => output.scalar(budget, 0)?,
+                }
+                budget.lookup(segment.len() as u64)?;
+                output.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
+            } else {
+                match info.imports.get(segment) {
+                    Some(next) => {
+                        current = *next;
+                        output.definition(budget, &keys.modules[current.0 as usize])?;
+                    }
+                    None => {
+                        output.scalar(budget, 0)?;
+                        budget.lookup(segment.len() as u64)?;
+                        output.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn effect_path(
+        output: &mut super::outline::Outline,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        module: Option<ModuleId>,
+        path: &[String],
+    ) -> Result<(), CompilerError> {
+        use crate::compiler_control::materialize::append_text;
+        budget.nodes(1)?;
+        let mut text = retire::admit(budget, 1, String::new)?;
+        let mut capacity = 0;
+        let outcome = (|| {
+            for (index, segment) in path.iter().enumerate() {
+                if index > 0 {
+                    append_text(budget, &mut text, &mut capacity, ".")?;
+                }
+                append_text(budget, &mut text, &mut capacity, segment)?;
+            }
+            let effect = world.effects.lookup_for(
+                &crate::check::types::materialize::Controlled(budget),
+                module,
+                &text,
+            )?;
+            match effect {
+                Some(effect) => {
+                    output.scalar(budget, 1)?;
+                    output.effect(budget, world, effect)
+                }
+                None => output.scalar(budget, 0),
+            }
+        })();
+        retire::finish(budget, text, outcome)
+    }
+
+    fn suggestions(
+        output: &mut super::outline::Outline,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        keys: &DefinitionKeys,
+        module: ModuleId,
+    ) -> Result<(), CompilerError> {
+        let info = world.module(module);
+        for values in [&info.values, &world.prelude_values] {
+            with_sorted_entries(budget, values, |entries| {
+                output.scalar(
+                    budget,
+                    u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?,
+                )?;
+                for (name, definition) in entries {
+                    output.text(budget, name)?;
+                    Self::value_fact(output, budget, keys, Some(definition))?;
+                }
+                Ok(())
+            })?;
+        }
+        with_sorted_entries(budget, &info.types, |entries| {
+            output.scalar(
+                budget,
+                u64::try_from(entries.len()).map_err(|_| budget.overflow_error())?,
+            )?;
+            for (name, definition) in entries {
+                output.text(budget, name)?;
+                Self::type_fact(output, budget, keys, Some(definition))?;
+            }
+            Ok(())
+        })?;
+        with_sorted_entries(budget, &world.prelude_fns, |entries| {
+            for (name, functions) in entries {
+                output.text(budget, name)?;
+                for id in *functions {
+                    output.definition(budget, &keys.functions[id.0 as usize])?;
+                }
+            }
+            Ok(())
+        })?;
+        with_sorted_entries(budget, &info.variants, |entries| {
+            for (name, variants) in entries {
+                output.text(budget, name)?;
+                for (id, index) in *variants {
+                    output.definition(budget, &keys.enums[id.0 as usize])?;
+                    output.scalar(budget, u64::from(*index))?;
+                }
+            }
+            Ok(())
+        })
     }
 
     fn value_fact(
@@ -1127,11 +1164,7 @@ impl Evaluations {
         }
         budget.lookup(8)?;
         let (bucket, capacity) = self.buckets.get_mut(&hash).expect("prepared lookup bucket");
-        let needed = bucket
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, bucket, capacity, needed)?;
+        reserve_next(budget, bucket, capacity)?;
         budget.nodes(1)?;
         let index_owner = retire::admit(budget, 1, || index)?;
         budget.poll()?;
@@ -1328,6 +1361,16 @@ impl Retirement for Dependencies {
             ],
         )
     }
+}
+
+fn with_sorted_entries<V>(
+    budget: &dyn Budget,
+    values: &std::collections::HashMap<String, V>,
+    write: impl FnOnce(&[(&str, &V)]) -> Result<(), CompilerError>,
+) -> Result<(), CompilerError> {
+    let entries = sorted_entries(budget, values)?;
+    let outcome = write(&entries);
+    retire::finish(budget, entries, outcome)
 }
 
 fn sorted_entries<'values, V>(

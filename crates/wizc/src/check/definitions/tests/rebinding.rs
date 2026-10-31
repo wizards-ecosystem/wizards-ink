@@ -1610,8 +1610,8 @@ fn direct_assembly_preserves_nonempty_targets_and_rejects_map_collisions() {
     let trace = Stops::new(None);
     direct_assembly_into_nonempty(&trace, &fixture, false).unwrap();
     for (admission, index) in (1..=trace.admissions.get())
-        .map(|i| (true, i))
-        .chain((1..=trace.polls.get()).map(|i| (false, i)))
+        .map(|index| (true, index))
+        .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
         for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
             let budget = Stops::new(Some((admission, index, kind)));
@@ -1771,11 +1771,13 @@ fn changed_parameter_escape_property_refuses_world_reuse_at_identical_coordinate
     .unwrap();
     let old = project::check_modules(&modules, 0).unwrap();
     assert!(
-        old.module_tables().iter().all(|v| v.diagnostics.is_empty()),
+        old.module_tables()
+            .iter()
+            .all(|table| table.diagnostics.is_empty()),
         "{:?}",
         old.module_tables()
             .iter()
-            .flat_map(|v| &v.diagnostics)
+            .flat_map(|table| &table.diagnostics)
             .collect::<Vec<_>>()
     );
     let mut next = modules.clone();

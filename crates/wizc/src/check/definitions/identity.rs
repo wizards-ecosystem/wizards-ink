@@ -124,6 +124,120 @@ impl Retirement for SourceModule<'_> {
     }
 }
 
+struct KeyNames<'names> {
+    budget: &'names dyn Budget,
+    world: &'names crate::check::world::World,
+    sources: &'names [SourceModule<'names>],
+}
+
+impl<'names> KeyNames<'names> {
+    fn source(
+        &self,
+        module: crate::check::types::ModuleId,
+    ) -> Result<&'names SourceModule<'names>, CompilerError> {
+        let budget = self.budget;
+        budget.lookup(1)?;
+        let index = (module.0 as usize)
+            .checked_sub(crate::check::world::STD_MODULES)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        self.sources
+            .get(index)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+    }
+
+    fn module_name(
+        &self,
+        module: crate::check::types::ModuleId,
+    ) -> Result<&'names str, CompilerError> {
+        let budget = self.budget;
+        budget.lookup(1)?;
+        self.world
+            .modules
+            .get(module.0 as usize)
+            .map(|module| module.name.as_str())
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+    }
+
+    fn keys(
+        &self,
+        count: usize,
+        mut name: impl FnMut(usize) -> Result<Arc<Identity>, CompilerError>,
+    ) -> Result<Vec<Arc<Identity>>, CompilerError> {
+        let budget = self.budget;
+        budget.nodes(1)?;
+        let mut values = retire::admit(budget, 1, Vec::new)?;
+        let mut capacity = 0;
+        reserve_vec(budget, &mut values, &mut capacity, count)?;
+        for index in 0..count {
+            budget.work(1)?;
+            values.push(name(index)?);
+        }
+        Ok(values)
+    }
+
+    fn named(
+        &self,
+        kind: Kind,
+        module: crate::check::types::ModuleId,
+        name: &str,
+    ) -> Result<Arc<Identity>, CompilerError> {
+        Identity::create(self.budget, kind, self.module_name(module)?, name, "", "")
+    }
+
+    fn effect(&self, index: usize) -> Result<Arc<Identity>, CompilerError> {
+        let budget = self.budget;
+        let effects = &self.world.effects;
+        budget.lookup(4)?;
+        let id = crate::check::effects::EffectId(
+            u32::try_from(index).map_err(|_| budget.overflow_error())?,
+        );
+        let module = match effects.declaration_owner(id) {
+            Some((module, _)) => self.module_name(module)?,
+            None => "",
+        };
+        Identity::create(budget, Kind::Effect, module, effects.path(id), "", "")
+    }
+
+    fn function(&self, index: usize) -> Result<Arc<Identity>, CompilerError> {
+        use crate::ast::{Item, ItemId};
+        let budget = self.budget;
+        let world = self.world;
+        let info = &world.fns[index];
+        let source = self.source(info.module)?;
+        let definition = match info.site {
+            ItemId::Main => None,
+            ItemId::Item(index) => {
+                budget.lookup(1)?;
+                match source.ast.items.get(index as usize) {
+                    Some(Item::Fn(definition)) => Some(definition),
+                    _ => None,
+                }
+            }
+        };
+        // A derived codec's signature is not program text: its block and name identify it.
+        let dispatch = match definition.and_then(|definition| definition.params.first()) {
+            Some(_) if world.is_derived(crate::check::types::FnId(index as u32)) => "",
+            Some(param) => source_slice(budget, source.text, source.ast.ty(param.ty).span)?,
+            None => "",
+        };
+        let owner = match info.conformance {
+            Some(id) => {
+                budget.lookup(1)?;
+                source_slice(budget, source.text, world.conformances[id.0 as usize].span)?
+            }
+            None => "",
+        };
+        Identity::create(
+            budget,
+            Kind::Function,
+            self.module_name(info.module)?,
+            &info.name,
+            owner,
+            dispatch,
+        )
+    }
+}
+
 pub(in crate::check) struct DefinitionKeys {
     pub(in crate::check) modules: Vec<Arc<Identity>>,
     pub(in crate::check) functions: Vec<Arc<Identity>>,
@@ -142,154 +256,49 @@ impl DefinitionKeys {
         world: &crate::check::world::World,
         sources: &[SourceModule<'_>],
     ) -> Result<Self, CompilerError> {
-        use crate::ast::{Item, ItemId};
-        use crate::check::world::STD_MODULES;
-        let source = |module: crate::check::types::ModuleId| {
-            budget.lookup(1)?;
-            let index = (module.0 as usize)
-                .checked_sub(STD_MODULES)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            sources
-                .get(index)
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
-        };
-        let module_name = |module: crate::check::types::ModuleId| {
-            budget.lookup(1)?;
-            world
-                .modules
-                .get(module.0 as usize)
-                .map(|module| module.name.as_str())
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
-        };
-        let make = |count, name: &mut dyn FnMut(usize) -> Result<Arc<Identity>, CompilerError>| {
-            budget.nodes(1)?;
-            let mut values = retire::admit(budget, 1, Vec::new)?;
-            let mut capacity = 0;
-            reserve_vec(budget, &mut values, &mut capacity, count)?;
-            for index in 0..count {
-                budget.work(1)?;
-                values.push(name(index)?);
-            }
-            Ok::<_, CompilerError>(values)
+        let names = KeyNames {
+            budget,
+            world,
+            sources,
         };
         budget.nodes(1)?;
         let owner = RetirementPermit::new(budget, 1)?;
-        let modules = make(world.modules.len(), &mut |index| {
+        let modules = names.keys(world.modules.len(), |index| {
             Identity::create(budget, Kind::Module, &world.modules[index].name, "", "", "")
         })?;
-        let effects = make(world.effects.len(), &mut |index| {
-            budget.lookup(4)?;
-            let id = crate::check::effects::EffectId(
-                u32::try_from(index).map_err(|_| budget.overflow_error())?,
-            );
-            let module = match world.effects.declaration_owner(id) {
-                Some((module, _)) => module_name(module)?,
-                None => "",
-            };
-            Identity::create(budget, Kind::Effect, module, world.effects.path(id), "", "")
-        })?;
-        let structs = make(world.structs.len(), &mut |index| {
+        let effects = names.keys(world.effects.len(), |index| names.effect(index))?;
+        let structs = names.keys(world.structs.len(), |index| {
             let info = &world.structs[index];
-            Identity::create(
-                budget,
-                Kind::Struct,
-                module_name(info.module)?,
-                &info.name,
-                "",
-                "",
-            )
+            names.named(Kind::Struct, info.module, &info.name)
         })?;
-        let enums = make(world.enums.len(), &mut |index| {
+        let enums = names.keys(world.enums.len(), |index| {
             let info = &world.enums[index];
-            Identity::create(
-                budget,
-                Kind::Enum,
-                module_name(info.module)?,
-                &info.name,
-                "",
-                "",
-            )
+            names.named(Kind::Enum, info.module, &info.name)
         })?;
-        let interfaces = make(world.interfaces.len(), &mut |index| {
+        let interfaces = names.keys(world.interfaces.len(), |index| {
             let info = &world.interfaces[index];
-            Identity::create(
-                budget,
-                Kind::Interface,
-                module_name(info.module)?,
-                &info.name,
-                "",
-                "",
-            )
+            names.named(Kind::Interface, info.module, &info.name)
         })?;
-        let conformances = make(world.conformances.len(), &mut |index| {
+        let conformances = names.keys(world.conformances.len(), |index| {
             let info = &world.conformances[index];
-            let owner = source_slice(budget, source(info.module)?.text, info.span)?;
+            let owner = source_slice(budget, names.source(info.module)?.text, info.span)?;
             Identity::create(
                 budget,
                 Kind::Conformance,
-                module_name(info.module)?,
+                names.module_name(info.module)?,
                 "",
                 owner,
                 "",
             )
         })?;
-        let functions = make(world.fns.len(), &mut |index| {
-            let info = &world.fns[index];
-            let source = source(info.module)?;
-            let definition = match info.site {
-                ItemId::Main => None,
-                ItemId::Item(index) => {
-                    budget.lookup(1)?;
-                    match source.ast.items.get(index as usize) {
-                        Some(Item::Fn(definition)) => Some(definition),
-                        _ => None,
-                    }
-                }
-            };
-            // A derived codec's signature is not the program's text: its
-            // block's declaration and its name identify it.
-            let dispatch = match definition.and_then(|definition| definition.params.first()) {
-                Some(_) if world.is_derived(crate::check::types::FnId(index as u32)) => "",
-                Some(param) => source_slice(budget, source.text, source.ast.ty(param.ty).span)?,
-                None => "",
-            };
-            let owner = match info.conformance {
-                Some(id) => {
-                    budget.lookup(1)?;
-                    source_slice(budget, source.text, world.conformances[id.0 as usize].span)?
-                }
-                None => "",
-            };
-            Identity::create(
-                budget,
-                Kind::Function,
-                module_name(info.module)?,
-                &info.name,
-                owner,
-                dispatch,
-            )
-        })?;
-        let constants = make(world.consts.len(), &mut |index| {
+        let functions = names.keys(world.fns.len(), |index| names.function(index))?;
+        let constants = names.keys(world.consts.len(), |index| {
             let info = &world.consts[index];
-            Identity::create(
-                budget,
-                Kind::Constant,
-                module_name(info.module)?,
-                &info.name,
-                "",
-                "",
-            )
+            names.named(Kind::Constant, info.module, &info.name)
         })?;
-        let tests = make(world.tests.len(), &mut |index| {
+        let tests = names.keys(world.tests.len(), |index| {
             let info = &world.tests[index];
-            Identity::create(
-                budget,
-                Kind::Test,
-                module_name(info.module)?,
-                &info.name,
-                "",
-                "",
-            )
+            names.named(Kind::Test, info.module, &info.name)
         })?;
         budget.poll()?;
         Ok(owner

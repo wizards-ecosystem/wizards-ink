@@ -579,11 +579,7 @@ impl InferenceArchive {
             .buckets
             .get_mut(&fingerprint)
             .expect("admitted body bucket");
-        let needed = values
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, values, capacity, needed)?;
+        reserve_next(budget, values, capacity)?;
         budget.nodes(1)?;
         values.push(retire::admit(budget, 1, || slot)?);
         budget.poll()
@@ -808,7 +804,10 @@ impl<'world> InferencePass<'world> {
         })
     }
 
-    #[expect(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "check.rs passes the key, module and span of each body apart"
+    )]
     pub(super) fn body(
         &mut self,
         budget: &dyn Budget,
@@ -833,7 +832,10 @@ impl<'world> InferencePass<'world> {
         .map(|_| ())
     }
 
-    #[expect(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "check.rs passes the key, module and span of each body apart"
+    )]
     pub(super) fn typed_body(
         &mut self,
         budget: &dyn Budget,
@@ -909,11 +911,7 @@ impl super::Checked {
             let mut records = retire::admit(budget, 1, Vec::new)?;
             let mut capacity = 0;
             let mut append = |key: &Arc<identity::Identity>, outline| {
-                let needed = records
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                reserve_vec(budget, &mut records, &mut capacity, needed)?;
+                reserve_next(budget, &mut records, &mut capacity)?;
                 budget.nodes(1)?;
                 let row = RetirementPermit::new(budget, 1)?;
                 let key = identity::Identity::share(budget, key)?;
@@ -963,11 +961,7 @@ impl super::Checked {
                     } else {
                         (&mut protected, &mut protected_capacity)
                     };
-                    let needed = values
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| budget.overflow_error())?;
-                    reserve_vec(budget, values, capacity, needed)?;
+                    reserve_next(budget, values, capacity)?;
                     let row = RetirementPermit::new(budget, 1)?;
                     let text = identity::owned_text(budget, text)?;
                     values.push(row.create(|| text).into_inner());
@@ -995,6 +989,18 @@ result_identities!(
     DeterminismResultIdentity(globals::StoredDiagnostics),
 );
 
+fn reserve_next<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+) -> Result<(), CompilerError> {
+    let needed = values
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    reserve_vec(budget, values, capacity, needed)
+}
+
 pub(super) fn count_owner(budget: &dyn Budget, count: &mut u64) -> Result<(), CompilerError> {
     budget.work(1)?;
     budget.poll()?;
@@ -1013,11 +1019,7 @@ pub(crate) fn with_inference_sources<R>(
     let mut sources = retire::admit(budget, 1, Vec::new)?;
     let mut capacity = 0;
     for module in modules.iter().chain(fallback) {
-        let needed = sources
-            .len()
-            .checked_add(1)
-            .ok_or_else(|| budget.overflow_error())?;
-        reserve_vec(budget, &mut sources, &mut capacity, needed)?;
+        reserve_next(budget, &mut sources, &mut capacity)?;
         budget.nodes(1)?;
         let record = RetirementPermit::new(budget, 3)?;
         sources.push(
