@@ -105,7 +105,7 @@ fn the_pretty_json_adapter_carries_split_utf8_and_rejects_an_incomplete_tail() {
     use std::io::Write as _;
 
     let mut output = String::new();
-    let mut writer = super::Utf8FormatWriter::new(&mut output);
+    let mut writer = super::replies::Utf8FormatWriter::new(&mut output);
     writer.write_all(&[0xf0, 0x9f]).unwrap();
     writer.write_all(&[0x92]).unwrap();
     writer.write_all(&[0xa1]).unwrap();
@@ -113,7 +113,7 @@ fn the_pretty_json_adapter_carries_split_utf8_and_rejects_an_incomplete_tail() {
     assert_eq!(output, char::from_u32(0x1f4a1).unwrap().to_string());
 
     let mut output = String::new();
-    let mut writer = super::Utf8FormatWriter::new(&mut output);
+    let mut writer = super::replies::Utf8FormatWriter::new(&mut output);
     writer.write_all(&[0xc3]).unwrap();
     assert!(writer.finish().is_err());
     assert!(writer.flush().is_err());
@@ -126,7 +126,7 @@ fn modern_tool_answers_keep_the_previous_compact_wire_envelope() {
 
     let id = json!(7);
     let value = json!({ "light": "Ã©", "numbers": [1, 2] });
-    let expected = super::modern_payload(
+    let expected = super::replies::modern_payload(
         &id,
         json!({
             "content": [{
@@ -145,7 +145,7 @@ fn modern_tool_answers_keep_the_previous_compact_wire_envelope() {
             ..CompilerLimits::default()
         };
         let request = CompilerRequest::new(limits.validate().unwrap());
-        let prepared = super::prepare_modern_tool_response(&request, &id, &value);
+        let prepared = super::replies::prepare_modern_tool_response(&request, &id, &value);
         if bytes == expected.len() {
             let body = prepared.unwrap();
             assert_eq!(body, expected);
@@ -321,7 +321,7 @@ fn refused_modern_responses_preserve_workspace_membership() {
     let request = CompilerRequest::new(limit);
     let refused =
         workspaces.call_prepared_with_request(&request, "open", &json!({"file": file}), |value| {
-            super::prepare_modern_tool_response(&request, &json!(1), &value)
+            super::replies::prepare_modern_tool_response(&request, &json!(1), &value)
         });
     assert!(matches!(
         &refused,
@@ -344,7 +344,7 @@ fn refused_modern_responses_preserve_workspace_membership() {
             &request,
             super::CLOSE_WORKSPACE,
             &json!({"workspace": handle}),
-            |value| super::prepare_modern_tool_response(&request, &json!(2), &value),
+            |value| super::replies::prepare_modern_tool_response(&request, &json!(2), &value),
         )
         .expect_err("a zero-byte answer limit must refuse the close");
     assert!(matches!(
@@ -363,7 +363,7 @@ fn refused_modern_responses_preserve_workspace_membership() {
             &request,
             super::CLOSE_WORKSPACE,
             &json!({"workspace": handle}),
-            |value| super::prepare_modern_tool_response(&request, &json!(3), &value),
+            |value| super::replies::prepare_modern_tool_response(&request, &json!(3), &value),
         )
         .unwrap();
     assert!(workspaces.open.is_empty());
@@ -388,7 +388,7 @@ fn modern_workspace_open_has_exact_request_boundaries() {
                 *bytes = [0x5a; 16];
                 Ok(())
             },
-            |value| super::prepare_modern_tool_response(request, &json!(7), &value),
+            |value| super::replies::prepare_modern_tool_response(request, &json!(7), &value),
         )
     };
 
@@ -472,7 +472,7 @@ fn modern_workspace_open_has_exact_request_boundaries() {
             },
             |value| {
                 assert!(request.cancel_handle().cancel());
-                super::prepare_modern_tool_response(&request, &json!(7), &value)
+                super::replies::prepare_modern_tool_response(&request, &json!(7), &value)
             },
         )
         .expect_err("publication-time cancellation must refuse the open");
@@ -504,7 +504,7 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
                     *bytes = [0x11; 16];
                     Ok(())
                 },
-                |value| super::prepare_modern_tool_response(&request, &json!(6), &value),
+                |value| super::replies::prepare_modern_tool_response(&request, &json!(6), &value),
             )
             .unwrap();
         assert_eq!(workspaces.open.len(), 1);
@@ -519,7 +519,7 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
                 *bytes = [0x5a; 16];
                 Ok(())
             },
-            |value| super::prepare_modern_tool_response(request, &json!(7), &value),
+            |value| super::replies::prepare_modern_tool_response(request, &json!(7), &value),
         )
     };
 
@@ -595,7 +595,7 @@ fn modern_workspace_open_moves_existing_workspaces_at_an_exact_boundary() {
             },
             |value| {
                 assert!(request.cancel_handle().cancel());
-                super::prepare_modern_tool_response(&request, &json!(7), &value)
+                super::replies::prepare_modern_tool_response(&request, &json!(7), &value)
             },
         )
         .expect_err("publication-time cancellation must refuse the open");
@@ -628,7 +628,7 @@ fn modern_workspace_close_has_exact_request_boundaries() {
             request,
             super::CLOSE_WORKSPACE,
             &json!({ "workspace": handle }),
-            |value| super::prepare_modern_tool_response(request, &json!(7), &value),
+            |value| super::replies::prepare_modern_tool_response(request, &json!(7), &value),
         )
     };
 
@@ -1090,7 +1090,7 @@ fn callable_queries_keep_both_mcp_twins_across_body_transitions() {
                 &request,
                 "hover",
                 &json!({ "workspace": workspace, "file": file, "line": line, "column": column }),
-                |answer| super::prepare_modern_tool_response(&request, &json!(7), answer),
+                |answer| super::replies::prepare_modern_tool_response(&request, &json!(7), answer),
             )
             .unwrap();
         let reply: Value = serde_json::from_str(&prepared).unwrap();
@@ -1130,7 +1130,7 @@ fn authority_transition_is_one_noncommitting_operation_in_both_mcp_eras() {
     );
     let prepared = workspaces
         .call_prepared_with_request(&request, "authorityTransition", &arguments, |answer| {
-            super::prepare_modern_tool_response(&request, &json!(7), answer)
+            super::replies::prepare_modern_tool_response(&request, &json!(7), answer)
         })
         .unwrap();
     let modern: Value = serde_json::from_str(&prepared).unwrap();
