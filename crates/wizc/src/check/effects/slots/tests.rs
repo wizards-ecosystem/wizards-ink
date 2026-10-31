@@ -3,8 +3,8 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::check::effect_check::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 use crate::check::effects::EffectId;
+use crate::check::effects::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 use crate::check::types::materialize::Ordinary;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};

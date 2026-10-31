@@ -12,7 +12,7 @@
 
 mod call_plans;
 mod calls;
-mod expr;
+mod expressions;
 mod loops;
 mod patterns;
 mod places;

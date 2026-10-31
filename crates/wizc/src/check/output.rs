@@ -4,7 +4,7 @@ use crate::compiler_control::materialize::{Budget, Prepaid, RetirementPermit, co
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::const_graph::ConstGraph;
-use super::effect_check::EffectAnalysis;
+use super::effects::EffectAnalysis;
 use super::infer::{PreparedDiagnosticCapacity, TableStorage};
 use super::transaction::TransferredVec;
 use super::transaction::retire::{

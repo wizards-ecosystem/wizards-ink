@@ -14,7 +14,7 @@ mod structure;
 use std::{cmp::Ordering, fmt};
 
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
-use crate::check::effect_check::EffectAnalysis;
+use crate::check::effects::EffectAnalysis;
 use crate::check::infer::{PreparedDiagnosticCapacity, TableStorage};
 use crate::check::transaction::retire::Retirement;
 use crate::check::transaction::{TransferredVec, retire};
@@ -1281,20 +1281,20 @@ impl fmt::Display for ChannelName<'_> {
 }
 
 pub(in crate::check) struct DeterminismReads {
-    pub(in crate::check) bodies: crate::check::effect_check::OrderedSet<FnId>,
-    pub(in crate::check) effects: crate::check::effect_check::OrderedSet<FnId>,
-    pub(in crate::check) reach_true: crate::check::effect_check::OrderedSet<FnId>,
-    pub(in crate::check) reach_false: crate::check::effect_check::OrderedSet<FnId>,
+    pub(in crate::check) bodies: crate::check::effects::OrderedSet<FnId>,
+    pub(in crate::check) effects: crate::check::effects::OrderedSet<FnId>,
+    pub(in crate::check) reach_true: crate::check::effects::OrderedSet<FnId>,
+    pub(in crate::check) reach_false: crate::check::effects::OrderedSet<FnId>,
 }
 
 impl DeterminismReads {
     fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(1)?;
         let owner = RetirementPermit::new(budget, 1)?;
-        let bodies = crate::check::effect_check::OrderedSet::new_in(budget)?;
-        let effects = crate::check::effect_check::OrderedSet::new_in(budget)?;
-        let reach_true = crate::check::effect_check::OrderedSet::new_in(budget)?;
-        let reach_false = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        let bodies = crate::check::effects::OrderedSet::new_in(budget)?;
+        let effects = crate::check::effects::OrderedSet::new_in(budget)?;
+        let reach_true = crate::check::effects::OrderedSet::new_in(budget)?;
+        let reach_false = crate::check::effects::OrderedSet::new_in(budget)?;
         Ok(owner
             .create(|| Self {
                 bodies,
@@ -1392,14 +1392,14 @@ impl Retirement for BodyDiagnostics {
 
 pub(in crate::check) struct ReachResult {
     pub(in crate::check) local: bool,
-    pub(in crate::check) calls: crate::check::effect_check::OrderedSet<FnId>,
+    pub(in crate::check) calls: crate::check::effects::OrderedSet<FnId>,
 }
 
 impl ReachResult {
     pub(in crate::check) fn new(budget: &dyn Budget) -> Result<Self, CompilerError> {
         budget.nodes(2)?;
         let owner = RetirementPermit::new(budget, 2)?;
-        let calls = crate::check::effect_check::OrderedSet::new_in(budget)?;
+        let calls = crate::check::effects::OrderedSet::new_in(budget)?;
         Ok(owner
             .create(|| Self {
                 local: false,

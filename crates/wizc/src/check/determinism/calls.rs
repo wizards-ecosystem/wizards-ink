@@ -157,14 +157,14 @@ impl<'budget> Checker<'budget, '_> {
             self.budget.lookup(1)?;
             if found
                 .facets
-                .contains(&crate::check::effect_check::BehaviorFacet::Suspend)
+                .contains(&crate::check::effects::BehaviorFacet::Suspend)
             {
                 true
             } else {
                 self.budget.lookup(1)?;
                 found
                     .facets
-                    .contains(&crate::check::effect_check::BehaviorFacet::Terminate)
+                    .contains(&crate::check::effects::BehaviorFacet::Terminate)
             }
         })
     }

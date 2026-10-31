@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::ast::{self, ExprKind};
 use crate::check::ModuleTables;
-use crate::check::effect_check::{EffectAnalysis, SlotEffects};
+use crate::check::effects::{EffectAnalysis, SlotEffects};
 use crate::check::world::Builtin;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};

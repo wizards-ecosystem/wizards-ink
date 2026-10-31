@@ -328,7 +328,7 @@ impl<'world> Solver<'world> {
         world: &'world World,
         mut pass: Option<&mut crate::check::definitions::globals::ReachPass<'_>>,
     ) -> Result<(), CompilerError> {
-        use crate::check::effect_check::{OrderedSet, recursive_components};
+        use crate::check::effects::{OrderedSet, recursive_components};
         use crate::compiler_control::materialize::reserve_vec;
         let count = shape_count(budget, world)?;
         let mut graph = retire::admit(budget, 1, Vec::new)?;

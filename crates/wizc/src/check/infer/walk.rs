@@ -2,7 +2,7 @@ mod calls;
 mod constructors;
 mod control;
 mod direct;
-mod expr;
+mod expressions;
 mod method_choice;
 mod method_probes;
 mod methods;
@@ -10,7 +10,7 @@ mod overloads;
 mod places;
 mod probes;
 
-pub(super) use expr::numeric_literal;
+pub(super) use expressions::numeric_literal;
 
 use super::transactions::Transaction;
 use super::*;

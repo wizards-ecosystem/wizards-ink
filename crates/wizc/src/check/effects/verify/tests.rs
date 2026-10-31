@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::ast::{ExprId, ItemId};
-use crate::check::effect_check::FnEffects;
+use crate::check::effects::FnEffects;
 use crate::check::types::{ModuleId, Ty};
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};

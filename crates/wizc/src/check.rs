@@ -3,7 +3,6 @@ mod const_graph;
 mod copy_variants;
 mod definitions;
 mod determinism;
-pub mod effect_check;
 pub mod effects;
 mod entry;
 pub mod escape;
@@ -70,7 +69,7 @@ pub struct Checked {
     pub(crate) world: Arc<World>,
     pub(crate) module_tables: Vec<ModuleTables>,
     pub(crate) const_tys: Vec<Ty>,
-    pub(crate) effects: effect_check::EffectAnalysis,
+    pub(crate) effects: effects::EffectAnalysis,
     pub(crate) entry: ModuleId,
     main: Option<MainEntry>,
     const_graph: ConstGraph,
@@ -89,7 +88,7 @@ impl Checked {
         &self.module_tables
     }
 
-    pub fn effects(&self) -> &effect_check::EffectAnalysis {
+    pub fn effects(&self) -> &effects::EffectAnalysis {
         &self.effects
     }
 
@@ -1147,7 +1146,7 @@ fn check_all(
                 current,
                 previous: request.previous,
             };
-            effect_check::check_reusing(
+            effects::check_reusing(
                 budget,
                 &world,
                 modules,
@@ -1157,7 +1156,7 @@ fn check_all(
                 Some(&mut pass),
             )?
         }
-        _ => effect_check::check(
+        _ => effects::check(
             budget,
             &world,
             modules,

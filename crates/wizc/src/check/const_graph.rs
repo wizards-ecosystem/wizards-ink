@@ -1,4 +1,4 @@
-mod deps;
+mod dependencies;
 
 use crate::ast;
 use crate::compiler_control::CompilerError;
@@ -169,7 +169,7 @@ pub(super) fn check(
     for info in &world.consts {
         budget.work(1)?;
         let module = modules[info.module.0 as usize - STD_MODULES].1;
-        deps.push(deps::collect(
+        deps.push(dependencies::collect(
             budget,
             world,
             info.module,

@@ -203,7 +203,7 @@ impl Projection<'_, '_> {
 
     pub(super) fn summary_facts(
         &self,
-        found: &crate::check::effect_check::FnEffects,
+        found: &crate::check::effects::FnEffects,
         info: Option<&crate::check::world::FnInfo>,
     ) -> Result<CallableFacts, CompilerError> {
         let meter = self.meter();

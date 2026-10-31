@@ -238,7 +238,7 @@ fn collector_bills_full_name_keys_and_only_inspected_string_parts() {
             [(work, storage), (work - 1, storage), (work, storage - 1)]
         {
             let budget = limited(work_limit, storage_limit);
-            let result = deps::collect(&budget, &world, id, &module, expr);
+            let result = dependencies::collect(&budget, &world, id, &module, expr);
             if work_limit == work && storage_limit == storage {
                 assert_eq!(result.unwrap(), expected);
                 assert_eq!(
@@ -342,7 +342,7 @@ fn supported_expression_edges_preserve_order_and_duplicates() {
     let (world, id) = registered(&module);
     let budget = CompilerControl::new(CompilerProfile::default());
     assert_eq!(
-        deps::collect(&budget, &world, id, &module, root).unwrap(),
+        dependencies::collect(&budget, &world, id, &module, root).unwrap(),
         [0, 1, 2, 2, 0, 1, 0, 0, 1, 2, 0, 2, 0, 1, 1, 0, 2, 0, 2].map(ConstId)
     );
 }
@@ -383,7 +383,7 @@ fn imported_fields_preserve_direct_resolution_and_base_fallback() {
         );
         let budget = limited(work, storage);
         assert_eq!(
-            deps::collect(&budget, &world, id, &module, expr).unwrap(),
+            dependencies::collect(&budget, &world, id, &module, expr).unwrap(),
             [expected]
         );
         assert_eq!(
@@ -405,7 +405,7 @@ fn imported_fields_preserve_direct_resolution_and_base_fallback() {
         },
     );
     assert_eq!(
-        deps::collect(&limited(26, 320), &world, id, &module, expr).unwrap(),
+        dependencies::collect(&limited(26, 320), &world, id, &module, expr).unwrap(),
         [ConstId(0)]
     );
 }

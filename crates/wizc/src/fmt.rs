@@ -20,7 +20,7 @@
 mod buffer;
 mod control;
 mod doc;
-mod expr;
+mod expressions;
 mod sequence;
 mod text;
 mod types;

@@ -723,7 +723,7 @@ fn effect_dependencies_compare_facets_and_stop_when_full_summaries_match() {
         previous.effects().fns[leaf].ground,
         session.checked.effects().fns[leaf].ground
     );
-    let suspend = wizc::check::effect_check::BehaviorFacet::Suspend;
+    let suspend = wizc::check::effects::BehaviorFacet::Suspend;
     assert!(previous.effects().fns[leaf].facets.contains(&suspend));
     assert!(
         !session.checked.effects().fns[leaf]

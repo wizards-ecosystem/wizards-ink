@@ -1432,11 +1432,8 @@ pub(super) mod globals {
     }
 
     pub(super) struct StoredEffects {
-        result: Arc<crate::check::effect_check::BodyEffects>,
-        dependencies: Vec<(
-            crate::check::types::FnId,
-            crate::check::effect_check::FnEffects,
-        )>,
+        result: Arc<crate::check::effects::BodyEffects>,
+        dependencies: Vec<(crate::check::types::FnId, crate::check::effects::FnEffects)>,
         projection: components::Projection,
         module: usize,
         retirement_work: u64,
@@ -1458,7 +1455,7 @@ pub(super) mod globals {
         }
 
         #[cfg(test)]
-        pub(super) fn result(&self) -> &Arc<crate::check::effect_check::BodyEffects> {
+        pub(super) fn result(&self) -> &Arc<crate::check::effects::BodyEffects> {
             &self.result
         }
 
@@ -1482,12 +1479,9 @@ pub(super) mod globals {
             module: usize,
             key: &Arc<identity::Identity>,
             span: crate::span::Span,
-            result: crate::check::effect_check::BodyEffects,
-            dependencies: Vec<(
-                crate::check::types::FnId,
-                crate::check::effect_check::FnEffects,
-            )>,
-        ) -> Result<(crate::check::effect_check::BodyEffects, Arc<Self>), CompilerError> {
+            result: crate::check::effects::BodyEffects,
+            dependencies: Vec<(crate::check::types::FnId, crate::check::effects::FnEffects)>,
+        ) -> Result<(crate::check::effects::BodyEffects, Arc<Self>), CompilerError> {
             let collector = components::BindingCollector::new(budget)?;
             let observer = |value| collector.observe(budget, value);
             let rebinding = rebind::Rebinding {
@@ -1542,7 +1536,7 @@ pub(super) mod globals {
         }
     }
 
-    impl Retirement for Arc<crate::check::effect_check::BodyEffects> {
+    impl Retirement for Arc<crate::check::effects::BodyEffects> {
         fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
             retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
         }
@@ -1561,11 +1555,9 @@ pub(super) mod globals {
     }
 
     pub(in crate::check) struct EffectReuse {
-        pub(in crate::check) result: crate::check::effect_check::BodyEffects,
-        pub(in crate::check) dependencies: Vec<(
-            crate::check::types::FnId,
-            crate::check::effect_check::FnEffects,
-        )>,
+        pub(in crate::check) result: crate::check::effects::BodyEffects,
+        pub(in crate::check) dependencies:
+            Vec<(crate::check::types::FnId, crate::check::effects::FnEffects)>,
         stored: Arc<StoredEffects>,
     }
 
@@ -1682,7 +1674,7 @@ pub(super) mod globals {
             budget: &dyn Budget,
             definition: linear::Definition,
             reuse: EffectReuse,
-        ) -> Result<crate::check::effect_check::BodyEffects, CompilerError> {
+        ) -> Result<crate::check::effects::BodyEffects, CompilerError> {
             let position = self
                 .current
                 .find_position(budget, self.key(definition))?
@@ -1704,12 +1696,9 @@ pub(super) mod globals {
             &mut self,
             budget: &dyn Budget,
             definition: linear::Definition,
-            result: crate::check::effect_check::BodyEffects,
-            dependencies: Vec<(
-                crate::check::types::FnId,
-                crate::check::effect_check::FnEffects,
-            )>,
-        ) -> Result<crate::check::effect_check::BodyEffects, CompilerError> {
+            result: crate::check::effects::BodyEffects,
+            dependencies: Vec<(crate::check::types::FnId, crate::check::effects::FnEffects)>,
+        ) -> Result<crate::check::effects::BodyEffects, CompilerError> {
             let key = self.key(definition);
             let position = self
                 .current
@@ -1777,10 +1766,7 @@ pub(super) mod globals {
     pub(super) struct StoredDiagnostics {
         result: Arc<crate::check::determinism::BodyDiagnostics>,
         bodies: Vec<(crate::check::types::FnId, Arc<body::StoredBody>)>,
-        effects: Vec<(
-            crate::check::types::FnId,
-            crate::check::effect_check::FnEffects,
-        )>,
+        effects: Vec<(crate::check::types::FnId, crate::check::effects::FnEffects)>,
         projection: components::Projection,
         module: usize,
         retirement_work: u64,
@@ -1833,10 +1819,7 @@ pub(super) mod globals {
             span: crate::span::Span,
             result: crate::check::determinism::BodyDiagnostics,
             bodies: Vec<(crate::check::types::FnId, Arc<body::StoredBody>)>,
-            effects: Vec<(
-                crate::check::types::FnId,
-                crate::check::effect_check::FnEffects,
-            )>,
+            effects: Vec<(crate::check::types::FnId, crate::check::effects::FnEffects)>,
         ) -> Result<(crate::check::determinism::BodyDiagnostics, Arc<Self>), CompilerError>
         {
             let collector = components::BindingCollector::new(budget)?;
@@ -2111,7 +2094,7 @@ pub(super) mod globals {
             &mut self,
             budget: &dyn Budget,
             definition: linear::Definition,
-            effects: &crate::check::effect_check::EffectAnalysis,
+            effects: &crate::check::effects::EffectAnalysis,
             reaches: impl Fn(crate::check::types::FnId) -> bool,
         ) -> Result<Option<crate::check::determinism::BodyDiagnostics>, CompilerError> {
             let key = self.diagnostic_key(definition);
@@ -2211,7 +2194,7 @@ pub(super) mod globals {
             &mut self,
             budget: &dyn Budget,
             definition: linear::Definition,
-            summaries: &crate::check::effect_check::EffectAnalysis,
+            summaries: &crate::check::effects::EffectAnalysis,
             result: crate::check::determinism::BodyDiagnostics,
         ) -> Result<crate::check::determinism::BodyDiagnostics, CompilerError> {
             let key = self.diagnostic_key(definition);

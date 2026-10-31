@@ -627,8 +627,8 @@ fn same_ty_slice(budget: &dyn Budget, before: &[Ty], after: &[Ty]) -> Result<boo
 
 fn same_effect_summaries(
     budget: &dyn Budget,
-    before: &[crate::check::effect_check::FnEffects],
-    after: &[crate::check::effect_check::FnEffects],
+    before: &[crate::check::effects::FnEffects],
+    after: &[crate::check::effects::FnEffects],
 ) -> Result<bool, CompilerError> {
     if !same_scalar(budget, before.len(), after.len())? {
         return Ok(false);
