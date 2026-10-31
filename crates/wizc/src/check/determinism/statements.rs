@@ -1,8 +1,14 @@
+use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
+use crate::check::types::ModuleId;
+use crate::check::{NameRes, PatRes};
+use crate::compiler_control::CompilerError;
+
 use super::driver::{Frame, IterLoop, LoopTurn, Traversal};
-use super::*;
+use super::storage::{EnvId, Projection, ValueId};
+use super::{Checker, LOOP_TURNS, Site};
 
 impl<'budget> Checker<'budget, '_> {
-    pub(super) fn enter_stmt(
+    pub(super) fn enter_statement(
         &mut self,
         block: ExprId,
         index: usize,
@@ -12,12 +18,12 @@ impl<'budget> Checker<'budget, '_> {
         let ExprKind::Block(body) = &self.ast(module).expr(block).kind else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
-        let Some(stmt) = body.stmts.get(index) else {
+        let Some(statement) = body.stmts.get(index) else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
-        let span = stmt.span;
+        let span = statement.span;
         work.defer(self.budget, Frame::Cleanup(span))?;
-        match &stmt.kind {
+        match &statement.kind {
             StmtKind::RejectedFunction(_) => {
                 work.value = self.workspace.value_unknown(self.budget)?;
             }
@@ -324,9 +330,7 @@ impl<'budget> Checker<'budget, '_> {
         work.defer(self.budget, Frame::Cleanup(span))
     }
 
-    /// Whether the loop head after `turn` adds nothing to its entry. When it
-    /// does, the turn is discarded and `work.env` becomes the next entry,
-    /// widened to unknown once the turns run out.
+    /// Whether `head` adds nothing to the entry of `turn`; if it does, the turn is discarded.
     fn loop_settled(
         &mut self,
         turn: LoopTurn,

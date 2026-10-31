@@ -1,5 +1,12 @@
+use crate::ast::ExprId;
+use crate::check::types::{BuiltinId, ModuleId};
+use crate::check::world;
+use crate::compiler_control::CompilerError;
+
 use super::driver::{Frame, Traversal};
-use super::*;
+use super::storage::{ChannelRole, EnvId, IndexKey, Projection, Segment, ValueId, ValueListId};
+use super::structure::ty_mentions_any_param;
+use super::{Checker, Site, WalkState};
 
 impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_builtin(
@@ -137,7 +144,7 @@ impl<'budget> Checker<'budget, '_> {
                         value,
                         owner,
                         operation,
-                        true,
+                        ChannelRole::Send,
                     )?;
                     work.state.facts = Some(facts);
                     if kind == world::Builtin::ChanSend
@@ -156,7 +163,7 @@ impl<'budget> Checker<'budget, '_> {
                         value,
                         owner,
                         operation,
-                        false,
+                        ChannelRole::Receive,
                     )?;
                 }
                 _ => {}

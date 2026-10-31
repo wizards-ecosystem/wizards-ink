@@ -92,24 +92,29 @@ fn collect_reach(
     Ok(result)
 }
 
+fn record_callee(
+    budget: &dyn Budget,
+    found: &ModuleTables,
+    expr: ExprId,
+    result: &mut ReachResult,
+) -> Result<(), CompilerError> {
+    budget.lookup(4)?;
+    if let Some(call) = found.call_res.get(&expr)
+        && let CallTarget::Fn(id) = call.target
+    {
+        result.calls.insert_in(budget, id)?;
+    }
+    Ok(())
+}
+
 fn push_expression_children(
     budget: &dyn Budget,
     kind: &ExprKind,
     push: &mut dyn FnMut(ExprId) -> Result<(), CompilerError>,
 ) -> Result<(), CompilerError> {
     match kind {
-        ExprKind::Closure { body, .. } => {
-            push(*body)?;
-        }
-        ExprKind::Block(block) => {
-            if let Some(tail) = block.tail {
-                push(tail)?;
-            }
-            for statement in block.stmts.iter().rev() {
-                budget.work(1)?;
-                push_statement_children(statement, push)?;
-            }
-        }
+        ExprKind::Closure { body, .. } => push(*body)?,
+        ExprKind::Block(block) => push_block_children(budget, block, push)?,
         ExprKind::Str(parts) => {
             for part in parts.iter().rev() {
                 budget.work(1)?;
@@ -118,17 +123,11 @@ fn push_expression_children(
                 }
             }
         }
-        ExprKind::Try(base) => {
-            push(*base)?;
-        }
+        ExprKind::Try(base) => push(*base)?,
         ExprKind::Field { base, .. }
         | ExprKind::Unary { operand: base, .. }
-        | ExprKind::Spawn(base) => {
-            push(*base)?;
-        }
-        ExprKind::Scope { body, .. } => {
-            push(*body)?;
-        }
+        | ExprKind::Spawn(base) => push(*base)?,
+        ExprKind::Scope { body, .. } => push(*body)?,
         ExprKind::Return(value) => {
             if let Some(value) = value {
                 push(*value)?;
@@ -211,18 +210,29 @@ fn push_expression_children(
     Ok(())
 }
 
+fn push_block_children(
+    budget: &dyn Budget,
+    block: &ast::Block,
+    push: &mut dyn FnMut(ExprId) -> Result<(), CompilerError>,
+) -> Result<(), CompilerError> {
+    if let Some(tail) = block.tail {
+        push(tail)?;
+    }
+    for statement in block.stmts.iter().rev() {
+        budget.work(1)?;
+        push_statement_children(statement, push)?;
+    }
+    Ok(())
+}
+
 fn push_statement_children(
     statement: &ast::Stmt,
     push: &mut dyn FnMut(ExprId) -> Result<(), CompilerError>,
 ) -> Result<(), CompilerError> {
     match &statement.kind {
         StmtKind::RejectedFunction(_) => {}
-        StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => {
-            push(*value)?;
-        }
-        StmtKind::Expr(expr) => {
-            push(*expr)?;
-        }
+        StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } => push(*value)?,
+        StmtKind::Expr(expr) => push(*expr)?,
         StmtKind::Loop(loop_) => match loop_ {
             ast::LoopKind::Iter { iterable, body, .. } => {
                 push(*body)?;
@@ -232,9 +242,7 @@ fn push_statement_children(
                 push(*body)?;
                 push(*condition)?;
             }
-            ast::LoopKind::Infinite { body } => {
-                push(*body)?;
-            }
+            ast::LoopKind::Infinite { body } => push(*body)?,
         },
         StmtKind::Assert { cond, message } => {
             if let Some(message) = message {
@@ -242,21 +250,6 @@ fn push_statement_children(
             }
             push(*cond)?;
         }
-    }
-    Ok(())
-}
-
-fn record_callee(
-    budget: &dyn Budget,
-    found: &ModuleTables,
-    expr: ExprId,
-    result: &mut ReachResult,
-) -> Result<(), CompilerError> {
-    budget.lookup(4)?;
-    if let Some(call) = found.call_res.get(&expr)
-        && let CallTarget::Fn(id) = call.target
-    {
-        result.calls.insert_in(budget, id)?;
     }
     Ok(())
 }

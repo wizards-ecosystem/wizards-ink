@@ -315,10 +315,7 @@ impl Workspace<'_> {
         self.rebuild_env_capture(budget, env, index, Some(value), callable)
     }
 
-    /// Whether every binding of `narrow` that `wide` has is already held
-    /// there: a loop whose next head adds nothing has reached its fixed point.
-    /// A binding `wide` lacks was declared in the body and is bound afresh
-    /// each turn.
+    /// Whether `wide` holds every binding of `narrow` it has; one it lacks is rebound each turn.
     pub(crate) fn env_covers(
         &self,
         budget: &dyn Budget,
@@ -353,8 +350,7 @@ impl Workspace<'_> {
         Ok(covered)
     }
 
-    /// `head` with every binding `entry` does not cover made unknown, so a
-    /// loop whose channel facts keep growing still ends.
+    /// `head` with every binding `entry` does not cover made unknown, so a growing loop still ends.
     pub(crate) fn env_widen(
         &mut self,
         budget: &dyn Budget,

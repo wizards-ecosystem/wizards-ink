@@ -1,5 +1,10 @@
+use crate::ast::{self, ExprId, ExprKind};
+use crate::check::{CallTarget, IndexKind};
+use crate::compiler_control::CompilerError;
+
 use super::driver::{Caller, ElementState, Frame, MatchState, Traversal};
-use super::*;
+use super::storage::{AggregateKind, CallableListId, EnvId, Projection, ValueId, ValueListId};
+use super::{Checker, Owner, Site, WalkState};
 
 impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_expr(
@@ -404,21 +409,6 @@ impl<'budget> Checker<'budget, '_> {
         )
     }
 
-    fn enter_string(
-        &mut self,
-        parts: &[ast::StrPart],
-        work: &mut Traversal<'budget>,
-    ) -> Result<(), CompilerError> {
-        work.defer(self.budget, Frame::SetUnit)?;
-        for part in parts.iter().rev() {
-            self.budget.work(1)?;
-            if let ast::StrPart::Hole { expr, .. } = part {
-                work.expr(self.budget, *expr)?;
-            }
-        }
-        Ok(())
-    }
-
     fn enter_missing(
         &mut self,
         children: &[ExprId],
@@ -432,6 +422,21 @@ impl<'budget> Checker<'budget, '_> {
         for &child in children.iter().rev() {
             self.budget.work(1)?;
             work.expr(self.budget, child)?;
+        }
+        Ok(())
+    }
+
+    fn enter_string(
+        &mut self,
+        parts: &[ast::StrPart],
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.defer(self.budget, Frame::SetUnit)?;
+        for part in parts.iter().rev() {
+            self.budget.work(1)?;
+            if let ast::StrPart::Hole { expr, .. } = part {
+                work.expr(self.budget, *expr)?;
+            }
         }
         Ok(())
     }
@@ -579,8 +584,7 @@ impl<'budget> Checker<'budget, '_> {
         )
     }
 
-    /// A converting `try` returns `Err(convert(error))`: the conversion is an
-    /// ordinary call of the operand's `Err` payload.
+    /// A converting `try` returns `Err(convert(error))`, an ordinary call of the `Err` payload.
     fn enter_try_conversion(
         &mut self,
         expr: ExprId,

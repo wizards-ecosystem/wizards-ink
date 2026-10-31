@@ -13,9 +13,14 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::ast::StmtKind;
 use crate::check::Checked;
+use crate::check::types::BuiltinId;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
+use crate::diagnostics::Severity;
 use crate::project::ModuleData;
+
+use super::storage::*;
 
 pub(super) const ALIASED: &str = include_str!(
     "../../../tests/fixtures/embedded/programs/determinism/aliased_channel_arguments_cannot_enter_a_deterministic_helper-01.wzi"

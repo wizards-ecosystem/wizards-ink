@@ -10,7 +10,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::diagnostics as controlled_diagnostics;
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 
-use super::storage::{ChannelId, PathId, UnknownKind, ValueListId};
+use super::storage::{ChannelId, ChannelRole, PathId, UnknownKind, ValueListId};
 use super::{Checker, Owner, ScopeFacts, Site};
 
 struct SiteName<'world> {
@@ -228,13 +228,13 @@ impl<'budget> Checker<'budget, '_> {
                     .workspace
                     .channel_cmp(self.budget, first.channel, next.channel)?
                     != Ordering::Equal
-                    || first.send != next.send
+                    || first.role != next.role
                 {
                     break;
                 }
                 end += 1;
             }
-            self.report_channel_role(facts, first.channel, first.send, index, end)?;
+            self.report_channel_role(facts, first.channel, first.role, index, end)?;
             index = end;
         }
         Ok(())
@@ -337,11 +337,14 @@ impl<'budget> Checker<'budget, '_> {
         &mut self,
         facts: ScopeFacts,
         channel: ChannelId,
-        send: bool,
+        role: ChannelRole,
         start: usize,
         end: usize,
     ) -> Result<(), CompilerError> {
-        let role = if send { "send or close" } else { "receive" };
+        let role = match role {
+            ChannelRole::Send => "send or close",
+            ChannelRole::Receive => "receive",
+        };
         let channel_name = self.channel_name(channel);
         let mut plural = None;
         for index in start..end {

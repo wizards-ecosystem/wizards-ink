@@ -1,30 +1,18 @@
 mod solver;
 
+use crate::check::definitions::globals::ReachPass;
+use crate::check::transaction::{TransferredVec, retire};
+use crate::check::types::Ty;
 use crate::check::types::{EnumId, StructId};
+use crate::check::world::World;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
-use super::*;
-
-pub(super) struct ChannelShapes;
-
-impl ChannelShapes {
-    pub(super) fn solve(
-        budget: &dyn Budget,
-        world: &World,
-        workspace: &mut Workspace<'_>,
-        pass: Option<&mut ReachPass<'_>>,
-    ) -> Result<(), CompilerError> {
-        solver::solve(budget, world, workspace, pass)
-    }
-
-    pub(super) fn may_hold(
-        budget: &dyn Budget,
-        workspace: &Workspace<'_>,
-        ty: &Ty,
-    ) -> Result<bool, CompilerError> {
-        formula_for(budget, workspace, std::iter::once(ty))?
-            .use_with(budget, |always, params| Ok(always || !params.is_empty()))
-    }
-}
+use super::storage::{
+    CleanupLeaf, CleanupNominal, IndexKey, NominalStackId, PathId, Projection, Segment, Stack,
+    TypeRef, ValueBuild, ValueId, Workspace,
+};
+use super::{Checker, Site};
 
 #[must_use]
 struct FormulaScratch {
@@ -102,7 +90,7 @@ impl<'budget> Checker<'budget, '_> {
         ty: &'budget Ty,
         site: Site,
     ) -> Result<ValueId, CompilerError> {
-        if !ChannelShapes::may_hold(self.budget, self.workspace, ty)? {
+        if !may_hold(self.budget, self.workspace, ty)? {
             self.budget.poll()?;
             return Ok(None);
         }
@@ -342,7 +330,7 @@ impl<'budget> Checker<'budget, '_> {
             Purpose::External(_) => {
                 let may_hold = {
                     let ty = self.workspace.type_ref(step.ty);
-                    ChannelShapes::may_hold(self.budget, self.workspace, ty)?
+                    may_hold(self.budget, self.workspace, ty)?
                 };
                 if may_hold {
                     self.workspace
@@ -386,84 +374,22 @@ impl<'budget> Checker<'budget, '_> {
     }
 }
 
-fn formula_for<'roots>(
+pub(super) fn solve(
+    budget: &dyn Budget,
+    world: &World,
+    workspace: &mut Workspace<'_>,
+    pass: Option<&mut ReachPass<'_>>,
+) -> Result<(), CompilerError> {
+    solver::solve(budget, world, workspace, pass)
+}
+
+pub(super) fn may_hold(
     budget: &dyn Budget,
     workspace: &Workspace<'_>,
-    roots: impl IntoIterator<Item = &'roots Ty>,
-) -> Result<FormulaScratch, CompilerError> {
-    let mut pending = Stack::new(budget)?;
-    let mut params = match TransferredVec::new(budget) {
-        Ok(params) => params,
-        Err(error) => {
-            return Err(retire::reject_owner(budget, pending, error));
-        }
-    };
-    let result = (|| {
-        for ty in roots {
-            budget.work(1)?;
-            pending.push(budget, ty)?;
-        }
-        let mut always = false;
-        while let Some(ty) = pending.pop(budget)? {
-            budget.work(1)?;
-            match ty {
-                Ty::Chan(_) | Ty::Var(_) | Ty::Error => always = true,
-                Ty::Param(index) => push_param(budget, &mut params, *index)?,
-                Ty::List(inner)
-                | Ty::Set(inner)
-                | Ty::Deque(inner)
-                | Ty::Heap(inner)
-                | Ty::Task(inner) => pending.push(budget, inner)?,
-                Ty::Map(key, value) => {
-                    pending.push(budget, value)?;
-                    pending.push(budget, key)?;
-                }
-                Ty::Tuple(parts) => {
-                    for part in parts.iter().rev() {
-                        budget.work(1)?;
-                        pending.push(budget, part)?;
-                    }
-                }
-                Ty::Struct(_, args) | Ty::Enum(_, args) => {
-                    let shape = match ty {
-                        Ty::Struct(id, _) => Shape::Struct(id.0 as usize),
-                        Ty::Enum(id, _) => Shape::Enum(id.0 as usize),
-                        _ => unreachable!("a nominal type has a nominal shape"),
-                    };
-                    let formula = workspace.formula(shape_id(budget, workspace, shape)?);
-                    always |= formula.always;
-                    for index in workspace.formula_params(formula).iter().rev() {
-                        budget.work(1)?;
-                        match args.get(*index as usize) {
-                            Some(arg) => pending.push(budget, arg)?,
-                            None => always = true,
-                        }
-                    }
-                }
-                Ty::Fn(..)
-                | Ty::Never
-                | Ty::Int
-                | Ty::Float
-                | Ty::Fixed(_)
-                | Ty::Raw(_)
-                | Ty::Bool
-                | Ty::Str
-                | Ty::Bytes => {}
-            }
-        }
-        budget.poll()?;
-        Ok(always)
-    })();
-    let result = pending.finish(budget, result);
-    let mut params = params.finish();
-    let result = match result {
-        Ok(always) => canonicalize_params(budget, params.as_mut()).map(|()| always),
-        Err(error) => Err(error),
-    };
-    match result {
-        Ok(always) => Ok(FormulaScratch { always, params }),
-        Err(error) => Err(params.reject_in(budget, error)),
-    }
+    ty: &Ty,
+) -> Result<bool, CompilerError> {
+    formula_for(budget, workspace, std::iter::once(ty))?
+        .use_with(budget, |always, params| Ok(always || !params.is_empty()))
 }
 
 fn moved_exact(
@@ -583,6 +509,99 @@ fn instantiate_field<'workspace>(
     workspace.push_type(budget, ty).map(TypeRef::Stored)
 }
 
+fn formula_for<'roots>(
+    budget: &dyn Budget,
+    workspace: &Workspace<'_>,
+    roots: impl IntoIterator<Item = &'roots Ty>,
+) -> Result<FormulaScratch, CompilerError> {
+    let mut pending = Stack::new(budget)?;
+    let mut params = match TransferredVec::new(budget) {
+        Ok(params) => params,
+        Err(error) => {
+            return Err(retire::reject_owner(budget, pending, error));
+        }
+    };
+    let result = (|| {
+        for ty in roots {
+            budget.work(1)?;
+            pending.push(budget, ty)?;
+        }
+        let mut always = false;
+        while let Some(ty) = pending.pop(budget)? {
+            budget.work(1)?;
+            match ty {
+                Ty::Chan(_) | Ty::Var(_) | Ty::Error => always = true,
+                Ty::Param(index) => push_param(budget, &mut params, *index)?,
+                Ty::List(inner)
+                | Ty::Set(inner)
+                | Ty::Deque(inner)
+                | Ty::Heap(inner)
+                | Ty::Task(inner) => pending.push(budget, inner)?,
+                Ty::Map(key, value) => {
+                    pending.push(budget, value)?;
+                    pending.push(budget, key)?;
+                }
+                Ty::Tuple(parts) => {
+                    for part in parts.iter().rev() {
+                        budget.work(1)?;
+                        pending.push(budget, part)?;
+                    }
+                }
+                Ty::Struct(_, args) | Ty::Enum(_, args) => {
+                    let shape = match ty {
+                        Ty::Struct(id, _) => Shape::Struct(id.0 as usize),
+                        Ty::Enum(id, _) => Shape::Enum(id.0 as usize),
+                        _ => unreachable!("a nominal type has a nominal shape"),
+                    };
+                    let formula = workspace.formula(shape_id(budget, workspace, shape)?);
+                    always |= formula.always;
+                    for index in workspace.formula_params(formula).iter().rev() {
+                        budget.work(1)?;
+                        match args.get(*index as usize) {
+                            Some(arg) => pending.push(budget, arg)?,
+                            None => always = true,
+                        }
+                    }
+                }
+                Ty::Fn(..)
+                | Ty::Never
+                | Ty::Int
+                | Ty::Float
+                | Ty::Fixed(_)
+                | Ty::Raw(_)
+                | Ty::Bool
+                | Ty::Str
+                | Ty::Bytes => {}
+            }
+        }
+        budget.poll()?;
+        Ok(always)
+    })();
+    let result = pending.finish(budget, result);
+    let mut params = params.finish();
+    let result = match result {
+        Ok(always) => canonicalize_params(budget, params.as_mut()).map(|()| always),
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(always) => Ok(FormulaScratch { always, params }),
+        Err(error) => Err(params.reject_in(budget, error)),
+    }
+}
+
+fn select_child(ty: &Ty, child: Child) -> Option<&Ty> {
+    match (ty, child) {
+        (
+            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) | Ty::Task(inner),
+            Child::Inner,
+        ) => Some(inner),
+        (Ty::Map(key, _), Child::MapKey) => Some(key),
+        (Ty::Map(_, value), Child::MapValue) => Some(value),
+        (Ty::Tuple(parts), Child::Part(index)) => parts.get(index),
+        _ => None,
+    }
+}
+
 fn push_param(
     budget: &dyn Budget,
     params: &mut TransferredVec<u32>,
@@ -616,17 +635,4 @@ fn canonicalize_params(budget: &dyn Budget, params: &mut Vec<u32>) -> Result<(),
     budget.poll()?;
     params.dedup();
     Ok(())
-}
-
-fn select_child(ty: &Ty, child: Child) -> Option<&Ty> {
-    match (ty, child) {
-        (
-            Ty::List(inner) | Ty::Set(inner) | Ty::Deque(inner) | Ty::Heap(inner) | Ty::Task(inner),
-            Child::Inner,
-        ) => Some(inner),
-        (Ty::Map(key, _), Child::MapKey) => Some(key),
-        (Ty::Map(_, value), Child::MapValue) => Some(value),
-        (Ty::Tuple(parts), Child::Part(index)) => parts.get(index),
-        _ => None,
-    }
 }

@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use crate::check::determinism::ExprId;
+use crate::ast::ExprId;
 use crate::check::transaction::retire::Retirement;
 use crate::check::types::ModuleId;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};

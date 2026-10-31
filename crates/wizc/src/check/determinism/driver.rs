@@ -1,4 +1,14 @@
-use super::*;
+use crate::ast::{ExprId, PatId};
+use crate::check::types::{BuiltinId, FnId, ModuleId};
+use crate::check::world;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+use crate::span::Span;
+
+use super::storage::{
+    AggregateKind, CallableListId, EnvId, IndexKey, MapListId, Segment, Stack, ValueId, ValueListId,
+};
+use super::{Checker, Owner, ScopeFacts, Site, WalkState};
 
 #[derive(Clone, Copy)]
 pub(super) struct Caller {
@@ -42,8 +52,7 @@ pub(super) struct CallArgs {
     pub(super) optional: bool,
 }
 
-/// One walk of a loop body, from `entry`, with the lengths its facts and
-/// diagnostics had when it began.
+/// One walk of a loop body, with the lengths its facts and diagnostics had when it began.
 #[derive(Clone, Copy)]
 pub(super) struct LoopTurn {
     pub(super) entry: EnvId,
@@ -115,8 +124,7 @@ pub(super) enum Frame<'key> {
         caller: Caller,
     },
     TryDone(ExprId),
-    /// A converting `try` whose conversion returned; `ok` is the operand's
-    /// `Ok` payload, the `try`'s value.
+    /// `ok` is the operand's `Ok` payload, the value of the `try`.
     TryConverted {
         ok: ValueId,
     },
@@ -352,7 +360,7 @@ impl<'budget> Checker<'budget, '_> {
             Frame::ScopeDone { caller, original } => self.finish_scope(caller, original, work),
             Frame::ElementNext(state) => self.next_element(state, work),
             Frame::ElementDone(state) => self.finish_element(state, work),
-            Frame::Stmt { block, index } => self.enter_stmt(block, index, work),
+            Frame::Stmt { block, index } => self.enter_statement(block, index, work),
             Frame::LetDone { target, value } => self.finish_let(target, value, work),
             Frame::AssignDone { target, value } => self.finish_assign(target, value, work),
             Frame::Cleanup(span) => self.enter_cleanup(span, work),

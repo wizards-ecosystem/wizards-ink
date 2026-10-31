@@ -1,19 +1,19 @@
 use std::cmp::Ordering;
 
-use crate::check::determinism::{ExprId, Owner, ScopeFacts, Site};
+use crate::ast::ExprId;
+use crate::check::determinism::{Owner, ScopeFacts, Site};
 use crate::check::types::{FnId, ModuleId};
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::compiler_control::{CompilerError, materialize};
 
 use super::{
-    CanonicalCandidates, ChannelFact, ChannelFormula, ChannelId, CleanupLeaf, DriverFact,
-    ReachEdge, ReachStep, RetirementFact, Segment, Stack, UnknownFact, UnknownKind, ValueId,
-    Workspace,
+    CanonicalCandidates, ChannelFact, ChannelFormula, ChannelId, ChannelRole, CleanupLeaf,
+    DriverFact, ReachEdge, ReachStep, RetirementFact, Segment, Stack, UnknownFact, UnknownKind,
+    ValueId, Workspace,
 };
 
 impl<'paths> Workspace<'paths> {
-    /// Returns the facts to the lengths of `mark`, discarding what a loop
-    /// turn that did not reach its fixed point recorded.
+    /// Cuts the facts back to the lengths of `mark`, dropping what an unsettled loop turn recorded.
     pub(crate) fn facts_rewind(
         &mut self,
         budget: &dyn Budget,
@@ -435,19 +435,19 @@ impl<'paths> Workspace<'paths> {
         value: ValueId,
         owner: Owner,
         operation: Site,
-        send: bool,
+        role: ChannelRole,
     ) -> Result<(), CompilerError> {
         let (direct, unknown) = self.value_direct(budget, value)?;
         if unknown || direct.len == 0 {
             self.fact_unknown(budget, facts, UnknownKind::Channel, operation)?;
         }
-        for at in 0..direct.len {
+        for index in 0..direct.len {
             budget.work(1)?;
             let candidate = ChannelFact {
-                channel: self.direct_channel(direct, at),
+                channel: self.direct_channel(direct, index),
                 owner,
                 operation,
-                send,
+                role,
             };
             let end = facts.channels.end(budget)?;
             if end != self.channel_facts.values.len() {
@@ -692,7 +692,7 @@ impl<'paths> Workspace<'paths> {
         right: ChannelFact,
     ) -> Result<Ordering, CompilerError> {
         match self.channel_cmp(budget, left.channel, right.channel)? {
-            Ordering::Equal => match (!left.send).cmp(&(!right.send)) {
+            Ordering::Equal => match left.role.cmp(&right.role) {
                 Ordering::Equal => self.owner_cmp(budget, left.owner, right.owner),
                 ordering => Ok(ordering),
             },

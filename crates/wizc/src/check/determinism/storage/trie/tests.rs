@@ -218,9 +218,9 @@ fn path_depth<T: Copy>(trie: &Trie<T>, root: TrieRoot<T>, key: u32) -> usize {
 
 fn branch_at<T: Copy>(trie: &Trie<T>, root: TrieRoot<T>, key: u32, depth: usize) -> usize {
     let mut branch = root.branch.expect("a nonempty trie root");
-    for at in 0..depth {
+    for level in 0..depth {
         branch = trie.branches[branch]
-            .child(key_bit(key, at))
+            .child(key_bit(key, level))
             .expect("an existing trie path");
     }
     branch

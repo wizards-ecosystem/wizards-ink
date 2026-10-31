@@ -33,7 +33,7 @@ fn observe_external_value(
     };
     let mut outputs = outputs;
     let result = (|| {
-        ChannelShapes::solve(budget, &fixture.world, &mut workspace, None)?;
+        shapes::solve(budget, &fixture.world, &mut workspace, None)?;
         ready();
         let before = control.usage();
         let value = {

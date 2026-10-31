@@ -50,7 +50,7 @@ fn full_pass_phase_usage(fixture: &mut Fixture) -> (FullPassPhaseUsage, usize) {
 
     let mut outputs = Outputs::new(&outputs_control, tables.len()).unwrap();
     let mut workspace = Workspace::new(&workspace_control).unwrap();
-    ChannelShapes::solve(&shapes_control, world, &mut workspace, None).unwrap();
+    shapes::solve(&shapes_control, world, &mut workspace, None).unwrap();
     deterministic_reach(
         &reach_control,
         world,
@@ -128,7 +128,7 @@ fn full_pass_phase_bills_compose_to_the_integrated_total() {
     for (module, tables) in fixture.modules.iter().zip(&fixture.tables) {
         for (index, expr) in module.ast().exprs.iter().enumerate() {
             let id = ExprId(index.try_into().unwrap());
-            if tables.index_kind.get(&id) != Some(&super::super::IndexKind::ListSlice)
+            if tables.index_kind.get(&id) != Some(&crate::check::IndexKind::ListSlice)
                 || !tables.linear_temps.contains_key(&id)
             {
                 continue;

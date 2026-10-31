@@ -3,13 +3,12 @@ use super::*;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::check::determinism::storage::*;
 use crate::check::transaction::retire;
 use crate::check::types::ModuleId;
 use crate::check::world;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
-
-use super::super::*;
 
 #[derive(Clone, Copy)]
 enum InjectedStop {

@@ -1,4 +1,11 @@
-use super::*;
+use crate::ast::{self, ExprId, ExprKind, PatId};
+use crate::check::types::{ModuleId, Ty};
+use crate::check::{IndexKind, NameRes, PatRes};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
+
+use super::storage::{EnvId, LocalUpdates, PathId, Projection, Stack, ValueId};
+use super::{Checker, EnvPlace};
 
 #[derive(Clone, Copy)]
 struct PatternStep {

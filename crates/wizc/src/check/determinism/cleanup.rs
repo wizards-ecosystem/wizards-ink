@@ -1,5 +1,13 @@
+use crate::check::transaction::retire;
+use crate::check::types::{FnId, ModuleId, Ty};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::RetirementPermit;
+use crate::span::Span;
+
 use super::driver::Traversal;
-use super::*;
+use super::storage::{CallableListId, Segment, TypeRef, UnknownKind, ValueId, ValueListId};
+use super::structure::{BoundType, bind_type_arg};
+use super::{Checker, Site};
 
 impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_cleanup(

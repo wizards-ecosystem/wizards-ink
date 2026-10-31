@@ -1,19 +1,25 @@
+use std::cmp::Ordering;
+
+use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
+use crate::check::transaction::retire;
 use crate::check::types::with_display_in;
-use crate::check::{CallTarget, PatRes};
+use crate::check::types::{ModuleId, Ty};
+use crate::check::{CallTarget, PatRes, world};
+use crate::compiler_control::CompilerError;
+use crate::diagnostics::Severity;
 
 use super::driver::{Frame, Traversal};
-use super::*;
+use super::storage::{Projection, RetirementFact, Stack, ValueId};
+use super::{Checker, ScopeFacts, Site};
 
 #[derive(Clone, Copy)]
-enum Item<'stmt> {
-    Stmt(&'stmt ast::Stmt),
+enum Item<'statement> {
+    Stmt(&'statement ast::Stmt),
     Tail(ExprId),
 }
 
 impl<'budget> Checker<'budget, '_> {
-    /// A value left in a channel is closed by whichever task drops the
-    /// channel's last handle, so a send whose payload cleanup exercises
-    /// authority is a cleanup site no single task owns.
+    /// A channel's last dropper closes what is left in it, so no single task owns that cleanup.
     pub(super) fn record_sent(
         &mut self,
         operation: Site,
@@ -56,8 +62,7 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
-    /// Defers the drain check of a `while let Some(v) = ch.receive()` loop
-    /// the scope reaches on every normal completion.
+    /// Defers the drain check of a `while let Some(v) = ch.receive()` loop always reached.
     pub(super) fn enter_drain_loop(
         &mut self,
         expr: ExprId,
@@ -92,8 +97,7 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
-    /// The loop ended on `None`, so the channel it read is closed and empty,
-    /// provided the name it read still holds exactly that channel.
+    /// The loop ended on `None`, so the one channel its name still holds is closed and empty.
     pub(super) fn finish_drain(
         &mut self,
         receiver: ExprId,
@@ -202,8 +206,7 @@ impl<'budget> Checker<'budget, '_> {
         Ok(matches!(self.ast(module).expr(channel).kind, ExprKind::Name(_)).then_some(channel))
     }
 
-    /// `Some(v)` or `Some(_)`: the arm every `Some` takes, so the loop ends
-    /// only on `None`.
+    /// `Some(v)` or `Some(_)`: the arm every `Some` takes, so the loop ends only on `None`.
     fn binds_every_some(&self, module: ModuleId, pat: PatId) -> Result<bool, CompilerError> {
         self.budget.lookup(4)?;
         let Some(PatRes::Variant {
@@ -233,8 +236,7 @@ impl<'budget> Checker<'budget, '_> {
         ))
     }
 
-    /// Whether `expr` holds a `return`, `try` or `break`, or a `continue`
-    /// when `continues` is set: a way out before the code after it.
+    /// Whether `expr` holds a `return`, `try` or `break`, or a `continue` when `continues` is set.
     fn leaves_early(
         &self,
         module: ModuleId,
@@ -259,9 +261,7 @@ impl<'budget> Checker<'budget, '_> {
         pending.finish(self.budget, result)
     }
 
-    /// Whether the loop whose body is `target` is a statement of `body`, or
-    /// of a block, scope or spawned block written as a statement there, with
-    /// no way out before it.
+    /// Whether the loop of `target` is a statement of `body` or a nested block, with no exit before.
     fn reached_unconditionally(
         &self,
         module: ModuleId,
@@ -278,7 +278,7 @@ impl<'budget> Checker<'budget, '_> {
                     return Ok(false);
                 };
                 let item = match content.stmts.get(index) {
-                    Some(stmt) => Some(Item::Stmt(stmt)),
+                    Some(statement) => Some(Item::Stmt(statement)),
                     None if index == content.stmts.len() => content.tail.map(Item::Tail),
                     None => None,
                 };
@@ -287,8 +287,8 @@ impl<'budget> Checker<'budget, '_> {
                     continue;
                 };
                 if !std::mem::take(&mut resumed) {
-                    if let Item::Stmt(stmt) = item
-                        && self.is_loop_of(module, stmt, target)
+                    if let Item::Stmt(statement) = item
+                        && self.is_loop_of(module, statement, target)
                     {
                         return Ok(true);
                     }
@@ -299,7 +299,7 @@ impl<'budget> Checker<'budget, '_> {
                     }
                 }
                 let early = match item {
-                    Item::Stmt(stmt) => self.stmt_leaves_early(module, stmt)?,
+                    Item::Stmt(statement) => self.statement_leaves_early(module, statement)?,
                     Item::Tail(tail) => self.leaves_early(module, tail, true)?,
                 };
                 if early {
@@ -315,8 +315,8 @@ impl<'budget> Checker<'budget, '_> {
         blocks.finish(self.budget, result)
     }
 
-    fn is_loop_of(&self, module: ModuleId, stmt: &ast::Stmt, target: ExprId) -> bool {
-        let StmtKind::Loop(ast::LoopKind::Infinite { body }) = &stmt.kind else {
+    fn is_loop_of(&self, module: ModuleId, statement: &ast::Stmt, target: ExprId) -> bool {
+        let StmtKind::Loop(ast::LoopKind::Infinite { body }) = &statement.kind else {
             return false;
         };
         matches!(
@@ -327,7 +327,7 @@ impl<'budget> Checker<'budget, '_> {
 
     fn item_block(&self, module: ModuleId, item: Item<'_>) -> Option<ExprId> {
         let expr = match item {
-            Item::Stmt(stmt) => match &stmt.kind {
+            Item::Stmt(statement) => match &statement.kind {
                 StmtKind::Expr(expr) | StmtKind::Let { value: expr, .. } => *expr,
                 _ => return None,
             },
@@ -346,8 +346,12 @@ impl<'budget> Checker<'budget, '_> {
         matches!(ast.expr(inner).kind, ExprKind::Block(_)).then_some(inner)
     }
 
-    fn stmt_leaves_early(&self, module: ModuleId, stmt: &ast::Stmt) -> Result<bool, CompilerError> {
-        for child in stmt.expression_children_in(self.budget)? {
+    fn statement_leaves_early(
+        &self,
+        module: ModuleId,
+        statement: &ast::Stmt,
+    ) -> Result<bool, CompilerError> {
+        for child in statement.expression_children_in(self.budget)? {
             if self.leaves_early(module, child, true)? {
                 return Ok(true);
             }

@@ -1,5 +1,13 @@
+use crate::ast::{ExprId, ExprKind};
+use crate::check::types::ModuleId;
+use crate::compiler_control::CompilerError;
+
 use super::driver::{CallableState, Caller, Frame, Traversal};
-use super::*;
+use super::storage::{
+    CallableListId, CallableTarget, CallableValueId, CaptureSnapshot, Segment, UnknownKind,
+    ValueListId,
+};
+use super::{Checker, Site};
 
 impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_callable(

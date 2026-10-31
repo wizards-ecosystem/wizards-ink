@@ -1,7 +1,15 @@
+use crate::ast::{ExprId, ExprKind, PatId};
 use crate::check::effects::BehaviorFacet;
+use crate::check::types::{FnId, ModuleId, Ty};
+use crate::check::{ArgSource, CallTarget, PatRes, world};
+use crate::compiler_control::CompilerError;
 
 use super::driver::{CallArgs, Caller, Frame, Traversal};
-use super::*;
+use super::storage::{
+    AggregateKind, CallableListId, CallableValueId, EnvId, Projection, Segment, TypeStackId,
+    UnknownKind, ValueId, ValueListId,
+};
+use super::{Checker, Site};
 
 #[derive(Clone, Copy)]
 struct GivenArgs {
@@ -115,8 +123,7 @@ impl<'budget> Checker<'budget, '_> {
         )
     }
 
-    /// Whether a call of `id` may suspend or end the task, so what follows it
-    /// in a scope crosses a suspension.
+    /// Whether a call of `id` may suspend or end the task.
     pub(super) fn call_crosses(&mut self, id: FnId) -> Result<bool, CompilerError> {
         self.read_summary(id)?;
         let found = &self.effects.fns[id.0 as usize];

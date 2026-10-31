@@ -150,7 +150,7 @@ fn deep_types_and_callable_captures_use_the_ordinary_stack() {
             for _ in 0..4_096 {
                 ty = Ty::List(Box::new(ty));
             }
-            assert!(ChannelShapes::may_hold(&budget, &workspace, &ty).unwrap());
+            assert!(shapes::may_hold(&budget, &workspace, &ty).unwrap());
 
             let module = ModuleId(world::STD_MODULES as u32);
             let mut callable = workspace

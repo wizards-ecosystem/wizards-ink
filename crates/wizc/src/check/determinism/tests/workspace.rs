@@ -112,7 +112,7 @@ fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
             merged,
             Owner::Spawn(first_site),
             first_site,
-            true,
+            ChannelRole::Send,
         )?;
         workspace.fact_channel(
             budget,
@@ -120,7 +120,7 @@ fn storage_fixture(budget: &dyn Budget) -> Result<(), CompilerError> {
             merged,
             Owner::Spawn(second_site),
             second_site,
-            true,
+            ChannelRole::Send,
         )?;
         workspace.fact_unknown(budget, &mut facts, UnknownKind::Cleanup, second_site)?;
         assert_eq!(facts.drivers.len, 2);

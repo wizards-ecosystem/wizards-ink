@@ -16,7 +16,7 @@ mod structure;
 
 use std::cmp::Ordering;
 
-use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
+use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::definitions::globals::ReachPass;
 use crate::check::definitions::rebind::{Bindings, Rebinding};
 use crate::check::effects::{EffectAnalysis, OrderedSet};
@@ -24,21 +24,20 @@ use crate::check::infer::TableStorage;
 use crate::check::linear::Definition;
 use crate::check::transaction::retire::Retirement;
 use crate::check::transaction::{TransferredVec, retire};
-use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
+use crate::check::types::{FnId, ModuleId, Ty};
 use crate::check::world::{self, World};
-use crate::check::{
-    ArgSource, CallTarget, CaptureSource, IndexKind, ModuleTables, NameRes, PatRes,
-};
+use crate::check::{CaptureSource, ModuleTables, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
-use crate::diagnostics::{Diagnostic, Severity};
+use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
 use outputs::Outputs;
 use reach::{deterministic_reach, function_definition};
-use shapes::ChannelShapes;
-use storage::*;
-use structure::{BoundType, bind_type_arg, ty_mentions_any_param};
+use storage::{
+    BindingBatch, CallableTarget, CallableValueId, ContextId, EnvId, FnStackId, IndexKey,
+    Projection, ReturnStackId, Segment, SiteStackId, TypeStackId, ValueId, ValueListId, Workspace,
+};
 
 /// Walks of one loop body before its channel facts are widened to unknown.
 const LOOP_TURNS: u32 = 8;
@@ -574,7 +573,7 @@ impl<'budget> Checker<'budget, '_> {
     }
 
     fn ty_may_hold_channel(&mut self, ty: &Ty) -> Result<bool, CompilerError> {
-        ChannelShapes::may_hold(self.budget, self.workspace, ty)
+        shapes::may_hold(self.budget, self.workspace, ty)
     }
 
     fn expr_is_callable(&self, module: ModuleId, expr: ExprId) -> Result<bool, CompilerError> {
@@ -775,7 +774,7 @@ pub(in crate::check) fn check_reusing(
     };
     let mut outputs = outputs;
     let result = (|| {
-        ChannelShapes::solve(budget, world, &mut workspace, pass.as_deref_mut())?;
+        shapes::solve(budget, world, &mut workspace, pass.as_deref_mut())?;
         deterministic_reach(
             budget,
             world,

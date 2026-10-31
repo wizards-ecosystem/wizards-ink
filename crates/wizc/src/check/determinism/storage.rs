@@ -8,11 +8,13 @@ mod stacks;
 mod trie;
 mod values;
 
+use crate::ast::ExprId;
 use crate::check::transaction::retire;
+use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
 
-use super::*;
+use super::{Owner, Site};
 use canonical::CanonicalCandidates;
 use trie::{Trie, TrieRoot};
 
@@ -644,16 +646,21 @@ pub(super) struct DriverFact {
     pub(super) operation: Site,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ChannelRole {
+    Send,
+    Receive,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct ChannelFact {
     pub(super) channel: ChannelId,
     pub(super) owner: Owner,
     pub(super) operation: Site,
-    pub(super) send: bool,
+    pub(super) role: ChannelRole,
 }
 
-/// A channel the scope sent a value into whose cleanup exercises authority,
-/// or one it drained to `None`.
+/// A channel sent a value whose cleanup exercises authority, or one drained to `None`.
 #[derive(Clone, Copy)]
 pub(super) enum RetirementFact {
     Sent {

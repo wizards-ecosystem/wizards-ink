@@ -1,5 +1,9 @@
+use crate::ast::{ExprId, ExprKind};
+use crate::compiler_control::CompilerError;
+
 use super::driver::{Frame, MapState, Traversal};
-use super::*;
+use super::storage::{IndexKey, MapListId, Projection, TypeRef, ValueId};
+use super::{Checker, Site};
 
 impl<'budget> Checker<'budget, '_> {
     pub(super) fn start_map(
