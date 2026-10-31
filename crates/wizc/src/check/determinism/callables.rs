@@ -11,16 +11,9 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let (targets, unknown) = self.workspace.callable_info(callable);
-        if (unknown || targets.len == 0)
-            && let Some(mut facts) = work.state.facts
-        {
-            self.workspace.fact_unknown(
-                self.budget,
-                &mut facts,
-                UnknownKind::Call,
-                Site::new(work.module, self.ast(work.module).expr(call).span),
-            )?;
-            work.state.facts = Some(facts);
+        if unknown || targets.len == 0 {
+            let site = Site::new(work.module, self.ast(work.module).expr(call).span);
+            self.note_unknown(UnknownKind::Call, site, work)?;
         }
         work.defer(
             self.budget,
@@ -60,12 +53,7 @@ impl<'budget> Checker<'budget, '_> {
         let site = Site::new(module, self.ast(module).expr(state.call).span);
         match target {
             CallableTarget::Named(id) => {
-                if work.state.discover_scopes
-                    && work.state.call_context.is_none()
-                    && self.read_reach(id)?
-                {
-                    self.check_channel_aliasing(module, state.call, id, state.actuals)?;
-                }
+                self.check_root_call_aliasing(state.call, id, state.actuals, work)?;
                 self.enter_named(
                     id,
                     state.actuals,
@@ -82,60 +70,45 @@ impl<'budget> Checker<'budget, '_> {
                 module,
                 expr,
                 captures,
-            } => {
-                let ExprKind::Closure { params, body, .. } = &self.ast(module).expr(expr).kind
-                else {
-                    work.value = None;
-                    return Ok(());
-                };
-                let body = *body;
-                let mut env = self.workspace.env_from_captures(self.budget, captures)?;
-                for (index, param) in params.iter().enumerate() {
-                    self.budget.work(1)?;
-                    let value =
-                        match self
-                            .workspace
-                            .value_list_get(self.budget, state.actuals, index)?
-                        {
-                            Some(value) => value,
-                            None => self.workspace.value_unknown(self.budget)?,
-                        };
-                    env = self.bind_pattern(
-                        module,
-                        param.pattern,
-                        value,
-                        env,
-                        work.state.suspensions,
-                    )?;
-                    if self.pattern_is_callable(module, param.pattern)? {
-                        let callable = match self.workspace.callable_list_get(
-                            self.budget,
-                            state.callable_actuals,
-                            index,
-                        )? {
-                            Some(callable) => callable,
-                            None => self.workspace.callable_unknown(self.budget)?,
-                        };
-                        env = self.bind_callable_pattern(module, param.pattern, callable, env)?;
-                    }
-                }
-                let caller = work.enter(module, work.owner, env);
-                work.state.returns = self
-                    .workspace
-                    .return_frame_push(self.budget, work.state.returns)?;
-                work.state.call_context =
-                    self.workspace
-                        .context_push(self.budget, work.state.call_context, site)?;
-                work.defer(self.budget, Frame::ClosureCallDone { caller })?;
-                work.expr(self.budget, body)?;
-                for param in params.iter().rev() {
-                    self.budget.work(1)?;
-                    let span = self.ast(module).pat(param.pattern).span;
-                    work.defer(self.budget, Frame::Cleanup(span))?;
-                }
-                Ok(())
+            } => self.enter_closure_call(module, expr, captures, state, site, work),
+        }
+    }
+
+    fn enter_closure_call(
+        &mut self,
+        module: ModuleId,
+        expr: ExprId,
+        captures: CaptureSnapshot,
+        state: CallableState,
+        site: Site,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let ExprKind::Closure { params, body, .. } = &self.ast(module).expr(expr).kind else {
+            work.value = None;
+            return Ok(());
+        };
+        let body = *body;
+        let mut env = self.workspace.env_from_captures(self.budget, captures)?;
+        for (index, param) in params.iter().enumerate() {
+            self.budget.work(1)?;
+            let value = self.actual_or_unknown(state.actuals, index)?;
+            env = self.bind_pattern(module, param.pattern, value, env, work.state.suspensions)?;
+            if self.pattern_is_callable(module, param.pattern)? {
+                let callable = self.callable_or_unknown(state.callable_actuals, index)?;
+                env = self.bind_callable_pattern(module, param.pattern, callable, env)?;
             }
         }
+        let caller = work.enter(module, work.owner, env);
+        work.state.returns = self
+            .workspace
+            .return_frame_push(self.budget, work.state.returns)?;
+        work.state.call_context =
+            self.workspace
+                .context_push(self.budget, work.state.call_context, site)?;
+        work.defer(self.budget, Frame::ClosureCallDone { caller })?;
+        work.expr(self.budget, body)?;
+        let patterns = params.iter().rev().map(|param| param.pattern);
+        self.defer_param_cleanups(module, patterns, work)
     }
 
     pub(super) fn finish_callable(
@@ -158,13 +131,7 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.state.call_context = self.workspace.context_parent(work.state.call_context);
-        let (returned, parent) = self
-            .workspace
-            .return_frame_pop(self.budget, work.state.returns)?;
-        work.state.returns = parent;
-        work.value = self
-            .workspace
-            .value_merge(self.budget, work.value, returned)?;
+        self.merge_returned(work)?;
         work.restore(caller);
         Ok(())
     }

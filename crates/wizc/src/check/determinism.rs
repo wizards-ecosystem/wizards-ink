@@ -309,125 +309,6 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
-    fn apply_builtin_mutation(
-        &mut self,
-        module: ModuleId,
-        kind: world::Builtin,
-        call: ExprId,
-        receiver: Option<ExprId>,
-        actuals: ValueListId,
-        env: &mut EnvId,
-    ) -> Result<(), CompilerError> {
-        use world::Builtin as B;
-        let Some(target) = self.resolved_arg_expr(module, call, 0, receiver)? else {
-            return Ok(());
-        };
-        let mut updated = self
-            .workspace
-            .value_list_get(self.budget, actuals, 0)?
-            .flatten();
-        match kind {
-            B::ListPush | B::DequePushFront | B::DequePushBack | B::SetAdd => {
-                let added = self
-                    .workspace
-                    .value_list_get(self.budget, actuals, 1)?
-                    .flatten();
-                let added = self.workspace.value_prefixed(
-                    self.budget,
-                    added,
-                    Projection::Element(IndexKey::Any),
-                )?;
-                updated = self.workspace.value_merge(self.budget, updated, added)?;
-            }
-            B::ListSwap => {
-                let left = self
-                    .resolved_arg_expr(module, call, 1, receiver)?
-                    .map_or(IndexKey::Any, |expr| self.index_key(module, expr));
-                let right = self
-                    .resolved_arg_expr(module, call, 2, receiver)?
-                    .map_or(IndexKey::Any, |expr| self.index_key(module, expr));
-                let left_value = self.workspace.value_projected(
-                    self.budget,
-                    updated,
-                    Projection::Element(left),
-                )?;
-                let right_value = self.workspace.value_projected(
-                    self.budget,
-                    updated,
-                    Projection::Element(right),
-                )?;
-                let left_path =
-                    self.workspace
-                        .path_prepend(self.budget, Projection::Element(left), None)?;
-                let right_path =
-                    self.workspace
-                        .path_prepend(self.budget, Projection::Element(right), None)?;
-                updated =
-                    self.workspace
-                        .value_replace(self.budget, updated, left_path, right_value)?;
-                updated =
-                    self.workspace
-                        .value_replace(self.budget, updated, right_path, left_value)?;
-            }
-            B::ListSort => {
-                let all = self.workspace.value_projected(
-                    self.budget,
-                    updated,
-                    Projection::Element(IndexKey::Any),
-                )?;
-                let all = self.workspace.value_prefixed(
-                    self.budget,
-                    all,
-                    Projection::Element(IndexKey::Any),
-                )?;
-                updated = self.workspace.value_merge(self.budget, updated, all)?;
-            }
-            B::MapRemove => {
-                let key = self
-                    .resolved_arg_expr(module, call, 1, receiver)?
-                    .map_or(IndexKey::Any, |expr| self.index_key(module, expr));
-                let path =
-                    self.workspace
-                        .path_prepend(self.budget, Projection::Element(key), None)?;
-                updated = self
-                    .workspace
-                    .value_replace(self.budget, updated, path, None)?;
-            }
-            _ => return Ok(()),
-        }
-        self.assign_place(module, target, updated, env)?;
-        Ok(())
-    }
-
-    fn apply_named_mutations(
-        &mut self,
-        module: ModuleId,
-        id: FnId,
-        call: ExprId,
-        receiver: Option<ExprId>,
-        actuals: ValueListId,
-        env: &mut EnvId,
-    ) -> Result<(), CompilerError> {
-        for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
-            self.budget.work(1)?;
-            if !param.inout {
-                continue;
-            }
-            let Some(target) = self.resolved_arg_expr(module, call, index, receiver)? else {
-                continue;
-            };
-            let value = match self.workspace.value_list_get(self.budget, actuals, index)? {
-                Some(value) => value,
-                None if self.ty_may_hold_channel(&param.ty)? => {
-                    self.workspace.value_unknown(self.budget)?
-                }
-                None => None,
-            };
-            self.assign_place(module, target, value, env)?;
-        }
-        self.budget.poll()
-    }
-
     fn name_value(
         &mut self,
         module: ModuleId,
@@ -519,6 +400,45 @@ impl<'budget> Checker<'budget, '_> {
 
     fn result_variant(&self, name: &str) -> Result<Projection<'budget>, CompilerError> {
         self.variant_projection(self.world.result, name)
+    }
+
+    fn variant_payload(
+        &mut self,
+        value: ValueId,
+        variant: Projection<'budget>,
+    ) -> Result<ValueId, CompilerError> {
+        let value = self
+            .workspace
+            .value_projected(self.budget, value, variant)?;
+        self.workspace
+            .value_projected(self.budget, value, Projection::Field(0))
+    }
+
+    fn wrap_err(&mut self, value: ValueId) -> Result<ValueId, CompilerError> {
+        let value = self
+            .workspace
+            .value_prefixed(self.budget, value, Projection::Field(0))?;
+        let projection = self.result_variant("Err")?;
+        self.workspace
+            .value_prefixed(self.budget, value, projection)
+    }
+
+    fn actual_or_unknown(
+        &mut self,
+        actuals: ValueListId,
+        index: usize,
+    ) -> Result<ValueId, CompilerError> {
+        match self.workspace.value_list_get(self.budget, actuals, index)? {
+            Some(value) => Ok(value),
+            None => self.workspace.value_unknown(self.budget),
+        }
+    }
+
+    fn actual_or_none(&self, actuals: ValueListId, index: usize) -> Result<ValueId, CompilerError> {
+        Ok(self
+            .workspace
+            .value_list_get(self.budget, actuals, index)?
+            .flatten())
     }
 
     fn wrap_option(&mut self, value: ValueId) -> Result<ValueId, CompilerError> {

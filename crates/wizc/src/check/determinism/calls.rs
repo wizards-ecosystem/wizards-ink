@@ -1,36 +1,37 @@
-use super::driver::{Caller, Frame, Traversal};
+use crate::check::effects::BehaviorFacet;
+
+use super::driver::{CallArgs, Caller, Frame, Traversal};
 use super::*;
+
+#[derive(Clone, Copy)]
+struct GivenArgs {
+    receiver_value: ValueId,
+    receiver_callable: CallableValueId,
+    values: ValueListId,
+    callables: CallableListId,
+}
 
 impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_call(
         &mut self,
         call: ExprId,
-        callee: Option<ExprId>,
         receiver: Option<ExprId>,
         optional: bool,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         if let Some(receiver) = receiver {
-            work.defer(
-                self.budget,
-                Frame::CallReceiverDone {
-                    call,
-                    receiver,
-                    optional,
-                },
-            )?;
+            work.defer(self.budget, Frame::CallReceiverDone { call, optional })?;
             work.expr(self.budget, receiver)
         } else {
-            let _ = callee;
             work.defer(
                 self.budget,
-                Frame::CallNextArg {
+                Frame::CallNextArg(CallArgs {
                     call,
                     index: 0,
                     receiver_value: None,
                     arg_values: ValueListId::EMPTY,
                     optional,
-                },
+                }),
             )
         }
     }
@@ -38,32 +39,22 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn finish_call_receiver(
         &mut self,
         call: ExprId,
-        _receiver: ExprId,
         optional: bool,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let mut receiver_value = work.value;
         if optional {
-            receiver_value = self.workspace.value_projected(
-                self.budget,
-                receiver_value,
-                self.option_variant("Some")?,
-            )?;
-            receiver_value = self.workspace.value_projected(
-                self.budget,
-                receiver_value,
-                Projection::Field(0),
-            )?;
+            receiver_value = self.variant_payload(receiver_value, self.option_variant("Some")?)?;
         }
         work.defer(
             self.budget,
-            Frame::CallNextArg {
+            Frame::CallNextArg(CallArgs {
                 call,
                 index: 0,
                 receiver_value,
                 arg_values: ValueListId::EMPTY,
                 optional,
-            },
+            }),
         )
     }
 
@@ -95,54 +86,32 @@ impl<'budget> Checker<'budget, '_> {
 
     pub(super) fn next_call_arg(
         &mut self,
-        call: ExprId,
-        index: usize,
-        receiver_value: ValueId,
-        arg_values: ValueListId,
-        optional: bool,
+        args: CallArgs,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        if let Some(expr) = self.call_arg(work.module, call, index) {
-            let next = index
+        if let Some(expr) = self.call_arg(work.module, args.call, args.index) {
+            let index = args
+                .index
                 .checked_add(1)
                 .ok_or_else(|| self.budget.overflow_error())?;
-            work.defer(
-                self.budget,
-                Frame::CallArgDone {
-                    call,
-                    next,
-                    receiver_value,
-                    arg_values,
-                    optional,
-                },
-            )?;
+            work.defer(self.budget, Frame::CallArgDone(CallArgs { index, ..args }))?;
             work.expr(self.budget, expr)
         } else {
-            self.resolve_call(call, receiver_value, arg_values, optional, work)
+            self.resolve_call(args, work)
         }
     }
 
     pub(super) fn finish_call_arg(
         &mut self,
-        call: ExprId,
-        next: usize,
-        receiver_value: ValueId,
-        arg_values: ValueListId,
-        optional: bool,
+        args: CallArgs,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        let arg_values = self
-            .workspace
-            .value_list_push(self.budget, arg_values, work.value)?;
+        let arg_values =
+            self.workspace
+                .value_list_push(self.budget, args.arg_values, work.value)?;
         work.defer(
             self.budget,
-            Frame::CallNextArg {
-                call,
-                index: next,
-                receiver_value,
-                arg_values,
-                optional,
-            },
+            Frame::CallNextArg(CallArgs { arg_values, ..args }),
         )
     }
 
@@ -151,34 +120,22 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn call_crosses(&mut self, id: FnId) -> Result<bool, CompilerError> {
         self.read_summary(id)?;
         let found = &self.effects.fns[id.0 as usize];
-        Ok(if found.unknown {
-            true
-        } else {
-            self.budget.lookup(1)?;
-            if found
-                .facets
-                .contains(&crate::check::effects::BehaviorFacet::Suspend)
-            {
-                true
-            } else {
-                self.budget.lookup(1)?;
-                found
-                    .facets
-                    .contains(&crate::check::effects::BehaviorFacet::Terminate)
-            }
-        })
+        if found.unknown {
+            return Ok(true);
+        }
+        self.budget.lookup(1)?;
+        if found.facets.contains(&BehaviorFacet::Suspend) {
+            return Ok(true);
+        }
+        self.budget.lookup(1)?;
+        Ok(found.facets.contains(&BehaviorFacet::Terminate))
     }
 
     pub(super) fn finish_optional_call(
         &mut self,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        work.value =
-            self.workspace
-                .value_prefixed(self.budget, work.value, Projection::Field(0))?;
-        work.value =
-            self.workspace
-                .value_prefixed(self.budget, work.value, self.option_variant("Some")?)?;
+        work.value = self.wrap_option(work.value)?;
         Ok(())
     }
 
@@ -219,6 +176,35 @@ impl<'budget> Checker<'budget, '_> {
         Ok(())
     }
 
+    fn apply_named_mutations(
+        &mut self,
+        module: ModuleId,
+        id: FnId,
+        call: ExprId,
+        receiver: Option<ExprId>,
+        actuals: ValueListId,
+        env: &mut EnvId,
+    ) -> Result<(), CompilerError> {
+        for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
+            self.budget.work(1)?;
+            if !param.inout {
+                continue;
+            }
+            let Some(target) = self.resolved_arg_expr(module, call, index, receiver)? else {
+                continue;
+            };
+            let value = match self.workspace.value_list_get(self.budget, actuals, index)? {
+                Some(value) => value,
+                None if self.ty_may_hold_channel(&param.ty)? => {
+                    self.workspace.value_unknown(self.budget)?
+                }
+                None => None,
+            };
+            self.assign_place(module, target, value, env)?;
+        }
+        self.budget.poll()
+    }
+
     pub(super) fn finish_unknown_call(
         &mut self,
         call: ExprId,
@@ -243,21 +229,7 @@ impl<'budget> Checker<'budget, '_> {
             .workspace
             .fn_stack_contains(self.budget, work.state.active_calls, id)?
         {
-            let mut post_actuals = ValueListId::EMPTY;
-            for (index, param) in info.params.iter().enumerate() {
-                self.budget.work(1)?;
-                let mut value = self
-                    .workspace
-                    .value_list_get(self.budget, actuals, index)?
-                    .flatten();
-                if param.inout && self.ty_may_hold_channel(&param.ty)? {
-                    value = self.workspace.value_unknown(self.budget)?;
-                }
-                post_actuals = self
-                    .workspace
-                    .value_list_push(self.budget, post_actuals, value)?;
-            }
-            work.actuals = post_actuals;
+            work.actuals = self.recursive_post_actuals(id, actuals)?;
             work.value = self.workspace.value_unknown(self.budget)?;
             return Ok(());
         }
@@ -268,10 +240,7 @@ impl<'budget> Checker<'budget, '_> {
         let mut env = None;
         for (index, param) in info.params.iter().enumerate() {
             self.budget.work(1)?;
-            let value = match self.workspace.value_list_get(self.budget, actuals, index)? {
-                Some(value) => value,
-                None => self.workspace.value_unknown(self.budget)?,
-            };
+            let value = self.actual_or_unknown(actuals, index)?;
             env = self.bind_pattern(
                 info.module,
                 param.pattern,
@@ -280,14 +249,7 @@ impl<'budget> Checker<'budget, '_> {
                 work.state.suspensions,
             )?;
             if matches!(param.ty, Ty::Fn(..)) {
-                let callable =
-                    match self
-                        .workspace
-                        .callable_list_get(self.budget, callable_actuals, index)?
-                    {
-                        Some(callable) => callable,
-                        None => self.workspace.callable_unknown(self.budget)?,
-                    };
+                let callable = self.callable_or_unknown(callable_actuals, index)?;
                 env = self.bind_callable_pattern(info.module, param.pattern, callable, env)?;
             }
         }
@@ -312,12 +274,8 @@ impl<'budget> Checker<'budget, '_> {
             },
         )?;
         work.expr(self.budget, info.body)?;
-        for param in info.params.iter().rev() {
-            self.budget.work(1)?;
-            let span = self.ast(info.module).pat(param.pattern).span;
-            work.defer(self.budget, Frame::Cleanup(span))?;
-        }
-        Ok(())
+        let patterns = info.params.iter().rev().map(|param| param.pattern);
+        self.defer_param_cleanups(info.module, patterns, work)
     }
 
     pub(super) fn finish_named(
@@ -329,38 +287,16 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         work.state.discover_scopes = discover;
-        let (returned, parent) = self
-            .workspace
-            .return_frame_pop(self.budget, work.state.returns)?;
-        work.state.returns = parent;
-        work.value = self
-            .workspace
-            .value_merge(self.budget, work.value, returned)?;
+        self.merge_returned(work)?;
 
         let info = self.world.fn_info(id);
         let mut post_actuals = ValueListId::EMPTY;
         for (index, param) in info.params.iter().enumerate() {
             self.budget.work(1)?;
             let value = if param.inout {
-                self.budget.lookup(4)?;
-                let bound = match self.tables(info.module).pat_res.get(&param.pattern) {
-                    Some(PatRes::Binding(slot)) => self
-                        .workspace
-                        .env_local(self.budget, work.env, *slot)?
-                        .flatten(),
-                    _ => None,
-                };
-                match bound {
-                    Some(_) => bound,
-                    None if self.ty_may_hold_channel(&param.ty)? => {
-                        self.workspace.value_unknown(self.budget)?
-                    }
-                    None => None,
-                }
+                self.inout_result(info.module, param.pattern, &param.ty, work.env)?
             } else {
-                self.workspace
-                    .value_list_get(self.budget, actuals, index)?
-                    .flatten()
+                self.actual_or_none(actuals, index)?
             };
             post_actuals = self
                 .workspace
@@ -401,105 +337,28 @@ impl<'budget> Checker<'budget, '_> {
 
     fn resolve_call(
         &mut self,
-        expr: ExprId,
-        receiver_value: ValueId,
-        arg_values: ValueListId,
-        optional: bool,
+        args: CallArgs,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
+        let expr = args.call;
         let (callee, receiver) = self.call_ends(module, expr);
-        let receiver_callable = match receiver {
-            Some(receiver) => self.callable_value(module, receiver, work.env)?,
-            None => None,
+        let given = GivenArgs {
+            receiver_value: args.receiver_value,
+            receiver_callable: match receiver {
+                Some(receiver) => self.callable_value(module, receiver, work.env)?,
+                None => None,
+            },
+            values: args.arg_values,
+            callables: self.arg_callables(module, expr, work.env)?,
         };
-        let mut arg_callables = CallableListId::EMPTY;
-        for index in 0..self.call_arg_count(module, expr) {
-            self.budget.work(1)?;
-            let arg = self
-                .call_arg(module, expr, index)
-                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-            let callable = self.callable_value(module, arg, work.env)?;
-            arg_callables =
-                self.workspace
-                    .callable_list_push(self.budget, arg_callables, callable)?;
-        }
-
-        let mut actuals = ValueListId::EMPTY;
-        let mut callable_actuals = CallableListId::EMPTY;
         let resolved_args = self.resolved_arg_count(module, expr)?;
-        for index in 0..resolved_args {
-            self.budget.work(1)?;
-            let source = self
-                .resolved_arg(module, expr, index)?
-                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-            let value = match source {
-                ArgSource::Receiver => receiver_value,
-                ArgSource::Given(index) => self
-                    .workspace
-                    .value_list_get(self.budget, arg_values, index as usize)?
-                    .flatten(),
-                ArgSource::Default(_) => None,
-            };
-            actuals = self
-                .workspace
-                .value_list_push(self.budget, actuals, value)?;
+        let (actuals, callable_actuals) =
+            self.resolved_actuals(module, expr, resolved_args, given)?;
+        let type_args = self.call_type_args(module, expr, work.state.type_args)?;
+        self.cross_for_callable_actuals(callable_actuals, resolved_args, work)?;
 
-            let callable = match source {
-                ArgSource::Receiver => receiver_callable,
-                ArgSource::Given(index) => self
-                    .workspace
-                    .callable_list_get(self.budget, arg_callables, index as usize)?
-                    .flatten(),
-                ArgSource::Default(_) => self.workspace.callable_unknown(self.budget)?,
-            };
-            callable_actuals =
-                self.workspace
-                    .callable_list_push(self.budget, callable_actuals, callable)?;
-        }
-
-        let outer = self.workspace.type_stack_top(work.state.type_args);
-        let type_start = self.workspace.begin_types();
-        self.budget.lookup(4)?;
-        let type_count = self
-            .tables(module)
-            .call_type_args
-            .get(&expr)
-            .map_or(0, Vec::len);
-        for index in 0..type_count {
-            self.budget.lookup(4)?;
-            if let Some(ty) = self
-                .tables(module)
-                .call_type_args
-                .get(&expr)
-                .and_then(|types| types.get(index))
-            {
-                self.budget.work(1)?;
-                let ty = ty.instantiate_in(self.workspace.type_slice(outer), self.budget)?;
-                self.workspace.push_type(self.budget, ty)?;
-            }
-        }
-        let type_args = self.workspace.finish_types(self.budget, type_start)?;
-
-        let callable_count = resolved_args;
-        for index in 0..callable_count {
-            self.budget.work(1)?;
-            let callable = self
-                .workspace
-                .callable_list_get(self.budget, callable_actuals, index)?
-                .flatten();
-            let (targets, unknown) = self.workspace.callable_info(callable);
-            if unknown || targets.len != 0 {
-                work.state.suspensions = work
-                    .state
-                    .suspensions
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                break;
-            }
-        }
-
-        if optional {
+        if args.optional {
             work.defer(self.budget, Frame::OptionalWrap)?;
         }
 
@@ -523,81 +382,19 @@ impl<'budget> Checker<'budget, '_> {
                 self.enter_builtin(expr, id, actuals, type_args, work)
             }
             Some(CallTarget::Fn(id)) => {
-                if self.call_crosses(id)? {
-                    work.state.suspensions = work
-                        .state
-                        .suspensions
-                        .checked_add(1)
-                        .ok_or_else(|| self.budget.overflow_error())?;
-                }
-                if work.state.discover_scopes
-                    && work.state.call_context.is_none()
-                    && self.read_reach(id)?
-                {
-                    self.check_channel_aliasing(module, expr, id, actuals)?;
-                }
-                let mut mutates_channels = false;
-                for param in &self.world.fn_info(id).params {
-                    self.budget.work(1)?;
-                    if param.inout && self.ty_may_hold_channel(&param.ty)? {
-                        mutates_channels = true;
-                        break;
-                    }
-                }
-                if work.state.facts.is_some()
-                    || self.expr_may_hold_channel(module, expr)?
-                    || mutates_channels
-                {
-                    work.defer(
-                        self.budget,
-                        Frame::ApplyNamedMutations {
-                            call: expr,
-                            actuals,
-                            function: id,
-                        },
-                    )?;
-                    self.enter_named(
-                        id,
-                        actuals,
-                        callable_actuals,
-                        type_args,
-                        Site::new(module, self.ast(module).expr(expr).span),
-                        work,
-                    )
-                } else {
-                    work.value = None;
-                    Ok(())
-                }
+                self.enter_named_call(expr, id, actuals, callable_actuals, type_args, work)
             }
             Some(CallTarget::Value) => {
-                work.state.suspensions = work
-                    .state
-                    .suspensions
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
+                work.cross_suspension(self.budget)?;
                 let callable = match callee {
                     Some(callee) => self.callable_value(module, callee, work.env)?,
                     None => self.workspace.callable_unknown(self.budget)?,
                 };
                 self.enter_callable(expr, callable, actuals, callable_actuals, work)
             }
-            // A call through a bound reaches whichever implementation the
-            // caller's type argument selects, which this pass cannot see.
             Some(CallTarget::Requirement { .. }) | None => {
-                work.state.suspensions = work
-                    .state
-                    .suspensions
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                if let Some(mut facts) = work.state.facts {
-                    self.workspace.fact_unknown(
-                        self.budget,
-                        &mut facts,
-                        UnknownKind::Call,
-                        Site::new(module, self.ast(module).expr(expr).span),
-                    )?;
-                    work.state.facts = Some(facts);
-                }
+                let site = Site::new(module, self.ast(module).expr(expr).span);
+                self.note_unresolved_call(site, work)?;
                 work.defer(self.budget, Frame::UnknownCallResult { call: expr })?;
                 if target.is_none()
                     && let Some(callee) = callee
@@ -607,32 +404,8 @@ impl<'budget> Checker<'budget, '_> {
                 Ok(())
             }
             Some(CallTarget::StructUpdate(_)) => {
-                let mut value = self
-                    .workspace
-                    .value_list_get(self.budget, arg_values, 0)?
-                    .flatten();
-                for index in 0..resolved_args {
-                    self.budget.work(1)?;
-                    let Some(ArgSource::Given(given)) = self.resolved_arg(module, expr, index)?
-                    else {
-                        continue;
-                    };
-                    if given == 0 {
-                        continue;
-                    }
-                    let replacement = self
-                        .workspace
-                        .value_list_get(self.budget, arg_values, given as usize)?
-                        .flatten();
-                    let field = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                    let path =
-                        self.workspace
-                            .path_prepend(self.budget, Projection::Field(field), None)?;
-                    value = self
-                        .workspace
-                        .value_replace(self.budget, value, path, replacement)?;
-                }
-                work.value = value;
+                work.value =
+                    self.struct_update_value(module, expr, args.arg_values, resolved_args)?;
                 Ok(())
             }
             Some(CallTarget::StructCtor(_) | CallTarget::Variant(_, _)) => {
@@ -649,6 +422,321 @@ impl<'budget> Checker<'budget, '_> {
                 work.value = value;
                 Ok(())
             }
+        }
+    }
+
+    fn arg_callables(
+        &mut self,
+        module: ModuleId,
+        call: ExprId,
+        env: EnvId,
+    ) -> Result<CallableListId, CompilerError> {
+        let mut arg_callables = CallableListId::EMPTY;
+        for index in 0..self.call_arg_count(module, call) {
+            self.budget.work(1)?;
+            let arg = self
+                .call_arg(module, call, index)
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let callable = self.callable_value(module, arg, env)?;
+            arg_callables =
+                self.workspace
+                    .callable_list_push(self.budget, arg_callables, callable)?;
+        }
+        Ok(arg_callables)
+    }
+
+    fn resolved_actuals(
+        &mut self,
+        module: ModuleId,
+        call: ExprId,
+        count: usize,
+        given: GivenArgs,
+    ) -> Result<(ValueListId, CallableListId), CompilerError> {
+        let mut actuals = ValueListId::EMPTY;
+        let mut callable_actuals = CallableListId::EMPTY;
+        for index in 0..count {
+            self.budget.work(1)?;
+            let source = self
+                .resolved_arg(module, call, index)?
+                .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+            let value = match source {
+                ArgSource::Receiver => given.receiver_value,
+                ArgSource::Given(index) => self.actual_or_none(given.values, index as usize)?,
+                ArgSource::Default(_) => None,
+            };
+            actuals = self
+                .workspace
+                .value_list_push(self.budget, actuals, value)?;
+
+            let callable = match source {
+                ArgSource::Receiver => given.receiver_callable,
+                ArgSource::Given(index) => self
+                    .workspace
+                    .callable_list_get(self.budget, given.callables, index as usize)?
+                    .flatten(),
+                ArgSource::Default(_) => self.workspace.callable_unknown(self.budget)?,
+            };
+            callable_actuals =
+                self.workspace
+                    .callable_list_push(self.budget, callable_actuals, callable)?;
+        }
+        Ok((actuals, callable_actuals))
+    }
+
+    pub(super) fn call_type_args(
+        &mut self,
+        module: ModuleId,
+        call: ExprId,
+        type_args: TypeStackId,
+    ) -> Result<Segment, CompilerError> {
+        let outer = self.workspace.type_stack_top(type_args);
+        let type_start = self.workspace.begin_types();
+        self.budget.lookup(4)?;
+        let type_count = self
+            .tables(module)
+            .call_type_args
+            .get(&call)
+            .map_or(0, Vec::len);
+        for index in 0..type_count {
+            self.budget.lookup(4)?;
+            if let Some(ty) = self
+                .tables(module)
+                .call_type_args
+                .get(&call)
+                .and_then(|types| types.get(index))
+            {
+                self.budget.work(1)?;
+                let ty = ty.instantiate_in(self.workspace.type_slice(outer), self.budget)?;
+                self.workspace.push_type(self.budget, ty)?;
+            }
+        }
+        self.workspace.finish_types(self.budget, type_start)
+    }
+
+    fn cross_for_callable_actuals(
+        &mut self,
+        callable_actuals: CallableListId,
+        count: usize,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        for index in 0..count {
+            self.budget.work(1)?;
+            let callable = self
+                .workspace
+                .callable_list_get(self.budget, callable_actuals, index)?
+                .flatten();
+            let (targets, unknown) = self.workspace.callable_info(callable);
+            if unknown || targets.len != 0 {
+                return work.cross_suspension(self.budget);
+            }
+        }
+        Ok(())
+    }
+
+    fn enter_named_call(
+        &mut self,
+        call: ExprId,
+        id: FnId,
+        actuals: ValueListId,
+        callable_actuals: CallableListId,
+        type_args: Segment,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        self.note_call_crossing(id, work)?;
+        self.check_root_call_aliasing(call, id, actuals, work)?;
+        let mutates_channels = self.mutates_channels(id)?;
+        if work.state.facts.is_some()
+            || self.expr_may_hold_channel(module, call)?
+            || mutates_channels
+        {
+            work.defer(
+                self.budget,
+                Frame::ApplyNamedMutations {
+                    call,
+                    actuals,
+                    function: id,
+                },
+            )?;
+            self.enter_named(
+                id,
+                actuals,
+                callable_actuals,
+                type_args,
+                Site::new(module, self.ast(module).expr(call).span),
+                work,
+            )
+        } else {
+            work.value = None;
+            Ok(())
+        }
+    }
+
+    pub(super) fn note_call_crossing(
+        &mut self,
+        id: FnId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if self.call_crosses(id)? {
+            work.cross_suspension(self.budget)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_root_call_aliasing(
+        &mut self,
+        call: ExprId,
+        id: FnId,
+        actuals: ValueListId,
+        work: &Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if work.state.discover_scopes && work.state.call_context.is_none() && self.read_reach(id)? {
+            self.check_channel_aliasing(work.module, call, id, actuals)?;
+        }
+        Ok(())
+    }
+
+    fn mutates_channels(&mut self, id: FnId) -> Result<bool, CompilerError> {
+        for param in &self.world.fn_info(id).params {
+            self.budget.work(1)?;
+            if param.inout && self.ty_may_hold_channel(&param.ty)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    // A call through a bound reaches whichever implementation the caller's type argument selects.
+    pub(super) fn note_unresolved_call(
+        &mut self,
+        site: Site,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.cross_suspension(self.budget)?;
+        self.note_unknown(UnknownKind::Call, site, work)
+    }
+
+    pub(super) fn note_unknown(
+        &mut self,
+        kind: UnknownKind,
+        site: Site,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if let Some(mut facts) = work.state.facts {
+            self.workspace
+                .fact_unknown(self.budget, &mut facts, kind, site)?;
+            work.state.facts = Some(facts);
+        }
+        Ok(())
+    }
+
+    fn struct_update_value(
+        &mut self,
+        module: ModuleId,
+        call: ExprId,
+        arg_values: ValueListId,
+        resolved_args: usize,
+    ) -> Result<ValueId, CompilerError> {
+        let mut value = self.actual_or_none(arg_values, 0)?;
+        for index in 0..resolved_args {
+            self.budget.work(1)?;
+            let Some(ArgSource::Given(given)) = self.resolved_arg(module, call, index)? else {
+                continue;
+            };
+            if given == 0 {
+                continue;
+            }
+            let replacement = self.actual_or_none(arg_values, given as usize)?;
+            let field = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+            let path = self
+                .workspace
+                .path_prepend(self.budget, Projection::Field(field), None)?;
+            value = self
+                .workspace
+                .value_replace(self.budget, value, path, replacement)?;
+        }
+        Ok(value)
+    }
+
+    fn recursive_post_actuals(
+        &mut self,
+        id: FnId,
+        actuals: ValueListId,
+    ) -> Result<ValueListId, CompilerError> {
+        let mut post_actuals = ValueListId::EMPTY;
+        for (index, param) in self.world.fn_info(id).params.iter().enumerate() {
+            self.budget.work(1)?;
+            let mut value = self.actual_or_none(actuals, index)?;
+            if param.inout && self.ty_may_hold_channel(&param.ty)? {
+                value = self.workspace.value_unknown(self.budget)?;
+            }
+            post_actuals = self
+                .workspace
+                .value_list_push(self.budget, post_actuals, value)?;
+        }
+        Ok(post_actuals)
+    }
+
+    fn inout_result(
+        &mut self,
+        module: ModuleId,
+        pattern: PatId,
+        ty: &Ty,
+        env: EnvId,
+    ) -> Result<ValueId, CompilerError> {
+        self.budget.lookup(4)?;
+        let bound = match self.tables(module).pat_res.get(&pattern) {
+            Some(PatRes::Binding(slot)) => {
+                self.workspace.env_local(self.budget, env, *slot)?.flatten()
+            }
+            _ => None,
+        };
+        match bound {
+            Some(_) => Ok(bound),
+            None if self.ty_may_hold_channel(ty)? => self.workspace.value_unknown(self.budget),
+            None => Ok(None),
+        }
+    }
+
+    pub(super) fn defer_param_cleanups(
+        &mut self,
+        module: ModuleId,
+        patterns: impl Iterator<Item = PatId>,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        for pattern in patterns {
+            self.budget.work(1)?;
+            let span = self.ast(module).pat(pattern).span;
+            work.defer(self.budget, Frame::Cleanup(span))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn merge_returned(
+        &mut self,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let (returned, parent) = self
+            .workspace
+            .return_frame_pop(self.budget, work.state.returns)?;
+        work.state.returns = parent;
+        work.value = self
+            .workspace
+            .value_merge(self.budget, work.value, returned)?;
+        Ok(())
+    }
+
+    pub(super) fn callable_or_unknown(
+        &mut self,
+        callables: CallableListId,
+        index: usize,
+    ) -> Result<CallableValueId, CompilerError> {
+        match self
+            .workspace
+            .callable_list_get(self.budget, callables, index)?
+        {
+            Some(callable) => Ok(callable),
+            None => self.workspace.callable_unknown(self.budget),
         }
     }
 

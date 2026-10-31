@@ -348,6 +348,10 @@ pub(super) enum Projection<'index_key> {
     TaskResult,
 }
 
+impl Projection<'_> {
+    pub(super) const ANY_ELEMENT: Self = Self::Element(IndexKey::Any);
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum AggregateKind {
     Fields,

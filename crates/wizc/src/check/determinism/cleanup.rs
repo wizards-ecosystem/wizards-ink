@@ -79,10 +79,8 @@ impl<'budget> Checker<'budget, '_> {
         let cleanup_params = self.world.cleanup_params_in(self.budget, &ty)?;
         let unresolved = !cleanup_params.is_empty();
         retire::finish(self.budget, cleanup_params, Ok(()))?;
-        if unresolved && let Some(mut facts) = work.state.facts {
-            self.workspace
-                .fact_unknown(self.budget, &mut facts, UnknownKind::Cleanup, site)?;
-            work.state.facts = Some(facts);
+        if unresolved {
+            self.note_unknown(UnknownKind::Cleanup, site, work)?;
         }
 
         let leaves = self.cleanup_leaves(ty, moved)?;

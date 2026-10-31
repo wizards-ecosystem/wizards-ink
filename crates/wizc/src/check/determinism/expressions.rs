@@ -1,4 +1,4 @@
-use super::driver::{Caller, Frame, MatchState, Traversal};
+use super::driver::{Caller, ElementState, Frame, MatchState, Traversal};
 use super::*;
 
 impl<'budget> Checker<'budget, '_> {
@@ -10,17 +10,7 @@ impl<'budget> Checker<'budget, '_> {
         let module = work.module;
         work.defer(self.budget, Frame::FinishExpr(expr))?;
         match &self.ast(module).expr(expr).kind {
-            ExprKind::Missing(children) => {
-                if children.is_empty() {
-                    work.value = self.workspace.value_unknown(self.budget)?;
-                } else {
-                    work.defer(self.budget, Frame::SetUnknown)?;
-                }
-                for &child in children.iter().rev() {
-                    self.budget.work(1)?;
-                    work.expr(self.budget, child)?;
-                }
-            }
+            ExprKind::Missing(children) => self.enter_missing(children, work)?,
             ExprKind::Hole => {
                 work.value = self.workspace.value_unknown(self.budget)?;
             }
@@ -31,10 +21,9 @@ impl<'budget> Checker<'budget, '_> {
             | ExprKind::Bool(_) => work.value = None,
             ExprKind::Name(_) => work.value = self.name_value(module, expr, work.env)?,
             ExprKind::Return(value) => {
-                let value = *value;
                 work.defer(self.budget, Frame::ReturnMerge)?;
                 match value {
-                    Some(value) => work.expr(self.budget, value)?,
+                    Some(value) => work.expr(self.budget, *value)?,
                     None => work.defer(self.budget, Frame::SetUnit)?,
                 }
             }
@@ -48,14 +37,14 @@ impl<'budget> Checker<'budget, '_> {
                 }
             }
             ExprKind::Field { base, optional, .. } => {
-                let (base, optional) = (*base, *optional);
+                let optional = *optional;
                 work.defer(self.budget, Frame::FieldDone { expr, optional })?;
-                work.expr(self.budget, base)?;
+                work.expr(self.budget, *base)?;
             }
             ExprKind::Index { base, index } => {
-                let (base, index) = (*base, *index);
+                let index = *index;
                 work.defer(self.budget, Frame::IndexBaseDone { expr, index })?;
-                work.expr(self.budget, base)?;
+                work.expr(self.budget, *base)?;
             }
             ExprKind::Range { start, end, .. }
             | ExprKind::Binary {
@@ -63,10 +52,9 @@ impl<'budget> Checker<'budget, '_> {
                 rhs: end,
                 ..
             } => {
-                let (start, end) = (*start, *end);
                 work.defer(self.budget, Frame::SetUnit)?;
-                work.expr(self.budget, end)?;
-                work.expr(self.budget, start)?;
+                work.expr(self.budget, *end)?;
+                work.expr(self.budget, *start)?;
             }
             ExprKind::Chain { operands, .. } => {
                 work.defer(self.budget, Frame::SetUnit)?;
@@ -76,166 +64,213 @@ impl<'budget> Checker<'budget, '_> {
                 }
             }
             ExprKind::Unary { operand, .. } => {
-                let operand = *operand;
                 work.defer(self.budget, Frame::SetUnit)?;
-                work.expr(self.budget, operand)?;
+                work.expr(self.budget, *operand)?;
             }
             ExprKind::If {
                 cond,
                 then_branch,
                 else_branch,
             } => {
-                let (cond, then_branch, else_branch) = (*cond, *then_branch, *else_branch);
                 work.defer(
                     self.budget,
                     Frame::IfConditionDone {
-                        then_branch,
-                        else_branch,
+                        then_branch: *then_branch,
+                        else_branch: *else_branch,
                     },
                 )?;
-                work.expr(self.budget, cond)?;
+                work.expr(self.budget, *cond)?;
             }
             ExprKind::Match {
                 scrutinee, source, ..
-            } => {
-                let scrutinee = *scrutinee;
-                if *source == ast::MatchSource::WhileLet {
-                    self.enter_drain_loop(expr, work)?;
-                }
-                work.defer(
-                    self.budget,
-                    Frame::MatchNext(MatchState {
-                        expr,
-                        arm: 0,
-                        scrutinee: None,
-                        original: None,
-                        merged: None,
-                        values: ValueListId::EMPTY,
-                    }),
-                )?;
-                work.expr(self.budget, scrutinee)?;
-            }
-            ExprKind::Block(block) => {
-                match block.tail {
-                    Some(tail) => work.expr(self.budget, tail)?,
-                    None => work.defer(self.budget, Frame::SetUnit)?,
-                }
-                for index in (0..block.stmts.len()).rev() {
-                    self.budget.work(1)?;
-                    work.defer(self.budget, Frame::Stmt { block: expr, index })?;
-                }
-            }
+            } => self.enter_match(expr, *scrutinee, *source, work)?,
+            ExprKind::Block(block) => self.enter_block(expr, block, work)?,
             ExprKind::Closure { params, body, .. } => {
-                let body = *body;
                 work.defer(self.budget, Frame::SetUnit)?;
                 if work.state.discover_scopes {
-                    let mut env = self.closure_env(module, expr, work.env)?;
-                    for param in params {
-                        self.budget.work(1)?;
-                        let site = Site::new(module, self.ast(module).pat(param.pattern).span);
-                        self.budget.lookup(4)?;
-                        let value = match self.tables(module).pat_tys.get(&param.pattern) {
-                            Some(ty) => self.external_value(ty, site)?,
-                            None => None,
-                        };
-                        env = self.bind_pattern(
-                            module,
-                            param.pattern,
-                            value,
-                            env,
-                            work.state.suspensions,
-                        )?;
-                    }
-                    let caller = work.enter(module, work.owner, env);
-                    work.state.returns = self
-                        .workspace
-                        .return_frame_push(self.budget, work.state.returns)?;
-                    work.defer(self.budget, Frame::ClosureDone { caller })?;
-                    work.expr(self.budget, body)?;
-                    for param in params.iter().rev() {
-                        self.budget.work(1)?;
-                        let span = self.ast(module).pat(param.pattern).span;
-                        work.defer(self.budget, Frame::Cleanup(span))?;
-                    }
+                    self.enter_closure_body(expr, params, *body, work)?;
                 }
             }
             ExprKind::Try(inner) => {
-                let inner = *inner;
                 work.defer(self.budget, Frame::TryDone(expr))?;
-                work.expr(self.budget, inner)?;
+                work.expr(self.budget, *inner)?;
             }
-            ExprKind::Spawn(thunk) => {
-                let thunk = *thunk;
-                let ExprKind::Closure { body, .. } = &self.ast(module).expr(thunk).kind else {
-                    return Err(self.budget.stop_error(CompilerError::Invalidated));
-                };
-                let body = *body;
-                let site = Site::new(module, self.ast(module).expr(expr).span);
-                let owner = match self.workspace.site_stack_top(work.state.loops) {
-                    Some(of) => Owner::SpawnMany { site, of },
-                    None => Owner::Spawn(site),
-                };
-                let env = self.closure_env(module, thunk, work.env)?;
-                let caller = work.enter(module, owner, env);
-                work.state.returns = self
-                    .workspace
-                    .return_frame_push(self.budget, work.state.returns)?;
-                work.defer(self.budget, Frame::SpawnDone { caller })?;
-                work.expr(self.budget, body)?;
-            }
+            ExprKind::Spawn(thunk) => self.enter_spawn(expr, *thunk, work)?,
             ExprKind::Scope {
                 body,
                 deterministic,
-            } => {
-                let (body, deterministic) = (*body, *deterministic);
-                work.defer(self.budget, Frame::ScopeSuspend)?;
-                work.expr(self.budget, body)?;
-                if deterministic && work.state.discover_scopes {
-                    let args = self.workspace.type_stack_top(work.state.type_args);
-                    let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
-                    let facts = self.workspace.facts_start(
-                        module,
-                        Site::new(module, self.ast(module).expr(expr).span),
-                        body,
-                    );
-                    let original = work.state;
-                    work.state = WalkState::scope(facts, type_args);
-                    let caller = work.enter(
-                        module,
-                        Owner::Scope(Site::new(module, self.ast(module).expr(expr).span)),
-                        work.env,
-                    );
-                    work.defer(self.budget, Frame::ScopeDone { caller, original })?;
-                    work.expr(self.budget, body)?;
-                }
-            }
-            ExprKind::List(_) => work.defer(
-                self.budget,
-                Frame::ElementNext {
-                    expr,
-                    index: 0,
-                    tuple: false,
-                    values: ValueListId::EMPTY,
-                },
-            )?,
-            ExprKind::Tuple(_) => work.defer(
-                self.budget,
-                Frame::ElementNext {
-                    expr,
-                    index: 0,
-                    tuple: true,
-                    values: ValueListId::EMPTY,
-                },
-            )?,
+            } => self.enter_scope(expr, *body, *deterministic, work)?,
+            ExprKind::List(_) => self.enter_elements(expr, AggregateKind::Elements, work)?,
+            ExprKind::Tuple(_) => self.enter_elements(expr, AggregateKind::Fields, work)?,
             ExprKind::MapLit(_) => self.start_map(expr, work)?,
-            ExprKind::Call { callee, .. } => {
-                self.enter_call(expr, Some(*callee), None, false, work)?;
+            ExprKind::Call { .. } => {
+                self.enter_call(expr, None, false, work)?;
             }
             ExprKind::MethodCall { base, optional, .. } => {
-                self.enter_call(expr, None, Some(*base), *optional, work)?;
+                self.enter_call(expr, Some(*base), *optional, work)?;
             }
         }
         Ok(())
+    }
+
+    fn enter_missing(
+        &mut self,
+        children: &[ExprId],
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if children.is_empty() {
+            work.value = self.workspace.value_unknown(self.budget)?;
+        } else {
+            work.defer(self.budget, Frame::SetUnknown)?;
+        }
+        for &child in children.iter().rev() {
+            self.budget.work(1)?;
+            work.expr(self.budget, child)?;
+        }
+        Ok(())
+    }
+
+    fn enter_match(
+        &mut self,
+        expr: ExprId,
+        scrutinee: ExprId,
+        source: ast::MatchSource,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if source == ast::MatchSource::WhileLet {
+            self.enter_drain_loop(expr, work)?;
+        }
+        work.defer(
+            self.budget,
+            Frame::MatchNext(MatchState {
+                expr,
+                arm: 0,
+                scrutinee: None,
+                original: None,
+                merged: None,
+                values: ValueListId::EMPTY,
+            }),
+        )?;
+        work.expr(self.budget, scrutinee)
+    }
+
+    fn enter_block(
+        &mut self,
+        expr: ExprId,
+        block: &ast::Block,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        match block.tail {
+            Some(tail) => work.expr(self.budget, tail)?,
+            None => work.defer(self.budget, Frame::SetUnit)?,
+        }
+        for index in (0..block.stmts.len()).rev() {
+            self.budget.work(1)?;
+            work.defer(self.budget, Frame::Stmt { block: expr, index })?;
+        }
+        Ok(())
+    }
+
+    fn enter_closure_body(
+        &mut self,
+        expr: ExprId,
+        params: &[ast::ClosureParam],
+        body: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        let mut env = self.closure_env(module, expr, work.env)?;
+        for param in params {
+            self.budget.work(1)?;
+            let site = Site::new(module, self.ast(module).pat(param.pattern).span);
+            self.budget.lookup(4)?;
+            let value = match self.tables(module).pat_tys.get(&param.pattern) {
+                Some(ty) => self.external_value(ty, site)?,
+                None => None,
+            };
+            env = self.bind_pattern(module, param.pattern, value, env, work.state.suspensions)?;
+        }
+        let caller = work.enter(module, work.owner, env);
+        work.state.returns = self
+            .workspace
+            .return_frame_push(self.budget, work.state.returns)?;
+        work.defer(self.budget, Frame::ClosureDone { caller })?;
+        work.expr(self.budget, body)?;
+        let patterns = params.iter().rev().map(|param| param.pattern);
+        self.defer_param_cleanups(module, patterns, work)
+    }
+
+    fn enter_spawn(
+        &mut self,
+        expr: ExprId,
+        thunk: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        let ExprKind::Closure { body, .. } = &self.ast(module).expr(thunk).kind else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        let body = *body;
+        let site = Site::new(module, self.ast(module).expr(expr).span);
+        let owner = match self.workspace.site_stack_top(work.state.loops) {
+            Some(of) => Owner::SpawnMany { site, of },
+            None => Owner::Spawn(site),
+        };
+        let env = self.closure_env(module, thunk, work.env)?;
+        let caller = work.enter(module, owner, env);
+        work.state.returns = self
+            .workspace
+            .return_frame_push(self.budget, work.state.returns)?;
+        work.defer(self.budget, Frame::SpawnDone { caller })?;
+        work.expr(self.budget, body)
+    }
+
+    fn enter_scope(
+        &mut self,
+        expr: ExprId,
+        body: ExprId,
+        deterministic: bool,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let module = work.module;
+        work.defer(self.budget, Frame::ScopeSuspend)?;
+        work.expr(self.budget, body)?;
+        if deterministic && work.state.discover_scopes {
+            let args = self.workspace.type_stack_top(work.state.type_args);
+            let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
+            let facts = self.workspace.facts_start(
+                module,
+                Site::new(module, self.ast(module).expr(expr).span),
+                body,
+            );
+            let original = work.state;
+            work.state = WalkState::scope(facts, type_args);
+            let caller = work.enter(
+                module,
+                Owner::Scope(Site::new(module, self.ast(module).expr(expr).span)),
+                work.env,
+            );
+            work.defer(self.budget, Frame::ScopeDone { caller, original })?;
+            work.expr(self.budget, body)?;
+        }
+        Ok(())
+    }
+
+    fn enter_elements(
+        &mut self,
+        expr: ExprId,
+        kind: AggregateKind,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.defer(
+            self.budget,
+            Frame::ElementNext(ElementState {
+                expr,
+                index: 0,
+                kind,
+                values: ValueListId::EMPTY,
+            }),
+        )
     }
 
     pub(super) fn finish_return(
@@ -259,22 +294,11 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.lookup(4)?;
         work.value = match self.tables(work.module).field_res.get(&expr).copied() {
             Some(field) if optional => {
-                let value = self.workspace.value_projected(
-                    self.budget,
-                    work.value,
-                    self.option_variant("Some")?,
-                )?;
-                let value =
-                    self.workspace
-                        .value_projected(self.budget, value, Projection::Field(0))?;
+                let value = self.variant_payload(work.value, self.option_variant("Some")?)?;
                 let value =
                     self.workspace
                         .value_projected(self.budget, value, Projection::Field(field))?;
-                let value =
-                    self.workspace
-                        .value_prefixed(self.budget, value, Projection::Field(0))?;
-                self.workspace
-                    .value_prefixed(self.budget, value, self.option_variant("Some")?)?
+                self.wrap_option(value)?
             }
             Some(field) => {
                 self.workspace
@@ -307,16 +331,11 @@ impl<'budget> Checker<'budget, '_> {
         self.budget.lookup(4)?;
         work.value = match self.tables(work.module).index_kind.get(&expr) {
             Some(IndexKind::ListSlice) => {
-                let value = self.workspace.value_projected(
-                    self.budget,
-                    base,
-                    Projection::Element(IndexKey::Any),
-                )?;
-                self.workspace.value_prefixed(
-                    self.budget,
-                    value,
-                    Projection::Element(IndexKey::Any),
-                )?
+                let value =
+                    self.workspace
+                        .value_projected(self.budget, base, Projection::ANY_ELEMENT)?;
+                self.workspace
+                    .value_prefixed(self.budget, value, Projection::ANY_ELEMENT)?
             }
             Some(IndexKind::ListIndex | IndexKind::MapKey) => {
                 self.workspace.value_projected(self.budget, base, element)?
@@ -459,28 +478,22 @@ impl<'budget> Checker<'budget, '_> {
         {
             return self.enter_try_conversion(expr, target, work);
         }
-        let returned =
-            self.workspace
-                .value_projected(self.budget, work.value, self.result_variant("Err")?)?;
-        let returned =
-            self.workspace
-                .value_projected(self.budget, returned, Projection::Field(0))?;
-        let returned =
-            self.workspace
-                .value_prefixed(self.budget, returned, Projection::Field(0))?;
-        let returned =
-            self.workspace
-                .value_prefixed(self.budget, returned, self.result_variant("Err")?)?;
+        let returned = self.variant_payload(work.value, self.result_variant("Err")?)?;
+        self.add_try_return(returned, work)?;
+        work.value = self.variant_payload(work.value, self.result_variant("Ok")?)?;
+        Ok(())
+    }
+
+    fn add_try_return(
+        &mut self,
+        error: ValueId,
+        work: &Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let returned = self.wrap_err(error)?;
         if work.state.returns.is_some() {
             self.workspace
                 .return_frame_add(self.budget, work.state.returns, returned)?;
         }
-        let value =
-            self.workspace
-                .value_projected(self.budget, work.value, self.result_variant("Ok")?)?;
-        work.value = self
-            .workspace
-            .value_projected(self.budget, value, Projection::Field(0))?;
         Ok(())
     }
 
@@ -489,16 +502,7 @@ impl<'budget> Checker<'budget, '_> {
         ok: ValueId,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        let returned =
-            self.workspace
-                .value_prefixed(self.budget, work.value, Projection::Field(0))?;
-        let returned =
-            self.workspace
-                .value_prefixed(self.budget, returned, self.result_variant("Err")?)?;
-        if work.state.returns.is_some() {
-            self.workspace
-                .return_frame_add(self.budget, work.state.returns, returned)?;
-        }
+        self.add_try_return(work.value, work)?;
         work.value = ok;
         Ok(())
     }
@@ -508,13 +512,7 @@ impl<'budget> Checker<'budget, '_> {
         caller: Caller,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
-        let (returned, parent) = self
-            .workspace
-            .return_frame_pop(self.budget, work.state.returns)?;
-        work.state.returns = parent;
-        work.value = self
-            .workspace
-            .value_merge(self.budget, work.value, returned)?;
+        self.merge_returned(work)?;
         work.value =
             self.workspace
                 .value_prefixed(self.budget, work.value, Projection::TaskResult)?;
@@ -527,11 +525,7 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         self.budget.work(1)?;
-        work.state.suspensions = work
-            .state
-            .suspensions
-            .checked_add(1)
-            .ok_or_else(|| self.budget.overflow_error())?;
+        work.cross_suspension(self.budget)?;
         self.budget.poll()
     }
 
@@ -553,60 +547,43 @@ impl<'budget> Checker<'budget, '_> {
 
     pub(super) fn next_element(
         &mut self,
-        expr: ExprId,
-        index: usize,
-        tuple: bool,
-        values: ValueListId,
+        state: ElementState,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let (ExprKind::Tuple(items) | ExprKind::List(items)) =
-            &self.ast(work.module).expr(expr).kind
+            &self.ast(work.module).expr(state.expr).kind
         else {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
-        let Some(item) = items.get(index).copied() else {
-            let kind = if tuple {
-                AggregateKind::Fields
-            } else {
-                AggregateKind::Elements
-            };
-            work.value = self.workspace.value_from_list(self.budget, values, kind)?;
+        let Some(item) = items.get(state.index).copied() else {
+            work.value = self
+                .workspace
+                .value_from_list(self.budget, state.values, state.kind)?;
             return Ok(());
         };
-        work.defer(
-            self.budget,
-            Frame::ElementDone {
-                expr,
-                index,
-                tuple,
-                values,
-            },
-        )?;
+        work.defer(self.budget, Frame::ElementDone(state))?;
         work.expr(self.budget, item)
     }
 
     pub(super) fn finish_element(
         &mut self,
-        expr: ExprId,
-        index: usize,
-        tuple: bool,
-        values: ValueListId,
+        state: ElementState,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let values = self
             .workspace
-            .value_list_push(self.budget, values, work.value)?;
-        let next = index
+            .value_list_push(self.budget, state.values, work.value)?;
+        let index = state
+            .index
             .checked_add(1)
             .ok_or_else(|| self.budget.overflow_error())?;
         work.defer(
             self.budget,
-            Frame::ElementNext {
-                expr,
-                index: next,
-                tuple,
+            Frame::ElementNext(ElementState {
+                index,
                 values,
-            },
+                ..state
+            }),
         )
     }
 
@@ -619,71 +596,21 @@ impl<'budget> Checker<'budget, '_> {
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
         let module = work.module;
-        let payload =
-            self.workspace
-                .value_projected(self.budget, work.value, self.result_variant("Err")?)?;
-        let payload = self
-            .workspace
-            .value_projected(self.budget, payload, Projection::Field(0))?;
-        let ok =
-            self.workspace
-                .value_projected(self.budget, work.value, self.result_variant("Ok")?)?;
-        let ok = self
-            .workspace
-            .value_projected(self.budget, ok, Projection::Field(0))?;
+        let payload = self.variant_payload(work.value, self.result_variant("Err")?)?;
+        let ok = self.variant_payload(work.value, self.result_variant("Ok")?)?;
         work.defer(self.budget, Frame::TryConverted { ok })?;
         let site = Site::new(module, self.ast(module).expr(expr).span);
         let CallTarget::Fn(id) = target else {
-            // A conversion through a bound reaches whichever implementation
-            // the caller's type argument selects.
-            work.state.suspensions = work
-                .state
-                .suspensions
-                .checked_add(1)
-                .ok_or_else(|| self.budget.overflow_error())?;
-            if let Some(mut facts) = work.state.facts {
-                self.workspace
-                    .fact_unknown(self.budget, &mut facts, UnknownKind::Call, site)?;
-                work.state.facts = Some(facts);
-            }
+            self.note_unresolved_call(site, work)?;
             work.value = self.workspace.value_unknown(self.budget)?;
             return Ok(());
         };
-        if self.call_crosses(id)? {
-            work.state.suspensions = work
-                .state
-                .suspensions
-                .checked_add(1)
-                .ok_or_else(|| self.budget.overflow_error())?;
-        }
+        self.note_call_crossing(id, work)?;
         let actuals = self
             .workspace
             .value_list_push(self.budget, ValueListId::EMPTY, payload)?;
-        if work.state.discover_scopes && work.state.call_context.is_none() && self.read_reach(id)? {
-            self.check_channel_aliasing(module, expr, id, actuals)?;
-        }
-        let outer = self.workspace.type_stack_top(work.state.type_args);
-        let type_start = self.workspace.begin_types();
-        self.budget.lookup(4)?;
-        let type_count = self
-            .tables(module)
-            .call_type_args
-            .get(&expr)
-            .map_or(0, Vec::len);
-        for index in 0..type_count {
-            self.budget.lookup(4)?;
-            if let Some(ty) = self
-                .tables(module)
-                .call_type_args
-                .get(&expr)
-                .and_then(|types| types.get(index))
-            {
-                self.budget.work(1)?;
-                let ty = ty.instantiate_in(self.workspace.type_slice(outer), self.budget)?;
-                self.workspace.push_type(self.budget, ty)?;
-            }
-        }
-        let type_args = self.workspace.finish_types(self.budget, type_start)?;
+        self.check_root_call_aliasing(expr, id, actuals, work)?;
+        let type_args = self.call_type_args(module, expr, work.state.type_args)?;
         if work.state.facts.is_some() || self.ty_may_hold_channel(&self.world.fn_info(id).ret)? {
             self.enter_named(id, actuals, CallableListId::EMPTY, type_args, site, work)
         } else {

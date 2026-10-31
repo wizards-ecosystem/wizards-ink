@@ -17,6 +17,31 @@ pub(super) struct MatchState {
     pub(super) values: ValueListId,
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct ElementState {
+    pub(super) expr: ExprId,
+    pub(super) index: usize,
+    pub(super) kind: AggregateKind,
+    pub(super) values: ValueListId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct IterLoop {
+    pub(super) pat: PatId,
+    pub(super) iterable: ExprId,
+    pub(super) body: ExprId,
+    pub(super) inout: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct CallArgs {
+    pub(super) call: ExprId,
+    pub(super) index: usize,
+    pub(super) receiver_value: ValueId,
+    pub(super) arg_values: ValueListId,
+    pub(super) optional: bool,
+}
+
 /// One walk of a loop body, from `entry`, with the lengths its facts and
 /// diagnostics had when it began.
 #[derive(Clone, Copy)]
@@ -103,18 +128,8 @@ pub(super) enum Frame<'key> {
         caller: Caller,
         original: WalkState,
     },
-    ElementNext {
-        expr: ExprId,
-        index: usize,
-        tuple: bool,
-        values: ValueListId,
-    },
-    ElementDone {
-        expr: ExprId,
-        index: usize,
-        tuple: bool,
-        values: ValueListId,
-    },
+    ElementNext(ElementState),
+    ElementDone(ElementState),
     Stmt {
         block: ExprId,
         index: usize,
@@ -129,17 +144,9 @@ pub(super) enum Frame<'key> {
     },
     Cleanup(Span),
     LoopPop,
-    IterValueDone {
-        pat: PatId,
-        iterable: ExprId,
-        body: ExprId,
-        inout: bool,
-    },
+    IterValueDone(IterLoop),
     IterBodyDone {
-        pat: PatId,
-        iterable: ExprId,
-        body: ExprId,
-        inout: bool,
+        iter: IterLoop,
         iterable_value: ValueId,
         turn: LoopTurn,
     },
@@ -165,23 +172,10 @@ pub(super) enum Frame<'key> {
     },
     CallReceiverDone {
         call: ExprId,
-        receiver: ExprId,
         optional: bool,
     },
-    CallNextArg {
-        call: ExprId,
-        index: usize,
-        receiver_value: ValueId,
-        arg_values: ValueListId,
-        optional: bool,
-    },
-    CallArgDone {
-        call: ExprId,
-        next: usize,
-        receiver_value: ValueId,
-        arg_values: ValueListId,
-        optional: bool,
-    },
+    CallNextArg(CallArgs),
+    CallArgDone(CallArgs),
     OptionalWrap,
     ApplyBuiltinMutation {
         call: ExprId,
@@ -247,6 +241,15 @@ impl<'pending> Traversal<'pending> {
 
     pub(super) fn expr(&mut self, budget: &dyn Budget, expr: ExprId) -> Result<(), CompilerError> {
         self.defer(budget, Frame::Expr(expr))
+    }
+
+    pub(super) fn cross_suspension(&mut self, budget: &dyn Budget) -> Result<(), CompilerError> {
+        self.state.suspensions = self
+            .state
+            .suspensions
+            .checked_add(1)
+            .ok_or_else(|| budget.overflow_error())?;
+        Ok(())
     }
 
     pub(super) fn enter(&mut self, module: ModuleId, owner: Owner, env: EnvId) -> Caller {
@@ -347,37 +350,19 @@ impl<'budget> Checker<'budget, '_> {
             Frame::SpawnDone { caller } => self.finish_spawn(caller, work),
             Frame::ScopeSuspend => self.finish_scope_suspend(work),
             Frame::ScopeDone { caller, original } => self.finish_scope(caller, original, work),
-            Frame::ElementNext {
-                expr,
-                index,
-                tuple,
-                values,
-            } => self.next_element(expr, index, tuple, values, work),
-            Frame::ElementDone {
-                expr,
-                index,
-                tuple,
-                values,
-            } => self.finish_element(expr, index, tuple, values, work),
+            Frame::ElementNext(state) => self.next_element(state, work),
+            Frame::ElementDone(state) => self.finish_element(state, work),
             Frame::Stmt { block, index } => self.enter_stmt(block, index, work),
             Frame::LetDone { target, value } => self.finish_let(target, value, work),
             Frame::AssignDone { target, value } => self.finish_assign(target, value, work),
             Frame::Cleanup(span) => self.enter_cleanup(span, work),
             Frame::LoopPop => self.finish_loop(work),
-            Frame::IterValueDone {
-                pat,
-                iterable,
-                body,
-                inout,
-            } => self.finish_iter_value(pat, iterable, body, inout, work),
+            Frame::IterValueDone(iter) => self.finish_iter_value(iter, work),
             Frame::IterBodyDone {
-                pat,
-                iterable,
-                body,
-                inout,
+                iter,
                 iterable_value,
                 turn,
-            } => self.finish_iter_body(pat, iterable, body, inout, iterable_value, turn, work),
+            } => self.finish_iter_body(iter, iterable_value, turn, work),
             Frame::WhileConditionDone {
                 condition,
                 body,
@@ -393,25 +378,11 @@ impl<'budget> Checker<'budget, '_> {
             Frame::CallableNext(state) => self.next_callable(state, work),
             Frame::CallableDone(state) => self.finish_callable(state, work),
             Frame::ClosureCallDone { caller } => self.finish_closure_call(caller, work),
-            Frame::CallReceiverDone {
-                call,
-                receiver,
-                optional,
-            } => self.finish_call_receiver(call, receiver, optional, work),
-            Frame::CallNextArg {
-                call,
-                index,
-                receiver_value,
-                arg_values,
-                optional,
-            } => self.next_call_arg(call, index, receiver_value, arg_values, optional, work),
-            Frame::CallArgDone {
-                call,
-                next,
-                receiver_value,
-                arg_values,
-                optional,
-            } => self.finish_call_arg(call, next, receiver_value, arg_values, optional, work),
+            Frame::CallReceiverDone { call, optional } => {
+                self.finish_call_receiver(call, optional, work)
+            }
+            Frame::CallNextArg(args) => self.next_call_arg(args, work),
+            Frame::CallArgDone(args) => self.finish_call_arg(args, work),
             Frame::OptionalWrap => self.finish_optional_call(work),
             Frame::ApplyBuiltinMutation {
                 call,
