@@ -40,6 +40,7 @@ ref_option = "warn"
 ptr_arg = "warn"
 single_char_lifetime_names = "warn"
 elidable_lifetime_names = "warn"
+fn_params_excessive_bools = "warn"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.0.1" }

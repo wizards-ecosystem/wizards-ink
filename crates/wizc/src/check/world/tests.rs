@@ -197,8 +197,8 @@ impl LateFixture {
             LateBoundary::LowerSignatures | LateBoundary::Conformances => {}
             LateBoundary::OpaqueCopy => {
                 module.items.extend([
-                    late_struct("Linear", 2, true, false, false),
-                    late_struct("Hidden", 3, false, true, true),
+                    late_struct("Linear", 2, LateStruct::Resource, false, false),
+                    late_struct("Hidden", 3, LateStruct::Plain, true, true),
                 ]);
             }
             LateBoundary::Overloads => {
@@ -221,14 +221,14 @@ impl LateFixture {
             }
             LateBoundary::PublicSignatures => {
                 module.items.extend([
-                    late_struct("Hidden", 2, false, false, false),
-                    late_struct("Visible", 3, false, false, true),
+                    late_struct("Hidden", 2, LateStruct::Plain, false, false),
+                    late_struct("Visible", 3, LateStruct::Plain, false, true),
                 ]);
             }
             LateBoundary::ResourceCleanups => {
                 module
                     .items
-                    .push(late_struct("Handle", 2, true, false, false));
+                    .push(late_struct("Handle", 2, LateStruct::Resource, false, false));
             }
         }
         let mut world = World::new();
@@ -554,6 +554,12 @@ impl Budget for PassStopBudget {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LateStruct {
+    Resource,
+    Plain,
+}
+
 fn published_functions<M: Producer>(
     meter: &M,
     names: &[&str],
@@ -654,10 +660,10 @@ fn late_name(text: &str, start: u32) -> ast::Name {
     }
 }
 
-fn late_struct(name: &str, start: u32, resource: bool, opaque: bool, public: bool) -> ast::Item {
+fn late_struct(name: &str, start: u32, kind: LateStruct, opaque: bool, public: bool) -> ast::Item {
     ast::Item::Struct(ast::StructDef {
         docs: String::new(),
-        resource,
+        resource: kind == LateStruct::Resource,
         opaque,
         name: late_name(name, start),
         generics: Vec::new(),

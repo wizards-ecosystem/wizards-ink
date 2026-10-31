@@ -140,7 +140,7 @@ impl Builder<'_> {
         node: NodeId,
         inline_allowed: bool,
         tail: bool,
-        group: bool,
+        group: Grouping,
     ) -> FResult<()> {
         let mut open = None;
         let mut close = None;
@@ -257,7 +257,7 @@ impl Builder<'_> {
         let mut doc = self
             .arena
             .concat(Buffer::from_iter(self.meter, [open, body, line, close])?)?;
-        if inline && group {
+        if inline && group == Grouping::Grouped {
             doc = self.arena.group(doc)?;
         }
         self.complete(doc)?;

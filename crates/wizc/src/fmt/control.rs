@@ -102,7 +102,7 @@ impl Builder<'_> {
                 this.complete_parts(state.parts)?;
                 Ok(())
             })?;
-            self.emit(body, Emit::Block(false, false, true))?;
+            self.emit(body, Emit::Block(false, false, Grouping::Grouped))?;
         } else {
             self.complete_parts(state.parts)?;
         };
@@ -176,7 +176,7 @@ impl Builder<'_> {
                     open: head,
                     close,
                     inline: false,
-                    group: false,
+                    group: Grouping::Ungrouped,
                 },
             })?;
         };

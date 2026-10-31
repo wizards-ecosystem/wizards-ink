@@ -24,6 +24,12 @@ impl BindingSpec<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalOrigin {
+    Parameter,
+    Body,
+}
+
 enum BindingTy<'ty> {
     Copy(&'ty Ty),
     Transfer(Ty),
@@ -530,9 +536,14 @@ impl Checker<'_> {
             parameter,
         })?;
         let nothing_known = matches!(ty, Ty::Error);
+        let origin = if parameter {
+            LocalOrigin::Parameter
+        } else {
+            LocalOrigin::Body
+        };
         let slot = self.push_local(
             assignable,
-            parameter,
+            origin,
             ty,
             Some(binding),
             parameter || name.starts_with('_') || nothing_known || recovered_use,
@@ -542,11 +553,11 @@ impl Checker<'_> {
     }
 
     pub(super) fn reserve_param(&mut self, inout: bool, ty: Ty) -> CheckResult<u32> {
-        self.push_local(inout, true, ty, None, true)
+        self.push_local(inout, LocalOrigin::Parameter, ty, None, true)
     }
 
     pub(super) fn reserve_hidden(&mut self, ty: Ty) -> CheckResult<u32> {
-        self.push_local(false, false, ty, None, true)
+        self.push_local(false, LocalOrigin::Body, ty, None, true)
     }
 
     pub(super) fn attach_param_name(
@@ -913,7 +924,7 @@ impl Checker<'_> {
     fn push_local(
         &mut self,
         assignable: bool,
-        parameter: bool,
+        origin: LocalOrigin,
         ty: Ty,
         binding: Option<usize>,
         used: bool,
@@ -937,7 +948,7 @@ impl Checker<'_> {
         };
         producer.publish(|| LocalInfo {
             assignable,
-            parameter,
+            parameter: origin == LocalOrigin::Parameter,
             ty,
             binding,
             used,

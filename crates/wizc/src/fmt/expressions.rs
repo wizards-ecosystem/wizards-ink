@@ -26,7 +26,7 @@ impl Builder<'_> {
             K::LetCondition => self.flat(node, Flat::Let(false))?,
             K::MatchExpr => self.emit_match(node)?,
             K::ClosureExpr => self.flat(node, Flat::Closure)?,
-            K::Block => self.emit(node, Emit::Block(false, true, true))?,
+            K::Block => self.emit(node, Emit::Block(false, true, Grouping::Grouped))?,
             _ => {
                 let doc = self.verbatim(node)?;
                 self.complete(doc)?;

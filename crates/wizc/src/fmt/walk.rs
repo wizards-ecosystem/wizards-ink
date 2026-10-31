@@ -8,12 +8,18 @@ pub(super) enum Built {
     Pieces(Buffer<Piece>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Grouping {
+    Grouped,
+    Ungrouped,
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Emit {
     Expr(bool),
     Type,
     Pattern,
-    Block(bool, bool, bool),
+    Block(bool, bool, Grouping),
     Stmt(bool),
     Param,
     Arg,
@@ -75,7 +81,7 @@ pub(super) enum SequenceFinish {
         open: DocId,
         close: Option<usize>,
         inline: bool,
-        group: bool,
+        group: Grouping,
     },
 }
 
@@ -198,7 +204,7 @@ impl<'meter> Builder<'meter> {
                         open,
                         close,
                         inline: false,
-                        group: false,
+                        group: Grouping::Ungrouped,
                     },
                 })?;
                 Ok(())
@@ -423,12 +429,12 @@ impl<'meter> Builder<'meter> {
                             }
                             K::Block => {
                                 parts.push(self.meter, self.arena.text(" ")?)?;
-                                Emit::Block(true, true, true)
+                                Emit::Block(true, true, Grouping::Grouped)
                             }
                             _ => Emit::Type,
                         },
                         Flat::If { statement, .. } => match kind {
-                            K::Block => Emit::Block(!statement, !statement, false),
+                            K::Block => Emit::Block(!statement, !statement, Grouping::Ungrouped),
                             K::IfExpr => {
                                 self.later(move |this| {
                                     parts.push(this.meter, this.take_doc()?)?;

@@ -1174,7 +1174,10 @@ impl<'meter> Builder<'meter> {
     /// blocks whose final expression is their value, so an `if` there is an
     /// expression rather than a statement.
     fn block(&mut self, node: NodeId, inline_allowed: bool, value_tail: bool) -> FResult<DocId> {
-        self.walk(node, walk::Emit::Block(inline_allowed, value_tail, true))
+        self.walk(
+            node,
+            walk::Emit::Block(inline_allowed, value_tail, walk::Grouping::Grouped),
+        )
     }
 
     /// Whether a statement is a control-flow form that always takes its own lines.
