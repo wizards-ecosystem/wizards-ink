@@ -2,11 +2,17 @@ use super::*;
 
 use std::fmt;
 
+use crate::ast::{self, ExprKind};
+use crate::check::infer::CheckerInput;
+use crate::check::infer::finalize::{ordinal_in, plural_in};
 use crate::check::infer::probes::ProbeViability;
+use crate::check::infer::resources::TableStorage;
 use crate::check::infer::tests::append_expr;
 use crate::check::infer::walk::methods::MethodInput;
 use crate::check::infer::walk::probes::CallInput;
-use crate::compiler_control::{CompilerControl, CompilerLimits};
+use crate::check::world::{TypeDef, World};
+use crate::check::{ModuleId, ModuleTables};
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits};
 
 #[test]
 fn diagnostic_rendering_waits_for_suppression_and_admission() {
@@ -29,17 +35,17 @@ fn diagnostic_rendering_waits_for_suppression_and_admission() {
             .unwrap(),
         );
         let storage = TableStorage::default();
-        let mut checker = Checker::new(
-            &budget,
-            &world,
-            ModuleId(0),
-            &ast,
-            &[],
-            ModuleTables::default(),
-            &storage,
-            vec![],
-            vec![],
-        )
+        let mut checker = Checker::new(CheckerInput {
+            budget: &budget,
+            world: &world,
+            module_id: ModuleId(0),
+            ast: &ast,
+            const_tys: &[],
+            tables: ModuleTables::default(),
+            table_storage: &storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(missing, Ty::Int, false).unwrap();
         checker
@@ -183,17 +189,17 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
                 .unwrap(),
             );
             let storage = TableStorage::default();
-            let mut checker = Checker::new(
-                &budget,
-                &checked.world,
-                checked.entry,
-                &ast,
-                &checked.const_tys,
-                ModuleTables::default(),
-                &storage,
-                vec![],
-                vec![],
-            )
+            let mut checker = Checker::new(CheckerInput {
+                budget: &budget,
+                world: &checked.world,
+                module_id: checked.entry,
+                ast: &ast,
+                const_tys: &checked.const_tys,
+                tables: ModuleTables::default(),
+                table_storage: &storage,
+                generic_names: vec![],
+                param_bounds: vec![],
+            })
             .unwrap();
             checker.push_body(expr, Ty::Int, false).unwrap();
             let result = Walk::run(&mut checker, |walk| {

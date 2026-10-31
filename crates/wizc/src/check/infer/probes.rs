@@ -336,8 +336,14 @@ pub(super) struct ProbeStorage {
 
 impl ProbeStorage {
     pub(super) fn new(probes: &Probes) -> Self {
-        assert!(probes.candidate.is_none() && probes.observed_uses.is_empty());
-        assert!(probes.recovered_inputs.is_empty() && probes.recovered_binding_uses.is_empty());
+        assert!(
+            probes.candidate.is_none() && probes.observed_uses.is_empty(),
+            "a probe context opened inside a running candidate"
+        );
+        assert!(
+            probes.recovered_inputs.is_empty() && probes.recovered_binding_uses.is_empty(),
+            "a probe context opened over unconsumed recovery"
+        );
         Self {
             candidates: Vec::new(),
             candidates_capacity: 0,
@@ -425,8 +431,14 @@ impl CandidateProbe {
         self.potential = saved.potential;
         self.potential_events = saved.potential_events;
         self.missing = saved.missing;
-        assert!(self.tainted_audit.len() >= saved.tainted_audit);
-        assert!(self.tainted_expr_tys.len() >= saved.tainted_expr_tys);
+        assert!(
+            self.tainted_audit.len() >= saved.tainted_audit,
+            "a restored audit taint longer than the current one"
+        );
+        assert!(
+            self.tainted_expr_tys.len() >= saved.tainted_expr_tys,
+            "a restored expression taint longer than the current one"
+        );
         self.tainted_audit.truncate(saved.tainted_audit);
         self.tainted_expr_tys.truncate(saved.tainted_expr_tys);
     }

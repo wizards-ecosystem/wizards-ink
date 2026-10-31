@@ -1,7 +1,16 @@
+use crate::ast::{self, ExprId, ExprKind};
+use crate::check::NameRes;
 use crate::check::transaction::retire;
-use crate::compiler_control::materialize::{append_format, append_text, text_eq};
+use crate::check::types::{EnumId, FnId, ModuleId, Row, StructId, Ty, Unifier, display_prepaid_in};
+use crate::check::world::{TypeDef, ValueDef, World};
+use crate::compiler_control::materialize::{
+    Budget, append_format, append_text, format_text, text_eq,
+};
+use crate::span::Span;
 
-use super::*;
+use super::finalize::{UNKNOWN_HERE, absent_value_in, contains_nominal_in, reserved_in};
+use super::suggestions::{BorrowedCandidate, BorrowedCandidates};
+use super::{CheckResult, Checker, OpaqueNominal, Resolved, materialize};
 
 impl Checker<'_> {
     pub(super) fn infer_name(
@@ -40,11 +49,11 @@ impl Checker<'_> {
                 )?;
                 materialize::error_type(self.budget)?
             }
-            Resolved::Value(res, ty) => {
-                if let NameRes::Fn(id) = res {
+            Resolved::Value(resolution, ty) => {
+                if let NameRes::Fn(id) = resolution {
                     self.refuse_fn_value(id, None, name, span)?;
                 }
-                self.insert_name_res(expr, res)?;
+                self.insert_name_res(expr, resolution)?;
                 ty
             }
             Resolved::BareVariants(candidates) => {
@@ -154,11 +163,16 @@ impl Checker<'_> {
             return materialize::error_type(self.budget);
         }
         let inner = if optional {
-            let elem = self.fresh()?;
-            let opt = self.option_of(self.copy_ty(&elem)?)?;
+            let element = self.fresh()?;
+            let option = self.option_of(self.copy_ty(&element)?)?;
             let base_span = self.ast.expr(base).span;
-            self.unify_at(&base_ty, &opt, base_span, "`?.` needs an Option, and this")?;
-            elem
+            self.unify_at(
+                &base_ty,
+                &option,
+                base_span,
+                "`?.` needs an Option, and this",
+            )?;
+            element
         } else {
             base_ty
         };
@@ -180,10 +194,11 @@ impl Checker<'_> {
                     }
                 }
                 match found {
-                    Some(idx) => {
-                        let field = u32::try_from(idx).map_err(|_| self.budget.overflow_error())?;
+                    Some(index) => {
+                        let field =
+                            u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
                         self.insert_field_res(expr, field)?;
-                        self.instantiate_ty(&info.fields[idx].1, args)?
+                        self.instantiate_ty(&info.fields[index].1, args)?
                     }
                     None => {
                         let struct_name = &info.name;
@@ -244,8 +259,7 @@ impl Checker<'_> {
         }
     }
 
-    /// `base` shaped like `module.EnumName`: the qualified enum for
-    /// cross-module variant access.
+    /// `base` shaped like `module.EnumName`: the qualified enum for cross-module variant access.
     pub(super) fn module_enum_base(
         &mut self,
         base: ExprId,
@@ -487,11 +501,11 @@ impl Checker<'_> {
                     )?;
                 }
                 match self.value_def_to_resolved(def)? {
-                    Resolved::Value(res, ty) => {
-                        if let NameRes::Fn(id) = res {
+                    Resolved::Value(resolution, ty) => {
+                        if let NameRes::Fn(id) = resolution {
                             self.refuse_fn_value(id, Some(module_name), &name.text, span)?;
                         }
-                        self.insert_name_res(expr, res)?;
+                        self.insert_name_res(expr, resolution)?;
                         Ok(ty)
                     }
                     _ => materialize::error_type(self.budget),
@@ -755,10 +769,7 @@ impl Checker<'_> {
         materialize::error_type(self.budget)
     }
 
-    /// A function is a value only when its type says all a call needs, and a
-    /// function type has no place for an `inout` parameter's write-back, for a
-    /// `read` parameter's caller-kept ownership, or for the conformances an
-    /// interface bound takes.
+    /// A function type has no place for an `inout` write-back, a `read` parameter's ownership or a bound's conformances.
     fn refuse_fn_value(
         &mut self,
         id: FnId,

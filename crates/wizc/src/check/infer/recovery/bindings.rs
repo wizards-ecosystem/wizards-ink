@@ -1,11 +1,10 @@
 use std::collections::HashMap;
 
+use crate::check::infer::CheckResult;
 use crate::check::transaction::retire::{Retirement, add};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, copy_text, reserve_map, reserve_vec};
 use crate::span::Span;
-
-use super::super::CheckResult;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct BorrowedName<'text>(&'text str);
@@ -44,7 +43,7 @@ impl Retirement for Scope {
 }
 
 #[derive(Default)]
-pub(in super::super) struct Bindings {
+pub(in crate::check::infer) struct Bindings {
     active: HashMap<String, Entries>,
     active_capacity: u64,
     pub(super) scopes: Vec<Scope>,
@@ -52,7 +51,7 @@ pub(in super::super) struct Bindings {
 }
 
 impl Bindings {
-    pub(in super::super) fn push_scope(&mut self, budget: &dyn Budget) -> CheckResult<()> {
+    pub(in crate::check::infer) fn push_scope(&mut self, budget: &dyn Budget) -> CheckResult<()> {
         budget.work(1)?;
         budget.nodes(1)?;
         let required = self
@@ -82,7 +81,7 @@ impl Bindings {
         Ok(())
     }
 
-    pub(in super::super) fn bind(
+    pub(in crate::check::infer) fn bind(
         &mut self,
         budget: &dyn Budget,
         name: String,
@@ -156,7 +155,7 @@ impl Bindings {
         Ok(())
     }
 
-    pub(in super::super) fn resolve(
+    pub(in crate::check::infer) fn resolve(
         &self,
         budget: &dyn Budget,
         name: &str,

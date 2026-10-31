@@ -1,8 +1,7 @@
 use super::*;
 
+use crate::check::infer::obligations::Requirement;
 use crate::check::traits::Trait;
-
-use super::super::obligations::Requirement;
 
 struct Fixture {
     control: crate::compiler_control::CompilerControl,

@@ -1,8 +1,17 @@
-use crate::compiler_control::LOGICAL_SLOT_BYTES;
+use crate::ast::{self, ExprId};
+use crate::check::CallTarget;
+use crate::check::infer::probes::ProbeOutcome;
+use crate::check::infer::transactions::PreparedTransaction;
+use crate::check::infer::transactions::Transaction;
+use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, materialize};
+use crate::check::types::Ty;
+use crate::check::world::{UfcsCandidates, UfcsSelection};
 use crate::compiler_control::allocation::prepare_box;
+use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
+use crate::span::Span;
 
-use super::super::transactions::PreparedTransaction;
-use super::*;
+use super::Walk;
 
 type CandidatesDone<'checker> = Box<
     dyn FnOnce(

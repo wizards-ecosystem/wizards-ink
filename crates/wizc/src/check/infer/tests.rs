@@ -3,6 +3,11 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::ast::{ExprKind, UnOp};
+use crate::check::traits::Trait;
+use crate::check::types::MAX_TYPE_NODES;
+use crate::check::world::UfcsCandidates;
+use crate::check::{ArgSource, CallRes, IndexKind, InoutMode, InoutSource, PatRes};
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 use super::obligations::Requirement;
@@ -134,17 +139,17 @@ pub(super) fn with_pair(
     let left_storage = TableStorage::default();
     let right_storage = TableStorage::default();
     let make = |storage| {
-        let mut checker = Checker::new(
-            &control,
-            &world,
-            ModuleId(0),
-            &ast,
-            &[],
-            ModuleTables::default(),
-            storage,
-            vec![],
-            vec![],
-        )
+        let mut checker = Checker::new(CheckerInput {
+            budget: &control,
+            world: &world,
+            module_id: ModuleId(0),
+            ast: &ast,
+            const_tys: &[],
+            tables: ModuleTables::default(),
+            table_storage: storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(ExprId(0), Ty::unit(), false).unwrap();
         let ty = checker.fresh().unwrap();
@@ -337,17 +342,17 @@ fn run_member_fit(
     fit: MemberFit,
     compatible: bool,
 ) -> CheckResult<bool> {
-    let checker = Checker::new(
+    let checker = Checker::new(CheckerInput {
         budget,
         world,
-        ModuleId(0),
+        module_id: ModuleId(0),
         ast,
-        &[],
-        ModuleTables::default(),
-        storage,
-        vec![],
-        vec![],
-    )?;
+        const_tys: &[],
+        tables: ModuleTables::default(),
+        table_storage: storage,
+        generic_names: vec![],
+        param_bounds: vec![],
+    })?;
     budget.arm(target);
     match fit {
         MemberFit::Struct => {
@@ -382,17 +387,17 @@ fn body_checker<'budget>(
     ast: &'budget ast::Module,
     storage: &'budget TableStorage,
 ) -> Checker<'budget> {
-    Checker::new(
+    Checker::new(CheckerInput {
         budget,
         world,
-        ModuleId(0),
+        module_id: ModuleId(0),
         ast,
-        &[],
-        ModuleTables::default(),
-        storage,
-        vec![],
-        vec![],
-    )
+        const_tys: &[],
+        tables: ModuleTables::default(),
+        table_storage: storage,
+        generic_names: vec![],
+        param_bounds: vec![],
+    })
     .unwrap()
 }
 
@@ -522,17 +527,17 @@ fn deep_expression_continuations_restore_context_on_a_default_thread() {
         }
         let control = CompilerControl::new(CompilerProfile::default());
         let storage = TableStorage::default();
-        let mut checker = Checker::new(
-            &control,
-            &world,
-            ModuleId(0),
-            &ast,
-            &[],
-            ModuleTables::default(),
-            &storage,
-            vec![],
-            vec![],
-        )
+        let mut checker = Checker::new(CheckerInput {
+            budget: &control,
+            world: &world,
+            module_id: ModuleId(0),
+            ast: &ast,
+            const_tys: &[],
+            tables: ModuleTables::default(),
+            table_storage: &storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(root, Ty::Bool, false).unwrap();
         let span_hint = checker.span_hint;
@@ -585,17 +590,17 @@ fn nested_closure_bodies_use_the_expression_worklist_on_a_default_thread() {
         }
         let control = CompilerControl::new(CompilerProfile::default());
         let storage = TableStorage::default();
-        let mut checker = Checker::new(
-            &control,
-            &world,
-            ModuleId(0),
-            &ast,
-            &[],
-            ModuleTables::default(),
-            &storage,
-            vec![],
-            vec![],
-        )
+        let mut checker = Checker::new(CheckerInput {
+            budget: &control,
+            world: &world,
+            module_id: ModuleId(0),
+            ast: &ast,
+            const_tys: &[],
+            tables: ModuleTables::default(),
+            table_storage: &storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(literal, Ty::Int, false).unwrap();
         checker.scope_depth = 3;

@@ -1,6 +1,14 @@
+use crate::ast::{self, ExprId, PatId};
+use crate::check::traits::Trait;
 use crate::check::transaction::retire::{Transferred, finish, reject_owner};
+use crate::check::types::{InterfaceId, PrepaidTy, Row, Ty};
+use crate::check::world::Evidence;
+use crate::check::{BodyInfo, CallRes, ClosureInfo, IndexKind, InoutSource, PatRes};
+use crate::compiler_control::materialize::reserve_vec;
+use crate::diagnostics::Diagnostic;
+use crate::span::Span;
 
-use super::*;
+use super::{CheckResult, Checker, PendingInout, materialize, obligations, resources};
 
 impl Checker<'_> {
     pub(super) fn fresh(&mut self) -> CheckResult<Ty> {
@@ -360,7 +368,6 @@ impl Checker<'_> {
         )
     }
 
-    /// That `ty` conforms to `interface<args>`, checked once inference settles.
     pub(super) fn push_interface_obligation(
         &mut self,
         ty: Ty,

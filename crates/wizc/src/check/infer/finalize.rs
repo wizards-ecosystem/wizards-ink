@@ -1,13 +1,22 @@
+use std::collections::HashMap;
 use std::hash::Hash;
 
-use crate::check::transaction::{MapStorage, copy::BeforeImage};
-use crate::check::types::with_display_in;
-use crate::compiler_control::diagnostics as controlled_diagnostics;
+use crate::ast::{self, ExprId, ExprKind};
+use crate::check::traits::{Trait, TraitSet};
+use crate::check::transaction::copy::BeforeImage;
+use crate::check::transaction::{MapStorage, retire};
+use crate::check::types::{BuiltinId, Row, Ty, with_display_in};
+use crate::check::world::{BoundScope, Entailment, TypeDef, ValueDef};
+use crate::check::{CallTarget, InoutMode, InoutSource, ModuleTables};
 use crate::compiler_control::materialize::{
     Budget, copy_text, format_text, reserve_set, reserve_vec, text_eq,
 };
+use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
+use crate::span::Span;
 
-use super::*;
+use super::obligations::Phase;
+use super::suggestions::{BorrowedCandidate, BorrowedCandidates, near_in};
+use super::{CheckResult, Checker, OpaqueNominal, PendingInout, materialize, resources};
 
 pub(super) const UNKNOWN_HERE: &str = "the type here isn't known yet: annotate it";
 pub(super) const UNKNOWN_ITERABLE: &str = "what this loop iterates isn't known yet: annotate it";
@@ -307,11 +316,11 @@ impl Checker<'_> {
                 return Ok(true);
             }
             if let ExprKind::Block(block) = &expr.kind {
-                for stmt in &block.stmts {
+                for statement in &block.stmts {
                     self.budget.work(1)?;
-                    if matches!(stmt.kind, ast::StmtKind::RejectedFunction(_))
-                        && span.start <= stmt.span.start
-                        && stmt.span.end <= span.end
+                    if matches!(statement.kind, ast::StmtKind::RejectedFunction(_))
+                        && span.start <= statement.span.start
+                        && statement.span.end <= span.end
                     {
                         return Ok(true);
                     }
@@ -330,8 +339,7 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    /// Whether a type is a variable a hole's type or a hole root holds, so
-    /// nothing but a hole could produce a value of it yet.
+    /// Whether a type is a variable a hole's type or a hole root holds.
     pub(super) fn hole_open(&self, ty: &Ty) -> CheckResult<bool> {
         let Ty::Var(var) = self.shallow(ty)? else {
             return Ok(false);
@@ -400,12 +408,7 @@ impl Checker<'_> {
                 .len()
                 .checked_add(1)
                 .ok_or_else(|| self.budget.overflow_error())?;
-            crate::compiler_control::materialize::reserve_vec(
-                self.budget,
-                &mut resolution.inout_sources,
-                &mut 0,
-                required,
-            )?;
+            reserve_vec(self.budget, &mut resolution.inout_sources, &mut 0, required)?;
             let source = retire::admit(self.budget, 1, || InoutSource {
                 param: pending.param,
                 mode: if linear {
@@ -854,10 +857,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Works out how a call to a function with interface bounds meets each of
-    /// them, now that the call's types are final.
-    /// `written` are the call's type arguments as inference left them, and
-    /// `type_args` the same resolved, where nothing inferred is an error type.
+    /// `written` are the call's type arguments as inference left them, and `type_args` the same resolved.
     fn settle_dictionaries(
         &mut self,
         expr: ExprId,
@@ -874,7 +874,12 @@ impl Checker<'_> {
             return Ok(());
         }
         self.budget.lookup(0)?;
-        let Some(CallTarget::Fn(id)) = self.tables.call_res.get(&expr).map(|res| res.target) else {
+        let Some(CallTarget::Fn(id)) = self
+            .tables
+            .call_res
+            .get(&expr)
+            .map(|resolution| resolution.target)
+        else {
             return Ok(());
         };
         let world = self.world;
@@ -904,8 +909,7 @@ impl Checker<'_> {
                 // The call's own obligation reports a missing conformance.
                 Entailment::Missing => return Ok(()),
                 Entailment::Unknown => {
-                    // An earlier error already explains an error type; an
-                    // inference variable nothing settled has no other report.
+                    // An earlier error explains an error type; an unsettled inference variable has no other report.
                     let mut unresolved = !self.is_resolved(&written[witness.param as usize])?;
                     let parts = materialize::instantiate_tys(self.budget, &witness.args, written)?;
                     for part in &parts {
@@ -1071,24 +1075,24 @@ pub(super) fn const_allowed(kind: &ExprKind) -> bool {
     )
 }
 
-pub(super) fn plural_in(budget: &dyn Budget, n: usize, noun: &str) -> CheckResult<String> {
+pub(super) fn plural_in(budget: &dyn Budget, count: usize, noun: &str) -> CheckResult<String> {
     budget.work(1)?;
     format_text(
         budget,
-        format_args!("{n} {noun}{}", if n == 1 { "" } else { "s" }),
+        format_args!("{count} {noun}{}", if count == 1 { "" } else { "s" }),
     )
 }
 
-pub(super) fn ordinal_in(budget: &dyn Budget, n: usize) -> CheckResult<String> {
+pub(super) fn ordinal_in(budget: &dyn Budget, count: usize) -> CheckResult<String> {
     budget.work(2)?;
-    let suffix = match (n % 10, n % 100) {
+    let suffix = match (count % 10, count % 100) {
         (_, 11..=13) => "th",
         (1, _) => "st",
         (2, _) => "nd",
         (3, _) => "rd",
         _ => "th",
     };
-    format_text(budget, format_args!("{n}{suffix}"))
+    format_text(budget, format_args!("{count}{suffix}"))
 }
 
 fn retire_ty(budget: &dyn Budget, ty: &Ty) -> CheckResult<()> {

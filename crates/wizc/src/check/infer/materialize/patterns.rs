@@ -1,4 +1,8 @@
-use super::*;
+use crate::ast;
+use crate::check::infer::CheckResult;
+use crate::compiler_control::materialize::{Budget, copy_text};
+
+use super::{copy_name, record, sequence};
 
 pub(in crate::check::infer) fn copy_pat_kind(
     budget: &dyn Budget,

@@ -1,5 +1,17 @@
+use crate::ast::{self, ExprId, ExprKind};
+use crate::check::CallTarget;
+use crate::check::infer::finalize::UnresolvedCall;
+use crate::check::infer::probes::ProbeOutcome;
+use crate::check::infer::{
+    CallReceiver, CheckResult, Checker, MethodSyntax, Resolved, materialize,
+};
+use crate::check::types::{EnumId, ModuleId, Ty};
+use crate::check::world::{ReceiverUse, TypeDef, ValueDef};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, copy_text};
+
+use super::Walk;
 use super::probes::{CallInput, CandidateInput, ProbeReceiver, Scope};
-use super::*;
 
 pub(super) struct MethodInput {
     pub(super) call: CallInput,
@@ -127,10 +139,7 @@ impl<'budget> Walk<'budget> {
         let args = &input.call.args;
         let span = input.call.span;
         let update = args.first().is_some_and(|arg| arg.base);
-        let module_name = crate::compiler_control::materialize::copy_text(
-            checker.budget,
-            &checker.world.module(module).name,
-        )?;
+        let module_name = copy_text(checker.budget, &checker.world.module(module).name)?;
         checker.budget.work(1)?;
         match checker.world.declared_type(module, &name.text) {
             Some(TypeDef::Struct(id)) => {
@@ -175,7 +184,7 @@ impl<'budget> Walk<'budget> {
             ),
             Some(ValueDef::Fns(set)) => self.named_overload(
                 expr,
-                crate::compiler_control::materialize::copy_text(checker.budget, &name.text)?,
+                copy_text(checker.budget, &name.text)?,
                 materialize::sequence(checker.budget, set, |id| Ok(*id))?,
                 materialize::copy_args(checker.budget, args)?,
                 span,
@@ -221,17 +230,16 @@ impl<'budget> Walk<'budget> {
 
         let info = checker.world.enum_info(id);
         match info.variant(&name.text) {
-            Some(idx) => self.variant_call(
+            Some(index) => self.variant_call(
                 expr,
                 id,
-                idx,
+                index,
                 materialize::copy_args(checker.budget, args)?,
                 span,
                 materialize::copy_optional_ty(checker.budget, input.expected.as_ref())?,
             ),
             None => {
-                let enum_name =
-                    crate::compiler_control::materialize::copy_text(checker.budget, &info.name)?;
+                let enum_name = copy_text(checker.budget, &info.name)?;
                 checker.error(
                     "unknown-variant",
                     name.span,
@@ -323,15 +331,15 @@ impl<'budget> Walk<'budget> {
                 return Ok(());
             }
             state.recv_ty = if state.input.syntax.optional {
-                let elem = checker.fresh()?;
-                let opt = checker.option_of(checker.copy_ty(&elem)?)?;
+                let element = checker.fresh()?;
+                let option = checker.option_of(checker.copy_ty(&element)?)?;
                 checker.unify_at(
                     &base_ty,
-                    &opt,
+                    &option,
                     checker.ast.expr(state.input.base).span,
                     "`?.` needs an Option, and this",
                 )?;
-                elem
+                element
             } else {
                 base_ty
             };
@@ -523,8 +531,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// The one callee a literal receiver could reach, when its receiver type
-    /// names a numeric domain: `[0x89].to_bytes()` reaches `List<Byte>`.
+    /// The one callee a literal receiver could reach: `[0x89].to_bytes()` reaches `List<Byte>`.
     fn literal_receiver_target(
         &mut self,
         checker: &mut Checker<'budget>,

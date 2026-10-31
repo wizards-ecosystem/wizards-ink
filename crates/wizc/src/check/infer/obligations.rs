@@ -9,9 +9,8 @@ use crate::check::types::{
     EnumId, InterfaceId, ModuleId, StructId, Ty, Unifier, WithParams, display_prepaid_in,
 };
 use crate::check::world::{BoundScope, BoundWitness, Entailment, World};
-use crate::compiler_control::CompilerError;
-use crate::compiler_control::diagnostics as controlled_diagnostics;
 use crate::compiler_control::materialize::{Budget, append_text, copy_text, format_text, text_eq};
+use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
@@ -25,14 +24,12 @@ pub(super) enum Requirement {
         wanted: Trait,
         why: String,
     },
-    /// The obligation's type is a tuple of the conforming type and the
-    /// interface's arguments.
+    /// The obligation's type is a tuple of the conforming type and the interface's arguments.
     Interface {
         interface: InterfaceId,
         why: String,
     },
-    /// An operator applied to what only a hole produces so far: its operand
-    /// type has to be one the operator takes once the hole is settled.
+    /// An operator applied to what only a hole produces so far.
     Operator(Operator),
     /// Reported only when the operand's type resolves to something other than `Never` or `Error`.
     Unreached(String),
@@ -87,8 +84,7 @@ impl Operator {
         }
     }
 
-    /// The diagnostic code and message for an operand type the operator does
-    /// not take.
+    /// The diagnostic code and message for an operand type the operator does not take.
     pub(super) fn refusal(
         self,
         budget: &dyn Budget,
@@ -276,8 +272,7 @@ impl Obligations {
         })
     }
 
-    /// `ty` is the conforming type followed by the interface's arguments, as
-    /// one tuple, so they resolve together.
+    /// `ty` is the conforming type and the interface's arguments as one tuple, so they resolve together.
     pub(super) fn push_interface(
         &mut self,
         ty: Ty,
@@ -303,10 +298,13 @@ impl Obligations {
     ) -> Result<(), CompilerError> {
         for obligation in &self.0[start..] {
             budget.work(1)?;
-            assert!(matches!(
-                obligation.requirement,
-                Requirement::Bound { .. } | Requirement::Interface { .. }
-            ));
+            assert!(
+                matches!(
+                    obligation.requirement,
+                    Requirement::Bound { .. } | Requirement::Interface { .. }
+                ),
+                "a discarded obligation that is a bound or an interface"
+            );
         }
         Appended::restore(self, start);
         Ok(())
@@ -779,8 +777,7 @@ impl Context<'_> {
         diagnostic
     }
 
-    /// What keeps `ty` from having a JSON encoding, named down to the part
-    /// that has none: `at` says how the part was reached, as `App.run`.
+    /// What keeps `ty` from having a JSON encoding; `at` says how the part was reached, as `App.run`.
     fn json_refusal(
         &self,
         ty: &Ty,
@@ -1004,7 +1001,6 @@ impl Context<'_> {
         }
         let shown = display_prepaid_in(ty, self.world, self.budget)?;
         shown.retire_in(self.budget, |shown| {
-            // Report the first incompatible format rule once.
             let wrong = match spec.kind {
                 Some(ast::FmtKind::HexLower | ast::FmtKind::HexUpper | ast::FmtKind::Binary)
                     if !is_int =>

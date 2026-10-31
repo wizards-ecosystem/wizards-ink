@@ -1,9 +1,19 @@
+use crate::ast::{ExprId, ExprKind};
+use crate::check::IndexKind;
+use crate::check::infer::finalize::UNKNOWN_HERE;
+use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::transaction::retire;
+use crate::check::types::Ty;
+use crate::span::Span;
 
-use super::*;
+use super::Walk;
 
 impl<'budget> Walk<'budget> {
-    pub(in super::super) fn place(&mut self, expr: ExprId, need_mut: bool) -> CheckResult<()> {
+    pub(in crate::check::infer) fn place(
+        &mut self,
+        expr: ExprId,
+        need_mut: bool,
+    ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let span = checker.ast.expr(expr).span;
             match materialize::copy_expr_kind(checker.budget, &checker.ast.expr(expr).kind)? {
@@ -60,7 +70,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    pub(in super::super) fn assignment_target(
+    pub(in crate::check::infer) fn assignment_target(
         &mut self,
         target: ExprId,
         compound: bool,
@@ -94,7 +104,7 @@ Ok(())
                     walk.next(move |checker, walk| { let elems = walk.take_many(start)?; walk.result(checker.tuple_type(elems)?)?;
 Ok(())
 })?;
-                    for elem in elems.into_iter().rev() { walk.assignment_target(elem, false)?; }
+                    for element in elems.into_iter().rev() { walk.assignment_target(element, false)?; }
                 }
                 ExprKind::Missing(_) => walk.infer(target, None)?,
                 _ => {
@@ -152,7 +162,7 @@ Ok(())
                         )?;
                         checker.insert_index_kind(expr, IndexKind::ListIndex)?;
                         let element = match &mut container {
-                            Ty::List(elem) => elem.take(),
+                            Ty::List(element) => element.take(),
                             _ => materialize::integer_type(budget, crate::numeric::IntKind::U8)?,
                         };
                         walk.result(element)?;

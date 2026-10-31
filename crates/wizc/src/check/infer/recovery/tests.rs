@@ -1,8 +1,7 @@
 use super::*;
 
+use crate::check::infer::tests::append_expr;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile};
-
-use super::super::tests::append_expr;
 
 fn name(text: &str, span: Span) -> ast::Name {
     ast::Name {

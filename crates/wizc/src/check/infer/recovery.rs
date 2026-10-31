@@ -125,8 +125,8 @@ impl<'budget> Recovery<'budget> {
                     )?;
                     continue;
                 }
-                Step::Stmt(stmt) => {
-                    self.stmt_steps(stmt, bindings, &mut frontier)?;
+                Step::Stmt(statement) => {
+                    self.stmt_steps(statement, bindings, &mut frontier)?;
                     continue;
                 }
             };
@@ -291,14 +291,14 @@ impl<'budget> Recovery<'budget> {
         Ok(inputs)
     }
 
-    fn stmt_steps<'stmt>(
+    fn stmt_steps<'statement>(
         &self,
-        stmt: &'stmt ast::Stmt,
+        statement: &'statement ast::Stmt,
         bindings: &mut Bindings,
-        frontier: &mut Frontier<'stmt>,
+        frontier: &mut Frontier<'statement>,
     ) -> CheckResult<()> {
         let budget = self.budget;
-        match &stmt.kind {
+        match &statement.kind {
             ast::StmtKind::RejectedFunction(function) => {
                 frontier.mark(budget, true)?;
                 let mut declarations = Vec::new();
@@ -340,7 +340,7 @@ impl<'budget> Recovery<'budget> {
                 frontier.push(budget, Step::Expr(*iterable))?;
             }
             _ => {
-                for child in stmt.expression_children_in(budget)?.into_iter().rev() {
+                for child in statement.expression_children_in(budget)?.into_iter().rev() {
                     frontier.push(budget, Step::Expr(child))?;
                 }
             }
@@ -428,8 +428,8 @@ impl<'budget> Recovery<'budget> {
                 if let Some(tail) = block.tail {
                     frontier.push(budget, Step::Expr(tail))?;
                 }
-                for stmt in block.stmts.iter().rev() {
-                    frontier.push(budget, Step::Stmt(stmt))?;
+                for statement in block.stmts.iter().rev() {
+                    frontier.push(budget, Step::Stmt(statement))?;
                 }
             }
             ExprKind::Closure { params, ret, body } => {
@@ -497,24 +497,24 @@ enum PatternRole {
     Match,
 }
 
-enum Step<'stmt> {
+enum Step<'statement> {
     Expr(ExprId),
-    Stmt(&'stmt ast::Stmt),
+    Stmt(&'statement ast::Stmt),
     Scope,
     ExitScope,
     Bind(PatId, PatternRole),
-    MethodArgs(ExprId, &'stmt [ast::Arg]),
+    MethodArgs(ExprId, &'statement [ast::Arg]),
     RecordMethod(ExprId, usize),
 }
 
-struct Frontier<'stmt> {
-    pending: Vec<Step<'stmt>>,
+struct Frontier<'statement> {
+    pending: Vec<Step<'statement>>,
     capacity: u64,
     missing: usize,
 }
 
-impl<'stmt> Frontier<'stmt> {
-    fn push(&mut self, budget: &dyn Budget, step: Step<'stmt>) -> CheckResult<()> {
+impl<'statement> Frontier<'statement> {
+    fn push(&mut self, budget: &dyn Budget, step: Step<'statement>) -> CheckResult<()> {
         push(budget, &mut self.pending, &mut self.capacity, step)
     }
 
@@ -548,9 +548,9 @@ pub(super) fn collect_recovery_marks(
             }
             _ => {
                 if let ExprKind::Block(block) = &ast.expr(expr).kind {
-                    for stmt in &block.stmts {
+                    for statement in &block.stmts {
                         budget.work(1)?;
-                        if matches!(stmt.kind, ast::StmtKind::RejectedFunction(_)) {
+                        if matches!(statement.kind, ast::StmtKind::RejectedFunction(_)) {
                             *missing = true;
                         }
                     }

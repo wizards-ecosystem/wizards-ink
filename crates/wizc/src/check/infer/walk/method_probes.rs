@@ -1,6 +1,14 @@
+use crate::ast::{self, ExprId, ExprKind};
+use crate::check::infer::{CheckResult, Checker, materialize};
+use crate::check::types::Ty;
+use crate::check::world::ReceiverUse;
+use crate::check::{CallTarget, IndexKind};
+use crate::compiler_control::materialize::{Budget, copy_text, reserve_vec};
+use crate::diagnostics::Severity;
+
+use super::Walk;
 use super::methods::MethodInput;
 use super::probes::CandidateInput;
-use super::*;
 
 type ContextDone<'checker> = Box<
     dyn FnOnce(&mut Checker<'checker>, &mut Walk<'checker>, Option<CallTarget>) -> CheckResult<()>
@@ -173,7 +181,7 @@ impl<'budget> Walk<'budget> {
             return Ok(());
         };
         let base = input.base;
-        let name = crate::compiler_control::materialize::copy_text(self.budget, &input.name.text)?;
+        let name = copy_text(self.budget, &input.name.text)?;
         self.probe(
             move |walk| {
                 walk.next(move |checker, walk| {
@@ -241,7 +249,7 @@ impl<'budget> Walk<'budget> {
                         .len()
                         .checked_add(1)
                         .ok_or_else(|| checker.budget.overflow_error())?;
-                    crate::compiler_control::materialize::reserve_vec(
+                    reserve_vec(
                         checker.budget,
                         &mut selected,
                         &mut selected_capacity,

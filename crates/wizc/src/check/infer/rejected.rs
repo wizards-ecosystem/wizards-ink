@@ -1,6 +1,14 @@
+use crate::ast::{self, ExprId};
+use crate::check::MarkedName;
+use crate::check::traits::TraitSet;
+use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot, retire};
+use crate::check::types::Ty;
+use crate::check::world::BoundWitness;
 use crate::compiler_control::materialize::text_eq;
+use crate::span::Span;
 
-use super::*;
+use super::obligations::{Obligations, Phase};
+use super::{CheckResult, Checker, Resolved, materialize, resources};
 
 pub(super) struct RejectedFrame {
     pub(super) names: Vec<String>,

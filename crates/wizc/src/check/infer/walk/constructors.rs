@@ -1,8 +1,15 @@
 use std::rc::Rc;
 
-use crate::compiler_control::materialize::{append_format, append_text};
+use crate::ast::{self, ExprId, ExprKind};
+use crate::check::infer::{CheckResult, Checker, materialize};
+use crate::check::types::{EnumId, StructId, Ty};
+use crate::check::{ArgSource, CallRes, CallTarget};
+use crate::compiler_control::materialize::{
+    append_format, append_text, copy_text, format_text, reserve_vec, text_eq,
+};
+use crate::span::Span;
 
-use super::*;
+use super::Walk;
 
 struct StructCall {
     expr: ExprId,
@@ -20,9 +27,8 @@ struct StructCall {
 }
 
 impl<'budget> Walk<'budget> {
-    /// A `..base` argument where no struct is constructed: reported once, and
-    /// the arguments are still checked for what they say on their own.
-    pub(in super::super) fn refuse_update(
+    /// A `..base` argument where no struct is constructed.
+    pub(in crate::check::infer) fn refuse_update(
         &mut self,
         checker: &mut Checker<'budget>,
         args: Vec<ast::Arg>,
@@ -37,7 +43,7 @@ impl<'budget> Walk<'budget> {
         self.ignored_arguments(args)
     }
 
-    pub(in super::super) fn variant_call(
+    pub(in crate::check::infer) fn variant_call(
         &mut self,
         expr: ExprId,
         enm: EnumId,
@@ -52,7 +58,7 @@ impl<'budget> Walk<'budget> {
             }
             if checker.sealed_enum(enm, span)? { walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(()); }
             let info = checker.world.enum_info(enm);
-            let name = crate::compiler_control::materialize::copy_text(checker.budget, &info.variants[index as usize].0)?;
+            let name = copy_text(checker.budget, &info.variants[index as usize].0)?;
             let generic_args = checker.instantiate_for_call(expr, &info.bounds, &name, span)?;
             let payload = materialize::instantiate_tys(checker.budget, &info.variants[index as usize].1, &generic_args)?;
             if payload.is_empty() {
@@ -73,9 +79,9 @@ impl<'budget> Walk<'budget> {
                 let mut capacity = 0;
                 for (label, ty) in labels.iter().zip(payload) {
                     checker.budget.nodes(1)?;
-                    let label = crate::compiler_control::materialize::copy_text(checker.budget, label)?;
+                    let label = copy_text(checker.budget, label)?;
                     let required = fields.len().checked_add(1).ok_or_else(|| checker.budget.overflow_error())?;
-                    crate::compiler_control::materialize::reserve_vec(checker.budget, &mut fields, &mut capacity, required)?;
+                    reserve_vec(checker.budget, &mut fields, &mut capacity, required)?;
                     fields.push((label, ty));
                 }
                 let sources = materialize::sequence(checker.budget, &fields, |_| Ok(None))?;
@@ -146,11 +152,7 @@ Ok(())
                     if let ExprKind::Name(name) = &checker.ast.expr(arg.value).kind {
                         for (field, _) in fields {
                             checker.budget.work(1)?;
-                            if crate::compiler_control::materialize::text_eq(
-                                checker.budget,
-                                field,
-                                name,
-                            )? {
+                            if text_eq(checker.budget, field, name)? {
                                 struct_shape = true;
                                 break;
                             }
@@ -173,7 +175,7 @@ Ok(())
         Ok(())
     }
 
-    pub(in super::super) fn struct_call(
+    pub(in crate::check::infer) fn struct_call(
         &mut self,
         expr: ExprId,
         id: StructId,
@@ -188,12 +190,12 @@ Ok(())
                 return Ok(());
             }
             let info = checker.world.struct_info(id);
-            let name = crate::compiler_control::materialize::copy_text(checker.budget, &info.name)?;
+            let name = copy_text(checker.budget, &info.name)?;
             let generic_args = checker.instantiate_for_call(expr, &info.bounds, &name, span)?;
             let fields = materialize::sequence(checker.budget, &info.fields, |(name, ty)| {
                 checker.budget.nodes(1)?;
                 Ok((
-                    crate::compiler_control::materialize::copy_text(checker.budget, name)?,
+                    copy_text(checker.budget, name)?,
                     checker.instantiate_ty(ty, &generic_args)?,
                 ))
             })?;
@@ -258,7 +260,7 @@ Ok(())
                 let mut found = None;
                 for (field, _) in &state.fields {
                     checker.budget.work(1)?;
-                    if crate::compiler_control::materialize::text_eq(checker.budget, field, name)? {
+                    if text_eq(checker.budget, field, name)? {
                         found = Some((name.as_str(), span));
                         break;
                     }
@@ -271,7 +273,7 @@ Ok(())
                 let mut selected = None;
                 for (index, (name, _)) in state.fields.iter().enumerate() {
                     checker.budget.work(1)?;
-                    if crate::compiler_control::materialize::text_eq(checker.budget, name, label)? {
+                    if text_eq(checker.budget, name, label)? {
                         selected = Some(index);
                         break;
                     }
@@ -359,12 +361,7 @@ Ok(())
                     .len()
                     .checked_add(1)
                     .ok_or_else(|| checker.budget.overflow_error())?;
-                crate::compiler_control::materialize::reserve_vec(
-                    checker.budget,
-                    &mut sources,
-                    &mut capacity,
-                    required,
-                )?;
+                reserve_vec(checker.budget, &mut sources, &mut capacity, required)?;
                 sources.push(source);
             }
         }

@@ -1,13 +1,21 @@
+use crate::ast::{self, BinOp, ExprId, ExprKind, PatId};
+use crate::check::traits::Trait;
 use crate::check::transaction::retire;
-use crate::compiler_control::materialize::{append_text, text_eq};
+use crate::check::types::{MAX_TYPE_NODES, StructId, Ty, display_prepaid_in};
+use crate::check::{IndexKind, NameRes};
+use crate::compiler_control::materialize::{
+    Budget, append_text, format_text, reserve_vec, text_eq,
+};
 use crate::numeric::{Exact, FloatKind, IntKind};
+use crate::span::Span;
 
+use super::exclusivity::{AccessPath, Exclusivity};
+use super::finalize::{UNKNOWN_ITERABLE, absent_value_in};
 use super::obligations::Operator;
-use super::*;
+use super::{CheckResult, Checker, Mutability, Resolved, materialize, walk};
 
 impl Checker<'_> {
-    /// An integer literal takes the integer domain its context names, and is
-    /// `Int` otherwise ([ADR-0157]).
+    /// An integer literal takes the integer domain its context names, and is `Int` otherwise ([ADR-0157]).
     pub(super) fn int_literal(
         &mut self,
         value: Exact,
@@ -62,8 +70,7 @@ impl Checker<'_> {
         }
     }
 
-    /// The type a numeric literal operand should take from its context: a
-    /// fixed-width or raw domain. `Int` and `Float` are already the defaults.
+    /// The fixed-width or raw domain a numeric literal operand takes from its context.
     pub(super) fn literal_hint(&mut self, expected: Option<&Ty>) -> CheckResult<Option<Ty>> {
         let Some(ty) = expected else {
             return Ok(None);
@@ -74,9 +81,7 @@ impl Checker<'_> {
         }
     }
 
-    /// The open variables of a call's result that its expected type gives a
-    /// fixed-width or raw domain: `Option<?T>` against `Option<Uint8>` gives
-    /// `?T` the domain `Uint8`.
+    /// The open variables of a call's result that its expected type gives a fixed-width or raw domain.
     pub(super) fn literal_var_hints(
         &mut self,
         result: &Ty,
@@ -119,8 +124,7 @@ impl Checker<'_> {
         Ok(hints)
     }
 
-    /// A numeric literal argument whose parameter is still an open variable
-    /// takes the domain the call's expected type gave that variable.
+    /// A numeric literal argument takes the domain the call's expected type gave its open parameter.
     pub(super) fn literal_from_hints(
         &mut self,
         hints: &[(u32, Ty)],
@@ -139,8 +143,7 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// A numeric literal or a list of them, typed with its literal positions
-    /// open: `[1, 2]` is `List<?T>`.
+    /// A numeric literal or a list of them, typed with its literal positions open: `[1, 2]` is `List<?T>`.
     pub(super) fn literal_shape(&mut self, expr: ExprId) -> CheckResult<Option<Ty>> {
         let kind = &self.ast.expr(expr).kind;
         if walk::numeric_literal(kind) {
@@ -162,8 +165,7 @@ impl Checker<'_> {
         Ok(Some(self.list_of(element)?))
     }
 
-    /// Whether a type mentions a fixed-width or raw domain, whose literals
-    /// need it as context.
+    /// Whether a type mentions a fixed-width or raw domain.
     pub(super) fn names_numeric_domain(&self, ty: &Ty) -> CheckResult<bool> {
         let mut pending = vec![ty];
         while let Some(ty) = pending.pop() {
@@ -241,10 +243,7 @@ impl Checker<'_> {
         constructor(self.budget)
     }
 
-    /// An operator whose operand type is not known yet. When only a hole has
-    /// given it that type, the result is the operand's own type and the
-    /// operator's domain is checked once the hole settles; otherwise it is
-    /// the ordinary unknown.
+    /// An operator whose operand type is not known yet; through a hole, its domain is checked once the hole settles.
     pub(super) fn open_operand(
         &mut self,
         operand: &Ty,
@@ -263,8 +262,7 @@ impl Checker<'_> {
         self.copy_ty(operand)
     }
 
-    /// A use that needs a type only a hole has given so far: it is never
-    /// reached, and its value settles with the hole.
+    /// A use that needs a type only a hole has given so far, whose value settles with the hole.
     pub(super) fn unreached(&mut self, ty: &Ty, span: Span, message: &str) -> CheckResult<Ty> {
         self.push_unreached_obligation(self.copy_ty(ty)?, span, message)?;
         self.hole_root()
@@ -294,8 +292,7 @@ impl Checker<'_> {
         self.error(code, span, message)
     }
 
-    /// A name is where an inferred type can double ([ADR-0121]); the refusal is
-    /// a mark, so the rest of the function still checks.
+    /// A name is where an inferred type can double ([ADR-0121]).
     pub(super) fn bounded_binding_type(&mut self, ty: Ty, span: Span) -> CheckResult<Ty> {
         self.bounded_type(ty, span, "this name's type")
     }
@@ -397,10 +394,10 @@ impl Checker<'_> {
                 self.insert_marked_name(expr, mark)?;
                 Ok(ty)
             }
-            Resolved::Value(res, ty) => {
-                self.insert_name_res(expr, res)?;
+            Resolved::Value(resolution, ty) => {
+                self.insert_name_res(expr, resolution)?;
                 if need_mut {
-                    let how = match res {
+                    let how = match resolution {
                         NameRes::Local(slot) => {
                             if self.body().locals[slot as usize].assignable {
                                 Mutability::Yes
@@ -408,14 +405,12 @@ impl Checker<'_> {
                                 Mutability::Declared
                             }
                         }
-                        NameRes::Capture(idx) => self.body().captures[idx as usize].mutability,
+                        NameRes::Capture(index) => self.body().captures[index as usize].mutability,
                         _ => Mutability::Declared,
                     };
                     if how != Mutability::Yes {
-                        // A closure that outlives the frame holds copies, so
-                        // the write would land somewhere nobody can read
-                        // ([spec/05](../../../../../docs/spec/05-functions.md)).
-                        let (code, message) = match (res, how) {
+                        // A closure that outlives the frame holds copies ([spec/05](../../../../../docs/spec/05-functions.md)).
+                        let (code, message) = match (resolution, how) {
                             (_, Mutability::Copied) => (
                                 "escaping-capture",
                                 format_text(
@@ -456,9 +451,6 @@ impl Checker<'_> {
                 Ok(ty)
             }
             _ => {
-                // The same help the reading side gives. A name misspelled
-                // on the left of an `=` is the same mistake as one
-                // misspelled on the right.
                 let mut message = String::new();
                 let mut capacity = 0;
                 append_text(self.budget, &mut message, &mut capacity, "cannot find `")?;
@@ -489,12 +481,12 @@ impl Checker<'_> {
             Ty::Struct(id, ref args) => {
                 let info = self.world.struct_info(id);
                 match self.place_field_index(id, &name.text)? {
-                    Some(idx) => {
+                    Some(index) => {
                         self.insert_field_res(
                             expr,
-                            u32::try_from(idx).map_err(|_| self.budget.overflow_error())?,
+                            u32::try_from(index).map_err(|_| self.budget.overflow_error())?,
                         )?;
-                        self.instantiate_ty(&info.fields[idx].1, args)?
+                        self.instantiate_ty(&info.fields[index].1, args)?
                     }
                     None => {
                         let struct_name = &info.name;
@@ -577,8 +569,7 @@ impl Checker<'_> {
         span: Span,
     ) -> CheckResult<Ty> {
         Ok(match (inout, &mut self.shallow(ty)?) {
-            // A loop over what only a hole produces never runs a pass; the
-            // element settles with the hole, so uses of it are hole-owed.
+            // A loop over what only a hole produces never runs a pass.
             (_, Ty::Var(_)) if open => {
                 self.push_unreached_obligation(self.copy_ty(ty)?, span, UNKNOWN_ITERABLE)?;
                 self.hole_root()?
@@ -587,7 +578,7 @@ impl Checker<'_> {
                 self.error("cannot-infer", span, UNKNOWN_ITERABLE)?;
                 materialize::error_type(self.budget)?
             }
-            (true, Ty::List(elem)) => elem.take(),
+            (true, Ty::List(element)) => element.take(),
             (_, Ty::Never) => materialize::never_type(self.budget)?,
             (true, Ty::Error) => materialize::error_type(self.budget)?,
             (true, other) => {
@@ -606,16 +597,16 @@ impl Checker<'_> {
                 })?;
                 materialize::error_type(self.budget)?
             }
-            (false, Ty::List(elem)) => elem.take(),
-            (false, Ty::Map(k, v)) => {
+            (false, Ty::List(element)) => element.take(),
+            (false, Ty::Map(key, value)) => {
                 let mut elements = Vec::new();
                 reserve_vec(self.budget, &mut elements, &mut 0, 2)?;
                 self.budget.work(2)?;
-                elements.push(k.take());
-                elements.push(v.take());
+                elements.push(key.take());
+                elements.push(value.take());
                 self.tuple_type(elements)?
             }
-            (false, Ty::Set(elem) | Ty::Deque(elem)) => elem.take(),
+            (false, Ty::Set(element) | Ty::Deque(element)) => element.take(),
             (false, Ty::Bytes) => {
                 materialize::integer_type(self.budget, crate::numeric::IntKind::U8)?
             }

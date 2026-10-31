@@ -1,13 +1,23 @@
-use crate::compiler_control::materialize::append_format;
+use crate::ast;
+use crate::check::PatRes;
+use crate::check::infer::{CheckResult, materialize};
+use crate::check::transaction::retire;
+use crate::check::types::{EnumId, StructId, Ty, display_prepaid_in};
+use crate::check::world::TypeDef;
+use crate::compiler_control::materialize::{
+    Budget, append_format, copy_text, format_text, text_eq,
+};
+use crate::db::phase::scan::character;
+use crate::span::Span;
 
-use super::*;
+use super::{FieldOwner, Mode, PatternInput, Patterns, Shared, StructPattern, named, push};
 
 struct NamedPattern<'pattern> {
     name: &'pattern ast::Name,
     args: Option<&'pattern ast::PatArgs>,
     expected: &'pattern Ty,
     span: Span,
-    scrut: Ty,
+    scrutinee: Ty,
     uppercase: bool,
     named: Option<TypeDef>,
     unknown: bool,
@@ -38,7 +48,7 @@ impl Patterns<'_, '_> {
         {
             self.refutable_binder(span)?;
         }
-        let scrut = self.checker.shallow(expected)?;
+        let scrutinee = self.checker.shallow(expected)?;
 
         if segments.len() == 2 {
             return self.bind_qualified_pattern(
@@ -74,7 +84,7 @@ impl Patterns<'_, '_> {
             args,
             expected,
             span,
-            scrut,
+            scrutinee,
         )?;
         Ok(())
     }
@@ -208,12 +218,12 @@ impl Patterns<'_, '_> {
         args: Option<&ast::PatArgs>,
         expected: &Ty,
         span: Span,
-        scrut: Ty,
+        scrutinee: Ty,
     ) -> CheckResult<()> {
         let PatternInput { pat, shared } = input;
 
-        let uppercase =
-            character(self.checker.budget, &name.text, 0)?.is_some_and(|c| c.is_ascii_uppercase());
+        let uppercase = character(self.checker.budget, &name.text, 0)?
+            .is_some_and(|first| first.is_ascii_uppercase());
         let variants = if uppercase {
             self.checker
                 .world
@@ -257,7 +267,7 @@ impl Patterns<'_, '_> {
                 return Ok(());
             }
         }
-        let names_scrutinee = match &scrut {
+        let names_scrutinee = match &scrutinee {
             Ty::Struct(id, _) => text_eq(
                 self.checker.budget,
                 &self.checker.world.struct_info(*id).name,
@@ -276,7 +286,7 @@ impl Patterns<'_, '_> {
                 args,
                 expected,
                 span,
-                scrut,
+                scrutinee,
                 uppercase,
                 named,
                 unknown,
@@ -298,19 +308,25 @@ impl Patterns<'_, '_> {
             return Ok(());
         }
         match self.checker.shallow(expected)? {
-            Ty::Enum(found, ref targs) if found == enm => {
-                self.bind_variant_pattern(PatternInput { pat, shared }, enm, targs, variant, args)?;
+            Ty::Enum(found, ref type_args) if found == enm => {
+                self.bind_variant_pattern(
+                    PatternInput { pat, shared },
+                    enm,
+                    type_args,
+                    variant,
+                    args,
+                )?;
             }
             Ty::Var(_) if self.checker.hole_open(expected)? => {
                 let budget = self.checker.budget;
-                let targs = self
+                let type_args = self
                     .checker
                     .fresh_many(self.checker.world.enum_info(enm).generics as usize)?;
                 let result = (|| {
                     let found = materialize::enum_type(
                         budget,
                         enm,
-                        materialize::copy_tys(budget, &targs)?,
+                        materialize::copy_tys(budget, &type_args)?,
                     )?;
                     let result = self.checker.unify_at(
                         &found,
@@ -322,27 +338,30 @@ impl Patterns<'_, '_> {
                     self.bind_variant_pattern(
                         PatternInput { pat, shared },
                         enm,
-                        &targs,
+                        &type_args,
                         variant,
                         args,
                     )
                 })();
-                retire::finish(budget, targs, result)?;
+                retire::finish(budget, type_args, result)?;
             }
             Ty::Never => {
                 let budget = self.checker.budget;
-                let targs = self.nevers(self.checker.world.enum_info(enm).generics as usize)?;
-                let shape =
-                    materialize::enum_type(budget, enm, materialize::copy_tys(budget, &targs)?)?;
+                let type_args = self.nevers(self.checker.world.enum_info(enm).generics as usize)?;
+                let shape = materialize::enum_type(
+                    budget,
+                    enm,
+                    materialize::copy_tys(budget, &type_args)?,
+                )?;
                 self.checker.push_pat_ty(pat, shape)?;
                 let result = self.bind_variant_pattern(
                     PatternInput { pat, shared },
                     enm,
-                    &targs,
+                    &type_args,
                     variant,
                     args,
                 );
-                retire::finish(budget, targs, result)?;
+                retire::finish(budget, type_args, result)?;
             }
             Ty::Error => self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?,
             other => {
@@ -382,25 +401,25 @@ impl Patterns<'_, '_> {
             return Ok(());
         }
         match self.checker.shallow(expected)? {
-            Ty::Struct(found, ref targs) if found == structure => {
+            Ty::Struct(found, ref type_args) if found == structure => {
                 self.bind_struct_pattern(
                     PatternInput { pat, shared },
                     structure,
-                    targs,
+                    type_args,
                     args,
                     span,
                 )?;
             }
             Ty::Var(_) if self.checker.hole_open(expected)? => {
                 let budget = self.checker.budget;
-                let targs = self
+                let type_args = self
                     .checker
                     .fresh_many(self.checker.world.struct_info(structure).generics as usize)?;
                 let result = (|| {
                     let found = materialize::struct_type(
                         budget,
                         structure,
-                        materialize::copy_tys(budget, &targs)?,
+                        materialize::copy_tys(budget, &type_args)?,
                     )?;
                     let result =
                         self.checker
@@ -409,31 +428,31 @@ impl Patterns<'_, '_> {
                     self.bind_struct_pattern(
                         PatternInput { pat, shared },
                         structure,
-                        &targs,
+                        &type_args,
                         args,
                         span,
                     )
                 })();
-                retire::finish(budget, targs, result)?;
+                retire::finish(budget, type_args, result)?;
             }
             Ty::Never => {
                 let budget = self.checker.budget;
-                let targs =
+                let type_args =
                     self.nevers(self.checker.world.struct_info(structure).generics as usize)?;
                 let shape = materialize::struct_type(
                     budget,
                     structure,
-                    materialize::copy_tys(budget, &targs)?,
+                    materialize::copy_tys(budget, &type_args)?,
                 )?;
                 self.checker.push_pat_ty(pat, shape)?;
                 let result = self.bind_struct_pattern(
                     PatternInput { pat, shared },
                     structure,
-                    &targs,
+                    &type_args,
                     args,
                     span,
                 );
-                retire::finish(budget, targs, result)?;
+                retire::finish(budget, type_args, result)?;
             }
             Ty::Error => self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?,
             other => {
@@ -535,12 +554,12 @@ impl Patterns<'_, '_> {
             args,
             expected,
             span,
-            scrut,
+            scrutinee,
             uppercase,
             named,
             unknown,
         } = named_pattern;
-        match (&scrut, args, uppercase) {
+        match (&scrutinee, args, uppercase) {
             // Bare name, no args: a variant of the scrutinee's enum, else a binding.
             (Ty::Enum(id, _), None, false) if matches!(self.mode, Mode::Match) => {
                 self.refuse_lowercase_variant(*id, name)?;
@@ -584,7 +603,7 @@ impl Patterns<'_, '_> {
                 span,
             )?,
             (_, None, true) => {
-                let shown = self.checker.show(&scrut)?;
+                let shown = self.checker.show(&scrutinee)?;
                 shown.retire_in(self.checker.budget, |shown| {
                     self.pattern_type_error(
                         span,
@@ -595,9 +614,8 @@ impl Patterns<'_, '_> {
                     )
                 })?;
             }
-            // With args: the scrutinee struct destructured.
-            (Ty::Struct(id, targs), Some(pat_args), _) => {
-                let (id, targs) = (*id, targs.as_slice());
+            (Ty::Struct(id, type_args), Some(pat_args), _) => {
+                let (id, type_args) = (*id, type_args.as_slice());
                 let info = self.checker.world.struct_info(id);
                 if !text_eq(self.checker.budget, &info.name, &name.text)? {
                     self.pattern_type_error(
@@ -606,13 +624,15 @@ impl Patterns<'_, '_> {
                     )?;
                     return Ok(());
                 }
-                self.bind_struct_pattern(PatternInput { pat, shared }, id, targs, pat_args, span)?;
+                self.bind_struct_pattern(
+                    PatternInput { pat, shared },
+                    id,
+                    type_args,
+                    pat_args,
+                    span,
+                )?;
             }
-            // Nothing is known about the value, and that was already
-            // reported where it became unknown. The pattern still binds its
-            // names (marked) so the arm's body is checked rather than
-            // complaining about names the reader can plainly see
-            // ([ADR-0029](../../../../../../docs/decisions/0029-marked-core.md)).
+            // The pattern still binds its names so the arm's body is checked ([ADR-0029](../../../../../../docs/decisions/0029-marked-core.md)).
             (other, Some(_), _) => {
                 let shown = self.checker.show(other)?;
                 shown.retire_in(self.checker.budget, |shown| {
@@ -638,7 +658,7 @@ impl Patterns<'_, '_> {
     ) -> CheckResult<()> {
         let PatternInput { pat, shared } = input;
         let info = self.checker.world.enum_info(enm);
-        let Some(idx) = named(self.checker.budget, &info.variants, &variant_name.text)? else {
+        let Some(index) = named(self.checker.budget, &info.variants, &variant_name.text)? else {
             let enum_name = copy_text(self.checker.budget, &info.name)?;
             self.checker.error(
                 "unknown-variant",
@@ -651,16 +671,16 @@ impl Patterns<'_, '_> {
             return Ok(());
         };
         let payload =
-            materialize::instantiate_tys(self.checker.budget, &info.variants[idx].1, enum_args)?;
-        let idx = u32::try_from(idx).map_err(|_| self.checker.budget.overflow_error())?;
-        let labels = info.variant_labels(idx);
+            materialize::instantiate_tys(self.checker.budget, &info.variants[index].1, enum_args)?;
+        let index = u32::try_from(index).map_err(|_| self.checker.budget.overflow_error())?;
+        let labels = info.variant_labels(index);
         if let Some(pat_args) = args
             && !labels.is_empty()
         {
             return self.bind_labeled_variant_pattern(
                 PatternInput { pat, shared },
                 enm,
-                idx,
+                index,
                 variant_name,
                 pat_args,
                 payload,
@@ -684,7 +704,7 @@ impl Patterns<'_, '_> {
             pat,
             PatRes::Variant {
                 enm,
-                variant: idx,
+                variant: index,
                 fields,
             },
         )?;
@@ -704,7 +724,7 @@ impl Patterns<'_, '_> {
         &mut self,
         input: PatternInput,
         id: StructId,
-        targs: &[Ty],
+        type_args: &[Ty],
         pat_args: &ast::PatArgs,
         span: Span,
     ) -> CheckResult<()> {
@@ -719,7 +739,7 @@ impl Patterns<'_, '_> {
             self.checker.budget.nodes(1)?;
             Ok((
                 copy_text(self.checker.budget, name)?,
-                ty.instantiate_in(targs, self.checker.budget)?,
+                ty.instantiate_in(type_args, self.checker.budget)?,
             ))
         })?;
 
@@ -814,14 +834,14 @@ impl Patterns<'_, '_> {
         &mut self,
         input: PatternInput,
         enm: EnumId,
-        idx: u32,
+        index: u32,
         variant_name: &ast::Name,
         pat_args: &ast::PatArgs,
         payload: Vec<Ty>,
     ) -> CheckResult<()> {
         let PatternInput { pat, shared } = input;
         let span = variant_name.span;
-        let labels = self.checker.world.enum_info(enm).variant_labels(idx);
+        let labels = self.checker.world.enum_info(enm).variant_labels(index);
         let name = copy_text(self.checker.budget, &variant_name.text)?;
         let mut fields = Vec::new();
         let mut capacity = 0;
@@ -832,7 +852,7 @@ impl Patterns<'_, '_> {
         self.checker.budget.nodes(1)?;
         self.struct_pattern(StructPattern {
             pat,
-            owner: FieldOwner::Variant(enm, idx),
+            owner: FieldOwner::Variant(enm, index),
             name,
             fields,
             args: materialize::copy_pat_args(self.checker.budget, pat_args)?,

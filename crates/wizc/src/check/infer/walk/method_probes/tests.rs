@@ -1,7 +1,13 @@
 use super::*;
 
+use crate::ast::StrPart;
+use crate::check::infer::CheckerInput;
+use crate::check::infer::resources::TableStorage;
 use crate::check::infer::tests::append_expr;
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
+use crate::check::world::{TypeDef, World};
+use crate::check::{ModuleId, ModuleTables};
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
+use crate::span::Span;
 
 fn name(text: &str) -> ast::Name {
     ast::Name {
@@ -164,17 +170,17 @@ fn ordinary_method_receivers_need_no_speculative_diagnostics() {
     });
     let budget = no_diagnostics();
     let storage = TableStorage::default();
-    let mut checker = Checker::new(
-        &budget,
-        &checked.world,
-        checked.entry,
-        &ast,
-        &checked.const_tys,
-        ModuleTables::default(),
-        &storage,
-        vec![],
-        vec![],
-    )
+    let mut checker = Checker::new(CheckerInput {
+        budget: &budget,
+        world: &checked.world,
+        module_id: checked.entry,
+        ast: &ast,
+        const_tys: &checked.const_tys,
+        tables: ModuleTables::default(),
+        table_storage: &storage,
+        generic_names: vec![],
+        param_bounds: vec![],
+    })
     .unwrap();
     checker.push_body(roots[0], Ty::Int, false).unwrap();
     for root in roots {
@@ -232,17 +238,17 @@ fn admitted_map_receivers_preserve_direct_and_derived_place_results() {
         };
         let budget = no_diagnostics();
         let storage = TableStorage::default();
-        let mut checker = Checker::new(
-            &budget,
-            &checked.world,
-            checked.entry,
-            &ast,
-            &checked.const_tys,
-            ModuleTables::default(),
-            &storage,
-            vec![],
-            vec![],
-        )
+        let mut checker = Checker::new(CheckerInput {
+            budget: &budget,
+            world: &checked.world,
+            module_id: checked.entry,
+            ast: &ast,
+            const_tys: &checked.const_tys,
+            tables: ModuleTables::default(),
+            table_storage: &storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(root, Ty::unit(), false).unwrap();
         checker
@@ -296,17 +302,17 @@ fn invalid_assignment_still_requires_diagnostic_admission() {
             .unwrap(),
         );
         let storage = TableStorage::default();
-        let mut checker = Checker::new(
-            &budget,
-            &world,
-            ModuleId(0),
-            &ast,
-            &[],
-            ModuleTables::default(),
-            &storage,
-            vec![],
-            vec![],
-        )
+        let mut checker = Checker::new(CheckerInput {
+            budget: &budget,
+            world: &world,
+            module_id: ModuleId(0),
+            ast: &ast,
+            const_tys: &[],
+            tables: ModuleTables::default(),
+            table_storage: &storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(target, Ty::Int, false).unwrap();
         let result = Walk::run(&mut checker, |walk| walk.assignment_target(target, false));

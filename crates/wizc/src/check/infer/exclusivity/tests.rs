@@ -3,11 +3,10 @@ use super::*;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::check::infer::Checker;
-use crate::check::infer::TableStorage;
 use crate::check::infer::probes::ProbeViability;
 use crate::check::infer::tests::append_expr;
 use crate::check::infer::transactions::InferenceTxn;
+use crate::check::infer::{Checker, CheckerInput, TableStorage};
 use crate::check::types::{ModuleId, Ty};
 use crate::check::world::World;
 use crate::compiler_control::{
@@ -237,20 +236,20 @@ fn main() {}
         let storage = TableStorage::default();
         let fresh_storage = TableStorage::default();
         let make = |budget, storage| {
-            let mut checker = Checker::new(
+            let mut checker = Checker::new(CheckerInput {
                 budget,
-                &checked.world,
-                checked.entry,
-                &fixture.ast,
-                &checked.const_tys,
-                ModuleTables {
+                world: &checked.world,
+                module_id: checked.entry,
+                ast: &fixture.ast,
+                const_tys: &checked.const_tys,
+                tables: ModuleTables {
                     storage_roots: fixture.tables.storage_roots.clone(),
                     ..ModuleTables::default()
                 },
-                storage,
-                vec![],
-                vec![],
-            )
+                table_storage: storage,
+                generic_names: vec![],
+                param_bounds: vec![],
+            })
             .unwrap();
             checker.push_body(root, Ty::unit(), false).unwrap();
             checker
@@ -569,29 +568,29 @@ fn exclusivity_diagnostics_rollback_with_candidates_and_nested_transactions() {
     let fresh_storage = TableStorage::default();
     let budget = CompilerControl::new(CompilerProfile::default());
     let fresh_budget = CompilerControl::new(CompilerProfile::default());
-    let mut checker = Checker::new(
-        &budget,
-        &world,
-        ModuleId(0),
-        &fixture.ast,
-        &[],
-        std::mem::take(&mut fixture.tables),
-        &storage,
-        vec![],
-        vec![],
-    )
+    let mut checker = Checker::new(CheckerInput {
+        budget: &budget,
+        world: &world,
+        module_id: ModuleId(0),
+        ast: &fixture.ast,
+        const_tys: &[],
+        tables: std::mem::take(&mut fixture.tables),
+        table_storage: &storage,
+        generic_names: vec![],
+        param_bounds: vec![],
+    })
     .unwrap();
-    let mut fresh = Checker::new(
-        &fresh_budget,
-        &world,
-        ModuleId(0),
-        &fixture.ast,
-        &[],
-        fresh_tables,
-        &fresh_storage,
-        vec![],
-        vec![],
-    )
+    let mut fresh = Checker::new(CheckerInput {
+        budget: &fresh_budget,
+        world: &world,
+        module_id: ModuleId(0),
+        ast: &fixture.ast,
+        const_tys: &[],
+        tables: fresh_tables,
+        table_storage: &fresh_storage,
+        generic_names: vec![],
+        param_bounds: vec![],
+    })
     .unwrap();
     checker.push_body(body, Ty::unit(), false).unwrap();
     fresh.push_body(body, Ty::unit(), false).unwrap();

@@ -1,4 +1,12 @@
-use super::*;
+use crate::ast::{self, ExprId, ExprKind};
+use crate::check::infer::{CheckResult, Checker, Resolved, materialize};
+use crate::check::transaction::retire;
+use crate::check::types::Ty;
+use crate::check::{CallRes, CallTarget, NameRes};
+use crate::compiler_control::materialize::{copy_text, format_text};
+use crate::span::Span;
+
+use super::Walk;
 
 struct DirectCall {
     expr: ExprId,
@@ -17,8 +25,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// The arguments of a call that is never reached are still checked; a
-    /// closure among them takes parameters that settle with the hole.
+    /// The arguments of a call that is never reached; a closure among them takes parameters that settle with the hole.
     pub(super) fn unreached_arguments(&mut self, args: Vec<ast::Arg>) -> CheckResult<()> {
         for arg in args.into_iter().rev() {
             self.discard()?;
@@ -105,7 +112,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    pub(in super::super) fn value_call(
+    pub(in crate::check::infer) fn value_call(
         &mut self,
         expr: ExprId,
         callee: Ty,

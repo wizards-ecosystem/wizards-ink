@@ -25,37 +25,27 @@ pub(crate) use resources::{PreparedDiagnosticCapacity, TableStorage};
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{self, BinOp, ExprId, ExprKind, PatId, StrPart, UnOp};
-use crate::check::exhaust;
-use crate::check::traits::{Trait, TraitSet};
-use crate::check::types::*;
-use crate::check::world::{
-    BoundScope, BoundWitness, Builtin, Entailment, Evidence, ParamSig, ReceiverUse, TypeDef,
-    UfcsCandidates, UfcsSelection, ValueDef, World,
+use crate::ast::{self, ExprId, PatId};
+use crate::check::traits::TraitSet;
+use crate::check::types::{
+    ConstId, EnumId, FnId, ModuleId, PrepaidTy, StructId, Ty, Unifier, UnifierCheckpoint,
 };
-use crate::check::{
-    ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, IndexKind,
-    InoutMode, InoutSource, MarkedName, ModuleTables, NameRes, PatRes, StorageRoot,
-};
+use crate::check::world::{BoundWitness, ParamSig, ReceiverUse, World};
+use crate::check::{CallTarget, CaptureSource, MarkedName, ModuleTables, NameRes};
 use crate::compiler_control::materialize::{
-    Budget, RetirementPermit, copy_text, format_text, reserve_vec,
+    Budget, RetirementPermit, copy_text, reserve_vec, text_eq,
 };
 use crate::compiler_control::{CompilerError, CompilerRequest};
-use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
 use super::transaction::copy::BeforeImage;
-use super::transaction::retire;
 use super::transaction::{
-    Append, Appended, Cloned, ControlledSnapshot, Journal, Journaled, Snapshot,
+    Append, Appended, Cloned, ControlledSnapshot, Journal, Journaled, Snapshot, retire,
 };
-use exclusivity::{AccessPath, Exclusivity};
-use finalize::*;
-use obligations::{Obligations, Phase};
+use obligations::Obligations;
 use probes::{ProbeContext, ProbeOutcome, Probed, Probes};
 use recovery::collect_recovery_marks;
 use resources::{InferenceResources, ScopeBindings};
-use suggestions::*;
 
 macro_rules! settlement_field {
     (probes, $policy:ty, $value:expr, $saved:expr, $rollback:expr, $budget:expr, $enclosing:expr) => {
@@ -76,9 +66,7 @@ macro_rules! inference_checker {
         struct Checker<'input> {
             $( $input: &'input $input_ty, )*
             lookup_dependencies: Option<&'input super::definitions::LookupRecorder>,
-            /// A derived codec's body: its dot calls resolve where their
-            /// receivers' types are declared, so nothing the module itself
-            /// declares can stand in for `std.json`'s functions.
+            /// Whether this is a derived codec's body, whose dot calls resolve where their receivers' types are declared.
             derived_body: bool,
             resources: InferenceResources,
             table_storage: &'input TableStorage,
@@ -156,11 +144,7 @@ struct LocalInfo {
     ty: Ty,
     /// Which [Binding] this is, so an unused one can say where it was written.
     binding: Option<usize>,
-    /// Whether the name was ever mentioned after it was bound.
-    ///
-    /// Any mention counts, including assigning to a `var`: telling a read from
-    /// a write is a narrower question than this one asks, and answering it
-    /// wrongly would report a name the author does use.
+    /// Whether the name was mentioned after it was bound; assigning to a `var` counts.
     used: bool,
 }
 
@@ -172,8 +156,7 @@ struct CaptureInfo {
     mutability: Mutability,
 }
 
-/// What a capture carries: a name the closure mentions, or one of the
-/// enclosing function's dictionaries, which every closure in it carries first.
+/// A name the closure mentions, or one of the enclosing function's dictionaries.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum CaptureKey {
     Name(String),
@@ -183,25 +166,18 @@ enum CaptureKey {
 impl CaptureKey {
     fn names(&self, budget: &dyn Budget, name: &str) -> CheckResult<bool> {
         match self {
-            Self::Name(own) => crate::compiler_control::materialize::text_eq(budget, own, name),
+            Self::Name(own) => text_eq(budget, own, name),
             Self::Dictionary(_) => Ok(false),
         }
     }
 }
 
 /// Whether a captured name can be assigned through, and if not, why not.
-///
-/// The reason is kept rather than folded into a `bool`, because the two are
-/// different mistakes and the advice for one is wrong for the other: telling
-/// someone to write `var` on a variable they already wrote `var` on sends
-/// them looking for a typo instead of at the closure.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mutability {
     Yes,
-    /// Declared with `let`.
     Declared,
-    /// Reached through a closure that outlives the frame, so what it holds is
-    /// a copy ([spec/05](../../../../docs/spec/05-functions.md)).
+    /// Reached through a closure that outlives the frame ([spec/05](../../../../docs/spec/05-functions.md)).
     Copied,
 }
 
@@ -243,8 +219,7 @@ enum Resolved {
     EnumType(EnumId),
     StructType(StructId),
     Module(ModuleId),
-    /// A name an import whose path did not resolve would have bound
-    /// ([ADR-0119]).
+    /// A name an import whose path did not resolve would have bound ([ADR-0119]).
     MarkedImport,
     AmbiguousBuiltin,
     Unknown,
@@ -314,6 +289,18 @@ impl ControlledSnapshot<Unifier> for Unified {
     }
 }
 
+struct CheckerInput<'input> {
+    budget: &'input dyn Budget,
+    world: &'input World,
+    module_id: ModuleId,
+    ast: &'input ast::Module,
+    const_tys: &'input [Ty],
+    tables: ModuleTables,
+    table_storage: &'input TableStorage,
+    generic_names: Vec<String>,
+    param_bounds: Vec<TraitSet>,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 struct PendingInout {
     call: ExprId,
@@ -323,18 +310,18 @@ struct PendingInout {
 }
 
 impl<'input> Checker<'input> {
-    #[expect(clippy::too_many_arguments)]
-    fn new(
-        budget: &'input dyn Budget,
-        world: &'input World,
-        module_id: ModuleId,
-        ast: &'input ast::Module,
-        const_tys: &'input [Ty],
-        tables: ModuleTables,
-        table_storage: &'input TableStorage,
-        generic_names: Vec<String>,
-        param_bounds: Vec<TraitSet>,
-    ) -> CheckResult<Self> {
+    fn new(input: CheckerInput<'input>) -> CheckResult<Self> {
+        let CheckerInput {
+            budget,
+            world,
+            module_id,
+            ast,
+            const_tys,
+            tables,
+            table_storage,
+            generic_names,
+            param_bounds,
+        } = input;
         budget.work(1)?;
         budget.nodes(1)?;
         let bindings_start = tables.bindings.len();
@@ -658,12 +645,16 @@ impl<'input> Checker<'input> {
                 ))
             }
             CallTarget::Builtin(id) => {
-                let sig = world.builtin(id);
-                let Some(first) = sig.params.first() else {
+                let signature = world.builtin(id);
+                let Some(first) = signature.params.first() else {
                     return Ok(None);
                 };
-                let args = self.fresh_many(sig.generics as usize)?;
-                Some((self.instantiate_ty(first, &args)?, false, sig.first_inout))
+                let args = self.fresh_many(signature.generics as usize)?;
+                Some((
+                    self.instantiate_ty(first, &args)?,
+                    false,
+                    signature.first_inout,
+                ))
             }
             CallTarget::Requirement {
                 interface,
@@ -723,8 +714,7 @@ impl<'input> Checker<'input> {
         })
     }
 
-    /// The requirements named `name` that a bound on type parameter `param`
-    /// supplies: the nearest candidates for a call on it.
+    /// The requirements named `name` that a bound on type parameter `param` supplies.
     fn requirement_candidates(
         &self,
         name: &str,
@@ -745,59 +735,11 @@ impl<'input> Checker<'input> {
             let info = self.world.interface_info(witness.interface);
             for (index, requirement) in info.requirements.iter().enumerate() {
                 self.budget.work(1)?;
-                if !crate::compiler_control::materialize::text_eq(
-                    self.budget,
-                    &requirement.name,
-                    name,
-                )? {
+                if !text_eq(self.budget, &requirement.name, name)? {
                     continue;
                 }
-                if !receiver_use.accepts(requirement.params.first().is_some_and(|p| p.inout)) {
-                    continue;
-                }
-                let required = found
-                    .len()
-                    .checked_add(1)
-                    .ok_or_else(|| self.budget.overflow_error())?;
-                reserve_vec(self.budget, &mut found, &mut capacity, required)?;
-                self.budget.nodes(1)?;
-                found.push(CallTarget::Requirement {
-                    interface: witness.interface,
-                    requirement: index as u32,
-                    bound: bound as u32,
-                });
-            }
-        }
-        Ok(found)
-    }
-
-    /// The requirements named `name` that take no conforming value, which a
-    /// bound in scope supplies: a call of one dispatches on the bound alone.
-    /// Only `std.json` declares such requirements.
-    fn receiverless_requirements(&self, name: &str) -> CheckResult<Vec<CallTarget>> {
-        let mut found = Vec::new();
-        let mut capacity = 0;
-        for (bound, witness) in self.active_witnesses().iter().enumerate() {
-            self.budget.work(1)?;
-            if !self
-                .world
-                .requirements_callable_in(witness.interface, self.module_id)
-            {
-                continue;
-            }
-            let info = self.world.interface_info(witness.interface);
-            for (index, requirement) in info.requirements.iter().enumerate() {
-                self.budget.work(1)?;
-                let receives = requirement
-                    .params
-                    .first()
-                    .is_some_and(|first| first.ty == Ty::Param(info.generics));
-                if receives
-                    || !crate::compiler_control::materialize::text_eq(
-                        self.budget,
-                        &requirement.name,
-                        name,
-                    )?
+                if !receiver_use
+                    .accepts(requirement.params.first().is_some_and(|param| param.inout))
                 {
                     continue;
                 }
@@ -817,9 +759,45 @@ impl<'input> Checker<'input> {
         Ok(found)
     }
 
-    /// Whether a call by `name` with these arguments can reach a requirement
-    /// of a bound in scope: a bound requires the name, and the call's first
-    /// argument is unlabelled or labelled as that requirement's receiver.
+    /// The requirements named `name` that take no conforming value, which a bound in scope supplies.
+    fn receiverless_requirements(&self, name: &str) -> CheckResult<Vec<CallTarget>> {
+        let mut found = Vec::new();
+        let mut capacity = 0;
+        for (bound, witness) in self.active_witnesses().iter().enumerate() {
+            self.budget.work(1)?;
+            if !self
+                .world
+                .requirements_callable_in(witness.interface, self.module_id)
+            {
+                continue;
+            }
+            let info = self.world.interface_info(witness.interface);
+            for (index, requirement) in info.requirements.iter().enumerate() {
+                self.budget.work(1)?;
+                let receives = requirement
+                    .params
+                    .first()
+                    .is_some_and(|first| first.ty == Ty::Param(info.generics));
+                if receives || !text_eq(self.budget, &requirement.name, name)? {
+                    continue;
+                }
+                let required = found
+                    .len()
+                    .checked_add(1)
+                    .ok_or_else(|| self.budget.overflow_error())?;
+                reserve_vec(self.budget, &mut found, &mut capacity, required)?;
+                self.budget.nodes(1)?;
+                found.push(CallTarget::Requirement {
+                    interface: witness.interface,
+                    requirement: index as u32,
+                    bound: bound as u32,
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    /// Whether a bound in scope requires `name` and the call's first argument can be its receiver.
     fn requirement_called(&self, name: &str, args: &[ast::Arg]) -> CheckResult<bool> {
         let Some(first) = args.first() else {
             return Ok(false);
@@ -834,11 +812,7 @@ impl<'input> Checker<'input> {
             }
             for requirement in &self.world.interface_info(witness.interface).requirements {
                 self.budget.work(1)?;
-                if !crate::compiler_control::materialize::text_eq(
-                    self.budget,
-                    &requirement.name,
-                    name,
-                )? {
+                if !text_eq(self.budget, &requirement.name, name)? {
                     continue;
                 }
                 let receives = match &first.label {
@@ -848,11 +822,7 @@ impl<'input> Checker<'input> {
                         .first()
                         .and_then(|param| param.label.as_deref())
                     {
-                        Some(own) => crate::compiler_control::materialize::text_eq(
-                            self.budget,
-                            own,
-                            &label.text,
-                        )?,
+                        Some(own) => text_eq(self.budget, own, &label.text)?,
                         None => false,
                     },
                 };
@@ -864,9 +834,7 @@ impl<'input> Checker<'input> {
         Ok(false)
     }
 
-    /// What a requirement's signature reads through bound `bound`: the
-    /// interface's parameters as the bound's arguments, then `Self` as the
-    /// bounded parameter.
+    /// The substitution of a requirement's signature through `bound`: the interface's arguments, then `Self`.
     fn requirement_substitution(&self, bound: u32) -> CheckResult<Vec<Ty>> {
         let witness = &self.active_witnesses()[bound as usize];
         self.budget.nodes(1)?;
@@ -983,7 +951,7 @@ pub(in crate::check) fn check_fn_body_recording_in(
     let info = world.fn_info(fn_id);
     let generics = fn_generic_names(budget, ast, info.body)?;
     let bounds = info.bounds.copy_in(budget)?;
-    let mut checker = Checker::new(
+    let mut checker = Checker::new(CheckerInput {
         budget,
         world,
         module_id,
@@ -991,9 +959,9 @@ pub(in crate::check) fn check_fn_body_recording_in(
         const_tys,
         tables,
         table_storage,
-        generics,
-        bounds,
-    )?;
+        generic_names: generics,
+        param_bounds: bounds,
+    })?;
     checker.lookup_dependencies = lookups;
     checker.derived_body = world.is_derived(fn_id);
     checker.witnesses = &info.witnesses;
@@ -1010,8 +978,7 @@ pub(in crate::check) fn check_fn_body_recording_in(
         let ty = checker.share_type(ty)?;
         roots.push(checker.reserve_param(param.inout, ty)?);
     }
-    // A caller passes one dictionary per interface bound after the arguments,
-    // so they land in the slots right after the parameters.
+    // Dictionaries land in the slots right after the parameters.
     for _ in &info.witnesses {
         budget.work(1)?;
         checker.reserve_hidden(materialize::dictionary_type(budget)?)?;
@@ -1043,8 +1010,6 @@ pub(in crate::check) fn check_fn_body_recording_in(
         }
     }
     if checker.names_numeric_domain(&info.ret)? {
-        // The result type is the context a returned literal takes its domain
-        // from, and inference unifies against it.
         checker.infer_expr(info.body, Some(&info.ret))?;
     } else {
         let body_ty = checker.infer_expr(info.body, None)?;
@@ -1112,7 +1077,7 @@ pub(in crate::check) fn check_test_body_recording_in(
     lookups: Option<&super::definitions::LookupRecorder>,
 ) -> CheckResult<ModuleTables> {
     let body = world.tests[test_index].body;
-    let mut checker = Checker::new(
+    let mut checker = Checker::new(CheckerInput {
         budget,
         world,
         module_id,
@@ -1120,9 +1085,9 @@ pub(in crate::check) fn check_test_body_recording_in(
         const_tys,
         tables,
         table_storage,
-        Vec::new(),
-        Vec::new(),
-    )?;
+        generic_names: Vec::new(),
+        param_bounds: Vec::new(),
+    })?;
     checker.lookup_dependencies = lookups;
     let unit = checker.unit_type()?;
     let result = (|| {
@@ -1205,7 +1170,7 @@ pub(in crate::check) fn check_const_body_recording_in(
     }
     let annotation =
         materialize::copy_optional_ty(budget, world.const_info(const_id).annotation.as_ref())?;
-    let mut checker = Checker::new(
+    let mut checker = Checker::new(CheckerInput {
         budget,
         world,
         module_id,
@@ -1213,9 +1178,9 @@ pub(in crate::check) fn check_const_body_recording_in(
         const_tys,
         tables,
         table_storage,
-        Vec::new(),
-        Vec::new(),
-    )?;
+        generic_names: Vec::new(),
+        param_bounds: Vec::new(),
+    })?;
     checker.lookup_dependencies = lookups;
     let unit = checker.unit_type()?;
     checker.push_body(value, unit, false)?;
@@ -1229,8 +1194,7 @@ pub(in crate::check) fn check_const_body_recording_in(
     Ok((resolved, checker.finish()?))
 }
 
-/// The names a function's type parameters are written with: a conformance's
-/// parameters lead those of the functions its block declares.
+/// A function's type parameter names, led by those of its conformance.
 fn fn_generic_names(
     budget: &dyn Budget,
     ast: &ast::Module,

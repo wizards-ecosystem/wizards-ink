@@ -1,8 +1,9 @@
 use crate::check::transaction::retire::{Publication, Retirement, add, record};
+use crate::check::types::Ty;
+use crate::check::world::Evidence;
 use crate::check::{
     ArgSource, Binding, BodyInfo, CallRes, CallTarget, CaptureSource, ClosureInfo, Hole, IndexKind,
-    InoutSource, MarkedName, ModuleTables, NameRes, PatRes, StorageRoot, Ty, linear,
-    world::Evidence,
+    InoutSource, MarkedName, ModuleTables, NameRes, PatRes, StorageRoot, linear,
 };
 use crate::compiler_control::materialize::Budget;
 

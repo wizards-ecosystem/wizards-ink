@@ -3,13 +3,15 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::ast::{ExprId, ExprKind};
+use crate::check::ModuleTables;
+use crate::check::infer::Checker;
+use crate::check::infer::CheckerInput;
+use crate::check::infer::probes::ProbeViability;
+use crate::check::infer::resources::TableStorage;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};
 use crate::diagnostics::Applicability;
-
-use super::super::probes::ProbeViability;
-use super::super::resources::TableStorage;
-use super::super::{Checker, ExprId, ExprKind, ModuleTables};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AdmissionStop {
@@ -106,7 +108,7 @@ fn module() -> ast::Module {
 #[test]
 fn bound_obligation_admits_its_record_and_reason_exactly_once() {
     let budget = AdmissionBudget::new();
-    let ty = super::super::materialize::int_type(&budget).unwrap();
+    let ty = crate::check::infer::materialize::int_type(&budget).unwrap();
     let mut obligations = Obligations::default();
     let mut capacity = 0;
     obligations
@@ -191,7 +193,7 @@ fn bound_obligation_admission_stops_leave_the_target_empty_and_usage_frozen() {
             AdmissionStop::Panic,
         ] {
             let budget = AdmissionBudget::new();
-            let ty = super::super::materialize::int_type(&budget).unwrap();
+            let ty = crate::check::infer::materialize::int_type(&budget).unwrap();
             budget.arm(boundary, stop);
             let mut obligations = Obligations::default();
             let mut capacity = 0;
@@ -244,7 +246,7 @@ fn obligation_settlement_retires_only_the_owned_suffix() {
     let mut capacity = 0;
     value
         .push_discarded(
-            super::super::materialize::int_type(&setup).unwrap(),
+            crate::check::infer::materialize::int_type(&setup).unwrap(),
             Span::new(0, 1),
             &setup,
             &mut capacity,
@@ -253,7 +255,7 @@ fn obligation_settlement_retires_only_the_owned_suffix() {
     let saved = Appended::save(&mut value);
     value
         .push_bound(
-            super::super::materialize::bool_type(&setup).unwrap(),
+            crate::check::infer::materialize::bool_type(&setup).unwrap(),
             Span::new(1, 2),
             Trait::Copy,
             "ordinary bound",
@@ -263,7 +265,7 @@ fn obligation_settlement_retires_only_the_owned_suffix() {
         .unwrap();
     value
         .push_interpolation(
-            super::super::materialize::int_type(&setup).unwrap(),
+            crate::check::infer::materialize::int_type(&setup).unwrap(),
             Span::new(2, 3),
             None,
             &setup,
@@ -305,17 +307,17 @@ fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
     let second_storage = TableStorage::default();
     let call_tables = ModuleTables::default();
     let make = |tables, storage| {
-        let mut checker = Checker::new(
-            &control,
-            &checked.world,
-            checked.entry,
+        let mut checker = Checker::new(CheckerInput {
+            budget: &control,
+            world: &checked.world,
+            module_id: checked.entry,
             ast,
-            &checked.const_tys,
+            const_tys: &checked.const_tys,
             tables,
-            storage,
-            vec![],
-            vec![],
-        )
+            table_storage: storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(main.body, Ty::unit(), false).unwrap();
         for (index, requirement) in [
@@ -343,7 +345,7 @@ fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
     let mut call = make(call_tables, &second_storage);
     let prefix = call.obligations.0.clone();
     assert_eq!(prefix.len(), 5);
-    let super::super::Resolved::Value(value_name, value_ty) =
+    let crate::check::infer::Resolved::Value(value_name, value_ty) =
         value.resolve_name("bounded").unwrap()
     else {
         panic!("generic function value")
@@ -361,7 +363,7 @@ fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
         .collect();
     assert_eq!(&value.obligations.0[..prefix.len()], &prefix[..]);
     assert_eq!(&value.obligations.0[prefix.len()..], &expected_bounds);
-    let super::super::Resolved::Value(call_name, call_ty) =
+    let crate::check::infer::Resolved::Value(call_name, call_ty) =
         call.resolve_call_name("bounded").unwrap()
     else {
         panic!("generic call target")
@@ -418,22 +420,22 @@ fn inferred_inputs_record_the_same_requirements_when_probed_and_committed() {
         let second_storage = TableStorage::default();
         let fresh_tables = ModuleTables::default();
         let make = |tables, storage| {
-            let mut checker = Checker::new(
-                &control,
-                &checked.world,
-                checked.entry,
+            let mut checker = Checker::new(CheckerInput {
+                budget: &control,
+                world: &checked.world,
+                module_id: checked.entry,
                 ast,
-                &checked.const_tys,
+                const_tys: &checked.const_tys,
                 tables,
-                storage,
-                vec![],
-                vec![],
-            )
+                table_storage: storage,
+                generic_names: vec![],
+                param_bounds: vec![],
+            })
             .unwrap();
             checker.push_body(main.body, Ty::unit(), false).unwrap();
             checker
         };
-        let infer = |checker: &mut Checker<'_>| -> super::super::CheckResult<()> {
+        let infer = |checker: &mut Checker<'_>| -> crate::check::infer::CheckResult<()> {
             checker.infer_expr(value, None)?;
             assert!(checker.obligations.len() > 0, "{expression}");
             Ok(())
@@ -588,22 +590,22 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
         let second_storage = TableStorage::default();
         let fresh_tables = ModuleTables::default();
         let make = |tables, storage| {
-            let mut checker = Checker::new(
-                &control,
-                &world,
-                ModuleId(0),
-                &ast,
-                &[],
+            let mut checker = Checker::new(CheckerInput {
+                budget: &control,
+                world: &world,
+                module_id: ModuleId(0),
+                ast: &ast,
+                const_tys: &[],
                 tables,
-                storage,
-                vec!["T".into()],
-                vec![traits::close(bounds.iter().copied())],
-            )
+                table_storage: storage,
+                generic_names: vec!["T".into()],
+                param_bounds: vec![traits::close(bounds.iter().copied())],
+            })
             .unwrap();
             checker.push_body(ExprId(0), Ty::unit(), false).unwrap();
             checker
         };
-        let register = |checker: &mut Checker<'_>| -> super::super::CheckResult<()> {
+        let register = |checker: &mut Checker<'_>| -> crate::check::infer::CheckResult<()> {
             let deferred = checker.fresh()?;
             checker
                 .push_obligation(deferred.clone(), span, requirement.clone())
@@ -642,7 +644,7 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
 
 #[test]
 fn a_probe_checks_its_own_obligations_and_restores_inferred_types() {
-    super::super::tests::with_pair(|checker, fresh| {
+    crate::check::infer::tests::with_pair(|checker, fresh| {
         for current in [&mut *checker, &mut *fresh] {
             current
                 .push_obligation(Ty::Float, Span::new(1, 3), Requirement::MapKey)
@@ -684,17 +686,17 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
     let tables = ModuleTables::default();
     let control = CompilerControl::new(CompilerProfile::default());
     let storage = TableStorage::default();
-    let mut checker = Checker::new(
-        &control,
-        &world,
-        ModuleId(0),
-        &ast,
-        &[],
+    let mut checker = Checker::new(CheckerInput {
+        budget: &control,
+        world: &world,
+        module_id: ModuleId(0),
+        ast: &ast,
+        const_tys: &[],
         tables,
-        &storage,
-        vec![],
-        vec![],
-    )
+        table_storage: &storage,
+        generic_names: vec![],
+        param_bounds: vec![],
+    })
     .unwrap();
     checker.push_hole(ExprId(1), Ty::Int).unwrap();
     let fresh = checker.fresh().unwrap();
@@ -760,7 +762,7 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
 
 #[test]
 fn missing_and_potential_inputs_keep_their_existing_precedence() {
-    super::super::tests::with_pair(|checker, fresh| {
+    crate::check::infer::tests::with_pair(|checker, fresh| {
         let outcome = checker
             .probe_call(|candidate| {
                 candidate.probes.potential(candidate.budget)?;

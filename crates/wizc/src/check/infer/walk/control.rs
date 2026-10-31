@@ -1,7 +1,13 @@
-use crate::check::infer::obligations::Operator;
+use crate::ast::{self, BinOp, ExprId, ExprKind, PatId};
+use crate::check::exhaust;
+use crate::check::infer::obligations::{self, Operator};
+use crate::check::infer::{CheckResult, Checker, finalize, materialize, rejected};
 use crate::check::transaction::retire;
+use crate::check::types::Ty;
+use crate::compiler_control::materialize::{format_text, reserve_vec};
+use crate::span::Span;
 
-use super::*;
+use super::Walk;
 
 impl<'budget> Walk<'budget> {
     pub(super) fn block(
@@ -21,19 +27,19 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    pub(in super::super) fn statement(&mut self, stmt: ast::Stmt) -> CheckResult<()> {
+    pub(in crate::check::infer) fn statement(&mut self, statement: ast::Stmt) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            match stmt.kind {
+            match statement.kind {
                 ast::StmtKind::Let {
                     mutable,
                     target,
                     ty,
                     value,
                 } => {
-                    walk.let_statement(checker, mutable, target, ty, value, stmt.span)?;
+                    walk.let_statement(checker, mutable, target, ty, value, statement.span)?;
                 }
                 ast::StmtKind::Assign { target, op, value } => {
-                    walk.assign_statement(target, op, value, stmt.span)?;
+                    walk.assign_statement(target, op, value, statement.span)?;
                 }
                 ast::StmtKind::Expr(expr) => {
                     walk.expr_statement(expr)?;
@@ -117,13 +123,19 @@ impl<'budget> Walk<'budget> {
             };
             let span = checker.ast.expr(expr).span;
 
-            let expected_sig = expected.as_ref().map(|e| checker.shallow(e)).transpose()?;
+            let expected_sig = expected
+                .as_ref()
+                .map(|ty| checker.shallow(ty))
+                .transpose()?;
             let (expected_params, expected_ret) = match &expected_sig {
-                Some(Ty::Fn(ps, r, _)) => (Some(checker.copy_tys(ps)?), Some(checker.copy_ty(r)?)),
+                Some(Ty::Fn(param_types, ret_type, _)) => (
+                    Some(checker.copy_tys(param_types)?),
+                    Some(checker.copy_ty(ret_type)?),
+                ),
                 _ => (None, None),
             };
-            if let Some(ps) = &expected_params
-                && ps.len() != params.len()
+            if let Some(expected_params) = &expected_params
+                && expected_params.len() != params.len()
             {
                 checker.error_with("arity", span, |budget| {
                     budget.work(2)?;
@@ -133,24 +145,19 @@ impl<'budget> Walk<'budget> {
                             "this closure takes {} parameter{}, but {} expected here",
                             params.len(),
                             if params.len() == 1 { "" } else { "s" },
-                            ps.len()
+                            expected_params.len()
                         ),
                     )
                 })?;
             }
 
             let mut param_tys = Vec::new();
-            crate::compiler_control::materialize::reserve_vec(
-                checker.budget,
-                &mut param_tys,
-                &mut 0,
-                params.len(),
-            )?;
-            for (i, param) in params.iter().enumerate() {
+            reserve_vec(checker.budget, &mut param_tys, &mut 0, params.len())?;
+            for (index, param) in params.iter().enumerate() {
                 checker.budget.work(1)?;
                 let ty = match param.ty {
                     Some(ty) => checker.lower_type(ty)?,
-                    None => match expected_params.as_ref().and_then(|types| types.get(i)) {
+                    None => match expected_params.as_ref().and_then(|types| types.get(index)) {
                         Some(ty) => checker.copy_ty(ty)?,
                         None => checker.fresh()?,
                     },
@@ -158,7 +165,7 @@ impl<'budget> Walk<'budget> {
                 param_tys.push(ty);
             }
             let ret_ty = match ret {
-                Some(t) => checker.lower_type(t)?,
+                Some(ty) => checker.lower_type(ty)?,
                 None => match expected_ret {
                     Some(ty) => ty,
                     None => checker.fresh()?,
@@ -170,11 +177,10 @@ impl<'budget> Walk<'budget> {
             let roots = materialize::sequence(checker.budget, &param_tys, |ty| {
                 checker.reserve_param(false, checker.copy_ty(ty)?)
             })?;
-            for ((p, ty), root) in params.iter().zip(&param_tys).zip(roots) {
-                checker.bind_binder_pattern(p.pattern, ty, false, true, Some(root))?;
+            for ((param, ty), root) in params.iter().zip(&param_tys).zip(roots) {
+                checker.bind_binder_pattern(param.pattern, ty, false, true, Some(root))?;
             }
-            // A closure body is its own place to run: the scopes around where it
-            // was written say nothing about where it is called.
+            // The scopes around where a closure is written say nothing about where it is called.
             let outer_scopes = std::mem::take(&mut checker.scope_depth);
             walk.next(move |checker, walk| {
                 let body_ty = walk.take()?;
@@ -204,7 +210,7 @@ impl<'budget> Walk<'budget> {
         expected: Option<Ty>,
         diverged: bool,
     ) -> CheckResult<()> {
-        if let Some(stmt) = stmts.next() {
+        if let Some(statement) = stmts.next() {
             self.next(move |checker, walk| {
                 let ty = walk.take()?;
                 let diverged = diverged || matches!(checker.shallow(&ty)?, Ty::Never);
@@ -212,7 +218,7 @@ impl<'budget> Walk<'budget> {
 
                 Ok(())
             })?;
-            self.statement(stmt)?;
+            self.statement(statement)?;
         } else if let Some(tail) = tail {
             self.infer(tail, expected)?;
         } else {
@@ -404,8 +410,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// `first` is the first arm's body once it has been checked. An `if let`
-    /// arm takes the `if` messages, and a `while let` body is a loop body.
+    /// `first` is the first arm's body once checked; an `if let` arm takes the `if` messages.
     fn match_arms(
         &mut self,
         mut arms: std::vec::IntoIter<ast::MatchArm>,
@@ -508,8 +513,7 @@ impl<'budget> Walk<'budget> {
 }
 
 impl Checker<'_> {
-    /// A loop body's tail value is discarded every pass, so it must be a
-    /// value that may be dropped silently.
+    /// A loop body's tail value is discarded every pass.
     fn discard_loop_body(&mut self, body: ExprId, ty: Ty) -> CheckResult<()> {
         if let ExprKind::Block(block) = &self.ast.expr(body).kind
             && let Some(tail) = block.tail

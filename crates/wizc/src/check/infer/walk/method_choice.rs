@@ -1,8 +1,15 @@
+use crate::ast::ExprId;
+use crate::check::CallTarget;
+use crate::check::infer::probes::ProbeOutcome;
+use crate::check::infer::{CheckResult, Checker, MethodReceiver, MethodSyntax, materialize};
+use crate::check::types::Ty;
 use crate::compiler_control::diagnostics::{new_edits, push_edit, push_fixit};
-use crate::compiler_control::materialize::{append_format, append_text};
+use crate::compiler_control::materialize::{append_format, append_text, copy_text};
+use crate::diagnostics::{Applicability, Diagnostic, Severity};
+use crate::span::Span;
 
+use super::Walk;
 use super::methods::{Method, MethodInput};
-use super::*;
 
 impl<'budget> Walk<'budget> {
     pub(super) fn method_choice(
@@ -44,10 +51,7 @@ impl<'budget> Walk<'budget> {
         state.candidates = candidates;
         self.method_fallback(
             state.probe(checker.budget, checker.copy_ty(&state.recv_ty)?)?,
-            crate::compiler_control::materialize::copy_text(
-                checker.budget,
-                &state.input.name.text,
-            )?,
+            copy_text(checker.budget, &state.input.name.text)?,
             checker.copy_ty(&state.recv_ty)?,
             materialize::sequence(checker.budget, &state.candidates, |target| Ok(*target))?,
             move |checker, walk, shadowed| {

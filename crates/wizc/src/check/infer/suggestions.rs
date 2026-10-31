@@ -1,7 +1,7 @@
 use crate::check::transaction::retire::{
     self, FixedRetirement, Publication, Retirement, TransferredVec, prepare_transfer,
 };
-use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::compiler_control::{CompilerError, logical_capacity_growth};
 use crate::db::phase::scan::character;
 
@@ -130,9 +130,7 @@ pub(super) fn near_in(
     candidate: &str,
     written: &str,
 ) -> CheckResult<Option<usize>> {
-    if crate::compiler_control::materialize::text_eq(budget, candidate, written)?
-        || written.len() <= 2
-    {
+    if text_eq(budget, candidate, written)? || written.len() <= 2 {
         return Ok(None);
     }
     budget.poll()?;

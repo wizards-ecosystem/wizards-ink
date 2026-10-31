@@ -12,8 +12,13 @@ mod probes;
 
 pub(super) use expressions::numeric_literal;
 
+use crate::ast::{ExprId, ExprKind};
+use crate::check::types::Ty;
+use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::span::Span;
+
 use super::transactions::Transaction;
-use super::*;
+use super::{CheckResult, Checker};
 
 type Action<'checker> =
     Box<dyn FnOnce(&mut Checker<'checker>, &mut Walk<'checker>) -> CheckResult<()> + 'checker>;
@@ -126,7 +131,10 @@ impl<'budget> Walk<'budget> {
             crate::stack_profile::sample("check.infer");
             action(running.checker, &mut running.walk)?;
         }
-        assert!(running.walk.transactions.is_empty());
+        assert!(
+            running.walk.transactions.is_empty(),
+            "a walk that ended inside a transaction"
+        );
         finish(&mut running.walk)
     }
 

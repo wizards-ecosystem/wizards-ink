@@ -1,4 +1,10 @@
-use super::*;
+use crate::ast::PatId;
+use crate::check::infer::CheckResult;
+use crate::check::types::Ty;
+use crate::compiler_control::materialize::{Budget, copy_text, format_text, text_eq};
+use crate::span::Span;
+
+use super::{Patterns, Shared, Step, push};
 
 struct NamedBinding {
     name: String,

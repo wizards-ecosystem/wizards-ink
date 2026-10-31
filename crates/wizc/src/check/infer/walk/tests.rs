@@ -2,9 +2,13 @@ use super::*;
 
 use std::rc::Rc;
 
+use crate::ast::{self, PatId};
+use crate::check::infer::resources::{self, TableStorage};
+use crate::check::infer::tests::{append_expr, mutate, with_pair};
+use crate::check::infer::{CallReceiver, CheckerInput};
+use crate::check::world::World;
+use crate::check::{CallTarget, ModuleTables, PatRes};
 use crate::compiler_control::{CompilerControl, CompilerProfile};
-
-use super::super::tests::{append_expr, mutate, with_pair};
 
 fn nested_probe(walk: &mut Walk<'_>, depth: usize) {
     if depth == 0 {
@@ -172,17 +176,17 @@ fn body_inference_retains_shared_terms_until_final_tables() {
         .body;
     let budget = CompilerControl::new(CompilerProfile::default());
     let storage = TableStorage::default();
-    let mut checker = Checker::new(
-        &budget,
-        &checked.world,
-        checked.entry,
-        &module.lowered.module,
-        &checked.const_tys,
-        ModuleTables::default(),
-        &storage,
-        vec![],
-        vec![],
-    )
+    let mut checker = Checker::new(CheckerInput {
+        budget: &budget,
+        world: &checked.world,
+        module_id: checked.entry,
+        ast: &module.lowered.module,
+        const_tys: &checked.const_tys,
+        tables: ModuleTables::default(),
+        table_storage: &storage,
+        generic_names: vec![],
+        param_bounds: vec![],
+    })
     .unwrap();
     checker.push_body(root, Ty::unit(), false).unwrap();
     checker.infer_expr(root, None).unwrap();
@@ -307,17 +311,17 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
         let budget = CompilerControl::new(CompilerProfile::default());
         let table_storage = TableStorage::default();
         let tables = ModuleTables::default();
-        let mut checker = Checker::new(
-            &budget,
-            &checked.world,
-            checked.entry,
-            &ast,
-            &checked.const_tys,
+        let mut checker = Checker::new(CheckerInput {
+            budget: &budget,
+            world: &checked.world,
+            module_id: checked.entry,
+            ast: &ast,
+            const_tys: &checked.const_tys,
             tables,
-            &table_storage,
-            vec![],
-            vec![],
-        )
+            table_storage: &table_storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(root, Ty::unit(), false).unwrap();
         let ty = checker.infer_expr(root, None).unwrap();
@@ -359,17 +363,17 @@ fn deep_pattern_alternatives_share_bindings_and_marked_paths_keep_order() {
         let budget = CompilerControl::new(CompilerProfile::default());
         let table_storage = TableStorage::default();
         let tables = ModuleTables::default();
-        let mut checker = Checker::new(
-            &budget,
-            &world,
-            module,
-            &ast,
-            &[],
+        let mut checker = Checker::new(CheckerInput {
+            budget: &budget,
+            world: &world,
+            module_id: module,
+            ast: &ast,
+            const_tys: &[],
             tables,
-            &table_storage,
-            vec![],
-            vec![],
-        )
+            table_storage: &table_storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(body, Ty::Int, false).unwrap();
         checker.bind_pattern(root, &Ty::Int, None).unwrap();
@@ -449,17 +453,17 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
         let budget = CompilerControl::new(CompilerProfile::default());
         let table_storage = TableStorage::default();
         let tables = ModuleTables::default();
-        let mut checker = Checker::new(
-            &budget,
-            &checked.world,
-            checked.entry,
-            &ast,
-            &checked.const_tys,
+        let mut checker = Checker::new(CheckerInput {
+            budget: &budget,
+            world: &checked.world,
+            module_id: checked.entry,
+            ast: &ast,
+            const_tys: &checked.const_tys,
             tables,
-            &table_storage,
-            vec![],
-            vec![],
-        )
+            table_storage: &table_storage,
+            generic_names: vec![],
+            param_bounds: vec![],
+        })
         .unwrap();
         checker.push_body(root, Ty::Int, false).unwrap();
         checker
@@ -558,17 +562,17 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
             } else {
                 &fresh_storage
             };
-            let mut checker = Checker::new(
+            let mut checker = Checker::new(CheckerInput {
                 budget,
-                &checked.world,
-                checked.entry,
+                world: &checked.world,
+                module_id: checked.entry,
                 ast,
-                &checked.const_tys,
+                const_tys: &checked.const_tys,
                 tables,
                 table_storage,
-                vec![],
-                vec![],
-            )
+                generic_names: vec![],
+                param_bounds: vec![],
+            })
             .unwrap();
             checker.push_body(info.body, Ty::unit(), false).unwrap();
             checker.push_scope(ast.expr(info.body).span).unwrap();

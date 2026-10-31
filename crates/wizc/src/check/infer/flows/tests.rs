@@ -27,9 +27,6 @@ fn run(f: fn(Int) -> Int uses io) -> Int uses io {
 }
 ";
 
-/// Each function value that flows into a typed position records that
-/// position's row; one bound to a binding written without a row records
-/// a row left to inference.
 #[test]
 fn a_flowing_function_value_records_the_row_it_flows_into() {
     let modules = project::with_prelude(vec![
@@ -54,11 +51,6 @@ fn a_flowing_function_value_records_the_row_it_flows_into() {
     );
 }
 
-/// Checking a body whose function values flow and join, nested rows
-/// settled among it, has an exact bill and refuses a unit under on work
-/// or storage; and an error, a cancellation or a panic at any admission or
-/// poll stops it with that error or that panic, charging nothing after the
-/// stop.
 #[test]
 fn a_flowing_body_check_stops_cleanly_at_every_admission_and_poll() {
     let modules = project::with_prelude(vec![

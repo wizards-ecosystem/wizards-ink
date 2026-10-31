@@ -1,6 +1,15 @@
-use crate::compiler_control::materialize::{append_format, append_text};
+use crate::ast::{self, ExprId};
+use crate::check::infer::finalize::ordinal_in;
+use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, materialize};
+use crate::check::types::{BuiltinId, FnId, InterfaceId, Ty};
+use crate::check::world::Builtin;
+use crate::check::{ArgSource, CallRes, CallTarget};
+use crate::compiler_control::materialize::{
+    append_format, append_text, copy_text, format_text, reserve_vec, text_eq,
+};
+use crate::span::Span;
 
-use super::*;
+use super::Walk;
 
 struct ParamView {
     name: Option<String>,
@@ -40,7 +49,7 @@ struct ContextualReceiver {
 }
 
 impl Walk<'_> {
-    pub(in super::super) fn method_ufcs(
+    pub(in crate::check::infer) fn method_ufcs(
         &mut self,
         expr: ExprId,
         target: CallTarget,
@@ -82,7 +91,7 @@ impl Walk<'_> {
         Ok(())
     }
 
-    pub(in super::super) fn function_call(
+    pub(in crate::check::infer) fn function_call(
         &mut self,
         expr: ExprId,
         target: CallTarget,
@@ -257,11 +266,10 @@ impl Walk<'_> {
             } = state;
             let sources = checker.argument_sources(&params, &filled, span)?;
 
-            // Only an `inout` receiver is storage the call takes; a receiver by
-            // value is an ordinary read like any other argument.
+            // Only an `inout` receiver is storage the call takes.
             let held_receiver = receiver
                 .as_ref()
-                .filter(|_| params.first().is_some_and(|p| p.inout))
+                .filter(|_| params.first().is_some_and(|param| param.inout))
                 .map(|receiver| match receiver {
                     CallReceiver::Known(expr, _) | CallReceiver::Contextual(expr) => *expr,
                 });
@@ -275,16 +283,14 @@ impl Walk<'_> {
                     args: sources,
                 },
             )?;
-            // How the call meets its callee's interface bounds is known once its
-            // types are final; until then its entry is empty.
+            // The entry stays empty until the call's types are final.
             if let CallTarget::Fn(id) = target
                 && !checker.world.fn_info(id).witnesses.is_empty()
             {
                 checker.insert_dictionaries(expr, Vec::new())?;
             }
             checker.push_call_type_args(expr, generic_args)?;
-            // A call result can be larger than its parts by more than a constant
-            // ([ADR-0121]), so the ceiling is charged where the growth happens.
+            // A call result can outgrow its parts by more than a constant ([ADR-0121]).
             walk.result(checker.bounded_type(ret, span, "this call's result")?)?;
 
             Ok(())
@@ -302,20 +308,15 @@ impl Checker<'_> {
         span: Span,
     ) -> CheckResult<Vec<ArgSource>> {
         let mut sources = Vec::new();
-        crate::compiler_control::materialize::reserve_vec(
-            self.budget,
-            &mut sources,
-            &mut 0,
-            params.len(),
-        )?;
-        for (i, (param, slot)) in params.iter().zip(filled).enumerate() {
+        reserve_vec(self.budget, &mut sources, &mut 0, params.len())?;
+        for (index, (param, slot)) in params.iter().zip(filled).enumerate() {
             self.budget.work(1)?;
             match slot {
                 Some(source) => sources.push(*source),
                 None => match param.default {
                     Some(default) => sources.push(ArgSource::Default(default)),
                     None => {
-                        self.missing_argument(param, i, span)?;
+                        self.missing_argument(param, index, span)?;
                         sources.push(ArgSource::Given(u32::MAX));
                     }
                 },
@@ -325,7 +326,7 @@ impl Checker<'_> {
         Ok(sources)
     }
 
-    fn missing_argument(&mut self, param: &ParamView, i: usize, span: Span) -> CheckResult<()> {
+    fn missing_argument(&mut self, param: &ParamView, index: usize, span: Span) -> CheckResult<()> {
         match &param.name {
             Some(name) => self.error(
                 "missing-arg",
@@ -333,7 +334,7 @@ impl Checker<'_> {
                 format_args!("missing argument `{name}`"),
             )?,
             None => {
-                let ordinal = ordinal_in(self.budget, i + 1)?;
+                let ordinal = ordinal_in(self.budget, index + 1)?;
                 let shown = self.show(&param.ty)?;
                 shown.retire_in(self.budget, |shown| {
                     self.error(
@@ -398,18 +399,18 @@ impl Checker<'_> {
                 self.push_interface_obligation(subject, args, witness.interface, span, &why);
             crate::check::transaction::retire::finish(self.budget, why, result)?;
         }
-        let params = materialize::sequence(self.budget, &info.params, |p| {
+        let params = materialize::sequence(self.budget, &info.params, |param| {
             self.budget.nodes(1)?;
             Ok(ParamView {
-                name: p
+                name: param
                     .label
                     .as_ref()
-                    .map(|name| crate::compiler_control::materialize::copy_text(self.budget, name))
+                    .map(|name| copy_text(self.budget, name))
                     .transpose()?,
-                inout: p.inout,
-                ty: self.instantiate_ty(&p.ty, &generic_args)?,
-                default: p.default,
-                nonescaping: p.nonescaping,
+                inout: param.inout,
+                ty: self.instantiate_ty(&param.ty, &generic_args)?,
+                default: param.default,
+                nonescaping: param.nonescaping,
             })
         })?;
         let ret = self.instantiate_ty(&info.ret, &generic_args)?;
@@ -427,10 +428,10 @@ impl Checker<'_> {
         expr: ExprId,
         span: Span,
     ) -> CheckResult<CallSignature> {
-        let sig = self.world.builtin(id);
+        let signature = self.world.builtin(id);
         let bounds = self.builtin_bounds(id)?;
-        let generic_args = self.instantiate_for_call(expr, &bounds, sig.name, span)?;
-        match sig.kind {
+        let generic_args = self.instantiate_for_call(expr, &bounds, signature.name, span)?;
+        match signature.kind {
             Builtin::MapNew => {
                 self.push_map_key_obligation(self.copy_ty(&generic_args[0])?, span)?
             }
@@ -440,27 +441,21 @@ impl Checker<'_> {
             _ => {}
         }
         let mut built = Vec::new();
-        crate::compiler_control::materialize::reserve_vec(
-            self.budget,
-            &mut built,
-            &mut 0,
-            sig.params.len(),
-        )?;
-        for (i, ty) in sig.params.iter().enumerate() {
+        reserve_vec(self.budget, &mut built, &mut 0, signature.params.len())?;
+        for (index, ty) in signature.params.iter().enumerate() {
             self.budget.work(1)?;
             self.budget.nodes(1)?;
             built.push(ParamView {
                 name: None,
-                inout: i == 0 && sig.first_inout,
+                inout: index == 0 && signature.first_inout,
                 ty: self.instantiate_ty(ty, &generic_args)?,
                 default: None,
-                // No builtin takes a closure; every one that looks like
-                // it does is the Wizzy prelude.
+                // No builtin takes a closure.
                 nonescaping: false,
             });
         }
         let params = built;
-        let ret = self.instantiate_ty(&sig.ret, &generic_args)?;
+        let ret = self.instantiate_ty(&signature.ret, &generic_args)?;
 
         Ok(CallSignature {
             params,
@@ -481,20 +476,18 @@ impl Checker<'_> {
         let generic_args = self.instantiate_for_call(expr, &[], &info.name, span)?;
         let substitution = self.requirement_substitution(bound)?;
         let built = (|| {
-            let views = materialize::sequence(self.budget, &info.params, |p| {
+            let views = materialize::sequence(self.budget, &info.params, |param| {
                 self.budget.nodes(1)?;
                 Ok(ParamView {
-                    name: p
+                    name: param
                         .label
                         .as_ref()
-                        .map(|name| {
-                            crate::compiler_control::materialize::copy_text(self.budget, name)
-                        })
+                        .map(|name| copy_text(self.budget, name))
                         .transpose()?,
-                    inout: p.inout,
-                    ty: self.instantiate_ty(&p.ty, &substitution)?,
+                    inout: param.inout,
+                    ty: self.instantiate_ty(&param.ty, &substitution)?,
                     default: None,
-                    nonescaping: p.nonescaping,
+                    nonescaping: param.nonescaping,
                 })
             })?;
             let ret = self.instantiate_ty(&info.ret, &substitution)?;
@@ -600,7 +593,7 @@ fn labeled_parameter(
     for (index, param) in params.iter().enumerate() {
         checker.budget.work(1)?;
         if let Some(name) = &param.name
-            && crate::compiler_control::materialize::text_eq(checker.budget, name, &label.text)?
+            && text_eq(checker.budget, name, &label.text)?
         {
             selected = Some(index);
             break;

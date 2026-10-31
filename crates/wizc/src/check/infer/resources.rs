@@ -6,10 +6,10 @@ use crate::check::transaction::retire::{
     prepare_diagnostic_batch, prepare_transfer, publish_optional_diagnostic,
 };
 use crate::check::transaction::{Journal, JournalStorage, MapStorage};
-use crate::check::types::UnifierStorage;
+use crate::check::types::{Unifier, UnifierStorage};
 use crate::compiler_control::materialize::{Budget, reserve_vec};
 
-use super::{BodyContext, CheckResult, ModuleTables, Probes, Unifier};
+use super::{BodyContext, CheckResult, ModuleTables, Probes};
 
 #[derive(Default)]
 pub(crate) struct TableStorage {

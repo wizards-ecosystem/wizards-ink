@@ -2,12 +2,20 @@ mod patterns;
 
 pub(super) use patterns::{copy_pat_args, copy_pat_kind};
 
-use crate::compiler_control::LOGICAL_SLOT_BYTES;
+use crate::ast::{self, ExprKind, StrPart};
+use crate::check::transaction::retire;
+use crate::check::types::{EnumId, Row, StructId, Ty};
+use crate::check::world::{UfcsCandidates, ValueDef, World};
+use crate::check::{ArgSource, CallTarget};
 use crate::compiler_control::allocation::prepare_box;
-use crate::compiler_control::materialize::{Prepaid, RetirementPermit, copy_text, reserve_vec};
+use crate::compiler_control::materialize::{
+    Budget, Prepaid, RetirementPermit, copy_text, reserve_vec,
+};
+use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 use crate::numeric::{FloatKind, IntKind};
 
-use super::*;
+use super::CheckResult;
+use super::probes::ProbeOutcome;
 
 pub(super) fn copy_value_def(budget: &dyn Budget, value: &ValueDef) -> CheckResult<ValueDef> {
     record(budget)?;
@@ -477,9 +485,7 @@ pub(super) fn task_of(budget: &dyn Budget, value: Ty) -> CheckResult<Ty> {
     Ok(owner.create(|| Ty::Task(value)).into_inner())
 }
 
-/// What a dictionary slot holds: a tuple of its conformance's index, then
-/// that conformance's own dictionaries. Only its first element is typed,
-/// because only the backends read past it.
+/// A dictionary slot, a tuple of its conformance's index and own dictionaries; only the first element is typed.
 pub(super) fn dictionary_type(budget: &dyn Budget) -> CheckResult<Ty> {
     let owner = type_owner(budget)?;
     let index = int_type(budget)?;

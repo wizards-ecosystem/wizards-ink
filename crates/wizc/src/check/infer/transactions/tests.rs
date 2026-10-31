@@ -1,6 +1,11 @@
 use super::*;
 
-use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile};
+use crate::ast;
+use crate::check::infer::{CheckerInput, resources};
+use crate::check::traits::{Trait, TraitSet};
+use crate::check::world::World;
+use crate::check::{ModuleId, ModuleTables};
+use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerProfile};
 
 #[test]
 fn a_late_snapshot_copy_refusal_leaves_all_journals_unopened() {
@@ -9,17 +14,17 @@ fn a_late_snapshot_copy_refusal_leaves_all_journals_unopened() {
     let tables = ModuleTables::default();
     let setup = CompilerControl::new(CompilerProfile::default());
     let storage = resources::TableStorage::default();
-    let checker = Checker::new(
-        &setup,
-        &world,
-        ModuleId(0),
-        &ast,
-        &[],
+    let checker = Checker::new(CheckerInput {
+        budget: &setup,
+        world: &world,
+        module_id: ModuleId(0),
+        ast: &ast,
+        const_tys: &[],
         tables,
-        &storage,
-        vec!["Name".to_owned()],
-        vec![TraitSet::from([Trait::Copy])],
-    )
+        table_storage: &storage,
+        generic_names: vec!["Name".to_owned()],
+        param_bounds: vec![TraitSet::from([Trait::Copy])],
+    })
     .unwrap();
     let budget = CompilerControl::new(
         CompilerLimits {
@@ -44,17 +49,17 @@ fn prepared_candidate_opens_all_owners_only_after_preparation_succeeds() {
     let tables = ModuleTables::default();
     let budget = CompilerControl::new(CompilerProfile::default());
     let storage = resources::TableStorage::default();
-    let mut checker = Checker::new(
-        &budget,
-        &world,
-        ModuleId(0),
-        &ast,
-        &[],
+    let mut checker = Checker::new(CheckerInput {
+        budget: &budget,
+        world: &world,
+        module_id: ModuleId(0),
+        ast: &ast,
+        const_tys: &[],
         tables,
-        &storage,
-        Vec::new(),
-        Vec::new(),
-    )
+        table_storage: &storage,
+        generic_names: Vec::new(),
+        param_bounds: Vec::new(),
+    })
     .unwrap();
     let prepared = PreparedTransaction::candidate_in(&mut checker, &budget).unwrap();
     checker.assert_settled();
@@ -82,17 +87,17 @@ fn abandoning_a_prepared_checkpoint_never_requires_rollback() {
     let tables = ModuleTables::default();
     let setup = CompilerControl::new(CompilerProfile::default());
     let storage = resources::TableStorage::default();
-    let checker = Checker::new(
-        &setup,
-        &world,
-        ModuleId(0),
-        &ast,
-        &[],
+    let checker = Checker::new(CheckerInput {
+        budget: &setup,
+        world: &world,
+        module_id: ModuleId(0),
+        ast: &ast,
+        const_tys: &[],
         tables,
-        &storage,
-        vec!["T".to_owned()],
-        Vec::new(),
-    )
+        table_storage: &storage,
+        generic_names: vec!["T".to_owned()],
+        param_bounds: Vec::new(),
+    })
     .unwrap();
     let budget = CompilerControl::new(CompilerProfile::default());
     let prepared = PreparedTransaction::prepare_in(&checker, &budget, true).unwrap();

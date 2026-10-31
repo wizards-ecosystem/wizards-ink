@@ -1,13 +1,20 @@
 mod alternatives;
 mod nominal;
 
+use std::collections::HashSet;
+
+use crate::ast::{self, PatId};
+use crate::check::PatRes;
 use crate::check::transaction::retire;
+use crate::check::types::{EnumId, StructId, Ty, display_prepaid_in};
 use crate::compiler_control::materialize::{
-    append_text, copy_text, format_text, reserve_set, reserve_vec, text_eq,
+    Budget, append_text, copy_text, format_text, reserve_set, reserve_vec, text_eq,
 };
 use crate::db::phase::scan::character;
+use crate::span::Span;
 
-use super::*;
+use super::finalize::plural_in;
+use super::{CheckResult, Checker, materialize};
 
 type Shared = Option<std::rc::Rc<Vec<(String, u32)>>>;
 
@@ -189,11 +196,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         Ok(())
     }
 
-    /// Binds every name a pattern introduces, with nothing known about it.
-    ///
-    /// Used where the value's type is already marked: the pattern cannot be
-    /// checked, but the names it writes are still in scope for the body, and
-    /// a body full of `cannot find x` is a cascade rather than a diagnosis.
+    /// Every name a pattern introduces, bound with nothing known about it, for a value whose type is already marked.
     fn mark_pattern(&mut self, pat: PatId, shared: Option<&[(String, u32)]>) -> CheckResult<()> {
         let mut pending = Vec::new();
         let mut capacity = 0;
@@ -216,11 +219,10 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                                 push(self.checker.budget, &mut pending, &mut capacity, arg.pat)?;
                             }
                         }
-                        // A bare lowercase path is a binding; a qualified one names
-                        // a variant, and binds nothing.
+                        // A bare lowercase path is a binding; a qualified one names a variant.
                         None if segments.len() == 1
                             && !character(self.checker.budget, &segments[0].text, 0)?
-                                .is_some_and(|c| c.is_ascii_uppercase()) =>
+                                .is_some_and(|first| first.is_ascii_uppercase()) =>
                         {
                             let budget = self.checker.budget;
                             let error = materialize::error_type(budget)?;
@@ -238,7 +240,9 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
     }
 
     #[cfg(test)]
-    fn current_scope_bindings(&self) -> CheckResult<Vec<(String, resources::ScopeBinding)>> {
+    fn current_scope_bindings(
+        &self,
+    ) -> CheckResult<Vec<(String, crate::check::infer::resources::ScopeBinding)>> {
         self.checker.budget.work(1)?;
         match self.checker.body().scopes.last() {
             Some(scope) => materialize::sequence(self.checker.budget, scope, |(name, slot)| {
@@ -346,8 +350,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                     let (lo, hi, inclusive) = (*lo, *hi, *inclusive);
                     let found = self.checker.int_literal(lo, Some(&expected), span)?;
                     let _ = self.checker.int_literal(hi, Some(&expected), span)?;
-                    // An out-of-range bound is the mistake, not the
-                    // emptiness it may also cause.
+                    // An out-of-range bound is reported in place of the emptiness it may cause.
                     let kind = found.int_kind().expect("an integer pattern type");
                     let empty = if inclusive { lo > hi } else { lo >= hi };
                     if empty && lo.fits(kind) && hi.fits(kind) {
@@ -629,7 +632,7 @@ impl Checker<'_> {
     #[cfg(test)]
     pub(super) fn current_scope_bindings(
         &mut self,
-    ) -> CheckResult<Vec<(String, resources::ScopeBinding)>> {
+    ) -> CheckResult<Vec<(String, crate::check::infer::resources::ScopeBinding)>> {
         Patterns::new(self, Mode::Match).current_scope_bindings()
     }
 }

@@ -1,14 +1,20 @@
-//! `try` across two error types: the propagated error converts through its
-//! one conformance to the prelude's `ConvertsTo`, called on the `Err` path
-//! only ([ADR-0158](../../../../../docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md)).
+//! `try` across two error types, converted through the prelude's `ConvertsTo`
+//! ([ADR-0158](../../../../../docs/decisions/0158-a-local-interface-argument-owns-its-conformance.md)).
 
+use crate::ast::ExprId;
 use crate::check::transaction::copy::{BeforeImage, record};
+use crate::check::transaction::retire;
 use crate::check::types::materialize::Controlled;
+use crate::check::types::{ConformanceId, Ty};
+use crate::check::world::{BoundScope, Entailment, Evidence};
+use crate::check::{ArgSource, CallRes, CallTarget};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, RetirementPermit, reserve_vec};
+use crate::span::Span;
 
-use super::*;
+use super::{CheckResult, Checker, materialize};
 
-/// A `try` whose error and enclosing error were not one type where it was
-/// written, settled once the body's types are final.
+/// A `try` whose error and enclosing error were not one type, settled once the body's types are final.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) struct PendingConversion {
     expr: ExprId,
@@ -48,9 +54,7 @@ impl BeforeImage for PendingConversion {
 }
 
 impl Checker<'_> {
-    /// `try` propagates `from` out of a body whose error type is `to`. Where
-    /// either is still unknown the two are one type, as they always were;
-    /// two known types are compared once the body's types are final.
+    /// `try` propagates `from` out of a body whose error type is `to`; a still unknown side unifies with the other.
     pub(super) fn propagate_error(
         &mut self,
         expr: ExprId,
@@ -86,9 +90,6 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Settles one pending `try`: the same type propagates directly, and two
-    /// types convert through exactly one conformance, recorded as the call
-    /// the `try` makes on its `Err` path.
     pub(super) fn settle_conversion(&mut self, pending: PendingConversion) -> CheckResult<()> {
         let result = (|| {
             let from = self.resolve(&pending.from)?;

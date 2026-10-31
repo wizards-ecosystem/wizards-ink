@@ -114,9 +114,9 @@ impl<'budget> Exclusivity<'budget> {
             held.push(path);
         }
         let mut output = TransferredVec::new(self.budget)?;
-        for (i, left) in held.iter().enumerate() {
+        for (index, left) in held.iter().enumerate() {
             self.budget.work(1)?;
-            for right in &held[i + 1..] {
+            for right in &held[index + 1..] {
                 self.budget.work(1)?;
                 if left.storage == right.storage && !disjoint(self.budget, &left.segs, &right.segs)?
                 {
@@ -183,8 +183,7 @@ impl<'budget> Exclusivity<'budget> {
         Ok(())
     }
 
-    /// Closures written in an ordinary argument: the only argument code that
-    /// can run after exclusive access begins.
+    /// Closures written in an ordinary argument, the only argument code that runs after exclusive access begins.
     fn closures(&self, expr: ExprId) -> CheckResult<Vec<ExprId>> {
         let mut found = Vec::new();
         let mut found_capacity = 0;

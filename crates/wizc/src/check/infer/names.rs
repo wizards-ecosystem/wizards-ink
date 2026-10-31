@@ -1,6 +1,10 @@
-use crate::compiler_control::materialize::text_eq;
+use crate::ast;
+use crate::check::NameRes;
+use crate::check::types::{FnId, Row};
+use crate::check::world::{TypeDef, ValueDef};
+use crate::compiler_control::materialize::{reserve_vec, text_eq};
 
-use super::*;
+use super::{CheckResult, Checker, Resolved, materialize};
 
 impl Checker<'_> {
     pub(super) fn resolve_name(&mut self, name: &str) -> CheckResult<Resolved> {
@@ -68,14 +72,14 @@ impl Checker<'_> {
             }
             ValueDef::Builtins(set) => {
                 if set.len() == 1 {
-                    let sig = world.builtin(set[0]);
+                    let signature = world.builtin(set[0]);
                     let bounds = self.builtin_bounds(set[0])?;
-                    let args = self.instantiate(&bounds, sig.name)?;
-                    let params = materialize::sequence(self.budget, &sig.params, |param| {
+                    let args = self.instantiate(&bounds, signature.name)?;
+                    let params = materialize::sequence(self.budget, &signature.params, |param| {
                         self.instantiate_ty(param, &args)
                     })?;
-                    let ret = self.instantiate_ty(&sig.ret, &args)?;
-                    let row = Row::Uses(world.builtin_row_in(self.budget, sig.kind)?);
+                    let ret = self.instantiate_ty(&signature.ret, &args)?;
+                    let row = Row::Uses(world.builtin_row_in(self.budget, signature.kind)?);
                     Resolved::Value(
                         NameRes::Builtin(set[0]),
                         self.function_type(params, ret, row)?,
@@ -194,7 +198,7 @@ impl Checker<'_> {
         }
         Ok(self
             .lookup_local(name)?
-            .map(|(res, ty, _, _)| Resolved::Value(res, ty)))
+            .map(|(resolution, ty, _, _)| Resolved::Value(resolution, ty)))
     }
 
     fn resolve_nonlocal_name(&mut self, name: &str) -> CheckResult<Resolved> {

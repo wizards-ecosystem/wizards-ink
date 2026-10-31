@@ -1,7 +1,23 @@
-use crate::check::transaction::retire::{self, Retirement, add, finish};
-use crate::compiler_control::materialize::{Prepaid, RetirementPermit, text_eq};
+use std::collections::HashSet;
 
-use super::*;
+use crate::ast::{ExprId, ExprKind};
+use crate::check::transaction::copy::BeforeImage;
+use crate::check::transaction::retire::{self, Retirement, add, finish};
+use crate::check::types::{PrepaidText, Ty, display_prepaid_in};
+use crate::check::{
+    Binding, BodyInfo, CaptureSource, ClosureInfo, MarkedName, NameRes, StorageRoot,
+};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{
+    Budget, Prepaid, RetirementPermit, copy_text, format_text, reserve_vec, text_eq,
+};
+use crate::diagnostics::Severity;
+use crate::span::Span;
+
+use super::resources::{self, ScopeBindings};
+use super::{
+    BodyContext, CaptureInfo, CaptureKey, CheckResult, Checker, LocalInfo, Mutability, materialize,
+};
 
 pub(super) type LocalLookup = (NameRes, Ty, bool, bool);
 
@@ -197,7 +213,7 @@ impl Checker<'_> {
             {
                 return Ok(());
             }
-            let span = tail.map_or(self.ast.expr(body).span, |t| self.ast.expr(t).span);
+            let span = tail.map_or(self.ast.expr(body).span, |tail| self.ast.expr(tail).span);
             self.push_discarded_obligation(self.copy_ty(body_ty)?, span)
         } else {
             self.flow_into(
@@ -618,7 +634,6 @@ impl Checker<'_> {
         self.push_bound_name(name, slot)
     }
 
-    /// Whether `name` is a local or a capture the current body can see.
     pub(super) fn binds_local(&self, name: &str) -> CheckResult<bool> {
         let top = self.bodies.len() - 1;
         for capture in &self.bodies[top].captures {
@@ -642,9 +657,7 @@ impl Checker<'_> {
         Ok(false)
     }
 
-    /// Gives the closure just pushed the enclosing function's dictionaries as
-    /// its first captures, so a call in it reaches dictionary `i` as capture
-    /// `i` however deep the closure is nested.
+    /// The closure just pushed takes the enclosing dictionaries as its first captures, in order.
     pub(super) fn capture_dictionaries(&mut self) -> CheckResult<()> {
         if self.recovery_boundary().is_some() {
             return Ok(());
@@ -749,10 +762,10 @@ impl Checker<'_> {
         for body in level + 1..=top {
             self.budget.work(1)?;
             let mut existing = None;
-            for (at, capture) in self.bodies[body].captures.iter().enumerate() {
+            for (index, capture) in self.bodies[body].captures.iter().enumerate() {
                 self.budget.work(1)?;
                 if capture.key.names(self.budget, name)? {
-                    existing = Some(at as u32);
+                    existing = Some(index as u32);
                     break;
                 }
             }
@@ -798,12 +811,12 @@ impl Checker<'_> {
         )))
     }
 
-    fn storage_root(&self, res: NameRes) -> CheckResult<Option<StorageRoot>> {
+    fn storage_root(&self, resolution: NameRes) -> CheckResult<Option<StorageRoot>> {
         self.budget.work(1)?;
         let Some(mut level) = self.bodies.len().checked_sub(1) else {
             return Ok(None);
         };
-        let mut source = match res {
+        let mut source = match resolution {
             NameRes::Local(slot) => CaptureSource::Local(slot),
             NameRes::Capture(index) => CaptureSource::Capture(index),
             _ => return Ok(None),

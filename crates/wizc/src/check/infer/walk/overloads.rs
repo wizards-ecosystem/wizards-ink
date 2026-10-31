@@ -1,5 +1,15 @@
+use crate::ast::{self, ExprId};
+use crate::check::infer::finalize::UnresolvedCall;
+use crate::check::infer::{CallReceiver, CheckResult, Checker, materialize};
+use crate::check::types::{BuiltinId, FnId, Ty};
+use crate::check::world::{ReceiverUse, UfcsSelection};
+use crate::check::{CallRes, CallTarget};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{copy_text, format_text, reserve_vec, text_eq};
+use crate::span::Span;
+
+use super::Walk;
 use super::probes::{CallInput, CandidateInput, ProbeReceiver, Scope};
-use super::*;
 
 struct Named {
     expr: ExprId,
@@ -21,7 +31,7 @@ struct Overload {
 }
 
 impl<'budget> Walk<'budget> {
-    pub(in super::super) fn overload(
+    pub(in crate::check::infer) fn overload(
         &mut self,
         expr: ExprId,
         name: String,
@@ -63,7 +73,7 @@ Ok(())
         Ok(())
     }
 
-    pub(in super::super) fn named_overload(
+    pub(in crate::check::infer) fn named_overload(
         &mut self,
         expr: ExprId,
         name: String,
@@ -82,7 +92,7 @@ Ok(())
                     for id in &set {
                         checker.budget.work(1)?;
                         if let Some(name) = checker.world.fn_info(*id).params.first().and_then(|param| param.label.as_deref())
-                            && crate::compiler_control::materialize::text_eq(checker.budget, name, &label.text)?
+                            && text_eq(checker.budget, name, &label.text)?
                         { fits = true; break; }
                     }
                     if fits {
@@ -161,7 +171,7 @@ Ok(())
                 ),
             };
             let name =
-                crate::compiler_control::materialize::copy_text(checker.budget, &state.name)?;
+                copy_text(checker.budget, &state.name)?;
             let found = if state.receiver.is_some() {
                 checker.world.ufcs_candidates_in(
                     checker.module_id,
@@ -305,12 +315,7 @@ Ok(())
                     .len()
                     .checked_add(1)
                     .ok_or_else(|| self.budget.overflow_error())?;
-                crate::compiler_control::materialize::reserve_vec(
-                    self.budget,
-                    &mut args,
-                    &mut capacity,
-                    required,
-                )?;
+                reserve_vec(self.budget, &mut args, &mut capacity, required)?;
                 args.push(materialize::copy_arg(self.budget, arg)?);
             }
         }
@@ -494,13 +499,15 @@ Ok(())
         first_ty: Ty,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
-        let sig = checker.world.builtin(id);
+        let signature = checker.world.builtin(id);
         let bounds = checker.builtin_bounds(id)?;
-        let generic_args = checker.instantiate_for_call(call.expr, &bounds, sig.name, call.span)?;
-        let params = materialize::instantiate_tys(checker.budget, &sig.params, &generic_args)?;
-        let ret = checker.instantiate_ty(&sig.ret, &generic_args)?;
+        let generic_args =
+            checker.instantiate_for_call(call.expr, &bounds, signature.name, call.span)?;
+        let params =
+            materialize::instantiate_tys(checker.budget, &signature.params, &generic_args)?;
+        let ret = checker.instantiate_ty(&signature.ret, &generic_args)?;
         let hints = checker.literal_var_hints(&ret, expected.as_ref())?;
-        if sig.first_inout {
+        if signature.first_inout {
             if let Some(arg) = call.args.first()
                 && !arg.by_ref
             {
@@ -601,7 +608,7 @@ impl Checker<'_> {
                     .first()
                     .and_then(|param| param.label.as_deref())
                 {
-                    crate::compiler_control::materialize::text_eq(self.budget, name, &label.text)?
+                    text_eq(self.budget, name, &label.text)?
                 } else {
                     false
                 }
@@ -613,12 +620,7 @@ impl Checker<'_> {
                     .len()
                     .checked_add(1)
                     .ok_or_else(|| self.budget.overflow_error())?;
-                crate::compiler_control::materialize::reserve_vec(
-                    self.budget,
-                    &mut label_fits,
-                    &mut capacity,
-                    required,
-                )?;
+                reserve_vec(self.budget, &mut label_fits, &mut capacity, required)?;
                 label_fits.push(id);
             }
         }

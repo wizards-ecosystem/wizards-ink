@@ -1,7 +1,14 @@
+use crate::ast::{self, BinOp, ExprId, ExprKind, StrPart, UnOp};
+use crate::check::infer::finalize::const_allowed;
 use crate::check::infer::obligations::Operator;
+use crate::check::infer::{CheckResult, Checker, MethodSyntax, materialize};
+use crate::check::traits::Trait;
 use crate::check::transaction::retire;
+use crate::check::types::Ty;
+use crate::compiler_control::materialize::reserve_vec;
+use crate::span::Span;
 
-use super::*;
+use super::Walk;
 
 impl<'budget> Walk<'budget> {
     pub(super) fn expression(
@@ -359,8 +366,8 @@ impl<'budget> Walk<'budget> {
         }
         let otherwise = if op == BinOp::OrElse {
             let inner = checker.fresh()?;
-            let opt = checker.option_of(checker.copy_ty(&inner)?)?;
-            Some((inner, opt))
+            let option = checker.option_of(checker.copy_ty(&inner)?)?;
+            Some((inner, option))
         } else {
             None
         };
@@ -378,10 +385,10 @@ impl<'budget> Walk<'budget> {
                     None
                 }
                 BinOp::OrElse => {
-                    let (inner, opt) = otherwise.as_ref().expect("coalescing types");
+                    let (inner, option) = otherwise.as_ref().expect("coalescing types");
                     checker.unify_at(
                         left.as_ref().expect("a left operand"),
-                        opt,
+                        option,
                         checker.ast.expr(lhs).span,
                         "`??` unwraps an Option, and this",
                     )?;
@@ -422,9 +429,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// Every operand is expected to have the first one's type, and that type
-    /// needs the total order once, after the last operand is known. A literal
-    /// first operand takes the second operand's type, as in [`Self::binary`].
+    /// Every operand is expected to have the first one's type; a literal first operand takes the second's.
     fn chain(
         &mut self,
         checker: &mut Checker<'budget>,
@@ -612,10 +617,10 @@ impl<'budget> Walk<'budget> {
         elems: Vec<ExprId>,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
-        let elem = checker.fresh()?;
-        let ty = checker.list_of(checker.copy_ty(&elem)?)?;
-        if let Some(exp) = expected {
-            checker.unify_compatible(&ty, &exp)?;
+        let element = checker.fresh()?;
+        let ty = checker.list_of(checker.copy_ty(&element)?)?;
+        if let Some(expected_ty) = expected {
+            checker.unify_compatible(&ty, &expected_ty)?;
         }
         self.next(move |_, walk| {
             walk.result(ty)?;
@@ -623,7 +628,7 @@ impl<'budget> Walk<'budget> {
         })?;
         for expr in elems.into_iter().rev() {
             self.discard()?;
-            self.infer(expr, Some(checker.copy_ty(&elem)?))?;
+            self.infer(expr, Some(checker.copy_ty(&element)?))?;
         }
 
         Ok(())
@@ -639,8 +644,8 @@ impl<'budget> Walk<'budget> {
         let key = checker.fresh()?;
         let value = checker.fresh()?;
         let ty = checker.map_of(checker.copy_ty(&key)?, checker.copy_ty(&value)?)?;
-        if let Some(exp) = expected {
-            checker.unify_compatible(&ty, &exp)?;
+        if let Some(expected_ty) = expected {
+            checker.unify_compatible(&ty, &expected_ty)?;
         }
         let written = !entries.is_empty();
         let result_key = checker.copy_ty(&key)?;
@@ -652,11 +657,11 @@ impl<'budget> Walk<'budget> {
 
             Ok(())
         })?;
-        for (k, v) in entries.into_iter().rev() {
+        for (key_expr, value_expr) in entries.into_iter().rev() {
             self.discard()?;
-            self.infer(v, Some(checker.copy_ty(&value)?))?;
+            self.infer(value_expr, Some(checker.copy_ty(&value)?))?;
             self.discard()?;
-            self.infer(k, Some(checker.copy_ty(&key)?))?;
+            self.infer(key_expr, Some(checker.copy_ty(&key)?))?;
         }
 
         Ok(())
@@ -668,16 +673,11 @@ impl<'budget> Walk<'budget> {
         elems: Vec<ExprId>,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
-        let expects = match &mut expected.map(|e| checker.shallow(&e)).transpose()? {
-            Some(Ty::Tuple(exps)) if exps.len() == elems.len() => {
+        let expects = match &mut expected.map(|ty| checker.shallow(&ty)).transpose()? {
+            Some(Ty::Tuple(parts)) if parts.len() == elems.len() => {
                 let mut output = Vec::new();
-                crate::compiler_control::materialize::reserve_vec(
-                    checker.budget,
-                    &mut output,
-                    &mut 0,
-                    exps.len(),
-                )?;
-                for value in std::mem::take(exps) {
+                reserve_vec(checker.budget, &mut output, &mut 0, parts.len())?;
+                for value in std::mem::take(parts) {
                     checker.budget.work(1)?;
                     output.push(Some(value));
                 }
@@ -699,9 +699,7 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
-    /// `0xFF & b`: a literal on the left takes the right operand's domain, so
-    /// the right is checked first. A mismatch is still reported on the right,
-    /// where checking left to right reports it.
+    /// `0xFF & b`: a literal on the left takes the right operand's domain, so the right is checked first.
     fn literal_left(
         &mut self,
         op: BinOp,

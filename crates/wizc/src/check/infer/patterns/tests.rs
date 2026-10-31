@@ -1,6 +1,10 @@
 use super::*;
 
+use crate::ast::{ExprId, ExprKind};
+use crate::check::ModuleTables;
 use crate::check::infer::transactions::InferenceTxn;
+use crate::check::infer::{CheckerInput, resources};
+use crate::check::world::World;
 
 fn module() -> ast::Module {
     let mut ast = ast::Module::default();
@@ -40,31 +44,31 @@ fn with_pair(ast: ast::Module, test: impl FnOnce(&mut Checker<'_>, &mut Checker<
     let control = crate::compiler_control::CompilerControl::new(
         crate::compiler_control::CompilerProfile::default(),
     );
-    let left_storage = super::super::resources::TableStorage::default();
-    let right_storage = super::super::resources::TableStorage::default();
-    let mut left = Checker::new(
-        &control,
-        &world,
-        module,
-        &ast,
-        &[],
-        ModuleTables::default(),
-        &left_storage,
-        vec![],
-        vec![],
-    )
+    let left_storage = crate::check::infer::resources::TableStorage::default();
+    let right_storage = crate::check::infer::resources::TableStorage::default();
+    let mut left = Checker::new(CheckerInput {
+        budget: &control,
+        world: &world,
+        module_id: module,
+        ast: &ast,
+        const_tys: &[],
+        tables: ModuleTables::default(),
+        table_storage: &left_storage,
+        generic_names: vec![],
+        param_bounds: vec![],
+    })
     .unwrap();
-    let mut right = Checker::new(
-        &control,
-        &world,
-        module,
-        &ast,
-        &[],
-        ModuleTables::default(),
-        &right_storage,
-        vec![],
-        vec![],
-    )
+    let mut right = Checker::new(CheckerInput {
+        budget: &control,
+        world: &world,
+        module_id: module,
+        ast: &ast,
+        const_tys: &[],
+        tables: ModuleTables::default(),
+        table_storage: &right_storage,
+        generic_names: vec![],
+        param_bounds: vec![],
+    })
     .unwrap();
     left.push_body(ExprId(0), Ty::Int, false).unwrap();
     right.push_body(ExprId(0), Ty::Int, false).unwrap();

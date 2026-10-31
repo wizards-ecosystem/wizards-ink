@@ -1,19 +1,17 @@
 //! Function values flowing into typed positions
 //! ([ADR-0037](../../../../../docs/decisions/0037-surface-forks.md) section 4).
-//!
-//! A row is a set beside a type, and a smaller row flows where a larger one is
-//! expected. A function value's type is copied at the flow with fresh rows:
-//! its own row becomes the position's, which the effect checker holds its
-//! authority to, and each row nested in its parameters and result is held to
-//! the expected type's once the body's types are final, contravariantly in a
-//! parameter and covariantly in a result.
 
+use crate::ast::ExprId;
 use crate::check::transaction::copy::{BeforeImage, record};
+use crate::check::transaction::retire;
+use crate::check::types::{Row, Ty};
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::{Budget, reserve_vec};
+use crate::span::Span;
 
-use super::*;
+use super::{CheckResult, Checker, finalize, materialize};
 
-/// The row of the position a function value flows into, beside the value's
-/// own row.
+/// The row of the position a function value flows into, beside the value's own row.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct PendingFlow {
     expr: ExprId,
@@ -38,8 +36,7 @@ impl BeforeImage for PendingFlow {
     }
 }
 
-/// A row nested in a flowing function's type, beside the row it was copied
-/// to. `widens` when the copy may hold more than the original: in a result.
+/// A row nested in a flowing function's type; `widens` when the copy may hold more than the original.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) struct PendingRowCheck {
     span: Span,
@@ -75,8 +72,6 @@ enum Step {
 }
 
 impl Checker<'_> {
-    /// Unifies `found`, the type of `expr`, with `expected`, where a function
-    /// value's rows may be smaller than the position's.
     pub(super) fn flow_into(
         &mut self,
         expr: ExprId,
@@ -92,9 +87,7 @@ impl Checker<'_> {
         retire::finish(self.budget, copied, result)
     }
 
-    /// The type a binding written without an annotation takes from `found`,
-    /// the type of `expr`: a function value's rows are the binding's own to
-    /// infer, so a later value may reach further.
+    /// The type an unannotated binding takes from `found`; a function value's rows are the binding's own to infer.
     pub(super) fn binding_type(&mut self, expr: ExprId, found: &Ty, span: Span) -> CheckResult<Ty> {
         match self.flowing(expr, found, span)? {
             Some(copied) => Ok(copied),
@@ -102,9 +95,7 @@ impl Checker<'_> {
         }
     }
 
-    /// The type `arm` and its earlier branches' `joined` produce. Function
-    /// types with different known rows meet at their union; each arm is still
-    /// held to the row of the position the branches' value flows into.
+    /// The type `arm` and its earlier branches' `joined` produce; known rows meet at their union.
     pub(super) fn meet_branch(
         &mut self,
         arm: &Ty,
@@ -123,8 +114,6 @@ impl Checker<'_> {
         Ok(joined)
     }
 
-    /// Holds a nested row to the row it was copied to. A row still unknown is
-    /// the other; two known rows meet by inclusion.
     pub(super) fn settle_row_check(&mut self, check: PendingRowCheck) -> CheckResult<()> {
         let own = self.u.row_in(&check.own, self.budget)?;
         let copied = self.u.row_in(&check.copied, self.budget)?;
@@ -179,9 +168,7 @@ impl Checker<'_> {
         }
     }
 
-    /// Settles a constant's rows before its type leaves this unifier: each is
-    /// the union of the rows of the function values that reach it, and a
-    /// constant holds no closure, so every one of those is known.
+    /// A constant's rows are the union of those of the function values that reach it, all known since it holds no closure.
     pub(super) fn settle_constant_rows(&mut self) -> CheckResult<()> {
         for check in std::mem::take(&mut self.row_checks) {
             self.settle_row_check(check)?;
@@ -229,15 +216,13 @@ impl Checker<'_> {
         Ok(())
     }
 
-    /// Records the row each function value flowed into, as inference left it.
     pub(super) fn publish_flow(&mut self, flow: PendingFlow) -> CheckResult<()> {
         let row = self.u.row_in(&flow.row, self.budget)?;
         let result = finalize::insert_flow(self, flow.expr, row);
         retire::finish(self.budget, flow, result)
     }
 
-    /// A copy of a function type with fresh rows, the flow of `expr` recorded;
-    /// `None` for any other type.
+    /// A copy of a function type with fresh rows; `None` for any other type.
     fn flowing(&mut self, expr: ExprId, found: &Ty, span: Span) -> CheckResult<Option<Ty>> {
         let shallow = self.shallow(found)?;
         if !matches!(shallow, Ty::Fn(..)) {
