@@ -1,4 +1,5 @@
 use super::{Point, containing_directory, project, project_with};
+use std::sync::Arc;
 
 #[test]
 fn a_relative_project_is_synchronized_through_the_working_directory() {
@@ -28,8 +29,8 @@ fn racing_scaffolds_publish_one_complete_project() {
             project(&root, "race_project")
         })
     };
-    let first = run(root.clone(), barrier.clone());
-    let second = run(root.clone(), barrier.clone());
+    let first = run(root.clone(), Arc::clone(&barrier));
+    let second = run(root.clone(), Arc::clone(&barrier));
     barrier.wait();
     let outcomes = [
         first.join().expect("first creator"),

@@ -132,10 +132,13 @@ impl Workspace<'_> {
     }
 
     fn env_record(&self, env: EnvId) -> EnvRecord {
-        env.map(|id| self.envs.values[id]).unwrap_or(EnvRecord {
-            locals: TrieRoot::EMPTY,
-            captures: CaptureSnapshot::default(),
-        })
+        env.map_or(
+            EnvRecord {
+                locals: TrieRoot::EMPTY,
+                captures: CaptureSnapshot::default(),
+            },
+            |id| self.envs.values[id],
+        )
     }
 
     fn env_local_binding(
@@ -206,8 +209,7 @@ impl Workspace<'_> {
     ) -> Result<(ValueId, CallableValueId), CompilerError> {
         Ok(self
             .env_local_binding(budget, env, slot)?
-            .map(|binding| (binding.value, binding.callable))
-            .unwrap_or((None, None)))
+            .map_or((None, None), |binding| (binding.value, binding.callable)))
     }
 
     pub(crate) fn env_capture(

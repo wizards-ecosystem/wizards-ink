@@ -167,8 +167,7 @@ impl Lowerer<'_, '_, '_> {
         };
         let declaration_end = self
             .token_of(node, T::Import)?
-            .map(|token| token.span.end)
-            .unwrap_or(self.span(node)?.start);
+            .map_or(self.span(node)?.start, |token| token.span.end);
         let mut tokens = self.children(node)?;
         let mut path = Vec::new();
         let mut capacity = 0;

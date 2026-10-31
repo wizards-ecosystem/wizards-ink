@@ -5,7 +5,7 @@ use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
 use wizc::vm;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 struct Observed {
     stdout: String,
     stderr: String,

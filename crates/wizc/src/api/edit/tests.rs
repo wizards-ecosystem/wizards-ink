@@ -1087,7 +1087,7 @@ fn dropping_a_session_releases_every_record_cell_and_root() {
 fn publicly_mutated_source_cannot_be_reused_by_noop_or_unrelated_edit() {
     for unrelated in [false, true] {
         let mut session = session();
-        let original = session.checked.clone();
+        let original = Arc::clone(&session.checked);
         session.modules[1].source = VALUES.replace("41", "42");
         let (file, source) = if unrelated {
             ("main.wzi", MAIN)

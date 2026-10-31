@@ -5,7 +5,7 @@ use wizc::{interp, project, vm};
 
 /// What one launch of `main` printed, its exit status, and the panic it ended
 /// with, if any.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Launched {
     pub stdout: String,
     pub code: u8,

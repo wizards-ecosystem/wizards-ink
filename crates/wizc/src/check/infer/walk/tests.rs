@@ -1,6 +1,7 @@
 use super::super::tests::{append_expr, mutate, with_pair};
 use super::*;
 use crate::compiler_control::{CompilerControl, CompilerProfile};
+use std::rc::Rc;
 
 #[test]
 fn suspended_transactions_restore_all_state_after_early_completion_and_unwind() {
@@ -612,7 +613,7 @@ fn seeded_candidate_orders_match_a_checker_that_never_probed() {
             }
         }
         let outcomes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-        let observed = outcomes.clone();
+        let observed = Rc::clone(&outcomes);
         Walk::run_empty(&mut checker, |walk| {
             walk.candidates(
                 super::probes::CandidateInput {

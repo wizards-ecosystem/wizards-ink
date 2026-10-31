@@ -553,7 +553,7 @@ fn cancellation(root: &Path) -> Value {
     let signalled = handle.cancel();
     match worker.join() {
         Ok((outcome, ran_ns)) => {
-            json!({"signalled":signalled,"outcome":outcome.map(|_|"completed").unwrap_or_else(|code|code),"answer_after_cancel_ns":instant.elapsed().as_nanos(),"ran_ns":ran_ns})
+            json!({"signalled":signalled,"outcome":outcome.map_or_else(|code|code, |_|"completed"),"answer_after_cancel_ns":instant.elapsed().as_nanos(),"ran_ns":ran_ns})
         }
         Err(_) => json!({"status":"worker-panic","signalled":signalled}),
     }
@@ -860,9 +860,10 @@ fn run(options: &Options) -> Value {
             .holes_with_request(&request)
             .and_then(|value| request.try_publish().map(|_| value))
     });
-    report["holes"] = holes
-        .map(|value| json!({"status":"completed","elapsed_ns":ns,"count":value.len()}))
-        .unwrap_or_else(|error| failure(&error));
+    report["holes"] = holes.map_or_else(
+        |error| failure(&error),
+        |value| json!({"status":"completed","elapsed_ns":ns,"count":value.len()}),
+    );
     report["holes"]["compiler_usage"] = usage(&request);
     let request = CompilerRequest::new(CompilerProfile::default());
     let (formatted, ns) = timed(|| {
@@ -871,9 +872,10 @@ fn run(options: &Options) -> Value {
             .and_then(|value| request.try_publish().map(|_| value).map_err(Into::into))
     });
     report["format_ns"] = json!(ns);
-    report["format"] = formatted
-        .map(|value| json!({"status":"completed","changed":value.is_some_and(|text|text!=current)}))
-        .unwrap_or_else(|error| json!({"status":"refused","error":format!("{error:?}")}));
+    report["format"] = formatted.map_or_else(
+        |error| json!({"status":"refused","error":format!("{error:?}")}),
+        |value| json!({"status":"completed","changed":value.is_some_and(|text|text!=current)}),
+    );
     report["format"]["compiler_usage"] = usage(&request);
     let (name, rename_offset) = if options.shape == "selfhost" {
         ("all", current.find("pub fn all(").unwrap() + 7)
@@ -892,7 +894,7 @@ fn run(options: &Options) -> Value {
             .and_then(|value| request.try_publish().map(|_| value).map_err(Into::into))
     });
     report["rename_ns"] = json!(ns);
-    report["rename"]=renamed.map(|change|{let edits=change.edits.iter().map(|file|file.edits.len()).sum::<usize>();json!({"status":if edits>0 {"completed"} else {"no-answer"},"files":change.edits.len(),"edits":edits})}).unwrap_or_else(|error|json!({"status":"refused","error":format!("{error:?}")}));
+    report["rename"]=renamed.map_or_else(|error|json!({"status":"refused","error":format!("{error:?}")}), |change|{let edits=change.edits.iter().map(|file|file.edits.len()).sum::<usize>();json!({"status":if edits>0 {"completed"} else {"no-answer"},"files":change.edits.len(),"edits":edits})});
     report["rename"]["compiler_usage"] = usage(&request);
     report["concurrent_clients"] = concurrent(
         &session,
@@ -923,7 +925,7 @@ fn run(options: &Options) -> Value {
                     present
                 })
         });
-        report[format!("candidate_{kind}")] = json!({"elapsed_ns":ns,"outcome":outcome.map(|present|json!({"status":"discarded","candidate":present})).unwrap_or_else(|error|failure(&error)),"source_preserved":session.source(&file).unwrap()==Some(published.as_str()),"revision_preserved":session.revision(&file).unwrap()==revision,"query_counts":counts!(before,session.query_counts()),"semantic_query_counts":semantic_delta(semantic_before,session.semantic_query_counts()),"compiler_usage":usage(&request)});
+        report[format!("candidate_{kind}")] = json!({"elapsed_ns":ns,"outcome":outcome.map_or_else(|error|failure(&error), |present|json!({"status":"discarded","candidate":present})),"source_preserved":session.source(&file).unwrap()==Some(published.as_str()),"revision_preserved":session.revision(&file).unwrap()==revision,"query_counts":counts!(before,session.query_counts()),"semantic_query_counts":semantic_delta(semantic_before,session.semantic_query_counts()),"compiler_usage":usage(&request)});
     }
     if options.shape != "selfhost" {
         for (class, changed) in [

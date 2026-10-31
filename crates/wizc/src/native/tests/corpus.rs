@@ -680,7 +680,7 @@ fn remaining_corpus_task_result_premises_choose_both_publication_paths() {
                 state.write_native_object(
                     1,
                     NativeObject::ScalarClosure(NativeScalarClosure {
-                        plan: state.closure_plans[&(1, 0)].clone(),
+                        plan: Rc::clone(&state.closure_plans[&(1, 0)]),
                         captures: vec![NativeValue::Int(7)],
                         materialized: None,
                     }),

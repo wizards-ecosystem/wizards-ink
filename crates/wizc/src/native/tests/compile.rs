@@ -632,7 +632,7 @@ fn tree_proofs_stop_at_native_region_entries() {
     ));
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Shuffle {
     Absent,
     Unrelated,

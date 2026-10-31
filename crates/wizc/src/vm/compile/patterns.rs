@@ -199,15 +199,13 @@ impl<'a> Compiler<'a> {
                     let part = self.temp();
                     let ty = self.tables(module).pat_tys.get(&pat);
                     let scalar = ty.and_then(scalar_type);
-                    let ownership = ty
-                        .map(|ty| {
-                            self.ownership_class(
-                                module,
-                                ty,
-                                &self.frames.last().expect("a pattern body").param_bounds,
-                            )
-                        })
-                        .unwrap_or(OwnershipClass::None);
+                    let ownership = ty.map_or(OwnershipClass::None, |ty| {
+                        self.ownership_class(
+                            module,
+                            ty,
+                            &self.frames.last().expect("a pattern body").param_bounds,
+                        )
+                    });
                     self.note_ownership(part, ownership);
                     self.set_scalar_hint(part, scalar);
                     let operand_mode = match mode {

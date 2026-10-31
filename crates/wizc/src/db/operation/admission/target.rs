@@ -101,7 +101,7 @@ impl<S: BuildHasher> TargetRegistry<S> {
         reserve_map(budget, &mut self.texts, &mut self.texts_capacity, required)?;
         record(budget, 1)?;
         budget.poll()?;
-        self.texts.insert(identity, (text.clone(), fingerprint));
+        self.texts.insert(identity, (Arc::clone(text), fingerprint));
         Ok(fingerprint)
     }
 
@@ -208,11 +208,11 @@ fn copy_module(budget: &dyn Budget, key: &AdmittedModule) -> Result<AdmittedModu
     record(budget, 2)?;
     record(budget, 2)?;
     Ok(AdmittedModule {
-        name: key.name.clone(),
-        original_path: key.original_path.clone(),
+        name: Arc::clone(&key.name),
+        original_path: Arc::clone(&key.original_path),
         source: AdmittedSource {
-            file: key.source.file.clone(),
-            text: key.source.text.clone(),
+            file: Arc::clone(&key.source.file),
+            text: Arc::clone(&key.source.text),
         },
         is_standard: key.is_standard,
     })

@@ -554,7 +554,7 @@ fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mut
     let mut state = suspended_chain(&native);
     assert_eq!(state.pc(), 3);
     assert_eq!(state.registers[1], SLOT_TREE_OBJECT);
-    let storage = state.tree_storage.clone();
+    let storage = Rc::clone(&state.tree_storage);
     let (chunk, _) = native
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
         .expect("resume in the arena");
@@ -712,9 +712,9 @@ fn tree_arena_reclamation_keeps_owned_and_borrowed_summaries() {
 fn tree_arena_reclamation_waits_for_an_exported_handle() {
     let mut state = reclaimable_tree_state();
     let exported = TreeAggregate {
-        storage: state.tree_storage.clone(),
-        schemas: state.tree_schemas.clone(),
-        schema_tags: state.tree_schema_tags.clone(),
+        storage: Rc::clone(&state.tree_storage),
+        schemas: Rc::clone(&state.tree_schemas),
+        schema_tags: Rc::clone(&state.tree_schema_tags),
         handle: TreeAggregate::encode_handle(0, 0),
     };
     assert_tree_arena_retained(&mut state);
@@ -814,9 +814,9 @@ fn tree_arena_reclamation_allows_repeated_storage_reuse() {
     state.reclaim_tree_arena();
     for value in [41, 43, 47] {
         let tree = TreeAggregate::append(
-            state.tree_storage.clone(),
-            state.tree_schemas.clone(),
-            state.tree_schema_tags.clone(),
+            Rc::clone(&state.tree_storage),
+            Rc::clone(&state.tree_schemas),
+            Rc::clone(&state.tree_schema_tags),
             0,
             [TreeField::scalar(NativeValue::Int(value))],
         )
@@ -866,7 +866,7 @@ fn template(links: u32, depth: u32, calls: u32) -> String {
 /// What a run through the VM shows, and the capacity of the largest tree
 /// arena buffer its native program got back. Without the arena handoff every
 /// resume starts a fresh arena, so no arena outgrows one quantum's trees.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 struct Run {
     stdout: String,
     failure: Option<String>,

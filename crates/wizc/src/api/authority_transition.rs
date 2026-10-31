@@ -444,9 +444,9 @@ fn atoms(
         let owner = effects.declaration_owner(id).map(|(module, _)| module);
         let owner_index = owner
             .and_then(|module| (module.0 as usize).checked_sub(crate::check::world::STD_MODULES));
-        let module = owner
-            .map(|module| view.checked.world.module(module).name.as_str())
-            .unwrap_or("std");
+        let module = owner.map_or("std", |module| {
+            view.checked.world.module(module).name.as_str()
+        });
         let file = owner_index
             .and_then(|index| view.modules.get(index))
             .map(|module| module.path.as_str());
@@ -680,14 +680,12 @@ fn classify(
     };
     let forwarding = position_delta(request, old_forward, new_forward, exercise_complete)?;
     let cleanup = position_delta(request, old_cleanup, new_cleanup, exercise_complete)?;
-    let (old_nonescaping, new_nonescaping) = selected
-        .map(|(old, new)| {
-            (
-                old.nonescaping_positions.as_slice(),
-                new.nonescaping_positions.as_slice(),
-            )
-        })
-        .unwrap_or((&[], &[]));
+    let (old_nonescaping, new_nonescaping) = selected.map_or((&[][..], &[][..]), |(old, new)| {
+        (
+            old.nonescaping_positions.as_slice(),
+            new.nonescaping_positions.as_slice(),
+        )
+    });
     let nonescaping = position_delta(request, old_nonescaping, new_nonescaping, exercise_complete)?;
     let added = difference(
         request,

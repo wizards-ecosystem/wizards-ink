@@ -221,8 +221,8 @@ impl<'a> Workspace<'a> {
         mut left: ContextId,
         mut right: ContextId,
     ) -> Result<Ordering, CompilerError> {
-        let left_len = left.map(|id| self.contexts.values[id].len).unwrap_or(0);
-        let right_len = right.map(|id| self.contexts.values[id].len).unwrap_or(0);
+        let left_len = left.map_or(0, |id| self.contexts.values[id].len);
+        let right_len = right.map_or(0, |id| self.contexts.values[id].len);
         let mut left_depth = left_len;
         let mut right_depth = right_len;
         while left_depth > right_depth {

@@ -1,4 +1,5 @@
 use std::borrow::Borrow;
+use std::sync::Arc;
 
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, admit_collection_growth, copy_text, reserve_vec,
@@ -99,10 +100,10 @@ impl ModuleData {
             name: copy_text(meter, &self.name)?,
             path: copy_text(meter, &self.path)?,
             source: copy_text(meter, &self.source)?,
-            lexed: self.lexed.clone(),
-            parsed: self.parsed.clone(),
-            lowered: self.lowered.clone(),
-            execution_identity: self.execution_identity.clone(),
+            lexed: Arc::clone(&self.lexed),
+            parsed: Arc::clone(&self.parsed),
+            lowered: Arc::clone(&self.lowered),
+            execution_identity: Arc::clone(&self.execution_identity),
             standard: self.standard,
         })
     }

@@ -1320,8 +1320,7 @@ impl<'a> Interp<'a> {
 pub fn fresh_seed() -> u64 {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(0x9E3779B97F4A7C15);
+        .map_or(0x9E3779B97F4A7C15, |d| d.as_nanos() as u64);
     nanos | 1
 }
 

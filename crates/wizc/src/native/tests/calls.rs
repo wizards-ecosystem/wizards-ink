@@ -4,7 +4,7 @@ use super::*;
 /// edges: every block parameter, and those among them that are the same on
 /// every back edge, the same constant on every edge, or never read inside
 /// the loop.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 struct Carried {
     params: usize,
     invariant: usize,
@@ -449,9 +449,9 @@ fn a_call_result_the_vm_delivered_is_checked_before_tree_construction() {
     let root = depth.admit().expect("root admission");
     let callee = native.start_region(BodyId(0)).expect("callee region");
     let delivered = TreeAggregate::import_value(
-        callee.tree_storage.clone(),
-        callee.tree_schemas.clone(),
-        callee.tree_schema_tags.clone(),
+        Rc::clone(&callee.tree_storage),
+        Rc::clone(&callee.tree_schemas),
+        Rc::clone(&callee.tree_schema_tags),
         GuestValue::Enum {
             id: EnumId(0),
             variant: 1,

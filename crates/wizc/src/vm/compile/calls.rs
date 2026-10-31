@@ -949,8 +949,9 @@ impl<'a> Compiler<'a> {
                         .tables(callee_module)
                         .expr_tys
                         .get(default)
-                        .map(|ty| self.ownership_class(callee_module, ty, bounds))
-                        .unwrap_or(OwnershipClass::None);
+                        .map_or(OwnershipClass::None, |ty| {
+                            self.ownership_class(callee_module, ty, bounds)
+                        });
                     let scalar = self
                         .tables(callee_module)
                         .expr_tys

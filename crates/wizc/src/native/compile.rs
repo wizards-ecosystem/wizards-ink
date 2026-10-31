@@ -898,7 +898,7 @@ fn remove_trivial_block_params(function: &mut cranelift::codegen::ir::Function) 
         function.layout.remove_block(block);
     }
 
-    #[derive(Clone, Copy, PartialEq)]
+    #[derive(Clone, Copy, PartialEq, Eq)]
     enum Source {
         Value(Value),
         Constant(i64),

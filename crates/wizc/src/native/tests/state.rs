@@ -46,7 +46,7 @@ fn borrow_owner_does_not_confuse_object_and_tree_handles() {
 #[test]
 fn compact_task_arena_reuses_a_slot_after_the_last_handle() {
     let arena = Rc::new(RefCell::new(NativeTaskArena::default()));
-    let task = NativeScalarTask::new(arena.clone());
+    let task = NativeScalarTask::new(Rc::clone(&arena));
     let shared = task.clone();
     assert_eq!(arena.borrow().entries.len(), 1);
 
@@ -55,12 +55,12 @@ fn compact_task_arena_reuses_a_slot_after_the_last_handle() {
     drop(shared);
     assert!(arena.borrow().entries[0].is_none());
 
-    let reused = NativeScalarTask::new(arena.clone());
+    let reused = NativeScalarTask::new(Rc::clone(&arena));
     assert_eq!(reused.handle.index, 0);
     assert_eq!(arena.borrow().entries.len(), 1);
     drop(reused);
     for _ in 0..10_000 {
-        drop(NativeScalarTask::new(arena.clone()));
+        drop(NativeScalarTask::new(Rc::clone(&arena)));
     }
     let arena = arena.borrow();
     assert_eq!(arena.entries.len(), 1);
@@ -70,7 +70,7 @@ fn compact_task_arena_reuses_a_slot_after_the_last_handle() {
 #[test]
 fn retiring_a_materialized_compact_task_keeps_its_guest_result() {
     let arena = Rc::new(RefCell::new(NativeTaskArena::default()));
-    let task = NativeScalarTask::new(arena.clone());
+    let task = NativeScalarTask::new(Rc::clone(&arena));
     task.set_done(NativeValue::Int(42));
     let GuestValue::Task(result) = task.into_value() else {
         panic!("a compact task materializes as a guest task")
@@ -540,7 +540,7 @@ fn tree_field_buffer_returns_after_its_last_shared_storage_handle() {
     let pool = Rc::new(RefCell::new(TreeFieldPool::default()));
     let storage = Rc::new(RefCell::new(TreeStorage::new(&pool)));
     storage.borrow_mut().fields.reserve_exact(512);
-    let shared = storage.clone();
+    let shared = Rc::clone(&storage);
 
     drop(storage);
     assert!(pool.borrow().buffer.is_none());
@@ -584,17 +584,17 @@ fn deep_tree_transfer_and_materialization_use_bounded_host_stack() {
             let source = Rc::new(RefCell::new(TreeStorage::new(&pool)));
             let mut tree = TreeAggregate::append(
                 source,
-                schemas.clone(),
-                schema_tags.clone(),
+                Rc::clone(&schemas),
+                Rc::clone(&schema_tags),
                 0,
                 std::iter::empty(),
             )
             .expect("the empty tree fits");
             for _ in 0..DEPTH {
                 tree = TreeAggregate::append(
-                    tree.storage.clone(),
-                    schemas.clone(),
-                    schema_tags.clone(),
+                    Rc::clone(&tree.storage),
+                    Rc::clone(&schemas),
+                    Rc::clone(&schema_tags),
                     1,
                     std::iter::once(TreeField::aggregate(tree.handle)),
                 )

@@ -330,12 +330,10 @@ impl Workspace<'_> {
     }
 
     pub(crate) fn callable_info(&self, value: CallableValueId) -> (Segment, bool) {
-        value
-            .map(|id| {
-                let record = self.callables.values[id];
-                (record.targets, record.unknown)
-            })
-            .unwrap_or((Segment::EMPTY, false))
+        value.map_or((Segment::EMPTY, false), |id| {
+            let record = self.callables.values[id];
+            (record.targets, record.unknown)
+        })
     }
 
     pub(crate) fn callable_target(&self, segment: Segment, index: usize) -> CallableTarget {

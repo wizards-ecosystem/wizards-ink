@@ -198,8 +198,7 @@ impl<'a> Walker<'a> {
             .tables
             .closures
             .get(&expr)
-            .map(|info| info.captures.as_slice())
-            .unwrap_or(&[]);
+            .map_or(&[][..], |info| info.captures.as_slice());
         let inner = FnEffects::new_in(self.budget)?;
         self.push_scope(Some(expr), captures, None)?;
         let outer = std::mem::replace(&mut self.effects, inner);

@@ -317,13 +317,10 @@ fn old_span(lexed: &Lexed, nodes: &[Node], children: &[Child]) -> Span {
     if start != u32::MAX {
         return Span::new(start, end);
     }
-    let at = children
-        .first()
-        .map(|child| match child {
-            Child::Token(index) => lexed.tokens[*index as usize].span.start,
-            Child::Node(id) => nodes[id.0 as usize].span.start,
-        })
-        .unwrap_or(0);
+    let at = children.first().map_or(0, |child| match child {
+        Child::Token(index) => lexed.tokens[*index as usize].span.start,
+        Child::Node(id) => nodes[id.0 as usize].span.start,
+    });
     Span::new(at, at)
 }
 

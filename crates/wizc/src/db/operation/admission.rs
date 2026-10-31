@@ -4,6 +4,7 @@ use crate::db::accounting::{ArenaStore, ModuleHandle, ProgramHandle, SourceHandl
 use crate::db::root::{Owned, RootHandle};
 use crate::db::{Db, ModuleFile, Program, SourceFile};
 use crate::project::ModuleData;
+use std::sync::Arc;
 
 use super::{Request, RequestLease};
 
@@ -81,7 +82,8 @@ impl Request {
         module: ModuleFile,
     ) -> Result<(AdmittedModule, SourceFile), CompilerError> {
         let texts = db.arena_store().resolve_module(self.control(), module.0)?;
-        let source = self.immutable_source_admission(texts.path.clone(), texts.text.clone())?;
+        let source =
+            self.immutable_source_admission(Arc::clone(&texts.path), Arc::clone(&texts.text))?;
         let admitted = self.module_registry()?.admit(
             self.control(),
             source,
@@ -147,7 +149,8 @@ impl Request {
         module: ModuleHandle,
     ) -> Result<AdmittedModule, CompilerError> {
         let texts = store.resolve_module(self.control(), module)?;
-        let source = self.immutable_source_admission(texts.path.clone(), texts.text.clone())?;
+        let source =
+            self.immutable_source_admission(Arc::clone(&texts.path), Arc::clone(&texts.text))?;
         self.module_registry()?.admit(
             self.control(),
             source,

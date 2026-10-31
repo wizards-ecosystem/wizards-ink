@@ -378,11 +378,11 @@ fn immutable_sources_reuse_owned_identity_but_public_text_is_validated() {
     let path: Arc<str> = Arc::from("large.wzi");
     let text: Arc<str> = Arc::from("x".repeat(65_536));
     let first = request
-        .immutable_source_admission(path.clone(), text.clone())
+        .immutable_source_admission(Arc::clone(&path), Arc::clone(&text))
         .unwrap();
     let before = request.control.usage();
     let second = request
-        .immutable_source_admission(path.clone(), text.clone())
+        .immutable_source_admission(Arc::clone(&path), Arc::clone(&text))
         .unwrap();
     let after = request.control.usage();
     assert!(Arc::ptr_eq(&first.text, &second.text));
@@ -509,7 +509,7 @@ fn immutable_aliases_do_not_cross_request_source_limits() {
     let text: Arc<str> = Arc::from("text");
     let admitted = Request::new(CompilerProfile::default());
     admitted
-        .immutable_source_admission(path.clone(), text.clone())
+        .immutable_source_admission(Arc::clone(&path), Arc::clone(&text))
         .unwrap();
     let limited = Request::new(
         CompilerLimits {

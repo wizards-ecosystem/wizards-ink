@@ -83,7 +83,7 @@ pub(super) enum ProbeViability {
     Potential,
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct ProbeOutcome {
     pub(super) viability: ProbeViability,
     pub(super) missing: bool,

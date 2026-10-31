@@ -147,7 +147,7 @@ fn verify_function(
 fn edit_span(info: &world::FnInfo) -> Span {
     Span::new(
         info.sig_end,
-        info.uses_span.map(|span| span.end).unwrap_or(info.sig_end),
+        info.uses_span.map_or(info.sig_end, |span| span.end),
     )
 }
 

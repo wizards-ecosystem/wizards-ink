@@ -140,7 +140,7 @@ pub fn encode(target: Target, endian: Endian, bits: u128) -> Vec<u8> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Encoded {
     Int(FixedInt),
     Raw(RawFloat),

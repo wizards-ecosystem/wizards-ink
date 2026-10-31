@@ -1,5 +1,6 @@
 use super::*;
 use crate::compiler_control::materialize::{append_format, append_text};
+use std::rc::Rc;
 
 struct StructCall {
     expr: ExprId,
@@ -97,7 +98,7 @@ Ok(())
             let hints = std::rc::Rc::new(hints);
             for (index, arg) in args.into_iter().enumerate().rev() {
                 let expected = checker.copy_optional_ty(payload.get(index))?;
-                let hints = hints.clone();
+                let hints = Rc::clone(&hints);
                 walk.next(move |checker, walk| {
                     if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "this variant takes positional values")?; }
                     if let Some(open) = &expected {

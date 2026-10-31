@@ -8,7 +8,7 @@ use wizc::execution::{ExecutionOptions, ExecutionProfile};
 use wizc::native::{NativeProgram, NativeTransitions};
 use wizc::project;
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 struct Observed {
     stdout: String,
     failure: Option<String>,

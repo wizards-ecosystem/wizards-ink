@@ -215,8 +215,9 @@ impl Lowerer<'_, '_, '_> {
         let kind = match self.kind(node)? {
             N::NameExpr => self
                 .first_ident(node)?
-                .map(|name| ExprKind::Name(name.text))
-                .unwrap_or(ExprKind::Missing(Vec::new())),
+                .map_or(ExprKind::Missing(Vec::new()), |name| {
+                    ExprKind::Name(name.text)
+                }),
             N::LiteralExpr => self.literal(node)?,
             N::HoleExpr => ExprKind::Hole,
             N::StringExpr => ExprKind::Str(children.next().expect("string parts").parts()),
@@ -298,12 +299,11 @@ impl Lowerer<'_, '_, '_> {
                 let base = children.next().expect("a field receiver").expr();
                 let optional = self.has(node, T::QuestionDot)?;
                 self.member_name(node)?
-                    .map(|name| ExprKind::Field {
+                    .map_or(ExprKind::Missing(Vec::new()), |name| ExprKind::Field {
                         base,
                         name,
                         optional,
                     })
-                    .unwrap_or(ExprKind::Missing(Vec::new()))
             }
             N::CallExpr => {
                 let mut type_args = Vec::new();
@@ -359,7 +359,7 @@ impl Lowerer<'_, '_, '_> {
                             None => None,
                         };
                         self.member_name(callee)?
-                            .map(|name| ExprKind::MethodCall {
+                            .map_or(ExprKind::Missing(Vec::new()), |name| ExprKind::MethodCall {
                                 base: target,
                                 name,
                                 type_args,
@@ -368,7 +368,6 @@ impl Lowerer<'_, '_, '_> {
                                 access_span,
                                 open_paren_span,
                             })
-                            .unwrap_or(ExprKind::Missing(Vec::new()))
                     }
                     _ => ExprKind::Call {
                         callee: target,

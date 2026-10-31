@@ -971,9 +971,9 @@ impl NativeProgram {
         Ok(NativeState::new(
             body,
             compiled.registers,
-            self.closure_plans.clone(),
-            self.tree_schemas.clone(),
-            self.tree_schema_tags.clone(),
+            Rc::clone(&self.closure_plans),
+            Rc::clone(&self.tree_schemas),
+            Rc::clone(&self.tree_schema_tags),
             &self.tree_field_pool,
         ))
     }
@@ -1123,9 +1123,9 @@ impl NativeProgram {
         let mut state = NativeState::new(
             body,
             compiled.registers,
-            self.closure_plans.clone(),
-            self.tree_schemas.clone(),
-            self.tree_schema_tags.clone(),
+            Rc::clone(&self.closure_plans),
+            Rc::clone(&self.tree_schemas),
+            Rc::clone(&self.tree_schema_tags),
             &self.tree_field_pool,
         );
         for (reg, value) in args.iter().copied().enumerate() {
@@ -1140,9 +1140,9 @@ impl NativeProgram {
         Ok(NativeState::new(
             body,
             compiled.registers,
-            self.closure_plans.clone(),
-            self.tree_schemas.clone(),
-            self.tree_schema_tags.clone(),
+            Rc::clone(&self.closure_plans),
+            Rc::clone(&self.tree_schemas),
+            Rc::clone(&self.tree_schema_tags),
             &self.tree_field_pool,
         ))
     }

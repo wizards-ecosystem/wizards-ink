@@ -333,8 +333,7 @@ impl RuntimeDriver for ProductionDriver<'_> {
     fn now_ms(&mut self) -> i64 {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|duration| duration.as_millis() as i64)
-            .unwrap_or(0);
+            .map_or(0, |duration| duration.as_millis() as i64);
         self.event(format!("time.now_ms=>{now}"));
         now
     }
@@ -957,8 +956,7 @@ impl RuntimeDriver for SimulationDriver {
                     .iter()
                     .enumerate()
                     .max_by_key(|(_, task)| (self.task_priorities[task], std::cmp::Reverse(**task)))
-                    .map(|(index, _)| index)
-                    .unwrap_or(0)
+                    .map_or(0, |(index, _)| index)
             }
             ScheduleStrategy::Replay(expected) => {
                 let Some(&task) = expected.get(self.replay_at) else {

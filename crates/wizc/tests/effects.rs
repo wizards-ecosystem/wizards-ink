@@ -1273,8 +1273,7 @@ fn authority_follows_a_shadowed_fall_through() {
             .unwrap()
             .into_iter()
             .find(|row| row.module == module && row.function == function)
-            .map(|row| row.inferred)
-            .unwrap_or_else(|| panic!("{module}.{function} missing"))
+            .map_or_else(|| panic!("{module}.{function} missing"), |row| row.inferred)
     };
     // `s.save(2)` takes the local function, which does nothing.
     assert_eq!(effects_of("main", "quiet"), Vec::<String>::new());

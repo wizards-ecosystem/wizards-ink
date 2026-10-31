@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -470,7 +471,7 @@ impl Session {
             }
             let selection = request.copy_shared_text("canonical-name-change")?;
             let role = AnalysisRole {
-                root: self.role.root.clone(),
+                root: Arc::clone(&self.role.root),
                 purpose: AnalysisPurpose::Speculation { selection },
             };
             self.build_change(

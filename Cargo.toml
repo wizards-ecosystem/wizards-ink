@@ -26,6 +26,10 @@ unimplemented = "warn"
 use_self = "warn"
 explicit_iter_loop = "warn"
 needless_for_each = "warn"
+map_unwrap_or = "warn"
+cloned_instead_of_copied = "warn"
+clone_on_ref_ptr = "warn"
+derive_partial_eq_without_eq = "warn"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.0.1" }

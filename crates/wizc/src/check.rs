@@ -501,7 +501,7 @@ fn index_projection_target(base: &Ty, kind: Option<IndexKind>) -> Option<(&Ty, b
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PatRes {
     Binding(u32),
     /// `fields` pairs each payload index with the pattern that matches it,
@@ -531,7 +531,7 @@ pub struct BodyInfo {
     pub entry_captures: Vec<(u32, u32)>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosureInfo {
     pub escaping: bool,
     pub captures: Vec<CaptureSource>,

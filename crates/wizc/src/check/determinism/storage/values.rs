@@ -829,8 +829,7 @@ impl<'a> Workspace<'a> {
     ) -> impl Iterator<Item = (PathId, ChannelId)> + '_ {
         let segment = self
             .value_record(value)
-            .map(|record| record.known)
-            .unwrap_or(Segment::EMPTY);
+            .map_or(Segment::EMPTY, |record| record.known);
         self.known_slice(segment)
             .iter()
             .map(|entry| (entry.path, entry.id))

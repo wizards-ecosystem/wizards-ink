@@ -743,9 +743,9 @@ impl TreeAggregate {
                 packed_field_tags(root.is_some()),
             )?;
             root = Some(Self::append(
-                storage.clone(),
-                schemas.clone(),
-                schema_tags.clone(),
+                Rc::clone(&storage),
+                Rc::clone(&schemas),
+                Rc::clone(&schema_tags),
                 schema,
                 root.into_iter()
                     .map(|value| TreeField::aggregate(value.handle)),
@@ -839,9 +839,9 @@ impl TreeAggregate {
                     let start = planned.len().checked_sub(fields)?;
                     let fields = planned.split_off(start);
                     let value = Self::append(
-                        storage.clone(),
-                        schemas.clone(),
-                        schema_tags.clone(),
+                        Rc::clone(&storage),
+                        Rc::clone(&schemas),
+                        Rc::clone(&schema_tags),
                         schema,
                         fields,
                     )?;

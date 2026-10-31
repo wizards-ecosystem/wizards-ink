@@ -152,7 +152,7 @@ impl NativeState {
             summary: None,
             register_pool: Vec::new(),
             task_arena: None,
-            tree_schemas: tree_schemas.clone(),
+            tree_schemas: Rc::clone(&tree_schemas),
             tree_schema_tags,
             tree_storage: Rc::new(RefCell::new(TreeStorage::new(tree_field_pool))),
             tree_view: TreeView {
@@ -191,9 +191,10 @@ impl NativeState {
     }
 
     pub(super) fn task_arena(&mut self) -> Rc<RefCell<NativeTaskArena>> {
-        self.task_arena
-            .get_or_insert_with(|| Rc::new(RefCell::new(NativeTaskArena::default())))
-            .clone()
+        Rc::clone(
+            self.task_arena
+                .get_or_insert_with(|| Rc::new(RefCell::new(NativeTaskArena::default()))),
+        )
     }
 
     /// Returns a finished closure state to the condition a fresh one starts in.
@@ -351,9 +352,9 @@ impl NativeState {
             self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
             self.sync_tree_storage();
             return Some(NativeObject::Tree(TreeAggregate {
-                storage: self.tree_storage.clone(),
-                schemas: self.tree_schemas.clone(),
-                schema_tags: self.tree_schema_tags.clone(),
+                storage: Rc::clone(&self.tree_storage),
+                schemas: Rc::clone(&self.tree_schemas),
+                schema_tags: Rc::clone(&self.tree_schema_tags),
                 handle,
             }));
         }
@@ -696,21 +697,21 @@ impl NativeState {
         }
         let aggregate = match self.take_native_object(reg)? {
             NativeObject::Packed(value) => TreeAggregate::import_packed(
-                self.tree_storage.clone(),
-                self.tree_schemas.clone(),
-                self.tree_schema_tags.clone(),
+                Rc::clone(&self.tree_storage),
+                Rc::clone(&self.tree_schemas),
+                Rc::clone(&self.tree_schema_tags),
                 value,
             )?,
             NativeObject::Tree(value) => TreeAggregate::import_tree(
-                self.tree_storage.clone(),
-                self.tree_schemas.clone(),
-                self.tree_schema_tags.clone(),
+                Rc::clone(&self.tree_storage),
+                Rc::clone(&self.tree_schemas),
+                Rc::clone(&self.tree_schema_tags),
                 value,
             )?,
             NativeObject::Guest(value) => TreeAggregate::import_value(
-                self.tree_storage.clone(),
-                self.tree_schemas.clone(),
-                self.tree_schema_tags.clone(),
+                Rc::clone(&self.tree_storage),
+                Rc::clone(&self.tree_schemas),
+                Rc::clone(&self.tree_schema_tags),
                 value,
             )?,
             _ => return None,
@@ -760,9 +761,9 @@ impl NativeState {
             })
             .collect::<Vec<_>>();
         let value = TreeAggregate::append(
-            self.tree_storage.clone(),
-            self.tree_schemas.clone(),
-            self.tree_schema_tags.clone(),
+            Rc::clone(&self.tree_storage),
+            Rc::clone(&self.tree_schemas),
+            Rc::clone(&self.tree_schema_tags),
             schema,
             fields,
         )

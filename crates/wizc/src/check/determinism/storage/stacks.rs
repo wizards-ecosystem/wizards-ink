@@ -156,9 +156,7 @@ impl<'a> Workspace<'a> {
     }
 
     pub(crate) fn type_stack_top(&self, stack: TypeStackId) -> Segment {
-        stack
-            .map(|id| self.type_stacks.values[id].args)
-            .unwrap_or(Segment::EMPTY)
+        stack.map_or(Segment::EMPTY, |id| self.type_stacks.values[id].args)
     }
 
     pub(crate) fn type_stack_pop(&self, stack: TypeStackId) -> TypeStackId {

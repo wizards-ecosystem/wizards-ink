@@ -1113,7 +1113,7 @@ impl<'a> Compiler<'a> {
                 Some(bounds) => bounds.to_vec(),
                 None => self.tables(module).bodies[&bounds_key].param_bounds.clone(),
             };
-        let slots = info.map(|b| b.slots).unwrap_or(0);
+        let slots = info.map_or(0, |b| b.slots);
         let mut cells: Vec<u32> = info
             .map(|b| b.cells.iter().copied().collect())
             .unwrap_or_default();

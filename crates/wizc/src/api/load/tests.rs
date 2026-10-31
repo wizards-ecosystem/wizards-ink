@@ -693,7 +693,7 @@ fn isolated_candidate_has_exact_cold_budgets_and_preparation_failure_boundaries(
     let usage = request.usage();
     for dimension in 0..3 {
         let session = candidate_session(CANDIDATE_ORIGINAL);
-        let original = session.checked.clone();
+        let original = Arc::clone(&session.checked);
         let mut limits = exact_limits(usage);
         if dimension == 1 {
             limits.work -= 1;
@@ -708,7 +708,7 @@ fn isolated_candidate_has_exact_cold_budgets_and_preparation_failure_boundaries(
     }
     for mode in 0..3 {
         let session = candidate_session(CANDIDATE_ORIGINAL);
-        let original = session.checked.clone();
+        let original = Arc::clone(&session.checked);
         let request = CompilerRequest::new(CompilerProfile::default());
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             session.with_candidate(

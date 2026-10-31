@@ -25,8 +25,7 @@ pub(super) fn validate(
         .module(entry)
         .values
         .get("main")
-        .map(|def| def.fns())
-        .unwrap_or(&[]);
+        .map_or(&[][..], |def| def.fns());
     budget.work(1)?;
     if set.len() > 1 {
         budget.work(1)?;

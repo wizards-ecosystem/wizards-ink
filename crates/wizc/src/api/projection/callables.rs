@@ -157,8 +157,7 @@ impl<'session, 'request> Projection<'session, 'request> {
             let module = world
                 .effects
                 .owner(effect)
-                .map(|owner| world.module(owner).name.as_str())
-                .unwrap_or("std");
+                .map_or("std", |owner| world.module(owner).name.as_str());
             admit_aggregate_owner(meter)?;
             let origin = CaptureOrigin {
                 module: copy_owned_text(meter, module)?,
@@ -224,8 +223,7 @@ impl<'session, 'request> Projection<'session, 'request> {
             let module = world
                 .effects
                 .owner(origin.effect)
-                .map(|owner| world.module(owner).name.as_str())
-                .unwrap_or("std");
+                .map_or("std", |owner| world.module(owner).name.as_str());
             let effect = world.effects.path(origin.effect);
             let provenance = origin.provenance.name();
             add_len(meter, &mut origin_key_bytes, module.len())?;

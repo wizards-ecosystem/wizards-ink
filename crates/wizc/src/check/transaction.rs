@@ -83,7 +83,7 @@ impl<T: BeforeImage + Retirement> ControlledSnapshot<T> for Cloned {
 
 pub(super) struct Appended;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Append<T>(Vec<T>);
 
 impl<T> Default for Append<T> {

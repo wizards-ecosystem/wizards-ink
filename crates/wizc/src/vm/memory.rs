@@ -147,8 +147,7 @@ impl OwnershipFlow {
             let end = self
                 .entries
                 .get(block + 1)
-                .map(|(pc, _)| *pc)
-                .unwrap_or(body.code.len());
+                .map_or(body.code.len(), |(pc, _)| *pc);
             let mut state = entry.clone();
             for pc in *start..end {
                 visit(pc, &state);

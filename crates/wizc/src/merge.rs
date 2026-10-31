@@ -204,8 +204,7 @@ fn clauses(source: &str, lexed: &Lexed, tree: &SyntaxTree) -> Vec<Clause> {
                 // leaves no trailing space behind.
                 let start = source[..span.start as usize]
                     .rfind(|c: char| !c.is_whitespace())
-                    .map(|at| at + 1)
-                    .unwrap_or(span.start as usize) as u32;
+                    .map_or(span.start as usize, |at| at + 1) as u32;
                 out.push(Clause {
                     name,
                     public,

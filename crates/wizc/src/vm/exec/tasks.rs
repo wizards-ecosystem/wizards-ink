@@ -55,7 +55,7 @@ impl Vm<'_> {
             body,
             captures,
             site,
-            stack: self.stack.clone(),
+            stack: Rc::clone(&self.stack),
         });
         self.register_task_state(
             prepared,

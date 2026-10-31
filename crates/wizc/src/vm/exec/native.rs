@@ -597,7 +597,7 @@ impl Vm<'_> {
             body,
             captures,
             site,
-            stack: self.stack.clone(),
+            stack: Rc::clone(&self.stack),
         });
         let handle = match handle {
             crate::native::NativePendingHandle::Heap(handle) => SchedulerTaskHandle::Heap(handle),

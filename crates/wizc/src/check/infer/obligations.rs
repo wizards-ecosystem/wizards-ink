@@ -16,7 +16,7 @@ use crate::span::Span;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Requirement {
     Discarded,
     Interpolation(Option<ast::FormatSpec>),
@@ -39,7 +39,7 @@ pub(super) enum Requirement {
     Unreached(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Operator {
     Arithmetic { plus: bool },
     CompoundAssign,

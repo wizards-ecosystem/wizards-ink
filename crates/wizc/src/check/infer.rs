@@ -435,7 +435,7 @@ struct CaptureInfo {
 
 /// What a capture carries: a name the closure mentions, or one of the
 /// enclosing function's dictionaries, which every closure in it carries first.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum CaptureKey {
     Name(String),
     Dictionary(u32),
@@ -456,7 +456,7 @@ impl CaptureKey {
 /// different mistakes and the advice for one is wrong for the other: telling
 /// someone to write `var` on a variable they already wrote `var` on sends
 /// them looking for a typo instead of at the closure.
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mutability {
     Yes,
     /// Declared with `let`.

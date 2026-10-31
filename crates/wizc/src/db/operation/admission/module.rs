@@ -164,11 +164,13 @@ impl<S: BuildHasher> ModuleRegistry<S> {
             _ => None,
         };
         let name_text = match identity_entry {
-            Some(identity) => identity.name.clone(),
+            Some(identity) => Arc::clone(&identity.name),
             None => retain_text(budget, name)?,
         };
         let path_text = match (identity_entry, found.original_path) {
-            (Some(identity), Some(version)) => identity.versions[version].original_path.clone(),
+            (Some(identity), Some(version)) => {
+                Arc::clone(&identity.versions[version].original_path)
+            }
             _ => retain_text(budget, path)?,
         };
         let admitted = AdmittedModule {
@@ -183,13 +185,13 @@ impl<S: BuildHasher> ModuleRegistry<S> {
         }
         record(budget, 2)?;
         let version = Version {
-            original_path: admitted.original_path.clone(),
-            text: admitted.source.text.clone(),
+            original_path: Arc::clone(&admitted.original_path),
+            text: Arc::clone(&admitted.source.text),
         };
         let mut fresh_identity = if found.identity.is_none() {
             record(budget, 2)?;
             let mut identity = Identity {
-                name: admitted.name.clone(),
+                name: Arc::clone(&admitted.name),
                 is_standard,
                 versions: Vec::new(),
                 versions_capacity: 0,
@@ -274,7 +276,7 @@ impl<S: BuildHasher> ModuleRegistry<S> {
                 identities.push(identity);
                 let file = u32::try_from(self.files.len()).expect("reserved file indexes fit");
                 self.files.push(FileEntry {
-                    file: admitted.source.file.clone(),
+                    file: Arc::clone(&admitted.source.file),
                     identities,
                     identities_capacity,
                 });

@@ -125,8 +125,7 @@ impl<'a> Checker<'a, '_> {
         let receiver = self.call_ends(module, call).1;
         Ok(self
             .resolved_arg_expr(module, call, index, receiver)?
-            .map(|expr| self.index_key(module, expr))
-            .unwrap_or(IndexKey::Any))
+            .map_or(IndexKey::Any, |expr| self.index_key(module, expr)))
     }
 
     fn actual_value(

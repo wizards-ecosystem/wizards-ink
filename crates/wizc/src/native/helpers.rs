@@ -1,6 +1,7 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use crate::check::types::{EnumId, StructId};
 use crate::interp::value::{Heap, NativeIntList, TaskResult, Value as GuestValue, take_field};
@@ -34,9 +35,9 @@ pub(super) fn take_materialized_slot(state: &mut NativeState, reg: Reg) -> Optio
         state.sync_tree_storage();
         return Some(
             TreeAggregate {
-                storage: state.tree_storage.clone(),
-                schemas: state.tree_schemas.clone(),
-                schema_tags: state.tree_schema_tags.clone(),
+                storage: Rc::clone(&state.tree_storage),
+                schemas: Rc::clone(&state.tree_schemas),
+                schema_tags: Rc::clone(&state.tree_schema_tags),
                 handle: value,
             }
             .into_value(),
@@ -653,9 +654,9 @@ pub(super) unsafe extern "C" fn select_field_object(
     ) {
         state.sync_tree_storage();
         NativeObject::Tree(TreeAggregate {
-            storage: state.tree_storage.clone(),
-            schemas: state.tree_schemas.clone(),
-            schema_tags: state.tree_schema_tags.clone(),
+            storage: Rc::clone(&state.tree_storage),
+            schemas: Rc::clone(&state.tree_schemas),
+            schema_tags: Rc::clone(&state.tree_schema_tags),
             handle: state.registers[src as usize * 2],
         })
         .select_fields(path, transfer != 0)

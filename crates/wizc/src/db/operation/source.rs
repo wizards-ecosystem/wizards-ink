@@ -249,16 +249,16 @@ impl<S: BuildHasher> SourceRegistry<S> {
         }
         record(budget, 2)?;
         let file_text = match existing_file {
-            Some(file) => self.files[file as usize].file.clone(),
+            Some(file) => Arc::clone(&self.files[file as usize].file),
             None => {
                 record(budget, 2)?;
                 retain_text(budget, key)?
             }
         };
         let version_text = match (existing_file, existing_version) {
-            (Some(file), Some(version)) => self.files[file as usize].versions[version].clone(),
+            (Some(file), Some(version)) => Arc::clone(&self.files[file as usize].versions[version]),
             _ => match owned {
-                Some(text) => text.clone(),
+                Some(text) => Arc::clone(text),
                 None => retain_text(budget, text)?,
             },
         };
@@ -298,7 +298,7 @@ impl<S: BuildHasher> SourceRegistry<S> {
                 if existing_version.is_none() {
                     self.files[file as usize]
                         .versions
-                        .push(version_text.clone());
+                        .push(Arc::clone(&version_text));
                 }
             }
             FilePlan::Fresh {
@@ -306,10 +306,10 @@ impl<S: BuildHasher> SourceRegistry<S> {
                 mut versions,
                 versions_capacity,
             } => {
-                versions.push(version_text.clone());
+                versions.push(Arc::clone(&version_text));
                 let file = u32::try_from(self.files.len()).expect("reserved file indexes fit");
                 self.files.push(FileEntry {
-                    file: file_text.clone(),
+                    file: Arc::clone(&file_text),
                     versions,
                     versions_capacity,
                 });

@@ -194,8 +194,7 @@ fn full_field_paths_select_guest_values_and_preserve_exact_transfer_residue() {
                 assert_eq!(select_path(&mut state, 1, 0, path, mode), HELPER_SUCCESS);
                 let actual = state
                     .read(1)
-                    .map(native_value)
-                    .unwrap_or_else(|| state.take_owned(1).unwrap());
+                    .map_or_else(|| state.take_owned(1).unwrap(), native_value);
                 assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
                 assert_eq!(take_value(&mut state, 0), format!("{expected_source:?}"));
                 assert_eq!(format!("{alias:?}"), format!("{expected_alias:?}"));
@@ -312,9 +311,9 @@ fn full_field_paths_walk_packed_and_tree_descriptors_without_consuming_ancestors
                 let object = if tree {
                     NativeObject::Tree(
                         TreeAggregate::import_value(
-                            state.tree_storage.clone(),
-                            state.tree_schemas.clone(),
-                            state.tree_schema_tags.clone(),
+                            Rc::clone(&state.tree_storage),
+                            Rc::clone(&state.tree_schemas),
+                            Rc::clone(&state.tree_schema_tags),
                             value,
                         )
                         .unwrap(),
@@ -576,9 +575,9 @@ fn field_path_refuses_to_replace_the_owner_of_a_borrowed_source() {
         let mut tree = state(3);
         let value = structure(NEST, vec![structure(BOX, vec![GuestValue::Int(17)])]);
         let aggregate = TreeAggregate::import_value(
-            tree.tree_storage.clone(),
-            tree.tree_schemas.clone(),
-            tree.tree_schema_tags.clone(),
+            Rc::clone(&tree.tree_storage),
+            Rc::clone(&tree.tree_schemas),
+            Rc::clone(&tree.tree_schema_tags),
             value.clone(),
         )
         .unwrap();

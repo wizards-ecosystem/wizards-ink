@@ -628,8 +628,7 @@ pub(crate) fn annotate_vacancies(
             let end = flow
                 .entries
                 .get(block + 1)
-                .map(|entry| entry.0)
-                .unwrap_or(body.code.len());
+                .map_or(body.code.len(), |entry| entry.0);
             let mut state = entries[block].clone().expect("scheduled vacancy block");
             let mut classes = flow.entries[block].1.clone();
             for pc in start..end {
@@ -672,8 +671,7 @@ pub(crate) fn annotate_vacancies(
             let end = flow
                 .entries
                 .get(block + 1)
-                .map(|entry| entry.0)
-                .unwrap_or(body.code.len());
+                .map_or(body.code.len(), |entry| entry.0);
             let mut state = entries[block].clone().unwrap_or_default();
             let mut classes = initial.clone();
             for pc in *start..end {

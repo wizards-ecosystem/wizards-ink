@@ -234,7 +234,7 @@ pub enum Evidence {
     Conformance(ConformanceId),
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Entailment {
     Holds(Vec<Evidence>),
     Missing,

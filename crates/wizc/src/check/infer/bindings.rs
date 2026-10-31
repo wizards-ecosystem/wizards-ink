@@ -229,9 +229,7 @@ impl Checker<'_> {
             {
                 return Ok(());
             }
-            let span = tail
-                .map(|t| self.ast.expr(t).span)
-                .unwrap_or(self.ast.expr(body).span);
+            let span = tail.map_or(self.ast.expr(body).span, |t| self.ast.expr(t).span);
             self.push_discarded_obligation(self.copy_ty(body_ty)?, span)
         } else {
             self.flow_into(

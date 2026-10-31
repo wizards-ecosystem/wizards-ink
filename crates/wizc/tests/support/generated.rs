@@ -107,7 +107,7 @@ impl Ty {
 }
 
 /// One stretch of generated text.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Part {
     Text(String),
     /// A local binding the generator wrote, where it is bound or read.
@@ -119,7 +119,7 @@ pub enum Part {
 
 /// Generated text with its names kept apart, so a transformation can rename
 /// or substitute a binding without parsing the program again.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Code {
     pub parts: Vec<Part>,
     /// Whether running it may panic: `Int` arithmetic that can overflow or

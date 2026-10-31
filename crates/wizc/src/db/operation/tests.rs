@@ -358,8 +358,8 @@ fn a_panicking_lease_poisons_state_and_drops_its_value_unlocked() {
     let state_link = Arc::new(Mutex::new(None));
     let dropped_unlocked = Arc::new(AtomicBool::new(false));
     let state = Arc::new(Mutex::new(RequestState::Ready(LeaseDropProbe {
-        state: state_link.clone(),
-        dropped_unlocked: dropped_unlocked.clone(),
+        state: Arc::clone(&state_link),
+        dropped_unlocked: Arc::clone(&dropped_unlocked),
     })));
     *state_link.lock().unwrap() = Some(Arc::downgrade(&state));
 

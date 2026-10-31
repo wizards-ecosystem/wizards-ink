@@ -454,7 +454,7 @@ fn a_failing_task_cancels_what_it_started_itself() {
 
 /// What one run showed: its output and its rendered failure.
 #[cfg(not(target_family = "wasm"))]
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 struct Observed {
     stdout: String,
     failure: Option<String>,

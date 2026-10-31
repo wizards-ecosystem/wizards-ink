@@ -19,7 +19,7 @@ use wizc::vm::{self, NativeTier, Program};
 /// What one launch of `main` shows its host: the simulation driver's
 /// arguments, files, environment, clock, input and entropy are fixed data and
 /// it schedules first in, first out, so a run is deterministic.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 struct Observed {
     stdout: String,
     stderr: String,

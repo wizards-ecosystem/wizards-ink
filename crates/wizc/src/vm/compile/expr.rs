@@ -21,15 +21,13 @@ impl<'a> Compiler<'a> {
                 self.note_ownership(dst, OwnershipClass::None);
             }
         } else {
-            let ownership = ty
-                .map(|ty| {
-                    self.ownership_class(
-                        module,
-                        ty,
-                        &self.frames.last().expect("an expression body").param_bounds,
-                    )
-                })
-                .unwrap_or(OwnershipClass::None);
+            let ownership = ty.map_or(OwnershipClass::None, |ty| {
+                self.ownership_class(
+                    module,
+                    ty,
+                    &self.frames.last().expect("an expression body").param_bounds,
+                )
+            });
             self.note_ownership(dst, ownership);
         }
         if let Some(operands) = diverging {
@@ -287,7 +285,7 @@ impl<'a> Compiler<'a> {
                 let copy_variant = self.frames.last().expect("a closure body").copy_variant;
                 let body = self.closure_body(module, expr, copy_variant);
                 let info = self.tables(module).closures.get(&expr);
-                let escaping = info.map(|c| c.escaping).unwrap_or(false);
+                let escaping = info.is_some_and(|c| c.escaping);
                 let capture_cells = info.map(|c| c.capture_cells.clone()).unwrap_or_default();
                 let moved: Vec<u32> = self
                     .tables(module)

@@ -923,12 +923,10 @@ impl<'a> Checker<'a, '_> {
             B::ListSwap => {
                 let left = self
                     .resolved_arg_expr(module, call, 1, receiver)?
-                    .map(|expr| self.index_key(module, expr))
-                    .unwrap_or(IndexKey::Any);
+                    .map_or(IndexKey::Any, |expr| self.index_key(module, expr));
                 let right = self
                     .resolved_arg_expr(module, call, 2, receiver)?
-                    .map(|expr| self.index_key(module, expr))
-                    .unwrap_or(IndexKey::Any);
+                    .map_or(IndexKey::Any, |expr| self.index_key(module, expr));
                 let left_value = self.workspace.value_projected(
                     self.budget,
                     updated,
@@ -968,8 +966,7 @@ impl<'a> Checker<'a, '_> {
             B::MapRemove => {
                 let key = self
                     .resolved_arg_expr(module, call, 1, receiver)?
-                    .map(|expr| self.index_key(module, expr))
-                    .unwrap_or(IndexKey::Any);
+                    .map_or(IndexKey::Any, |expr| self.index_key(module, expr));
                 let path =
                     self.workspace
                         .path_prepend(self.budget, Projection::Element(key), None)?;

@@ -300,8 +300,7 @@ impl<'a> Walk<'a, '_> {
             .tables
             .bodies
             .get(&frame.body)
-            .map(|info| info.param_bounds.as_slice())
-            .unwrap_or(&[]);
+            .map_or(&[][..], |info| info.param_bounds.as_slice());
         Ok(!traits::holds_from_in(
             self.budget,
             self.world,

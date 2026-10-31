@@ -11,7 +11,7 @@ use super::CheckResult;
 #[cfg(test)]
 mod tests;
 
-#[derive(PartialEq, Clone, Debug)]
+#[derive(PartialEq, Eq, Clone, Debug)]
 pub enum Seg {
     Field(String),
     Index,

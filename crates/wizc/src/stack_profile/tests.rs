@@ -1,4 +1,5 @@
 use super::{ACTIVE, measure, sample};
+use std::sync::Arc;
 
 #[test]
 fn nested_measurements_and_unwind_restore_the_parent() {
@@ -32,7 +33,7 @@ fn overlapping_threads_have_independent_records() {
     let threads: Vec<_> = ["first", "second"]
         .into_iter()
         .map(|name| {
-            let barrier = barrier.clone();
+            let barrier = Arc::clone(&barrier);
             std::thread::spawn(move || {
                 measure(name, || {
                     barrier.wait();
