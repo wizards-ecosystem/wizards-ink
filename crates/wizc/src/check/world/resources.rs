@@ -1,15 +1,17 @@
-mod formula;
-
-use std::collections::BTreeSet;
-
-use crate::check::traits::{self, Trait, TraitSet};
-use crate::check::types::Ty;
-use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
+use super::policy::{Policy, with_diagnostic_batch};
+use super::{STD_MODULES, World, bootstrap};
+use crate::check::infer::TableStorage;
+use crate::check::types::{ModuleId, StructId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
-
-use super::World;
+use crate::diagnostics::{Applicability, Diagnostic};
 use formula::Formula;
+use std::collections::BTreeSet;
+
+mod formula;
+
+use crate::check::traits::{self, Trait, TraitSet};
+use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 
 pub(super) struct PreparedTraitTableUnsettle(Option<traits::TableCache>);
 
@@ -399,3 +401,133 @@ impl World {
 
 #[cfg(test)]
 mod tests;
+
+impl World {
+    /// Lowers signatures (pass 3): field types, variant payloads, fn params and returns.
+    /// Every resource needs a `close(r: T)` in the module that declares it:
+    /// it is what a `return`, a failing `try`, or a `break` abandons the value
+    /// to, and there is no sensible default for a thing the world holds once.
+    ///
+    /// One name is one function per module, so `close` also means one resource
+    /// per module. That is a real restriction, and the diagnostic says so
+    /// rather than suggesting a definition the language would reject.
+    pub fn resolve_resource_cleanups(&mut self, diagnostics: &mut [Vec<Diagnostic>]) {
+        for (slot, diagnostics) in diagnostics.iter_mut().enumerate() {
+            let module_id = ModuleId((slot + STD_MODULES) as u32);
+            ordinary(self.resolve_resource_cleanups_with(&Ordinary, module_id, diagnostics, &()));
+        }
+    }
+
+    pub(crate) fn resolve_resource_cleanups_in(
+        &mut self,
+        budget: &dyn Budget,
+        module_id: ModuleId,
+        diagnostics: &mut Vec<Diagnostic>,
+        storage: &TableStorage,
+    ) -> Result<(), CompilerError> {
+        self.resolve_resource_cleanups_with(&Controlled(budget), module_id, diagnostics, storage)
+    }
+
+    fn resolve_resource_cleanups_with<M: Policy>(
+        &mut self,
+        meter: &M,
+        module_id: ModuleId,
+        diagnostics: &mut Vec<Diagnostic>,
+        storage: &M::Diagnostics,
+    ) -> Result<(), M::Error> {
+        let assignments = with_diagnostic_batch(meter, diagnostics, storage, |staged| {
+            let mut assignments = bootstrap::materialize::vector(meter)?;
+            let mut assignment_capacity = 0;
+            for (index, info) in self.structs.iter().enumerate() {
+                meter.work(1)?;
+                if !info.is_resource || info.module != module_id {
+                    continue;
+                }
+                let id = StructId(index as u32);
+                meter.work(6)?;
+                let candidates = self
+                    .module(module_id)
+                    .values
+                    .get("close")
+                    .map(|def| def.fns())
+                    .unwrap_or_default();
+                let mut named = None;
+                for &fn_id in candidates {
+                    meter.work(1)?;
+                    let close = self.fn_info(fn_id);
+                    if close.params.len() == 1
+                        && !close.params[0].inout
+                        && !close.params[0].read
+                        && matches!(close.params[0].ty, Ty::Struct(got, _) if got == id)
+                    {
+                        named = Some(fn_id);
+                        break;
+                    }
+                }
+                let assignment = bootstrap::materialize::record(meter, || Ok((index, named)))?;
+                meter.grow(&mut assignments, &mut assignment_capacity, 1)?;
+                assignments.push(assignment);
+                if let Some(close) = named {
+                    if !self.fn_info(close).witnesses.is_empty() {
+                        meter.staged_diagnostic(
+                            staged,
+                            "bounded-close",
+                            self.fn_info(close).span,
+                            format_args!(
+                                "this `close` for `{}` has an interface bound, and cleanup runs it where no call chooses a conformance: a resource's `close` takes no interface bound",
+                                info.name
+                            ),
+                        )?;
+                    }
+                    if info.is_pub && !self.fn_info(close).is_pub {
+                        meter.staged_diagnostic_with_fixit(
+                            staged,
+                            "resource-close-private",
+                            self.fn_info(close).span,
+                            format_args!("`{}` is `pub`, so its `close` has to be too", info.name),
+                            format_args!(
+                                "another module can hold this resource, and needs a way to end it"
+                            ),
+                            Applicability::MaybeIncorrect,
+                        )?;
+                    }
+                    continue;
+                }
+                if candidates.is_empty() {
+                    meter.staged_diagnostic_with_fixit(
+                        staged,
+                        "resource-without-close",
+                        info.span,
+                        format_args!(
+                            "`{}` is a resource, so this module needs a `close`",
+                            info.name
+                        ),
+                        format_args!(
+                            "write `fn close(r: {})`: a `return` or a failing `try` abandons the value to it",
+                            info.name
+                        ),
+                        Applicability::MaybeIncorrect,
+                    )?;
+                } else {
+                    meter.staged_diagnostic_with_fixit(
+                        staged,
+                        "resource-without-close",
+                        info.span,
+                        format_args!("no `close` in this module takes a `{}`", info.name),
+                        format_args!(
+                            "write `fn close(r: {})`: one parameter, by value; a name carries one `close` per resource",
+                            info.name
+                        ),
+                        Applicability::MaybeIncorrect,
+                    )?;
+                }
+            }
+            meter.poll()?;
+            Ok(assignments)
+        })?;
+        for (index, close) in assignments {
+            self.structs[index].close = close;
+        }
+        Ok(())
+    }
+}

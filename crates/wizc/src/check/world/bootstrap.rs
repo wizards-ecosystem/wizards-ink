@@ -1,4 +1,5 @@
 use super::super::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
+use super::builtins::is_std_builtin;
 use super::storage::{ModuleStorage, WorldStorage};
 use super::*;
 
@@ -390,4 +391,69 @@ fn prelude_values<M: Producer>(
     }
     meter.poll()?;
     Ok(values)
+}
+
+impl World {
+    pub fn publish_prelude(&mut self, module_id: ModuleId) {
+        ordinary(self.publish_prelude_with(&Ordinary, module_id));
+    }
+
+    pub(crate) fn publish_prelude_in(
+        &mut self,
+        budget: &dyn Budget,
+        module_id: ModuleId,
+    ) -> Result<(), CompilerError> {
+        self.publish_prelude_with(&Controlled(budget), module_id)
+    }
+
+    fn publish_prelude_with<M: Producer>(
+        &mut self,
+        meter: &M,
+        module_id: ModuleId,
+    ) -> Result<(), M::Error> {
+        let mut published = bootstrap::materialize::vector(meter)?;
+        let mut capacity = 0;
+        for (name, def) in &self.module(module_id).values {
+            meter.work(1)?;
+            let ValueDef::Fns(set) = def else { continue };
+            if !set.iter().any(|id| self.fn_info(*id).is_pub) {
+                continue;
+            }
+            meter.grow(&mut published, &mut capacity, 1)?;
+            published.push(bootstrap::materialize::record(meter, || {
+                Ok((
+                    bootstrap::materialize::text(meter, name)?,
+                    set.copy_for(meter)?,
+                ))
+            })?);
+        }
+        self.publish_prelude_entries_with(meter, published)?;
+        meter.poll()?;
+        self.prelude_module = Some(module_id);
+        Ok(())
+    }
+
+    pub(super) fn publish_prelude_entries_with<M: Producer>(
+        &mut self,
+        meter: &M,
+        mut published: Vec<(String, FunctionSet)>,
+    ) -> Result<(), M::Error> {
+        let mut key_bytes = 0;
+        for (name, _) in &published {
+            meter.work(1)?;
+            key_bytes = meter.add(key_bytes, name.len())?;
+        }
+        meter.sort(published.len(), key_bytes)?;
+        meter.poll()?;
+        published.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        meter.poll()?;
+        meter.work(1)?;
+        for (name, set) in published {
+            meter.work(2)?;
+            self.storage
+                .prelude_fns
+                .insert(meter, &mut self.prelude_fns, &name, || Ok(set))?;
+        }
+        meter.poll()
+    }
 }

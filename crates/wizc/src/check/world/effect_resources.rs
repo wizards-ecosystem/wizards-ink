@@ -1,10 +1,15 @@
+use super::type_lowering::TypeLoweringDiagnostics;
+use super::{STD_MODULES, bootstrap, dotted_text, joined_text};
+use crate::ast;
+use crate::check::effects::{self, EffectSet};
+use crate::check::types::ModuleId;
+use crate::compiler_control::CompilerError;
+use crate::compiler_control::materialize::Budget;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use crate::check::types::materialize::{Controlled, Materializer, Ordinary, Producer, ordinary};
 use crate::check::types::{FnId, Ty};
-use crate::compiler_control::CompilerError;
-use crate::compiler_control::materialize::Budget;
 
 use super::{DeterminismRequirement, World, builtin_determinism, builtin_effects};
 
@@ -437,3 +442,97 @@ fn retire_sequence<M: Materializer>(meter: &M, count: usize) -> Result<(), M::Er
 
 #[cfg(test)]
 mod tests;
+
+impl World {
+    /// Resolves a written `uses` clause against the declared effect forest.
+    pub(super) fn resolve_uses_with<M: Producer, D: TypeLoweringDiagnostics<M>>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        clause: Option<&ast::UsesClause>,
+        diagnostics: &mut D,
+    ) -> Result<EffectSet, M::Error> {
+        let mut set = EffectSet::new_for(meter)?;
+        let Some(clause) = clause else { return Ok(set) };
+        for path in &clause.effects {
+            meter.work(1)?;
+            let mut segments = bootstrap::materialize::vector(meter)?;
+            let mut capacity = 0;
+            meter.grow(&mut segments, &mut capacity, path.segments.len())?;
+            for segment in &path.segments {
+                segments.push(bootstrap::materialize::text_record(meter, &segment.text)?);
+            }
+            let text = dotted_text(meter, &segments)?;
+            match self.resolve_effect_with(meter, module_id, &segments)? {
+                Some(id) if !self.effects.visible_for(meter, id, module_id)? => {
+                    let owner = self
+                        .effects
+                        .owner(id)
+                        .map(|m| self.module(m).name.as_str())
+                        .unwrap_or_default();
+                    let declared_path = self.effects.path(id);
+                    diagnostics.error(
+                        meter,
+                        "private-effect",
+                        path.span,
+                        format_args!(
+                            "effect `{text}` is private to module `{owner}`: mark it \
+                             `pub effect {declared_path}` there to use it here"
+                        ),
+                    )?;
+                }
+                Some(id) => {
+                    set.insert_for(meter, id)?;
+                }
+                None => diagnostics.error(
+                    meter,
+                    "unknown-effect",
+                    path.span,
+                    format_args!(
+                        "no effect `{text}` is declared: an effect is declared by the module \
+                         that owns its primitives, with `effect {text}`"
+                    ),
+                )?,
+            }
+        }
+        meter.poll()?;
+        Ok(set)
+    }
+
+    pub fn resolve_effect(
+        &self,
+        module: ModuleId,
+        segments: &[String],
+    ) -> Option<effects::EffectId> {
+        ordinary(self.resolve_effect_with(&Ordinary, module, segments))
+    }
+
+    fn resolve_effect_with<M: Producer>(
+        &self,
+        meter: &M,
+        module: ModuleId,
+        segments: &[String],
+    ) -> Result<Option<effects::EffectId>, M::Error> {
+        let text = dotted_text(meter, segments)?;
+        if let Some(local) = self.effects.lookup_for(meter, Some(module), &text)? {
+            return Ok(Some(local));
+        }
+        if let Some((binding, rest)) = segments.split_first()
+            && !rest.is_empty()
+        {
+            meter.work(meter.add(binding.len(), 1)?)?;
+            if let Some(target) = self.module(module).imports.get(binding) {
+                let rest = dotted_text(meter, rest)?;
+                if target.0 < STD_MODULES as u32 {
+                    let std_path = joined_text(meter, &[&self.module(*target).name, ".", &rest])?;
+                    if let Some(effect) = self.effects.lookup_for(meter, None, &std_path)? {
+                        return Ok(Some(effect));
+                    }
+                } else if let Some(effect) = self.effects.lookup_for(meter, Some(*target), &rest)? {
+                    return Ok(Some(effect));
+                }
+            }
+        }
+        self.effects.lookup_for(meter, None, &text)
+    }
+}

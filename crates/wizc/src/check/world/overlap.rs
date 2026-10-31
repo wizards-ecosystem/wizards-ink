@@ -2,7 +2,6 @@ use std::collections::HashSet;
 
 use super::*;
 use crate::check::types::materialize::Producer;
-#[cfg(test)]
 use crate::check::types::materialize::{Ordinary, ordinary};
 
 type Scoped<'a> = (bool, &'a Ty);
@@ -151,4 +150,125 @@ pub(super) fn overlaps_with<M: Producer>(meter: &M, a: &Ty, b: &Ty) -> Result<bo
     }
     meter.poll()?;
     Ok(true)
+}
+
+impl World {
+    pub fn check_overloads(&self, module_id: ModuleId, diagnostics: &mut Vec<Diagnostic>) {
+        ordinary(self.check_overloads_with(&Ordinary, module_id, diagnostics, &()));
+    }
+
+    pub(crate) fn check_overloads_in(
+        &self,
+        budget: &dyn Budget,
+        module_id: ModuleId,
+        diagnostics: &mut Vec<Diagnostic>,
+        storage: &TableStorage,
+    ) -> Result<(), CompilerError> {
+        self.check_overloads_with(&Controlled(budget), module_id, diagnostics, storage)
+    }
+
+    fn check_overloads_with<M: Policy>(
+        &self,
+        meter: &M,
+        module_id: ModuleId,
+        diagnostics: &mut Vec<Diagnostic>,
+        storage: &M::Diagnostics,
+    ) -> Result<(), M::Error> {
+        with_diagnostic_batch(meter, diagnostics, storage, |staged| {
+            for def in self.module(module_id).values.values() {
+                meter.work(1)?;
+                let set = def.fns();
+                if set.len() < 2 {
+                    continue;
+                }
+                for (at, later) in set.iter().enumerate().skip(1) {
+                    meter.work(1)?;
+                    for earlier in &set[..at] {
+                        meter.work(1)?;
+                        let (a, b) = (&self.fns[earlier.0 as usize], &self.fns[later.0 as usize]);
+                        // Two functions one block names alike are reported as a
+                        // duplicate implementation of their requirement.
+                        if a.conformance.is_some() && a.conformance == b.conformance {
+                            continue;
+                        }
+                        let clash = match (a.params.first(), b.params.first()) {
+                            (Some(x), Some(y)) => overlaps_with(meter, &x.ty, &y.ty)?,
+                            _ => true,
+                        };
+                        if !clash {
+                            continue;
+                        }
+                        let why = if a.params.is_empty() || b.params.is_empty() {
+                            joined_text(
+                                meter,
+                                &[
+                                    "`",
+                                    &b.name,
+                                    "` is already defined, and takes no parameters",
+                                ],
+                            )?
+                        } else {
+                            joined_text(
+                                meter,
+                                &[
+                                    "`",
+                                    &b.name,
+                                    "` already takes a first parameter this one could also match",
+                                ],
+                            )?
+                        };
+                        let other = match (a.params.first(), b.params.first()) {
+                            (Some(x), Some(y)) => {
+                                let mine = meter.type_text(
+                                    &x.ty,
+                                    &crate::check::types::WithParams {
+                                        names: self,
+                                        params: &a.generic_names,
+                                    },
+                                )?;
+                                let theirs = meter.type_text(
+                                    &y.ty,
+                                    &crate::check::types::WithParams {
+                                        names: self,
+                                        params: &b.generic_names,
+                                    },
+                                )?;
+                                if meter.text_eq(&mine, &theirs)? {
+                                    joined_text(meter, &["this one takes ", &mine, " too"])?
+                                } else {
+                                    joined_text(
+                                        meter,
+                                        &[
+                                            "this one takes ",
+                                            &mine,
+                                            ", which ",
+                                            &theirs,
+                                            " also matches",
+                                        ],
+                                    )?
+                                }
+                            }
+                            _ => bootstrap::materialize::text(
+                                meter,
+                                "this one: a name carries several functions only when a first parameter tells them apart",
+                            )?,
+                        };
+                        meter.staged_diagnostic_with_fixit_and_label(
+                            staged,
+                            "duplicate-name",
+                            b.name_span,
+                            format_args!("{why}"),
+                            format_args!(
+                                "two functions share a name only when no single argument fits both"
+                            ),
+                            Applicability::MaybeIncorrect,
+                            a.name_span,
+                            format_args!("{other}"),
+                        )?;
+                    }
+                }
+            }
+            meter.poll()
+        })
+    }
 }

@@ -6,6 +6,10 @@
 //! package until packages land (G-073), so ownership asks only whether the
 //! program declared the type or the interface.
 
+use super::type_lowering::{
+    BoundRequirement, LoweredTypePath, TypeBoundScope, TypeCheckMode, TypeLoweringDiagnostics,
+    TypeLoweringScope, push_bound_check, type_arity,
+};
 use super::*;
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::types::materialize::Ordinary;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 const USER: ModuleId = ModuleId(STD_MODULES as u32);
