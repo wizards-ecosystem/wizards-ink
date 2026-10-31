@@ -165,21 +165,21 @@ fn source_metadata_refuses_missing_alignment_indices_and_wrong_phases() {
             }
             5 => {
                 let metadata = body.failure_metadata.as_mut().unwrap();
-                metadata.instructions.iter_mut().for_each(|probes| {
+                for probes in &mut metadata.instructions {
                     probes.retain(|probe| {
                         metadata.sites[probe.site.0 as usize].kind != FailureSiteKind::ResourceLimit
-                    })
-                });
+                    });
+                }
             }
             _ => {
                 let metadata = body.failure_metadata.as_mut().unwrap();
-                metadata.instructions.iter_mut().for_each(|probes| {
+                for probes in &mut metadata.instructions {
                     probes.retain(|probe| {
                         metadata.sites[probe.site.0 as usize].kind
                             != FailureSiteKind::TryPropagation
                             || probe.phase != FailureProbePhase::Signal
-                    })
-                });
+                    });
+                }
             }
         }
         assert!(

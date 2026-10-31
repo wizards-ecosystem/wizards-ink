@@ -24,6 +24,8 @@ dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
 use_self = "warn"
+explicit_iter_loop = "warn"
+needless_for_each = "warn"
 
 [workspace.dependencies]
 wizc = { path = "crates/wizc", version = "0.0.1" }

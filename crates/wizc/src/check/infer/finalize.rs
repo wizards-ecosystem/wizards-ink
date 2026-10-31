@@ -123,7 +123,7 @@ impl Checker<'_> {
                 self.budget.work(1)?;
                 for scope in &body.scopes {
                     self.budget.work(1)?;
-                    for (name, _) in scope.iter() {
+                    for (name, _) in scope {
                         self.budget.work(1)?;
                         out.push_candidate(self.budget, name, 0, true)?;
                     }

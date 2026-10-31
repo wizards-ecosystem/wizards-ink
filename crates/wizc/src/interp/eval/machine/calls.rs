@@ -467,7 +467,7 @@ impl Machine<'_, '_> {
 
     pub(super) fn next_value_arg(&mut self, mut state: ValueCall) -> Action {
         if state.next == state.args.len() {
-            for arg in state.args.iter() {
+            for arg in &state.args {
                 self.forget_expr(arg.value);
             }
             if let Some((module, expr)) = state.wrap {

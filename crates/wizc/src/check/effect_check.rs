@@ -74,7 +74,7 @@ impl BodyEffects {
         let summary = self.summary.rebound(rebind)?;
         let slots = self.slots.rebound(rebind)?;
         let mut calls = summary::OrderedSet::<crate::check::types::FnId>::new_in(budget)?;
-        for callee in self.calls.iter() {
+        for callee in &self.calls {
             budget.work(1)?;
             calls.insert_in(budget, rebind.function_id(*callee)?)?;
         }

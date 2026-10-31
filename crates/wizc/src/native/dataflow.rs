@@ -100,7 +100,9 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
             },
             _,
         ) => {
-            local(root).into_iter().for_each(&mut kill);
+            if let Some(reg) = local(root) {
+                kill(reg);
+            }
             kill(dst);
         }
         Op::Load(
@@ -110,8 +112,10 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
                 mode,
             },
         ) if path != 0 => {
-            if mode == OperandMode::Move {
-                local(root).into_iter().for_each(&mut kill);
+            if mode == OperandMode::Move
+                && let Some(reg) = local(root)
+            {
+                kill(reg);
             }
             kill(dst);
         }
@@ -271,7 +275,9 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
             },
         ) => {
             kill(dst);
-            local(root).into_iter().for_each(&mut kill);
+            if let Some(reg) = local(root) {
+                kill(reg);
+            }
         }
         Op::Store(
             Place { root, path: 0 },
@@ -295,7 +301,9 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
                 mode: OperandMode::Copy,
             },
         ) => {
-            local(root).into_iter().for_each(&mut kill);
+            if let Some(reg) = local(root) {
+                kill(reg);
+            }
         }
         Op::Store(
             Place { root, path: 0 },
@@ -321,7 +329,9 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         )
         | Op::TupleWrite(root, _, src, _, _) => {
             kill(src);
-            local(root).into_iter().for_each(&mut kill);
+            if let Some(reg) = local(root) {
+                kill(reg);
+            }
         }
         Op::Cleanup(reg, plan) => {
             kill(reg);
@@ -333,11 +343,15 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         | Op::Tuple(dst, start, count)
         | Op::Concat(dst, start, count) => {
             kill(dst);
-            (start..start + count).for_each(&mut kill);
+            for reg in start..start + count {
+                kill(reg);
+            }
         }
         Op::MapLit(dst, start, pairs, _) => {
             kill(dst);
-            (start..start + pairs * 2).for_each(&mut kill);
+            for reg in start..start + pairs * 2 {
+                kill(reg);
+            }
         }
         Op::Closure(dst, _, captures) => {
             kill(dst);
@@ -357,11 +371,13 @@ fn each_kill(op: Op, program: &Program, mut kill: impl FnMut(Reg)) {
         }
         Op::Call(dst, _, start, count, writebacks) => {
             kill(dst);
-            (start..start + count).for_each(&mut kill);
+            for reg in start..start + count {
+                kill(reg);
+            }
             for writeback in &program.writebacks[writebacks as usize] {
-                local(writeback.source.place.root)
-                    .into_iter()
-                    .for_each(&mut kill);
+                if let Some(reg) = local(writeback.source.place.root) {
+                    kill(reg);
+                }
             }
         }
         Op::Jump(_)

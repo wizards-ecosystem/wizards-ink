@@ -2152,7 +2152,7 @@ pub(super) mod globals {
                     (&stored.result.reads.reach_true, true),
                     (&stored.result.reads.reach_false, false),
                 ] {
-                    for id in ids.iter() {
+                    for id in ids {
                         budget.work(1)?;
                         if reaches(rebind.function_id(*id)?) != expected {
                             return Ok(None);
@@ -2195,7 +2195,7 @@ pub(super) mod globals {
             };
             let mut bodies = retire::admit(budget, 1, Vec::new)?;
             reserve_vec(budget, &mut bodies, &mut 0, result.reads.bodies.len())?;
-            for id in result.reads.bodies.iter() {
+            for id in &result.reads.bodies {
                 budget.work(1)?;
                 budget.nodes(1)?;
                 let owner = RetirementPermit::new(budget, 2)?;
@@ -2209,7 +2209,7 @@ pub(super) mod globals {
             }
             let mut effects = retire::admit(budget, 1, Vec::new)?;
             reserve_vec(budget, &mut effects, &mut 0, result.reads.effects.len())?;
-            for id in result.reads.effects.iter() {
+            for id in &result.reads.effects {
                 budget.work(1)?;
                 budget.nodes(2)?;
                 let owner = RetirementPermit::new(budget, 2)?;

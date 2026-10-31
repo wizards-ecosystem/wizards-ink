@@ -67,7 +67,7 @@ pub(in crate::check) fn check_reusing(
         };
         let mut edges = OrderedSet::<FnId>::new_in(budget)?;
         if let Some(previous) = &candidate {
-            for callee in previous.result.calls.iter() {
+            for callee in &previous.result.calls {
                 budget.work(1)?;
                 edges.insert_in(budget, *callee)?;
             }
@@ -106,7 +106,7 @@ pub(in crate::check) fn check_reusing(
                 erased: _,
                 slots_grew: _,
             } = outcome;
-            for callee in calls.iter() {
+            for callee in &calls {
                 graph[index].insert_in(budget, *callee)?;
             }
             slots = next_slots;
@@ -192,7 +192,7 @@ pub(in crate::check) fn check_reusing(
                     diagnostics,
                     erased: _,
                 } = outcome;
-                for callee in calls.iter() {
+                for callee in &calls {
                     budget.work(1)?;
                     graph_changed |= graph[index].insert_in(budget, *callee)?;
                 }
@@ -563,7 +563,7 @@ fn copy_calls(
     calls: &OrderedSet<FnId>,
 ) -> Result<OrderedSet<FnId>, CompilerError> {
     let mut output = OrderedSet::<FnId>::new_in(budget)?;
-    for callee in calls.iter() {
+    for callee in calls {
         budget.work(1)?;
         output.insert_in(budget, *callee)?;
     }
@@ -614,7 +614,7 @@ fn copy_dependencies(
     analysis: &EffectAnalysis,
 ) -> Result<Vec<(FnId, FnEffects)>, CompilerError> {
     let mut output = sequence(budget, calls.len())?;
-    for &callee in calls.iter() {
+    for &callee in calls {
         budget.work(1)?;
         budget.nodes(2)?;
         let summary = analysis
@@ -698,7 +698,7 @@ pub(in crate::check) fn components<T: Copy>(
         owners.push(admit(budget, 1, || usize::MAX)?);
     }
     for (caller, edges) in graph.iter().enumerate() {
-        for callee in edges.iter() {
+        for callee in edges {
             budget.work(1)?;
             let callee = index(*callee);
             if callee >= count {

@@ -431,13 +431,13 @@ fn every_reference_out_of_a_function_is_absolute() {
     program.bodies[0].scalar_results[1] = Some(ScalarType::Int);
     let mut symbols = 0;
     NativeProgram::compile_observed(&program, &mut |_, function| {
-        for (_, global) in function.global_values.iter() {
+        for (_, global) in &function.global_values {
             if let cranelift::codegen::ir::GlobalValueData::Symbol { colocated, .. } = global {
                 symbols += 1;
                 assert!(!colocated, "a data symbol is addressed PC-relative");
             }
         }
-        for (_, callee) in function.dfg.ext_funcs.iter() {
+        for (_, callee) in &function.dfg.ext_funcs {
             assert!(!callee.colocated, "a callee is addressed PC-relative");
         }
     })

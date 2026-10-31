@@ -573,7 +573,7 @@ impl<'world> Solver<'world> {
                     } else {
                         let mut dependencies = retire::admit(budget, 1, Vec::new)?;
                         let mut capacity = 0;
-                        for dependency in graph[shape].iter() {
+                        for dependency in &graph[shape] {
                             budget.work(1)?;
                             let dependency = *dependency as usize;
                             let needed = dependencies

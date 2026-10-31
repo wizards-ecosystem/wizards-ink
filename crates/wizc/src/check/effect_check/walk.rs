@@ -548,7 +548,7 @@ impl<'a> Walker<'a> {
         if let Some(base) = receiver {
             let mut is_poly = false;
             if let (Some(res), Some(poly)) = (resolved, poly) {
-                for &param in poly.iter() {
+                for &param in poly {
                     self.budget.work(2)?;
                     if matches!(
                         res.args.get(param as usize),
@@ -699,7 +699,7 @@ impl<'a> Walker<'a> {
                 }
             }
         }
-        for &param in found.cleanup_params.iter() {
+        for &param in &found.cleanup_params {
             self.budget.work(1)?;
             self.budget.lookup(4)?;
             if let Some(args) = self.tables.call_type_args.get(&expr) {

@@ -577,7 +577,7 @@ impl Checker<'_> {
     }
 
     pub(super) fn binding_exists(&self, name: &str) -> CheckResult<bool> {
-        for (bound, _) in self.body().scopes.last().expect("scope").iter() {
+        for (bound, _) in self.body().scopes.last().expect("scope") {
             self.budget.work(1)?;
             if text_eq(self.budget, bound, name)? {
                 return Ok(true);
@@ -793,7 +793,7 @@ impl Checker<'_> {
             self.budget.work(1)?;
             for scope in self.bodies[level].scopes.iter().rev() {
                 self.budget.work(1)?;
-                for (bound, _) in scope.iter() {
+                for (bound, _) in scope {
                     self.budget.work(1)?;
                     if text_eq(self.budget, bound, name)? {
                         return Ok(true);

@@ -432,7 +432,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         let copied = effects.rebound(&rebinding)?;
         let mut dependencies = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut dependencies, &mut 0, effects.calls.len())?;
-        for callee in effects.calls.iter() {
+        for callee in &effects.calls {
             budget.work(1)?;
             budget.nodes(2)?;
             let summary = checked.effects().fns[callee.0 as usize].copy_in(budget)?;
@@ -478,7 +478,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             .rebound(&rebinding)?;
         let mut bodies = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut bodies, &mut 0, copied.reads.bodies.len())?;
-        for callee in copied.reads.bodies.iter() {
+        for callee in &copied.reads.bodies {
             budget.nodes(1)?;
             let owner = RetirementPermit::new(budget, 2)?;
             let key = &catalog.keys.functions[callee.0 as usize];
@@ -488,7 +488,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
         }
         let mut effects = retire::admit(budget, 1, Vec::new)?;
         reserve_vec(budget, &mut effects, &mut 0, copied.reads.effects.len())?;
-        for callee in copied.reads.effects.iter() {
+        for callee in &copied.reads.effects {
             budget.nodes(2)?;
             let owner = RetirementPermit::new(budget, 2)?;
             let summary = checked.effects().fns[callee.0 as usize].copy_in(budget)?;
@@ -521,15 +521,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             budget,
             entry.linearity.as_ref().unwrap(),
         )?);
-        for callee in entry
-            .determinism
-            .as_ref()
-            .unwrap()
-            .result()
-            .reads
-            .bodies
-            .iter()
-        {
+        for callee in &entry.determinism.as_ref().unwrap().result().reads.bodies {
             let key = &catalog.keys.functions[callee.0 as usize];
             if current.find_position(budget, key)?.is_some() {
                 continue;

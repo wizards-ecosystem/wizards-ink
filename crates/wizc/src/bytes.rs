@@ -108,8 +108,16 @@ pub fn decode(target: Target, endian: Endian, bytes: &[u8]) -> Encoded {
     let mut bits = 0u128;
     let mut push = |byte: u8| bits = (bits << 8) | u128::from(byte);
     match endian {
-        Endian::Big => bytes.iter().copied().for_each(&mut push),
-        Endian::Little => bytes.iter().rev().copied().for_each(&mut push),
+        Endian::Big => {
+            for &byte in bytes {
+                push(byte);
+            }
+        }
+        Endian::Little => {
+            for &byte in bytes.iter().rev() {
+                push(byte);
+            }
+        }
     }
     match target {
         Target::Int(kind) => Encoded::Int(FixedInt::wrap(kind, bits)),

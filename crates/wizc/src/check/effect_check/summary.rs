@@ -79,7 +79,7 @@ impl FnEffects {
             budget.work(1)?;
             result.ground.insert_in(budget, rebind.effect(effect)?)?;
         }
-        for origin in self.origins.iter() {
+        for origin in &self.origins {
             budget.work(1)?;
             result.origins.insert_in(
                 budget,
@@ -89,15 +89,15 @@ impl FnEffects {
                 },
             )?;
         }
-        for param in self.params.iter() {
+        for param in &self.params {
             budget.work(1)?;
             result.params.insert_in(budget, *param)?;
         }
-        for param in self.cleanup_params.iter() {
+        for param in &self.cleanup_params {
             budget.work(1)?;
             result.cleanup_params.insert_in(budget, *param)?;
         }
-        for facet in self.facets.iter() {
+        for facet in &self.facets {
             budget.work(1)?;
             result.facets.insert_in(budget, *facet)?;
         }

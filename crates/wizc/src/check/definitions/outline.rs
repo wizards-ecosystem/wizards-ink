@@ -222,7 +222,7 @@ impl Outline {
         self.count(budget, bounds.len())?;
         for bound in bounds {
             self.count(budget, bound.len())?;
-            for requirement in bound.iter() {
+            for requirement in bound {
                 self.scalar(budget, *requirement as u64)?;
             }
         }

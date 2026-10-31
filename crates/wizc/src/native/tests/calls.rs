@@ -179,7 +179,7 @@ fn direct_calls_reach_their_callees_at_any_distance() {
     let program = crate::vm::compile(&session.checked, &units).expect("program compiles");
     let mut references = 0;
     let native = NativeProgram::compile_observed(&program, &mut |_, function| {
-        for (_, callee) in function.dfg.ext_funcs.iter() {
+        for (_, callee) in &function.dfg.ext_funcs {
             references += 1;
             assert!(
                 !callee.colocated,

@@ -1379,7 +1379,7 @@ impl DeterminismReads {
             (&self.reach_true, &mut copied.reach_true),
             (&self.reach_false, &mut copied.reach_false),
         ] {
-            for id in source.iter() {
+            for id in source {
                 rebind.budget.work(1)?;
                 target.insert_in(rebind.budget, rebind.function_id(*id)?)?;
             }
@@ -1476,7 +1476,7 @@ impl ReachResult {
     ) -> Result<Self, CompilerError> {
         let mut result = Self::new(rebind.budget)?;
         result.local = self.local;
-        for callee in self.calls.iter() {
+        for callee in &self.calls {
             rebind.budget.work(1)?;
             result
                 .calls
@@ -1513,7 +1513,7 @@ fn deterministic_reach(
         if result.local {
             workspace.reach_mark(budget, caller)?;
         }
-        for callee in result.calls.iter() {
+        for callee in &result.calls {
             budget.work(1)?;
             workspace.reach_edge(budget, caller, *callee)?;
         }

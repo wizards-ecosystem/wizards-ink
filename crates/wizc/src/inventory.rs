@@ -279,7 +279,7 @@ fn collect_inventory(
                 let authority = world.effects.render_in(meter, &found.ground)?;
                 let authority = shown_owned_text(meter, authority)?;
                 let mut facts = OwnedVec::default();
-                for facet in found.facets.iter() {
+                for facet in &found.facets {
                     meter.work(1)?;
                     let fact = copy_owned_text(meter, facet.name())?;
                     facts.push(meter, fact)?;
@@ -567,10 +567,10 @@ fn append_generics(
             continue;
         };
         let mut wrote_bound = false;
-        for bound in written.iter() {
+        for bound in written {
             meter.work(1)?;
             let mut implied = false;
-            for source in written.iter() {
+            for source in written {
                 meter.work(1)?;
                 if source.implied().contains(bound) {
                     implied = true;
@@ -889,7 +889,7 @@ fn charge_trait_set_collection_retirement_walk(
         values.values.iter(),
         values.capacity != 0,
         |meter, value| {
-            for _ in value.iter() {
+            for _ in value {
                 meter.work(1)?;
             }
             Ok(())

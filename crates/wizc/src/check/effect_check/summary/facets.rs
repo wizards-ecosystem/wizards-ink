@@ -89,7 +89,7 @@ impl FacetSet {
     }
     pub(super) fn copy_for<M: Producer>(&self, meter: &M) -> Result<Self, M::Error> {
         let mut copied = Self::new_for(meter)?;
-        for value in self.iter() {
+        for value in self {
             meter.work(2)?;
             meter.nodes(1)?;
             meter.prepay_retirement(1)?;
