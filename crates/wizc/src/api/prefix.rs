@@ -696,7 +696,7 @@ impl Session {
             let collected = (|| -> Result<(), CompilerError> {
                 for binding in &tables.bindings {
                     meter.work(1)?;
-                    if binding.is_param
+                    if binding.parameter
                         || binding.name.starts_with('_')
                         || binding.decl.start < body.start
                         || binding.decl.end > offset
@@ -1180,11 +1180,11 @@ fn is_linear(
 }
 
 fn retire_offsets<T>(budget: &dyn Budget, values: Vec<T>) -> Result<(), CompilerError> {
-    let has_shell = values.capacity() != 0;
+    let allocated = values.capacity() != 0;
     crate::compiler_control::materialize::retire_collection(
         budget,
         values.iter(),
-        has_shell,
+        allocated,
         |budget, _| budget.work(1),
     )
 }
@@ -1263,11 +1263,11 @@ fn place_uses(
 }
 
 fn retire_unused(budget: &dyn Budget, values: Vec<Unused>) -> Result<(), CompilerError> {
-    let has_shell = values.capacity() != 0;
+    let allocated = values.capacity() != 0;
     crate::compiler_control::materialize::retire_collection(
         budget,
         values.iter(),
-        has_shell,
+        allocated,
         |budget, value| {
             retire_text(budget, &value.name).and_then(|()| retire_text(budget, &value.ty))
         },
@@ -1275,11 +1275,11 @@ fn retire_unused(budget: &dyn Budget, values: Vec<Unused>) -> Result<(), Compile
 }
 
 fn retire_texts(budget: &dyn Budget, values: Vec<Option<String>>) -> Result<(), CompilerError> {
-    let has_shell = values.capacity() != 0;
+    let allocated = values.capacity() != 0;
     crate::compiler_control::materialize::retire_collection(
         budget,
         values.iter(),
-        has_shell,
+        allocated,
         |budget, value| match value {
             Some(value) => retire_text(budget, value),
             None => budget.poll(),
@@ -1543,11 +1543,11 @@ fn visit_program_diagnostics(
         let visited = syntax
             .iter()
             .try_for_each(|diagnostic| visit(index, diagnostic));
-        let has_shell = syntax.capacity() != 0;
+        let allocated = syntax.capacity() != 0;
         crate::compiler_control::materialize::retire_collection(
             budget,
             syntax.iter(),
-            has_shell,
+            allocated,
             retire_diagnostic,
         )?;
         visited?;
@@ -1559,11 +1559,11 @@ fn visit_program_diagnostics(
 }
 
 fn retire_uses(budget: &dyn Budget, values: Vec<(usize, String)>) -> Result<(), CompilerError> {
-    let has_shell = values.capacity() != 0;
+    let allocated = values.capacity() != 0;
     crate::compiler_control::materialize::retire_collection(
         budget,
         values.iter(),
-        has_shell,
+        allocated,
         |budget, (_, name)| retire_text(budget, name),
     )
 }

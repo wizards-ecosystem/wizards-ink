@@ -58,8 +58,8 @@ impl ResourceShapes {
             for index in 0..shapes.structs.len() {
                 meter.work(1)?;
                 let info = &world.structs[index];
-                let mut next = Formula::new(info.is_resource, meter)?;
-                if !info.is_resource {
+                let mut next = Formula::new(info.resource, meter)?;
+                if !info.resource {
                     for (_, ty) in &info.fields {
                         meter.work(1)?;
                         next.union(shapes.of(world, ty, meter)?, meter)?;
@@ -170,7 +170,7 @@ impl ResourceShapes {
                         }
                     }
                     Ty::Struct(id, args) => {
-                        if world.struct_info(*id).is_resource {
+                        if world.struct_info(*id).resource {
                             walk.value(meter, Formula::new(true, meter)?)?;
                         } else {
                             walk.expand(&self.structs[id.0 as usize], args, meter)?;
@@ -307,8 +307,8 @@ impl World {
         for (module, opaque) in self
             .structs
             .iter()
-            .map(|info| (info.module, info.is_opaque))
-            .chain(self.enums.iter().map(|info| (info.module, info.is_opaque)))
+            .map(|info| (info.module, info.opaque))
+            .chain(self.enums.iter().map(|info| (info.module, info.opaque)))
         {
             meter.work(1)?;
             if opaque {
@@ -438,7 +438,7 @@ impl World {
             let mut assignment_capacity = 0;
             for (index, info) in self.structs.iter().enumerate() {
                 meter.work(1)?;
-                if !info.is_resource || info.module != module_id {
+                if !info.resource || info.module != module_id {
                     continue;
                 }
                 let id = StructId(index as u32);
@@ -477,7 +477,7 @@ impl World {
                             ),
                         )?;
                     }
-                    if info.is_pub && !self.fn_info(close).is_pub {
+                    if info.public && !self.fn_info(close).public {
                         meter.staged_diagnostic_with_fixit(
                             staged,
                             "resource-close-private",

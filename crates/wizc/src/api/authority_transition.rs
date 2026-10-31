@@ -339,7 +339,7 @@ fn snapshot(
                 Ok(TransitionDeclaration {
                     module: copy_owned_text(meter, &view.modules[module].name)?,
                     name: copy_owned_text(meter, &info.name)?,
-                    is_pub: info.is_pub,
+                    is_pub: info.public,
                     declared_at: projection.locate(module, info.name_span)?,
                     callable: projection.function_facts(FnId(index as u32))?,
                     ground: atoms(request, view, &summary.ground)?,

@@ -25,7 +25,7 @@ pub struct InterfaceInfo {
     pub generic_names: Vec<String>,
     pub bounds: Vec<TraitSet>,
     pub requirements: Vec<RequirementInfo>,
-    pub is_pub: bool,
+    pub public: bool,
     pub span: Span,
 }
 
@@ -1276,7 +1276,7 @@ impl World {
                 if let Some(prelude) = self.prelude_module {
                     meter.work(meter.add(1, text.len())?)?;
                     if let Some(&id) = self.module(prelude).interfaces.get(text)
-                        && self.interface_info(id).is_pub
+                        && self.interface_info(id).public
                     {
                         return Ok(Some(NamedBound::Interface(id)));
                     }
@@ -1297,7 +1297,7 @@ impl World {
                 meter.work(meter.add(1, name.text.len())?)?;
                 match self.module(target).interfaces.get(&name.text) {
                     Some(&id) if self.interface_info(id).module == target => {
-                        if self.interface_info(id).is_pub {
+                        if self.interface_info(id).public {
                             NamedBound::Interface(id)
                         } else {
                             NamedBound::Private

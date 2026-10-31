@@ -58,7 +58,7 @@ impl<'budget> Walk<'budget> {
             let args = &input.call.args;
             let optional = input.syntax.optional;
             let span = input.call.span;
-            let update = args.first().is_some_and(|arg| arg.is_base);
+            let update = args.first().is_some_and(|arg| arg.base);
             // `module.f(...)`, `module.Type(...)`, and `Enum.Variant(...)` first.
             if let ExprKind::Name(base_name) =
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(base).kind)?

@@ -103,7 +103,7 @@ impl<'budget> Exclusivity<'budget> {
         }
         for arg in args {
             self.budget.work(1)?;
-            if arg.is_ref {
+            if arg.by_ref {
                 self.take_path(arg.value, &mut taken, &mut taken_capacity)?;
             }
         }
@@ -139,7 +139,7 @@ impl<'budget> Exclusivity<'budget> {
         }
         for arg in args {
             self.budget.work(1)?;
-            if !arg.is_ref {
+            if !arg.by_ref {
                 for closure in self.closures(arg.value)? {
                     let diagnostics = self.reads(closure, &held, span, Context::Call)?;
                     output.extend(self.budget, diagnostics)?;

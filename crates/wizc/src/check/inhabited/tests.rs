@@ -131,9 +131,9 @@ fn structure(name: &str, index: u32, fields: Vec<(String, Ty)>) -> StructInfo {
         generic_names: vec![],
         bounds: vec![],
         fields,
-        is_pub: false,
-        is_opaque: false,
-        is_resource: false,
+        public: false,
+        opaque: false,
+        resource: false,
         close: None,
         span: Span::new(index, index + 1),
     }
@@ -150,8 +150,8 @@ fn enumeration(name: &str, index: u32, variants: Vec<(String, Vec<Ty>)>) -> Enum
         bounds: vec![],
         variants,
         labels: Vec::new(),
-        is_pub: false,
-        is_opaque: false,
+        public: false,
+        opaque: false,
         span: Span::new(index, index + 1),
     }
 }

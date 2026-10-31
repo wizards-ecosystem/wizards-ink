@@ -116,14 +116,14 @@ impl Lowerer<'_, '_, '_> {
                 } else {
                     None
                 };
-                let is_ref = self.node_of(node, N::RefExpr)?.is_some();
-                let is_base = self.has(node, T::DotDot)?;
+                let by_ref = self.node_of(node, N::RefExpr)?.is_some();
+                let base = self.has(node, T::DotDot)?;
                 self.meter.nodes(1)?;
                 Built::Arg(Arg {
                     label,
                     value,
-                    is_ref,
-                    is_base,
+                    by_ref,
+                    base,
                 })
             }
             Role::ClosureParams => Built::Params(collect(
@@ -324,7 +324,7 @@ impl Lowerer<'_, '_, '_> {
                 let mut misplaced = None;
                 for (index, arg) in args.iter_mut().enumerate() {
                     self.meter.work(1)?;
-                    if arg.is_base && index != 0 {
+                    if arg.base && index != 0 {
                         misplaced.get_or_insert(index);
                         let span = self.module.expr(arg.value).span;
                         self.error(
@@ -334,17 +334,17 @@ impl Lowerer<'_, '_, '_> {
                                 "the base of a struct update comes first, once: `Type(..base, field: value)`"
                             ),
                         )?;
-                        arg.is_base = false;
+                        arg.base = false;
                     }
                 }
-                if !args.first().is_some_and(|arg| arg.is_base)
+                if !args.first().is_some_and(|arg| arg.base)
                     && let Some(misplaced) = misplaced
                 {
                     self.meter.work(
                         u64::try_from(args.len()).map_err(|_| self.meter.overflow_error())?,
                     )?;
                     let mut base = args.remove(misplaced);
-                    base.is_base = true;
+                    base.base = true;
                     args.insert(0, base);
                 }
                 let callee_node = self.expr_children(node)?.first().copied();

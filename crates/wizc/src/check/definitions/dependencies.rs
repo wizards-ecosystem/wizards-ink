@@ -761,7 +761,7 @@ impl StableLookup {
                 budget.work(1)?;
                 if let crate::check::world::TypeDef::Enum(id) = definition {
                     let enm = world.enum_info(*id);
-                    if enm.module != module && !enm.is_opaque {
+                    if enm.module != module && !enm.opaque {
                         output.definition(budget, &keys.enums[id.0 as usize])?;
                     }
                 }

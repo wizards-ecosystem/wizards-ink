@@ -650,7 +650,7 @@ impl<'budget> Walker<'budget> {
         };
         self.budget.work(1)?;
         let info = self.world.fn_info(id);
-        Ok((info.is_pub && !info.declared_effects.is_empty()).then_some(id))
+        Ok((info.public && !info.declared_effects.is_empty()).then_some(id))
     }
 
     /// The row of the position `expr` flows into, recorded for it or for the

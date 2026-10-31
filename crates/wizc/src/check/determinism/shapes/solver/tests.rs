@@ -148,9 +148,9 @@ fn structure(name: &str, generics: u32, fields: Vec<Ty>) -> StructInfo {
             .enumerate()
             .map(|(index, ty)| (format!("field{index}"), ty))
             .collect(),
-        is_pub: false,
-        is_opaque: false,
-        is_resource: false,
+        public: false,
+        opaque: false,
+        resource: false,
         close: None,
         span: Span::new(0, 0),
     }
@@ -171,8 +171,8 @@ fn enumeration(name: &str, variants: Vec<Vec<Ty>>) -> EnumInfo {
             .map(|(index, fields)| (format!("Variant{index}"), fields))
             .collect(),
         labels: Vec::new(),
-        is_pub: false,
-        is_opaque: false,
+        public: false,
+        opaque: false,
         span: Span::new(0, 0),
     }
 }

@@ -167,17 +167,13 @@ impl Projection<'_, '_> {
             meter.work(1)?;
             seen.insert(id.0);
             let info = self.session.checked.world.struct_info(id);
-            let sealed = info.is_opaque && info.module != observer;
+            let sealed = info.opaque && info.module != observer;
             let what = format_owned_text(
                 meter,
                 format_args!(
                     "{}{} {}",
-                    if info.is_opaque { "opaque " } else { "" },
-                    if info.is_resource {
-                        "resource"
-                    } else {
-                        "struct"
-                    },
+                    if info.opaque { "opaque " } else { "" },
+                    if info.resource { "resource" } else { "struct" },
                     info.name
                 ),
             )?;

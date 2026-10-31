@@ -745,7 +745,7 @@ impl Checker<'_> {
         }
         for arg in args {
             self.budget.work(1)?;
-            if arg.is_ref {
+            if arg.by_ref {
                 self.check_inout_resource_ancestor(arg.value)?;
             }
         }

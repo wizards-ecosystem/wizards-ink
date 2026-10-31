@@ -156,8 +156,8 @@ impl WorldReuse<'_> {
         for (index, module) in self.modules.iter().chain(self.fallback).enumerate() {
             budget.work(1)?;
             let original = &bound[index];
-            if original.has_syntax_errors
-                || original.is_prelude != module.is_prelude()
+            if original.malformed
+                || original.prelude != module.is_prelude()
                 || !text_eq(budget, &original.name, &module.name)?
                 || !text_eq(budget, &original.path, &module.path)?
             {

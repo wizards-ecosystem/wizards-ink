@@ -249,7 +249,7 @@ impl Projection<'_, '_> {
             admit_aggregate_owner(meter)?;
             let symbol = Symbol {
                 name: copy_owned_text(meter, &binding.name)?,
-                kind: if binding.is_param {
+                kind: if binding.parameter {
                     SymbolKind::Parameter
                 } else {
                     SymbolKind::Binding

@@ -296,8 +296,8 @@ fn nested_closures_and_blocks_keep_effects_on_an_ordinary_stack() {
                 args: vec![ast::Arg {
                     label: None,
                     value: text,
-                    is_ref: false,
-                    is_base: false,
+                    by_ref: false,
+                    base: false,
                 }],
             },
         );
@@ -1017,14 +1017,14 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
         ast::Arg {
             label: None,
             value: ExprId(1),
-            is_ref: false,
-            is_base: false,
+            by_ref: false,
+            base: false,
         },
         ast::Arg {
             label: None,
             value: ExprId(2),
-            is_ref: false,
-            is_base: false,
+            by_ref: false,
+            base: false,
         },
     ];
     let mut walker = Walker::new(

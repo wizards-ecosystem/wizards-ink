@@ -225,11 +225,11 @@ impl<T: RetireWithRequest> RetireWithRequest for Option<T> {
 
 impl<T: RetireWithRequest> RetireWithRequest for Vec<T> {
     fn retire_with_request(self, request: &CompilerRequest) -> Result<(), CompilerError> {
-        let has_shell = !self.is_empty();
+        let allocated = !self.is_empty();
         retire_collection(
             request.control(),
             self.into_iter(),
-            has_shell,
+            allocated,
             |_, value| value.retire_with_request(request),
         )
     }

@@ -1088,7 +1088,7 @@ pub(crate) fn cleanup_plan(
             Value::Heap(values) => push_children(&mut work, values.iter(), &[]),
             Value::Struct { id, fields } => {
                 let info = world.struct_info(id);
-                if info.is_resource {
+                if info.resource {
                     leaves.push_back((
                         info.close.expect("checked resource close"),
                         Value::Struct { id, fields },

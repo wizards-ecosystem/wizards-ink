@@ -100,7 +100,7 @@ fn destructuring_preserves_reserved_parameter_slots_and_binding_order() {
                 .tables
                 .bindings
                 .iter()
-                .map(|binding| (binding.name.as_str(), binding.assignable, binding.is_param))
+                .map(|binding| (binding.name.as_str(), binding.assignable, binding.parameter))
                 .collect::<Vec<_>>(),
             [
                 ("left", false, true),
@@ -188,7 +188,7 @@ fn partial_pattern_work_rolls_back_on_exit_and_unwind() {
                         &mut transaction,
                         Mode::Binder {
                             mutable: true,
-                            is_param: false,
+                            parameter: false,
                         },
                     );
                     owner

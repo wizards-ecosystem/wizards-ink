@@ -781,7 +781,7 @@ impl Checker<'_> {
                         let mut visible = false;
                         for function in definition.fns() {
                             self.budget.work(1)?;
-                            visible |= self.world.fn_info(*function).is_pub;
+                            visible |= self.world.fn_info(*function).public;
                         }
                         visible
                     }

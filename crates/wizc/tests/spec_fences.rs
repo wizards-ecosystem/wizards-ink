@@ -67,7 +67,7 @@ struct ActiveFence {
     marker: u8,
     length: usize,
     policy: Option<Policy>,
-    is_wzi: bool,
+    wzi: bool,
     body: String,
 }
 
@@ -209,7 +209,7 @@ fn extract_wzi_fences(text: &str) -> Result<Vec<Fence>, Vec<MarkdownError>> {
         let Some(opening) = opening(line) else {
             continue;
         };
-        let (policy, is_wzi) = match policy(opening.info) {
+        let (policy, wzi) = match policy(opening.info) {
             Ok(policy) => (policy, policy.is_some()),
             Err(message) => {
                 errors.push(MarkdownError {
@@ -225,13 +225,13 @@ fn extract_wzi_fences(text: &str) -> Result<Vec<Fence>, Vec<MarkdownError>> {
             marker: opening.marker,
             length: opening.length,
             policy,
-            is_wzi,
+            wzi,
             body: String::new(),
         });
     }
 
     if let Some(fence) = active
-        && fence.is_wzi
+        && fence.wzi
     {
         errors.push(MarkdownError {
             line: fence.line,

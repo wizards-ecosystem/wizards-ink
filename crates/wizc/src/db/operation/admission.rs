@@ -82,7 +82,7 @@ impl Request {
             source,
             &texts.path,
             &texts.name,
-            texts.is_standard,
+            texts.standard,
         )?;
         let bound = self.bind(db)?;
         bound
@@ -99,9 +99,9 @@ impl Request {
         path: &str,
         text: &str,
         name: &str,
-        is_standard: bool,
+        standard: bool,
     ) -> Result<ModuleHandle, CompilerError> {
-        let admitted = self.module_admission(path, text, name, is_standard)?;
+        let admitted = self.module_admission(path, text, name, standard)?;
         let bound = self.bind(db)?;
         retain_admitted_module(bound.store(), self.control(), bound.root(), &admitted)
             .map(|(module, _)| module)
@@ -160,11 +160,11 @@ impl Request {
         path: &str,
         text: &str,
         name: &str,
-        is_standard: bool,
+        standard: bool,
     ) -> Result<AdmittedModule, CompilerError> {
         let source = self.source_admission(path, text)?;
         self.module_registry()?
-            .admit(self.control(), source, path, name, is_standard)
+            .admit(self.control(), source, path, name, standard)
     }
 
     fn stored_module_admission(
@@ -180,7 +180,7 @@ impl Request {
             source,
             &texts.path,
             &texts.name,
-            texts.is_standard,
+            texts.standard,
         )
     }
 
@@ -217,7 +217,7 @@ fn retain_admitted_module(
         &module.name,
         &module.original_path,
         source,
-        module.is_standard,
+        module.standard,
     )?;
     Ok((handle, source))
 }

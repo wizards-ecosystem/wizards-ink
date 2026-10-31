@@ -186,9 +186,9 @@ impl Effects {
         &mut self,
         path: &str,
         module: ModuleId,
-        is_pub: bool,
+        public: bool,
     ) -> Result<EffectId, DeclareError> {
-        ordinary(self.declare_for(&Ordinary, path, Some((module, is_pub))))
+        ordinary(self.declare_for(&Ordinary, path, Some((module, public))))
             .ok_or(DeclareError::Duplicate)
     }
 
@@ -320,8 +320,8 @@ impl Effects {
         self.path_hash_work = hash_work;
         let info = &mut self.infos[id.0 as usize];
         info.declared = true;
-        if let Some((_, is_pub)) = owner {
-            info.owner.as_mut().expect("a module-owned effect").1 = is_pub;
+        if let Some((_, public)) = owner {
+            info.owner.as_mut().expect("a module-owned effect").1 = public;
         }
         Ok(Some(id))
     }

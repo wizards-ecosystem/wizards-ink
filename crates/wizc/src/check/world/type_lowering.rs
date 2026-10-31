@@ -1008,7 +1008,7 @@ impl World {
                                 self.module(prelude)
                                     .interfaces
                                     .get(name)
-                                    .is_some_and(|id| self.interface_info(*id).is_pub)
+                                    .is_some_and(|id| self.interface_info(*id).public)
                             });
                         if interface {
                             diagnostics.error(
@@ -1048,8 +1048,8 @@ impl World {
                 match self.declared_type(target, &type_name.text) {
                     Some(def) => {
                         let visible = match def {
-                            TypeDef::Struct(id) => self.struct_info(id).is_pub,
-                            TypeDef::Enum(id) => self.enum_info(id).is_pub,
+                            TypeDef::Struct(id) => self.struct_info(id).public,
+                            TypeDef::Enum(id) => self.enum_info(id).public,
                         };
                         if !visible {
                             diagnostics.error(

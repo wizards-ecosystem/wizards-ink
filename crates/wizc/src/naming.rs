@@ -154,7 +154,7 @@ fn render<E>(
     if leading_underscore {
         append(&mut rendered, &mut capacity, "_")?;
     }
-    let mut has_word = false;
+    let mut after_word = false;
     let mut piece_start = 0;
     for end in 0..=body.len() {
         work(1)?;
@@ -175,7 +175,7 @@ fn render<E>(
             }
         }
         if digits {
-            if !has_word {
+            if !after_word {
                 work(1)?;
                 discard_output(rendered)?;
                 return Ok(None);
@@ -202,28 +202,28 @@ fn render<E>(
                 render_word(
                     &piece[start..index],
                     class,
-                    has_word,
+                    after_word,
                     &mut rendered,
                     &mut capacity,
                     work,
                     append,
                 )?;
-                has_word = true;
+                after_word = true;
                 start = index;
             }
         }
         render_word(
             &piece[start..],
             class,
-            has_word,
+            after_word,
             &mut rendered,
             &mut capacity,
             work,
             append,
         )?;
-        has_word = true;
+        after_word = true;
     }
-    if !has_word || !canonical(&rendered, class, work)? {
+    if !after_word || !canonical(&rendered, class, work)? {
         work(1)?;
         discard_output(rendered)?;
         return Ok(None);
@@ -240,13 +240,13 @@ fn render<E>(
 fn render_word<E>(
     word: &str,
     class: NameClass,
-    has_word: bool,
+    after_word: bool,
     rendered: &mut String,
     capacity: &mut u64,
     work: &mut impl FnMut(u64) -> Result<(), E>,
     append: &mut impl FnMut(&mut String, &mut u64, &str) -> Result<(), E>,
 ) -> Result<(), E> {
-    if has_word && class != NameClass::UpperCamel {
+    if after_word && class != NameClass::UpperCamel {
         append(rendered, capacity, "_")?;
     }
     for index in 0..word.len() {

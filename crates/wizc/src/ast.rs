@@ -242,7 +242,7 @@ pub struct InterfaceDef {
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub requirements: Vec<Requirement>,
-    pub is_pub: bool,
+    pub public: bool,
     pub span: Span,
 }
 
@@ -276,7 +276,7 @@ pub struct ConformDef {
 #[derive(Clone, Debug)]
 pub struct EffectDef {
     pub path: Vec<Name>,
-    pub is_pub: bool,
+    pub public: bool,
     pub span: Span,
 }
 
@@ -333,13 +333,13 @@ pub struct StructDef {
     pub docs: String,
     /// Declared `resource`: linear, non-copyable, must be consumed
     /// ([docs/design/resources.md]).
-    pub is_resource: bool,
+    pub resource: bool,
     /// The representation is visible only in the defining module.
-    pub is_opaque: bool,
+    pub opaque: bool,
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<Field>,
-    pub is_pub: bool,
+    pub public: bool,
     pub span: Span,
 }
 
@@ -356,11 +356,11 @@ pub struct EnumDef {
     /// The `///` lines written above it.
     pub docs: String,
     /// The representation is visible only in the defining module.
-    pub is_opaque: bool,
+    pub opaque: bool,
     pub name: Name,
     pub generics: Vec<GenericParam>,
     pub variants: Vec<Variant>,
-    pub is_pub: bool,
+    pub public: bool,
     pub span: Span,
 }
 
@@ -390,7 +390,7 @@ pub struct FnDef {
     /// goes, and where an existing one is replaced from.
     pub sig_end: u32,
     pub body: ExprId,
-    pub is_pub: bool,
+    pub public: bool,
     pub span: Span,
     /// The index in [`Module::items`] of the `conform` block that declares it.
     pub conformance: Option<u32>,
@@ -424,7 +424,7 @@ pub struct ConstDef {
     pub name: Name,
     pub ty: Option<TypeId>,
     pub value: ExprId,
-    pub is_pub: bool,
+    pub public: bool,
     pub span: Span,
 }
 
@@ -559,9 +559,9 @@ pub enum StrPart {
 pub struct Arg {
     pub label: Option<Name>,
     pub value: ExprId,
-    pub is_ref: bool,
+    pub by_ref: bool,
     /// `..base`: the value a struct update copies its other fields from.
-    pub is_base: bool,
+    pub base: bool,
 }
 
 /// The surface form a `match` was written as. `if let` and `while let` lower
@@ -761,7 +761,7 @@ pub enum PatKind {
 #[derive(Clone, Debug)]
 pub struct PatArgs {
     pub args: Vec<PatArg>,
-    pub has_rest: bool,
+    pub rest: bool,
 }
 
 #[derive(Clone, Debug)]

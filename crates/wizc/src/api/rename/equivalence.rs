@@ -511,9 +511,9 @@ fn same_semantics(
             || !same_scalar(budget, before.generics, after.generics)?
             || !same_trait_bounds(budget, &before.bounds, &after.bounds)?
             || !same_fields(budget, &before.fields, &after.fields)?
-            || !same_scalar(budget, before.is_pub, after.is_pub)?
-            || !same_scalar(budget, before.is_opaque, after.is_opaque)?
-            || !same_scalar(budget, before.is_resource, after.is_resource)?
+            || !same_scalar(budget, before.public, after.public)?
+            || !same_scalar(budget, before.opaque, after.opaque)?
+            || !same_scalar(budget, before.resource, after.resource)?
             || !same_scalar(budget, before.close, after.close)?
         {
             return Ok(false);
@@ -525,8 +525,8 @@ fn same_semantics(
             || !same_scalar(budget, before.generics, after.generics)?
             || !same_trait_bounds(budget, &before.bounds, &after.bounds)?
             || !same_variants(budget, &before.variants, &after.variants)?
-            || !same_scalar(budget, before.is_pub, after.is_pub)?
-            || !same_scalar(budget, before.is_opaque, after.is_opaque)?
+            || !same_scalar(budget, before.public, after.public)?
+            || !same_scalar(budget, before.opaque, after.opaque)?
         {
             return Ok(false);
         }
@@ -546,7 +546,7 @@ fn same_semantics(
                 after.effect_params.iter(),
             )?
             || !same_scalar(budget, before.body, after.body)?
-            || !same_scalar(budget, before.is_pub, after.is_pub)?
+            || !same_scalar(budget, before.public, after.public)?
         {
             return Ok(false);
         }
@@ -568,7 +568,7 @@ fn same_semantics(
                 after.annotation.as_ref(),
             )?
             || !same_scalar(budget, before.value, after.value)?
-            || !same_scalar(budget, before.is_pub, after.is_pub)?
+            || !same_scalar(budget, before.public, after.public)?
         {
             return Ok(false);
         }

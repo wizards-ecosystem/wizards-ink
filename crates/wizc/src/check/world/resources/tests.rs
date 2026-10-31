@@ -203,9 +203,9 @@ fn structure(name: &str, fields: Vec<(String, Ty)>, resource: bool) -> StructInf
             vec![TraitSet::new()]
         },
         fields,
-        is_pub: false,
-        is_opaque: false,
-        is_resource: resource,
+        public: false,
+        opaque: false,
+        resource,
         close: None,
         span: Span::new(0, 0),
     }
@@ -576,8 +576,8 @@ fn recursive_shapes_reach_the_same_fixed_point_and_keep_fixed_resources() {
             ),
         ],
         labels: Vec::new(),
-        is_pub: false,
-        is_opaque: false,
+        public: false,
+        opaque: false,
         span: Span::new(0, 0),
     });
     let expected = ordinary(ResourceShapes::solve(&world, &Ordinary));

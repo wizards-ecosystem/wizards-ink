@@ -143,10 +143,10 @@ fn declare_in(
     budget: &dyn Budget,
     path: &str,
     module: ModuleId,
-    is_pub: bool,
+    public: bool,
 ) -> Result<Result<EffectId, DeclareError>, CompilerError> {
     effects
-        .declare_for(&Controlled(budget), path, Some((module, is_pub)))
+        .declare_for(&Controlled(budget), path, Some((module, public)))
         .map(|id| id.ok_or(DeclareError::Duplicate))
 }
 

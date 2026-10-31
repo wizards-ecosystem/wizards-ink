@@ -78,7 +78,7 @@ pub(super) struct ModuleRecord {
     name: TextHandle,
     original_path: TextHandle,
     source: SourceHandle,
-    is_standard: bool,
+    standard: bool,
 }
 
 pub(super) struct ProgramRecord {
@@ -130,7 +130,7 @@ pub(super) struct ModuleTexts {
     pub(super) name: Arc<str>,
     pub(super) path: Arc<str>,
     pub(super) text: Arc<str>,
-    pub(super) is_standard: bool,
+    pub(super) standard: bool,
     pub(super) source: SourceHandle,
 }
 
@@ -392,7 +392,7 @@ impl Arenas {
         name: &Arc<str>,
         original_path: &Arc<str>,
         source: SourceHandle,
-        is_standard: bool,
+        standard: bool,
     ) -> Result<ModuleHandle, CompilerError> {
         let name_fingerprint = self.texts.fingerprint(budget, name)?;
         let found_name = self.texts.find(budget, name_fingerprint, name)?;
@@ -405,7 +405,7 @@ impl Arenas {
                     name,
                     original_path,
                     source,
-                    is_standard,
+                    standard,
                 },
             )?
         {
@@ -428,7 +428,7 @@ impl Arenas {
                 name,
                 original_path,
                 source,
-                is_standard,
+                standard,
             },
         )?;
         taking.hand_on();
@@ -625,7 +625,7 @@ impl Arenas {
             name,
             path,
             text,
-            is_standard: record.is_standard,
+            standard: record.standard,
             source: record.source,
         })
     }
@@ -806,10 +806,10 @@ impl ArenaStore {
         name: &Arc<str>,
         original_path: &Arc<str>,
         source: SourceHandle,
-        is_standard: bool,
+        standard: bool,
     ) -> Result<ModuleHandle, CompilerError> {
         let mut arenas = self.lease(budget)?;
-        let module = arenas.intern_module(budget, name, original_path, source, is_standard)?;
+        let module = arenas.intern_module(budget, name, original_path, source, standard)?;
         arenas.adopt(budget, root, Owned::Module(module))?;
         Ok(module)
     }
@@ -880,7 +880,7 @@ impl ArenaStore {
     ) -> Result<bool, CompilerError> {
         let arenas = self.lease(budget)?;
         let record = *arenas.modules.resolve(budget, module)?;
-        if !record.is_standard {
+        if !record.standard {
             return Ok(false);
         }
         let name = arenas.texts.resolve(budget, record.name)?;

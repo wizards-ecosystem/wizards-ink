@@ -172,7 +172,7 @@ fn typed_completion_reaches_answer_admission_and_zero_bytes_stays_sticky() {
                     &request,
                     Some(&id),
                     &crate::lsp::protocol::CompletionReply {
-                        is_incomplete: false,
+                        incomplete: false,
                         items: &items,
                         prefix_typability: None,
                     },
@@ -1359,7 +1359,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                             request,
                             id,
                             &crate::lsp::protocol::CompletionReply {
-                                is_incomplete: false,
+                                incomplete: false,
                                 items: &items,
                                 prefix_typability: None,
                             },
@@ -1892,7 +1892,7 @@ fn callable_publication_limits_keep_hover_and_completion_atomic() {
                                 request,
                                 Some(&json!(7)),
                                 &crate::lsp::protocol::CompletionReply {
-                                    is_incomplete: false,
+                                    incomplete: false,
                                     items: &items,
                                     prefix_typability: None,
                                 },

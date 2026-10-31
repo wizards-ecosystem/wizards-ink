@@ -43,7 +43,7 @@ impl Walk<'_> {
         expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let update = args.first().is_some_and(|arg| arg.is_base);
+            let update = args.first().is_some_and(|arg| arg.base);
             if let ExprKind::Name(name) =
                 materialize::copy_expr_kind(checker.budget, &checker.ast.expr(callee).kind)?
             {
@@ -255,7 +255,7 @@ Ok(())
                         walk.next(move |checker, walk| {
                             if expected.is_some() {
                                 if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "function values take positional arguments")?; }
-                                if arg.is_ref { checker.error("unexpected-ref", checker.ast.expr(arg.value).span, "`&` marks inout parameters; function values have none")?; }
+                                if arg.by_ref { checker.error("unexpected-ref", checker.ast.expr(arg.value).span, "`&` marks inout parameters; function values have none")?; }
                             }
                             walk.discard()?; walk.argument(arg.value, expected, false)?;
 

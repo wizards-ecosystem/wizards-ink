@@ -123,7 +123,7 @@ impl<'budget> Walk<'budget> {
                     }
                     Ty::Struct(id, args) => {
                         let info = self.world.struct_info(*id);
-                        if info.is_opaque && info.module != self.module {
+                        if info.opaque && info.module != self.module {
                             continue;
                         }
                         if seen.contains(&(true, id.0)) {
@@ -142,7 +142,7 @@ impl<'budget> Walk<'budget> {
                     }
                     Ty::Enum(id, args) => {
                         let info = self.world.enum_info(*id);
-                        if info.is_opaque && info.module != self.module {
+                        if info.opaque && info.module != self.module {
                             continue;
                         }
                         if seen.contains(&(false, id.0)) {

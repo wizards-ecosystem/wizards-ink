@@ -250,7 +250,7 @@ impl Outline {
         let source = sources
             .get(source_index)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-        output.scalar(budget, u64::from(info.is_pub))?;
+        output.scalar(budget, u64::from(info.public))?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
         output.witnesses(budget, world, keys, &info.witnesses)?;
         output.parameters(budget, world, keys, &info.params, Some(source))?;
@@ -286,7 +286,7 @@ impl Outline {
             .get(source_index)
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         let mut output = Self::new(budget)?;
-        output.scalar(budget, u64::from(info.is_pub))?;
+        output.scalar(budget, u64::from(info.public))?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
         output.witnesses(budget, world, keys, &info.witnesses)?;
         output.count(budget, info.params.len())?;
@@ -330,7 +330,7 @@ impl Outline {
     ) -> Result<Self, CompilerError> {
         let info = &world.structs[index];
         let mut output = Self::new(budget)?;
-        for flag in [info.is_pub, info.is_opaque, info.is_resource] {
+        for flag in [info.public, info.opaque, info.resource] {
             output.scalar(budget, u64::from(flag))?;
         }
         output.bounds(budget, &info.bounds, &info.generic_names)?;
@@ -357,8 +357,8 @@ impl Outline {
     ) -> Result<Self, CompilerError> {
         let info = &world.enums[index];
         let mut output = Self::new(budget)?;
-        output.scalar(budget, u64::from(info.is_pub))?;
-        output.scalar(budget, u64::from(info.is_opaque))?;
+        output.scalar(budget, u64::from(info.public))?;
+        output.scalar(budget, u64::from(info.opaque))?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
         output.count(budget, info.variants.len())?;
         for (name, payload) in &info.variants {
@@ -385,7 +385,7 @@ impl Outline {
     ) -> Result<Self, CompilerError> {
         let info = &world.interfaces[index];
         let mut output = Self::new(budget)?;
-        output.scalar(budget, u64::from(info.is_pub))?;
+        output.scalar(budget, u64::from(info.public))?;
         output.bounds(budget, &info.bounds, &info.generic_names)?;
         output.count(budget, info.requirements.len())?;
         for requirement in &info.requirements {
@@ -481,7 +481,7 @@ impl Outline {
     ) -> Result<Self, CompilerError> {
         let info = &world.consts[index];
         let mut output = Self::new(budget)?;
-        output.scalar(budget, u64::from(info.is_pub))?;
+        output.scalar(budget, u64::from(info.public))?;
         match &info.annotation {
             Some(annotation) => {
                 output.scalar(budget, 1)?;

@@ -225,24 +225,24 @@ fn a_recovered_opaque_name_is_not_an_opaque_modifier() {
         panic!("expected recovered struct")
     };
     assert_eq!(recovered.name.text, "opaque");
-    assert!(!recovered.is_opaque);
+    assert!(!recovered.opaque);
     let Item::Struct(hidden) = &module.items[1] else {
         panic!("expected opaque struct")
     };
     assert_eq!(hidden.name.text, "Hidden");
-    assert!(hidden.is_opaque);
+    assert!(hidden.opaque);
     let Item::Enum(choice) = &module.items[2] else {
         panic!("expected opaque enum")
     };
     assert_eq!(choice.name.text, "Choice");
-    assert!(choice.is_opaque);
+    assert!(choice.opaque);
     let Item::Struct(resource) = &module.items[3] else {
         panic!("expected opaque resource")
     };
     assert_eq!(resource.name.text, "opaque");
-    assert!(resource.is_pub);
-    assert!(resource.is_opaque);
-    assert!(resource.is_resource);
+    assert!(resource.public);
+    assert!(resource.opaque);
+    assert!(resource.resource);
 }
 
 #[test]
@@ -274,45 +274,45 @@ fn item_keywords_recover_as_names_without_becoming_modifiers() {
         panic!("expected a struct")
     };
     assert_eq!(item.name.text, "pub");
-    assert!(!item.is_pub);
-    assert!(!item.is_resource);
+    assert!(!item.public);
+    assert!(!item.resource);
 
     let Item::Struct(item) = recovered_item("struct resource {}\n") else {
         panic!("expected a struct")
     };
     assert_eq!(item.name.text, "resource");
-    assert!(!item.is_pub);
-    assert!(!item.is_resource);
+    assert!(!item.public);
+    assert!(!item.resource);
 
     let Item::Enum(item) = recovered_item("enum pub {}\n") else {
         panic!("expected an enum")
     };
     assert_eq!(item.name.text, "pub");
-    assert!(!item.is_pub);
+    assert!(!item.public);
 
     let Item::Fn(item) = recovered_item("fn pub() {}\n") else {
         panic!("expected a function")
     };
     assert_eq!(item.name.text, "pub");
-    assert!(!item.is_pub);
+    assert!(!item.public);
 
     let Item::Effect(item) = recovered_item("effect pub\n") else {
         panic!("expected an effect")
     };
     assert_eq!(item.path[0].text, "pub");
-    assert!(!item.is_pub);
+    assert!(!item.public);
 
     let Item::Const(item) = recovered_item("let pub = 1\n") else {
         panic!("expected a constant")
     };
     assert_eq!(item.name.text, "pub");
-    assert!(!item.is_pub);
+    assert!(!item.public);
 
     let Item::Interface(item) = recovered_item("interface pub {}\n") else {
         panic!("expected an interface")
     };
     assert_eq!(item.name.text, "pub");
-    assert!(!item.is_pub);
+    assert!(!item.public);
 }
 
 #[test]
@@ -339,45 +339,45 @@ fn item_modifiers_are_recognized_only_before_the_declaration_keyword() {
         panic!("expected a struct")
     };
     assert_eq!(item.name.text, "pub");
-    assert!(item.is_pub);
-    assert!(!item.is_resource);
+    assert!(item.public);
+    assert!(!item.resource);
 
     let Item::Struct(item) = recovered_item("pub resource resource {}\n") else {
         panic!("expected a resource")
     };
     assert_eq!(item.name.text, "resource");
-    assert!(item.is_pub);
-    assert!(item.is_resource);
+    assert!(item.public);
+    assert!(item.resource);
 
     let Item::Enum(item) = recovered_item("pub enum enum {}\n") else {
         panic!("expected an enum")
     };
     assert_eq!(item.name.text, "enum");
-    assert!(item.is_pub);
+    assert!(item.public);
 
     let Item::Fn(item) = recovered_item("pub fn fn() {}\n") else {
         panic!("expected a function")
     };
     assert_eq!(item.name.text, "fn");
-    assert!(item.is_pub);
+    assert!(item.public);
 
     let Item::Effect(item) = recovered_item("pub effect effect\n") else {
         panic!("expected an effect")
     };
     assert_eq!(item.path[0].text, "effect");
-    assert!(item.is_pub);
+    assert!(item.public);
 
     let Item::Const(item) = recovered_item("pub let pub = 1\n") else {
         panic!("expected a constant")
     };
     assert_eq!(item.name.text, "pub");
-    assert!(item.is_pub);
+    assert!(item.public);
 
     let Item::Interface(item) = recovered_item("pub interface interface {}\n") else {
         panic!("expected an interface")
     };
     assert_eq!(item.name.text, "interface");
-    assert!(item.is_pub);
+    assert!(item.public);
 }
 
 /// `read` before a parameter's type is its mode; anywhere else it is a name,
@@ -425,7 +425,7 @@ fn interfaces_and_conformances_lower_to_their_items() {
         panic!("unexpected items: {:?}", module.items)
     };
     assert_eq!(interface.name.text, "Sink");
-    assert!(interface.is_pub);
+    assert!(interface.public);
     let [item] = interface.generics.as_slice() else {
         panic!("one interface parameter")
     };

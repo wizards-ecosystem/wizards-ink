@@ -132,7 +132,7 @@ fn constant(module: &mut ast::Module, text: &str, value: ExprId) {
         name: named(text),
         ty: None,
         value,
-        is_pub: false,
+        public: false,
         span: Span::new(start, start + 1),
     }));
 }
@@ -293,8 +293,8 @@ fn supported_expression_edges_preserve_order_and_duplicates() {
     let argument = |value| Arg {
         label: None,
         value,
-        is_ref: false,
-        is_base: false,
+        by_ref: false,
+        base: false,
     };
     let call = expression(
         &mut module,

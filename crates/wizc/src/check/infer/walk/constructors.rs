@@ -47,7 +47,7 @@ impl<'budget> Walk<'budget> {
         expected: Option<Ty>,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            if args.first().is_some_and(|arg| arg.is_base) {
+            if args.first().is_some_and(|arg| arg.base) {
                 return walk.refuse_update(checker, args, span);
             }
             if checker.sealed_enum(enm, span)? { walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(()); }
@@ -135,7 +135,7 @@ Ok(())
             };
             let fields = &checker.world.struct_info(structure).fields;
             let mut struct_shape =
-                args.is_empty() && fields.is_empty() || args.first().is_some_and(|arg| arg.is_base);
+                args.is_empty() && fields.is_empty() || args.first().is_some_and(|arg| arg.base);
             if !struct_shape {
                 for arg in &args {
                     checker.budget.work(1)?;
@@ -207,7 +207,7 @@ Ok(())
             let sources = materialize::sequence(checker.budget, &fields, |_| Ok(None))?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
-            let target = if args.first().is_some_and(|arg| arg.is_base) {
+            let target = if args.first().is_some_and(|arg| arg.base) {
                 CallTarget::StructUpdate(id)
             } else {
                 CallTarget::StructCtor(id)

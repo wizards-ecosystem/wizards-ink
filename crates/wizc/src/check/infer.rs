@@ -152,7 +152,7 @@ type RecoveredBindings = (recovery::Bindings, HashMap<Span, (usize, usize)>);
 #[derive(Clone, PartialEq, Debug)]
 struct LocalInfo {
     assignable: bool,
-    is_param: bool,
+    parameter: bool,
     ty: Ty,
     /// Which [Binding] this is, so an unused one can say where it was written.
     binding: Option<usize>,

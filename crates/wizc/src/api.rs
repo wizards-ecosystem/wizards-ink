@@ -896,7 +896,7 @@ pub struct FnEffects {
     pub module: String,
     pub function: String,
     #[serde(rename = "pub")]
-    pub is_pub: bool,
+    pub public: bool,
     /// Authority inferred from the current body.
     pub inferred: Vec<String>,
     /// The written authority ceiling, when the source has one.
@@ -1467,7 +1467,7 @@ impl ProgramView<'_> {
         };
         let info = self.checked.world.enum_info(id);
         meter.poll()?;
-        Ok((info.module == current || info.is_pub && !info.is_opaque).then_some(id))
+        Ok((info.module == current || info.public && !info.opaque).then_some(id))
     }
 
     fn member_receiver(

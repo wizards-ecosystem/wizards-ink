@@ -988,7 +988,7 @@ fn main() {
             observed.push((text, resolution.inout_sources.clone()));
         }
         if let ExprKind::Call { args, .. } = &modules[0].ast().expr(*expr).kind {
-            for arg in args.iter().filter(|arg| arg.is_ref) {
+            for arg in args.iter().filter(|arg| arg.by_ref) {
                 assert!(!tables.expr_tys.contains_key(&arg.value), "{text}");
                 assert!(!tables.linear_exprs.contains_key(&arg.value), "{text}");
             }

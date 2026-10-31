@@ -253,7 +253,7 @@ impl Projection<'_, '_> {
                 continue;
             };
             let enum_info = world.enum_info(*id);
-            if enum_info.module == module || enum_info.is_opaque {
+            if enum_info.module == module || enum_info.opaque {
                 continue;
             }
             for (variant, (candidate, _)) in enum_info.variants.iter().enumerate() {
@@ -273,7 +273,7 @@ impl Projection<'_, '_> {
         meter.lookup(u64_len(meter, name.len())?)?;
         if let Some(ValueDef::Variant(id, variant)) = world.prelude_values.get(name) {
             let enum_info = world.enum_info(*id);
-            if !enum_info.is_opaque || enum_info.module == module {
+            if !enum_info.opaque || enum_info.module == module {
                 let candidate = (*id, *variant);
                 if found.is_some_and(|current| current != candidate) {
                     return Ok(VariantMatch::Many);

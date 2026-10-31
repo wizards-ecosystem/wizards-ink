@@ -143,8 +143,8 @@ fn ordinary_method_receivers_need_no_speculative_diagnostics() {
             args: vec![ast::Arg {
                 label: None,
                 value: literal,
-                is_ref: false,
-                is_base: false,
+                by_ref: false,
+                base: false,
             }],
         },
     );

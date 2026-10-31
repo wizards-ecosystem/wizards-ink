@@ -831,7 +831,7 @@ impl Context<'_> {
             }
             Ty::Struct(id, args) => {
                 let info = self.world.struct_info(*id);
-                if info.is_resource {
+                if info.resource {
                     return format_text(
                         self.budget,
                         format_args!(
@@ -839,7 +839,7 @@ impl Context<'_> {
                         ),
                     );
                 }
-                if info.is_opaque {
+                if info.opaque {
                     return format_text(
                         self.budget,
                         format_args!(
@@ -873,7 +873,7 @@ impl Context<'_> {
             }
             Ty::Enum(id, args) => {
                 let info = self.world.enum_info(*id);
-                if info.is_opaque {
+                if info.opaque {
                     return format_text(
                         self.budget,
                         format_args!(

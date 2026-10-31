@@ -385,7 +385,7 @@ fn zero_cardinality_limits_refuse_before_analysis_and_before_any_root() {
             file: Arc::from("p\0a.wzi"),
             text: Arc::from(""),
         },
-        is_standard: false,
+        standard: false,
     };
     // The target's fingerprint (its length and entry, the module's visit and
     // hashing, the implicit prelude's tag and hashing) and lookup, before its

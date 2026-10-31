@@ -561,7 +561,7 @@ impl Patterns<'_, '_> {
     fn struct_pattern_shape(&self, structure: StructId, args: &ast::PatArgs) -> CheckResult<bool> {
         let fields = &self.checker.world.struct_info(structure).fields;
         self.checker.budget.work(1)?;
-        if args.has_rest || args.args.is_empty() && fields.is_empty() {
+        if args.rest || args.args.is_empty() && fields.is_empty() {
             return Ok(true);
         }
         for arg in &args.args {
@@ -816,7 +816,7 @@ impl Patterns<'_, '_> {
             }
             return Ok(());
         }
-        if pat_args.has_rest {
+        if pat_args.rest {
             self.checker.error(
                 "rest-in-variant",
                 span,

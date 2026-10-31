@@ -728,7 +728,7 @@ impl<'world> Cx<'world> {
         let domain = match ty {
             Ty::Bool => Domain::Finite(FiniteDomain::Bool),
             Ty::Enum(id, _)
-                if self.world.enum_info(*id).is_opaque
+                if self.world.enum_info(*id).opaque
                     && self.world.enum_info(*id).module != self.module =>
             {
                 Domain::Opaque
@@ -739,7 +739,7 @@ impl<'world> Cx<'world> {
             Ty::Int => Domain::Int(IntKind::I64),
             Ty::Fixed(kind) => Domain::Int(*kind),
             Ty::Struct(id, _)
-                if self.world.struct_info(*id).is_opaque
+                if self.world.struct_info(*id).opaque
                     && self.world.struct_info(*id).module != self.module =>
             {
                 Domain::Opaque

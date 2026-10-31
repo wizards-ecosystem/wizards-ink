@@ -498,10 +498,10 @@ pub(crate) fn validate_execution(
     else {
         return Err(ExecutionError::InvalidEntry);
     };
-    if entry.is_prelude {
+    if entry.prelude {
         return Err(ExecutionError::PreludeEntry);
     }
-    if let Some(module) = expected.iter().find(|module| module.has_syntax_errors) {
+    if let Some(module) = expected.iter().find(|module| module.malformed) {
         return Err(ExecutionError::SyntaxErrors {
             module: module.name.clone(),
         });

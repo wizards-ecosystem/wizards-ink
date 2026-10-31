@@ -346,7 +346,7 @@ fn direct_assembly_fixture() -> DirectAssemblyFixture {
         visible_from: 4,
         over: Span::new(0, 100),
         assignable: false,
-        is_param: false,
+        parameter: false,
     });
     source.holes.push(crate::check::Hole {
         expr: ExprId(0),

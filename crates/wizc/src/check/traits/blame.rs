@@ -250,7 +250,7 @@ fn select<M: Policy>(
         Ty::Struct(id, args) => {
             meter.work(1)?;
             let info = world.struct_info(*id);
-            if !info.is_opaque || info.module == table.from {
+            if !info.opaque || info.module == table.from {
                 for (_, field) in &info.fields {
                     meter.work(1)?;
                     let field = meter.instantiate_ty(field, args)?;
@@ -265,7 +265,7 @@ fn select<M: Policy>(
         Ty::Enum(id, args) => {
             meter.work(1)?;
             let info = world.enum_info(*id);
-            if !info.is_opaque || info.module == table.from {
+            if !info.opaque || info.module == table.from {
                 for (_, payload) in &info.variants {
                     meter.work(1)?;
                     for ty in payload {

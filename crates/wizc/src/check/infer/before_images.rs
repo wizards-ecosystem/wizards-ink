@@ -9,7 +9,7 @@ impl BeforeImage for LocalInfo {
         record(budget)?;
         Ok(Self {
             assignable: self.assignable,
-            is_param: self.is_param,
+            parameter: self.parameter,
             ty: self.ty.copy_in(budget)?,
             binding: self.binding,
             used: self.used,

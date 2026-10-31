@@ -40,7 +40,7 @@ struct ModernToolFailureReply<'id> {
 struct ToolResult<'content, T: ?Sized> {
     content: [ToolContent<'content, T>; 1],
     #[serde(rename = "isError")]
-    is_error: bool,
+    failed: bool,
     #[serde(rename = "structuredContent")]
     structured_content: &'content T,
 }
@@ -51,7 +51,7 @@ struct ModernToolResult<'content, T: ?Sized> {
     meta: ToolMetadata,
     content: [ToolContent<'content, T>; 1],
     #[serde(rename = "isError")]
-    is_error: bool,
+    failed: bool,
     #[serde(rename = "resultType")]
     result_type: &'static str,
     #[serde(rename = "structuredContent")]
@@ -62,7 +62,7 @@ struct ModernToolResult<'content, T: ?Sized> {
 struct ToolFailureResult<'content> {
     content: [ToolFailureContent<'content>; 1],
     #[serde(rename = "isError")]
-    is_error: bool,
+    failed: bool,
     #[serde(rename = "structuredContent")]
     structured_content: StructuredToolError<'content>,
 }
@@ -73,7 +73,7 @@ struct ModernToolFailureResult<'content> {
     meta: ToolMetadata,
     content: [ToolFailureContent<'content>; 1],
     #[serde(rename = "isError")]
-    is_error: bool,
+    failed: bool,
     #[serde(rename = "resultType")]
     result_type: &'static str,
     #[serde(rename = "structuredContent")]
@@ -267,7 +267,7 @@ pub(super) fn prepare_legacy_tool_response<T: serde::Serialize + ?Sized>(
                 text: PrettyJson(value),
                 kind: "text",
             }],
-            is_error: false,
+            failed: false,
             structured_content: value,
         },
     })?;
@@ -295,7 +295,7 @@ pub(super) fn prepare_modern_tool_response<T: serde::Serialize + ?Sized>(
                 text: PrettyJson(value),
                 kind: "text",
             }],
-            is_error: false,
+            failed: false,
             result_type: "complete",
             structured_content: value,
         },
@@ -412,7 +412,7 @@ fn prepare_legacy_tool_error(
                 text: DisplayError(error),
                 kind: "text",
             }],
-            is_error: true,
+            failed: true,
             structured_content: StructuredToolError { error },
         },
     })?;
@@ -448,7 +448,7 @@ fn prepare_modern_tool_error(
                 text: DisplayError(error),
                 kind: "text",
             }],
-            is_error: true,
+            failed: true,
             result_type: "complete",
             structured_content: StructuredToolError { error },
         },

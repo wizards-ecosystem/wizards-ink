@@ -85,7 +85,7 @@ impl Walk<'_> {
             match target {
                 CallTarget::Fn(id) => {
                     let info = checker.world.fn_info(id);
-                    if info.module != checker.module_id && !info.is_pub {
+                    if info.module != checker.module_id && !info.public {
                         checker.error(
                             "private-item",
                             span,
@@ -401,25 +401,25 @@ impl Walk<'_> {
             };
             if let Some(parameter) = parameter {
                 let param = &state.params[parameter];
-                if param.inout && !arg.is_ref {
+                if param.inout && !arg.by_ref {
                     checker.error(
                         "inout-needs-ref",
                         span,
                         "this parameter is inout: pass it as `&name` so the mutation is visible",
                     )?;
                 }
-                if !param.inout && arg.is_ref {
+                if !param.inout && arg.by_ref {
                     checker.error("ref-not-inout", span, "`&` is only for inout parameters")?;
                 }
                 let expected = checker.copy_ty(&param.ty)?;
-                if !arg.is_ref {
+                if !arg.by_ref {
                     checker.literal_from_hints(&state.hints, &expected, value)?;
                 }
                 let nonescaping = param.nonescaping;
-                let is_ref = arg.is_ref;
+                let by_ref = arg.by_ref;
                 state.filled[parameter] = Some(ArgSource::Given(index as u32));
                 walk.function_arguments(state)?;
-                if is_ref {
+                if by_ref {
                     walk.next(move |checker, walk| {
                         let ty = walk.take()?;
                         checker.unify_at(&ty, &expected, span, "this inout argument")?;
@@ -527,7 +527,7 @@ impl Walk<'_> {
                 let place = match source {
                     ArgSource::Given(index) => args
                         .get(*index as usize)
-                        .filter(|arg| arg.is_ref)
+                        .filter(|arg| arg.by_ref)
                         .map(|arg| arg.value),
                     ArgSource::Receiver => held_receiver,
                     ArgSource::Default(_) => None,

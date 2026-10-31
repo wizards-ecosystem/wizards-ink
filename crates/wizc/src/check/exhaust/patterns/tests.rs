@@ -28,7 +28,7 @@ fn nested_patterns_normalize_and_retire_on_an_ordinary_stack() {
                     segments: Vec::new(),
                     args: Some(ast::PatArgs {
                         args: vec![ast::PatArg { label: None, pat }],
-                        has_rest: false,
+                        rest: false,
                     }),
                 },
             };
@@ -111,7 +111,7 @@ fn variant_normalization_retains_declared_arity_and_ignores_extra_arguments() {
                         .into_iter()
                         .map(|pat| ast::PatArg { label: None, pat })
                         .collect(),
-                    has_rest: false,
+                    rest: false,
                 }),
             },
         );

@@ -501,11 +501,11 @@ fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerErro
 /// An active owner and an optional spare one, each one scalar.
 fn active_and_spare_retirement_work(
     request: &CompilerRequest,
-    has_spare: bool,
+    spare_present: bool,
 ) -> Result<u64, CompilerError> {
     request.work(1)?;
     let active = scalar_retirement_work(request)?;
-    let spare = option_handle_retirement_work(request, has_spare)?;
+    let spare = option_handle_retirement_work(request, spare_present)?;
     add_work(request, add_work(request, 1, active)?, spare)
 }
 

@@ -50,13 +50,7 @@ impl Fixture {
             .unwrap()
     }
 
-    fn module(
-        &self,
-        name: &str,
-        path: &str,
-        source: SourceHandle,
-        is_standard: bool,
-    ) -> ModuleHandle {
+    fn module(&self, name: &str, path: &str, source: SourceHandle, standard: bool) -> ModuleHandle {
         self.store
             .retain_module(
                 &self.control,
@@ -64,7 +58,7 @@ impl Fixture {
                 &Arc::from(name),
                 &Arc::from(path),
                 source,
-                is_standard,
+                standard,
             )
             .unwrap()
     }

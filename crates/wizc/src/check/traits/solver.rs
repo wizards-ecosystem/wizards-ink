@@ -45,9 +45,9 @@ impl Table {
             for index in 0..table.structs.len() {
                 meter.work(1)?;
                 let info = &world.structs[index];
-                let next = if info.is_opaque && info.module != from {
-                    Formula::new(wanted != Trait::Copy || info.is_resource, meter)?
-                } else if info.is_resource && wanted != Trait::Transfer {
+                let next = if info.opaque && info.module != from {
+                    Formula::new(wanted != Trait::Copy || info.resource, meter)?
+                } else if info.resource && wanted != Trait::Transfer {
                     Formula::new(true, meter)?
                 } else {
                     let mut next = Formula::new(false, meter)?;
@@ -62,7 +62,7 @@ impl Table {
             for index in 0..table.enums.len() {
                 meter.work(1)?;
                 let info = &world.enums[index];
-                let next = if info.is_opaque && info.module != from {
+                let next = if info.opaque && info.module != from {
                     Formula::new(wanted != Trait::Copy, meter)?
                 } else {
                     let mut next = Formula::new(false, meter)?;

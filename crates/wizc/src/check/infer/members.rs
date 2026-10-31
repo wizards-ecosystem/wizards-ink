@@ -323,17 +323,17 @@ impl Checker<'_> {
     ) -> CheckResult<()> {
         self.budget.work(1)?;
         let world = self.world;
-        let (is_pub, name) = match def {
+        let (public, name) = match def {
             TypeDef::Struct(id) => {
                 let info = world.struct_info(id);
-                (info.is_pub, &info.name)
+                (info.public, &info.name)
             }
             TypeDef::Enum(id) => {
                 let info = world.enum_info(id);
-                (info.is_pub, &info.name)
+                (info.public, &info.name)
             }
         };
-        if !is_pub {
+        if !public {
             self.error(
                 "private-item",
                 span,
@@ -350,7 +350,7 @@ impl Checker<'_> {
         self.budget.work(1)?;
         let world = self.world;
         let info = world.struct_info(id);
-        if !info.is_pub || !info.is_opaque || info.module == self.module_id {
+        if !info.public || !info.opaque || info.module == self.module_id {
             return Ok(false);
         }
         self.report_sealed(info.module, &info.name, OpaqueNominal::Struct(id), span)?;
@@ -361,7 +361,7 @@ impl Checker<'_> {
         self.budget.work(1)?;
         let world = self.world;
         let info = world.enum_info(id);
-        if !info.is_pub || !info.is_opaque || info.module == self.module_id {
+        if !info.public || !info.opaque || info.module == self.module_id {
             return Ok(false);
         }
         self.report_sealed(info.module, &info.name, OpaqueNominal::Enum(id), span)?;
@@ -401,7 +401,7 @@ impl Checker<'_> {
             for function in &world.fns {
                 budget.work(1)?;
                 if function.module == module
-                    && function.is_pub
+                    && function.public
                     && contains_nominal_in(budget, &function.ret, nominal)?
                 {
                     operations.push_candidate(budget, &function.name, 0, true)?;
@@ -506,14 +506,14 @@ impl Checker<'_> {
                         let mut private = true;
                         for id in set {
                             self.budget.work(1)?;
-                            if world.fn_info(*id).is_pub {
+                            if world.fn_info(*id).public {
                                 private = false;
                                 break;
                             }
                         }
                         private
                     }
-                    ValueDef::Const(id) => !world.const_info(*id).is_pub,
+                    ValueDef::Const(id) => !world.const_info(*id).public,
                     _ => false,
                 };
                 if private {

@@ -375,15 +375,15 @@ fn codec_source(meter: &PhaseMeter<'_>, module: &Module) -> Result<String, Compi
         meter.work(1)?;
         match item {
             Item::Struct(def)
-                if !def.is_resource
-                    && !def.is_opaque
+                if !def.resource
+                    && !def.opaque
                     && declared_plainly(meter, &def.name, &def.generics)?
                     && distinct(meter, def.fields.iter().map(|field| &field.name))? =>
             {
                 out.struct_codec(def)?;
             }
             Item::Enum(def)
-                if !def.is_opaque
+                if !def.opaque
                     && declared_plainly(meter, &def.name, &def.generics)?
                     && distinct(meter, def.variants.iter().map(|variant| &variant.name))?
                     && every_variant_plain(meter, &def.variants)? =>

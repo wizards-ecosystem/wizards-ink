@@ -69,10 +69,10 @@ impl ModuleSources {
     pub(super) fn prepare(
         budget: &dyn Budget,
         program_len: usize,
-        has_fallback: bool,
+        fallback: bool,
     ) -> Result<Self, CompilerError> {
         let count = program_len
-            .checked_add(usize::from(has_fallback))
+            .checked_add(usize::from(fallback))
             .ok_or_else(|| budget.overflow_error())?;
         let mut values = RetirementPermit::new(budget, 1)?.create(Vec::new);
         let mut capacity = 0;

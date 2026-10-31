@@ -27,8 +27,8 @@ fn argument(value: ExprId) -> ast::Arg {
     ast::Arg {
         label: None,
         value,
-        is_ref: false,
-        is_base: false,
+        by_ref: false,
+        base: false,
     }
 }
 

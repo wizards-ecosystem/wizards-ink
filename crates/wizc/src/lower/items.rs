@@ -156,7 +156,7 @@ impl Lowerer<'_, '_, '_> {
     }
 
     fn struct_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
-        let is_pub = self.item_has_prefix(node, T::Pub)?;
+        let public = self.item_has_prefix(node, T::Pub)?;
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
         let mut fields = Vec::new();
@@ -179,25 +179,25 @@ impl Lowerer<'_, '_, '_> {
         self.check_external_names(fields.iter().map(|field| (&field.name, &field.external)))?;
         let span = self.span(node)?;
         let docs = self.docs(node)?;
-        let is_resource = self
+        let resource = self
             .item_declaration(node)?
             .is_some_and(|token| token.kind == T::Resource);
-        let is_opaque = self.item_has_prefix(node, T::Opaque)?;
+        let opaque = self.item_has_prefix(node, T::Opaque)?;
         self.meter.nodes(1)?;
         self.item(Item::Struct(StructDef {
             docs,
-            is_resource,
-            is_opaque,
+            resource,
+            opaque,
             name,
             generics,
             fields,
-            is_pub,
+            public,
             span,
         }))
     }
 
     fn enum_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
-        let is_pub = self.item_has_prefix(node, T::Pub)?;
+        let public = self.item_has_prefix(node, T::Pub)?;
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
         let mut variants = Vec::new();
@@ -263,21 +263,21 @@ impl Lowerer<'_, '_, '_> {
         }
         let span = self.span(node)?;
         let docs = self.docs(node)?;
-        let is_opaque = self.item_has_prefix(node, T::Opaque)?;
+        let opaque = self.item_has_prefix(node, T::Opaque)?;
         self.meter.nodes(1)?;
         self.item(Item::Enum(EnumDef {
             docs,
-            is_opaque,
+            opaque,
             name,
             generics,
             variants,
-            is_pub,
+            public,
             span,
         }))
     }
 
     fn fn_item(&mut self, node: NodeId, conformance: Option<u32>) -> Result<(), CompilerError> {
-        let is_pub = self.item_has_prefix(node, T::Pub)?;
+        let public = self.item_has_prefix(node, T::Pub)?;
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
         let params = match self.node_of(node, N::ParamList)? {
@@ -311,14 +311,14 @@ impl Lowerer<'_, '_, '_> {
             uses,
             sig_end,
             body,
-            is_pub,
+            public,
             span,
             conformance,
         }))
     }
 
     fn const_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
-        let is_pub = self.item_has_prefix(node, T::Pub)?;
+        let public = self.item_has_prefix(node, T::Pub)?;
         let name = self.item_name(node)?;
         let ty = self
             .type_child(node)?
@@ -333,7 +333,7 @@ impl Lowerer<'_, '_, '_> {
             name,
             ty,
             value,
-            is_pub,
+            public,
             span,
         }))
     }
@@ -363,18 +363,18 @@ impl Lowerer<'_, '_, '_> {
     }
 
     fn effect_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
-        let is_pub = self.item_has_prefix(node, T::Pub)?;
+        let public = self.item_has_prefix(node, T::Pub)?;
         let Some(path) = self.node_of(node, N::EffectPath)? else {
             return Ok(());
         };
         let span = self.span(node)?;
         let path = self.idents(path)?;
         self.meter.nodes(1)?;
-        self.item(Item::Effect(EffectDef { path, is_pub, span }))
+        self.item(Item::Effect(EffectDef { path, public, span }))
     }
 
     fn interface_item(&mut self, node: NodeId) -> Result<(), CompilerError> {
-        let is_pub = self.item_has_prefix(node, T::Pub)?;
+        let public = self.item_has_prefix(node, T::Pub)?;
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
         let mut requirements = Vec::new();
@@ -392,7 +392,7 @@ impl Lowerer<'_, '_, '_> {
             name,
             generics,
             requirements,
-            is_pub,
+            public,
             span,
         }))
     }

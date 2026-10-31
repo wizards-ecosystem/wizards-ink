@@ -252,7 +252,7 @@ impl<'budget> Checker<'budget, '_> {
                     }
                     TypeKind::Struct(id) => {
                         let info = self.world.struct_info(id);
-                        if matches!(purpose, Purpose::Cleanup) && info.is_resource {
+                        if matches!(purpose, Purpose::Cleanup) && info.resource {
                             if let Some(close) = info.close {
                                 let path =
                                     forward_path(self.budget, self.workspace, step.reverse_path)?;

@@ -110,9 +110,9 @@ fn assert_view_binding(view: ProgramView<'_>) {
             &checked.assembly.upgrade().expect("live module assembly"),
             module.execution_identity()
         ));
-        assert_eq!(checked.is_prelude, module.is_prelude());
+        assert_eq!(checked.prelude, module.is_prelude());
         assert_eq!(
-            checked.has_syntax_errors,
+            checked.malformed,
             module
                 .syntax_diagnostics()
                 .iter()

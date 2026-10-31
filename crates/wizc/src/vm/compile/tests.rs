@@ -537,7 +537,7 @@ fn call_and_index_continuations_keep_evaluation_order_on_an_ordinary_stack() {
                 checked.module_tables[index].expr_tys.insert(access, Ty::Int);
                 checked.module_tables[index].index_kind.insert(access, IndexKind::ListIndex);
                 let call = ExprId(ast.exprs.len() as u32);
-                ast.exprs.push(ast::Expr { kind: ExprKind::Call { callee, type_args: Vec::new(), args: vec![ast::Arg { label: None, value: access, is_ref: false, is_base: false }] }, span });
+                ast.exprs.push(ast::Expr { kind: ExprKind::Call { callee, type_args: Vec::new(), args: vec![ast::Arg { label: None, value: access, by_ref: false, base: false }] }, span });
                 checked.module_tables[index].expr_tys.insert(call, Ty::Int);
                 checked.module_tables[index].call_res.insert(call, call_res.clone());
                 inner = call;

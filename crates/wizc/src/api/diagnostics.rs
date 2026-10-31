@@ -184,11 +184,11 @@ pub fn workspace_diagnostics_with_request<'programs>(
     for program in programs {
         meter.work(1)?;
         let diagnostics = program.diagnostics_with_request(request)?;
-        let has_shell = !diagnostics.is_empty();
+        let allocated = !diagnostics.is_empty();
         retire_collection(
             meter,
             diagnostics.into_iter(),
-            has_shell,
+            allocated,
             |meter, diagnostic| {
                 let file = project::file_key_with_budget(meter, &diagnostic.file)?;
                 let hash = fingerprint(meter, &file, &diagnostic)?;

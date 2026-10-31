@@ -264,9 +264,9 @@ fn structure(fields: Vec<(String, Ty)>, resource: bool, close: Option<FnId>) -> 
         generic_names: vec!["T".into()],
         bounds: vec![TraitSet::new()],
         fields,
-        is_pub: false,
-        is_opaque: false,
-        is_resource: resource,
+        public: false,
+        opaque: false,
+        resource,
         close,
         span: Span::new(0, 0),
     }
@@ -302,8 +302,8 @@ fn nested_resource_world() -> (World, Ty) {
         bounds: Vec::new(),
         variants: vec![("Nested".into(), vec![Ty::Struct(StructId(1), Vec::new())])],
         labels: Vec::new(),
-        is_pub: false,
-        is_opaque: false,
+        public: false,
+        opaque: false,
         span: Span::new(0, 0),
     });
     (
@@ -340,7 +340,7 @@ fn scalar_and_moved_children_have_exact_cleanup_bills() {
     exact(37, 864, vec![FnId(7)], |budget| {
         world.cleanup_fns_in(budget, &resource)
     });
-    world.structs[0].is_resource = false;
+    world.structs[0].resource = false;
     world.structs[0].close = None;
     exact(49, 864, Vec::<FnId>::new(), |budget| {
         world.cleanup_fns_in(budget, &resource)
@@ -386,8 +386,8 @@ fn generic_nominal_cycles_keep_argument_discovery_and_sorted_unique_cleanup_ids(
             ),
         ],
         labels: Vec::new(),
-        is_pub: false,
-        is_opaque: false,
+        public: false,
+        opaque: false,
         span: Span::new(0, 0),
     });
     let resource = || Ty::Struct(StructId(0), Vec::new());

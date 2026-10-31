@@ -35,7 +35,7 @@ fn supplied() -> ast::Module {
         import(&["missing"], "first"),
         ast::Item::Effect(ast::EffectDef {
             path: vec![name("local_effect")],
-            is_pub: false,
+            public: false,
             span: Span::new(0, 0),
         }),
         import(&["missing"], "second"),

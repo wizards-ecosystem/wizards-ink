@@ -226,8 +226,8 @@ pub(crate) struct ExecutionModule {
     pub source: String,
     pub ast: AstIdentity,
     pub assembly: Weak<crate::project::AnalysisIdentity>,
-    pub is_prelude: bool,
-    pub has_syntax_errors: bool,
+    pub prelude: bool,
+    pub malformed: bool,
 }
 
 pub(crate) struct AstIdentity(pub usize);
@@ -330,7 +330,7 @@ pub struct Binding {
     pub over: crate::span::Span,
     /// Whether it can be assigned: a `var`, or an `inout` parameter.
     pub assignable: bool,
-    pub is_param: bool,
+    pub parameter: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

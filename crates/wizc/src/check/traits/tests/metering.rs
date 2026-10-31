@@ -45,9 +45,9 @@ fn structure(generics: u32, fields: Vec<Ty>) -> StructInfo {
             .enumerate()
             .map(|(index, ty)| (format!("f{index}"), ty))
             .collect(),
-        is_pub: true,
-        is_opaque: false,
-        is_resource: false,
+        public: true,
+        opaque: false,
+        resource: false,
         close: None,
         span: Span::new(0, 0),
     }
@@ -255,7 +255,7 @@ fn owned_blame_transfers_the_first_failing_child_and_preserves_opacity() {
     );
 
     world.structs[0].fields = vec![("value".into(), Ty::Param(0))];
-    world.structs[0].is_opaque = true;
+    world.structs[0].opaque = true;
     settle(&mut world);
     assert!(checked_holds(&world, ModuleId(0), &ty, Trait::Show));
     assert!(!checked_holds(&world, ModuleId(1), &ty, Trait::Show));
@@ -264,7 +264,7 @@ fn owned_blame_transfers_the_first_failing_child_and_preserves_opacity() {
         checked_blame(&world, ModuleId(1), &ty, Trait::Show),
         Some(ty.clone())
     );
-    world.structs[0].is_resource = true;
+    world.structs[0].resource = true;
     settle(&mut world);
     assert!(!checked_holds(&world, ModuleId(0), &ty, Trait::Copy));
     assert!(!checked_holds(&world, ModuleId(1), &ty, Trait::Copy));
@@ -288,7 +288,7 @@ fn modules_owning_no_opaque_nominal_share_one_solved_table() {
     assert_eq!(shared, again);
 
     world.structs[0].module = ModuleId(1);
-    world.structs[0].is_opaque = true;
+    world.structs[0].opaque = true;
     settle(&mut world);
     let owner = bill(&world, ModuleId(1), &ty);
     let outsider = bill(&world, ModuleId(2), &ty);

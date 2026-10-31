@@ -212,7 +212,7 @@ fn constant(text: &str, start: u32) -> ast::Item {
         name: name(text, start),
         ty: None,
         value: ast::ExprId(0),
-        is_pub: false,
+        public: false,
         span: Span::new(start, start + 1),
     })
 }
@@ -234,8 +234,8 @@ fn canonical_item_and_pattern_scans_have_exact_work_boundaries() {
     let mut struct_module = ast::Module::default();
     struct_module.items.push(ast::Item::Struct(ast::StructDef {
         docs: String::new(),
-        is_resource: false,
-        is_opaque: false,
+        resource: false,
+        opaque: false,
         name: name("T", 0),
         generics: vec![ast::GenericParam {
             name: name("U", 1),
@@ -246,7 +246,7 @@ fn canonical_item_and_pattern_scans_have_exact_work_boundaries() {
             ty: ast::TypeId(0),
             external: None,
         }],
-        is_pub: false,
+        public: false,
         span: Span::new(0, 3),
     }));
     let mut binder_module = ast::Module::default();
@@ -402,8 +402,8 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
     });
     module.items.push(ast::Item::Struct(ast::StructDef {
         docs: String::new(),
-        is_resource: false,
-        is_opaque: false,
+        resource: false,
+        opaque: false,
         name: name("bad_type", 5),
         generics: vec![ast::GenericParam {
             name: name("bad_t", 6),
@@ -414,12 +414,12 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
             ty: ast::TypeId(0),
             external: None,
         }],
-        is_pub: false,
+        public: false,
         span: Span::new(5, 9),
     }));
     module.items.push(ast::Item::Enum(ast::EnumDef {
         docs: String::new(),
-        is_opaque: false,
+        opaque: false,
         name: name("bad_enum", 9),
         generics: Vec::new(),
         variants: vec![ast::Variant {
@@ -428,7 +428,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
             labels: Vec::new(),
             externals: Vec::new(),
         }],
-        is_pub: false,
+        public: false,
         span: Span::new(9, 11),
     }));
     module.items.push(ast::Item::Fn(ast::FnDef {
@@ -441,14 +441,14 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
         uses: None,
         sig_end: 12,
         body: ast::ExprId(0),
-        is_pub: false,
+        public: false,
         span: Span::new(11, 12),
         conformance: None,
     }));
     module.items.push(constant("BadConst", 12));
     module.items.push(ast::Item::Effect(ast::EffectDef {
         path: vec![name("BadEffect", 13)],
-        is_pub: false,
+        public: false,
         span: Span::new(13, 14),
     }));
     module.pats.extend([
@@ -546,7 +546,7 @@ fn interface_and_conformance_names_are_checked_where_they_are_declared() {
             uses: None,
             span: Span::new(2, 3),
         }],
-        is_pub: false,
+        public: false,
         span: Span::new(0, 3),
     }));
     module.items.push(ast::Item::Conform(ast::ConformDef {

@@ -57,7 +57,7 @@ impl Projection<'_, '_> {
             .and_then(|def| def.sole_fn());
         for (index, info) in world.fns.iter().enumerate() {
             meter.work(1)?;
-            if info.is_pub || main.is_some_and(|id| id.0 as usize == index) {
+            if info.public || main.is_some_and(|id| id.0 as usize == index) {
                 let found = self
                     .session
                     .checked
@@ -124,7 +124,7 @@ impl Projection<'_, '_> {
                 if if matches!(kind, ManifestKind::Program) {
                     !main.is_some_and(|id| id.0 as usize == index)
                 } else {
-                    !info.is_pub
+                    !info.public
                 } {
                     continue;
                 }
@@ -235,7 +235,7 @@ impl Projection<'_, '_> {
             let row = FnEffects {
                 module: copy_owned_text(meter, &world.module(info.module).name)?,
                 function: copy_owned_text(meter, &info.name)?,
-                is_pub: info.is_pub,
+                public: info.public,
                 inferred,
                 declared,
                 behavior,
@@ -312,7 +312,7 @@ impl Projection<'_, '_> {
             };
             for index in 0..count {
                 meter.work(1)?;
-                if !tests && !world.fns[index].is_pub {
+                if !tests && !world.fns[index].public {
                     continue;
                 }
                 let found = if tests {

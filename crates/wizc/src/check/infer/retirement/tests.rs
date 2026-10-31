@@ -16,7 +16,7 @@ fn table_retirement_counts_owned_payloads_without_scanning_text() {
         visible_from: 0,
         over: Span::new(0, 1),
         assignable: false,
-        is_param: false,
+        parameter: false,
     });
     assert_eq!(tables.retirement_work_in(&control).unwrap(), 32);
     tables.bindings[0].name = "a different ordinary name".into();

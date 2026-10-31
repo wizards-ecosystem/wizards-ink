@@ -76,7 +76,7 @@ fn interface(world: &mut World, name: &str, generics: u32) -> InterfaceId {
         generic_names: (0..generics).map(|index| format!("P{index}")).collect(),
         bounds: (0..generics).map(|_| traits::close([])).collect(),
         requirements: Vec::new(),
-        is_pub: true,
+        public: true,
         span: Span::new(0, 0),
     });
     id
@@ -139,8 +139,8 @@ fn program_enum(world: &mut World, name: &str) -> EnumId {
         bounds: Vec::new(),
         variants: Vec::new(),
         labels: Vec::new(),
-        is_pub: true,
-        is_opaque: false,
+        public: true,
+        opaque: false,
         span: Span::new(0, 0),
     });
     id
@@ -192,7 +192,7 @@ fn implementation(generics: u32, params: Vec<ParamSig>, ret: Ty) -> FnInfo {
         sig_end: 0,
         effect_params: Vec::new(),
         body: ast::ExprId(0),
-        is_pub: false,
+        public: false,
         span: Span::new(0, 0),
     }
 }

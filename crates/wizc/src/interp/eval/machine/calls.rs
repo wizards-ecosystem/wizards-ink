@@ -66,7 +66,7 @@ impl Machine<'_, '_> {
         let borrowed = self
             .param_of(&state, ArgSource::Given(next as u32))
             .is_some_and(|param| self.borrows_arg(&state, param, arg.value));
-        if arg.is_ref {
+        if arg.by_ref {
             let expr = arg.value;
             self.conts.push(Cont::ArgPlace(state));
             Action::EvalPlace(expr)
@@ -216,7 +216,7 @@ impl Machine<'_, '_> {
             let borrowed = self
                 .param_of(&state, ArgSource::Given(index as u32))
                 .is_some_and(|param| self.borrows_arg(&state, param, arg.value));
-            if !arg.is_ref && !borrowed {
+            if !arg.by_ref && !borrowed {
                 self.forget_expr(arg.value);
             }
         }

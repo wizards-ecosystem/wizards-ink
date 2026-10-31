@@ -42,16 +42,16 @@ impl<'budget> Walk<'budget> {
                 },
             };
             let scope = walk.transaction(checker, receiver.is_none())?;
-            let first_expr = first.map(|index| (args[index].value, args[index].is_ref));
+            let first_expr = first.map(|index| (args[index].value, args[index].by_ref));
             let known = receiver.as_ref().map(|(_, ty)| checker.copy_ty(ty)).transpose()?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
             let state = Overload { call: CallInput::new(checker.budget, expr, args, span)?, name, receiver, first, scope, expected };
             if let Some(ty) = known {
                 walk.overload_first(state)?; walk.result(ty)?;
-            } else if let Some((expr, is_ref)) = first_expr {
+            } else if let Some((expr, by_ref)) = first_expr {
                 walk.overload_first(state)?;
-                if is_ref { walk.place(expr, true)?; } else { walk.argument(expr, None, false)?; }
+                if by_ref { walk.place(expr, true)?; } else { walk.argument(expr, None, false)?; }
             } else {
                 checker.error("ambiguous-name", span, format_args!("`{}` is several functions, and which one this is depends on its first argument", state.name))?;
                 walk.commit(checker, scope)?; walk.result(materialize::error_type(walk.budget)?)?;
@@ -97,11 +97,11 @@ Ok(())
                 walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(());
             };
             let value = args[first].value;
-            let is_ref = args[first].is_ref;
+            let by_ref = args[first].by_ref;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
             walk.named_first(Named { expr, name, set, args, span, first, expected })?;
-            if is_ref { walk.place(value, true)?; } else { walk.argument(value, None, false)?; }
+            if by_ref { walk.place(value, true)?; } else { walk.argument(value, None, false)?; }
 
 Ok(())
 })?;
@@ -513,7 +513,7 @@ Ok(())
         let hints = checker.literal_var_hints(&ret, expected.as_ref())?;
         if sig.first_inout {
             if let Some(arg) = call.args.first()
-                && !arg.is_ref
+                && !arg.by_ref
             {
                 checker.error(
                     "inout-needs-ref",
@@ -521,7 +521,7 @@ Ok(())
                     "this parameter is inout: pass it as `&name`",
                 )?;
             }
-        } else if call.args.first().is_some_and(|arg| arg.is_ref) {
+        } else if call.args.first().is_some_and(|arg| arg.by_ref) {
             checker.error(
                 "ref-not-inout",
                 checker.ast.expr(call.args[0].value).span,
@@ -551,7 +551,7 @@ Ok(())
         self.next(move |checker, walk| {
             checker.check_exclusivity(&call.args, None, call.span)?;
             if checker.world.builtin(id).first_inout
-                && let Some(arg) = call.args.first().filter(|arg| arg.is_ref)
+                && let Some(arg) = call.args.first().filter(|arg| arg.by_ref)
             {
                 let ty = checker.place_type_only(arg.value)?;
                 checker.push_inout_type(call.expr, 0, ty)?;

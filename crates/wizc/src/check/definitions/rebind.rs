@@ -411,7 +411,7 @@ impl Rebinding<'_> {
                         .start,
                     over: self.span(value.over)?,
                     assignable: value.assignable,
-                    is_param: value.is_param,
+                    parameter: value.parameter,
                 })
             })
         })?;

@@ -474,7 +474,7 @@ fn type_targets_keep_declared_ownership_visibility_and_path_classification() {
         "`m` has no type or interface `E`"
     );
     assert!(world.module(second).types.is_empty());
-    world.enums[world.fs_error.0 as usize].is_pub = false;
+    world.enums[world.fs_error.0 as usize].public = false;
     let ast = module([import(&["std", "fs", "Error"], Some("Private"), 2)]);
     world
         .resolve_imports_in(&budget, second, &ast, &users, &mut diagnostics, &bank)

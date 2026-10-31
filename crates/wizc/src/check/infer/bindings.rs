@@ -12,7 +12,7 @@ struct BindingSpec<'name> {
     visible_from: u32,
     over: Span,
     assignable: bool,
-    is_param: bool,
+    parameter: bool,
 }
 
 impl BindingSpec<'_> {
@@ -503,7 +503,7 @@ impl Checker<'_> {
         &mut self,
         name: &str,
         assignable: bool,
-        is_param: bool,
+        parameter: bool,
         ty: Ty,
         span: Span,
     ) -> CheckResult<u32> {
@@ -527,15 +527,15 @@ impl Checker<'_> {
             visible_from: self.visible_from.unwrap_or(span.start),
             over: *self.scope_spans.last().expect("scope"),
             assignable,
-            is_param,
+            parameter,
         })?;
         let nothing_known = matches!(ty, Ty::Error);
         let slot = self.push_local(
             assignable,
-            is_param,
+            parameter,
             ty,
             Some(binding),
-            is_param || name.starts_with('_') || nothing_known || recovered_use,
+            parameter || name.starts_with('_') || nothing_known || recovered_use,
         )?;
         self.push_bound_name(name, slot)?;
         Ok(slot)
@@ -575,7 +575,7 @@ impl Checker<'_> {
             visible_from: self.visible_from.unwrap_or(span.start),
             over: *self.scope_spans.last().expect("scope"),
             assignable: self.body().locals[slot as usize].assignable,
-            is_param: true,
+            parameter: true,
         })?;
         let budget = self.budget;
         self.bodies.modify_in(
@@ -903,7 +903,7 @@ impl Checker<'_> {
                     visible_from: binding.visible_from,
                     over: binding.over,
                     assignable: binding.assignable,
-                    is_param: binding.is_param,
+                    parameter: binding.parameter,
                 })
             })
         })?;
@@ -913,7 +913,7 @@ impl Checker<'_> {
     fn push_local(
         &mut self,
         assignable: bool,
-        is_param: bool,
+        parameter: bool,
         ty: Ty,
         binding: Option<usize>,
         used: bool,
@@ -937,7 +937,7 @@ impl Checker<'_> {
         };
         producer.publish(|| LocalInfo {
             assignable,
-            is_param,
+            parameter,
             ty,
             binding,
             used,

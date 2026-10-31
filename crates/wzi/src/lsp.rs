@@ -924,7 +924,7 @@ pub(crate) fn run_with_profile(
                         &request,
                         id,
                         &CompletionReply {
-                            is_incomplete: false,
+                            incomplete: false,
                             items: &items,
                             prefix_typability: owners.prefix.as_ref(),
                         },

@@ -39,8 +39,8 @@ impl FormatSource {
         request: &CompilerRequest,
         sources: Vec<Self>,
     ) -> Result<Vec<Self>, CompilerError> {
-        let has_shell = !sources.is_empty();
-        retire_collection(request.control(), sources.iter(), has_shell, |_, _| Ok(()))?;
+        let allocated = !sources.is_empty();
+        retire_collection(request.control(), sources.iter(), allocated, |_, _| Ok(()))?;
         Ok(sources)
     }
 

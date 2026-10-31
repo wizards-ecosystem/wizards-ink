@@ -165,7 +165,7 @@ pub(super) struct DefinitionReply {
 #[derive(serde::Serialize)]
 pub(super) struct CompletionReply<'items> {
     #[serde(rename = "isIncomplete")]
-    pub(super) is_incomplete: bool,
+    pub(super) incomplete: bool,
     pub(super) items: &'items [CompletionItem<'items>],
     /// Wizzy's answer for the text before the cursor, for a client that asked.
     #[serde(rename = "prefixTypability", skip_serializing_if = "Option::is_none")]

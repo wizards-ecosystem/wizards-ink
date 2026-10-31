@@ -126,7 +126,7 @@ fn effects(world: &World, paths: &[&str]) -> EffectSet {
     EffectSet::of(paths.iter().map(|path| world.effects.lookup(path).unwrap()))
 }
 
-fn function_info(is_pub: bool, declared_effects: EffectSet) -> world::FnInfo {
+fn function_info(public: bool, declared_effects: EffectSet) -> world::FnInfo {
     world::FnInfo {
         module: ModuleId(world::STD_MODULES as u32),
         site: ItemId::Item(0),
@@ -145,7 +145,7 @@ fn function_info(is_pub: bool, declared_effects: EffectSet) -> world::FnInfo {
         sig_end: 10,
         effect_params: Vec::new(),
         body: ExprId(0),
-        is_pub,
+        public,
         span: Span::new(0, 20),
     }
 }

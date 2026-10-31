@@ -416,7 +416,7 @@ fn public_authority_transitions_separate_ceilings_from_exercise() {
     ] {
         session.edit("main.wzi", source.to_string()).unwrap();
         let row = answer(&session);
-        assert!(row.is_pub);
+        assert!(row.public);
         assert!(!row.unknown);
         assert_eq!(row.inferred, inferred);
         assert_eq!(row.declared.unwrap(), declared);

@@ -206,8 +206,8 @@ fn ambiguous_method_projection_preserves_fixit_order_and_diagnostic_quota() {
                                 args: std::rc::Rc::from(vec![ast::Arg {
                                     label: None,
                                     value: arg,
-                                    is_ref: false,
-                                    is_base: false,
+                                    by_ref: false,
+                                    base: false,
                                 }]),
                                 span: Span::new(0, 8),
                             },

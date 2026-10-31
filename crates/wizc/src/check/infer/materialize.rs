@@ -333,8 +333,8 @@ pub(super) fn copy_arg(budget: &dyn Budget, value: &ast::Arg) -> CheckResult<ast
             .map(|name| copy_name(budget, name))
             .transpose()?,
         value: value.value,
-        is_ref: value.is_ref,
-        is_base: value.is_base,
+        by_ref: value.by_ref,
+        base: value.base,
     })
 }
 

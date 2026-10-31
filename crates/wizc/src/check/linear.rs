@@ -1398,7 +1398,7 @@ impl<'budget> Walk<'budget> {
                 let arg = args
                     .get(index as usize)
                     .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
-                Ok(arg.is_ref.then_some(arg.value))
+                Ok(arg.by_ref.then_some(arg.value))
             }
             _ => Ok(None),
         }
@@ -1786,7 +1786,7 @@ impl<'budget> Walk<'budget> {
                             .is_linear_in(self.budget, self.module, &ty, bounds)?)
                 {
                     match &ty {
-                        Ty::Struct(id, args) if !self.world.struct_info(*id).is_resource => {
+                        Ty::Struct(id, args) if !self.world.struct_info(*id).resource => {
                             for (index, (_, field)) in
                                 self.world.struct_info(*id).fields.iter().enumerate()
                             {

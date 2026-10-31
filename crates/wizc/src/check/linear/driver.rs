@@ -290,17 +290,17 @@ impl Walk<'_> {
                     }
                     for (index, arg) in args.iter().enumerate().rev() {
                         self.budget.work(1)?;
-                        if !arg.is_ref && !self.argument_reads(expr, index)? {
+                        if !arg.by_ref && !self.argument_reads(expr, index)? {
                             work.push(|| Frame::Consume(arg.value))?;
                         }
                     }
                     work.push(|| Frame::PreCall(expr))?;
                     for (index, arg) in args.iter().enumerate().rev() {
                         self.budget.work(1)?;
-                        if arg.is_ref {
+                        if arg.by_ref {
                             self.check_comparison_mutation(arg.value)?;
                         }
-                        let usage = if arg.is_ref {
+                        let usage = if arg.by_ref {
                             Use::Place
                         } else if self.argument_reads(expr, index)? {
                             if self.read_loan(arg.value)? {

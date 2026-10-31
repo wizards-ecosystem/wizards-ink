@@ -31,7 +31,7 @@ fn world_with_main(count: u32) -> (World, ModuleId) {
             uses: None,
             sig_end: 0,
             body: ast::ExprId(index),
-            is_pub: false,
+            public: false,
             span: Span::new(index, index + 1),
             conformance: None,
         }));

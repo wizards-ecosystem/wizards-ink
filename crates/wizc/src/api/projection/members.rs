@@ -95,8 +95,8 @@ impl Projection<'_, '_> {
             meter.poll()?;
             Ok(None)
         })();
-        let has_shell = !widening.is_empty();
-        finish_collection(meter, widening, has_shell, result, |_, _| Ok(()))
+        let allocated = !widening.is_empty();
+        finish_collection(meter, widening, allocated, result, |_, _| Ok(()))
     }
 
     pub(crate) fn map_place_projection_type(
@@ -271,7 +271,7 @@ impl Projection<'_, '_> {
         };
         let meter = self.request.control();
         let info = self.session.checked.world.struct_info(*id);
-        if info.is_opaque && info.module != module {
+        if info.opaque && info.module != module {
             return Ok(());
         }
         for (name, field) in &info.fields {
@@ -325,14 +325,14 @@ impl Projection<'_, '_> {
                 if let Some(TypeDef::Struct(id)) = world.module(current).types.get(&qualifier.name)
                 {
                     let info = world.struct_info(*id);
-                    if info.module == current || info.is_pub && !info.is_opaque {
+                    if info.module == current || info.public && !info.opaque {
                         let ty = self.struct_value_ty(*id)?;
                         push_prepaid(meter, &mut output, &mut capacity, ty)?;
                     }
                 }
                 if let VariantMatch::One(id, variant) = variant {
                     let info = world.enum_info(id);
-                    if info.module == current || info.is_pub && !info.is_opaque {
+                    if info.module == current || info.public && !info.opaque {
                         let ty = self.variant_value_ty(id, variant)?;
                         push_prepaid(meter, &mut output, &mut capacity, ty)?;
                     }
@@ -355,7 +355,7 @@ impl Projection<'_, '_> {
                     return Ok(output);
                 };
                 let info = world.struct_info(id);
-                if info.is_pub && !info.is_opaque {
+                if info.public && !info.opaque {
                     let ty = self.struct_value_ty(id)?;
                     push_prepaid(meter, &mut output, &mut capacity, ty)?;
                 }
@@ -401,8 +401,8 @@ impl Projection<'_, '_> {
             }
             Ok(true)
         })();
-        let has_shell = !types.is_empty();
-        finish_collection(meter, types, has_shell, result, retire_ty)
+        let allocated = !types.is_empty();
+        finish_collection(meter, types, allocated, result, retire_ty)
     }
 
     pub(super) fn ufcs_names(
@@ -433,7 +433,7 @@ impl Projection<'_, '_> {
                 let mut visible = false;
                 for id in definition.fns() {
                     meter.work(1)?;
-                    if world.fn_info(*id).is_pub {
+                    if world.fn_info(*id).public {
                         visible = true;
                         break;
                     }
@@ -490,8 +490,8 @@ impl Projection<'_, '_> {
                 continue;
             }
             let visible = match definition {
-                TypeDef::Struct(id) => world.struct_info(*id).is_pub,
-                TypeDef::Enum(id) => world.enum_info(*id).is_pub,
+                TypeDef::Struct(id) => world.struct_info(*id).public,
+                TypeDef::Enum(id) => world.enum_info(*id).public,
             };
             if visible && !crate::check::world::is_anonymous(name) {
                 let symbol = self.type_symbol(name, *definition)?;
@@ -509,7 +509,7 @@ impl Projection<'_, '_> {
                         let mut visible = None;
                         for id in functions {
                             meter.work(1)?;
-                            if world.fn_info(*id).is_pub {
+                            if world.fn_info(*id).public {
                                 visible = Some(*id);
                                 break;
                             }
@@ -528,13 +528,13 @@ impl Projection<'_, '_> {
                             })
                             .transpose()?
                     }
-                    ValueDef::Const(id) if world.const_info(*id).is_pub => {
+                    ValueDef::Const(id) if world.const_info(*id).public => {
                         Some(self.value_symbol(name, definition)?)
                     }
                     ValueDef::Variant(id, _)
                         if {
                             let info = world.enum_info(*id);
-                            info.is_pub && !info.is_opaque
+                            info.public && !info.opaque
                         } =>
                     {
                         Some(self.value_symbol(name, definition)?)
@@ -628,8 +628,8 @@ impl Projection<'_, '_> {
             }
             meter.poll()
         })();
-        let has_shell = !names.is_empty();
-        finish_collection(meter, names, has_shell, result, |meter, text| {
+        let allocated = !names.is_empty();
+        finish_collection(meter, names, allocated, result, |meter, text| {
             retire_text(meter, text)
         })
     }

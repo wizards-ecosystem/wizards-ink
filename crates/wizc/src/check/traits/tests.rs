@@ -185,7 +185,7 @@ fn deeply_nested_trait_solving_and_blame_fit_a_small_host_stack() {
 fn opacity_replaces_structural_traits_with_the_public_copy_contract() {
     let mut world = world();
     let desc = world.desc;
-    world.enums[desc.0 as usize].is_opaque = true;
+    world.enums[desc.0 as usize].opaque = true;
     world
         .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
             Default::default(),
@@ -205,8 +205,8 @@ fn opacity_replaces_structural_traits_with_the_public_copy_contract() {
     }
 
     let range = world.range;
-    world.structs[range.0 as usize].is_opaque = true;
-    world.structs[range.0 as usize].is_resource = true;
+    world.structs[range.0 as usize].opaque = true;
+    world.structs[range.0 as usize].resource = true;
     world
         .refresh_resource_shapes_in(&crate::compiler_control::CompilerControl::new(
             Default::default(),

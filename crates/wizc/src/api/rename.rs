@@ -282,14 +282,14 @@ impl<T> Default for Bucket<T> {
 
 struct SelectedBuckets<'values> {
     values: std::vec::IntoIter<(SelectedKey, Bucket<&'values Occurrence>)>,
-    has_shell: bool,
+    allocated: bool,
 }
 
 impl<'values> SelectedBuckets<'values> {
     fn new(values: Vec<(SelectedKey, Bucket<&'values Occurrence>)>, capacity: u64) -> Self {
         Self {
             values: values.into_iter(),
-            has_shell: capacity != 0,
+            allocated: capacity != 0,
         }
     }
 
@@ -317,7 +317,7 @@ impl<'values> SelectedBuckets<'values> {
             retire_collection(
                 budget,
                 selected.values.as_slice().iter(),
-                selected.has_shell,
+                selected.allocated,
                 |budget, (_, bucket)| retire_selected_bucket(budget, bucket),
             )
         })

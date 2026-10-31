@@ -444,28 +444,28 @@ pub(crate) fn admit_collection_shell(meter: &(impl Budget + ?Sized)) -> Result<(
 pub(crate) fn finish_collection<R, T>(
     budget: &dyn Budget,
     values: Vec<T>,
-    has_shell: bool,
+    allocated: bool,
     result: Result<R, CompilerError>,
     retire: impl FnMut(&dyn Budget, &T) -> Result<(), CompilerError>,
 ) -> Result<R, CompilerError> {
     finish_owned(budget, values, result, |budget, values| {
-        retire_collection(budget, values.iter(), has_shell, retire)
+        retire_collection(budget, values.iter(), allocated, retire)
     })
 }
 
 pub(crate) fn retire_collection<I>(
     budget: &dyn Budget,
     values: I,
-    has_shell: bool,
+    allocated: bool,
     mut retire: impl FnMut(&dyn Budget, I::Item) -> Result<(), CompilerError>,
 ) -> Result<(), CompilerError>
 where
     I: ExactSizeIterator,
 {
-    if !has_shell && values.len() != 0 {
+    if !allocated && values.len() != 0 {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
-    if !has_shell {
+    if !allocated {
         return budget.poll();
     }
     retire_admitted_collection(

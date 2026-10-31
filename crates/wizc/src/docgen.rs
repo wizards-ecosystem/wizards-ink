@@ -192,10 +192,10 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
         let mut entries = Vec::new();
 
         for info in world.structs.iter().filter(|s| s.module == id) {
-            if info.name.is_empty() || (!info.is_pub && !private) {
+            if info.name.is_empty() || (!info.public && !private) {
                 continue;
             }
-            let sealed = info.is_opaque && !private;
+            let sealed = info.opaque && !private;
             let names = show_with(world, &info.generic_names);
             let fields: Vec<String> = if sealed {
                 Vec::new()
@@ -206,11 +206,11 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                     .collect()
             };
             entries.push(Entry {
-                kind: if info.is_opaque && info.is_resource {
+                kind: if info.opaque && info.resource {
                     "opaque resource"
-                } else if info.is_opaque {
+                } else if info.opaque {
                     "opaque struct"
-                } else if info.is_resource {
+                } else if info.resource {
                     "resource"
                 } else {
                     "struct"
@@ -237,10 +237,10 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             });
         }
         for info in world.enums.iter().filter(|e| e.module == id) {
-            if info.name.is_empty() || (!info.is_pub && !private) {
+            if info.name.is_empty() || (!info.public && !private) {
                 continue;
             }
-            let sealed = info.is_opaque && !private;
+            let sealed = info.opaque && !private;
             let names = show_with(world, &info.generic_names);
             let variants: Vec<String> = if sealed {
                 Vec::new()
@@ -267,11 +267,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
                     .collect()
             };
             entries.push(Entry {
-                kind: if info.is_opaque {
-                    "opaque enum"
-                } else {
-                    "enum"
-                },
+                kind: if info.opaque { "opaque enum" } else { "enum" },
                 name: info.name.clone(),
                 signature: if sealed {
                     String::new()
@@ -287,7 +283,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             });
         }
         for info in world.interfaces.iter().filter(|i| i.module == id) {
-            if info.name.is_empty() || (!info.is_pub && !private) {
+            if info.name.is_empty() || (!info.public && !private) {
                 continue;
             }
             let names = RequirementNames {
@@ -348,7 +344,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             });
         }
         for (position, info) in world.fns.iter().enumerate() {
-            if info.module != id || info.name.is_empty() || (!info.is_pub && !private) {
+            if info.module != id || info.name.is_empty() || (!info.public && !private) {
                 continue;
             }
             let names = show_with(world, &info.generic_names);
@@ -424,7 +420,7 @@ pub fn collect(session: &Session, private: bool) -> Vec<Module> {
             });
         }
         for info in world.consts.iter().filter(|c| c.module == id) {
-            if info.name.is_empty() || (!info.is_pub && !private) {
+            if info.name.is_empty() || (!info.public && !private) {
                 continue;
             }
             entries.push(Entry {

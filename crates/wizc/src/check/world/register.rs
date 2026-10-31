@@ -154,9 +154,9 @@ impl World {
                             generic_names: generic_names(meter, &def.generics)?,
                             bounds: resolve_bounds_with(meter, module, &def.generics)?,
                             fields: vector(meter)?,
-                            is_pub: def.is_pub,
-                            is_opaque: def.is_opaque,
-                            is_resource: def.is_resource,
+                            public: def.public,
+                            opaque: def.opaque,
+                            resource: def.resource,
                             close: None,
                             span: def.span,
                         })
@@ -188,8 +188,8 @@ impl World {
                             bounds: resolve_bounds_with(meter, module, &def.generics)?,
                             variants: vector(meter)?,
                             labels: vector(meter)?,
-                            is_pub: def.is_pub,
-                            is_opaque: def.is_opaque,
+                            public: def.public,
+                            opaque: def.opaque,
                             span: def.span,
                         })
                     })?;
@@ -265,7 +265,7 @@ impl World {
                             docs: text(meter, &def.docs)?,
                             annotation: None,
                             value: def.value,
-                            is_pub: def.is_pub,
+                            public: def.public,
                             span: def.span,
                         })
                     })?;
@@ -520,7 +520,7 @@ impl World {
                 sig_end: def.sig_end,
                 effect_params: vector(meter)?,
                 body: def.body,
-                is_pub: def.is_pub,
+                public: def.public,
                 span: def.span,
             })
         })?;
@@ -648,7 +648,7 @@ fn declare_effect<M: Policy>(
         }
         meter.append(&mut path, &mut capacity, &name.text)?;
     }
-    let outcome = effects.declare_for(base, meter, &path, (module, def.is_pub))?;
+    let outcome = effects.declare_for(base, meter, &path, (module, def.public))?;
     meter.work(1)?;
     if outcome.is_none() {
         meter.staged_diagnostic(
@@ -746,7 +746,7 @@ fn interface_record<M: Policy>(
             generic_names: generic_names(meter, &def.generics)?,
             bounds: resolve_bounds_with(meter, module, &def.generics)?,
             requirements,
-            is_pub: def.is_pub,
+            public: def.public,
             span: def.span,
         })
     })

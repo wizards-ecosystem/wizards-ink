@@ -25,7 +25,7 @@ impl DatabaseModules {
         name: &str,
         path: &str,
         source: String,
-        is_prelude: bool,
+        prelude: bool,
     ) -> Result<ModuleData, CompilerError> {
         let control = request.control();
         let required = self
@@ -36,7 +36,7 @@ impl DatabaseModules {
         request.reserve_vec(&mut self.files, &mut self.capacity, required)?;
         control.charge_work(1)?;
         let db = self.db.database();
-        let module = project::module_input(request, db, name, path, source, is_prelude)?;
+        let module = project::module_input(request, db, name, path, source, prelude)?;
         self.files.push(module);
         request
             .analyze_in(db, module, &self.role)?
@@ -77,9 +77,7 @@ impl Session {
             request,
             entry,
             sources,
-            &mut |name, path, source, is_prelude| {
-                inputs.analyze(request, name, path, source, is_prelude)
-            },
+            &mut |name, path, source, prelude| inputs.analyze(request, name, path, source, prelude),
         )?;
         Self::assemble_loaded_database(request, inputs, modules, 0, false)
     }
@@ -111,9 +109,7 @@ impl Session {
             root,
             entry,
             sources,
-            &mut |name, path, source, is_prelude| {
-                inputs.analyze(request, name, path, source, is_prelude)
-            },
+            &mut |name, path, source, prelude| inputs.analyze(request, name, path, source, prelude),
         )?;
         Self::assemble_loaded_database(request, inputs, modules, 0, false)
     }
@@ -184,9 +180,7 @@ impl Session {
             confined,
             root,
             sources,
-            &mut |name, path, source, is_prelude| {
-                inputs.analyze(request, name, path, source, is_prelude)
-            },
+            &mut |name, path, source, prelude| inputs.analyze(request, name, path, source, prelude),
         )?;
         Self::assemble_loaded_database(request, inputs, modules, entry, true)
     }
@@ -314,8 +308,8 @@ impl Session {
         request.poll()?;
         let mut inputs = DatabaseModules::new(role);
         let analyzed = {
-            let mut analyze = |name: &str, path: &str, source, is_prelude| {
-                inputs.analyze(request, name, path, source, is_prelude)
+            let mut analyze = |name: &str, path: &str, source, prelude| {
+                inputs.analyze(request, name, path, source, prelude)
             };
             analyze_temporary_modules(request, modules, &mut analyze)?
         };
@@ -348,8 +342,8 @@ impl Session {
         let role = project::check_path_role_with_request(request, root)?;
         let mut inputs = DatabaseModules::new(role);
         let loaded = {
-            let mut analyze = |name: &str, path: &str, source: String, is_prelude: bool| {
-                inputs.analyze(request, name, path, source, is_prelude)
+            let mut analyze = |name: &str, path: &str, source: String, prelude: bool| {
+                inputs.analyze(request, name, path, source, prelude)
             };
             if recover_load {
                 project::load_project_recoverable_with_analyzer(
@@ -464,10 +458,10 @@ fn analyze_temporary_modules(
         request.reserve_vec(&mut analyzed, &mut capacity, modules.len())?;
         for mut module in modules {
             request.control().charge_work(1)?;
-            let is_standard = module.is_standard();
+            let standard = module.is_standard();
             project::admit_module_data_owner(request)?;
             let source = std::mem::take(&mut module.source);
-            let module = analyze(module.input_name(), &module.path, source, is_standard)?;
+            let module = analyze(module.input_name(), &module.path, source, standard)?;
             request.control().charge_work(1)?;
             analyzed.push(module);
         }

@@ -78,13 +78,13 @@ impl<'session, 'request> Projection<'session, 'request> {
         result: Result<T, CompilerError>,
     ) -> Result<T, CompilerError> {
         let meter = self.request.control();
-        let has_shell = self.positions_capacity != 0;
+        let allocated = self.positions_capacity != 0;
         let positions = std::mem::take(&mut self.positions);
         let retirement = meter.poll().and_then(|()| {
             retire_collection(
                 meter,
                 positions.into_iter(),
-                has_shell,
+                allocated,
                 |meter, (_, positions)| positions.retire(meter),
             )
         });

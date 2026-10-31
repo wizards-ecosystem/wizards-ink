@@ -695,7 +695,7 @@ impl<'checked> Compiler<'checked> {
     fn call_arguments(&mut self, mut state: CallState) {
         if let Some((index, arg)) = state.args.next() {
             let module = state.module;
-            if arg.is_ref {
+            if arg.by_ref {
                 let at = self.ast(module).expr(arg.value).span;
                 self.place_of(
                     arg.value,

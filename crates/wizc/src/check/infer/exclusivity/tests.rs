@@ -145,12 +145,12 @@ impl Default for Fixture {
     }
 }
 
-fn arg(value: ExprId, is_ref: bool) -> ast::Arg {
+fn arg(value: ExprId, by_ref: bool) -> ast::Arg {
     ast::Arg {
         label: None,
         value,
-        is_ref,
-        is_base: false,
+        by_ref,
+        base: false,
     }
 }
 

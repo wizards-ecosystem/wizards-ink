@@ -73,7 +73,7 @@ impl World {
         with_diagnostic_batch(meter, diagnostics, storage, |staged| {
             for (index, info) in self.structs.iter().enumerate() {
                 meter.work(1)?;
-                if info.module != module_id || !info.is_pub || !info.is_opaque || info.is_resource {
+                if info.module != module_id || !info.public || !info.opaque || info.resource {
                     continue;
                 }
                 let ty =
@@ -97,7 +97,7 @@ impl World {
             }
             for (index, info) in self.enums.iter().enumerate() {
                 meter.work(1)?;
-                if info.module != module_id || !info.is_pub || !info.is_opaque {
+                if info.module != module_id || !info.public || !info.opaque {
                     continue;
                 }
                 let ty =
@@ -139,7 +139,7 @@ impl World {
                         for &id in ids {
                             meter.work(1)?;
                             let info = self.fn_info(id);
-                            if !info.is_pub {
+                            if !info.public {
                                 continue;
                             }
                             let what = public_surface_text(
@@ -160,7 +160,7 @@ impl World {
                     }
                     ValueDef::Const(id) => {
                         let info = self.const_info(*id);
-                        if let (true, Some(ty)) = (info.is_pub, info.annotation.as_ref()) {
+                        if let (true, Some(ty)) = (info.public, info.annotation.as_ref()) {
                             let what =
                                 public_surface_text(meter, "the type of `pub let ", &info.name)?;
                             self.report_private_types_with(
@@ -174,7 +174,7 @@ impl World {
             for id in module.interfaces.values() {
                 meter.work(1)?;
                 let info = self.interface_info(*id);
-                if info.module != module_id || !info.is_pub {
+                if info.module != module_id || !info.public {
                     continue;
                 }
                 let what =
@@ -202,7 +202,7 @@ impl World {
                 match *def {
                     TypeDef::Struct(id) => {
                         let info = self.struct_info(id);
-                        if !info.is_pub || info.is_opaque {
+                        if !info.public || info.opaque {
                             continue;
                         }
                         let what =
@@ -216,7 +216,7 @@ impl World {
                     }
                     TypeDef::Enum(id) => {
                         let info = self.enum_info(id);
-                        if !info.is_pub || info.is_opaque {
+                        if !info.public || info.opaque {
                             continue;
                         }
                         let what =
@@ -256,17 +256,17 @@ impl World {
             let info = match ty {
                 Ty::Struct(id, _) => {
                     let info = self.struct_info(*id);
-                    Some((info.module, info.is_pub, &info.name))
+                    Some((info.module, info.public, &info.name))
                 }
                 Ty::Enum(id, _) => {
                     let info = self.enum_info(*id);
-                    Some((info.module, info.is_pub, &info.name))
+                    Some((info.module, info.public, &info.name))
                 }
                 _ => None,
             };
-            if let Some((module, is_pub, name)) = info
+            if let Some((module, public, name)) = info
                 && module == module_id
-                && !is_pub
+                && !public
             {
                 let mut present = false;
                 for found in &out {

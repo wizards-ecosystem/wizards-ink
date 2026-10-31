@@ -49,6 +49,6 @@ pub(in crate::check::infer) fn copy_pat_args(
                 pat: arg.pat,
             })
         })?,
-        has_rest: value.has_rest,
+        rest: value.rest,
     })
 }

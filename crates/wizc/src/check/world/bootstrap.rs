@@ -97,7 +97,7 @@ impl World {
         for (name, def) in &self.module(module_id).values {
             meter.work(1)?;
             let ValueDef::Fns(set) = def else { continue };
-            if !set.iter().any(|id| self.fn_info(*id).is_pub) {
+            if !set.iter().any(|id| self.fn_info(*id).public) {
                 continue;
             }
             meter.grow(&mut published, &mut capacity, 1)?;

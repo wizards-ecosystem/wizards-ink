@@ -245,7 +245,7 @@ fn verify_function(
     let producer = prepare_optional_diagnostic(budget)?;
     let declared = &info.declared_effects;
     producer.try_create(|| {
-        let diagnostic = if info.is_pub {
+        let diagnostic = if info.public {
             if !declared.equal_in(budget, declared_set)? {
                 Some(public_canonical(budget, world, info, declared_set)?)
             } else {

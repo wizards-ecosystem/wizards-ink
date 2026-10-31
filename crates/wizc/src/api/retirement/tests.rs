@@ -112,7 +112,7 @@ fn retire_representative_outputs(request: &CompilerRequest) -> Result<(), Compil
     FnEffects {
         module: "main".to_string(),
         function: "answer".to_string(),
-        is_pub: true,
+        public: true,
         inferred: vec!["io".to_string()],
         declared: Some(vec!["io".to_string()]),
         behavior: vec!["suspends".to_string()],

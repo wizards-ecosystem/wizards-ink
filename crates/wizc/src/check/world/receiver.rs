@@ -392,7 +392,7 @@ impl World {
                 for id in definition.fns() {
                     budget.work(1)?;
                     let function = self.fn_info(*id);
-                    if function.module == module || function.is_pub {
+                    if function.module == module || function.public {
                         found.function(budget, id, false)?;
                     }
                 }
@@ -687,7 +687,7 @@ impl World {
                     if let Some(definition) = self.module(home).values.get(name) {
                         for id in definition.fns() {
                             budget.work(1)?;
-                            if self.fn_info(*id).is_pub {
+                            if self.fn_info(*id).public {
                                 outer.push(budget, id)?;
                             }
                         }

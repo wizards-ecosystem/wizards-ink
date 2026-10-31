@@ -556,7 +556,7 @@ impl<'budget> Walker<'budget> {
                     break;
                 }
             }
-            let position = if arg.is_ref {
+            let position = if arg.by_ref {
                 Position::Inout
             } else if is_poly {
                 Position::PolyArg

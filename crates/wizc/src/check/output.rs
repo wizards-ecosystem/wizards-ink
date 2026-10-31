@@ -562,8 +562,8 @@ impl Retirement for ExecutionModule {
                 &self.source,
                 &self.ast,
                 &self.assembly,
-                &self.is_prelude,
-                &self.has_syntax_errors,
+                &self.prelude,
+                &self.malformed,
             ],
         )
     }
@@ -912,10 +912,10 @@ fn execution_module(
         let name = copy_text(budget, &module.name)?;
         let path = copy_text(budget, &module.path)?;
         let source = copy_text(budget, &module.source)?;
-        let mut has_syntax_errors = false;
+        let mut malformed = false;
         module.visit_frontend_diagnostics_with_budget(budget, |diagnostic| {
             budget.work(1)?;
-            has_syntax_errors |= diagnostic.severity == crate::diagnostics::Severity::Error;
+            malformed |= diagnostic.severity == crate::diagnostics::Severity::Error;
             Ok(())
         })?;
         Ok(ExecutionModule {
@@ -924,8 +924,8 @@ fn execution_module(
             source,
             ast: AstIdentity(std::ptr::from_ref(&module.lowered.module) as usize),
             assembly: Arc::downgrade(module.execution_identity()),
-            is_prelude: module.is_prelude(),
-            has_syntax_errors,
+            prelude: module.is_prelude(),
+            malformed,
         })
     })
 }

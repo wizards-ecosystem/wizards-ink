@@ -133,9 +133,7 @@ impl Compiler<'_> {
         while let Some(pat) = pending.pop() {
             match self.tables(self.module()).pat_res.get(&pat) {
                 Some(PatRes::Binding(_)) => return true,
-                Some(PatRes::Struct { id, .. })
-                    if self.checked.world.struct_info(*id).is_resource =>
-                {
+                Some(PatRes::Struct { id, .. }) if self.checked.world.struct_info(*id).resource => {
                     return true;
                 }
                 _ => {}
@@ -336,7 +334,7 @@ impl Compiler<'_> {
                         let fields = fields.clone();
                         pending.push(Step::Release(self.mark()));
                         if matches!(mode, Mode::Bind) {
-                            if self.checked.world.struct_info(id).is_resource {
+                            if self.checked.world.struct_info(id).resource {
                                 let Some(Ty::Struct(_, args)) =
                                     self.tables(module).pat_tys.get(&pat)
                                 else {

@@ -19,14 +19,14 @@ struct PatternInput {
 #[derive(Clone, Copy)]
 enum Mode {
     Match,
-    Binder { mutable: bool, is_param: bool },
+    Binder { mutable: bool, parameter: bool },
 }
 
 impl Mode {
     fn flags(self) -> (bool, bool) {
         match self {
             Self::Match => (false, false),
-            Self::Binder { mutable, is_param } => (mutable, is_param),
+            Self::Binder { mutable, parameter } => (mutable, parameter),
         }
     }
 }
@@ -272,11 +272,11 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 None => None,
             },
             None => {
-                let (mutable, is_param) = self.mode.flags();
+                let (mutable, parameter) = self.mode.flags();
                 let slot = self.checker.declare(
                     name,
                     mutable,
-                    is_param,
+                    parameter,
                     self.checker.copy_ty(ty)?,
                     span,
                 )?;
@@ -533,7 +533,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 )?,
             }
         }
-        if !input.args.has_rest {
+        if !input.args.rest {
             let mut missing = String::new();
             let mut capacity = 0;
             let mut any = false;
@@ -594,10 +594,10 @@ impl Checker<'_> {
         pat: PatId,
         ty: &Ty,
         mutable: bool,
-        is_param: bool,
+        parameter: bool,
         root: Option<u32>,
     ) -> CheckResult<()> {
-        Patterns::new(self, Mode::Binder { mutable, is_param }).bind_binder(pat, ty, root)?;
+        Patterns::new(self, Mode::Binder { mutable, parameter }).bind_binder(pat, ty, root)?;
         Ok(())
     }
 

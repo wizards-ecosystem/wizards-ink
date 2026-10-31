@@ -102,7 +102,7 @@ impl Lowerer<'_, '_, '_> {
             N::PathPat => {
                 let segments = self.idents(node)?;
                 let args = if let Some(list) = self.node_of(node, N::PatArgList)? {
-                    let has_rest = self.node_of(list, N::RestPat)?.is_some();
+                    let rest = self.node_of(list, N::RestPat)?.is_some();
                     let mut args = Vec::new();
                     let mut capacity = 0;
                     let nodes = self.nodes(list, |kind| kind == N::PatArg)?;
@@ -117,7 +117,7 @@ impl Lowerer<'_, '_, '_> {
                         push(self.meter, &mut args, &mut capacity, PatArg { label, pat })?;
                     }
                     self.meter.nodes(1)?;
-                    Some(PatArgs { args, has_rest })
+                    Some(PatArgs { args, rest })
                 } else {
                     None
                 };

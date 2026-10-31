@@ -168,7 +168,7 @@ fn functions(names: &[&str]) -> ast::Module {
             uses: None,
             sig_end: 0,
             body: ast::ExprId(0),
-            is_pub: false,
+            public: false,
             span: Span::new(index as u32, index as u32),
             conformance: None,
         }));
@@ -181,21 +181,21 @@ fn comprehensive_module() -> ast::Module {
     module.items.extend([
         ast::Item::Struct(ast::StructDef {
             docs: String::new(),
-            is_resource: false,
-            is_opaque: false,
+            resource: false,
+            opaque: false,
             name: name("S", 10),
             generics: Vec::new(),
             fields: Vec::new(),
-            is_pub: false,
+            public: false,
             span: Span::new(10, 10),
         }),
         ast::Item::Enum(ast::EnumDef {
             docs: String::new(),
-            is_opaque: false,
+            opaque: false,
             name: name("E", 11),
             generics: Vec::new(),
             variants: Vec::new(),
-            is_pub: false,
+            public: false,
             span: Span::new(11, 11),
         }),
         ast::Item::Const(ast::ConstDef {
@@ -203,12 +203,12 @@ fn comprehensive_module() -> ast::Module {
             name: name("c", 12),
             ty: None,
             value: ast::ExprId(0),
-            is_pub: false,
+            public: false,
             span: Span::new(12, 12),
         }),
         ast::Item::Effect(ast::EffectDef {
             path: vec![name("local", 14)],
-            is_pub: false,
+            public: false,
             span: Span::new(14, 14),
         }),
         ast::Item::Test(ast::TestDef {
@@ -232,7 +232,7 @@ fn diagnostic_module() -> ast::Module {
             name: name("c", start),
             ty: None,
             value: ast::ExprId(0),
-            is_pub: false,
+            public: false,
             span: Span::new(start, start),
         }));
     }
@@ -263,7 +263,7 @@ fn interface_module() -> ast::Module {
             uses: None,
             span: Span::new(12, 18),
         }],
-        is_pub: false,
+        public: false,
         span: Span::new(0, 20),
     }));
     module.items.push(ast::Item::Conform(ast::ConformDef {
@@ -282,7 +282,7 @@ fn interface_module() -> ast::Module {
         uses: None,
         sig_end: 0,
         body: ast::ExprId(0),
-        is_pub: false,
+        public: false,
         span: Span::new(33, 39),
         conformance: Some(1),
     }));
@@ -635,7 +635,7 @@ fn naming_and_registration_publish_one_batch_only_after_the_final_poll() {
             name: name("BadConst", start),
             ty: None,
             value: ast::ExprId(0),
-            is_pub: false,
+            public: false,
             span: Span::new(start, start),
         }));
     }
@@ -716,7 +716,7 @@ fn registration_preserves_diagnostic_prefixes_and_malformed_type_identities() {
             name: name("f", 10),
             ty: None,
             value: ast::ExprId(0),
-            is_pub: false,
+            public: false,
             span: Span::new(10, 10),
         }),
     );
@@ -727,12 +727,12 @@ fn registration_preserves_diagnostic_prefixes_and_malformed_type_identities() {
     for (text, start) in [("Int", 12), ("", 20), ("", 24)] {
         module.items.push(ast::Item::Struct(ast::StructDef {
             docs: String::new(),
-            is_resource: false,
-            is_opaque: false,
+            resource: false,
+            opaque: false,
             name: name(text, start),
             generics: Vec::new(),
             fields: Vec::new(),
-            is_pub: false,
+            public: false,
             span: Span::new(start, start),
         }));
     }
@@ -898,18 +898,18 @@ fn an_interface_name_is_neither_a_trait_nor_a_type_already_declared() {
             name: name(text, start),
             generics: Vec::new(),
             requirements: Vec::new(),
-            is_pub: false,
+            public: false,
             span: Span::new(start, start),
         }));
     }
     module.items.push(ast::Item::Struct(ast::StructDef {
         docs: String::new(),
-        is_resource: false,
-        is_opaque: false,
+        resource: false,
+        opaque: false,
         name: name("Shape", 3),
         generics: Vec::new(),
         fields: Vec::new(),
-        is_pub: false,
+        public: false,
         span: Span::new(3, 3),
     }));
     let mut world = World::new();

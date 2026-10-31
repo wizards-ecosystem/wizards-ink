@@ -255,8 +255,8 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
                     args: vec![ast::Arg {
                         label: Some(name("value")),
                         value: root,
-                        is_ref: false,
-                        is_base: false,
+                        by_ref: false,
+                        base: false,
                     }],
                 },
             );
@@ -269,8 +269,8 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
                     args: vec![ast::Arg {
                         label: None,
                         value: root,
-                        is_ref: false,
-                        is_base: false,
+                        by_ref: false,
+                        base: false,
                     }],
                     optional: false,
                     access_span: None,
@@ -286,7 +286,7 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
                             label: Some(name("value")),
                             pat: pattern,
                         }],
-                        has_rest: false,
+                        rest: false,
                     }),
                 },
             );
@@ -299,7 +299,7 @@ fn deep_nominal_constructors_and_payload_patterns_use_continuations() {
                             label: None,
                             pat: pattern,
                         }],
-                        has_rest: false,
+                        rest: false,
                     }),
                 },
             );
@@ -439,8 +439,8 @@ fn deep_function_value_and_method_calls_use_one_driver_on_a_default_thread() {
                         args: vec![ast::Arg {
                             label: None,
                             value: root,
-                            is_ref: false,
-                            is_base: false,
+                            by_ref: false,
+                            base: false,
                         }],
                     }
                 },

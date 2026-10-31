@@ -283,8 +283,8 @@ impl World {
     fn type_is_pub_with<M: Materializer>(&self, meter: &M, def: TypeDef) -> Result<bool, M::Error> {
         meter.work(1)?;
         let result = match def {
-            TypeDef::Struct(id) => self.struct_info(id).is_pub,
-            TypeDef::Enum(id) => self.enum_info(id).is_pub,
+            TypeDef::Struct(id) => self.struct_info(id).public,
+            TypeDef::Enum(id) => self.enum_info(id).public,
         };
         meter.poll()?;
         Ok(result)
@@ -388,7 +388,7 @@ impl World {
             None
         };
         if let Some(interface) = interface
-            && self.interface_info(interface).is_pub
+            && self.interface_info(interface).public
         {
             meter.poll()?;
             return Ok(Some(ImportTarget::Interface(interface)));

@@ -195,7 +195,7 @@ impl World {
     /// The resource this type *is*, if it is one.
     pub fn resource_of(&self, ty: &Ty) -> Option<StructId> {
         match ty {
-            Ty::Struct(id, _) if self.struct_info(*id).is_resource => Some(*id),
+            Ty::Struct(id, _) if self.struct_info(*id).resource => Some(*id),
             _ => None,
         }
     }
@@ -363,7 +363,7 @@ impl World {
         for def in self.modules[module.0 as usize].types.values() {
             let TypeDef::Enum(id) = def else { continue };
             let info = self.enum_info(*id);
-            if info.module == module || info.is_opaque {
+            if info.module == module || info.opaque {
                 continue;
             }
             if let Some(index) = info.variants.iter().position(|(n, _)| n == name) {
@@ -372,7 +372,7 @@ impl World {
         }
         if let Some(ValueDef::Variant(enm, variant)) = self.prelude_values.get(name) {
             let info = self.enum_info(*enm);
-            if !info.is_opaque || info.module == module {
+            if !info.opaque || info.module == module {
                 found.push((*enm, *variant));
             }
         }
@@ -606,11 +606,11 @@ pub struct StructInfo {
     /// implication.
     pub bounds: Vec<TraitSet>,
     pub fields: Vec<(String, Ty)>,
-    pub is_pub: bool,
-    pub is_opaque: bool,
+    pub public: bool,
+    pub opaque: bool,
     /// Declared `resource`: linear, non-copyable, must be consumed
     /// ([crate::check::linear]).
-    pub is_resource: bool,
+    pub resource: bool,
     /// The `close` a resource is abandoned to when a path leaves without
     /// consuming it.
     pub close: Option<FnId>,
@@ -647,8 +647,8 @@ pub struct EnumInfo {
     /// Each variant's payload labels, in variant order; empty when no variant
     /// of the enum is labeled.
     pub labels: Vec<Vec<String>>,
-    pub is_pub: bool,
-    pub is_opaque: bool,
+    pub public: bool,
+    pub opaque: bool,
     pub span: Span,
 }
 
@@ -716,7 +716,7 @@ pub struct FnInfo {
     /// effect-polymorphic, so whatever is passed carries its effects to us.
     pub effect_params: Vec<u32>,
     pub body: ast::ExprId,
-    pub is_pub: bool,
+    pub public: bool,
     pub span: Span,
 }
 
@@ -779,7 +779,7 @@ pub struct ConstInfo {
     pub docs: String,
     pub annotation: Option<Ty>,
     pub value: ast::ExprId,
-    pub is_pub: bool,
+    pub public: bool,
     pub span: Span,
 }
 

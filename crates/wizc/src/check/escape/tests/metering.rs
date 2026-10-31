@@ -379,7 +379,7 @@ fn empty_and_nonplain_parameters_do_not_visit_an_unused_body() {
         uses: None,
         sig_end: 0,
         body: ExprId(0),
-        is_pub: false,
+        public: false,
         span: Span::new(0, 0),
         conformance: None,
     };
@@ -445,7 +445,7 @@ fn nonescaping_result_elements_are_admitted_before_their_analysis() {
         uses: None,
         sig_end: 0,
         body: ExprId(0),
-        is_pub: false,
+        public: false,
         span: Span::new(0, 0),
         conformance: None,
     };

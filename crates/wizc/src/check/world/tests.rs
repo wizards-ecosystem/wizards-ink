@@ -213,7 +213,7 @@ impl LateFixture {
                         uses: None,
                         sig_end: 0,
                         body: ast::ExprId(0),
-                        is_pub: false,
+                        public: false,
                         span: Span::new(2 + index, 3 + index),
                         conformance: None,
                     }));
@@ -657,12 +657,12 @@ fn late_name(text: &str, start: u32) -> ast::Name {
 fn late_struct(name: &str, start: u32, resource: bool, opaque: bool, public: bool) -> ast::Item {
     ast::Item::Struct(ast::StructDef {
         docs: String::new(),
-        is_resource: resource,
-        is_opaque: opaque,
+        resource,
+        opaque,
         name: late_name(name, start),
         generics: Vec::new(),
         fields: Vec::new(),
-        is_pub: public,
+        public,
         span: Span::new(start, start + 1),
     })
 }
@@ -826,7 +826,7 @@ fn prelude_publication_propagates_sort_failure_before_mutation() {
 #[test]
 fn resource_shapes_use_copy_bounds_without_erasing_fixed_resources() {
     let mut world = World::new();
-    world.structs[world.range.0 as usize].is_resource = true;
+    world.structs[world.range.0 as usize].resource = true;
     world.refresh_resource_shapes_with(&Ordinary).unwrap();
     let resource = Ty::Struct(world.range, Vec::new());
     let copy = [traits::close([Trait::Copy])];
@@ -1110,7 +1110,7 @@ fn signature_walks_fit_an_ordinary_stack() {
         let mut hidden = Vec::new();
         let range = &world.structs[world.range.0 as usize];
         world.private_types_in(range.module, &first, &mut hidden);
-        assert_eq!(hidden.is_empty(), range.is_pub);
+        assert_eq!(hidden.is_empty(), range.public);
         assert!(!overlaps(&first, &second));
         assert!(overlaps(&first, &first));
     })
@@ -1343,12 +1343,12 @@ fn lowering_refused_bounds_stops_cleanly_at_every_admission_and_poll() {
 #[test]
 fn private_signature_types_keep_first_mention_order_in_all_containers() {
     let mut world = World::new();
-    world.structs[world.range.0 as usize].is_pub = false;
+    world.structs[world.range.0 as usize].public = false;
     let range = &world.structs[world.range.0 as usize];
     let module = range.module;
     let range_name = range.name.clone();
     world.enums[world.option.0 as usize].module = module;
-    world.enums[world.option.0 as usize].is_pub = false;
+    world.enums[world.option.0 as usize].public = false;
     let option_name = world.enums[world.option.0 as usize].name.clone();
     let ty = Ty::Fn(
         vec![Ty::Task(Box::new(Ty::Struct(world.range, Vec::new())))],
@@ -1369,7 +1369,7 @@ fn deeply_nested_linear_shapes_fit_a_small_host_stack() {
         .stack_size(1024 * 1024)
         .spawn(|| {
             let mut world = World::new();
-            world.structs[world.range.0 as usize].is_resource = true;
+            world.structs[world.range.0 as usize].resource = true;
             world.refresh_resource_shapes_with(&Ordinary).unwrap();
             let resource = Ty::Struct(world.range, Vec::new());
 

@@ -839,7 +839,7 @@ fn by_value_call(
     }
     for arg in args {
         budget.work(1)?;
-        if arg.is_ref || arg.is_base {
+        if arg.by_ref || arg.base {
             return Ok(false);
         }
     }

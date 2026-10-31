@@ -382,7 +382,7 @@ impl World {
                     sig_end: conformance.span.end,
                     effect_params: bootstrap::materialize::vector(meter)?,
                     body: def.body,
-                    is_pub: false,
+                    public: false,
                     span: conformance.span,
                 })
             })?;

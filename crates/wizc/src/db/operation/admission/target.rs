@@ -124,7 +124,7 @@ impl<S: BuildHasher> TargetRegistry<S> {
             state.write_u64(self.text_fingerprint(budget, text)?);
         }
         budget.work(1)?;
-        state.write_u8(u8::from(module.is_standard));
+        state.write_u8(u8::from(module.standard));
         Ok(())
     }
 
@@ -268,7 +268,7 @@ fn module_eq(
         }
     }
     budget.work(1)?;
-    Ok(left.is_standard == right.is_standard)
+    Ok(left.standard == right.standard)
 }
 
 fn copy_module(budget: &dyn Budget, key: &AdmittedModule) -> Result<AdmittedModule, CompilerError> {
@@ -281,7 +281,7 @@ fn copy_module(budget: &dyn Budget, key: &AdmittedModule) -> Result<AdmittedModu
             file: Arc::clone(&key.source.file),
             text: Arc::clone(&key.source.text),
         },
-        is_standard: key.is_standard,
+        standard: key.standard,
     })
 }
 

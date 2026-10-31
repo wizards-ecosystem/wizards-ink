@@ -165,7 +165,7 @@ impl Projection<'_, '_> {
                 let cleanup = match observed.ownership {
                     ObservedOwnership::Live => Some(match &observed.ty {
                         Ty::Struct(id, _)
-                            if self.session.checked.world.struct_info(*id).is_resource =>
+                            if self.session.checked.world.struct_info(*id).resource =>
                         {
                             CleanupKind::Close
                         }

@@ -91,9 +91,9 @@ pub(super) fn analyze(
     name: &str,
     path: &str,
     source: String,
-    is_standard: bool,
+    standard: bool,
 ) -> Result<ModuleData, CompilerError> {
-    let input = input(request, db, name, path, source, is_standard)?;
+    let input = input(request, db, name, path, source, standard)?;
     analyze_input(request, db, role, input)
 }
 
@@ -112,10 +112,10 @@ pub(crate) fn input(
     name: &str,
     path: &str,
     source: String,
-    is_standard: bool,
+    standard: bool,
 ) -> Result<ModuleFile, CompilerError> {
     crate::db::operation::require_detached(request)?;
-    if is_standard {
+    if standard {
         let Some(source) = crate::standard::named(request.control(), name)? else {
             return Err(request.control().stop_error(CompilerError::Invalidated));
         };

@@ -181,7 +181,7 @@ impl World {
                         }
                         meter.work(1)?;
                         let info = self.struct_info(*id);
-                        if info.is_resource {
+                        if info.resource {
                             if let Some(close) = info.close {
                                 insert_found(meter, &mut found, close)?;
                             }
