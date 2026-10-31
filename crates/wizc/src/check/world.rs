@@ -39,6 +39,7 @@ use resources::ResourceShapes;
 use storage::{ModuleStorage, WorldStorage};
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 
 use crate::ast;
 use crate::check::infer::TableStorage;
@@ -131,9 +132,9 @@ pub struct ModuleInfo {
     storage: ModuleStorage,
 }
 
-impl std::fmt::Debug for World {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output
+impl fmt::Debug for World {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
             .debug_struct("World")
             .field("effects", &self.effects)
             .field("modules", &self.modules)
@@ -163,9 +164,9 @@ impl std::fmt::Debug for World {
     }
 }
 
-impl std::fmt::Debug for ModuleInfo {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output
+impl fmt::Debug for ModuleInfo {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
             .debug_struct("ModuleInfo")
             .field("name", &self.name)
             .field("types", &self.types)

@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 #[cfg(not(target_family = "wasm"))]
-use serde::Serialize;
 #[cfg(not(target_family = "wasm"))]
 use wizc::api::Session;
 #[cfg(not(target_family = "wasm"))]
@@ -15,7 +14,7 @@ use wizc::project;
 use wizc::runtime::ProductionDriver;
 
 #[cfg(not(target_family = "wasm"))]
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct Report {
     implementation: &'static str,
     elapsed_ns: u128,

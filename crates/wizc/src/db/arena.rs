@@ -50,8 +50,8 @@ impl<T> Hash for Handle<T> {
 }
 
 impl<T> fmt::Debug for Handle<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Handle({}@{})", self.slot, self.generation)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Handle({}@{})", self.slot, self.generation)
     }
 }
 

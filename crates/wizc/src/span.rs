@@ -1,6 +1,4 @@
-use serde::Serialize;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct Span {
     pub start: u32,
     pub end: u32,

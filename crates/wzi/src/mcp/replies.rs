@@ -1,6 +1,6 @@
+use std::fmt;
 use std::io::Write;
 
-use serde::Serialize;
 use serde_json::{Value, json};
 use wizc::compiler_control::CompilerRequest;
 
@@ -104,7 +104,7 @@ fn prepare_modern_tool_error(
     Ok(answer.finish()?)
 }
 
-pub(super) fn prepare_legacy_tool_response<T: Serialize + ?Sized>(
+pub(super) fn prepare_legacy_tool_response<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     id: &Value,
     value: &T,
@@ -125,7 +125,7 @@ pub(super) fn prepare_legacy_tool_response<T: Serialize + ?Sized>(
     Ok(answer.finish()?)
 }
 
-pub(super) fn prepare_modern_tool_response<T: Serialize + ?Sized>(
+pub(super) fn prepare_modern_tool_response<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     id: &Value,
     value: &T,
@@ -154,35 +154,35 @@ pub(super) fn prepare_modern_tool_response<T: Serialize + ?Sized>(
     Ok(answer.finish()?)
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct LegacyToolReply<'a, T: ?Sized> {
     id: &'a Value,
     jsonrpc: &'static str,
     result: ToolResult<'a, T>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ModernToolReply<'a, T: ?Sized> {
     id: &'a Value,
     jsonrpc: &'static str,
     result: ModernToolResult<'a, T>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct LegacyToolFailureReply<'a> {
     id: &'a Value,
     jsonrpc: &'static str,
     result: ToolFailureResult<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ModernToolFailureReply<'a> {
     id: &'a Value,
     jsonrpc: &'static str,
     result: ModernToolFailureResult<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ToolResult<'a, T: ?Sized> {
     content: [ToolContent<'a, T>; 1],
     #[serde(rename = "isError")]
@@ -191,7 +191,7 @@ struct ToolResult<'a, T: ?Sized> {
     structured_content: &'a T,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ModernToolResult<'a, T: ?Sized> {
     #[serde(rename = "_meta")]
     meta: ToolMetadata,
@@ -204,7 +204,7 @@ struct ModernToolResult<'a, T: ?Sized> {
     structured_content: &'a T,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ToolFailureResult<'a> {
     content: [ToolFailureContent<'a>; 1],
     #[serde(rename = "isError")]
@@ -213,7 +213,7 @@ struct ToolFailureResult<'a> {
     structured_content: StructuredToolError<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ModernToolFailureResult<'a> {
     #[serde(rename = "_meta")]
     meta: ToolMetadata,
@@ -226,40 +226,40 @@ struct ModernToolFailureResult<'a> {
     structured_content: StructuredToolError<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ToolFailureContent<'a> {
     text: DisplayError<'a>,
     #[serde(rename = "type")]
     kind: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct StructuredToolError<'a> {
     error: &'a QueryError,
 }
 
 struct DisplayError<'a>(&'a QueryError);
 
-impl Serialize for DisplayError<'_> {
+impl serde::Serialize for DisplayError<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self.0)
     }
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ToolContent<'a, T: ?Sized> {
     text: PrettyJson<'a, T>,
     #[serde(rename = "type")]
     kind: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ToolMetadata {
     #[serde(rename = "io.modelcontextprotocol/serverInfo")]
     server_info: ToolServerInfo,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ToolServerInfo {
     name: &'static str,
     title: &'static str,
@@ -268,19 +268,19 @@ struct ToolServerInfo {
 
 struct PrettyJson<'a, T: ?Sized>(&'a T);
 
-impl<T: Serialize + ?Sized> Serialize for PrettyJson<'_, T> {
+impl<T: serde::Serialize + ?Sized> serde::Serialize for PrettyJson<'_, T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
 }
 
-impl<T: Serialize + ?Sized> std::fmt::Display for PrettyJson<'_, T> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<T: serde::Serialize + ?Sized> fmt::Display for PrettyJson<'_, T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut writer = Utf8FormatWriter::new(formatter);
         let result = self
             .0
             .serialize(&mut serde_json::Serializer::pretty(&mut writer))
-            .map_err(|_| std::fmt::Error);
+            .map_err(|_| fmt::Error);
         result.and_then(|()| writer.finish())
     }
 }

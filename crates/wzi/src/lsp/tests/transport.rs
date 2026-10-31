@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::io::Cursor;
 
-use serde::Serialize;
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 
@@ -14,7 +13,7 @@ use super::*;
 fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
     use wizc::compiler_control::{CompilerLimits, CompilerRequest};
 
-    #[derive(Serialize)]
+    #[derive(serde::Serialize)]
     struct AnswerPayload<'a> {
         answer: &'a str,
     }
@@ -44,7 +43,7 @@ fn reply_envelopes_have_an_exact_boundary_and_stop_before_the_result() {
 
     struct Counted<'a>(&'a Cell<u32>);
 
-    impl Serialize for Counted<'_> {
+    impl serde::Serialize for Counted<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             self.0.set(self.0.get() + 1);
             serializer.serialize_str("unadmitted")

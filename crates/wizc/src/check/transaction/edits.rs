@@ -3,8 +3,6 @@ use std::hash::Hash;
 
 use super::copy::{BeforeImage, Key};
 use super::materialize::{Controlled, Materializer, Measure, Reservation};
-#[cfg(test)]
-use super::materialize::{Ordinary, ordinary};
 use super::retire::{Publication, Retirement, TransferProducer, Transferred, prepare_transfer};
 use super::undo::{Field, Included, MapEntry, Popped, Restore, Truncate};
 use super::{Journal, JournalStorage, MapStorage, Undo};
@@ -259,7 +257,7 @@ impl<T: 'static> Journal<T> {
         at: impl Fn(&mut T) -> &mut U + 'static,
         update: impl FnOnce(&mut U),
     ) {
-        ordinary(self.update_with(
+        super::materialize::ordinary(self.update_with(
             at,
             |value| {
                 update(value);
@@ -267,7 +265,7 @@ impl<T: 'static> Journal<T> {
             },
             |value| Ok(value.clone()),
             Edit {
-                policy: &Ordinary,
+                policy: &super::materialize::Ordinary,
                 undo: &mut 0,
                 target: &mut 0,
             },
@@ -325,13 +323,13 @@ impl<T: 'static> Journal<T> {
         at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
         value: U,
     ) {
-        ordinary(self.append_with(
+        super::materialize::ordinary(self.append_with(
             at,
             1,
             0,
             |target| target.push(value),
             Edit {
-                policy: &Ordinary,
+                policy: &super::materialize::Ordinary,
                 undo: &mut 0,
                 target: &mut 0,
             },
@@ -375,13 +373,13 @@ impl<T: 'static> Journal<T> {
         at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
         values: impl IntoIterator<Item = U>,
     ) {
-        ordinary(self.append_with(
+        super::materialize::ordinary(self.append_with(
             at,
             0,
             0,
             |target| target.extend(values),
             Edit {
-                policy: &Ordinary,
+                policy: &super::materialize::Ordinary,
                 undo: &mut 0,
                 target: &mut 0,
             },
@@ -451,11 +449,11 @@ impl<T: 'static> Journal<T> {
         &mut self,
         at: impl Fn(&mut T) -> &mut Vec<U> + 'static,
     ) -> Option<U> {
-        ordinary(self.pop_with(
+        super::materialize::ordinary(self.pop_with(
             at,
             |value| Ok(value.clone()),
             Edit {
-                policy: &Ordinary,
+                policy: &super::materialize::Ordinary,
                 undo: &mut 0,
                 target: &mut 0,
             },
@@ -560,7 +558,7 @@ impl<T: 'static> Journal<T> {
         key: K,
         value: V,
     ) {
-        ordinary(self.insert_with(
+        super::materialize::ordinary(self.insert_with(
             at,
             key,
             value,
@@ -568,7 +566,7 @@ impl<T: 'static> Journal<T> {
             0,
             &MapStorage::default(),
             Edit {
-                policy: &Ordinary,
+                policy: &super::materialize::Ordinary,
                 undo: &mut 0,
                 target: &mut 0,
             },
@@ -672,13 +670,13 @@ impl<T: 'static> Journal<T> {
         at: impl Fn(&mut T) -> &mut HashMap<K, V> + 'static,
         key: K,
     ) {
-        ordinary(self.remove_with(
+        super::materialize::ordinary(self.remove_with(
             at,
             key,
             0,
             &MapStorage::default(),
             Edit {
-                policy: &Ordinary,
+                policy: &super::materialize::Ordinary,
                 undo: &mut 0,
                 target: &mut 0,
             },

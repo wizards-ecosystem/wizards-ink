@@ -22,8 +22,8 @@ impl Default for Effects {
 }
 
 impl fmt::Debug for EffectInfo {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
             .debug_struct("EffectInfo")
             .field("path", &self.path)
             .field("parent", &self.parent)
@@ -35,8 +35,8 @@ impl fmt::Debug for EffectInfo {
 }
 
 impl fmt::Debug for Effects {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
             .debug_struct("Effects")
             .field("infos", &self.infos)
             .field("by_path", &self.by_path)

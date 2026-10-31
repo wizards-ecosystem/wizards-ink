@@ -1,3 +1,5 @@
+use std::fmt;
+
 use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile};
 use crate::db::Database;
@@ -475,25 +477,25 @@ fn public_materialization_helpers_preserve_exact_request_limits() {
 fn public_format_text_has_exact_success_and_native_failure_boundaries() {
     struct Writes;
 
-    impl std::fmt::Display for Writes {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    impl fmt::Display for Writes {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             formatter.write_str("x")
         }
     }
 
     struct RefusesAfterWrite;
 
-    impl std::fmt::Display for RefusesAfterWrite {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    impl fmt::Display for RefusesAfterWrite {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             formatter.write_str("x")?;
-            Err(std::fmt::Error)
+            Err(fmt::Error)
         }
     }
 
     struct PanicsAfterWrite;
 
-    impl std::fmt::Display for PanicsAfterWrite {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    impl fmt::Display for PanicsAfterWrite {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             formatter.write_str("x")?;
             panic!("formatter panicked after writing")
         }

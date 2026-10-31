@@ -1,5 +1,3 @@
-#[cfg(test)]
-use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -1069,7 +1067,7 @@ pub(super) unsafe extern "C" fn is_variant(
 #[cfg(test)]
 thread_local! {
     #[cfg_attr(all(windows, target_env = "gnu"), expect(clippy::missing_const_for_thread_local, reason = "the initializer is already const; GNU Windows TLS expansion triggers this lint"))]
-    pub(super) static RELEASE_CALLS: Cell<u64> = const { Cell::new(0) };
+    pub(super) static RELEASE_CALLS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) unsafe extern "C" fn release_object(state: *mut NativeState, reg: u32) -> i32 {

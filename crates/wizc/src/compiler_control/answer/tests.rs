@@ -4,8 +4,6 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use serde::ser::SerializeSeq;
-
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits, CompilerRequest, CompilerUsage};
 
 fn control(limits: CompilerLimits) -> CompilerControl {
@@ -412,8 +410,10 @@ fn a_refused_incremental_chunk_allocates_and_charges_nothing() {
 fn pretty_json_refuses_before_visiting_an_unadmitted_report() {
     struct Counted<'a>(&'a Cell<u32>);
 
-    impl Serialize for Counted<'_> {
+    impl serde::Serialize for Counted<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeSeq;
+
             let mut sequence = serializer.serialize_seq(Some(3))?;
             for value in [1, 2, 3] {
                 self.0.set(self.0.get() + 1);
@@ -445,8 +445,10 @@ fn pretty_json_returns_the_sticky_error_that_refused_its_writer() {
         handle: super::super::CancellationHandle,
     }
 
-    impl Serialize for CancelDuring {
+    impl serde::Serialize for CancelDuring {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeSeq;
+
             let mut sequence = serializer.serialize_seq(Some(2))?;
             sequence.serialize_element("first")?;
             assert!(self.handle.cancel());
@@ -549,7 +551,7 @@ fn native_formatter_failure_stops_the_public_answer() {
 fn native_serializer_failure_stops_the_public_answer() {
     struct RefusesAfterWriting;
 
-    impl Serialize for RefusesAfterWriting {
+    impl serde::Serialize for RefusesAfterWriting {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             serializer.serialize_bool(true)?;
             Err(<S::Error as serde::ser::Error>::custom("refused"))
@@ -603,7 +605,7 @@ fn panicking_renderer_invalidates_a_partial_public_answer() {
 fn panicking_serializer_invalidates_a_partial_public_answer() {
     struct PanicsAfterWriting;
 
-    impl Serialize for PanicsAfterWriting {
+    impl serde::Serialize for PanicsAfterWriting {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             serializer.serialize_bool(true)?;
             panic!("serializer panicked after writing")
@@ -636,7 +638,7 @@ fn cancellation_after_serialization_keeps_the_prepaid_output_retirement() {
         handle: super::super::CancellationHandle,
     }
 
-    impl Serialize for CancelAfterWriting {
+    impl serde::Serialize for CancelAfterWriting {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             let result = serializer.serialize_bool(true)?;
             assert!(self.handle.cancel());

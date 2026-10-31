@@ -6,6 +6,8 @@ mod unifier;
 mod unify;
 mod walk;
 
+use std::fmt;
+
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 use crate::numeric::{FloatKind, IntKind};
@@ -787,9 +789,9 @@ pub struct WithParams<'a> {
     pub params: &'a [String],
 }
 
-impl std::fmt::Debug for WithParams<'_> {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output.debug_struct("WithParams").finish_non_exhaustive()
+impl fmt::Debug for WithParams<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("WithParams").finish_non_exhaustive()
     }
 }
 

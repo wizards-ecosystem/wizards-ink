@@ -1,6 +1,4 @@
-use serde::Serialize;
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub enum NodeKind {
     Module,
     ErrorTree,

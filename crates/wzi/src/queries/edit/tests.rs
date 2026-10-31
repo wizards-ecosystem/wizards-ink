@@ -2,6 +2,7 @@ use super::*;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use wizc::api::Session;
+use wizc::compiler_control::CompilerProfile;
 
 const SAVED: &str = "pub fn value() -> Int { 1 }\n";
 const EDITED: &str = "pub fn value() -> Int { 9 }\n";

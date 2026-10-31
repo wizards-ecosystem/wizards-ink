@@ -1,5 +1,4 @@
 use crate::span::Span;
-use serde::Serialize;
 use std::fmt;
 use std::ops::Range;
 
@@ -10,21 +9,21 @@ use crate::compiler_control::materialize::{
 use crate::compiler_control::{CompilerAnswer, CompilerError, CompilerProfile, CompilerRequest};
 use crate::db::phase::scan;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
     Error,
     Warning,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Applicability {
     MachineApplicable,
     MaybeIncorrect,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct TextEdit {
     pub span: Span,
     pub replacement: String,
@@ -204,20 +203,20 @@ fn retire_diagnostic_fields(
     )
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct FixIt {
     pub message: String,
     pub edits: Vec<TextEdit>,
     pub applicability: Applicability,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct Label {
     pub span: Span,
     pub message: String,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct Diagnostic {
     pub code: &'static str,
     pub severity: Severity,

@@ -2,6 +2,7 @@ use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits};
 use crate::diagnostics::Applicability;
 use std::cell::{Cell, RefCell};
+use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[test]
@@ -87,10 +88,10 @@ fn numeric_builders_follow_admission_and_precharge_conversion_before_display() {
     use std::cell::Cell;
 
     struct Number<'a>(usize, &'a Cell<usize>);
-    impl std::fmt::Display for Number<'_> {
-        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    impl fmt::Display for Number<'_> {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             self.1.set(self.1.get() + 1);
-            std::fmt::Display::fmt(&self.0, formatter)
+            fmt::Display::fmt(&self.0, formatter)
         }
     }
 

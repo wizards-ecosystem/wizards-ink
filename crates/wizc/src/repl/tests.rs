@@ -1,3 +1,5 @@
+use std::fmt;
+
 use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerUsage};
 
@@ -167,8 +169,8 @@ fn vm_compile_rejection_is_bounded_and_invalidates_on_display_panic() {
     assert_eq!(one_under.try_publish(), Err(error));
 
     struct PanickingDisplay;
-    impl std::fmt::Display for PanickingDisplay {
-        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    impl fmt::Display for PanickingDisplay {
+        fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
             panic!("VM error display panicked")
         }
     }

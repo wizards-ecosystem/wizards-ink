@@ -1,7 +1,9 @@
 use super::*;
+use crate::check::infer::Checker;
 use crate::check::infer::TableStorage;
+use crate::check::infer::probes::ProbeViability;
 use crate::check::infer::tests::append_expr;
-use crate::check::infer::{Checker, InferenceTxn, ProbeViability};
+use crate::check::infer::transactions::InferenceTxn;
 use crate::check::types::{ModuleId, Ty};
 use crate::check::world::World;
 use crate::compiler_control::{

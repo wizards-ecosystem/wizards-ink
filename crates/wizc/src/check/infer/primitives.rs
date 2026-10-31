@@ -370,34 +370,38 @@ impl Checker<'_> {
         &mut self,
         ty: Ty,
         span: Span,
-        requirement: Requirement,
+        requirement: super::obligations::Requirement,
     ) -> CheckResult<()> {
         match requirement {
-            Requirement::Discarded => self.push_discarded_obligation(ty, span),
-            Requirement::Interpolation(format) => {
+            super::obligations::Requirement::Discarded => self.push_discarded_obligation(ty, span),
+            super::obligations::Requirement::Interpolation(format) => {
                 self.push_interpolation_obligation(ty, span, format)
             }
-            Requirement::MapKey => self.push_map_key_obligation(ty, span),
-            Requirement::SetElement => self.push_set_element_obligation(ty, span),
-            Requirement::Bound { wanted, why } => {
+            super::obligations::Requirement::MapKey => self.push_map_key_obligation(ty, span),
+            super::obligations::Requirement::SetElement => {
+                self.push_set_element_obligation(ty, span)
+            }
+            super::obligations::Requirement::Bound { wanted, why } => {
                 self.push_bound_obligation(ty, span, wanted, &why)
             }
-            Requirement::Interface { interface, why } => self.obligations.push_interface(
-                ty,
-                span,
-                interface,
-                &why,
-                self.budget,
-                &mut self.resources.obligations,
-            ),
-            Requirement::Operator(operator) => self.obligations.push_operator(
+            super::obligations::Requirement::Interface { interface, why } => {
+                self.obligations.push_interface(
+                    ty,
+                    span,
+                    interface,
+                    &why,
+                    self.budget,
+                    &mut self.resources.obligations,
+                )
+            }
+            super::obligations::Requirement::Operator(operator) => self.obligations.push_operator(
                 ty,
                 span,
                 operator,
                 self.budget,
                 &mut self.resources.obligations,
             ),
-            Requirement::Unreached(message) => self.obligations.push_unreached(
+            super::obligations::Requirement::Unreached(message) => self.obligations.push_unreached(
                 ty,
                 span,
                 &message,

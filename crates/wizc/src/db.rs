@@ -18,6 +18,7 @@ pub(crate) use input::{ModuleFile, Program, SourceFile};
 pub(crate) use queries::{single_source, single_source_with_request};
 pub(crate) use spine::Versions;
 
+use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -101,9 +102,11 @@ pub struct RootDatabase {
     database: Database,
 }
 
-impl std::fmt::Debug for RootDatabase {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output.debug_struct("RootDatabase").finish_non_exhaustive()
+impl fmt::Debug for RootDatabase {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RootDatabase")
+            .finish_non_exhaustive()
     }
 }
 

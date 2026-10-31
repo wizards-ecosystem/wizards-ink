@@ -15,6 +15,7 @@
 //! `:source` a file that does what the session did: the statements that ran
 //! against the old value still run against it.
 
+use std::fmt;
 use std::io::Write;
 
 use crate::RootDatabase;
@@ -53,9 +54,9 @@ pub struct Repl {
     last_failure: Option<Panic>,
 }
 
-impl std::fmt::Debug for Repl {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output.debug_struct("Repl").finish_non_exhaustive()
+impl fmt::Debug for Repl {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Repl").finish_non_exhaustive()
     }
 }
 
@@ -192,9 +193,9 @@ impl Rejection {
     }
 }
 
-impl std::fmt::Display for Rejection {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.text)
+impl fmt::Display for Rejection {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.text)
     }
 }
 
@@ -205,8 +206,8 @@ pub enum ReplError {
     Rejected(Rejection),
 }
 
-impl std::fmt::Display for ReplError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ReplError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Allowance(AllowanceError::Scoped(grant)) => {
                 write!(formatter, "scoped grant `{grant}` is not supported")

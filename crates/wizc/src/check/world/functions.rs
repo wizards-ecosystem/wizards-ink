@@ -93,8 +93,8 @@ impl PartialEq for FunctionSet {
 impl Eq for FunctionSet {}
 
 impl fmt::Debug for FunctionSet {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.ids.fmt(output)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.ids.fmt(formatter)
     }
 }
 

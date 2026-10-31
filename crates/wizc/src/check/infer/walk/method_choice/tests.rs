@@ -1,3 +1,5 @@
+use std::fmt;
+
 use super::*;
 use crate::check::infer::probes::ProbeViability;
 use crate::check::infer::tests::append_expr;
@@ -8,8 +10,8 @@ use crate::compiler_control::{CompilerControl, CompilerLimits};
 #[test]
 fn diagnostic_rendering_waits_for_suppression_and_admission() {
     struct MustNotRender;
-    impl std::fmt::Display for MustNotRender {
-        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    impl fmt::Display for MustNotRender {
+        fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
             panic!("suppressed or refused diagnostic text must not render");
         }
     }

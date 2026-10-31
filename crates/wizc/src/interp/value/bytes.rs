@@ -143,21 +143,21 @@ impl Hash for WzBytes {
 
 /// `Bytes[01 ff 7a]`: every byte in two hex digits.
 impl fmt::Display for WzBytes {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output.write_str("Bytes[")?;
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Bytes[")?;
         for (at, byte) in self.as_slice().iter().enumerate() {
             if at > 0 {
-                output.write_str(" ")?;
+                formatter.write_str(" ")?;
             }
-            write!(output, "{byte:02x}")?;
+            write!(formatter, "{byte:02x}")?;
         }
-        output.write_str("]")
+        formatter.write_str("]")
     }
 }
 
 impl fmt::Debug for WzBytes {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, output)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, formatter)
     }
 }
 

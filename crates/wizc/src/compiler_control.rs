@@ -182,21 +182,21 @@ impl CompilerError {
 }
 
 impl fmt::Display for CompilerError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Load(error) => error.fmt(f),
+            Self::Load(error) => error.fmt(formatter),
             Self::BudgetExceeded { .. } => {
-                f.write_str("compiler operation exceeded its declared resource limits")
+                formatter.write_str("compiler operation exceeded its declared resource limits")
             }
-            Self::Cancelled => f.write_str("compiler operation cancelled"),
-            Self::AllocationFailed => f.write_str("compiler allocation failed"),
-            Self::Invalidated => f.write_str("compiler operation invalidated"),
+            Self::Cancelled => formatter.write_str("compiler operation cancelled"),
+            Self::AllocationFailed => formatter.write_str("compiler allocation failed"),
+            Self::Invalidated => formatter.write_str("compiler operation invalidated"),
             Self::UnsupportedLimits {
                 field,
                 requested,
                 supported_max,
             } => write!(
-                f,
+                formatter,
                 "unsupported compiler limit {} {requested}: supported range is 0 through {supported_max}",
                 field.name()
             ),

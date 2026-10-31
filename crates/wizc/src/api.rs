@@ -7,12 +7,8 @@
 //! fact of its own: it reads what the checker already knew, which is the rule
 //! that keeps the CLI, the LSP, and the MCP server from drifting apart.
 
-#[cfg(test)]
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
-
-use serde::Serialize;
 
 use crate::RootDatabase;
 use crate::ast::{self, ExprId};
@@ -103,13 +99,13 @@ pub struct RetainedInputUsage {
 }
 
 /// A point in a file, as an editor thinks of it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct At {
     pub line: u32,
     pub column: u32,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Location {
     pub file: String,
     pub span: Span,
@@ -117,7 +113,7 @@ pub struct Location {
     pub end: At,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub struct FileDiagnostic {
     pub file: String,
     pub start: At,
@@ -126,7 +122,7 @@ pub struct FileDiagnostic {
     pub diagnostic: Diagnostic,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SymbolKind {
     Binding,
@@ -140,7 +136,7 @@ pub enum SymbolKind {
     Module,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Symbol {
     pub name: String,
     pub kind: SymbolKind,
@@ -154,7 +150,7 @@ pub struct Symbol {
 }
 
 /// What the compiler knows about one position.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Hover {
     pub what: String,
     pub ty: Option<String>,
@@ -164,7 +160,7 @@ pub struct Hover {
     pub span: Option<Location>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct FnEffects {
     pub module: String,
     pub function: String,
@@ -195,7 +191,7 @@ pub struct FnEffects {
 }
 
 /// Checked callable facts; incomplete inference is a known lower bound.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct CallableFacts {
     pub inferred: Vec<String>,
     pub declared: Option<Vec<String>>,
@@ -212,7 +208,7 @@ pub struct CallableFacts {
     pub row: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct CaptureOrigin {
     pub module: String,
     pub effect: String,
@@ -220,7 +216,7 @@ pub struct CaptureOrigin {
 }
 
 /// One way to fill a hole, ranked.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Fit {
     /// What to write.
     pub text: String,
@@ -259,7 +255,7 @@ struct MapPlaceProjection {
 #[cfg(test)]
 fn referenced_types(ty: &Ty) -> Vec<crate::check::types::StructId> {
     let mut out = Vec::new();
-    let mut seen = BTreeSet::new();
+    let mut seen = std::collections::BTreeSet::new();
     let mut pending = vec![ty];
     while let Some(ty) = pending.pop() {
         match ty {
@@ -319,7 +315,7 @@ fn settled(ty: &str) -> bool {
 /// nearby. Assembling that is a compiler question, so it is a compiler query
 /// ([ADR-0029](../../../docs/decisions/0029-marked-core.md); ChatLSP, OOPSLA 2024
 /// measured it beating plain retrieval).
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct HoleContext {
     #[serde(flatten)]
     pub hole: HoleAt,
@@ -338,7 +334,7 @@ pub struct HoleContext {
 
 /// Whether a position fact is complete. An unknown fact keeps what is known
 /// and names the reason it stops there.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FactState {
     Known,
@@ -346,14 +342,14 @@ pub enum FactState {
 }
 
 /// Capture provenance of the authority the enclosing function or test exercises.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct AuthorityInScope {
     pub state: FactState,
     pub reason: Option<&'static str>,
     pub origins: Vec<CaptureOrigin>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BindingOwnership {
     Live,
@@ -365,7 +361,7 @@ pub enum BindingOwnership {
 }
 
 /// A linear binding in scope, as the linear checker holds it at the position.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct OwnedBinding {
     pub name: String,
     pub ty: String,
@@ -373,14 +369,14 @@ pub struct OwnedBinding {
     pub declared_at: Location,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct OwnershipInScope {
     pub state: FactState,
     pub reason: Option<&'static str>,
     pub bindings: Vec<OwnedBinding>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CleanupKind {
     /// Scope exit calls the resource's `close`.
@@ -392,21 +388,21 @@ pub enum CleanupKind {
 }
 
 /// What scope exit must clean for one binding in scope.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct CleanupObligation {
     pub name: String,
     pub ty: String,
     pub cleanup: CleanupKind,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct CleanupInScope {
     pub state: FactState,
     pub reason: Option<&'static str>,
     pub obligations: Vec<CleanupObligation>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SuspensionState {
     Admissible,
@@ -414,14 +410,14 @@ pub enum SuspensionState {
 }
 
 /// Whether code written at the position may suspend.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct SuspensionAt {
     pub state: SuspensionState,
     pub reason: &'static str,
 }
 
 /// One declaration, as a reader of the hole would need to see it.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Definition {
     /// `struct User`, `fn quiet`, `enum Shape`.
     pub what: String,
@@ -433,7 +429,7 @@ pub struct Definition {
 }
 
 /// Everything the compiler can say about a `???`.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct HoleAt {
     pub at: Location,
     pub expected: String,

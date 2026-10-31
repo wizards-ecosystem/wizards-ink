@@ -1,13 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use serde::Deserialize;
 use wizc::{interp, project, vm};
 
 #[path = "support/backends.rs"]
 mod backends;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(untagged)]
 enum Expected {
     Int(i64),
@@ -15,15 +14,15 @@ enum Expected {
 }
 
 impl fmt::Display for Expected {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Int(value) => value.fmt(out),
-            Self::Bool(value) => value.fmt(out),
+            Self::Int(value) => value.fmt(formatter),
+            Self::Bool(value) => value.fmt(formatter),
         }
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Case {
     operation: String,
@@ -31,7 +30,7 @@ struct Case {
     expected: Expected,
 }
 
-#[derive(Deserialize)]
+#[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Vectors {
     schema: u32,

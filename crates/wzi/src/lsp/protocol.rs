@@ -1,17 +1,14 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use serde::Serialize;
 use serde_json::Value;
 use wizc::api::{At, CallableFacts, Hover};
-#[cfg(test)]
-use wizc::compiler_control::CompilerProfile;
 use wizc::compiler_control::CompilerRequest;
 
 use super::metering::{json_field_with_request, json_path_with_request, request_size};
 use crate::queries::{QueryError, request_error};
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, serde::Serialize)]
 struct Position {
     character: u32,
     line: u32,
@@ -26,7 +23,7 @@ impl From<At> for Position {
     }
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, serde::Serialize)]
 pub(super) struct Range {
     end: Position,
     start: Position,
@@ -41,19 +38,19 @@ impl Range {
     }
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct TextEdit<'a> {
     #[serde(rename = "newText")]
     pub(super) new_text: Cow<'a, str>,
     pub(super) range: Range,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct HoverReply<'a> {
     pub(super) contents: MarkupContent<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct MarkupContent<'a> {
     pub(super) kind: &'static str,
     pub(super) value: HoverText<'a>,
@@ -84,7 +81,7 @@ impl fmt::Display for HoverText<'_> {
     }
 }
 
-impl Serialize for HoverText<'_> {
+impl serde::Serialize for HoverText<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
@@ -159,25 +156,25 @@ impl fmt::Display for CallableText<'_> {
     }
 }
 
-impl Serialize for CallableText<'_> {
+impl serde::Serialize for CallableText<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct CallableDocumentation<'a> {
     pub(super) kind: &'static str,
     pub(super) value: CallableText<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct DefinitionReply {
     pub(super) range: Range,
     pub(super) uri: String,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct CompletionReply<'a> {
     #[serde(rename = "isIncomplete")]
     pub(super) is_incomplete: bool,
@@ -187,7 +184,7 @@ pub(super) struct CompletionReply<'a> {
     pub(super) prefix_typability: Option<&'a wizc::api::PrefixTypability>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct CompletionItem<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) detail: Option<&'a str>,
@@ -212,20 +209,20 @@ impl fmt::Display for SortText<'_> {
     }
 }
 
-impl Serialize for SortText<'_> {
+impl serde::Serialize for SortText<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct CodeActionDiagnostic {
     pub(super) code: &'static str,
     pub(super) message: String,
     pub(super) range: Range,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct CodeActionEdit {
     pub(super) changes: OneFileChanges,
 }
@@ -235,7 +232,7 @@ pub(super) struct OneFileChanges {
     pub(super) uri: String,
 }
 
-impl Serialize for OneFileChanges {
+impl serde::Serialize for OneFileChanges {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
 
@@ -245,7 +242,7 @@ impl Serialize for OneFileChanges {
     }
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct CodeAction {
     pub(super) diagnostics: [CodeActionDiagnostic; 1],
     pub(super) edit: CodeActionEdit,
@@ -253,20 +250,20 @@ pub(super) struct CodeAction {
     pub(super) title: String,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct VersionedTextDocument {
     pub(super) uri: String,
     pub(super) version: Option<i64>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct TextDocumentEdit<'a> {
     pub(super) edits: Vec<TextEdit<'a>>,
     #[serde(rename = "textDocument")]
     pub(super) text_document: VersionedTextDocument,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct RenameFile {
     pub(super) kind: &'static str,
     #[serde(rename = "newUri")]
@@ -275,14 +272,14 @@ pub(super) struct RenameFile {
     pub(super) old_uri: String,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 #[serde(untagged)]
 pub(super) enum DocumentEdit<'a> {
     Text(TextDocumentEdit<'a>),
     Rename(RenameFile),
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 #[serde(untagged)]
 pub(super) enum WorkspaceEdit<'a> {
     DocumentChanges {
@@ -303,7 +300,7 @@ pub(super) struct WorkspaceChangeEntry<'a> {
     pub(super) uri: String,
 }
 
-impl Serialize for WorkspaceChanges<'_> {
+impl serde::Serialize for WorkspaceChanges<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
 
@@ -315,7 +312,7 @@ impl Serialize for WorkspaceChanges<'_> {
     }
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct DiagnosticPublication<'a> {
     pub(super) diagnostics: Vec<LspDiagnostic<'a>>,
     pub(super) uri: String,
@@ -323,7 +320,7 @@ pub(super) struct DiagnosticPublication<'a> {
     pub(super) version: Option<i64>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct LspDiagnostic<'a> {
     pub(super) code: &'a str,
     pub(super) message: &'a str,
@@ -332,14 +329,14 @@ pub(super) struct LspDiagnostic<'a> {
     pub(super) source: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct InitializeResult {
     capabilities: ServerCapabilities,
     #[serde(rename = "serverInfo")]
     server_info: ServerInfo,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ServerCapabilities {
     #[serde(rename = "codeActionProvider")]
     code_action_provider: CodeActionProvider,
@@ -359,26 +356,26 @@ struct ServerCapabilities {
     text_document_sync: TextDocumentSync,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 #[serde(untagged)]
 enum CodeActionProvider {
     Disabled(bool),
     Options(CodeActionOptions),
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct CodeActionOptions {
     #[serde(rename = "codeActionKinds")]
     code_action_kinds: [&'static str; 1],
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct CompletionOptions {
     #[serde(rename = "triggerCharacters")]
     trigger_characters: [&'static str; 1],
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct TextDocumentSync {
     change: u8,
     #[serde(rename = "openClose")]
@@ -386,7 +383,7 @@ struct TextDocumentSync {
     save: bool,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ServerInfo {
     name: &'static str,
     version: &'static str,
@@ -450,7 +447,7 @@ impl Default for ClientCapabilities {
 impl ClientCapabilities {
     #[cfg(test)]
     pub(super) fn from_initialize(params: &Value) -> Result<Self, QueryError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
+        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let capabilities = Self::from_initialize_with_request(&request, params);
         request.try_publish()?;
         capabilities
@@ -699,7 +696,7 @@ impl ClientCapabilities {
     }
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct EmptyDiagnostics<'a> {
     pub(super) diagnostics: &'a [()],
     pub(super) uri: &'a str,

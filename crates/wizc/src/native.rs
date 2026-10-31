@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::fmt;
 use std::mem;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -439,9 +440,11 @@ pub struct NativeProgram {
     program_identity: Arc<()>,
 }
 
-impl std::fmt::Debug for NativeProgram {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output.debug_struct("NativeProgram").finish_non_exhaustive()
+impl fmt::Debug for NativeProgram {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NativeProgram")
+            .finish_non_exhaustive()
     }
 }
 

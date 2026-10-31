@@ -1,11 +1,7 @@
 use super::restore_slots::{MapStorage, RestoreCredit};
 use super::retire::Retirement;
 use std::collections::{HashMap, HashSet};
-#[cfg(test)]
-use std::convert::Infallible;
 use std::hash::Hash;
-#[cfg(test)]
-use std::mem::MaybeUninit;
 
 use crate::compiler_control::allocation::{self, BoxReservation};
 use crate::compiler_control::materialize::{self, Budget};
@@ -16,7 +12,7 @@ pub(super) trait Reservation<T> {
 }
 
 #[cfg(test)]
-impl<T> Reservation<T> for Box<MaybeUninit<T>> {
+impl<T> Reservation<T> for Box<std::mem::MaybeUninit<T>> {
     fn write(self, value: T) -> Box<T> {
         Self::write(self, value)
     }
@@ -166,15 +162,15 @@ pub(super) struct Ordinary;
 
 #[cfg(test)]
 impl<T> Measure<T> for Ordinary {
-    fn retirement(&self, _: &T) -> Result<u64, Infallible> {
+    fn retirement(&self, _: &T) -> Result<u64, std::convert::Infallible> {
         Ok(0)
     }
 }
 
 #[cfg(test)]
 impl Materializer for Ordinary {
-    type Error = Infallible;
-    type Box<T> = Box<MaybeUninit<T>>;
+    type Error = std::convert::Infallible;
+    type Box<T> = Box<std::mem::MaybeUninit<T>>;
 
     fn work(&self, _: usize) -> Result<(), Self::Error> {
         Ok(())
@@ -231,7 +227,7 @@ impl Materializer for Ordinary {
 }
 
 #[cfg(test)]
-pub(super) fn ordinary<T>(result: Result<T, Infallible>) -> T {
+pub(super) fn ordinary<T>(result: Result<T, std::convert::Infallible>) -> T {
     match result {
         Ok(value) => value,
         Err(error) => match error {},

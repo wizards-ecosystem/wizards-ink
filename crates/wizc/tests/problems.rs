@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
-use serde::Deserialize;
 use wizc::diagnostics::Severity;
 use wizc::interp::{self, ModuleUnit, TestRun};
 use wizc::inventory::InventoryEntry;
@@ -29,14 +28,14 @@ const CATEGORIES: [&str; 14] = [
 
 const MINIMUM_CATALOGUE_RECORDS: usize = 36;
 
-#[derive(PartialEq, Eq, Debug, Deserialize)]
+#[derive(PartialEq, Eq, Debug, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum BoundGrade {
     Meets,
     Misses,
 }
 
-#[derive(PartialEq, Eq, Debug, Deserialize)]
+#[derive(PartialEq, Eq, Debug, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ReadingGrade {
     Better,
@@ -44,7 +43,7 @@ enum ReadingGrade {
     Worse,
 }
 
-#[derive(PartialEq, Eq, Debug, Deserialize)]
+#[derive(PartialEq, Eq, Debug, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum FindingKind {
     Complexity,
@@ -52,14 +51,14 @@ enum FindingKind {
     Syntax,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Category {
     name: String,
     justification: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ReferenceComplexity {
     approach: String,
@@ -67,7 +66,7 @@ struct ReferenceComplexity {
     space: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AchievedComplexity {
     approach: String,
@@ -76,21 +75,21 @@ struct AchievedComplexity {
     machinery: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Comparison {
     grade: ReadingGrade,
     note: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Reading {
     python: Comparison,
     rust: Comparison,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AbsentSurface {
     scope: String,
@@ -98,14 +97,14 @@ struct AbsentSurface {
     signature: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RejectedProgram {
     source: String,
     codes: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ClaimChecks {
     #[serde(default)]
@@ -114,7 +113,7 @@ struct ClaimChecks {
     rejects: Vec<RejectedProgram>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Finding {
     kind: FindingKind,
@@ -123,7 +122,7 @@ struct Finding {
     checks: ClaimChecks,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Record {
     schema: u32,

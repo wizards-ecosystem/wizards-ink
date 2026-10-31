@@ -6,6 +6,7 @@ mod failure;
 pub(crate) mod heap;
 mod key;
 
+use std::fmt;
 use std::io::Write;
 
 use crate::ast;
@@ -46,8 +47,8 @@ pub enum ExecutionError {
     },
 }
 
-impl std::fmt::Display for ExecutionError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ExecutionError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Configuration(error) => write!(formatter, "{error}"),
             Self::NotAssembled => formatter.write_str(

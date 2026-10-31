@@ -15,7 +15,6 @@ use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-use serde::Serialize;
 use serde_json::Value;
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
@@ -994,7 +993,7 @@ pub(crate) fn run_with_profile(
     }
 }
 
-fn prepare_initialize<T: Serialize + ?Sized>(
+fn prepare_initialize<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     service: &mut Service,
     root: Option<&str>,

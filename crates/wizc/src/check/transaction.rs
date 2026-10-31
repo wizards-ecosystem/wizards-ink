@@ -1,3 +1,4 @@
+use std::fmt;
 use std::ops::{Deref, DerefMut};
 
 use crate::compiler_control::CompilerError;
@@ -347,9 +348,9 @@ pub(super) struct Journal<T> {
     depth: usize,
 }
 
-impl<T: std::fmt::Debug> std::fmt::Debug for Journal<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.value.fmt(f)
+impl<T: fmt::Debug> fmt::Debug for Journal<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.value.fmt(formatter)
     }
 }
 

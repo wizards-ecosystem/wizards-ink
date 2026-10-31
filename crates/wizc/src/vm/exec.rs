@@ -10,6 +10,7 @@ use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet, VecDeque};
+use std::fmt;
 use std::rc::Rc;
 
 use crate::ast::BinOp;
@@ -621,9 +622,9 @@ pub struct Vm<'a> {
     teardown: Teardown,
 }
 
-impl std::fmt::Debug for Vm<'_> {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output.debug_struct("Vm").finish_non_exhaustive()
+impl fmt::Debug for Vm<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Vm").finish_non_exhaustive()
     }
 }
 

@@ -1,3 +1,5 @@
+use std::fmt;
+
 use wizc::compiler_control::{
     CompilerAnswer, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest,
 };
@@ -72,7 +74,7 @@ fn parse_profile(text: &str) -> Result<CompilerProfile, String> {
     impl<'de> serde::de::Visitor<'de> for LimitsObject {
         type Value = CompilerLimits;
 
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             formatter.write_str("a compiler limits object")
         }
 

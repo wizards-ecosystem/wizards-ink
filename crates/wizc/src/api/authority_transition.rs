@@ -5,7 +5,7 @@ use crate::compiler_control::materialize::{
 };
 use crate::compiler_control::{ACCOUNTING_VERSION, CompilerLimits};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AuthorityChange {
     Unchanged,
@@ -15,7 +15,7 @@ pub enum AuthorityChange {
     Incomplete,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CeilingChange {
     Unchanged,
@@ -25,7 +25,7 @@ pub enum CeilingChange {
     Incomplete,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct CeilingDelta {
     pub complete: bool,
     pub change: CeilingChange,
@@ -33,7 +33,7 @@ pub struct CeilingDelta {
     pub removed: Vec<NominalAuthority>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PublicCompatibility {
     Compatible,
@@ -42,7 +42,7 @@ pub enum PublicCompatibility {
     NotApplicable,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TransitionOverall {
     NoChange,
@@ -51,20 +51,20 @@ pub enum TransitionOverall {
     Unassessed,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TransitionOutcome {
     Checked,
     Invalid,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct TransitionProfile {
     pub accounting_version: u32,
     pub limits: CompilerLimits,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct TransitionSource {
     pub module: String,
     pub file: String,
@@ -72,7 +72,7 @@ pub struct TransitionSource {
     pub revision: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct TransitionSourcePair {
     pub entry: String,
     pub file: String,
@@ -83,7 +83,7 @@ pub struct TransitionSourcePair {
     pub context: Vec<TransitionSource>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct TransitionDeclaration {
     pub module: String,
     pub name: String,
@@ -97,7 +97,7 @@ pub struct TransitionDeclaration {
     pub nonescaping_positions: Vec<u32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct TransitionSnapshot {
     pub outcome: TransitionOutcome,
     pub inference_complete: bool,
@@ -105,14 +105,14 @@ pub struct TransitionSnapshot {
     pub declaration: Option<TransitionDeclaration>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct NominalAuthority {
     pub module: String,
     pub file: Option<String>,
     pub effect: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct AuthorityDelta {
     pub complete: bool,
     pub change: AuthorityChange,
@@ -120,28 +120,28 @@ pub struct AuthorityDelta {
     pub removed: Vec<NominalAuthority>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct PositionDelta {
     pub complete: bool,
     pub added: Vec<u32>,
     pub removed: Vec<u32>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct TextDelta {
     pub complete: bool,
     pub added: Vec<String>,
     pub removed: Vec<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct OriginDelta {
     pub complete: bool,
     pub added: Vec<CaptureOrigin>,
     pub removed: Vec<CaptureOrigin>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct AuthorityTransition {
     pub source_pair: TransitionSourcePair,
     pub profile: TransitionProfile,

@@ -66,27 +66,27 @@ pub enum ConfigurationError {
 }
 
 impl fmt::Display for ConfigurationError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnsupportedCallDepth {
                 requested,
                 supported,
             } => write!(
-                f,
+                formatter,
                 "unsupported max-call-depth {requested}: supported range is 0 through {supported}"
             ),
             Self::ReplayCallDepth {
                 recorded,
                 requested,
             } => write!(
-                f,
+                formatter,
                 "replay max-call-depth differs: recorded {recorded}, requested {requested}"
             ),
             Self::DriverCallDepth {
                 configured,
                 requested,
             } => write!(
-                f,
+                formatter,
                 "driver max-call-depth differs: configured {configured}, requested {requested}"
             ),
         }
@@ -143,9 +143,9 @@ impl ResourceLimit {
 }
 
 impl fmt::Display for ResourceLimit {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
-            f,
+            formatter,
             "resource limit reached: {} (limit {}, attempted {})",
             Self::BUDGET,
             self.limit,

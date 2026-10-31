@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
+use std::fmt;
 
 use crate::ast::{self, BinOp, ExprId, PatId, StrPart, UnOp};
 use crate::check::linear::Drop;
@@ -51,9 +52,9 @@ pub struct Interp<'a> {
     _separation_pause: crate::interp::heap::SeparationPause,
 }
 
-impl std::fmt::Debug for Interp<'_> {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output.debug_struct("Interp").finish_non_exhaustive()
+impl fmt::Debug for Interp<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Interp").finish_non_exhaustive()
     }
 }
 

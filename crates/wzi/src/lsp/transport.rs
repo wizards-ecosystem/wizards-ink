@@ -1,8 +1,8 @@
 use std::collections::{HashMap, VecDeque};
+use std::fmt;
 use std::io::{BufRead, Write};
 use std::sync::{Arc, Condvar, Mutex};
 
-use serde::Serialize;
 use serde_json::{Value, json};
 use wizc::api::RetireWithRequest;
 use wizc::compiler_control::{CancellationHandle, CompilerError, CompilerRequest};
@@ -634,7 +634,7 @@ fn discard_exact(input: &mut dyn BufRead, mut remaining: u64) -> std::io::Result
     Ok(true)
 }
 
-pub(super) fn prepare_reply<T: Serialize + ?Sized>(
+pub(super) fn prepare_reply<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     id: Option<&Value>,
     result: &T,
@@ -653,28 +653,28 @@ pub(super) fn prepare_reply<T: Serialize + ?Sized>(
     .transpose()
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct Reply<'a, T: ?Sized> {
     pub(super) id: &'a Value,
     pub(super) jsonrpc: &'static str,
     pub(super) result: &'a T,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct Notification<'a, T: ?Sized> {
     pub(super) jsonrpc: &'static str,
     pub(super) method: &'a str,
     pub(super) params: &'a T,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 pub(super) struct ShowMessage<'a> {
     pub(super) message: &'a str,
     #[serde(rename = "type")]
     pub(super) kind: u8,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 #[serde(bound(serialize = "E: std::fmt::Display"))]
 struct DisplayShowMessage<'a, E: std::fmt::Display + ?Sized> {
     message: DisplayText<'a, E>,
@@ -687,13 +687,13 @@ struct ContextualQueryFailure<'a> {
     failure: &'a QueryError,
 }
 
-impl std::fmt::Display for ContextualQueryFailure<'_> {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ContextualQueryFailure<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "Wizzy: {}: {}", self.context, self.failure)
     }
 }
 
-pub(super) fn prepare_json<T: Serialize + ?Sized>(
+pub(super) fn prepare_json<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     value: &T,
 ) -> Result<String, CompilerError> {
@@ -702,7 +702,7 @@ pub(super) fn prepare_json<T: Serialize + ?Sized>(
     answer.finish()
 }
 
-pub(super) fn publish_reply<T: Serialize>(
+pub(super) fn publish_reply<T: serde::Serialize>(
     out: &mut dyn Write,
     request: &CompilerRequest,
     id: Option<Value>,
@@ -748,12 +748,15 @@ pub(super) fn write_prepared_message(out: &mut dyn Write, body: &str) -> std::io
     out.flush()
 }
 
-fn write_message<T: Serialize + ?Sized>(out: &mut dyn Write, payload: &T) -> std::io::Result<()> {
+fn write_message<T: serde::Serialize + ?Sized>(
+    out: &mut dyn Write,
+    payload: &T,
+) -> std::io::Result<()> {
     let body = serde_json::to_string(payload).map_err(std::io::Error::other)?;
     write_prepared_message(out, &body)
 }
 
-pub(super) fn reply<T: Serialize>(
+pub(super) fn reply<T: serde::Serialize>(
     out: &mut dyn Write,
     id: Option<Value>,
     result: T,
@@ -787,14 +790,14 @@ pub(super) fn error(
     )
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct PlainErrorReply<'a> {
     error: PlainError<'a>,
     id: &'a Value,
     jsonrpc: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct PlainError<'a> {
     code: i32,
     message: &'a str,
@@ -851,14 +854,14 @@ fn publish_failure<E: LspFailure + ?Sized>(
     }
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ErrorReply<'a, E: std::fmt::Display + ?Sized> {
     error: PublishedError<'a, E>,
     id: &'a Value,
     jsonrpc: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct PublishedError<'a, E: std::fmt::Display + ?Sized> {
     code: i32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -868,13 +871,13 @@ struct PublishedError<'a, E: std::fmt::Display + ?Sized> {
 
 struct DisplayText<'a, E: ?Sized>(&'a E);
 
-impl<E: std::fmt::Display + ?Sized> Serialize for DisplayText<'_, E> {
+impl<E: std::fmt::Display + ?Sized> serde::Serialize for DisplayText<'_, E> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self.0)
     }
 }
 
-pub(super) trait LspFailure: Serialize + std::fmt::Display {
+pub(super) trait LspFailure: serde::Serialize + std::fmt::Display {
     fn has_data(&self) -> bool {
         false
     }
@@ -1048,7 +1051,7 @@ pub(super) fn show_error(out: &mut dyn Write, message: &str) -> std::io::Result<
     )
 }
 
-fn notify<T: Serialize + ?Sized>(
+fn notify<T: serde::Serialize + ?Sized>(
     out: &mut dyn Write,
     method: &str,
     params: &T,

@@ -4,6 +4,8 @@
 //! parameter defaults it evaluates and the closures and tasks its frames create.
 //! Every other path runs the general plan, which holds for every instantiation.
 
+use std::fmt;
+
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
@@ -83,8 +85,8 @@ impl Retirement for Plan {
     }
 }
 
-impl std::fmt::Debug for Plan {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for Plan {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Plan")
             .field(

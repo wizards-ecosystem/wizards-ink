@@ -1,5 +1,6 @@
+use super::super::probes::ProbeViability;
 use super::super::resources::TableStorage;
-use super::super::{Checker, ExprId, ExprKind, ModuleTables, ProbeViability};
+use super::super::{Checker, ExprId, ExprKind, ModuleTables};
 use super::*;
 use crate::compiler_control::materialize::Budget;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};

@@ -1,8 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
-use serde::Serialize;
-
 use super::{
     CaseFacts, CaseReport, FileChange, MatrixLimit, MatrixOptions, MatrixReport, MatrixUsage,
     PublicationAssessment, SimulationWorld,
@@ -12,7 +10,7 @@ use crate::runtime::{
     EffectEvent, HostOccurrence, HostRequest, Recording, RuntimeDriver, SimulationDriver,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AggregateReason {
     CaseLimit,
@@ -38,7 +36,7 @@ impl AggregateReason {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AggregatePhase {
     Baseline,
@@ -47,7 +45,7 @@ pub enum AggregatePhase {
     ReportAdmission,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AggregateUsage {
     pub ordinary_steps: u64,
@@ -58,7 +56,7 @@ pub struct AggregateUsage {
     pub peak_report_bytes: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AggregateRefusal {
     pub reason: AggregateReason,

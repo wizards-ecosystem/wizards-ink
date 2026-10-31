@@ -25,16 +25,10 @@ mod recovery;
 mod rejected;
 mod transactions;
 mod walk;
-#[cfg(test)]
-use transactions::InferenceTxn;
 
 pub use exclusivity::Seg;
 use exclusivity::{AccessPath, Exclusivity};
-#[cfg(test)]
-use obligations::Requirement;
 use obligations::{Obligations, Phase};
-#[cfg(test)]
-use probes::ProbeViability;
 use probes::{ProbeContext, ProbeOutcome, Probed, Probes};
 use recovery::collect_recovery_marks;
 
@@ -851,7 +845,7 @@ impl<'a> Checker<'a> {
         check: impl FnOnce(&mut Self) -> CheckResult<()>,
     ) -> CheckResult<ProbeOutcome> {
         let context = self.begin_probe()?;
-        let mut transaction = InferenceTxn::candidate(self)?;
+        let mut transaction = transactions::InferenceTxn::candidate(self)?;
         check(&mut transaction)?;
         let result = transaction.finish_probe(context)?;
         transaction.rollback()?;

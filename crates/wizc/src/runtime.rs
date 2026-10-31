@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
 use std::io::{self, Write};
 
 use crate::execution::{ConfigurationError, ExecutionProfile};
@@ -22,8 +23,8 @@ impl EffectOperation {
     }
 }
 
-impl std::fmt::Display for EffectOperation {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for EffectOperation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
 }
@@ -211,9 +212,9 @@ pub struct ProductionDriver<'a> {
     exits: Vec<u8>,
 }
 
-impl std::fmt::Debug for ProductionDriver<'_> {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output
+impl fmt::Debug for ProductionDriver<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
             .debug_struct("ProductionDriver")
             .finish_non_exhaustive()
     }

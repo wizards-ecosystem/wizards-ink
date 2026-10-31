@@ -31,6 +31,7 @@ pub mod world;
 mod interfaces;
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::sync::{Arc, Weak};
 
 use crate::ast;
@@ -83,8 +84,8 @@ pub(crate) struct ExecutionModule {
 
 pub(crate) struct AstIdentity(pub usize);
 
-impl std::fmt::Debug for AstIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for AstIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("<bound AST>")
     }
 }

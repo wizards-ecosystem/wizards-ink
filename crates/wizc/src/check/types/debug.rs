@@ -49,22 +49,22 @@ fn fields<'a>(
 }
 
 impl fmt::Debug for Ty {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut pending = vec![Step::Value(Value::Ty(self), 0)];
         while let Some(step) = pending.pop() {
             match step {
-                Step::Text(text) => f.write_str(text)?,
+                Step::Text(text) => formatter.write_str(text)?,
                 Step::Indent(depth) => {
                     for _ in 0..depth {
-                        f.write_str("    ")?;
+                        formatter.write_str("    ")?;
                     }
                 }
                 Step::Value(value, depth) => match value {
-                    Value::Number(number) => fmt::Debug::fmt(&number, f)?,
-                    Value::Row(row) => fmt::Debug::fmt(row, f)?,
+                    Value::Number(number) => fmt::Debug::fmt(&number, formatter)?,
+                    Value::Row(row) => fmt::Debug::fmt(row, formatter)?,
                     Value::Id(name, number) => {
                         fields(
-                            f,
+                            formatter,
                             &mut pending,
                             depth,
                             (name, ")"),
@@ -73,7 +73,7 @@ impl fmt::Debug for Ty {
                     }
                     Value::List(items) => {
                         fields(
-                            f,
+                            formatter,
                             &mut pending,
                             depth,
                             ("[", "]"),
@@ -81,17 +81,17 @@ impl fmt::Debug for Ty {
                         )?;
                     }
                     Value::Ty(ty) => match ty {
-                        Self::Int => f.write_str("Int")?,
-                        Self::Float => f.write_str("Float")?,
-                        Self::Fixed(kind) => write!(f, "Fixed({kind:?})")?,
-                        Self::Raw(kind) => write!(f, "Raw({kind:?})")?,
-                        Self::Bool => f.write_str("Bool")?,
-                        Self::Str => f.write_str("Str")?,
-                        Self::Bytes => f.write_str("Bytes")?,
-                        Self::Never => f.write_str("Never")?,
-                        Self::Error => f.write_str("Error")?,
+                        Self::Int => formatter.write_str("Int")?,
+                        Self::Float => formatter.write_str("Float")?,
+                        Self::Fixed(kind) => write!(formatter, "Fixed({kind:?})")?,
+                        Self::Raw(kind) => write!(formatter, "Raw({kind:?})")?,
+                        Self::Bool => formatter.write_str("Bool")?,
+                        Self::Str => formatter.write_str("Str")?,
+                        Self::Bytes => formatter.write_str("Bytes")?,
+                        Self::Never => formatter.write_str("Never")?,
+                        Self::Error => formatter.write_str("Error")?,
                         Self::Tuple(items) => fields(
-                            f,
+                            formatter,
                             &mut pending,
                             depth,
                             ("Tuple(", ")"),
@@ -113,7 +113,7 @@ impl fmt::Debug for Ty {
                                 _ => unreachable!(),
                             };
                             fields(
-                                f,
+                                formatter,
                                 &mut pending,
                                 depth,
                                 (start, ")"),
@@ -121,35 +121,35 @@ impl fmt::Debug for Ty {
                             )?;
                         }
                         Self::Map(key, value) => fields(
-                            f,
+                            formatter,
                             &mut pending,
                             depth,
                             ("Map(", ")"),
                             [Value::Ty(key), Value::Ty(value)].into_iter(),
                         )?,
                         Self::Fn(args, result, row) if *row == Row::free() => fields(
-                            f,
+                            formatter,
                             &mut pending,
                             depth,
                             ("Fn(", ")"),
                             [Value::List(args), Value::Ty(result)].into_iter(),
                         )?,
                         Self::Fn(args, result, row) => fields(
-                            f,
+                            formatter,
                             &mut pending,
                             depth,
                             ("Fn(", ")"),
                             [Value::List(args), Value::Ty(result), Value::Row(row)].into_iter(),
                         )?,
                         Self::Struct(id, args) => fields(
-                            f,
+                            formatter,
                             &mut pending,
                             depth,
                             ("Struct(", ")"),
                             [Value::Id("StructId(", id.0), Value::List(args)].into_iter(),
                         )?,
                         Self::Enum(id, args) => fields(
-                            f,
+                            formatter,
                             &mut pending,
                             depth,
                             ("Enum(", ")"),
@@ -162,7 +162,7 @@ impl fmt::Debug for Ty {
                                 "Var("
                             };
                             fields(
-                                f,
+                                formatter,
                                 &mut pending,
                                 depth,
                                 (start, ")"),

@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[cfg(not(target_family = "wasm"))]
-use serde::Serialize;
 #[cfg(not(target_family = "wasm"))]
 use wizc::check::Checked;
 #[cfg(not(target_family = "wasm"))]
@@ -46,7 +45,7 @@ impl Backend {
 }
 
 #[cfg(not(target_family = "wasm"))]
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct Report {
     program: String,
     implementation: &'static str,

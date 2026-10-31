@@ -1,5 +1,3 @@
-use serde::Serialize;
-
 use super::super::retirement::retire_location;
 use super::*;
 use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
@@ -41,7 +39,7 @@ fn limits(usage: CompilerUsage) -> CompilerProfile {
     .unwrap()
 }
 
-fn boundary<T: Serialize>(
+fn boundary<T: serde::Serialize>(
     run: impl Fn(&CompilerRequest) -> Result<T, CompilerError>,
     expected: serde_json::Value,
 ) {

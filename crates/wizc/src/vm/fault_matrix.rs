@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-
-use serde::{Deserialize, Serialize};
+use std::fmt;
 
 use crate::execution::ExecutionProfile;
 use crate::runtime::{Recording, SimulationDriver};
@@ -12,7 +11,7 @@ mod tests;
 
 pub use bounds::{AggregatePhase, AggregateReason, AggregateRefusal, AggregateUsage};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixOptions {
     pub steps_per_phase: u64,
@@ -73,7 +72,7 @@ impl Default for MatrixOptions {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Default, Debug, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default, deny_unknown_fields, rename_all = "camelCase")]
 pub struct SimulationWorld {
     #[serde(deserialize_with = "unique_text_map")]
@@ -95,7 +94,7 @@ where
     impl<'de> serde::de::Visitor<'de> for TextMap {
         type Value = BTreeMap<String, String>;
 
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             formatter.write_str("a map with unique text keys")
         }
 
@@ -121,6 +120,8 @@ fn unique_directories<'de, D>(deserializer: D) -> Result<BTreeSet<String>, D::Er
 where
     D: serde::Deserializer<'de>,
 {
+    use serde::Deserialize;
+
     let entries = Vec::<String>::deserialize(deserializer)?;
     let mut directories = BTreeSet::new();
     for path in entries {
@@ -391,7 +392,7 @@ fn copy_world(world: &SimulationWorld) -> Result<SimulationWorld, AggregateReaso
     Ok(copy)
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixUsage {
     pub ordinary_steps: u64,
@@ -399,7 +400,7 @@ pub struct MatrixUsage {
     pub maximum_total_steps: u64,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixLimit {
     pub code: &'static str,
@@ -496,14 +497,14 @@ impl Control {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicationAssessment {
     pub assessed: bool,
     pub violations: Vec<String>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileChange {
     pub path: String,
@@ -511,7 +512,7 @@ pub struct FileChange {
     pub after: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaseFacts {
     #[serde(serialize_with = "serialize_failure")]
@@ -546,13 +547,15 @@ fn serialize_failure<S>(
 where
     S: serde::Serializer,
 {
+    use serde::Serialize;
+
     failure
         .as_ref()
         .map(crate::interp::Panic::to_json)
         .serialize(serializer)
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaseReport {
     pub target: Option<crate::runtime::HostOccurrence>,
@@ -567,7 +570,7 @@ pub struct CaseReport {
     pub incomplete_reasons: Vec<String>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixReport {
     pub seed: u64,
@@ -590,7 +593,7 @@ pub struct MatrixRequest<'a> {
     pub assess_publication: Option<fn(&CaseFacts) -> Vec<String>>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatrixOutcome {
     pub report: Option<MatrixReport>,

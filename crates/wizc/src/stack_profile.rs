@@ -3,15 +3,13 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use serde::Serialize;
-
 pub mod document;
 pub mod inputs;
 
 pub const METRIC: &str = "max_observed_frame_address_displacement_bytes";
 pub const LIMITATIONS: &str = "Displacements of a non-inlined helper's local marker from a same-thread baseline. Includes instrumentation and compiler layout effects; excludes unsampled transient peaks and uninstrumented dependencies. Not a stack pointer, allocated capacity, high-water mark, or upper bound. black_box and inline(never) are best-effort compiler hints.";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct Site {
     pub samples: u64,
     pub max_observed_frame_address_displacement_bytes: usize,
@@ -19,7 +17,7 @@ pub struct Site {
     pub max_signed_displacement_bytes: i128,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct Report {
     pub label: String,
     pub os: &'static str,

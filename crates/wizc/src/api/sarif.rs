@@ -1,6 +1,3 @@
-use serde::Serialize;
-use serde::ser::SerializeSeq;
-
 use super::retirement::RetireWithRequest;
 use super::{At, FileDiagnostic, SourcePositions};
 use crate::compiler_control::materialize::{
@@ -598,7 +595,7 @@ fn retire_regions(meter: &dyn Budget, regions: Vec<SarifRegion>) -> Result<(), C
     })
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifLog<'a> {
     #[serde(rename = "$schema")]
     schema: &'static str,
@@ -606,18 +603,18 @@ struct SarifLog<'a> {
     version: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifRun<'a> {
     results: SarifResults<'a>,
     tool: SarifTool<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifTool<'a> {
     driver: SarifDriver<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifDriver<'a> {
     #[serde(rename = "informationUri")]
     information_uri: &'static str,
@@ -628,7 +625,7 @@ struct SarifDriver<'a> {
 
 struct SarifRules<'a>(&'a [PreparedRule]);
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifRule<'a> {
     #[serde(rename = "fullDescription", skip_serializing_if = "Option::is_none")]
     full_description: Option<SarifText<'a>>,
@@ -638,13 +635,15 @@ struct SarifRule<'a> {
     short_description: SarifText<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifText<'a> {
     text: &'a str,
 }
 
-impl Serialize for SarifRules<'_> {
+impl serde::Serialize for SarifRules<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+
         let mut rules = serializer.serialize_seq(Some(self.0.len()))?;
         for rule in self.0 {
             rules.serialize_element(&SarifRule {
@@ -665,8 +664,10 @@ struct SarifResults<'a> {
     prepared: &'a [PreparedResult],
 }
 
-impl Serialize for SarifResults<'_> {
+impl serde::Serialize for SarifResults<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+
         let mut results = serializer.serialize_seq(Some(self.found.len()))?;
         for (entry, prepared) in self.found.iter().zip(self.prepared) {
             results.serialize_element(&SarifResult {
@@ -685,7 +686,7 @@ struct SarifResult<'a> {
     prepared: &'a PreparedResult,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifResultFields<'a> {
     fixes: SarifFixes<'a>,
     level: &'static str,
@@ -695,25 +696,25 @@ struct SarifResultFields<'a> {
     rule_id: &'a str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifLocation<'a> {
     #[serde(rename = "physicalLocation")]
     physical_location: SarifPhysicalLocation<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifPhysicalLocation<'a> {
     #[serde(rename = "artifactLocation")]
     artifact_location: SarifArtifactLocation<'a>,
     region: SarifRegion,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifArtifactLocation<'a> {
     uri: &'a str,
 }
 
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
 struct SarifRegion {
     #[serde(rename = "endColumn")]
     end_column: u32,
@@ -725,7 +726,7 @@ struct SarifRegion {
     start_line: u32,
 }
 
-impl Serialize for SarifResult<'_> {
+impl serde::Serialize for SarifResult<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let entry = self.entry;
         SarifResultFields {
@@ -762,8 +763,10 @@ struct SarifFixes<'a> {
     uri: &'a str,
 }
 
-impl Serialize for SarifFixes<'_> {
+impl serde::Serialize for SarifFixes<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+
         let mut fixes = serializer.serialize_seq(Some(self.prepared.len()))?;
         for prepared in self.prepared {
             let fix = &self.fixits[prepared.index];
@@ -785,21 +788,21 @@ struct SarifFix<'a> {
     uri: &'a str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifFixFields<'a> {
     #[serde(rename = "artifactChanges")]
     artifact_changes: [SarifArtifactChange<'a>; 1],
     description: SarifText<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifArtifactChange<'a> {
     #[serde(rename = "artifactLocation")]
     artifact_location: SarifArtifactLocation<'a>,
     replacements: SarifReplacements<'a>,
 }
 
-impl Serialize for SarifFix<'_> {
+impl serde::Serialize for SarifFix<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         SarifFixFields {
             description: SarifText { text: self.message },
@@ -821,8 +824,10 @@ struct SarifReplacements<'a> {
     regions: &'a [SarifRegion],
 }
 
-impl Serialize for SarifReplacements<'_> {
+impl serde::Serialize for SarifReplacements<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+
         let mut replacements = serializer.serialize_seq(Some(self.edits.len()))?;
         for (edit, region) in self.edits.iter().zip(self.regions) {
             replacements.serialize_element(&SarifReplacement {
@@ -836,7 +841,7 @@ impl Serialize for SarifReplacements<'_> {
     }
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifReplacement<'a> {
     #[serde(rename = "deletedRegion")]
     deleted_region: SarifRegion,
@@ -853,13 +858,13 @@ fn sarif_region(start: At, end: At) -> SarifRegion {
     }
 }
 
-impl Serialize for SarifReport<'_, '_> {
+impl serde::Serialize for SarifReport<'_, '_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         report_view(self.found, &self.rules, &self.files, &self.results).serialize(serializer)
     }
 }
 
-impl Serialize for OwnedSarifReport<'_> {
+impl serde::Serialize for OwnedSarifReport<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         report_view(&self.found, &self.rules, &self.files, &self.results).serialize(serializer)
     }
@@ -935,7 +940,7 @@ pub fn sarif_failure_with_request(
     answer.finish()
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifFailureLog<'a> {
     #[serde(rename = "$schema")]
     schema: &'static str,
@@ -943,14 +948,14 @@ struct SarifFailureLog<'a> {
     version: &'static str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifFailureRun<'a> {
     invocations: [SarifInvocation<'a>; 1],
     results: [(); 0],
     tool: SarifTool<'static>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifInvocation<'a> {
     #[serde(rename = "executionSuccessful")]
     execution_successful: bool,
@@ -958,14 +963,14 @@ struct SarifInvocation<'a> {
     tool_execution_notifications: [SarifNotification<'a>; 1],
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifNotification<'a> {
     descriptor: SarifDescriptor<'a>,
     level: &'static str,
     message: SarifText<'a>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SarifDescriptor<'a> {
     id: &'a str,
 }

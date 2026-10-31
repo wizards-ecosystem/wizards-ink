@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::io::Cursor;
 
-use serde::Serialize;
 use serde_json::{Value, json};
 
 #[test]
@@ -61,7 +60,7 @@ fn a_zero_answer_limit_refuses_before_visiting_the_result() {
 
     struct Counted<'a>(&'a Cell<u32>);
 
-    impl Serialize for Counted<'_> {
+    impl serde::Serialize for Counted<'_> {
         fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
             self.0.set(self.0.get() + 1);
             serializer.serialize_str("unadmitted")

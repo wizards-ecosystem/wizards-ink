@@ -9,13 +9,9 @@ use super::{
     failure_owned, same_path,
 };
 use crate::api::Session;
-#[cfg(test)]
-use crate::api::copy_temporary_text;
 use crate::ast::{ExprId, PatId};
 use crate::check::PatRes;
 use crate::check::types::Ty;
-#[cfg(test)]
-use crate::compiler_control::materialize::reserve_vec;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_collection_growth, copy_owned_text,
     finish_owned, format_owned_text, next_len, reserve_map, retire_collection, retire_owned_text,
@@ -46,7 +42,7 @@ impl Session {
         let mut modules = Vec::new();
         let mut modules_capacity = 0;
         let collected = (|| -> Result<(), RenameError> {
-            reserve_vec(
+            crate::compiler_control::materialize::reserve_vec(
                 meter,
                 &mut modules,
                 &mut modules_capacity,
@@ -61,7 +57,7 @@ impl Session {
                             failure(meter, "overlapping-renames", "the workspace edits overlap")
                         })?
                     }
-                    None => copy_temporary_text(meter, &module.source)?,
+                    None => crate::api::copy_temporary_text(meter, &module.source)?,
                 };
                 meter.lookup(IDENTITY_KEY_BYTES)?;
                 let name = copy_owned_text(

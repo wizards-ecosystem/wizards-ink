@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::fmt;
 
 use crate::vm::code::{Mode as OperandMode, Operand, Place};
 
@@ -758,8 +759,8 @@ pub enum BuildError {
     Encoding(EncodeError),
 }
 
-impl std::fmt::Display for BuildError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for BuildError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Preparation(error) => write!(formatter, "cannot prepare program: {error}"),
             Self::AllocationFailed => {

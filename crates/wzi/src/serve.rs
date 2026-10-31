@@ -7,7 +7,6 @@
 
 use std::io::{BufRead, Write};
 
-use serde::Serialize;
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
 
@@ -124,7 +123,7 @@ fn run_with_limits(
     }
 }
 
-fn prepare_response<T: Serialize + ?Sized>(
+fn prepare_response<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     id: &Value,
     result: &T,
@@ -139,21 +138,21 @@ fn prepare_response<T: Serialize + ?Sized>(
     )?)
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct SuccessResponse<'a, T: ?Sized> {
     id: &'a Value,
     ok: bool,
     result: &'a T,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ErrorResponse<'a> {
     id: &'a Value,
     ok: bool,
     error: &'a QueryError,
 }
 
-fn prepare_json<T: Serialize + ?Sized>(
+fn prepare_json<T: serde::Serialize + ?Sized>(
     request: &CompilerRequest,
     value: &T,
 ) -> Result<String, wizc::compiler_control::CompilerError> {
@@ -198,7 +197,7 @@ fn respond_success(out: &mut dyn Write, id: &Value, result: Value) -> std::io::R
     out.flush()
 }
 
-fn respond_error<E: Serialize + ?Sized>(
+fn respond_error<E: serde::Serialize + ?Sized>(
     out: &mut dyn Write,
     id: &Value,
     error: &E,

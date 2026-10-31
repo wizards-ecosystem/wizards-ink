@@ -284,8 +284,8 @@ impl<T: Copy + Ord> PartialEq for OrderedSet<T> {
 }
 impl<T: Copy + Ord> Eq for OrderedSet<T> {}
 impl<T: fmt::Debug> fmt::Debug for OrderedSet<T> {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output.debug_set().entries(&self.values).finish()
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_set().entries(&self.values).finish()
     }
 }
 impl<T: Copy + Ord> FromIterator<T> for OrderedSet<T> {

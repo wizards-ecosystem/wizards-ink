@@ -133,8 +133,8 @@ impl Clone for TraitSet {
 }
 
 impl fmt::Debug for TraitSet {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output.debug_set().entries(self.iter()).finish()
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_set().entries(self.iter()).finish()
     }
 }
 

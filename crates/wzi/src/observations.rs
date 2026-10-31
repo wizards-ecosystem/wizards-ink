@@ -10,11 +10,11 @@ pub(super) enum Error {
 }
 
 impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Destination(message) => f.write_str(message),
-            Self::Io(error) => error.fmt(f),
-            Self::Publication(failure) => super::FailureMessage(failure).fmt(f),
+            Self::Destination(message) => formatter.write_str(message),
+            Self::Io(error) => error.fmt(formatter),
+            Self::Publication(failure) => super::FailureMessage(failure).fmt(formatter),
         }
     }
 }

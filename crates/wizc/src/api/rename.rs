@@ -1,9 +1,8 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::hash::Hash;
 use std::path::Path;
 use std::sync::Arc;
-
-use serde::Serialize;
 
 use super::Session;
 use crate::check::effects::EffectId;
@@ -39,27 +38,27 @@ use retirement::{
 const IDENTITY_KEY_BYTES: u64 = 24;
 const MODULE_KEY_BYTES: u64 = 8;
 const SPAN_KEY_BYTES: u64 = 16;
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct WorkspaceEdits {
     pub file: String,
     pub revision: u64,
     pub edits: Vec<TextEdit>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct FileRename {
     pub old_file: String,
     pub new_file: String,
     pub revision: u64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct WorkspaceChange {
     pub edits: Vec<WorkspaceEdits>,
     pub renames: Vec<FileRename>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct RenameFailure {
     pub code: &'static str,
     pub message: String,
@@ -77,9 +76,9 @@ impl RenameFailure {
     }
 }
 
-impl std::fmt::Display for RenameFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
+impl fmt::Display for RenameFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.message)
     }
 }
 
@@ -97,8 +96,8 @@ impl From<CompilerError> for RenameError {
     }
 }
 
-impl std::fmt::Display for RenameError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for RenameError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Rejected(error) => error.fmt(formatter),
             Self::Compiler(error) => error.fmt(formatter),

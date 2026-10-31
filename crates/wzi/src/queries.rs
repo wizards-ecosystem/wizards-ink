@@ -14,8 +14,6 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use wizc::api::{At, FileDiagnostic, ProgramView, Session, SourcePositions};
-#[cfg(test)]
-use wizc::compiler_control::CompilerProfile;
 use wizc::compiler_control::{CompilerError, CompilerRequest};
 
 use crate::compiler::{admit_scalar_collection_owner, admit_scalar_owner};
@@ -294,7 +292,7 @@ impl Service {
     /// been written to disk.
     #[cfg(test)]
     pub(crate) fn open_buffer(&mut self, file: &str, source: String) -> Result<(), QueryError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
+        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let opened = self.open_buffer_with_request(&request, file, source);
         publish_prepared_query(&request, opened)
     }
@@ -344,7 +342,7 @@ impl Service {
     /// in front of the user.
     #[cfg(test)]
     pub(crate) fn close(&mut self, file: &str) -> Result<(), QueryError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
+        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let closed = self.close_with_request(&request, file);
         publish_prepared_query(&request, closed)
     }
@@ -410,7 +408,7 @@ impl Service {
         params: &Value,
         transport_params: &[&str],
     ) -> Result<Value, QueryError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
+        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let answer = if transport_params.is_empty() {
             self.call_with_request(&request, method, params)
         } else {

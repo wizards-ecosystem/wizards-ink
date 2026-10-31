@@ -1,5 +1,3 @@
-#[cfg(test)]
-use super::CompilerProfile;
 use super::{
     CompilerError, CompilerRequest, OpenProgram, ProgramTarget, QueryError, Service,
     WorkspacePrograms, WorkspaceView, add_retirement_work,
@@ -212,7 +210,7 @@ impl Drop for BufferEdit<'_> {
 impl Service {
     #[cfg(test)]
     pub(super) fn change_buffer(&mut self, change: BufferChange<'_>) -> Result<(), QueryError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
+        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let changed = self.change_buffer_prepared_with_request(&request, change, || Ok(()));
         super::publish_prepared_query(&request, changed)
     }
@@ -223,7 +221,7 @@ impl Service {
         change: BufferChange<'_>,
         mut admit: impl FnMut(usize) -> Result<(), String>,
     ) -> Result<(), QueryError> {
-        let request = CompilerRequest::new(CompilerProfile::default());
+        let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
         let changed = self.change_buffer_with_admission(
             &request,
             change,

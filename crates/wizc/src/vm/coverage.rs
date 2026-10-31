@@ -1,5 +1,3 @@
-use serde::Serialize;
-
 use super::code::{
     BodyId, FailureOrigin, FailureProbePhase, FailureSite, FailureSiteKind, Op, Program,
 };
@@ -9,7 +7,7 @@ use crate::span::Span;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, PartialEq, Eq, Default, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Counts {
     pub executions: u64,
@@ -17,7 +15,7 @@ pub struct Counts {
     pub not_taken: u64,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstructionSite {
     pub program: u32,
@@ -29,7 +27,7 @@ pub struct InstructionSite {
     pub counts: Counts,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct SourceIdentity {
     pub module: u32,
     pub name: String,
@@ -37,13 +35,13 @@ pub struct SourceIdentity {
     pub source: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct CodeAnchor {
     pub body: u32,
     pub pc: Option<u32>,
 }
 
-#[derive(Clone, PartialEq, Eq, Default, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Default, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SemanticCounts {
     pub attempts: u64,
@@ -62,7 +60,7 @@ impl SemanticCounts {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SemanticSite {
     pub program: u32,
@@ -75,7 +73,7 @@ pub struct SemanticSite {
     pub counts: SemanticCounts,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SemanticObservation {
     pub sequence: u64,
@@ -86,7 +84,7 @@ pub struct SemanticObservation {
     pub failure_kind: Option<&'static str>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct FailureSummary {
     pub kind: String,
     pub declared: usize,
@@ -94,7 +92,7 @@ pub struct FailureSummary {
     pub failed: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CleanupMode {
     Normal,
@@ -102,7 +100,7 @@ pub enum CleanupMode {
     Delivery,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CleanupObservation {
     pub id: u64,
@@ -114,7 +112,7 @@ pub struct CleanupObservation {
     pub failed: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -141,7 +139,7 @@ pub enum HostResult {
     },
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct HostObservation {
     pub anchor: CodeAnchor,
     pub request: crate::runtime::HostRequest,
@@ -196,7 +194,7 @@ fn summaries_flat(sites: &[&SemanticSite]) -> Vec<FailureSummary> {
     .collect()
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub program: u32,

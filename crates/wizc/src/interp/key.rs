@@ -524,8 +524,9 @@ fn hash_sequence<H: Hasher>(tag: u8, items: &[usize], work: &mut Vec<usize>, sta
 }
 
 impl fmt::Debug for MapKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MapKey")
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("MapKey")
             .field("root", &self.root)
             .field("nodes", &self.arena.nodes)
             .finish()

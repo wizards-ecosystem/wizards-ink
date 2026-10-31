@@ -1,3 +1,5 @@
+use std::fmt;
+
 use super::*;
 use crate::check::traits::TraitSet;
 use crate::check::transaction::retire::{self, FixedRetirement, Retirement, admit_fixed};
@@ -29,9 +31,9 @@ pub(crate) enum UfcsSelection {
     MultipleBuiltins,
 }
 
-impl std::fmt::Debug for UfcsCandidates {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output
+impl fmt::Debug for UfcsCandidates {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
             .debug_struct("UfcsCandidates")
             .field("functions", &self.functions)
             .field("builtins", &self.builtins)

@@ -2,8 +2,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use super::{ACCOUNTING_VERSION, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage};
-#[cfg(test)]
-use super::{LOGICAL_NODE_BYTES, LOGICAL_SLOT_BYTES, canonical_sort_work, logical_capacity_growth};
 
 #[derive(Clone)]
 pub(crate) struct CompilerControl {
@@ -198,7 +196,7 @@ impl CompilerControl {
     pub(crate) fn charge_sort(&self, items: u64, key_bytes: u64) -> Result<(), CompilerError> {
         self.precharge(|current| {
             current.checked_add(CompilerUsage {
-                work: canonical_sort_work(items, key_bytes)?,
+                work: super::canonical_sort_work(items, key_bytes)?,
                 ..CompilerUsage::default()
             })
         })
@@ -208,7 +206,7 @@ impl CompilerControl {
     pub(crate) fn reserve_nodes(&self, count: u64) -> Result<(), CompilerError> {
         self.precharge(|current| {
             current.checked_add(CompilerUsage {
-                storage: count.checked_mul(LOGICAL_NODE_BYTES)?,
+                storage: count.checked_mul(super::LOGICAL_NODE_BYTES)?,
                 ..CompilerUsage::default()
             })
         })
@@ -222,8 +220,8 @@ impl CompilerControl {
     ) -> Result<(), CompilerError> {
         let mut admitted = *logical_capacity;
         self.precharge(|current| {
-            let next = logical_capacity_growth(*logical_capacity, required)?;
-            let storage = (next - *logical_capacity).checked_mul(LOGICAL_SLOT_BYTES)?;
+            let next = super::logical_capacity_growth(*logical_capacity, required)?;
+            let storage = (next - *logical_capacity).checked_mul(super::LOGICAL_SLOT_BYTES)?;
             let usage = current.checked_add(CompilerUsage {
                 storage,
                 ..CompilerUsage::default()

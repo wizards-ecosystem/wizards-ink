@@ -1,4 +1,5 @@
 use super::*;
+use crate::check::infer::transactions::InferenceTxn;
 
 fn module() -> ast::Module {
     let mut ast = ast::Module::default();

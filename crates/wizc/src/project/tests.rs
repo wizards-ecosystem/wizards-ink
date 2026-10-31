@@ -1,3 +1,5 @@
+use std::fmt;
+
 use super::identity::file_key_for;
 use super::{
     ModuleData, PRELUDE, analyze_source, is_virtual_uri, path_display_with_request, prepare_path,
@@ -71,8 +73,8 @@ fn controlled_io_errors_do_not_format_host_payloads() {
     #[derive(Debug)]
     struct HostPayload;
 
-    impl std::fmt::Display for HostPayload {
-        fn fmt(&self, _formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    impl fmt::Display for HostPayload {
+        fn fmt(&self, _formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
             panic!("host error payload was formatted")
         }
     }

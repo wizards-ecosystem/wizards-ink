@@ -158,8 +158,8 @@ impl Clone for FacetSet {
     }
 }
 impl fmt::Debug for FacetSet {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output.debug_set().entries(self.iter()).finish()
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_set().entries(self.iter()).finish()
     }
 }
 impl FromIterator<BehaviorFacet> for FacetSet {

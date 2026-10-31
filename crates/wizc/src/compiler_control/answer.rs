@@ -1,7 +1,6 @@
 use std::fmt;
 use std::io;
 
-use serde::Serialize;
 use serde_json::Value;
 
 use super::{
@@ -26,9 +25,9 @@ pub struct CompilerAnswer<'c> {
     refusal: Option<CompilerError>,
 }
 
-impl std::fmt::Debug for CompilerAnswer<'_> {
-    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        output
+impl fmt::Debug for CompilerAnswer<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
             .debug_struct("CompilerAnswer")
             .finish_non_exhaustive()
     }
@@ -155,18 +154,21 @@ impl<'c> CompilerAnswer<'c> {
         materialize::finish_format(self.control, result, self.refusal.as_ref())
     }
 
-    pub fn push_json_pretty<T: Serialize + ?Sized>(
+    pub fn push_json_pretty<T: serde::Serialize + ?Sized>(
         &mut self,
         value: &T,
     ) -> Result<(), CompilerError> {
         self.push_json_with(value, serde_json::ser::PrettyFormatter::new())
     }
 
-    pub fn push_json<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), CompilerError> {
+    pub fn push_json<T: serde::Serialize + ?Sized>(
+        &mut self,
+        value: &T,
+    ) -> Result<(), CompilerError> {
         self.push_json_with(value, serde_json::ser::CompactFormatter)
     }
 
-    fn push_json_with<T: Serialize + ?Sized>(
+    fn push_json_with<T: serde::Serialize + ?Sized>(
         &mut self,
         value: &T,
         formatter: impl serde_json::ser::Formatter,

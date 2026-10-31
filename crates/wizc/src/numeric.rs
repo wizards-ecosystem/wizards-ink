@@ -454,11 +454,11 @@ impl PartialOrd for Exact {
 }
 
 impl fmt::Display for Exact {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.negative {
-            out.write_str("-")?;
+            formatter.write_str("-")?;
         }
-        write!(out, "{}", self.magnitude)
+        write!(formatter, "{}", self.magnitude)
     }
 }
 
@@ -810,8 +810,8 @@ impl FixedInt {
 }
 
 impl fmt::Display for FixedInt {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.exact().fmt(out)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.exact().fmt(formatter)
     }
 }
 
@@ -984,20 +984,20 @@ impl RawFloat {
 /// back to the same bits in its own width, always with a point or exponent;
 /// `inf` and `-inf`; a NaN as `nan(0x...)` with its whole bit pattern.
 impl fmt::Display for RawFloat {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let value = self.value();
         if value.is_nan() {
             return match self.kind {
-                FloatKind::F32 => write!(out, "nan(0x{:08x})", self.bits),
-                FloatKind::F64 => write!(out, "nan(0x{:016x})", self.bits),
+                FloatKind::F32 => write!(formatter, "nan(0x{:08x})", self.bits),
+                FloatKind::F64 => write!(formatter, "nan(0x{:016x})", self.bits),
             };
         }
         if value.is_infinite() {
-            return out.write_str(if value < 0.0 { "-inf" } else { "inf" });
+            return formatter.write_str(if value < 0.0 { "-inf" } else { "inf" });
         }
         match self.kind {
-            FloatKind::F32 => write!(out, "{:?}", self.f32()),
-            FloatKind::F64 => write!(out, "{value:?}"),
+            FloatKind::F32 => write!(formatter, "{:?}", self.f32()),
+            FloatKind::F64 => write!(formatter, "{value:?}"),
         }
     }
 }

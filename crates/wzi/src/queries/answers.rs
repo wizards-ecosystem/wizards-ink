@@ -1,8 +1,5 @@
 use std::fmt;
 
-use serde::Serialize;
-#[cfg(test)]
-use serde_json::Value;
 use wizc::api::{
     AuthorityTransition, FileDiagnostic, FnEffects, HoleAt, HoleContext, Hover, Location,
     OwnedSarifReport, PrefixTypability, RetireWithRequest, Symbol, WorkspaceChange,
@@ -52,7 +49,7 @@ pub(crate) enum QueryAnswer<'request> {
     Sarif(OwnedSarifReport<'request>),
 }
 
-impl Serialize for QueryAnswer<'_> {
+impl serde::Serialize for QueryAnswer<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Files { files, workspace } => FilesAnswer {
@@ -98,7 +95,7 @@ impl Serialize for QueryAnswer<'_> {
 
 #[cfg(test)]
 impl QueryAnswer<'_> {
-    pub(crate) fn to_value(&self) -> Value {
+    pub(crate) fn to_value(&self) -> serde_json::Value {
         serde_json::to_value(self).expect("compiler query answer serializes")
     }
 }
@@ -150,50 +147,50 @@ pub(crate) fn prepare_query_answer<'request, R>(
     response
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct FilesAnswer<'a> {
     files: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     workspace: Option<&'a str>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct EditedAnswer {
     ok: bool,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ClosedAnswer {
     closed: bool,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct TypeAnswer<'a> {
     #[serde(rename = "type")]
     ty: &'a Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ExpectedTypeAnswer<'a> {
     expected_type: &'a Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct AllowedEffectsAnswer<'a> {
     allowed_effects: &'a Option<Vec<String>>,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct FormattedAnswer<'a> {
     text: &'a str,
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct FormatDiagnosticsAnswer<'a> {
     diagnostics: &'a [Diagnostic],
 }
 
-#[derive(Serialize)]
+#[derive(serde::Serialize)]
 struct ExplainAnswer<'a> {
     code: &'a str,
     explanation: Option<&'static str>,
@@ -271,8 +268,8 @@ pub(crate) fn publish_prepared_query<T>(
     }
 }
 
-impl std::fmt::Display for QueryError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for QueryError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Request(message) => formatter.write_str(message),
             Self::Compiler(error) => error.fmt(formatter),

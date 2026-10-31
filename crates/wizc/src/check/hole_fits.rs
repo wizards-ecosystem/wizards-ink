@@ -1,10 +1,6 @@
 use super::types::Ty;
 use super::types::materialize::{Controlled, Materializer, Producer};
-#[cfg(test)]
-use super::types::materialize::{Ordinary, ordinary};
 use crate::compiler_control::CompilerError;
-#[cfg(test)]
-use crate::compiler_control::materialize::retire_text;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, COLLECTION_SHELL_RETIREMENT_WORK,
     TEXT_RETIREMENT_WORK, append_owned_text, retire_admitted_collection, retire_collection,
@@ -46,7 +42,7 @@ impl ChoiceProducer for Controlled<'_> {
 }
 
 #[cfg(test)]
-impl ChoiceProducer for Ordinary {
+impl ChoiceProducer for super::types::materialize::Ordinary {
     fn append_choice_text(
         &self,
         output: &mut String,
@@ -280,7 +276,12 @@ pub(crate) struct HoleFits<'a> {
 impl<'a> HoleFits<'a> {
     #[cfg(test)]
     pub(crate) fn new(expected: &'a Ty, allowed: &'a [String], enclosing: Option<&'a str>) -> Self {
-        ordinary(Self::new_for(&Ordinary, expected, allowed, enclosing))
+        super::types::materialize::ordinary(Self::new_for(
+            &super::types::materialize::Ordinary,
+            expected,
+            allowed,
+            enclosing,
+        ))
     }
 
     pub(crate) fn new_in(
@@ -312,7 +313,11 @@ impl<'a> HoleFits<'a> {
 
     #[cfg(test)]
     pub(crate) fn accepts(&self, name: &str, effects: &[String]) -> bool {
-        ordinary(self.accepts_for(&Ordinary, name, effects))
+        super::types::materialize::ordinary(self.accepts_for(
+            &super::types::materialize::Ordinary,
+            name,
+            effects,
+        ))
     }
 
     pub(crate) fn accepts_in(
@@ -356,7 +361,9 @@ impl<'a> HoleFits<'a> {
 
     #[cfg(test)]
     pub(crate) fn consider(&mut self, candidate: Candidate<'_>) {
-        ordinary(self.consider_for(&Ordinary, candidate))
+        super::types::materialize::ordinary(
+            self.consider_for(&super::types::materialize::Ordinary, candidate),
+        )
     }
 
     pub(crate) fn consider_in(
@@ -396,7 +403,7 @@ impl<'a> HoleFits<'a> {
 
     #[cfg(test)]
     pub(crate) fn finish(self) -> Vec<Choice> {
-        ordinary(self.finish_for(&Ordinary))
+        super::types::materialize::ordinary(self.finish_for(&super::types::materialize::Ordinary))
     }
 
     pub(crate) fn finish_in(self, budget: &dyn Budget) -> Result<Vec<Choice>, CompilerError> {
@@ -474,7 +481,7 @@ pub(crate) fn retire_choice_collection(
 ) -> Result<(), CompilerError> {
     let retirement =
         charge_choice_collection_retirement_walk(budget, &choices, |budget, choice| {
-            retire_text(budget, &choice.text)
+            crate::compiler_control::materialize::retire_text(budget, &choice.text)
         });
     drop(choices);
     retirement
@@ -539,7 +546,11 @@ impl<'a> ShapeFrames<'a> {
 
 #[cfg(test)]
 fn shape_matches(candidate: &Ty, expected: &Ty) -> bool {
-    ordinary(shape_matches_for(&Ordinary, candidate, expected))
+    super::types::materialize::ordinary(shape_matches_for(
+        &super::types::materialize::Ordinary,
+        candidate,
+        expected,
+    ))
 }
 
 fn shape_matches_for<'a, M: Producer>(

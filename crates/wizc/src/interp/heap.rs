@@ -18,8 +18,6 @@ use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
-use serde::Serialize;
-
 use super::value::Value;
 #[cfg(test)]
 use tests::faults::{planned_alloc as alloc, planned_dealloc as dealloc};
@@ -42,7 +40,7 @@ struct Node<T> {
     value: ManuallyDrop<T>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug, serde::Serialize)]
 pub struct RuntimeCounters {
     pub allocations: u64,
     pub system_allocations: u64,
@@ -1318,8 +1316,8 @@ impl<T: 'static> Clone for Heap<T> {
 }
 
 impl<T: fmt::Debug + 'static> fmt::Debug for Heap<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.deref().fmt(f)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.deref().fmt(formatter)
     }
 }
 
@@ -1344,8 +1342,8 @@ impl AsRef<str> for Heap<String> {
 }
 
 impl<T: fmt::Display + 'static> fmt::Display for Heap<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.deref().fmt(f)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.deref().fmt(formatter)
     }
 }
 

@@ -1,4 +1,6 @@
+use super::obligations::Requirement;
 use super::resources::TableStorage;
+use super::transactions::InferenceTxn;
 use super::*;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use std::cell::{Cell, RefCell};

@@ -34,14 +34,14 @@ impl PartialEq for EffectSet {
 impl Eq for EffectSet {}
 
 impl fmt::Debug for EffectSet {
-    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         struct Members<'a>(&'a [EffectId]);
         impl fmt::Debug for Members<'_> {
-            fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-                output.debug_set().entries(self.0).finish()
+            fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.debug_set().entries(self.0).finish()
             }
         }
-        output
+        formatter
             .debug_tuple("EffectSet")
             .field(&Members(&self.items))
             .finish()

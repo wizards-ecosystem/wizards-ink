@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(test)]
-use std::ops::{Deref, DerefMut};
 
 #[cfg(test)]
 mod tests;
@@ -143,14 +141,14 @@ impl<'c, 'a> InferenceTxn<'c, 'a> {
 }
 
 #[cfg(test)]
-impl<'a> Deref for InferenceTxn<'_, 'a> {
+impl<'a> std::ops::Deref for InferenceTxn<'_, 'a> {
     type Target = Checker<'a>;
     fn deref(&self) -> &Self::Target {
         self.checker
     }
 }
 #[cfg(test)]
-impl DerefMut for InferenceTxn<'_, '_> {
+impl std::ops::DerefMut for InferenceTxn<'_, '_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         self.checker
     }

@@ -9,7 +9,7 @@ use crate::compiler_control::materialize::{
 use crate::diagnostics::retire_diagnostic;
 use crate::syntax::token::Token;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrefixVerdict {
     Possible,
@@ -17,7 +17,7 @@ pub enum PrefixVerdict {
     Unknown,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct PrefixSource {
     pub file: String,
     pub revision: u64,
@@ -25,7 +25,7 @@ pub struct PrefixSource {
 
 /// The fixed inputs an answer holds for: the prefix is the file's bytes before
 /// `offset` at `revision`; every source listed stays exactly as published.
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct PrefixScope {
     pub entry: String,
     pub file: String,
@@ -35,13 +35,13 @@ pub struct PrefixScope {
 }
 
 /// A diagnostic inside the prefix that no appended suffix can remove.
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct PrefixArgument {
     pub reason: &'static str,
     pub diagnostic: FileDiagnostic,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct PrefixTypability {
     pub verdict: PrefixVerdict,
     /// For `possible`: the suffix that, appended to the prefix, checks with no

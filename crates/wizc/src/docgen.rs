@@ -9,14 +9,12 @@
 //! One self-contained HTML file, no assets and no scripts: a documentation
 //! site that needs a build step is a documentation site nobody regenerates.
 
-use serde::Serialize;
-
 use crate::api::Session;
 use crate::check::types::{Row, Ty, WithParams, display};
 use crate::check::world::{RequirementNames, World};
 
 /// One documented item, in the order the source declares it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct Entry {
     pub kind: &'static str,
     pub name: String,
@@ -71,7 +69,7 @@ fn function_type_notes<'a>(
         .collect()
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct Module {
     pub name: String,
     pub items: Vec<Entry>,

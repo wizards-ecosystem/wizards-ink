@@ -27,6 +27,8 @@ mod types;
 mod verify;
 mod walk;
 
+use std::fmt;
+
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, append_text, copy_owned_text, copy_text, text_eq,
 };
@@ -60,8 +62,8 @@ impl From<CompilerError> for FormatError {
     }
 }
 
-impl std::fmt::Display for FormatError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for FormatError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Diagnostics(diagnostics) => write!(
                 formatter,

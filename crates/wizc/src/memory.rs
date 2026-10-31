@@ -6,9 +6,9 @@
 //! memory that the compiler cannot back is worse than no claim
 //! ([docs/design/memory.md]).
 
-use crate::vm::code::{CaptureSrc, Mode as OperandMode, Operand, OwnershipClass, Place, Root};
+use std::fmt;
 
-use serde::Serialize;
+use crate::vm::code::{CaptureSrc, Mode as OperandMode, Operand, OwnershipClass, Place, Root};
 
 use crate::api::{Location, Session};
 use crate::check::{CallTarget, Decline};
@@ -34,7 +34,7 @@ pub fn stop_runtime_counters() {
 
 /// One place the engine decided not to copy, or a value it hands to another
 /// task.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Decision {
     /// `threaded`: a `&` argument, moved out of its place and put back.
     /// `written`: an assignment through a path, which threads the same way.
@@ -62,7 +62,7 @@ pub struct Decision {
     pub at: Location,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct FnMemory {
     pub function: String,
     pub at: Location,
@@ -75,8 +75,8 @@ pub enum ExplainError {
     Execution(crate::interp::ExecutionError),
 }
 
-impl std::fmt::Display for ExplainError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ExplainError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Compiler(error) => error.fmt(formatter),
             Self::Execution(error) => error.fmt(formatter),

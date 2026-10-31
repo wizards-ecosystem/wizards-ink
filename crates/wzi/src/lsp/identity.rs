@@ -2,8 +2,6 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 use wizc::api::RetireWithRequest;
-#[cfg(test)]
-use wizc::compiler_control::CompilerProfile;
 use wizc::compiler_control::CompilerRequest;
 
 use super::metering::{
@@ -82,7 +80,7 @@ pub(super) fn uri_for_with_request(
 
 #[cfg(test)]
 pub(super) fn root_path(params: &Value) -> Result<Option<String>, QueryError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
+    let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
     let root = root_path_with_request(&request, params);
     request.try_publish()?;
     root

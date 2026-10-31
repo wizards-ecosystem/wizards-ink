@@ -172,6 +172,7 @@ use crate::compiler_control::{
     materialize::{Budget, RetirementPermit, reserve_map, reserve_vec},
 };
 use std::collections::HashMap;
+use std::fmt;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -515,8 +516,8 @@ impl PartialEq for ShapeResultIdentity {
     }
 }
 impl Eq for ShapeResultIdentity {}
-impl std::fmt::Debug for ShapeResultIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for ShapeResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ShapeResultIdentity")
             .finish_non_exhaustive()
@@ -579,8 +580,8 @@ impl PartialEq for EffectResultIdentity {
     }
 }
 impl Eq for EffectResultIdentity {}
-impl std::fmt::Debug for EffectResultIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for EffectResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("EffectResultIdentity")
             .finish_non_exhaustive()
@@ -609,8 +610,8 @@ impl PartialEq for ReachResultIdentity {
     }
 }
 impl Eq for ReachResultIdentity {}
-impl std::fmt::Debug for ReachResultIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for ReachResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("ReachResultIdentity")
             .finish_non_exhaustive()
@@ -639,8 +640,8 @@ impl PartialEq for DeterminismResultIdentity {
     }
 }
 impl Eq for DeterminismResultIdentity {}
-impl std::fmt::Debug for DeterminismResultIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for DeterminismResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("DeterminismResultIdentity")
             .finish_non_exhaustive()
@@ -665,8 +666,8 @@ impl PartialEq for LinearityResultIdentity {
     }
 }
 impl Eq for LinearityResultIdentity {}
-impl std::fmt::Debug for LinearityResultIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for LinearityResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("LinearityResultIdentity")
             .finish_non_exhaustive()
@@ -691,8 +692,8 @@ impl PartialEq for InferenceResultIdentity {
     }
 }
 impl Eq for InferenceResultIdentity {}
-impl std::fmt::Debug for InferenceResultIdentity {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for InferenceResultIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("InferenceResultIdentity")
             .finish_non_exhaustive()
