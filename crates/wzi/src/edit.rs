@@ -37,10 +37,7 @@ impl DirectoryClaim {
                 "transaction path has no filename",
             ));
         }
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
+        let parent = parent_directory(path);
         let identity = same_file::Handle::from_path(parent)?;
         if !identity.as_file().metadata()?.is_dir() {
             return Err(std::io::Error::new(
@@ -91,282 +88,224 @@ pub(super) fn commit_changes(changes: &[CommitChange]) -> Result<(), Failure> {
     commit_changes_with(changes, |_| {})
 }
 
-fn stale_source(path: &Path, rollback: Vec<String>) -> Failure {
-    Failure::Message {
-        code: "stale-source",
-        message: format!(
-            "{} changed while edits were being prepared; {}; no edits were committed",
-            path.display(),
-            rollback_summary(&rollback)
-        ),
-    }
-}
-
 fn commit_changes_with(
     changes: &[CommitChange],
     mut at: impl FnMut(CommitPoint),
 ) -> Result<(), Failure> {
-    use std::io::Write;
-
     if let Err((path, error)) = validate_destinations(changes) {
         return Err(commit_failure(&path, error, Vec::new()));
     }
+    let mut staged = stage_changes(changes)?;
+    withdraw_sources(&mut staged, &mut at)?;
+    sync_or_roll_back(&mut staged, "source withdrawal")?;
+    install_destinations(&mut staged, &mut at)?;
+    verify_all_committed(&mut staged)?;
+    sync_or_roll_back(&mut staged, "destination installation")?;
+    at(CommitPoint::BeforeCleanup);
+    verify_all_committed(&mut staged)?;
+    remove_transaction_files(&mut staged)
+}
 
+fn stage_changes(changes: &[CommitChange]) -> Result<Vec<StagedChange<'_>>, Failure> {
     let mut staged = Vec::with_capacity(changes.len());
     for change in changes {
-        let old_parent = match DirectoryClaim::open(&change.old_path) {
-            Ok(parent) => parent,
-            Err(error) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(commit_failure(&change.old_path, error, rollback));
-            }
-        };
-        let new_parent = match DirectoryClaim::open(&change.new_path) {
-            Ok(parent) => parent,
-            Err(error) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(commit_failure(&change.new_path, error, rollback));
-            }
-        };
-        let metadata = match std::fs::symlink_metadata(&change.old_path) {
-            Ok(metadata) => metadata,
-            Err(error) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(commit_failure(&change.old_path, error, rollback));
-            }
-        };
-        if metadata.file_type().is_symlink() {
-            let rollback = rollback_changes(&mut staged);
-            return Err(Failure::Message {
-                code: "source-symlink",
-                message: format!(
-                    "{} is a symbolic link; {}; no edits were committed",
-                    change.old_path.display(),
-                    rollback_summary(&rollback)
-                ),
-            });
-        }
-        if !metadata.is_file() {
-            let rollback = rollback_changes(&mut staged);
-            return Err(Failure::Message {
-                code: "source-not-regular",
-                message: format!(
-                    "{} is not a regular file; {}; no edits were committed",
-                    change.old_path.display(),
-                    rollback_summary(&rollback)
-                ),
-            });
-        }
-        let source = match same_file::Handle::from_path(&change.old_path) {
-            Ok(source) => source,
-            Err(error) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(commit_failure(&change.old_path, error, rollback));
-            }
-        };
-        if staged
-            .iter()
-            .any(|item: &StagedChange<'_>| item.source == source)
-        {
-            let rollback = rollback_changes(&mut staged);
-            return Err(Failure::Message {
-                code: "duplicate-source",
-                message: format!(
-                    "{} is named by more than one edit; {}; no edits were committed",
-                    change.old_path.display(),
-                    rollback_summary(&rollback)
-                ),
-            });
-        }
-        match source.as_file().try_lock() {
-            Ok(()) => {}
-            Err(std::fs::TryLockError::WouldBlock) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(Failure::Message {
-                    code: "source-busy",
-                    message: format!(
-                        "{} is locked by another edit; {}; no edits were committed",
-                        change.old_path.display(),
-                        rollback_summary(&rollback)
-                    ),
-                });
-            }
-            Err(std::fs::TryLockError::Error(error)) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(commit_failure(&change.old_path, error, rollback));
-            }
-        }
+        let item = stage_change(change, &mut staged)?;
+        staged.push(item);
+    }
+    Ok(staged)
+}
 
-        let permissions = match source.as_file().metadata() {
-            Ok(metadata) => metadata.permissions(),
-            Err(error) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(commit_failure(&change.old_path, error, rollback));
-            }
-        };
-        if permissions.readonly() {
-            let rollback = rollback_changes(&mut staged);
-            return Err(Failure::Message {
-                code: "source-read-only",
-                message: format!(
-                    "{} is read-only; {}; no edits were committed",
-                    change.old_path.display(),
-                    rollback_summary(&rollback)
-                ),
-            });
-        }
-        match exact_contents(source.as_file(), change.original.as_bytes()) {
-            Ok(true) => {}
-            Ok(false) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(stale_source(&change.old_path, rollback));
-            }
-            Err(error) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(commit_failure(&change.old_path, error, rollback));
-            }
-        }
-        let (staged_path, file) = match claim_sibling(&change.new_path, "stage") {
-            Ok(claim) => claim,
-            Err(error) => {
-                let rollback = rollback_changes(&mut staged);
-                return Err(commit_failure(&change.new_path, error, rollback));
-            }
-        };
-        let prepared = file
-            .as_file()
-            .write_all(change.source.as_bytes())
-            .and_then(|()| file.as_file().set_permissions(permissions))
-            .and_then(|()| file.as_file().sync_all())
-            .and_then(|()| verify_claim(&staged_path, &file))
-            .and_then(|()| {
-                exact_contents(file.as_file(), change.source.as_bytes()).and_then(|matches| {
-                    matches.then_some(()).ok_or_else(|| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::InvalidData,
-                            "staged bytes changed while they were prepared",
-                        )
-                    })
-                })
-            });
-        if let Err(error) = prepared {
-            let mut rollback = rollback_changes(&mut staged);
-            remove_claimed(&staged_path, &file, &mut rollback);
-            return Err(commit_failure(&staged_path, error, rollback));
-        }
-        let (removed, removed_claim) = match claim_sibling(&change.old_path, "rollback") {
-            Ok(claim) => claim,
-            Err(error) => {
-                let mut rollback = rollback_changes(&mut staged);
-                remove_claimed(&staged_path, &file, &mut rollback);
-                return Err(commit_failure(&change.old_path, error, rollback));
-            }
-        };
-        staged.push(StagedChange {
-            change,
-            source,
-            old_parent,
-            new_parent,
-            staged: staged_path,
-            staged_identity: file,
-            removed,
-            removed_identity: Some(removed_claim),
-            staged_exists: true,
-            installed: false,
-            removed_exists: true,
-            source_removed: false,
-        });
-    }
-
-    for index in 0..staged.len() {
-        if let Err(error) = staged[index].source.as_file().unlock() {
-            let path = staged[index].change.old_path.clone();
-            let rollback = rollback_changes(&mut staged);
-            return Err(commit_failure(&path, error, rollback));
-        }
-        at(CommitPoint::BeforeSourceMove(index));
-        let result = withdraw_source(&mut staged[index]);
-        if let Err(error) = result {
-            let path = staged[index].change.old_path.clone();
-            let rollback = rollback_changes(&mut staged);
-            return if error.kind() == std::io::ErrorKind::InvalidData {
-                Err(stale_source(&path, rollback))
-            } else {
-                Err(commit_failure(&path, error, rollback))
-            };
-        }
-        at(CommitPoint::SourceWithdrawn(index));
-        if let Err(error) = verify_withdrawn(&staged[index]) {
-            let path = staged[index].change.old_path.clone();
-            let rollback = rollback_changes(&mut staged);
-            return if error.kind() == std::io::ErrorKind::InvalidData {
-                Err(stale_source(&path, rollback))
-            } else {
-                Err(commit_failure(&path, error, rollback))
-            };
-        }
-    }
-    let sync = sync_directories(&staged);
-    if !sync.is_empty() {
-        let rollback = rollback_changes(&mut staged);
-        return Err(sync_failure("source withdrawal", sync, rollback, false));
-    }
-
-    for index in 0..staged.len() {
-        if let Err(error) = install_destination(&mut staged[index]) {
-            let path = staged[index].change.new_path.clone();
-            let rollback = rollback_changes(&mut staged);
-            return Err(commit_failure(&path, error, rollback));
-        }
-        at(CommitPoint::DestinationInstalled(index));
-        if let Err(error) = verify_installed(&staged[index]) {
-            let path = staged[index].change.new_path.clone();
-            let rollback = rollback_changes(&mut staged);
-            return Err(commit_failure(&path, error, rollback));
-        }
-    }
-
-    for index in 0..staged.len() {
-        if let Err(failure) = verify_committed(&staged[index]) {
-            let rollback = rollback_changes(&mut staged);
-            return if failure.stale_source {
-                Err(stale_source(&failure.path, rollback))
-            } else {
-                Err(commit_failure(&failure.path, failure.error, rollback))
-            };
-        }
-    }
-    let sync = sync_directories(&staged);
-    if !sync.is_empty() {
-        let rollback = rollback_changes(&mut staged);
-        return Err(sync_failure(
-            "destination installation",
-            sync,
-            rollback,
-            false,
+fn stage_change<'change>(
+    change: &'change CommitChange,
+    staged: &mut [StagedChange<'change>],
+) -> Result<StagedChange<'change>, Failure> {
+    let old_parent = DirectoryClaim::open(&change.old_path)
+        .map_err(|error| roll_back_commit(staged, &change.old_path, error))?;
+    let new_parent = DirectoryClaim::open(&change.new_path)
+        .map_err(|error| roll_back_commit(staged, &change.new_path, error))?;
+    let (source, permissions) = claim_source(change, staged)?;
+    let (staged_path, file) = claim_sibling(&change.new_path, "stage")
+        .map_err(|error| roll_back_commit(staged, &change.new_path, error))?;
+    if let Err(error) = write_stage(&staged_path, &file, change.source.as_bytes(), permissions) {
+        return Err(roll_back_claimed(
+            staged,
+            &staged_path,
+            &file,
+            &staged_path,
+            error,
         ));
     }
+    let (removed, removed_claim) = claim_sibling(&change.old_path, "rollback")
+        .map_err(|error| roll_back_claimed(staged, &staged_path, &file, &change.old_path, error))?;
+    Ok(StagedChange {
+        change,
+        source,
+        old_parent,
+        new_parent,
+        staged: staged_path,
+        staged_identity: file,
+        removed,
+        removed_identity: Some(removed_claim),
+        staged_exists: true,
+        installed: false,
+        removed_exists: true,
+        source_removed: false,
+    })
+}
 
-    at(CommitPoint::BeforeCleanup);
-    for index in 0..staged.len() {
-        if let Err(failure) = verify_committed(&staged[index]) {
-            let rollback = rollback_changes(&mut staged);
-            return if failure.stale_source {
-                Err(stale_source(&failure.path, rollback))
-            } else {
-                Err(commit_failure(&failure.path, failure.error, rollback))
-            };
+fn claim_source(
+    change: &CommitChange,
+    staged: &mut [StagedChange<'_>],
+) -> Result<(same_file::Handle, std::fs::Permissions), Failure> {
+    let path = &change.old_path;
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(|error| roll_back_commit(staged, path, error))?;
+    if metadata.file_type().is_symlink() {
+        return Err(roll_back_refused(
+            staged,
+            "source-symlink",
+            path,
+            "is a symbolic link",
+        ));
+    }
+    if !metadata.is_file() {
+        return Err(roll_back_refused(
+            staged,
+            "source-not-regular",
+            path,
+            "is not a regular file",
+        ));
+    }
+    let source = same_file::Handle::from_path(path)
+        .map_err(|error| roll_back_commit(staged, path, error))?;
+    if staged.iter().any(|item| item.source == source) {
+        return Err(roll_back_refused(
+            staged,
+            "duplicate-source",
+            path,
+            "is named by more than one edit",
+        ));
+    }
+    match source.as_file().try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => {
+            return Err(roll_back_refused(
+                staged,
+                "source-busy",
+                path,
+                "is locked by another edit",
+            ));
+        }
+        Err(std::fs::TryLockError::Error(error)) => {
+            return Err(roll_back_commit(staged, path, error));
         }
     }
+    let permissions = source
+        .as_file()
+        .metadata()
+        .map_err(|error| roll_back_commit(staged, path, error))?
+        .permissions();
+    if permissions.readonly() {
+        return Err(roll_back_refused(
+            staged,
+            "source-read-only",
+            path,
+            "is read-only",
+        ));
+    }
+    match exact_contents(source.as_file(), change.original.as_bytes()) {
+        Ok(true) => Ok((source, permissions)),
+        Ok(false) => Err(roll_back_stale(staged, path)),
+        Err(error) => Err(roll_back_commit(staged, path, error)),
+    }
+}
+
+fn write_stage(
+    path: &Path,
+    file: &same_file::Handle,
+    bytes: &[u8],
+    permissions: std::fs::Permissions,
+) -> std::io::Result<()> {
+    use std::io::Write;
+
+    file.as_file().write_all(bytes)?;
+    file.as_file().set_permissions(permissions)?;
+    file.as_file().sync_all()?;
+    verify_claim(path, file)?;
+    exact_contents(file.as_file(), bytes)?
+        .then_some(())
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "staged bytes changed while they were prepared",
+            )
+        })
+}
+
+fn withdraw_sources(
+    staged: &mut [StagedChange<'_>],
+    at: &mut impl FnMut(CommitPoint),
+) -> Result<(), Failure> {
+    for index in 0..staged.len() {
+        let path = &staged[index].change.old_path;
+        if let Err(error) = staged[index].source.as_file().unlock() {
+            return Err(roll_back_commit(staged, path, error));
+        }
+        at(CommitPoint::BeforeSourceMove(index));
+        withdraw_source(&mut staged[index])
+            .map_err(|error| roll_back_source(staged, path, error))?;
+        at(CommitPoint::SourceWithdrawn(index));
+        verify_withdrawn(&staged[index]).map_err(|error| roll_back_source(staged, path, error))?;
+    }
+    Ok(())
+}
+
+fn install_destinations(
+    staged: &mut [StagedChange<'_>],
+    at: &mut impl FnMut(CommitPoint),
+) -> Result<(), Failure> {
+    for index in 0..staged.len() {
+        let path = &staged[index].change.new_path;
+        install_destination(&mut staged[index])
+            .map_err(|error| roll_back_commit(staged, path, error))?;
+        at(CommitPoint::DestinationInstalled(index));
+        verify_installed(&staged[index]).map_err(|error| roll_back_commit(staged, path, error))?;
+    }
+    Ok(())
+}
+
+fn verify_all_committed(staged: &mut [StagedChange<'_>]) -> Result<(), Failure> {
+    for index in 0..staged.len() {
+        if let Err(failure) = verify_committed(&staged[index]) {
+            return Err(if failure.stale_source {
+                roll_back_stale(staged, &failure.path)
+            } else {
+                roll_back_commit(staged, &failure.path, failure.error)
+            });
+        }
+    }
+    Ok(())
+}
+
+fn sync_or_roll_back(staged: &mut [StagedChange<'_>], phase: &str) -> Result<(), Failure> {
+    let sync = sync_directories(staged);
+    if sync.is_empty() {
+        return Ok(());
+    }
+    let rollback = rollback_changes(staged);
+    Err(sync_failure(phase, sync, rollback, false))
+}
+
+fn remove_transaction_files(staged: &mut [StagedChange<'_>]) -> Result<(), Failure> {
     let mut cleanup = Vec::new();
-    for item in &mut staged {
+    for item in staged.iter_mut() {
         remove_staged(item, &mut cleanup);
         remove_removed_copy(item, &mut cleanup);
         if !item.removed_exists {
             item.source_removed = false;
         }
     }
-    let final_sync = sync_directories(&staged);
+    let final_sync = sync_directories(staged);
     if !cleanup.is_empty() {
         cleanup.extend(final_sync);
         return Err(Failure::Message {
@@ -386,6 +325,65 @@ fn commit_changes_with(
         ));
     }
     Ok(())
+}
+
+fn roll_back_commit(
+    staged: &mut [StagedChange<'_>],
+    path: &Path,
+    error: std::io::Error,
+) -> Failure {
+    let rollback = rollback_changes(staged);
+    commit_failure(path, error, rollback)
+}
+
+fn roll_back_claimed(
+    staged: &mut [StagedChange<'_>],
+    claim: &Path,
+    identity: &same_file::Handle,
+    path: &Path,
+    error: std::io::Error,
+) -> Failure {
+    let mut rollback = rollback_changes(staged);
+    remove_claimed(claim, identity, &mut rollback);
+    commit_failure(path, error, rollback)
+}
+
+fn roll_back_refused(
+    staged: &mut [StagedChange<'_>],
+    code: &'static str,
+    path: &Path,
+    reason: &str,
+) -> Failure {
+    let rollback = rollback_changes(staged);
+    Failure::Message {
+        code,
+        message: format!(
+            "{} {reason}; {}; no edits were committed",
+            path.display(),
+            rollback_summary(&rollback)
+        ),
+    }
+}
+
+fn roll_back_stale(staged: &mut [StagedChange<'_>], path: &Path) -> Failure {
+    roll_back_refused(
+        staged,
+        "stale-source",
+        path,
+        "changed while edits were being prepared",
+    )
+}
+
+fn roll_back_source(
+    staged: &mut [StagedChange<'_>],
+    path: &Path,
+    error: std::io::Error,
+) -> Failure {
+    if error.kind() == std::io::ErrorKind::InvalidData {
+        roll_back_stale(staged, path)
+    } else {
+        roll_back_commit(staged, path, error)
+    }
 }
 
 fn rollback_summary(failures: &[String]) -> String {
@@ -482,11 +480,14 @@ fn exact_contents(file: &std::fs::File, expected: &[u8]) -> std::io::Result<bool
     Ok(matches && trailing == 0)
 }
 
-fn claim_sibling(path: &Path, purpose: &str) -> std::io::Result<(PathBuf, same_file::Handle)> {
-    let parent = path
-        .parent()
+fn parent_directory(path: &Path) -> &Path {
+    path.parent()
         .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+        .unwrap_or_else(|| Path::new("."))
+}
+
+fn claim_sibling(path: &Path, purpose: &str) -> std::io::Result<(PathBuf, same_file::Handle)> {
+    let parent = parent_directory(path);
     for _ in 0..64 {
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|error| std::io::Error::other(error.to_string()))?;
@@ -569,19 +570,7 @@ fn verify_withdrawn(item: &StagedChange<'_>) -> std::io::Result<()> {
             "withdrawn identity is unavailable",
         )
     })?;
-    if let Err(error) = verify_claim(&item.removed, removed) {
-        return if matches!(
-            error.kind(),
-            std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotFound
-        ) {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                format!("source changed identity at the commit boundary: {error}"),
-            ))
-        } else {
-            Err(error)
-        };
-    }
+    verify_source_claim(&item.removed, removed)?;
     if *removed != item.source {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -743,7 +732,9 @@ fn withdraw_install(item: &mut StagedChange<'_>, index: usize, failures: &mut Ve
     }
     drop(claim);
     item.installed = false;
-    let displaced_identity = match same_file::Handle::from_path(&displaced) {
+    let displaced_identity = same_file::Handle::from_path(&displaced)
+        .and_then(|identity| verify_claim(&displaced, &identity).map(|()| identity));
+    let displaced_identity = match displaced_identity {
         Ok(identity) => identity,
         Err(error) => {
             failures.push(format!(
@@ -754,14 +745,6 @@ fn withdraw_install(item: &mut StagedChange<'_>, index: usize, failures: &mut Ve
             return;
         }
     };
-    if let Err(error) = verify_claim(&displaced, &displaced_identity) {
-        failures.push(format!(
-            "verify withdrawn {}: {error}; file retained at {}",
-            item.change.new_path.display(),
-            displaced.display()
-        ));
-        return;
-    }
     if displaced_identity == item.staged_identity {
         remove_claimed(&displaced, &displaced_identity, failures);
         return;
@@ -811,23 +794,18 @@ fn restore_source(item: &mut StagedChange<'_>, failures: &mut Vec<String>) {
         .verify()
         .and_then(|()| std::fs::hard_link(&item.removed, &item.change.old_path))
         .and_then(|()| verify_claim(&item.change.old_path, identity));
-    match restored {
-        Ok(()) => {
-            item.source_removed = false;
-            remove_removed_copy(item, failures);
-        }
-        Err(error) => match verify_claim(&item.change.old_path, identity) {
-            Ok(()) => {
-                item.source_removed = false;
-                remove_removed_copy(item, failures);
-            }
-            Err(_) => failures.push(format!(
-                "restore {}: {error}; withdrawn file retained at {}",
-                item.change.old_path.display(),
-                item.removed.display()
-            )),
-        },
+    if let Err(error) = restored
+        && verify_claim(&item.change.old_path, identity).is_err()
+    {
+        failures.push(format!(
+            "restore {}: {error}; withdrawn file retained at {}",
+            item.change.old_path.display(),
+            item.removed.display()
+        ));
+        return;
     }
+    item.source_removed = false;
+    remove_removed_copy(item, failures);
 }
 
 fn cleanup_staged(staged: &mut [StagedChange<'_>]) -> Vec<String> {
@@ -888,20 +866,24 @@ fn verify_stage(item: &StagedChange<'_>) -> std::io::Result<()> {
     )
 }
 
-fn verify_source(path: &Path, source: &same_file::Handle, expected: &str) -> std::io::Result<()> {
-    if let Err(error) = verify_claim(path, source) {
-        return if matches!(
+fn verify_source_claim(path: &Path, identity: &same_file::Handle) -> std::io::Result<()> {
+    verify_claim(path, identity).map_err(|error| {
+        if matches!(
             error.kind(),
             std::io::ErrorKind::AlreadyExists | std::io::ErrorKind::NotFound
         ) {
-            Err(std::io::Error::new(
+            std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 format!("source changed identity at the commit boundary: {error}"),
-            ))
+            )
         } else {
-            Err(error)
-        };
-    }
+            error
+        }
+    })
+}
+
+fn verify_source(path: &Path, source: &same_file::Handle, expected: &str) -> std::io::Result<()> {
+    verify_source_claim(path, source)?;
     require_contents(
         source.as_file(),
         expected.as_bytes(),
