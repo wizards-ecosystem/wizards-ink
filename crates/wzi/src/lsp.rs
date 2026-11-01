@@ -25,7 +25,7 @@ use crate::wire::{
 };
 
 use documents::{
-    DocumentChange, DocumentState, StagedDocumentMaps, copy_document_maps, insert_text_entry,
+    DocumentChange, DocumentState, StagedDocumentMaps, copy_document_maps, insert_uri_entry,
     insert_version_entry, prepare_documents, publish, remove_entry,
 };
 use features::{
@@ -42,10 +42,10 @@ use protocol::{
     initialize_result,
 };
 use transport::{
-    Cancellations, Frame, MessageParts, Notification, ShowMessage, error, message_parts,
-    notification_method, prepare_reply, publish_notification_failure, publish_query_failed,
-    publish_query_request_failed, publish_reply, publish_request_failed, publish_temporary_reply,
-    read_frames, reply, request_method, show_error, write_prepared_message,
+    Cancellations, DisplayText, Frame, MessageParts, Notification, ShowMessage, message_parts,
+    notification_method, prepare_reply, publish_failure, publish_invalid_params,
+    publish_notification_failure, publish_reply, publish_request_failed, publish_temporary_reply,
+    read_frames, reply, reply_error, request_method, show_error, write_prepared_message,
 };
 
 struct Server<'out> {
@@ -125,7 +125,7 @@ impl<'out> Server<'out> {
             "textDocument/formatting" => self.formatting(request, id, params)?,
             _ => {
                 if let Some(id) = id {
-                    error(
+                    reply_error(
                         self.out,
                         &id,
                         METHOD_NOT_FOUND,
@@ -145,7 +145,7 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         if self.initialized {
             if let Some(id) = id {
-                error(
+                reply_error(
                     self.out,
                     &id,
                     INVALID_REQUEST,
@@ -154,29 +154,21 @@ impl<'out> Server<'out> {
             }
             return Ok(());
         }
-        if id.is_none() {
-            return error(
-                self.out,
-                &Value::Null,
-                INVALID_REQUEST,
-                "initialize must be a request",
-            );
-        }
         let capabilities = match ClientCapabilities::from_initialize_with_request(request, params) {
             Ok(capabilities) => capabilities,
-            Err(error) => return publish_query_failed(self.out, request, id, error),
+            Err(error) => return publish_invalid_params(self.out, request, id, error),
         };
         let root = match root_path_with_request(request, params) {
             Ok(root) => root,
-            Err(error) => return publish_query_failed(self.out, request, id, error),
+            Err(error) => return publish_invalid_params(self.out, request, id, error),
         };
-        let result = initialize_result(capabilities);
+        let initialize_reply = initialize_result(capabilities);
         match prepare_initialize(
             request,
             &mut self.service,
             root.as_deref(),
             id.as_ref(),
-            &result,
+            &initialize_reply,
         ) {
             Ok((response, warning)) => {
                 self.client_capabilities = capabilities;
@@ -189,7 +181,7 @@ impl<'out> Server<'out> {
                 }
                 Ok(())
             }
-            Err(error) => publish_query_request_failed(self.out, request, id, error),
+            Err(error) => publish_request_failed(self.out, request, id, error),
         }
     }
 
@@ -219,22 +211,22 @@ impl<'out> Server<'out> {
         const REFUSED: &str = "document was not opened";
         let (uri, path) = match document_with_request(request, params) {
             Ok(document) => document,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+            Err(error) => return self.notify_failure(request, REFUSED, error),
         };
         let (text, version) = match opened_text_and_version(request, params) {
             Ok(opened) => opened,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+            Err(error) => return self.notify_failure(request, REFUSED, error),
         };
         let key = match version_key_with_request(request, &path) {
             Ok(key) => key,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+            Err(error) => return self.notify_failure(request, REFUSED, error),
         };
-        if let Err(failure) = refuse_reopening(request, &self.versions, &key) {
-            return self.notify_failure(request, REFUSED, failure);
+        if let Err(error) = refuse_reopening(request, &self.versions, &key) {
+            return self.notify_failure(request, REFUSED, error);
         }
         let staged = (|| {
             let mut staged = copy_document_maps(request, &self.document_uris, &self.versions)?;
-            insert_text_entry(
+            insert_uri_entry(
                 request,
                 &mut staged,
                 request.copy_temporary_text(&key)?,
@@ -243,27 +235,23 @@ impl<'out> Server<'out> {
             insert_version_entry(request, &mut staged, key, version)?;
             Ok::<_, QueryError>(staged)
         })();
-        let change = DocumentChange::Open {
+        let change = DocumentChange::Buffer {
             file: &path,
             source: text,
         };
-        self.apply_change(request, change, staged, "document reload failed")
+        self.apply_change(request, change, staged, "document open failed")
     }
 
     fn did_change(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
         const REFUSED: &str = "document was not changed";
-        let (_, path) = match document_with_request(request, params) {
+        let (path, key) = match document_key(request, params) {
             Ok(document) => document,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
-        };
-        let key = match version_key_with_request(request, &path) {
-            Ok(key) => key,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+            Err(error) => return self.notify_failure(request, REFUSED, error),
         };
         let (version, text) = match changed_version_and_text(request, &self.versions, &key, params)
         {
             Ok(changed) => changed,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+            Err(error) => return self.notify_failure(request, REFUSED, error),
         };
         let staged = (|| {
             let mut staged = copy_document_maps(request, &self.document_uris, &self.versions)?;
@@ -272,7 +260,7 @@ impl<'out> Server<'out> {
         })();
         match text {
             Some(source) => {
-                let change = DocumentChange::Open {
+                let change = DocumentChange::Buffer {
                     file: &path,
                     source,
                 };
@@ -289,17 +277,13 @@ impl<'out> Server<'out> {
 
     fn did_save(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
         const REFUSED: &str = "document was not saved";
-        let (_, path) = match document_with_request(request, params) {
+        let (path, key) = match document_key(request, params) {
             Ok(document) => document,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
-        };
-        let key = match version_key_with_request(request, &path) {
-            Ok(key) => key,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+            Err(error) => return self.notify_failure(request, REFUSED, error),
         };
         let change = match saved_change(request, &self.versions, &key, &path, params) {
             Ok(change) => change,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+            Err(error) => return self.notify_failure(request, REFUSED, error),
         };
         let staged = copy_document_maps(request, &self.document_uris, &self.versions);
         self.apply_change(request, change, staged, "document save reload failed")
@@ -307,16 +291,12 @@ impl<'out> Server<'out> {
 
     fn did_close(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
         const REFUSED: &str = "document was not closed";
-        let (_, path) = match document_with_request(request, params) {
+        let (path, key) = match document_key(request, params) {
             Ok(document) => document,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
+            Err(error) => return self.notify_failure(request, REFUSED, error),
         };
-        let key = match version_key_with_request(request, &path) {
-            Ok(key) => key,
-            Err(failure) => return self.notify_failure(request, REFUSED, failure),
-        };
-        if let Err(failure) = require_closable(request, &self.document_uris, &self.versions, &key) {
-            return self.notify_failure(request, REFUSED, failure);
+        if let Err(error) = require_closable(request, &self.document_uris, &self.versions, &key) {
+            return self.notify_failure(request, REFUSED, error);
         }
         let staged = (|| {
             let mut staged = copy_document_maps(request, &self.document_uris, &self.versions)?;
@@ -361,7 +341,7 @@ impl<'out> Server<'out> {
                 &mut self.versions,
                 &mut self.published_uris,
             ),
-            Err(failure) => self.notify_failure(request, failed, failure),
+            Err(error) => self.notify_failure(request, failed, error),
         }
     }
 
@@ -369,9 +349,9 @@ impl<'out> Server<'out> {
         &mut self,
         request: &CompilerRequest,
         context: &str,
-        failure: QueryError,
+        error: QueryError,
     ) -> std::io::Result<()> {
-        publish_notification_failure(self.out, request, context, failure)
+        publish_notification_failure(self.out, request, context, error)
     }
 
     fn hover(
@@ -382,7 +362,7 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         let position = match lsp_position(request, params) {
             Ok(position) => position,
-            Err(message) => return publish_query_failed(self.out, request, id, message),
+            Err(error) => return publish_invalid_params(self.out, request, id, error),
         };
         let hover =
             selected_position(request, &self.service, &position).and_then(|(session, offset)| {
@@ -397,7 +377,7 @@ impl<'out> Server<'out> {
                     prepare_hover_reply(request, id, hover)
                 })
             }
-            Err(message) => publish_query_failed(self.out, request, id, message),
+            Err(error) => publish_invalid_params(self.out, request, id, error),
         }
     }
 
@@ -409,7 +389,7 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         let position = match lsp_position(request, params) {
             Ok(position) => position,
-            Err(message) => return publish_query_failed(self.out, request, id, message),
+            Err(error) => return publish_invalid_params(self.out, request, id, error),
         };
         let definition =
             selected_position(request, &self.service, &position).and_then(|(session, offset)| {
@@ -426,7 +406,7 @@ impl<'out> Server<'out> {
                     prepare_reply(request, id, &reply)
                 })
             }
-            Err(message) => publish_query_failed(self.out, request, id, message),
+            Err(error) => publish_invalid_params(self.out, request, id, error),
         }
     }
 
@@ -448,7 +428,7 @@ impl<'out> Server<'out> {
                 )?;
                 prepare_reply(request, id, &edit)
             }),
-            Err(message) => publish_query_failed(self.out, request, id, message),
+            Err(error) => publish_invalid_params(self.out, request, id, error),
         }
     }
 
@@ -460,12 +440,12 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         let position = match lsp_position(request, params) {
             Ok(position) => position,
-            Err(message) => return publish_query_failed(self.out, request, id, message),
+            Err(error) => return publish_invalid_params(self.out, request, id, error),
         };
         // A member position with no legal candidates is `Some` of nothing, not a position elsewhere.
         let member_context = match member_context(request, &self.service, &position) {
             Ok(context) => context,
-            Err(message) => return publish_query_failed(self.out, request, id, message),
+            Err(error) => return publish_invalid_params(self.out, request, id, error),
         };
         let mut owners = if let Some(symbols) = member_context {
             CompletionOwners {
@@ -476,8 +456,8 @@ impl<'out> Server<'out> {
         } else {
             match nameable_completion_owners(request, &self.service, &position) {
                 Ok(owners) => owners,
-                Err(message) => {
-                    return publish_query_request_failed(self.out, request, id, message);
+                Err(error) => {
+                    return publish_request_failed(self.out, request, id, error);
                 }
             }
         };
@@ -488,12 +468,12 @@ impl<'out> Server<'out> {
         };
         match prefix {
             Ok(prefix) => owners.prefix = prefix,
-            Err(message) => {
-                let failure = match owners.retire_with_request(request) {
-                    Ok(()) => message,
-                    Err(error) => QueryError::Compiler(error),
+            Err(error) => {
+                let error = match owners.retire_with_request(request) {
+                    Ok(()) => error,
+                    Err(retirement) => QueryError::Compiler(retirement),
                 };
-                return publish_query_request_failed(self.out, request, id, failure);
+                return publish_request_failed(self.out, request, id, error);
             }
         }
         publish_temporary_reply(self.out, request, id, owners, |owners, id| {
@@ -526,7 +506,7 @@ impl<'out> Server<'out> {
         }
         match code_actions(request, &self.service, &self.document_uris, params) {
             Ok(actions) => publish_reply(self.out, request, id, &actions),
-            Err(message) => publish_query_failed(self.out, request, id, message),
+            Err(error) => publish_invalid_params(self.out, request, id, error),
         }
     }
 
@@ -538,7 +518,7 @@ impl<'out> Server<'out> {
     ) -> std::io::Result<()> {
         let path = match document_with_request(request, params) {
             Ok((_, path)) => path,
-            Err(message) => return publish_query_failed(self.out, request, id, message),
+            Err(error) => return publish_invalid_params(self.out, request, id, error),
         };
         match formatted_document(request, &self.service, &path) {
             Ok(FormattedDocument::Text(text)) => {
@@ -548,14 +528,14 @@ impl<'out> Server<'out> {
                 })
             }
             Ok(FormattedDocument::Missing) => {
-                publish_request_failed(self.out, request, id, "the formatted document is not open")
+                publish_failure(self.out, request, id, "the formatted document is not open")
             }
             Ok(FormattedDocument::Diagnostics(diagnostics)) => {
                 publish_temporary_reply(self.out, request, id, diagnostics, |_, id| {
                     prepare_reply(request, id, &())
                 })
             }
-            Err(message) => publish_query_request_failed(self.out, request, id, message),
+            Err(error) => publish_request_failed(self.out, request, id, error),
         }
     }
 }
@@ -583,16 +563,16 @@ pub(crate) fn run_with_profile(
             Frame::Message(message, _) => message,
             Frame::Eof => return Ok(()),
             Frame::Malformed(why) => {
-                error(server.out, &Value::Null, PARSE_ERROR, &why)?;
+                reply_error(server.out, &Value::Null, PARSE_ERROR, &why)?;
                 continue;
             }
             Frame::Unrecoverable(why) => {
-                error(server.out, &Value::Null, PARSE_ERROR, &why)?;
+                reply_error(server.out, &Value::Null, PARSE_ERROR, &why)?;
                 return Err(std::io::Error::other(why));
             }
             Frame::Overloaded => {
                 const OVERLOADED: &str = "the LSP request backlog limit was exceeded";
-                error(server.out, &Value::Null, BACKLOG_EXCEEDED, OVERLOADED)?;
+                reply_error(server.out, &Value::Null, BACKLOG_EXCEEDED, OVERLOADED)?;
                 return Err(std::io::Error::other(OVERLOADED));
             }
             Frame::Io(error) => return Err(error),
@@ -600,7 +580,7 @@ pub(crate) fn run_with_profile(
         let MessageParts { id, method, params } = match message_parts(message) {
             Ok(parts) => parts,
             Err(failure) => {
-                error(server.out, &failure.id, failure.code, failure.message)?;
+                reply_error(server.out, &failure.id, failure.code, failure.message)?;
                 continue;
             }
         };
@@ -610,7 +590,7 @@ pub(crate) fn run_with_profile(
         }
         if let Some((code, message)) = server.lifecycle_refusal(&method) {
             if let Some(id) = &id {
-                error(server.out, id, code, message)?;
+                reply_error(server.out, id, code, message)?;
             }
             continue;
         }
@@ -618,7 +598,7 @@ pub(crate) fn run_with_profile(
         let _in_flight = match queued {
             Some(queued) => {
                 let Ok(in_flight) = queued.begin(request.cancel_handle()) else {
-                    error(
+                    reply_error(
                         server.out,
                         id.as_ref().unwrap_or(&Value::Null),
                         REQUEST_CANCELLED,
@@ -661,6 +641,12 @@ fn prepare_initialize<T: serde::Serialize + ?Sized>(
     let response = prepare_reply(request, id, result)?;
     request.try_publish()?;
     Ok((response, warning))
+}
+
+fn document_key(request: &CompilerRequest, params: &Value) -> Result<(String, String), QueryError> {
+    let (_, path) = document_with_request(request, params)?;
+    let key = version_key_with_request(request, &path)?;
+    Ok((path, key))
 }
 
 fn opened_text_and_version<'params>(
@@ -746,7 +732,7 @@ fn saved_change<'file>(
 ) -> Result<DocumentChange<'file>, QueryError> {
     open_version(request, versions, key)?;
     match params.get("text") {
-        Some(Value::String(text)) => Ok(DocumentChange::Open {
+        Some(Value::String(text)) => Ok(DocumentChange::Buffer {
             file: path,
             source: text,
         }),
@@ -801,7 +787,7 @@ fn refuse_misshapen_message(
     let known_notification = notification_method(method);
     let known_request = request_method(method);
     if known_notification && let Some(id) = id {
-        error(
+        reply_error(
             out,
             id,
             INVALID_REQUEST,
@@ -814,7 +800,7 @@ fn refuse_misshapen_message(
     }
     if !params.is_object() && !params.is_array() {
         if let Some(id) = id {
-            error(
+            reply_error(
                 out,
                 id,
                 INVALID_PARAMS,
@@ -827,7 +813,7 @@ fn refuse_misshapen_message(
     }
     if params.is_array() && (known_request || known_notification) {
         if let Some(id) = id {
-            error(
+            reply_error(
                 out,
                 id,
                 INVALID_PARAMS,
@@ -856,7 +842,7 @@ fn prepare_unloaded_workspace_warning(
             jsonrpc: "2.0",
             method: "window/showMessage",
             params: &ShowMessage {
-                message: &message,
+                message: DisplayText(message.as_str()),
                 kind: 1,
             },
         },

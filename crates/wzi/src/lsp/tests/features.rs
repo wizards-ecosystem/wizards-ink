@@ -1245,7 +1245,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                     crate::lsp::transport::publish_reply(&mut output, request, Some(json!(7)), ())
                         .unwrap();
                 }
-                Err(error) => crate::lsp::transport::publish_query_failed(
+                Err(error) => crate::lsp::transport::publish_invalid_params(
                     &mut output,
                     request,
                     Some(json!(7)),
@@ -1288,7 +1288,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                     crate::lsp::transport::publish_reply(&mut output, request, Some(json!(7)), ())
                         .unwrap();
                 }
-                Err(error) => crate::lsp::transport::publish_query_failed(
+                Err(error) => crate::lsp::transport::publish_invalid_params(
                     &mut output,
                     request,
                     Some(json!(7)),
@@ -1367,7 +1367,7 @@ fn projected_query_owners_retire_before_lsp_publication() {
                     },
                 )
                 .unwrap(),
-                Err(error) => crate::lsp::transport::publish_query_request_failed(
+                Err(error) => crate::lsp::transport::publish_request_failed(
                     &mut output,
                     request,
                     Some(json!(7)),
@@ -1431,7 +1431,7 @@ fn code_action_owners_have_exact_and_abnormal_boundaries() {
                 )
                 .unwrap();
             }
-            Err(error) => crate::lsp::transport::publish_query_failed(
+            Err(error) => crate::lsp::transport::publish_invalid_params(
                 &mut output,
                 request,
                 Some(json!(2)),
@@ -1933,7 +1933,7 @@ fn callable_publication_limits_keep_hover_and_completion_atomic() {
             QueryError::Compiler(CompilerError::BudgetExceeded { .. })
         ));
         let mut output = Vec::new();
-        crate::lsp::transport::publish_query_request_failed(
+        crate::lsp::transport::publish_request_failed(
             &mut output,
             &one_under,
             Some(json!(7)),

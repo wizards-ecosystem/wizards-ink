@@ -170,7 +170,7 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
         prepare_documents(
             &request,
             &mut service,
-            DocumentChange::Open {
+            DocumentChange::Buffer {
                 file,
                 source: changed,
             },
@@ -207,7 +207,7 @@ fn a_diagnostic_batch_shares_one_answer_limit_and_rolls_back_as_a_whole() {
             prepare_documents(
                 &request,
                 &mut service,
-                DocumentChange::Open {
+                DocumentChange::Buffer {
                     file,
                     source: changed,
                 },
@@ -299,7 +299,7 @@ fn changed_and_closed_document_staging_has_exact_work_and_storage_boundaries() {
             let change = if close {
                 DocumentChange::Close { file }
             } else {
-                DocumentChange::Open {
+                DocumentChange::Buffer {
                     file,
                     source: changed,
                 }
@@ -507,7 +507,7 @@ fn cancelling_a_ready_change_or_close_keeps_documents_and_publications() {
         let change = if close {
             DocumentChange::Close { file }
         } else {
-            DocumentChange::Open {
+            DocumentChange::Buffer {
                 file,
                 source: changed,
             }
@@ -596,7 +596,7 @@ fn did_change_and_save_retire_staged_maps_when_reload_fails() {
             crate::lsp::documents::prepare_documents(
                 request,
                 service,
-                crate::lsp::documents::DocumentChange::Open {
+                crate::lsp::documents::DocumentChange::Buffer {
                     file: &file,
                     source: MISSING,
                 },

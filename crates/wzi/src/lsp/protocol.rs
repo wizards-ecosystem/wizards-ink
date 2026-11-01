@@ -174,17 +174,17 @@ pub(super) struct CompletionReply<'items> {
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct CompletionItem<'detail> {
+pub(super) struct CompletionItem<'symbols> {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) detail: Option<&'detail str>,
+    pub(super) detail: Option<&'symbols str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) documentation: Option<CallableDocumentation<'detail>>,
+    pub(super) documentation: Option<CallableDocumentation<'symbols>>,
     pub(super) kind: u32,
-    pub(super) label: &'detail str,
+    pub(super) label: &'symbols str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) preselect: Option<bool>,
     #[serde(rename = "sortText")]
-    pub(super) sort_text: SortText<'detail>,
+    pub(super) sort_text: SortText<'symbols>,
 }
 
 pub(super) struct SortText<'name> {
@@ -263,8 +263,8 @@ pub(super) struct RenameFile {
 
 #[derive(serde::Serialize)]
 #[serde(untagged)]
-pub(super) enum DocumentEdit<'text_document_edit> {
-    Text(TextDocumentEdit<'text_document_edit>),
+pub(super) enum DocumentEdit<'edits> {
+    Text(TextDocumentEdit<'edits>),
     Rename(RenameFile),
 }
 
@@ -311,9 +311,9 @@ pub(super) struct DiagnosticPublication<'diagnostics> {
 }
 
 #[derive(serde::Serialize)]
-pub(super) struct LspDiagnostic<'code> {
-    pub(super) code: &'code str,
-    pub(super) message: &'code str,
+pub(super) struct LspDiagnostic<'diagnostic> {
+    pub(super) code: &'diagnostic str,
+    pub(super) message: &'diagnostic str,
     pub(super) range: Range,
     pub(super) severity: u8,
     pub(super) source: &'static str,

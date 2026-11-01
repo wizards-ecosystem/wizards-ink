@@ -6,7 +6,7 @@ use std::io::Cursor;
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerProfile, CompilerRequest};
 
-use crate::lsp::transport::{Cancellations, request_failed};
+use crate::lsp::transport::{Cancellations, write_request_failed};
 use crate::queries::QueryError;
 
 fn cancel_with(id: Value) -> Value {
@@ -211,13 +211,13 @@ fn a_cancellation_after_retirement_reaches_nothing_and_a_stale_handle_reaches_no
 #[test]
 fn a_cancelled_answer_carries_the_request_cancelled_code() {
     let mut output = Vec::new();
-    request_failed(
+    write_request_failed(
         &mut output,
         Some(json!(4)),
         &QueryError::Compiler(CompilerError::Cancelled),
     )
     .unwrap();
-    request_failed(
+    write_request_failed(
         &mut output,
         Some(json!(5)),
         &QueryError::Request("no such position".into()),
@@ -238,14 +238,14 @@ fn no_id_query_failures_retire_active_messages_and_preserve_sticky_stops() {
     let active = CompilerRequest::new(CompilerProfile::default());
     let failure = crate::lsp::request_error(&active, format_args!("invalid notification"));
     let construction = active.usage();
-    crate::lsp::transport::publish_query_failed(&mut output, &active, None, failure).unwrap();
+    crate::lsp::transport::publish_invalid_params(&mut output, &active, None, failure).unwrap();
     assert!(output.is_empty());
     assert_eq!(active.usage().work, construction.work + 1);
     assert_eq!(active.try_publish(), Err(CompilerError::Invalidated));
 
     let sticky = CompilerRequest::new(CompilerProfile::default());
     let error = sticky.fail(CompilerError::Cancelled);
-    crate::lsp::transport::publish_query_failed(
+    crate::lsp::transport::publish_invalid_params(
         &mut output,
         &sticky,
         None,
@@ -324,7 +324,7 @@ fn notification_failures_retire_owned_errors_and_preserve_sticky_stops() {
 fn metered_failures_keep_object_data_and_omit_string_data() {
     let mut output = Vec::new();
     let request = CompilerRequest::new(CompilerProfile::default());
-    crate::lsp::transport::publish_request_failed(
+    crate::lsp::transport::publish_failure(
         &mut output,
         &request,
         Some(json!(4)),
@@ -332,7 +332,7 @@ fn metered_failures_keep_object_data_and_omit_string_data() {
     )
     .unwrap();
     let request = CompilerRequest::new(CompilerProfile::default());
-    crate::lsp::transport::publish_request_failed(
+    crate::lsp::transport::publish_failure(
         &mut output,
         &request,
         Some(json!(5)),

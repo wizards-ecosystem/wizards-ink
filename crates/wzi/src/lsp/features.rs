@@ -351,11 +351,11 @@ pub(super) fn nameable_completion_owners(
     });
     let symbols = match symbols {
         Ok(symbols) => symbols,
-        Err(message) => {
-            return Err(match ranked.retire_with_request(request) {
-                Ok(()) => message,
-                Err(error) => QueryError::Compiler(error),
-            });
+        Err(error) => {
+            return ranked
+                .retire_with_request(request)
+                .map_err(QueryError::from)
+                .and(Err(error));
         }
     };
     Ok(CompletionOwners {
@@ -433,7 +433,7 @@ pub(super) fn member_context(
     request: &CompilerRequest,
     service: &Service,
     position: &LspPosition,
-) -> Result<Option<Vec<wizc::api::Symbol>>, QueryError> {
+) -> Result<Option<Vec<Symbol>>, QueryError> {
     let (session, offset) = selected_position(request, service, position)?;
     session
         .member_context_with_request(request, &position.path, offset)
@@ -601,7 +601,7 @@ fn session_at_revision<'service>(
     service: &'service Service,
     file: &str,
     unknown_file: fmt::Arguments<'_>,
-) -> Result<(&'service wizc::api::Session, u64), QueryError> {
+) -> Result<(&'service Session, u64), QueryError> {
     let session = service
         .for_file_with_request(request, file)
         .map_err(|error| contextualize_request_error(request, error, unknown_file))?;

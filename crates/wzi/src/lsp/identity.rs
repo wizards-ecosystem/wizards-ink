@@ -53,7 +53,8 @@ pub(super) fn document_version_with_request(
 
 #[cfg(test)]
 pub(super) fn version_key(path: &str) -> String {
-    wizc::project::file_key(path)
+    let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
+    version_key_with_request(&request, path).expect("an unlimited file key succeeds")
 }
 
 pub(super) fn uri_for_with_request(
@@ -131,84 +132,15 @@ pub(super) fn root_path_with_request(
 
 #[cfg(test)]
 pub(super) fn to_uri(path: &str) -> String {
-    if path
-        .get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("file://"))
-    {
-        from_uri(path).expect("a file URI path must be local");
-        return path.to_string();
-    }
-    if wizc::project::is_virtual_uri(path) {
-        return path.to_string();
-    }
-    let path = if cfg!(windows) {
-        path.replace('\\', "/")
-    } else {
-        path.to_string()
-    };
-    let slashed = percent_encode(&path);
-    assert!(
-        !cfg!(windows) || !slashed.starts_with("//"),
-        "a document path must not name a Windows network or device path"
-    );
-    if slashed.starts_with('/') {
-        format!("file://{slashed}")
-    } else {
-        format!("file:///{slashed}")
-    }
+    let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
+    to_uri_with_request(&request, path).expect("a document path converts to a local URI")
 }
 
 /// `file:///C:/a/b.wzi` is a Windows path; `file:///home/u/b.wzi` is not.
 #[cfg(test)]
 pub(super) fn from_uri(uri: &str) -> Result<String, String> {
-    if wizc::project::is_virtual_uri(uri) {
-        return Ok(uri.to_string());
-    }
-    let (scheme, hierarchy) = uri.split_once(':').ok_or("document URI needs a scheme")?;
-    if !scheme.eq_ignore_ascii_case("file") {
-        return Err("document URI has an invalid scheme".to_string());
-    }
-    if hierarchy.contains(['?', '#']) {
-        return Err("file URI must not have a query or fragment".to_string());
-    }
-    if hierarchy.contains('\\') {
-        return Err("file URI path must use forward slashes".to_string());
-    }
-
-    let decoded = if let Some(authority_and_path) = hierarchy.strip_prefix("//") {
-        let Some(slash) = authority_and_path.find('/') else {
-            return Err("file URI needs an absolute path".to_string());
-        };
-        let authority = percent_decode(&authority_and_path[..slash])?;
-        let path = &authority_and_path[slash..];
-        let path = percent_decode_path(path)?;
-        if !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
-            return Err("file URI authority must be empty or localhost".to_string());
-        }
-        path
-    } else if hierarchy.starts_with('/') {
-        percent_decode_path(hierarchy)?
-    } else {
-        return Err("file URI needs an absolute path".to_string());
-    };
-    if decoded.contains('\0') {
-        return Err("file URI path contains a null byte".to_string());
-    }
-    if cfg!(windows) && decoded.starts_with("//") {
-        return Err("file URI path must not name a Windows network share".to_string());
-    }
-    // A drive letter means the leading slash is part of the URI, not the path.
-    Ok(match decoded.strip_prefix('/') {
-        Some(rest)
-            if cfg!(windows)
-                && rest.len() > 1
-                && rest.as_bytes()[0].is_ascii_alphabetic()
-                && rest.as_bytes()[1] == b':' =>
-        {
-            rest.to_string()
-        }
-        _ => decoded,
-    })
+    let request = CompilerRequest::new(wizc::compiler_control::CompilerProfile::default());
+    from_uri_with_request(&request, uri).map_err(|error| error.to_string())
 }
 
 pub(super) fn to_uri_with_request(
@@ -518,64 +450,6 @@ fn windows_network_path(path: &str) -> bool {
         && bytes.len() >= 2
         && matches!(bytes[0], b'/' | b'\\')
         && matches!(bytes[1], b'/' | b'\\')
-}
-
-#[cfg(test)]
-fn percent_encode(text: &str) -> String {
-    use std::fmt::Write as _;
-
-    let mut encoded = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' | b':' => {
-                encoded.push(byte as char);
-            }
-            _ => {
-                let _ = write!(encoded, "%{byte:02X}");
-            }
-        }
-    }
-    encoded
-}
-
-#[cfg(test)]
-fn percent_decode(text: &str) -> Result<String, String> {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            let Some(hex) = bytes.get(index + 1..index + 3) else {
-                return Err("file URI has an incomplete percent escape".to_string());
-            };
-            let hex = std::str::from_utf8(hex)
-                .map_err(|_| "file URI has an invalid percent escape".to_string())?;
-            let byte = u8::from_str_radix(hex, 16)
-                .map_err(|_| "file URI has an invalid percent escape".to_string())?;
-            decoded.push(byte);
-            index += 3;
-            continue;
-        }
-        decoded.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8(decoded).map_err(|_| "file URI contains invalid UTF-8".to_string())
-}
-
-#[cfg(test)]
-fn percent_decode_path(path: &str) -> Result<String, String> {
-    let mut decoded = String::with_capacity(path.len());
-    for (index, segment) in path.split('/').enumerate() {
-        if index > 0 {
-            decoded.push('/');
-        }
-        let segment = percent_decode(segment)?;
-        if segment.contains('/') || cfg!(windows) && segment.contains('\\') {
-            return Err("file URI has an encoded path separator".to_string());
-        }
-        decoded.push_str(&segment);
-    }
-    Ok(decoded)
 }
 
 fn hex_digit(byte: u8) -> Option<u8> {

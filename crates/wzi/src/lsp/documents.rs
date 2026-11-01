@@ -23,7 +23,7 @@ use super::transport::{Notification, publish_notification_failure, write_prepare
 type DiagnosticGroups<'diagnostics> = HashMap<String, (Vec<LspDiagnostic<'diagnostics>>, u64)>;
 
 pub(super) enum DocumentChange<'file> {
-    Open {
+    Buffer {
         file: &'file str,
         source: &'file str,
     },
@@ -134,7 +134,7 @@ impl WorkspaceFiles {
     }
 }
 
-pub(super) fn insert_text_entry(
+pub(super) fn insert_uri_entry(
     request: &CompilerRequest,
     staged: &mut StagedDocumentMaps,
     key: String,
@@ -271,7 +271,7 @@ pub(super) fn prepare_documents(
         )
     };
     match change {
-        DocumentChange::Open { file, source } => {
+        DocumentChange::Buffer { file, source } => {
             let source = request.copy_temporary_text(source)?;
             charge_owned_text_retirement_walk(request, &source)?;
             service.open_buffer_view_prepared_with_request(request, file, &source, prepare)
@@ -323,8 +323,8 @@ pub(super) fn prepare_publications(
                 },
             )?;
         }
-        for (_, params) in publications {
-            push_diagnostics_notification(request, &mut bodies, &mut capacity, &params)?;
+        for (_, publication) in publications {
+            push_diagnostics_notification(request, &mut bodies, &mut capacity, &publication)?;
         }
         request.nodes(1)?;
         admit_scalar_owner(request)?;
@@ -392,8 +392,8 @@ pub(super) fn diagnostic_publications<'diagnostics>(
         request.work(1)?;
         let key = version_key_with_request(request, &file)?;
         charge_lookup(request, key.len())?;
-        let mine = if let Some((mine, _)) = by_file.remove(&key) {
-            mine
+        let file_diagnostics = if let Some((file_diagnostics, _)) = by_file.remove(&key) {
+            file_diagnostics
         } else {
             admit_scalar_collection_owner(request)?;
             Vec::new()
@@ -413,7 +413,7 @@ pub(super) fn diagnostic_publications<'diagnostics>(
             (
                 key,
                 DiagnosticPublication {
-                    diagnostics: mine,
+                    diagnostics: file_diagnostics,
                     uri,
                     version,
                 },
@@ -504,10 +504,10 @@ fn next_published_uris(
     let mut next_uris = HashMap::new();
     let mut next_uris_capacity = 0;
     request.reserve_map(&mut next_uris, &mut next_uris_capacity, publications.len())?;
-    for (key, params) in publications {
+    for (key, publication) in publications {
         request.work(1)?;
         let key = request.copy_text(key)?;
-        let uri = request.copy_text(&params.uri)?;
+        let uri = request.copy_text(&publication.uri)?;
         charge_lookup(request, key.len())?;
         if next_uris.contains_key(&key) {
             return Err(request_error(
@@ -599,12 +599,12 @@ fn diagnostics_by_file<'diagnostics>(
                 Severity::Warning => 2,
             };
             let (start, end) = positions.utf16_span(diagnostic.diagnostic.span)?;
-            let (mine, capacity) =
+            let (file_diagnostics, capacity) =
                 diagnostic_group(request, &mut by_file, &mut by_file_capacity, &key)?;
             admit_temporary_lsp_scalar(request)?;
             request.nodes(1)?;
             request.push_vec(
-                mine,
+                file_diagnostics,
                 capacity,
                 LspDiagnostic {
                     code: diagnostic.diagnostic.code,
