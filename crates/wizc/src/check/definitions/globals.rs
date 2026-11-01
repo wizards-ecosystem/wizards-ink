@@ -754,14 +754,6 @@ impl AnalysisPass<'_> {
         Ok(assembly)
     }
 
-    fn shape_key(&self, shape: usize) -> &Arc<identity::Identity> {
-        if shape < self.context.world.structs.len() {
-            &self.context.catalog.keys.structs[shape]
-        } else {
-            &self.context.catalog.keys.enums[shape - self.context.world.structs.len()]
-        }
-    }
-
     pub(in crate::check) fn linearity_body(
         &mut self,
         budget: &dyn Budget,
@@ -794,6 +786,14 @@ impl AnalysisPass<'_> {
         )?;
         self.current.bodies[position].linearity = Some(stored);
         Ok(assembly)
+    }
+
+    fn shape_key(&self, shape: usize) -> &Arc<identity::Identity> {
+        if shape < self.context.world.structs.len() {
+            &self.context.catalog.keys.structs[shape]
+        } else {
+            &self.context.catalog.keys.enums[shape - self.context.world.structs.len()]
+        }
     }
 }
 
@@ -889,6 +889,16 @@ pub(in crate::check) fn share_handle<T>(
         .into_inner())
 }
 
+pub(in crate::check) fn definition_key(
+    catalog: &outline::Catalog,
+    definition: Definition,
+) -> &Arc<identity::Identity> {
+    match definition {
+        Definition::Function(id) => &catalog.keys.functions[id.0 as usize],
+        Definition::Test(index) => &catalog.keys.tests[index],
+    }
+}
+
 fn result_handle<T>(budget: &dyn Budget, result: T) -> Result<Arc<T>, CompilerError> {
     budget.nodes(1)?;
     budget.storage(LOGICAL_SLOT_BYTES)?;
@@ -905,16 +915,6 @@ fn sealed<S>(budget: &dyn Budget, build: impl FnOnce() -> S) -> Result<Arc<S>, C
     let stored = record.create(build).into_inner();
     budget.poll()?;
     Ok(handle.create(|| Arc::new(stored)).into_inner())
-}
-
-pub(in crate::check) fn definition_key(
-    catalog: &outline::Catalog,
-    definition: Definition,
-) -> &Arc<identity::Identity> {
-    match definition {
-        Definition::Function(id) => &catalog.keys.functions[id.0 as usize],
-        Definition::Test(index) => &catalog.keys.tests[index],
-    }
 }
 
 fn definition_module(world: &World, definition: Definition) -> usize {

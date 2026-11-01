@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::path::Path;
 
+use crate::api::load::CandidateModule;
 use crate::api::{ProgramView, Session};
 use crate::ast::{ExprId, PatId};
 use crate::check::PatRes;
@@ -22,7 +23,6 @@ use super::{
     Bucket, FileRename, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, RenameError, failure,
     failure_owned,
 };
-use crate::api::load::CandidateModule;
 
 const SEMANTIC_KEY_BYTES: u64 = 4;
 

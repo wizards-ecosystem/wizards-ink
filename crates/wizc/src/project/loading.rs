@@ -866,6 +866,33 @@ fn retire_paths(request: &CompilerRequest, paths: &[PathBuf]) -> Result<(), Comp
     })
 }
 
+fn contains_path(
+    request: &CompilerRequest,
+    known: &[PathBuf],
+    path: &Path,
+) -> Result<bool, CompilerError> {
+    for candidate in known {
+        request.control().charge_work(1)?;
+        if same_file_path(request, candidate, path)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn same_file_path(
+    request: &CompilerRequest,
+    left: &Path,
+    right: &Path,
+) -> Result<bool, CompilerError> {
+    let left = path_text_with_request(request, left)?;
+    let right = path_text_with_request(request, right)?;
+    let same = same_file_with_request(request, &left, &right)?;
+    retire_text(request.control(), &left)?;
+    retire_text(request.control(), &right)?;
+    Ok(same)
+}
+
 fn sort_paths(request: &CompilerRequest, paths: &mut Vec<PathBuf>) -> Result<(), CompilerError> {
     admit_scalar_collection_owner(request)?;
     let mut keyed = Vec::new();
@@ -904,33 +931,6 @@ fn sort_paths(request: &CompilerRequest, paths: &mut Vec<PathBuf>) -> Result<(),
             retire_text(meter, &key)
         },
     )
-}
-
-fn same_file_path(
-    request: &CompilerRequest,
-    left: &Path,
-    right: &Path,
-) -> Result<bool, CompilerError> {
-    let left = path_text_with_request(request, left)?;
-    let right = path_text_with_request(request, right)?;
-    let same = same_file_with_request(request, &left, &right)?;
-    retire_text(request.control(), &left)?;
-    retire_text(request.control(), &right)?;
-    Ok(same)
-}
-
-fn contains_path(
-    request: &CompilerRequest,
-    known: &[PathBuf],
-    path: &Path,
-) -> Result<bool, CompilerError> {
-    for candidate in known {
-        request.control().charge_work(1)?;
-        if same_file_path(request, candidate, path)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn retire_module_data_collection(

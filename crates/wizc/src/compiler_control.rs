@@ -333,6 +333,12 @@ pub(crate) fn logical_capacity_growth(current: u64, required: u64) -> Option<u64
     Some(grown.max(required))
 }
 
+pub(crate) fn publish_default<T>(
+    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
+) -> Result<T, CompilerError> {
+    publish_under(CompilerProfile::default(), work)
+}
+
 pub(crate) fn publish_under<T>(
     profile: CompilerProfile,
     work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
@@ -341,12 +347,6 @@ pub(crate) fn publish_under<T>(
     let value = work(&request)?;
     request.try_publish()?;
     Ok(value)
-}
-
-pub(crate) fn publish_default<T>(
-    work: impl FnOnce(&CompilerRequest) -> Result<T, CompilerError>,
-) -> Result<T, CompilerError> {
-    publish_under(CompilerProfile::default(), work)
 }
 
 #[cfg(test)]

@@ -1362,16 +1362,6 @@ impl Retirement for Dependencies {
     }
 }
 
-fn with_sorted_entries<V>(
-    budget: &dyn Budget,
-    values: &std::collections::HashMap<String, V>,
-    write: impl FnOnce(&[(&str, &V)]) -> Result<(), CompilerError>,
-) -> Result<(), CompilerError> {
-    let entries = sorted_entries(budget, values)?;
-    let outcome = write(&entries);
-    retire::finish(budget, entries, outcome)
-}
-
 fn sorted_entries<'values, V>(
     budget: &dyn Budget,
     values: &'values std::collections::HashMap<String, V>,
@@ -1395,4 +1385,14 @@ fn sorted_entries<'values, V>(
     entries.sort_by(|left, right| left.0.cmp(right.0));
     budget.poll()?;
     Ok(entries)
+}
+
+fn with_sorted_entries<V>(
+    budget: &dyn Budget,
+    values: &std::collections::HashMap<String, V>,
+    write: impl FnOnce(&[(&str, &V)]) -> Result<(), CompilerError>,
+) -> Result<(), CompilerError> {
+    let entries = sorted_entries(budget, values)?;
+    let outcome = write(&entries);
+    retire::finish(budget, entries, outcome)
 }

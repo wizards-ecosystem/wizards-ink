@@ -216,20 +216,6 @@ pub(crate) fn hash_text(
     Ok(())
 }
 
-pub(crate) fn reserve_vec<T>(
-    meter: &(impl Budget + ?Sized),
-    values: &mut Vec<T>,
-    logical_capacity: &mut u64,
-    required: usize,
-) -> Result<(), CompilerError> {
-    let (next, additional) = reserve(meter, values.len(), *logical_capacity, required)?;
-    values
-        .try_reserve_exact(additional)
-        .map_err(|_| meter.stop_error(CompilerError::AllocationFailed))?;
-    *logical_capacity = next;
-    meter.poll()
-}
-
 pub(crate) fn u64_len(meter: &(impl Budget + ?Sized), length: usize) -> Result<u64, CompilerError> {
     u64::try_from(length).map_err(|_| meter.overflow_error())
 }
@@ -266,13 +252,6 @@ pub(crate) fn push_prepared<T>(
     push_prepared_at(meter, values, capacity, required, value)
 }
 
-pub(crate) fn next_len(
-    meter: &(impl Budget + ?Sized),
-    length: usize,
-) -> Result<usize, CompilerError> {
-    length.checked_add(1).ok_or_else(|| meter.overflow_error())
-}
-
 pub(crate) fn reserve_next<T>(
     meter: &(impl Budget + ?Sized),
     values: &mut Vec<T>,
@@ -280,6 +259,27 @@ pub(crate) fn reserve_next<T>(
 ) -> Result<(), CompilerError> {
     let required = next_len(meter, values.len())?;
     reserve_vec(meter, values, capacity, required)
+}
+
+pub(crate) fn reserve_vec<T>(
+    meter: &(impl Budget + ?Sized),
+    values: &mut Vec<T>,
+    logical_capacity: &mut u64,
+    required: usize,
+) -> Result<(), CompilerError> {
+    let (next, additional) = reserve(meter, values.len(), *logical_capacity, required)?;
+    values
+        .try_reserve_exact(additional)
+        .map_err(|_| meter.stop_error(CompilerError::AllocationFailed))?;
+    *logical_capacity = next;
+    meter.poll()
+}
+
+pub(crate) fn next_len(
+    meter: &(impl Budget + ?Sized),
+    length: usize,
+) -> Result<usize, CompilerError> {
+    length.checked_add(1).ok_or_else(|| meter.overflow_error())
 }
 
 pub(crate) fn reserve_map<K: Eq + Hash, V>(
@@ -592,6 +592,19 @@ pub(super) fn finish_format(
     }
 }
 
+fn push_prepared_at<T>(
+    meter: &(impl Budget + ?Sized),
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    required: usize,
+    value: T,
+) -> Result<(), CompilerError> {
+    meter.work(1)?;
+    reserve_vec(meter, values, capacity, required)?;
+    values.push(value);
+    meter.poll()
+}
+
 fn reserve(
     meter: &(impl Budget + ?Sized),
     length: usize,
@@ -618,19 +631,6 @@ fn reserve(
         ..CompilerUsage::default()
     })?;
     Ok((next, additional))
-}
-
-fn push_prepared_at<T>(
-    meter: &(impl Budget + ?Sized),
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    required: usize,
-    value: T,
-) -> Result<(), CompilerError> {
-    meter.work(1)?;
-    reserve_vec(meter, values, capacity, required)?;
-    values.push(value);
-    meter.poll()
 }
 
 fn admit_append(

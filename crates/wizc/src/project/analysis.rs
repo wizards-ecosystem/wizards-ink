@@ -13,6 +13,11 @@ use super::{
     publish_default,
 };
 
+pub(crate) struct PreviousCheck<'previous> {
+    pub(crate) archive: Option<&'previous check::InferenceArchive>,
+    pub(crate) world: Option<(&'previous check::Checked, &'previous [ModuleData])>,
+}
+
 pub(crate) fn check_path_role_with_request(
     request: &CompilerRequest,
     path: &Path,
@@ -166,11 +171,6 @@ pub(super) fn check_modules_inner(
     fallback_prelude: Option<&ModuleData>,
 ) -> Result<check::PreparedChecked, CompilerError> {
     check_modules_inner_with_inference(budget, modules, entry, fallback_prelude, None)
-}
-
-pub(crate) struct PreviousCheck<'previous> {
-    pub(crate) archive: Option<&'previous check::InferenceArchive>,
-    pub(crate) world: Option<(&'previous check::Checked, &'previous [ModuleData])>,
 }
 
 pub(crate) fn check_modules_recording_with_world_inner(
