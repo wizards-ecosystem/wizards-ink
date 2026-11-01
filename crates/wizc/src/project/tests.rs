@@ -24,7 +24,7 @@ fn check_filename(
     request: &CompilerRequest,
     modules: &[ModuleData],
 ) -> Result<crate::check::Checked, CompilerError> {
-    super::analysis::check_modules_inner(request.control(), modules, 0, None)?
+    super::analysis::check_loaded(request.control(), modules, 0, None)?
         .prepare_publish(request.control(), request.poll())
         .map(|ready| ready.publish())
 }

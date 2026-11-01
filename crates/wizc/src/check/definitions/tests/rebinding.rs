@@ -436,7 +436,7 @@ fn frozen_phase_bills_cover_full_fields_shared_occurrences_and_expired_anchors()
     .unwrap();
     let budget = CompilerControl::new(CompilerProfile::default());
     let mut archive = None;
-    let checked = project::check_modules_recording_inner(
+    let checked = project::check_loaded_recording_afresh(
         &budget,
         &modules,
         0,
@@ -556,7 +556,7 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
     let initial = CompilerControl::new(CompilerProfile::default());
     let counters = InferenceCounters::default();
     let mut archive = None;
-    let checked = project::check_modules_recording_inner(
+    let checked = project::check_loaded_recording_afresh(
         &initial,
         &modules,
         0,
@@ -649,7 +649,7 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
     let initial = CompilerControl::new(CompilerProfile::default());
     let counters = InferenceCounters::default();
     let mut archive = None;
-    let checked = project::check_modules_recording_inner(
+    let checked = project::check_loaded_recording_afresh(
         &initial,
         &modules,
         0,
@@ -1574,7 +1574,7 @@ fn determinism_diagnostic_modules_rebind_after_module_reordering() {
     let budget = CompilerControl::new(CompilerProfile::default());
     let counters = InferenceCounters::default();
     let mut old_archive = None;
-    let old = project::check_modules_recording_inner(
+    let old = project::check_loaded_recording_afresh(
         &budget,
         &old_modules,
         0,
@@ -1587,7 +1587,7 @@ fn determinism_diagnostic_modules_rebind_after_module_reordering() {
     let _old = old.prepare_publish(&budget, Ok(())).unwrap().publish();
     let old_archive = old_archive.unwrap();
     let mut new_archive = None;
-    let reused = project::check_modules_recording_inner(
+    let reused = project::check_loaded_recording_afresh(
         &budget,
         &new_modules,
         1,
@@ -1700,7 +1700,7 @@ fn previous_world_is_shared_only_after_complete_body_coordinate_proof() {
     let budget = CompilerControl::new(CompilerProfile::default());
     let counters = InferenceCounters::default();
     let mut archive = None;
-    let checked = project::check_modules_recording_inner(
+    let checked = project::check_loaded_recording_afresh(
         &budget,
         &modules,
         0,
@@ -1728,7 +1728,7 @@ fn previous_world_is_shared_only_after_complete_body_coordinate_proof() {
         let mut next = modules.clone();
         next[0] = project::analyze_source("main", "main.wzi", replacement).unwrap();
         let mut next_archive = None;
-        let reused = project::check_modules_recording_with_world_inner(
+        let reused = project::check_loaded_recording(
             &budget,
             &next,
             0,

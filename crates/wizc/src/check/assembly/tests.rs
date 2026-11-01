@@ -175,7 +175,7 @@ fn conformance_body_edit_retains_fresh_coordinate_and_binding_identities() {
             (Some(archive), Some((checked, modules)))
         });
         let mut next = None;
-        let checked = project::check_modules_recording_with_world_inner(
+        let checked = project::check_loaded_recording(
             &budget,
             modules,
             0,

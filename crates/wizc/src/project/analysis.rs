@@ -143,7 +143,7 @@ pub fn check_modules_with_request(
         request,
         modules.get(entry).map_or(PRELUDE, |module| &module.path),
     )?;
-    check_modules_in(request, db, &role, modules, entry)
+    check_in_use(request, db, &role, modules, entry)
 }
 
 pub(crate) fn check_role_with_request(
@@ -156,26 +156,26 @@ pub(crate) fn check_role_with_request(
     })
 }
 
-pub(super) fn check_modules_in(
+pub(super) fn check_in_use(
     request: &CompilerRequest,
     db: &RootDatabase,
     role: &AnalysisRole,
     modules: &[ModuleData],
     entry: usize,
 ) -> Result<crate::check::Checked, CompilerError> {
-    db.with_database(|db| check_modules_in_database(request, db, role, modules, entry))
+    db.with_database(|db| check_admitted(request, db, role, modules, entry))
 }
 
-pub(super) fn check_modules_inner(
+pub(super) fn check_loaded(
     budget: &dyn Budget,
     modules: &[ModuleData],
     entry: usize,
     fallback_prelude: Option<&ModuleData>,
 ) -> Result<check::PreparedChecked, CompilerError> {
-    check_modules_inner_with_inference(budget, modules, entry, fallback_prelude, None)
+    check_loaded_with(budget, modules, entry, fallback_prelude, None)
 }
 
-pub(crate) fn check_modules_recording_with_world_inner(
+pub(crate) fn check_loaded_recording(
     budget: &dyn Budget,
     modules: &[ModuleData],
     entry: usize,
@@ -204,7 +204,7 @@ pub(crate) fn check_modules_recording_with_world_inner(
             counters,
             output: None,
         };
-        let result = check_modules_inner_with_inference(
+        let result = check_loaded_with(
             budget,
             modules,
             entry,
@@ -226,7 +226,7 @@ fn analyze_input(
     value.copy_in(request.control())
 }
 
-fn check_modules_in_database(
+fn check_admitted(
     request: &CompilerRequest,
     db: &dyn Db,
     role: &AnalysisRole,
@@ -256,14 +256,14 @@ fn check_modules_in_database(
     };
     request.admit_modules(modules, entry, fallback.as_ref())?;
     request.control().poll()?;
-    let checked = check_modules_inner(request.control(), modules, entry, fallback.as_ref())
+    let checked = check_loaded(request.control(), modules, entry, fallback.as_ref())
         .map_err(|error| request.control().stop_error(error))?;
     checked
         .prepare_publish(request.control(), request.control().poll())
         .map(check::ReadyChecked::publish)
 }
 
-fn check_modules_inner_with_inference(
+fn check_loaded_with(
     budget: &dyn Budget,
     modules: &[ModuleData],
     entry: usize,

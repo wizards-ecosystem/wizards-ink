@@ -13,7 +13,7 @@ fn checked_nominal_shapes(
     .unwrap();
     let budget = CompilerControl::new(CompilerProfile::default());
     let mut archive = None;
-    let checked = project::check_modules_recording_inner(
+    let checked = project::check_loaded_recording_afresh(
         &budget,
         &modules,
         0,
@@ -441,7 +441,7 @@ fn semantic_owner_counts_keep_expired_weak_allocations_and_nested_bodies() {
     let setup = CompilerControl::new(CompilerProfile::default());
     let counters = InferenceCounters::default();
     let mut archive = None;
-    let prepared = project::check_modules_recording_inner(
+    let prepared = project::check_loaded_recording_afresh(
         &setup,
         &modules,
         0,

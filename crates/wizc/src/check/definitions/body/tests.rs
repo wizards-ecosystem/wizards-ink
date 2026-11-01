@@ -73,7 +73,7 @@ fn archive(source: &str) -> (crate::check::Checked, InferenceArchive) {
     .unwrap();
     let budget = CompilerControl::new(CompilerProfile::default());
     let mut archive = None;
-    let checked = crate::project::check_modules_recording_inner(
+    let checked = crate::project::check_loaded_recording_afresh(
         &budget,
         &modules,
         0,

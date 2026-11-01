@@ -13,8 +13,8 @@ mod provenance;
 mod read;
 
 pub(super) use analysis::{
-    PreviousCheck, check_modules_recording_with_world_inner, check_path_role_with_request,
-    check_role_with_request, module_input, prelude_with_request,
+    PreviousCheck, check_loaded_recording, check_path_role_with_request, check_role_with_request,
+    module_input, prelude_with_request,
 };
 pub use analysis::{
     analyze_source, analyze_source_with_request, check_modules, check_modules_with_request,
@@ -308,7 +308,7 @@ pub(super) fn reanalyze_source(
 }
 
 #[cfg(test)]
-pub(super) fn check_modules_recording_inner(
+pub(super) fn check_loaded_recording_afresh(
     budget: &dyn crate::compiler_control::materialize::Budget,
     modules: &[ModuleData],
     entry: usize,
@@ -317,7 +317,7 @@ pub(super) fn check_modules_recording_inner(
     counters: &crate::check::InferenceCounters,
     output: &mut Option<crate::check::InferenceArchive>,
 ) -> Result<crate::check::PreparedChecked, CompilerError> {
-    check_modules_recording_with_world_inner(
+    check_loaded_recording(
         budget,
         modules,
         entry,

@@ -252,7 +252,7 @@ fn check_work_recording(
     }
     let modules = project::copy_modules(&request, sources.program_modules())?;
     let mut inference = None;
-    let checked = project::check_modules_recording_with_world_inner(
+    let checked = project::check_loaded_recording(
         meter,
         &modules,
         inputs.entry,
