@@ -680,6 +680,28 @@ impl Workspace<'_> {
         )))
     }
 
+    pub(super) fn captures_cover(
+        &self,
+        budget: &dyn Budget,
+        wide: CaptureSnapshot,
+        narrow: CaptureSnapshot,
+    ) -> Result<bool, CompilerError> {
+        budget.work(1)?;
+        if wide == narrow {
+            return Ok(true);
+        }
+        let mut covered = true;
+        self.bindings
+            .for_each(budget, narrow.root, |key, binding| {
+                if !covered {
+                    return budget.work(1);
+                }
+                covered = self.binding_covered(budget, wide.root, key, binding)?;
+                Ok(())
+            })?;
+        Ok(covered)
+    }
+
     fn binding_covered(
         &self,
         budget: &dyn Budget,

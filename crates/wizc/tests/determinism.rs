@@ -1236,6 +1236,137 @@ fn main() {
 }
 
 #[test]
+fn a_recursive_call_with_new_arguments_is_walked() {
+    let rejected = r#"
+fn pass(c: Channel<Int>, d: Channel<Int>, n: Int) {
+    c.send(1)
+    if n > 0 {
+        pass(d, c, n - 1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        pass(a, b, 1)
+        let _ = spawn b.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let rejected_2 = r#"
+fn send_with(f: fn(), d: Channel<Int>, n: Int) {
+    f()
+    if n > 0 {
+        send_with(fn() { d.send(1) }, d, n - 1)
+    }
+}
+
+fn nothing() {
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        send_with(nothing, a, 1)
+        let _ = spawn a.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
+    let rejected_3 = r#"
+fn deeper(c: Channel<Int>, n: Int) {
+    c.send(1)
+    let d: Channel<Int> = channel(1)
+    if n > 0 {
+        deeper(d, n - 1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        deeper(a, 1)
+    }
+}
+"#;
+    assert_eq!(codes(rejected_3), ["deterministic-channel-unknown"]);
+    let accepted = r#"
+fn pass(c: Channel<Int>, n: Int) {
+    c.send(1)
+    if n > 0 {
+        pass(c, n - 1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        pass(a, 1)
+        let _ = spawn b.send(2)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+    let accepted_2 = r#"
+fn pass(c: Channel<Int>, d: Channel<Int>, n: Int) {
+    c.send(1)
+    if n > 0 {
+        pass(d, c, n - 1)
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        pass(a, b, 1)
+    }
+}
+"#;
+    assert!(codes(accepted_2).is_empty(), "{:?}", codes(accepted_2));
+    let rejected_4 = r#"
+fn pass(c: Channel<Int>, n: Int) {
+    c.send(1)
+    if n > 0 {
+        scope {
+            let _ = spawn pass(c, n - 1)
+        }
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        pass(a, 1)
+    }
+}
+"#;
+    assert_eq!(codes(rejected_4), ["nondeterministic-channel"]);
+    let rejected_5 = r#"
+fn apply(f: fn()) {
+    f()
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        apply(fn() {
+            apply(fn() { c = b })
+        })
+        let _ = spawn b.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected_5), ["nondeterministic-channel"]);
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

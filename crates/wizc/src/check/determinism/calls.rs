@@ -6,8 +6,8 @@ use crate::compiler_control::CompilerError;
 
 use super::driver::{CallArgs, Caller, Frame, LoopTurn, Traversal};
 use super::storage::{
-    AggregateKind, CallableListId, CallableValueId, EnvId, Projection, Segment, TypeStackId,
-    UnknownKind, ValueId, ValueListId,
+    Activation, AggregateKind, CallableListId, CallableValueId, EnvId, Projection, Recursion,
+    Segment, TypeStackId, UnknownKind, ValueId, ValueListId,
 };
 use super::{Checker, Site};
 
@@ -230,18 +230,35 @@ impl<'budget> Checker<'budget, '_> {
     ) -> Result<(), CompilerError> {
         self.read_body(id)?;
         let info = self.world.fn_info(id);
+        let activation = Activation {
+            owner: work.owner,
+            innermost_loop: self.workspace.site_stack_top(work.state.loops),
+            actuals,
+            callables: callable_actuals,
+        };
         if self
             .workspace
             .fn_stack_contains(self.budget, work.state.active_calls, id)?
         {
-            work.actuals = self.recursive_post_actuals(id, actuals)?;
-            work.value = self.workspace.value_unknown(self.budget)?;
-            return Ok(());
+            let recursion = self.workspace.fn_stack_recursion(
+                self.budget,
+                work.state.active_calls,
+                id,
+                activation,
+            )?;
+            if let Recursion::Exhausted = recursion {
+                self.note_unknown(UnknownKind::Channel, call_site, work)?;
+            }
+            if !matches!(recursion, Recursion::New) {
+                work.actuals = self.recursive_post_actuals(id, actuals)?;
+                work.value = self.workspace.value_unknown(self.budget)?;
+                return Ok(());
+            }
         }
 
         work.state.active_calls =
             self.workspace
-                .fn_stack_push(self.budget, work.state.active_calls, id)?;
+                .fn_stack_push(self.budget, work.state.active_calls, id, activation)?;
         let mut env = None;
         for (index, param) in info.params.iter().enumerate() {
             self.budget.work(1)?;

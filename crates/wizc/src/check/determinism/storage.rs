@@ -368,8 +368,26 @@ struct SiteStackNode {
 
 #[derive(Clone, Copy)]
 struct FnStackNode {
+    function: FnId,
+    activation: Activation,
     parent: FnStackId,
     members: TrieRoot<()>,
+}
+
+/// What a walk of one function depends on besides the function.
+#[derive(Clone, Copy)]
+pub(super) struct Activation {
+    pub(super) owner: Owner,
+    pub(super) innermost_loop: Option<Site>,
+    pub(super) actuals: ValueListId,
+    pub(super) callables: CallableListId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Recursion {
+    Covered,
+    New,
+    Exhausted,
 }
 
 #[derive(Clone, Copy)]

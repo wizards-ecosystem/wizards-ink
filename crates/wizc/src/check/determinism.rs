@@ -43,6 +43,9 @@ use storage::{
 /// Walks of one loop body before its channel facts are widened to unknown.
 const LOOP_TURNS: u32 = 8;
 
+/// Walks of one function on one call path before a call with new arguments is an unknown channel.
+const RECURSIVE_WALKS: u32 = 8;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 struct Site {
     module: u32,

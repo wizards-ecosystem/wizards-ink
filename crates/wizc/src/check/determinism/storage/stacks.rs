@@ -1,12 +1,12 @@
-use crate::check::determinism::Site;
+use crate::check::determinism::{RECURSIVE_WALKS, Site};
 use crate::check::types::{FnId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    CleanupNominal, EnvId, FnStackId, FnStackNode, NominalStackId, NominalStackNode, ReturnFrame,
-    ReturnStackId, Segment, SiteStackId, SiteStackNode, TrieRoot, TypeRef, TypeStackId,
-    TypeStackNode, ValueId, ValueListId, Workspace,
+    Activation, CleanupNominal, EnvId, FnStackId, FnStackNode, NominalStackId, NominalStackNode,
+    Recursion, ReturnFrame, ReturnStackId, Segment, SiteStackId, SiteStackNode, TrieRoot, TypeRef,
+    TypeStackId, TypeStackNode, ValueId, ValueListId, Workspace,
 };
 
 impl<'paths> Workspace<'paths> {
@@ -170,11 +170,75 @@ impl<'paths> Workspace<'paths> {
         Ok(self.memberships.get(budget, members, function.0)?.is_some())
     }
 
+    /// How a call of `function` stands against the walks of it already in progress.
+    pub(in crate::check::determinism) fn fn_stack_recursion(
+        &self,
+        budget: &dyn Budget,
+        stack: FnStackId,
+        function: FnId,
+        activation: Activation,
+    ) -> Result<Recursion, CompilerError> {
+        let mut walks = 0;
+        let mut next = stack;
+        while let Some(id) = next {
+            budget.work(1)?;
+            let node = self.fn_stacks.values[id];
+            next = node.parent;
+            if node.function != function {
+                continue;
+            }
+            walks += 1;
+            if self.activation_covers(budget, node.activation, activation)? {
+                return Ok(Recursion::Covered);
+            }
+        }
+        Ok(if walks < RECURSIVE_WALKS {
+            Recursion::New
+        } else {
+            Recursion::Exhausted
+        })
+    }
+
+    fn activation_covers(
+        &self,
+        budget: &dyn Budget,
+        wide: Activation,
+        narrow: Activation,
+    ) -> Result<bool, CompilerError> {
+        if wide.owner != narrow.owner || wide.innermost_loop != narrow.innermost_loop {
+            return Ok(false);
+        }
+        for index in 0..narrow.actuals.len() {
+            budget.work(1)?;
+            let held = self.value_list_get(budget, wide.actuals, index)?.flatten();
+            let given = self
+                .value_list_get(budget, narrow.actuals, index)?
+                .flatten();
+            if !self.value_covers(budget, held, given)? {
+                return Ok(false);
+            }
+        }
+        for index in 0..narrow.callables.len as usize {
+            budget.work(1)?;
+            let held = self
+                .callable_list_get(budget, wide.callables, index)?
+                .flatten();
+            let given = self
+                .callable_list_get(budget, narrow.callables, index)?
+                .flatten();
+            if !self.callable_covers(budget, held, given)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(in crate::check::determinism) fn fn_stack_push(
         &mut self,
         budget: &dyn Budget,
         parent: FnStackId,
         function: FnId,
+        activation: Activation,
     ) -> Result<FnStackId, CompilerError> {
         let parent_members = match parent {
             Some(id) => {
@@ -193,7 +257,12 @@ impl<'paths> Workspace<'paths> {
             .memberships
             .insert(budget, parent_members, function.0, ())?;
         let node = permit
-            .create(|| FnStackNode { parent, members })
+            .create(|| FnStackNode {
+                function,
+                activation,
+                parent,
+                members,
+            })
             .into_inner();
         self.fn_stacks.values.push(node);
         self.fn_stacks.capacity = capacity;
