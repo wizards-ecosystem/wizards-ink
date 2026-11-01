@@ -239,28 +239,22 @@ fn a_refused_construct_after_pub_is_named_for_its_own_word() {
 
 #[test]
 fn a_keyless_map_skips_a_balanced_brace_and_stops_at_the_enclosing_one() {
+    for opener in ["(", "["] {
+        let source = format!(
+            "fn main() {{\n    let x = [: {opener}1\n    let y = 2\n}}\n\nfn other() {{\n    let z = 3\n}}\n"
+        );
+        assert_eq!(
+            parse_codes(&source),
+            vec!["map-entry-needs-a-key", "expected"],
+            "{source:?}"
+        );
+    }
     assert_eq!(
-        parse_codes(
-            "fn main() {
-    let x = [: {1}]
-    let y = 2
-}
-
-fn other() {
-}
-"
-        ),
+        parse_codes("fn main() {\n    let x = [: {1}]\n    let y = 2\n}\n\nfn other() {\n}\n"),
         vec!["map-entry-needs-a-key"]
     );
     assert_eq!(
-        parse_codes(
-            "fn main() {
-    let x = [: 1 }
-
-fn other() {
-}
-"
-        ),
+        parse_codes("fn main() {\n    let x = [: 1 }\n\nfn other() {\n}\n"),
         vec!["map-entry-needs-a-key", "expected"]
     );
 }

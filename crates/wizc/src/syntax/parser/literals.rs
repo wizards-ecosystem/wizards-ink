@@ -401,12 +401,16 @@ impl Parser<'_, '_, '_> {
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         let mut depth = 1usize;
+        let mut braces = 0usize;
         while !self.at_eof()? {
             match self.nth(0)? {
                 T::HoleRejected | T::StringRejected => break,
-                T::LBracket | T::LParen | T::LBrace => depth += 1,
-                T::RBracket | T::RParen | T::RBrace if depth == 1 => break,
-                T::RBracket | T::RParen | T::RBrace => depth -= 1,
+                T::LBracket | T::LParen => depth += 1,
+                T::LBrace => braces += 1,
+                T::RBracket | T::RParen if depth == 1 => break,
+                T::RBracket | T::RParen => depth -= 1,
+                T::RBrace if braces == 0 => break,
+                T::RBrace => braces -= 1,
                 _ => {}
             }
             self.advance()?;
