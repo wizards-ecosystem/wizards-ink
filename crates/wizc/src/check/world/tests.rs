@@ -826,6 +826,39 @@ fn an_overload_clash_says_which_first_parameter_collides() {
 }
 
 #[test]
+fn a_conformance_naming_the_wrong_parameter_count_is_its_target_error() {
+    for target in [
+        "Point<T>",
+        "Range<T>",
+        "List",
+        "List<T, U>",
+        "Pair<T>",
+        "Int<T>",
+    ] {
+        let source = format!(
+            "interface Describe {{
+    fn describe(value: Self) -> String
+}}
+
+struct Point {{}}
+
+struct Pair<A, B> {{
+    left: A,
+    right: B,
+}}
+
+conform {target} to Describe {{
+    fn describe(value: Int) -> String {{
+        \"\"
+    }}
+}}
+"
+        );
+        assert_eq!(checked_codes(&source), ["conformance-target"], "{target}");
+    }
+}
+
+#[test]
 fn a_scalar_type_takes_no_type_arguments() {
     for source in [
         "fn f(x: Int<String>) {}",

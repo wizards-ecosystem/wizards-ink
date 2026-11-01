@@ -215,6 +215,7 @@ impl World {
                 checks: &mut checks,
                 capacity: &mut check_capacity,
             },
+            arity_code: "type-arity",
         };
         for (index, item) in module.written_items().iter().enumerate() {
             meter.work(1)?;

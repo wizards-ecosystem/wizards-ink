@@ -231,6 +231,7 @@ struct TypeApplication {
 pub(super) struct TypeLoweringOutput<'output> {
     pub(super) diagnostics: &'output mut TransferredVec<Diagnostic>,
     pub(super) checks: TypeCheckMode<'output>,
+    pub(super) arity_code: &'static str,
 }
 
 impl TypeLoweringOutput<'_> {
@@ -350,6 +351,7 @@ impl World {
                     checks: &mut checks,
                     capacity: &mut check_capacity,
                 },
+                arity_code: "type-arity",
             };
             let witnesses = self.rejected_witnesses(
                 &meter,
@@ -407,6 +409,7 @@ impl World {
             &mut TypeLoweringOutput {
                 diagnostics: &mut diagnostics,
                 checks: TypeCheckMode::Immediate,
+                arity_code: "type-arity",
             },
             bare_row,
         );
@@ -696,20 +699,20 @@ impl World {
             return materialize::leaf(meter, || Ty::Param(index as u32));
         }
         if let Some(ty) = scalar_type(name) {
-            type_arity(meter, args.len(), 0, name, span, output.diagnostics)?;
+            type_arity(meter, args.len(), 0, name, span, output)?;
             prepare_ty_vector_drop(&args, meter)?;
             return materialize::leaf(meter, || ty);
         }
         match name {
             "Range" | "Caps" | "Utf8Error" => {
-                self.lower_standard_struct(meter, name, args, span, output.diagnostics)
+                self.lower_standard_struct(meter, name, args, span, output)
             }
             "List" | "Set" | "Deque" | "Heap" | "Task" | "Channel" => {
                 self.lower_container_type(meter, scope, name, args, span, output)
             }
             "Map" => self.lower_map_type(meter, scope, args, span, output),
             "Option" | "Result" | "Desc" | "ParseError" => {
-                self.lower_standard_enum(meter, name, args, span, output.diagnostics)
+                self.lower_standard_enum(meter, name, args, span, output)
             }
             _ => self.lower_declared_type(meter, scope, name, args, span, output),
         }
@@ -893,9 +896,9 @@ impl World {
         name: &str,
         args: Vec<Ty>,
         span: Span,
-        diagnostics: &mut TransferredVec<Diagnostic>,
+        output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
-        if !type_arity(meter, args.len(), 0, name, span, diagnostics)? {
+        if !type_arity(meter, args.len(), 0, name, span, output)? {
             return invalid_type(meter, args);
         }
         let id = match name {
@@ -915,7 +918,7 @@ impl World {
         span: Span,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
-        if !type_arity(meter, args.len(), 1, name, span, output.diagnostics)? {
+        if !type_arity(meter, args.len(), 1, name, span, output)? {
             return invalid_type(meter, args);
         }
         meter.work(1)?;
@@ -971,7 +974,7 @@ impl World {
         span: Span,
         output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
-        if !type_arity(meter, args.len(), 2, "Map", span, output.diagnostics)? {
+        if !type_arity(meter, args.len(), 2, "Map", span, output)? {
             return invalid_type(meter, args);
         }
         meter.work(1)?;
@@ -999,7 +1002,7 @@ impl World {
         name: &str,
         args: Vec<Ty>,
         span: Span,
-        diagnostics: &mut TransferredVec<Diagnostic>,
+        output: &mut TypeLoweringOutput<'_>,
     ) -> Result<Ty, CompilerError> {
         let (expected, id) = match name {
             "Option" => (1, self.option),
@@ -1008,7 +1011,7 @@ impl World {
             "ParseError" => (0, self.parse_error),
             _ => unreachable!("a standard enum name"),
         };
-        if !type_arity(meter, args.len(), expected, name, span, diagnostics)? {
+        if !type_arity(meter, args.len(), expected, name, span, output)? {
             return invalid_type(meter, args);
         }
         nominal(meter, id, args, Ty::Enum)
@@ -1103,18 +1106,7 @@ impl World {
                 )?;
             }
         }
-        if args.len() != expected {
-            report_error(
-                meter,
-                output.diagnostics,
-                "type-arity",
-                span,
-                format_args!(
-                    "`{name}` takes {expected} type argument{}, found {}",
-                    if expected == 1 { "" } else { "s" },
-                    args.len()
-                ),
-            )?;
+        if !type_arity(meter, args.len(), expected, name, span, output)? {
             return invalid_type(meter, args);
         }
         match def {
@@ -1142,15 +1134,15 @@ pub(super) fn type_arity(
     expected: usize,
     name: &str,
     span: Span,
-    diagnostics: &mut TransferredVec<Diagnostic>,
+    output: &mut TypeLoweringOutput<'_>,
 ) -> Result<bool, CompilerError> {
     if actual == expected {
         return Ok(true);
     }
     report_error(
         meter,
-        diagnostics,
-        "type-arity",
+        output.diagnostics,
+        output.arity_code,
         span,
         format_args!(
             "`{name}` takes {expected} type argument{}, found {actual}",

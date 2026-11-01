@@ -498,6 +498,7 @@ impl World {
                 for index in 0..forwarded {
                     args.push(materialize::leaf(meter, || Ty::Param(index))?);
                 }
+                output.arity_code = "conformance-target";
                 let ty = self.lower_path_type_with(
                     meter,
                     scope,
@@ -508,6 +509,7 @@ impl World {
                     },
                     output,
                 )?;
+                output.arity_code = "type-arity";
                 let mut head = Head::of(&ty);
                 if head.is_none() && !matches!(ty, Ty::Error) {
                     report_error(
@@ -752,7 +754,7 @@ impl World {
             info.generics as usize,
             &info.name,
             span,
-            output.diagnostics,
+            output,
         )? {
             prepare_ty_vector_drop(&args, meter)?;
             drop(args);
