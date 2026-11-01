@@ -9,7 +9,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (law reconciliation) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (Foundation repair and the final pre-baseline surface) held on 2026-10-29 at `80cf76c`, declared by the release delegate ([ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)) ([declaration](docs/research/milestone-declarations-2026-10-29.md)), with the later stages of G-029, G-092, G-110 and G-120 still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Program milestone | M0 (reconciling the accepted decisions, the spec and this roadmap) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held on 2026-10-29 at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/research/milestone-declarations-2026-10-29.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
 | Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
 | Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
@@ -20,19 +20,23 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 | Release | Private [progress snapshots](docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
-A crate version, when one is spent, names the completed gate it corresponds to rather
-than a maturity claim ([tooling](docs/design/tooling.md)).
+Versions name gates, not maturity. `v0.1`, `v0.2` and `v0.3` are roadmap gates that
+language surfaces and milestones belong to, so this tree runs the v0.1 and v0.2 surfaces
+while the toolchain is pre-0.1: a crate version, when one is spent, names the completed gate
+it corresponds to ([tooling](docs/design/tooling.md)), and none has been spent. M0 and M1 are
+milestones in the [program map](ROADMAP.md#program-map), a G-number is one row of its tables,
+and a row or milestone is held when its acceptance has been declared met.
 
 ## Implemented and tested
 
 | Area | What holds | Where it stops |
 | --- | --- | --- |
-| Core language | The v0.1 and v0.2 surfaces and the six M1 forms (`if let` and `while let`, ordering chains, optional import aliases, two-phase `inout`, labeled payloads, struct updates) run, format and check | An experimental implementation, not a stability promise; the syntax faucet closes under G-055 |
+| Core language | The v0.1 and v0.2 surfaces and the six M1 forms (`if let` and `while let`, ordering chains, optional import aliases, two-phase `inout`, labeled payloads, struct updates) run, format and check | An experimental implementation, not a stability promise; under G-055 no further syntax enters before the Foundation Baseline without a superseding owner decision |
 | Numerics and bytes | `Int8` to `Uint128` with exact contextual literals, the bit operators, raw `Float32` and `Float64`, and `Bytes` with copy-on-write slices, endian access, checked UTF-8 and byte file I/O, on the tree walker, VM and native tier | 128-bit arithmetic, raw `%` and byte operations run through attributed VM fallback inside native code; portable bytecode v1 refuses the domains; no network byte I/O exists |
 | Tree walker | The reference interpreter | Shared non-concurrent subset only; it refuses concurrency explicitly |
 | Bytecode VM | The default runner for `run` and `test` | Where structured concurrency lives |
 | Independent semantic checks | Mathematical integer expectations and bounded Core references cover calls, control, snapshot captures, owner delivery, cleanup and suspension. Structural, initialization, ownership and borrow validation surrounds ownership optimization. Pointwise primitive facts check typed operands, annotations, returns and ordered call seating. Debug source, memory-rewrite and native preparation/join inspections and a finite complete-native arithmetic/control domain are implemented and tested | [Selected conformance and sensitivity evidence](docs/research/semantic-oracles-2026-09-05.md) and [pass contracts](docs/design/compiler-architecture.md#pass-contracts); unknown projected and producer-classified representations remain a trust boundary. The references admit named finite subsets; suspension observations certify a bounded protocol, and translation checks do not prove arbitrary native code. Every oracle test passed in the merge tier at `80cf76c`, on which G-023 is held ([declaration](docs/research/milestone-declarations-2026-10-29.md)) |
-| Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface crucibles run on the applicable backends; `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path | [Implementation and tests](docs/research/explicit-interfaces-2026-10-02.md); G-046 is held at `80cf76c` ([declaration](docs/research/milestone-declarations-2026-10-29.md)). Every crucible enters native code with VM fallback; none runs wholly native |
+| Interfaces | Explicit `interface` and `conform` declarations, coherent conditional conformance, UFCS requirements and authority ceilings; the eight interface acceptance programs run on the applicable backends; `try` converts a differing error through its one `ConvertsTo` conformance on the `Err` path | [Implementation and tests](docs/research/explicit-interfaces-2026-10-02.md); G-046 is held at `80cf76c` ([declaration](docs/research/milestone-declarations-2026-10-29.md)). Every one of the eight enters native code with VM fallback; none runs wholly native |
 | Effects | Rank-1 inference across the call graph; `uses` checked both ways; stored and returned function types carry effect rows ordered by inclusion, and a value is held to the row it flows into | By-value and `read` parameter callbacks stay capture-polymorphic; an `inout` function slot has a fixed row; `wzi fix` does not write rows |
 | Authority | Compiler-computed report; whole-program `--allow` and `--deny-all` narrowing at launch, for `run`, `test` and `repl`; the root `Caps` it authorizes handed to `fn main(caps: Caps)` | Attenuation, scoped grants, capability-taking primitives, and package approval are M2 work |
 | Resources | Structural linearity, one unwind, derived reverse-order cleanup; every deferred-drop drain keeps the per-turn bound, teardown included, through synthetic teardown turns | No standard-library resource handles; some data positions stay forbidden |
@@ -50,20 +54,26 @@ site build select the laptop runner; Windows, macOS, coverage and scheduled nigh
 select GitHub-hosted runners. The laptop has passed an
 [Actions prerequisite check](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/40028287678) for
 Python 3.13.7, TLS, SQLite, temporary virtual environments and retained artifact delivery;
-the ordinary compiler and site jobs have not run at `80cf76c`; they run when it is pushed. The
+`80cf76c` was pushed together with its declaration commit, so no Actions run is bound to it. At
+`076dd04`, two commits later, the ordinary Linux compiler jobs of the
+[CI run](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/41012098003) and the
+[site build](https://github.com/wizards-ecosystem/wizards-ink/actions/runs/41012098066) passed on
+the laptop, and its Windows, macOS and coverage jobs ended with no step run. The
 [declaration's gate](docs/research/milestone-declarations-2026-10-29.md#the-gate)
 passes at `80cf76c`: the merge tier on Windows 11, and the laptop Linux runner's compiler-memory,
 AddressSanitizer, soak, coverage, fuzz and Miri jobs, which `scripts/nightly.py` runs unattended
-outside Actions. The [earlier local gate](docs/research/milestone-declarations-2026-09-06.md#the-gate)
+outside Actions; those manifests, not the hosted scheduled jobs, are the nightly evidence. The [earlier local gate](docs/research/milestone-declarations-2026-09-06.md#the-gate)
 passed on Windows GNU and on Linux under WSL; macOS has never been exercised. Inspected
 hosted jobs were refused before any step ran because of account payment/spending
 restrictions; hosted platform qualification remains open.
 
 ## Implemented but experimental or incomplete
 
-M1 and its non-standing rows are held at `80cf76c`
+M1 and every M1 row except the four that continue past it are held at `80cf76c`
 ([declaration](docs/research/milestone-declarations-2026-10-29.md)); each entry below states where
-its behavior stops. Implemented and passing the merge tier at `80cf76c`: the `read` parameter mode and its
+its behavior stops. WZA numbers name findings of the
+[audit suite](evals/leetcode/FINDINGS.md), which runs a catalogue of algorithm tasks through the
+compiler. Implemented and passing the merge tier at `80cf76c`: the `read` parameter mode and its
 cleanup/default argument checks, the WZA-010 indexed and keyed place repair, the WZA-014
 tree-walker replacement transfer, recovery for malformed interpolation and rejected nested
 function declarations (WZA-005, WZA-006), G-055's refusal diagnostics, the approved
@@ -74,7 +84,7 @@ WZA-011 is repaired: a direct call whose type arguments are all `Copy` runs
 the callee's Copy plan, so a shared list passes and slices there without a copy; the
 calls that still run the general plan are the [cost model's](docs/design/memory.md#cost-model),
 and `wzi explain-memory` names each with its reason. That residual disagrees with spec/03's O(1)
-slice law and is recorded for the owner. LC271 is a premium task; it passes and stays
+slice law and is recorded for the owner. Catalogue task LC271 is a premium LeetCode problem; it passes and stays
 unqualified in the requalification at `80cf76c`. G-029, G-092, G-110 and G-120 keep their
 later delivery stages open. G-030's acceptance is the study's executable answer keys; the six-reader
 study is G-136, a Gate 2 item ([ADR-0166](docs/decisions/0166-the-reader-study-gates-the-public-preview.md)), and no predictability result is claimed
@@ -171,9 +181,10 @@ until it holds.
 
 Capability attenuation below the root, package resolution and install-time approval, OS
 sandboxing, and the standard library's outer ring are specified and unbuilt; each sits in
-its milestone in the [program map](ROADMAP.md#program-map). Actors and `Shared<T>` are specified and land after
-the first public preview
-([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)).
+its milestone in the [program map](ROADMAP.md#program-map). Actors and `Shared<T>` are accepted but
+have no spec chapter yet, and they land at M6, after the first public preview
+([ADR-0135](docs/decisions/0135-ordinary-concurrency-is-tasks-values-moves-and-actors.md)); see
+[Accepted and not yet specified](#accepted-and-not-yet-specified).
 Tagged strings are deferred from active scope. The theory track's T1 through T7 are
 `specified`; none is `argued` or `mechanized`.
 
@@ -230,7 +241,7 @@ ergonomic forms, are implemented and listed above.
   held on those local gates ([declaration](docs/research/milestone-declarations-2026-09-06.md)). The hosted
   matrix has never run, and sampled frame-address measurements are observations, not
   total stack bounds ([repair evidence](docs/research/compiler-stack-repair-2026-09-05.md)).
-  The [contributor gate](CONTRIBUTING.md#getting-set-up) also checks the measurement
+  The [merge tier](CONTRIBUTING.md#checks-run-in-tiers) also checks the measurement
   runner behind `stack-profile`, which plain Clippy does not build.
 - Deadlock is a runtime error. The language offers no static liveness guarantee.
 - A running program has no memory budget. The guest call-depth budget stops explicit

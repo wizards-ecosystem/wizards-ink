@@ -16,7 +16,7 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 
 | Fact | State | Evidence |
 | --- | --- | --- |
-| Program milestone | M0 (law reconciliation) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (Foundation repair and the final pre-baseline surface) held on 2026-10-29 at `80cf76c`, declared by the release delegate ([ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md)) ([declaration](docs/research/milestone-declarations-2026-10-29.md)), with the later stages of G-029, G-092, G-110 and G-120 still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
+| Program milestone | M0 (reconciling the accepted decisions, the spec and this roadmap) held on 2026-09-06 ([declaration](docs/research/milestone-declarations-2026-09-06.md)); M1 (compiler repairs and the last language surface before the Foundation Baseline) held on 2026-10-29 at `80cf76c`, declared under [ADR-0167](docs/decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) ([declaration](docs/research/milestone-declarations-2026-10-29.md)), with the later stages of four continuing roadmap rows (G-029, G-092, G-110 and G-120) still open; no later milestone is declared held | [ROADMAP.md](ROADMAP.md#program-map) |
 | Root capability | A permitted launch hands `fn main(caps: Caps)` an unforgeable root; nothing narrows it below the entry and no standard-library operation takes one, so authority below the entry is still ambient | [ADR-0123](docs/decisions/0123-a-root-grant-is-what-was-checked-and-permitted.md) |
 | Self-hosting | Does not exist; `generated/selfhost/` is a rehearsal that runs on both backends, not a compiler that builds the compiler | [rehearsal and checks](generated/README.md#the-self-hosting-rehearsal) |
 | Packages | Not built: no resolver, lockfile, registry, or build plugins, and no manifest; `wzi new` writes none because nothing would read one | [ROADMAP.md](ROADMAP.md#m2-authority-package-and-interop-vertical-slice) |
@@ -27,6 +27,12 @@ Wizzy is **experimental, pre-0.1, source-only, and not for production use.** The
 | Release | Private [progress snapshots](docs/research/progress-release-2026-10-11.md) distribute source and evidence only; no supported toolchain release or deployed site; `wzi`, `wizc`, `wizrt`, and `wizrun` have `0.0.0` name reservations | [registry status](STATUS.md#release-readiness) and [launch readiness](docs/launch/readiness.md#gate-2-public-preview) |
 <!-- status:end -->
 
+Versions name gates, not maturity. `v0.1`, `v0.2` and `v0.3` are roadmap gates that
+language surfaces and milestones belong to, so this tree runs the v0.1 and v0.2 surfaces
+while the toolchain is pre-0.1: a crate version such as `0.1.0` is spent only when its gate
+holds, and none has been spent. M0 and M1 are milestones in the
+[program map](ROADMAP.md#program-map), a G-number is one row of its tables, and a row or
+milestone is held when its acceptance has been declared met.
 
 ## Getting started
 
@@ -34,6 +40,12 @@ Access to the private repository is required until the
 [public-preview gate](docs/launch/readiness.md#gate-2-public-preview).
 Install [rustup](https://rustup.rs/); the checked-in
 [rust-toolchain.toml](rust-toolchain.toml) selects the compiler and components.
+You also need a system linker, which rustup does not install:
+on Linux, `cc` from your distribution's `build-essential` or `gcc` package; on macOS,
+`xcode-select --install`; on Windows, the MSVC build tools the rustup installer offers,
+or MinGW with the `x86_64-pc-windows-gnu` host.
+Without one, `cargo build --locked` stops with ``error: linker `cc` not found``
+(`link.exe` on Windows); install it and run the command again.
 On Windows, use a shallow checkout path; see
 [contributor setup](CONTRIBUTING.md#getting-set-up) for long-path support.
 
@@ -56,42 +68,79 @@ fn main() uses io {
 It prints `Hello, Wizzy!`. The `uses io` clause declares console I/O; the compiler
 checks it against the function body.
 
+The rest of the documentation runs `wzi` by name. To put it on your `PATH`, run this from
+the repository root:
+
+```sh
+cargo install --path crates/wzi --locked
+```
+
+It builds in release mode and copies `wzi` to `~/.cargo/bin`, which rustup adds to `PATH`;
+`wzi --version` then prints `wzi 0.0.1`. Do not run `cargo install wzi`: that name on
+crates.io is an empty placeholder.
+
 For a project with source and tests, follow the
 [first-project tutorial](site/src/content/docs/learn/first-project.md).
 The [tour](site/src/content/docs/learn/tour.mdx) introduces the language through
-complete examples; the [CLI reference](site/src/content/docs/reference/cli.md)
-lists commands and defaults.
+short programs in [examples/site/](examples/site/), each with the command that runs it; the
+[CLI reference](site/src/content/docs/reference/cli.md) lists commands and defaults.
+
+Pages under `site/src/content/docs/` are written for the built site, which is not published.
+Read in the repository, their relative links are site routes that do not resolve here, and a
+tag such as `<WizzyExample name="intro" />` stands for `examples/site/intro.wzi`
+(`typed_hole` is in `examples/site/diagnostics/`). The commands on those pages work as
+written. For the rendered pages and working links, run the
+[local site preview](site/README.md#local-development).
 
 ## What the language does
 
+Each paragraph names its evidence class from the vocabulary in the
+[formal design](docs/design/formal.md#evidence-classes): `implemented` means the behavior
+exists in this source and `tested` means retained executable evidence checks it in the
+stated scope. Neither is a proof.
+
 **Value semantics.** Assigning or passing a value is a semantic copy. Mutation through
 one name never changes another value. An `inout` parameter and `&place` at the call
-site explicitly update the caller's variable; the compiler infers moves and reuse.
+site explicitly update the caller's variable; the compiler infers moves and reuse, and
+copy-on-write sharing does not change what a program means. `tested` by checker, VM and
+native-tier tests.
 
 **Errors as values.** Fallible functions return `Result<T, E>`. Prefix `try` returns
-an `Err` to the caller; panics are for bugs and are never caught.
+an `Err` to the caller; panics are for bugs and are never caught. `implemented`: the
+language has no construct that catches a panic.
 
-**Checked effects.** The compiler infers what functions may do across calls and checks
-their `uses` clauses. `wzi fix` writes those clauses. Stored and returned function
-types carry effect rows.
+**Checked effects.** An effect is a kind of authority a function may exercise, such as `io`
+for the console or `fs.read` for reading files. The compiler infers each function's effects
+across calls and checks its `uses` clause, the list of effects it permits. `wzi fix` writes
+those clauses. A function type that is stored or returned also carries an effect row, the
+set of effects a call through it may exercise; `wzi fix` does not write rows, and parameter
+callbacks stay polymorphic in what they capture. `tested`.
 
-**Scoped concurrency.** `spawn` starts a green task, a runtime-managed task, inside
-`scope`; leaving the scope waits for its tasks. Any function may suspend, without
-`async` or `await`. The bytecode VM runs tasks on one host thread.
+**Scoped concurrency.** `spawn` starts a green task, a lightweight thread that Wizzy's
+runtime schedules, inside `scope`; leaving the scope waits for its tasks. Any function may
+suspend, without `async` or `await`. The bytecode VM runs tasks on one host thread, and the
+tree walker refuses them. `tested` on the VM.
 
 **Launch authority.** `wzi capabilities` reports inferred effects, and
-`wzi run --allow` refuses a program that exceeds its grant before `main` runs.
-The root capability cannot yet be narrowed below the entry; this whole-program
-check is not a sandbox.
+`wzi run --allow` refuses a program that exceeds its grant before `main` runs. A permitted
+launch hands `fn main(caps: Caps)` the root capability, a value no program can construct
+that stands for the authority the entry was checked to need. It cannot yet be narrowed below
+the entry and no standard-library operation takes it, so authority below the entry is still
+ambient; this whole-program check is not a sandbox. `tested` at that scope.
 
 **Compiler queries.** Diagnostics, expected types, typed holes, ranked fits, and rename
-share one compiler model through the CLI, `wzi serve`, `wzi lsp`, and `wzi mcp`.
-Generated edits face the same checks as human edits; passing is not proof of
-correctness. No LLM is needed to parse, compile, or run Wizzy.
+share one compiler model through the CLI, `wzi serve`, `wzi lsp`, and `wzi mcp`. A typed hole
+is `???`, an expression not written yet, which the compiler checks as the type its position
+needs; fits are the expressions the compiler ranks as candidates to fill it, and a fit is not
+a correctness guarantee. Generated edits face the same checks as human edits; passing is not
+proof of correctness. No LLM is needed to parse, compile, or run Wizzy. `tested` at the
+protocol scope of each frontend.
 
-`wzi build` and the detached `wizrun` runner support a
-[closed scalar bytecode subset](docs/design/portable-bytecode.md). Unsupported language
-features fail explicitly. See [STATUS.md](STATUS.md) for implementation boundaries and
+`wzi build` compiles a [closed scalar subset](docs/design/portable-bytecode.md) of Wizzy
+(integers, booleans, strings, unit, direct calls and console output) to a versioned bytecode
+image, and `wizrun`, a runner that does not link the compiler, executes it. Anything outside
+the subset, such as aggregates, resources and concurrency, fails explicitly. See
+[STATUS.md](STATUS.md) for implementation boundaries and
 [ROADMAP.md](ROADMAP.md#program-map) for accepted work.
 
 ## Documentation
