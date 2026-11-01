@@ -1167,6 +1167,25 @@ fn a_panicking_entry_rolls_the_session_back() {
 }
 
 #[test]
+fn guest_stderr_reaches_the_session_in_the_order_it_was_written() {
+    let mut repl = Repl::new();
+    printed(&mut repl, "import std.io");
+    assert_eq!(
+        printed(
+            &mut repl,
+            "print(\"first\")\nio.eprint(\"second\")\nprint(\"third\")"
+        ),
+        "first\nsecondthird\n"
+    );
+    let report = panicked(
+        &mut repl,
+        "if true {\n    io.eprint(\"before\")\n    panic(\"stop\")\n}",
+    );
+    assert!(report.starts_with("before"), "{report}");
+    assert!(report.contains("stop"), "{report}");
+}
+
+#[test]
 fn a_failed_sort_by_key_leaves_the_list_in_its_original_order() {
     let mut repl = Repl::new();
     printed(&mut repl, "var values = [3, 1, 2]");

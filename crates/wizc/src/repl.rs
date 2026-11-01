@@ -1,6 +1,7 @@
 //! `wzi repl`: each entry joins one accumulating source, is checked whole, and only its new code runs.
 //! A name written again takes over; what held it is renamed, so `:source` still does what ran.
 
+use std::cell::RefCell;
 use std::fmt;
 use std::io::Write;
 
@@ -331,8 +332,8 @@ impl Repl {
             return Ok(EntryAnswer::Published(Answer::Quiet));
         };
 
-        let mut stdout = Vec::new();
-        let outcome = match self.resume_session(&program, &checked, main, from, &mut stdout) {
+        let transcript = Transcript::default();
+        let outcome = match self.resume_session(&program, &checked, main, from, &transcript) {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.statements.truncate(before);
@@ -341,7 +342,7 @@ impl Repl {
                 ))));
             }
         };
-        let printed = String::from_utf8_lossy(&stdout).into_owned();
+        let printed = String::from_utf8_lossy(&transcript.0.borrow()).into_owned();
         Ok(EntryAnswer::Published(match outcome {
             Ok(state) => {
                 self.commit_rename(renamed);
@@ -487,13 +488,13 @@ impl Repl {
         checked: &Checked,
         main: FnId,
         from: usize,
-        stdout: &mut Vec<u8>,
+        transcript: &Transcript,
     ) -> Result<Result<MainState, Box<Panic>>, ExecutionError> {
-        let mut stderr = Vec::new();
+        let (mut stdout, mut stderr) = (transcript, transcript);
         let mut driver = crate::runtime::ProductionDriver::new(
             vec!["repl".to_string()],
             self.seed,
-            stdout,
+            &mut stdout,
             &mut stderr,
         );
         // Hydration gives the entry its own runtime cells: a failed one leaves the session as it was.
@@ -620,6 +621,20 @@ impl fmt::Debug for Repl {
 impl Default for Repl {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// What one entry wrote to both guest streams, in the order the guest wrote it.
+#[derive(Default)]
+struct Transcript(RefCell<Vec<u8>>);
+
+impl Write for &Transcript {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.borrow_mut().write(bytes)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
