@@ -18,6 +18,18 @@ struct PortableSignature {
     result: ValueType,
 }
 
+struct Lowering<'program> {
+    program: &'program Program,
+    body_map: &'program [Option<u32>],
+    string_map: &'program [Option<u32>],
+}
+
+#[derive(Clone, Copy)]
+struct InstructionSite<'body> {
+    body: &'body str,
+    pc: usize,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BuildError {
     Preparation(ExecutionError),
@@ -127,11 +139,6 @@ pub fn build(checked: &Checked, units: &[ModuleUnit<'_>]) -> Result<Vec<u8>, Bui
 
 fn reachable_bodies(program: &Program, entry: BodyId) -> Result<Vec<usize>, BuildError> {
     let entry = entry.0 as usize;
-    if program.bodies.get(entry).is_none() {
-        return Err(BuildError::InvalidCompilerProgram(
-            "main body is out of bounds",
-        ));
-    }
     let mut discovered = filled(program.bodies.len(), false)?;
     discovered[entry] = true;
 
@@ -143,13 +150,7 @@ fn reachable_bodies(program: &Program, entry: BodyId) -> Result<Vec<usize>, Buil
     let mut reached = reserved(program.bodies.len())?;
     while let Some(body_index) = pending.pop_front() {
         reached.push(body_index);
-        let body = program
-            .bodies
-            .get(body_index)
-            .ok_or(BuildError::InvalidCompilerProgram(
-                "called body is out of bounds",
-            ))?;
-        for instruction in &body.code {
+        for instruction in &program.bodies[body_index].code {
             let Op::Call(_, CompilerCallee::Fn(function), _, _, _) = instruction else {
                 continue;
             };
@@ -177,7 +178,7 @@ fn reachable_bodies(program: &Program, entry: BodyId) -> Result<Vec<usize>, Buil
     Ok(reached)
 }
 
-/// Refuses by name a function computing outside portable v1's domains, before lowering narrows it.
+/// The refusal by name of a function computing outside portable v1's domains, before lowering narrows it.
 fn refuse_domains(
     checked: &Checked,
     units: &[ModuleUnit<'_>],
@@ -201,16 +202,20 @@ fn refuse_domains(
         };
         let inside =
             |span: crate::span::Span| span.start >= info.span.start && span.end <= info.span.end;
-        let found = checked
-            .tables(info.module)
-            .expr_tys
-            .iter()
-            .filter(|(expr, _)| inside(unit.ast.expr(**expr).span))
-            .filter_map(|(expr, ty)| {
-                let span = unit.ast.expr(*expr).span;
-                Some(((span.start, span.end, expr.0), uncarried_domain(ty)?))
-            })
-            .min_by_key(|(position, _)| *position);
+        let mut found = None;
+        for (expr, ty) in &checked.tables(info.module).expr_tys {
+            let span = unit.ast.expr(*expr).span;
+            if !inside(span) {
+                continue;
+            }
+            let Some(domain) = uncarried_domain(ty)? else {
+                continue;
+            };
+            let position = (span.start, span.end, expr.0);
+            if found.is_none_or(|(earliest, _)| position < earliest) {
+                found = Some((position, domain));
+            }
+        }
         if let Some((_, domain)) = found {
             let name = &program.bodies[body.0 as usize].name;
             return Err(BuildError::UnsupportedDomain {
@@ -249,6 +254,11 @@ fn encode_program(
     let body_map = dense_body_map(program.bodies.len(), reachable)?;
     let (strings, string_map) = canonical_strings(program, reachable)?;
 
+    let lowering = Lowering {
+        program,
+        body_map: &body_map,
+        string_map: &string_map,
+    };
     let mut bodies = reserved(reachable.len())?;
     for old in reachable {
         let source = reachable_body(program, *old)?;
@@ -257,7 +267,7 @@ fn encode_program(
                 body: owned(&source.name)?,
             });
         }
-        let code = lower_body(program, &body_map, &string_map, source)?;
+        let code = lowering.body(source)?;
         let signature = signatures.get_mut(*old).and_then(Option::take).ok_or(
             BuildError::InvalidCompilerProgram("reachable body has no portable signature"),
         )?;
@@ -290,17 +300,25 @@ fn reserved<T>(capacity: usize) -> Result<Vec<T>, BuildError> {
     Ok(items)
 }
 
-fn uncarried_domain(ty: &Ty) -> Option<&'static str> {
-    let mut pending = vec![ty];
+fn uncarried_domain(ty: &Ty) -> Result<Option<&'static str>, BuildError> {
+    let mut pending = reserved(1)?;
+    pending.push(ty);
     while let Some(ty) = pending.pop() {
         match ty {
-            Ty::Fixed(kind) => return Some(kind.name()),
-            Ty::Raw(kind) => return Some(kind.name()),
-            Ty::Bytes => return Some("Bytes"),
-            _ => pending.extend(ty.children()),
+            Ty::Fixed(kind) => return Ok(Some(kind.name())),
+            Ty::Raw(kind) => return Ok(Some(kind.name())),
+            Ty::Bytes => return Ok(Some("Bytes")),
+            _ => {
+                for child in ty.children() {
+                    pending
+                        .try_reserve(1)
+                        .map_err(|_| BuildError::AllocationFailed)?;
+                    pending.push(child);
+                }
+            }
         }
     }
-    None
+    Ok(None)
 }
 
 fn owned(source: &str) -> Result<String, BuildError> {
@@ -429,24 +447,146 @@ fn canonical_strings(
     Ok((strings, map))
 }
 
-fn lower_body(
-    program: &Program,
-    body_map: &[Option<u32>],
-    string_map: &[Option<u32>],
-    source: &CompilerBody,
-) -> Result<Vec<Instruction>, BuildError> {
-    let mut code = reserved(source.code.len())?;
-    for (pc, instruction) in source.code.iter().copied().enumerate() {
-        code.push(lower_instruction(
-            program,
-            body_map,
-            string_map,
-            &source.name,
-            pc,
-            instruction,
-        )?);
+impl Lowering<'_> {
+    fn body(&self, source: &CompilerBody) -> Result<Vec<Instruction>, BuildError> {
+        let mut code = reserved(source.code.len())?;
+        for (pc, instruction) in source.code.iter().copied().enumerate() {
+            let site = InstructionSite {
+                body: &source.name,
+                pc,
+            };
+            code.push(self.instruction(site, instruction)?);
+        }
+        Ok(code)
     }
-    Ok(code)
+
+    fn instruction(
+        &self,
+        site: InstructionSite<'_>,
+        instruction: Op,
+    ) -> Result<Instruction, BuildError> {
+        use Instruction as I;
+        if let Some(transfer) = lower_local_transfer(instruction) {
+            return Ok(transfer);
+        }
+        Ok(match instruction {
+            Op::Int(dst, value) => I::Int { dst, value },
+            Op::Bool(dst, value) => I::Bool { dst, value },
+            Op::Str(dst, string) => I::String {
+                dst,
+                string: self
+                    .string_map
+                    .get(string as usize)
+                    .copied()
+                    .flatten()
+                    .ok_or(BuildError::InvalidCompilerProgram(
+                        "used string has no portable index",
+                    ))?,
+            },
+            Op::Unit(dst) => I::Unit { dst },
+            Op::Release(register) => I::Release { register },
+            Op::AddInt(dst, lhs, rhs) => I::AddInt { dst, lhs, rhs },
+            Op::SubInt(dst, lhs, rhs) => I::SubInt { dst, lhs, rhs },
+            Op::MulInt(dst, lhs, rhs) => I::MulInt { dst, lhs, rhs },
+            Op::DivInt(dst, lhs, rhs) => I::DivInt { dst, lhs, rhs },
+            Op::RemInt(dst, lhs, rhs) => I::RemInt { dst, lhs, rhs },
+            Op::AddIntImm(dst, src, value) => I::AddIntImmediate { dst, src, value },
+            Op::SubIntImm(dst, src, value) => I::SubIntImmediate { dst, src, value },
+            Op::MulIntImm(dst, src, value) => I::MulIntImmediate { dst, src, value },
+            Op::DivIntImm(dst, src, value) => I::DivIntImmediate { dst, src, value },
+            Op::RemIntImm(dst, src, value) => I::RemIntImmediate { dst, src, value },
+            Op::NegInt(dst, src) => I::NegateInt { dst, src },
+            Op::Not(dst, src) => I::Not { dst, src },
+            Op::Eq(dst, lhs, rhs) => I::Equal { dst, lhs, rhs },
+            Op::Ne(dst, lhs, rhs) => I::NotEqual { dst, lhs, rhs },
+            Op::Lt(dst, lhs, rhs) => I::Less { dst, lhs, rhs },
+            Op::Le(dst, lhs, rhs) => I::LessEqual { dst, lhs, rhs },
+            Op::Gt(dst, lhs, rhs) => I::Greater { dst, lhs, rhs },
+            Op::Ge(dst, lhs, rhs) => I::GreaterEqual { dst, lhs, rhs },
+            Op::Jump(target) => I::Jump { target },
+            Op::JumpIfFalse(condition, target) => I::JumpIfFalse { condition, target },
+            Op::JumpIfTrue(condition, target) => I::JumpIfTrue { condition, target },
+            Op::Call(dst, callee, arguments, count, writebacks) => {
+                if !self
+                    .program
+                    .writebacks
+                    .get(writebacks as usize)
+                    .is_some_and(Vec::is_empty)
+                {
+                    return unsupported(site, "call with inout writeback");
+                }
+                let callee = self.callee(site, callee)?;
+                I::Call {
+                    dst,
+                    callee,
+                    arguments,
+                    count,
+                }
+            }
+            Op::Return(src) => I::Return { src },
+            Op::Cleanup(_, cleanup)
+                if self
+                    .program
+                    .cleanups
+                    .get(cleanup as usize)
+                    .is_some_and(|plan| plan.entries.is_empty() && plan.vacancies.is_empty()) =>
+            {
+                I::Nop
+            }
+            // The image has no terminator for it; the `Never` call before it never returns.
+            Op::Unreachable => I::Nop,
+            Op::Panic(src) => I::Call {
+                dst: src,
+                callee: Callee::Builtin(Builtin::Panic),
+                arguments: src,
+                count: 1,
+            },
+            unsupported_instruction => {
+                return unsupported(site, instruction_name(unsupported_instruction));
+            }
+        })
+    }
+
+    fn callee(
+        &self,
+        site: InstructionSite<'_>,
+        callee: CompilerCallee,
+    ) -> Result<Callee, BuildError> {
+        match callee {
+            CompilerCallee::Fn(function) => {
+                let called = self.program.fns.get(function.0 as usize).copied().ok_or(
+                    BuildError::InvalidCompilerProgram("called function is out of bounds"),
+                )?;
+                Ok(Callee::Body(mapped_body(self.body_map, called)?))
+            }
+            CompilerCallee::Dictionary(_) => {
+                unsupported(site, "dictionary call outside portable v1")
+            }
+            CompilerCallee::Builtin(builtin) => match self
+                .program
+                .builtins
+                .get(builtin.0 as usize)
+                .map(|builtin| &builtin.kind)
+            {
+                Some(CompilerBuiltin::Print) => Ok(Callee::Builtin(Builtin::Print)),
+                Some(CompilerBuiltin::IoEprint) => Ok(Callee::Builtin(Builtin::Eprint)),
+                Some(CompilerBuiltin::Panic) => Ok(Callee::Builtin(Builtin::Panic)),
+                Some(_) => unsupported(site, "builtin outside the portable runtime"),
+                None => Err(BuildError::InvalidCompilerProgram(
+                    "called builtin is out of bounds",
+                )),
+            },
+            _ => unsupported(site, "indirect or aggregate call"),
+        }
+    }
+}
+
+fn unsupported<T>(site: InstructionSite<'_>, instruction: &'static str) -> Result<T, BuildError> {
+    Err(BuildError::UnsupportedInstruction {
+        body: owned(site.body)?,
+        pc: site.pc,
+        instruction,
+    })
 }
 
 fn mapped_body(map: &[Option<u32>], body: BodyId) -> Result<u32, BuildError> {
@@ -466,89 +606,6 @@ fn portable_value_type(ty: &Ty) -> Option<ValueType> {
         ty if ty.is_unit() => Some(ValueType::Unit),
         _ => None,
     }
-}
-
-fn lower_instruction(
-    program: &Program,
-    body_map: &[Option<u32>],
-    string_map: &[Option<u32>],
-    body: &str,
-    pc: usize,
-    instruction: Op,
-) -> Result<Instruction, BuildError> {
-    use Instruction as I;
-    if let Some(transfer) = lower_local_transfer(instruction) {
-        return Ok(transfer);
-    }
-    Ok(match instruction {
-        Op::Int(dst, value) => I::Int { dst, value },
-        Op::Bool(dst, value) => I::Bool { dst, value },
-        Op::Str(dst, string) => I::String {
-            dst,
-            string: string_map.get(string as usize).copied().flatten().ok_or(
-                BuildError::InvalidCompilerProgram("used string has no portable index"),
-            )?,
-        },
-        Op::Unit(dst) => I::Unit { dst },
-        Op::Release(register) => I::Release { register },
-        Op::AddInt(dst, lhs, rhs) => I::AddInt { dst, lhs, rhs },
-        Op::SubInt(dst, lhs, rhs) => I::SubInt { dst, lhs, rhs },
-        Op::MulInt(dst, lhs, rhs) => I::MulInt { dst, lhs, rhs },
-        Op::DivInt(dst, lhs, rhs) => I::DivInt { dst, lhs, rhs },
-        Op::RemInt(dst, lhs, rhs) => I::RemInt { dst, lhs, rhs },
-        Op::AddIntImm(dst, src, value) => I::AddIntImmediate { dst, src, value },
-        Op::SubIntImm(dst, src, value) => I::SubIntImmediate { dst, src, value },
-        Op::MulIntImm(dst, src, value) => I::MulIntImmediate { dst, src, value },
-        Op::DivIntImm(dst, src, value) => I::DivIntImmediate { dst, src, value },
-        Op::RemIntImm(dst, src, value) => I::RemIntImmediate { dst, src, value },
-        Op::NegInt(dst, src) => I::NegateInt { dst, src },
-        Op::Not(dst, src) => I::Not { dst, src },
-        Op::Eq(dst, lhs, rhs) => I::Equal { dst, lhs, rhs },
-        Op::Ne(dst, lhs, rhs) => I::NotEqual { dst, lhs, rhs },
-        Op::Lt(dst, lhs, rhs) => I::Less { dst, lhs, rhs },
-        Op::Le(dst, lhs, rhs) => I::LessEqual { dst, lhs, rhs },
-        Op::Gt(dst, lhs, rhs) => I::Greater { dst, lhs, rhs },
-        Op::Ge(dst, lhs, rhs) => I::GreaterEqual { dst, lhs, rhs },
-        Op::Jump(target) => I::Jump { target },
-        Op::JumpIfFalse(condition, target) => I::JumpIfFalse { condition, target },
-        Op::JumpIfTrue(condition, target) => I::JumpIfTrue { condition, target },
-        Op::Call(dst, callee, arguments, count, writebacks) => {
-            if !program
-                .writebacks
-                .get(writebacks as usize)
-                .is_some_and(Vec::is_empty)
-            {
-                return unsupported(body, pc, "call with inout writeback");
-            }
-            let callee = lower_callee(program, body_map, body, pc, callee)?;
-            I::Call {
-                dst,
-                callee,
-                arguments,
-                count,
-            }
-        }
-        Op::Return(src) => I::Return { src },
-        Op::Cleanup(_, cleanup)
-            if program
-                .cleanups
-                .get(cleanup as usize)
-                .is_some_and(|plan| plan.entries.is_empty() && plan.vacancies.is_empty()) =>
-        {
-            I::Nop
-        }
-        // The image has no terminator for it; the `Never` call before it never returns.
-        Op::Unreachable => I::Nop,
-        Op::Panic(src) => I::Call {
-            dst: src,
-            callee: Callee::Builtin(Builtin::Panic),
-            arguments: src,
-            count: 1,
-        },
-        unsupported_instruction => {
-            return unsupported(body, pc, instruction_name(unsupported_instruction));
-        }
-    })
 }
 
 fn lower_local_transfer(instruction: Op) -> Option<Instruction> {
@@ -576,48 +633,6 @@ fn lower_local_transfer(instruction: Op) -> Option<Instruction> {
         OperandMode::Borrow if borrow_copies => Some(Instruction::Copy { dst, src }),
         OperandMode::Move => Some(Instruction::Move { dst, src }),
         OperandMode::Borrow => None,
-    }
-}
-
-fn unsupported<T>(body: &str, pc: usize, instruction: &'static str) -> Result<T, BuildError> {
-    Err(BuildError::UnsupportedInstruction {
-        body: owned(body)?,
-        pc,
-        instruction,
-    })
-}
-
-fn lower_callee(
-    program: &Program,
-    body_map: &[Option<u32>],
-    body: &str,
-    pc: usize,
-    callee: CompilerCallee,
-) -> Result<Callee, BuildError> {
-    match callee {
-        CompilerCallee::Fn(function) => {
-            let called = program.fns.get(function.0 as usize).copied().ok_or(
-                BuildError::InvalidCompilerProgram("called function is out of bounds"),
-            )?;
-            Ok(Callee::Body(mapped_body(body_map, called)?))
-        }
-        CompilerCallee::Dictionary(_) => {
-            unsupported(body, pc, "dictionary call outside portable v1")
-        }
-        CompilerCallee::Builtin(builtin) => match program
-            .builtins
-            .get(builtin.0 as usize)
-            .map(|builtin| &builtin.kind)
-        {
-            Some(CompilerBuiltin::Print) => Ok(Callee::Builtin(Builtin::Print)),
-            Some(CompilerBuiltin::IoEprint) => Ok(Callee::Builtin(Builtin::Eprint)),
-            Some(CompilerBuiltin::Panic) => Ok(Callee::Builtin(Builtin::Panic)),
-            Some(_) => unsupported(body, pc, "builtin outside the portable runtime"),
-            None => Err(BuildError::InvalidCompilerProgram(
-                "called builtin is out of bounds",
-            )),
-        },
-        _ => unsupported(body, pc, "indirect or aggregate call"),
     }
 }
 
