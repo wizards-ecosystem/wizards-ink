@@ -12,7 +12,8 @@ four crate names on crates.io are `0.0.0` placeholders that install nothing
 
 If you have repository access, build the compiler from source:
 
-1. Install Git and [rustup](https://rustup.rs/). The checked-in `rust-toolchain.toml` selects the
+1. Install Git and [rustup](https://rustup.rs/). On Windows, read step 2 before you run the rustup
+   installer, because it asks about the linker. The checked-in `rust-toolchain.toml` selects the
    exact Rust version when you run Cargo inside the checkout. On Windows, choose a
    shallow checkout path; [contributor setup](../../project/contributing/#getting-set-up)
    explains Git's long-path option.

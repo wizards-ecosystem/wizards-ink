@@ -38,7 +38,8 @@ Access to the private repository is required until the
 [public-preview gate](docs/launch/readiness.md#gate-2-public-preview).
 Install [rustup](https://rustup.rs/); the checked-in
 [rust-toolchain.toml](rust-toolchain.toml) selects the compiler and components.
-You also need Git and a system linker. On each system, the linker comes from:
+You also need Git and a system linker. Read your system's line before you run the rustup
+installer, because on Windows it asks about the linker. On each system, the linker comes from:
 
 - **Linux:** `cc` from your distribution's `build-essential` or `gcc` package. Without it,
   `cargo build --locked` stops with ``error: linker `cc` not found``; install it and run the
