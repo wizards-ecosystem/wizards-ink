@@ -157,3 +157,83 @@ x == { x.n = 1\nreturn false } }",
         }
     }
 }
+
+#[test]
+fn a_mutating_loop_cannot_reach_a_place_a_call_or_comparison_holds() {
+    let declarations = "resource Meter { n: Int }
+fn close(m: Meter) {
+match m {
+Meter(n: _) => {}
+}
+}
+fn poke(m: inout Meter) {}
+fn look(ms: read List<Meter>, n: Int) -> Int { n }
+struct Pair { left: List<Meter>, right: List<Meter> }
+fn borrow<T>(x: inout T) {}
+fn identity<T>(x: T) -> T { x }
+";
+    for (body, refused) in [
+        (
+            "fn run(value: List<Meter>) -> List<Meter> { var ms = value
+let _ = look(ms, {
+for inout m in &ms {
+poke(&m)
+}
+0
+})
+ms
+}",
+            true,
+        ),
+        (
+            "fn run(value: Pair) -> Pair { var p = value
+let _ = look(p.left, {
+for inout m in &p.right {
+poke(&m)
+}
+0
+})
+p
+}",
+            false,
+        ),
+        (
+            "fn run<T: Eq>(value: List<T>) -> Bool { var xs = value
+xs == {
+for inout x in &xs {
+borrow(&x)
+}
+identity([])
+}
+}",
+            true,
+        ),
+    ] {
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source(
+                "main",
+                "main.wzi",
+                format!(
+                    "{declarations}{body}
+fn main() {{}}
+"
+                ),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let codes = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>();
+        let expected: &[&str] = if refused {
+            &["resource-borrow-conflict"]
+        } else {
+            &[]
+        };
+        assert_eq!(codes, expected, "{body}");
+    }
+}

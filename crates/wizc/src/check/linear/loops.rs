@@ -106,10 +106,15 @@ impl<'budget> Walk<'budget> {
         let (header, entry) = match kind {
             ast::LoopKind::Iter {
                 inout, iterable, ..
-            } => (
-                Some((*iterable, if *inout { Use::Borrow } else { Use::Value })),
-                None,
-            ),
+            } => {
+                if *inout {
+                    self.check_comparison_mutation(*iterable)?;
+                }
+                (
+                    Some((*iterable, if *inout { Use::Borrow } else { Use::Value })),
+                    None,
+                )
+            }
             ast::LoopKind::While { condition, .. } => (
                 Some((*condition, Use::Value)),
                 Some(self.state.copy_in(self.budget)?),
