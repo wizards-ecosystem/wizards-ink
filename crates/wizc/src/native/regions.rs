@@ -7,17 +7,12 @@ use crate::vm::code::{
 use super::dataflow::{kills, op_successors, unique_reaching_assignment};
 use super::eligibility::path_is_empty;
 
-pub(super) fn native_cycle_entries(body: &Body, supported: &[bool]) -> Vec<bool> {
-    let cycle: Vec<_> = (0..supported.len())
-        .map(|start| {
-            supported[start] && on_cycle(body, start, |pc| supported.get(pc) == Some(&true))
-        })
+pub(super) fn native_cycle_entries(body: &Body, native: &[bool]) -> Vec<bool> {
+    let cycle: Vec<_> = (0..native.len())
+        .map(|start| native[start] && on_cycle(body, start, |pc| native.get(pc) == Some(&true)))
         .collect();
-    let mut entries = vec![false; supported.len()];
-    for (pc, &is_supported) in supported.iter().enumerate() {
-        if !is_supported {
-            continue;
-        }
+    let mut entries = vec![false; native.len()];
+    for pc in (0..native.len()).filter(|&pc| native[pc]) {
         for successor in op_successors(body, pc) {
             if successor <= pc && cycle.get(successor) == Some(&true) {
                 entries[successor] = true;
@@ -53,10 +48,7 @@ pub(super) fn native_computation_entries(
         .iter()
         .enumerate()
         .map(|(pc, op)| {
-            reachable[pc]
-                && native[pc]
-                && pc >= capture_prefix
-                && !staging_op(body, program, pc, *op)
+            reachable[pc] && native[pc] && pc >= capture_prefix && !setup_op(body, program, pc, *op)
         })
         .collect();
     let mut work: Vec<_> = (0..body.code.len()).filter(|pc| computation[*pc]).collect();
@@ -232,7 +224,7 @@ fn reachable_instructions(successors: &[Vec<usize>]) -> Vec<bool> {
     reachable
 }
 
-fn staging_op(body: &Body, program: &Program, pc: usize, op: Op) -> bool {
+fn setup_op(body: &Body, program: &Program, pc: usize, op: Op) -> bool {
     match op {
         Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
             call_only_stages(body, program, pc, callee, start, count)

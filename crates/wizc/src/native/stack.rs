@@ -9,7 +9,7 @@ thread_local! {
 }
 
 /// The lowest address the stack holding `here` may use, `None` off the thread's own stack.
-pub(super) fn stack_low_below(here: usize) -> Option<usize> {
+pub(super) fn low_bound(here: usize) -> Option<usize> {
     let (low, high) = BOUNDS.with(|bounds| *bounds.get_or_init(query))?;
     (low < here && here <= high).then_some(low)
 }

@@ -25,7 +25,7 @@ use super::registers::{NativeRegisters, native_regs};
 use super::sign::{RangeGuards, SignFacts};
 use super::{
     EXIT_PC, EXIT_STATUS, EXIT_TRAP, HELPER_SUCCESS, NativeTrapKind, STATUS_FINISHED,
-    STATUS_VM_FALLBACK, ScalarKind,
+    STATUS_VM_FALLBACK, ScalarType,
 };
 use arithmetic::emit_arithmetic_op;
 use collections::{emit_cleanup, emit_release_register};
@@ -57,7 +57,7 @@ pub(super) struct EmitContext<'regs> {
     pub(super) direct_parameter_kinds: &'regs [Vec<DirectParameterKind>],
     pub(super) tree_results: &'regs [bool],
     pub(super) guarded_returns: &'regs [Vec<DirectGuardedReturn>],
-    pub(super) kinds: &'regs [Option<ScalarKind>],
+    pub(super) kinds: &'regs [Option<ScalarType>],
     pub(super) spill_at: &'regs [Vec<bool>],
     pub(super) fused_structs: &'regs [Option<FusedStruct>],
     pub(super) fused_pairs: &'regs [Option<FusedAggregatePair>],
@@ -194,11 +194,11 @@ pub(super) fn store_exit(
         .store(MemFlagsData::trusted(), value, exit, offset);
 }
 
-pub(super) fn initialized_offset(reg: Reg) -> i32 {
-    register_offset(reg) + size_of::<i64>() as i32
+pub(super) fn tag_offset(reg: Reg) -> i32 {
+    value_offset(reg) + size_of::<i64>() as i32
 }
 
-pub(super) fn register_offset(reg: Reg) -> i32 {
+pub(super) fn value_offset(reg: Reg) -> i32 {
     i32::try_from(i64::from(reg) * size_of::<i64>() as i64 * 2)
         .expect("a body register offset fits i32")
 }
@@ -216,20 +216,20 @@ fn emit_value_op(
         ..
     } = context;
     match op {
-        Op::Int(dst, value) => store_constant(builder, regs, dst, value, ScalarKind::Int),
+        Op::Int(dst, value) => store_constant(builder, regs, dst, value, ScalarType::Int),
         Op::Float(dst, value) => {
             store_constant(
                 builder,
                 regs,
                 dst,
                 value.to_bits() as i64,
-                ScalarKind::Float,
+                ScalarType::Float,
             );
         }
         Op::Bool(dst, value) => {
-            store_constant(builder, regs, dst, i64::from(value), ScalarKind::Bool);
+            store_constant(builder, regs, dst, i64::from(value), ScalarType::Bool);
         }
-        Op::Unit(dst) => store_constant(builder, regs, dst, 0, ScalarKind::Unit),
+        Op::Unit(dst) => store_constant(builder, regs, dst, 0, ScalarType::Unit),
         Op::Number(dst, index) => {
             let number = native_number(program, index)
                 .ok_or_else(|| format!("native Number {index} is not a machine word"))?;
@@ -323,7 +323,7 @@ fn store_constant(
     regs: &NativeRegisters,
     reg: Reg,
     value: i64,
-    kind: ScalarKind,
+    kind: ScalarType,
 ) {
     let value = builder.ins().iconst(types::I64, value);
     store_reg(builder, regs, reg, value, kind);
@@ -354,7 +354,7 @@ fn store_reg(
     regs: &NativeRegisters,
     reg: Reg,
     value: Value,
-    kind: ScalarKind,
+    kind: ScalarType,
 ) {
     let tag = builder.ins().iconst(types::I64, kind.tag());
     regs.set(builder, reg, value, tag);
@@ -418,7 +418,7 @@ fn store_condition(
     value: Value,
 ) {
     let value = builder.ins().uextend(types::I64, value);
-    store_reg(builder, regs, reg, value, ScalarKind::Bool);
+    store_reg(builder, regs, reg, value, ScalarType::Bool);
 }
 
 /// Terminal traps publish owners and operands of their active cleanup plan.
@@ -456,5 +456,5 @@ fn store_float(builder: &mut FunctionBuilder<'_>, regs: &NativeRegisters, reg: R
     let bits = builder
         .ins()
         .bitcast(types::I64, MemFlagsData::new(), value);
-    store_reg(builder, regs, reg, bits, ScalarKind::Float);
+    store_reg(builder, regs, reg, bits, ScalarType::Float);
 }

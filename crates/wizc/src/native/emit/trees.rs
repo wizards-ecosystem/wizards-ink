@@ -15,7 +15,7 @@ use crate::native::state::{
     TREE_FIELDS, TREE_SCHEMA_ID, TREE_SCHEMA_NESTED, TREE_SCHEMA_SCALAR_FIELDS, TREE_SCHEMA_TAG,
     TREE_SCHEMA_VARIANT, TREE_SCHEMAS,
 };
-use crate::native::{SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, ScalarKind};
+use crate::native::{SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, ScalarType};
 use crate::vm::code::{BodyId, Callee, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
 use super::collections::resize_integer;
@@ -72,8 +72,8 @@ pub(super) fn emit_tree_project(
     field: u32,
 ) {
     let handle = context.regs.value(builder, src);
-    let result_kind = context.body.scalar_results[pc].map(ScalarKind::from);
-    let projected_tag = result_kind.map_or(SLOT_TREE_OBJECT, ScalarKind::tag);
+    let result_kind = context.body.scalar_results[pc];
+    let projected_tag = result_kind.map_or(SLOT_TREE_OBJECT, ScalarType::tag);
     if field != 0 || result_kind.is_some() {
         let field_pointer =
             tree_field_pointer(builder, context.state, context.tree_fields, handle, field);
@@ -344,7 +344,7 @@ pub(in crate::native) fn direct_scalar_kind_at(
     context: EmitContext<'_>,
     mut before: usize,
     mut reg: Reg,
-) -> Option<ScalarKind> {
+) -> Option<ScalarType> {
     for _ in 0..context.body.code.len().max(1) {
         // A cell register holds the cell; the scalar kind is its content's.
         if context.body.cells.contains(&reg) {
@@ -357,16 +357,12 @@ pub(in crate::native) fn direct_scalar_kind_at(
         }
         let (pc, op) = unique_reaching_assignment(context.body, context.program, before, reg)?;
         if let Some(kind) = context.body.scalar_results.get(pc).copied().flatten() {
-            return Some(kind.into());
+            return Some(kind);
         }
         match op {
             Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => {
                 let body = context.program.call_body(context.body, pc, callee)?;
-                return context
-                    .program
-                    .body(body)
-                    .result_scalar
-                    .map(ScalarKind::from);
+                return context.program.body(body).result_scalar;
             }
             Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
                 before = pc;
@@ -447,7 +443,7 @@ pub(super) fn emit_tree_is_variant(
     let handle = context.regs.value(builder, src);
     let matches = emit_tree_variant_match(builder, context, handle, id, variant);
     let matches = builder.ins().uextend(types::I64, matches);
-    store_reg(builder, context.regs, dst, matches, ScalarKind::Bool);
+    store_reg(builder, context.regs, dst, matches, ScalarType::Bool);
 }
 
 fn tree_schema_pointer(builder: &mut FunctionBuilder<'_>, state: Value, handle: Value) -> Value {

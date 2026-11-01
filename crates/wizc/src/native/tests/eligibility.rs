@@ -130,7 +130,7 @@ fn flat_moving_seating_preserves_self_owners_and_clears_distinct_sources() {
                 }];
                 body.scalar.fill(scalar);
                 let body = &program.bodies[0];
-                let states = preserved_registers(body, &program);
+                let states = owning_registers(body, &program);
                 let expected = if scalar {
                     [false, false]
                 } else if dst == 0 {
@@ -171,7 +171,7 @@ fn producer_results_are_seated_after_their_overlapping_inputs() {
             };
             2
         ];
-        let states = preserved_registers(&program.bodies[0], &program);
+        let states = owning_registers(&program.bodies[0], &program);
         assert_eq!(states[1], [true, other_kept], "{op:?}");
     }
 }
@@ -190,7 +190,7 @@ fn copied_owners_and_borrowed_values_have_distinct_preservation() {
             mode: ParamMode::ByValue,
             ownership: OwnershipClass::Counted,
         }];
-        let states = preserved_registers(&program.bodies[0], &program);
+        let states = owning_registers(&program.bodies[0], &program);
         assert_eq!(states[1], expected, "{mode:?}");
     }
 }

@@ -9,7 +9,6 @@ use crate::interp::value::{
 use crate::vm::code::{BodyId, Reg, ScalarType};
 
 use super::NativeValue;
-use super::helpers::native_value;
 
 #[derive(Clone)]
 pub(super) struct ScalarClosurePlan {
@@ -43,7 +42,7 @@ impl NativeScalarClosure {
                 .captures
                 .iter()
                 .copied()
-                .map(|value| Capture::Snapshot(native_value(value)))
+                .map(|value| Capture::Snapshot(NativeValue::into_guest(value)))
                 .collect(),
         }))
     }
@@ -61,7 +60,7 @@ impl NativeTaskState {
     fn result(self) -> TaskResult {
         match self {
             Self::Running(id) => TaskResult::Running(id),
-            Self::Done(value) => TaskResult::Done(native_value(value)),
+            Self::Done(value) => TaskResult::Done(NativeValue::into_guest(value)),
             Self::Cancelled => TaskResult::Cancelled,
             Self::Exited => TaskResult::Exited,
         }

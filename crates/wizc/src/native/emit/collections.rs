@@ -13,7 +13,7 @@ use crate::native::{
     SLOT_PACKED_BORROWED, SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
     SLOT_SHARED_PACKED_BORROWED, SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT,
-    SLOT_UNINIT, STATUS_GUARD_FAILED, ScalarKind,
+    SLOT_UNINIT, STATUS_GUARD_FAILED, ScalarType,
 };
 use crate::vm::code::Reg;
 
@@ -26,7 +26,7 @@ struct BorrowClasses {
     int_list: Value,
     shared_int_list: Value,
     int_map: Value,
-    shared_map: Value,
+    shared_int_map: Value,
     packed: Value,
     shared_packed: Value,
     tree: Value,
@@ -58,7 +58,7 @@ pub(super) fn emit_clone_object(
     );
 }
 
-pub(super) fn borrow_reg(
+pub(super) fn emit_borrow_reg(
     builder: &mut FunctionBuilder<'_>,
     regs: &NativeRegisters,
     exit: Value,
@@ -151,7 +151,7 @@ pub(super) fn emit_int_list_check(
     let unsupported = builder.ins().icmp_imm_s(IntCC::Equal, supported, 0);
     fallback_if(builder, regs, unsupported, exit, pc);
 
-    if kinds[index as usize] != Some(ScalarKind::Int) {
+    if kinds[index as usize] != Some(ScalarType::Int) {
         let index_tag = regs.tag(builder, index);
         let unsupported = builder
             .ins()
@@ -204,7 +204,7 @@ pub(super) fn emit_int_list_read(
         let value = builder
             .ins()
             .load(types::I64, MemFlagsData::trusted(), element, 0);
-        store_reg(builder, regs, dst, value, ScalarKind::Int);
+        store_reg(builder, regs, dst, value, ScalarType::Int);
         return;
     }
     let slow = builder.create_block();
@@ -220,7 +220,7 @@ pub(super) fn emit_int_list_read(
             .ins()
             .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_BORROWED);
     let borrowed = builder.ins().bor(borrowed, shared_borrowed);
-    let valid = if kinds[index as usize] == Some(ScalarKind::Int) {
+    let valid = if kinds[index as usize] == Some(ScalarType::Int) {
         borrowed
     } else {
         let index_tag = regs.tag(builder, index);
@@ -238,7 +238,7 @@ pub(super) fn emit_int_list_read(
     let value = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), element, 0);
-    store_reg(builder, regs, dst, value, ScalarKind::Int);
+    store_reg(builder, regs, dst, value, ScalarType::Int);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
@@ -310,12 +310,12 @@ pub(super) fn emit_int_list_write(
         .ins()
         .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_OBJECT);
     let mut valid = owned;
-    if kinds[index as usize] != Some(ScalarKind::Int) {
+    if kinds[index as usize] != Some(ScalarType::Int) {
         let index_tag = regs.tag(builder, index);
         let integer = builder.ins().icmp_imm_s(IntCC::Equal, index_tag, SLOT_INT);
         valid = builder.ins().band(valid, integer);
     }
-    if kinds[value as usize] != Some(ScalarKind::Int) {
+    if kinds[value as usize] != Some(ScalarType::Int) {
         let value_tag = regs.tag(builder, value);
         let integer = builder.ins().icmp_imm_s(IntCC::Equal, value_tag, SLOT_INT);
         valid = builder.ins().band(valid, integer);
@@ -435,7 +435,7 @@ pub(super) fn emit_int_list_push(
         kinds,
         ..
     } = context;
-    let value_is_int = kinds[value as usize] == Some(ScalarKind::Int);
+    let value_is_int = kinds[value as usize] == Some(ScalarType::Int);
     let slow = builder.create_block();
     let candidate = builder.create_block();
     let fast = builder.create_block();
@@ -493,7 +493,7 @@ pub(super) fn emit_int_list_push(
     }
     regs.clear(builder, value);
     let zero = builder.ins().iconst(types::I64, 0);
-    store_reg(builder, regs, dst, zero, ScalarKind::Unit);
+    store_reg(builder, regs, dst, zero, ScalarType::Unit);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
@@ -545,7 +545,7 @@ pub(super) fn emit_cleanup(
         emit_release_register(builder, context, pc, drop.slot);
     }
     let zero = builder.ins().iconst(types::I64, 0);
-    store_reg(builder, regs, dst, zero, ScalarKind::Unit);
+    store_reg(builder, regs, dst, zero, ScalarType::Unit);
 }
 
 pub(super) fn emit_release_register(
@@ -654,8 +654,8 @@ fn emit_borrow_source_classes(builder: &mut FunctionBuilder<'_>, tag: Value) -> 
     let int_list = builder.ins().bor(int_list, shared_int_list);
     let object_like = builder.ins().bor(object_like, int_list);
     let int_map = builder.ins().bor(map_object, map_borrowed);
-    let shared_map = builder.ins().bor(shared_map_object, shared_map_borrowed);
-    let int_map = builder.ins().bor(int_map, shared_map);
+    let shared_int_map = builder.ins().bor(shared_map_object, shared_map_borrowed);
+    let int_map = builder.ins().bor(int_map, shared_int_map);
     let object_like = builder.ins().bor(object_like, int_map);
     let packed = builder.ins().bor(packed_object, packed_borrowed);
     let shared_packed = builder
@@ -670,7 +670,7 @@ fn emit_borrow_source_classes(builder: &mut FunctionBuilder<'_>, tag: Value) -> 
         int_list,
         shared_int_list,
         int_map,
-        shared_map,
+        shared_int_map,
         packed,
         shared_packed,
         tree,
@@ -682,7 +682,7 @@ fn emit_borrowed_tag(builder: &mut FunctionBuilder<'_>, classes: BorrowClasses) 
         int_list,
         shared_int_list,
         int_map,
-        shared_map,
+        shared_int_map,
         packed,
         shared_packed,
         tree,
@@ -709,7 +709,7 @@ fn emit_borrowed_tag(builder: &mut FunctionBuilder<'_>, classes: BorrowClasses) 
     let map_borrowed_tag =
         builder
             .ins()
-            .select(shared_map, shared_map_borrowed_tag, map_borrowed_tag);
+            .select(shared_int_map, shared_map_borrowed_tag, map_borrowed_tag);
     let borrowed = builder.ins().select(int_map, map_borrowed_tag, borrowed);
     let packed_borrowed_tag = builder.ins().select(
         shared_packed,
@@ -823,7 +823,7 @@ fn emit_int_map_supported(
     let mut supported = builder
         .ins()
         .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_OBJECT);
-    for (reg, kind) in [(key, ScalarKind::Int), (value, ScalarKind::Int)] {
+    for (reg, kind) in [(key, ScalarType::Int), (value, ScalarType::Int)] {
         if kinds[reg as usize] != Some(kind) {
             let tag = regs.tag(builder, reg);
             let scalar = builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag());

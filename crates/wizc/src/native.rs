@@ -19,7 +19,6 @@ mod stack;
 mod state;
 mod tasks;
 
-pub(super) use helpers::{native_value, scalar_ref};
 pub(super) use objects::{NativeObject, NativePendingHandle, NativeSlot};
 pub(super) use state::NativeState;
 pub(super) use tasks::{NativeScalarTask, NativeTaskStatus};
@@ -38,6 +37,7 @@ use cranelift::prelude::{AbiParam, Configurable, settings};
 use crate::execution::{
     CallDepth, CallableIdentity, ExecutionProfile, FailureSite, ResourceLimit, TaskKey,
 };
+use crate::interp::value::Value as GuestValue;
 use crate::numeric::{FixedInt, FloatKind, IntKind, RawFloat};
 use crate::vm::Program;
 use crate::vm::code::{Body, BodyId, Callee, Op, Reg, ScalarType};
@@ -49,7 +49,7 @@ use compile::{
 use eligibility::{
     DirectParameterAnalysis, DirectParameterKind, call_retains_linear_cleanup,
     direct_body_candidates, direct_parameter_analysis, direct_tree_read_only, native_capture_kinds,
-    native_capture_preloads, op_is_native, regional_kinds, result_kind, scalar_closure_plan,
+    native_capture_preloads, op_is_native, region_register_kinds, result_kind, scalar_closure_plan,
 };
 use fusion::{DirectGuardedReturn, collect_tree_schemas, direct_guarded_returns};
 use helpers::{
@@ -88,7 +88,7 @@ const EXIT_PC: i32 = std::mem::offset_of!(NativeExit, pc) as i32;
 const EXIT_TRAP: i32 = std::mem::offset_of!(NativeExit, trap) as i32;
 const EXIT_FUEL: i32 = std::mem::offset_of!(NativeExit, fuel) as i32;
 const EXIT_STATUS: i32 = std::mem::offset_of!(NativeExit, status) as i32;
-const EXIT_KIND: i32 = std::mem::offset_of!(NativeExit, kind) as i32;
+const EXIT_TAG: i32 = std::mem::offset_of!(NativeExit, tag) as i32;
 const EXIT_TRAP_BODY: i32 = std::mem::offset_of!(NativeExit, trap_body) as i32;
 
 const EXIT_TARGET: i32 = std::mem::offset_of!(NativeExit, target) as i32;
@@ -140,7 +140,7 @@ const IS_VARIANT_HELPER: &str = "wizzy_native_is_variant";
 const RELEASE_HELPER: &str = "wizzy_native_release";
 const CLOSURE_HELPER: &str = "wizzy_native_closure";
 const ITER_LEN_HELPER: &str = "wizzy_native_iter_len";
-const ITER_ELEMENT_HELPER: &str = "wizzy_native_iter_elem";
+const ITER_ELEMENT_HELPER: &str = "wizzy_native_iter_element";
 const TASK_JOIN_HELPER: &str = "wizzy_native_task_join";
 const TREE_CONSTRUCT_HELPER: &str = "wizzy_native_tree_construct";
 const STAGE_CALL_HELPER: &str = "wizzy_native_stage_call";
@@ -156,8 +156,6 @@ const NATIVE_HELPER_HEADROOM: usize = 64 * 1024;
 const NATIVE_MAX_DIRECT_FRAME: usize = 64 * 1024;
 /// A frame's return address, saved frame pointer and alignment beyond what Cranelift reports.
 const NATIVE_FRAME_SETUP: usize = 64;
-
-const STATUS_FINISHED: u32 = 0;
 
 /// Trees come last: the arena keeps their storage.
 const OWNED_TAGS: [i64; 8] = [
@@ -200,6 +198,7 @@ const BORROWED_TAGS: [i64; 7] = [
     SLOT_SHARED_PACKED_BORROWED,
 ];
 
+const STATUS_FINISHED: u32 = 0;
 const STATUS_YIELDED: u32 = 1;
 const STATUS_INVALID_PC: u32 = 2;
 const STATUS_VM_FALLBACK: u32 = 3;
@@ -315,14 +314,37 @@ pub enum NativeValue {
 }
 
 impl NativeValue {
-    fn kind(self) -> ScalarKind {
+    fn kind(self) -> ScalarType {
         match self {
-            Self::Int(_) => ScalarKind::Int,
-            Self::Float(_) => ScalarKind::Float,
-            Self::Fixed(value) => ScalarKind::Fixed(value.kind()),
-            Self::Raw(value) => ScalarKind::Raw(value.kind()),
-            Self::Bool(_) => ScalarKind::Bool,
-            Self::Unit => ScalarKind::Unit,
+            Self::Int(_) => ScalarType::Int,
+            Self::Float(_) => ScalarType::Float,
+            Self::Fixed(value) => ScalarType::Fixed(value.kind()),
+            Self::Raw(value) => ScalarType::Raw(value.kind()),
+            Self::Bool(_) => ScalarType::Bool,
+            Self::Unit => ScalarType::Unit,
+        }
+    }
+
+    pub(crate) fn of_guest(value: &GuestValue) -> Option<Self> {
+        Some(match value {
+            GuestValue::Int(value) => Self::Int(*value),
+            GuestValue::Float(value) => Self::Float(*value),
+            GuestValue::Fixed(value) if value.kind().bits() <= 64 => Self::Fixed(*value),
+            GuestValue::Raw(value) => Self::Raw(*value),
+            GuestValue::Bool(value) => Self::Bool(*value),
+            GuestValue::Unit => Self::Unit,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn into_guest(self) -> GuestValue {
+        match self {
+            Self::Int(value) => GuestValue::Int(value),
+            Self::Float(value) => GuestValue::Float(value),
+            Self::Fixed(value) => GuestValue::Fixed(value),
+            Self::Raw(value) => GuestValue::Raw(value),
+            Self::Bool(value) => GuestValue::Bool(value),
+            Self::Unit => GuestValue::Unit,
         }
     }
 
@@ -346,7 +368,7 @@ struct NativeExit {
     trap: u32,
     fuel: u32,
     status: u32,
-    kind: u32,
+    tag: u32,
     trap_body: u32,
     target: u32,
     dst: u32,
@@ -701,7 +723,7 @@ impl NativeProgram {
         let body_kinds: Vec<_> = program
             .bodies
             .iter()
-            .map(|body| regional_kinds(body, program))
+            .map(|body| region_register_kinds(body, program))
             .collect();
         let closure_plans = scalar_closure_plans(program, &body_kinds);
         let facts = analyze_program(program, &body_kinds, excluded);
@@ -747,8 +769,8 @@ impl NativeProgram {
             .zip(declared.functions)
             .zip(&program.bodies)
             .zip(guard_regions)
-            .map(|(((compiled, function), body), guard_regions)| {
-                compiled
+            .map(|(((prepared, function), body), guard_regions)| {
+                prepared
                     .map(|prepared| finished_body(&module, prepared, function, body, guard_regions))
             })
             .collect();
@@ -793,12 +815,12 @@ impl fmt::Debug for NativeProgram {
 }
 
 struct PreparedBody {
-    kinds: Vec<Option<ScalarKind>>,
+    kinds: Vec<Option<ScalarType>>,
     native: Vec<bool>,
     complete: bool,
     direct: bool,
     closure_complete: bool,
-    captures: Vec<ScalarKind>,
+    captures: Vec<ScalarType>,
     capture_preloads: Vec<(Reg, usize)>,
     entries: Vec<bool>,
 }
@@ -824,17 +846,7 @@ struct DeclaredFunctions {
     machine_stride: usize,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ScalarKind {
-    Int,
-    Float,
-    Fixed(IntKind),
-    Raw(FloatKind),
-    Bool,
-    Unit,
-}
-
-impl ScalarKind {
+impl ScalarType {
     fn tag(self) -> i64 {
         match self {
             Self::Int => SLOT_INT,
@@ -891,19 +903,6 @@ impl ScalarKind {
     }
 }
 
-impl From<ScalarType> for ScalarKind {
-    fn from(value: ScalarType) -> Self {
-        match value {
-            ScalarType::Int => Self::Int,
-            ScalarType::Float => Self::Float,
-            ScalarType::Fixed(kind) => Self::Fixed(kind),
-            ScalarType::Raw(kind) => Self::Raw(kind),
-            ScalarType::Bool => Self::Bool,
-            ScalarType::Unit => Self::Unit,
-        }
-    }
-}
-
 /// The transitions counted on the calling OS thread since the last reset.
 pub fn transitions() -> NativeTransitions {
     TRANSITIONS.get()
@@ -911,7 +910,7 @@ pub fn transitions() -> NativeTransitions {
 
 /// Starts a fresh transition count on the calling OS thread.
 pub fn reset_transitions() {
-    TRANSITIONS.set(NativeTransitions::default());
+    TRANSITIONS.set(NO_TRANSITIONS);
 }
 
 fn count_transition(update: impl FnOnce(&mut NativeTransitions)) {
@@ -949,7 +948,7 @@ fn native_module() -> Result<JITModule, String> {
 
 fn scalar_closure_plans(
     program: &Program,
-    body_kinds: &[Vec<Option<ScalarKind>>],
+    body_kinds: &[Vec<Option<ScalarType>>],
 ) -> Rc<HashMap<(u32, u32), Rc<ScalarClosurePlan>>> {
     Rc::new(
         program
@@ -963,7 +962,7 @@ fn scalar_closure_plans(
 
 fn analyze_program(
     program: &Program,
-    body_kinds: &[Vec<Option<ScalarKind>>],
+    body_kinds: &[Vec<Option<ScalarType>>],
     excluded: &[bool],
 ) -> ProgramFacts {
     let (tree_schemas, tree_schema_tags) = collect_tree_schemas(program, body_kinds);
@@ -995,7 +994,7 @@ fn prepare_body(
     program: &Program,
     index: usize,
     body: &Body,
-    kinds: Vec<Option<ScalarKind>>,
+    kinds: Vec<Option<ScalarType>>,
     direct_bodies: &[bool],
 ) -> Result<(bool, Option<PreparedBody>), String> {
     let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
@@ -1267,7 +1266,7 @@ fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
 
 fn body_closure_plans<'program>(
     outer: &'program Body,
-    kinds: &'program [Option<ScalarKind>],
+    kinds: &'program [Option<ScalarType>],
     program: &'program Program,
 ) -> impl Iterator<Item = ((u32, u32), Rc<ScalarClosurePlan>)> + use<'program> {
     outer

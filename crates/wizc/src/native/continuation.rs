@@ -9,7 +9,7 @@ use super::objects::{
     NativeCallFrame, NativeCaller, NativeContinuation, NativeContinuationFrame, NativeObject,
     NativePendingHandle, NativeSlot, NativeSpawn, NativeSpawnDestination, NativeStartedTask,
 };
-use super::state::{NativeState, owned_tag};
+use super::state::{NativeState, is_owned_tag};
 use super::tasks::NativeScalarTask;
 use super::{
     CompiledBody, HELPER_FALLBACK, HELPER_SUCCESS, NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit,
@@ -19,7 +19,7 @@ use super::{
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
     SLOT_SHARED_PACKED_BORROWED, SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT,
     SLOT_UNINIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF,
-    STATUS_INVALID_PC, STATUS_SPAWN, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarKind,
+    STATUS_INVALID_PC, STATUS_SPAWN, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarType,
     count_transition, direct_stack_floor, stack,
 };
 
@@ -58,7 +58,7 @@ impl NativeProgram {
             let exit = if let Some((value, tag)) = state.summary.take() {
                 NativeExit {
                     value,
-                    kind: tag as u32,
+                    tag: tag as u32,
                     fuel: remaining,
                     ..NativeExit::default()
                 }
@@ -143,8 +143,7 @@ impl NativeProgram {
         );
         let here = 0_u8;
         let here = std::hint::black_box(&raw const here) as usize;
-        state.stack_floor =
-            direct_stack_floor(here, stack::stack_low_below(here), self.stack_reserve);
+        state.stack_floor = direct_stack_floor(here, stack::low_bound(here), self.stack_reserve);
         state.machine_base = windows.as_mut_ptr();
         // SAFETY: JIT-only. One past this compiled entry's borrowed window buffer.
         state.machine_end = unsafe { state.machine_base.add(windows.len()) };
@@ -210,13 +209,13 @@ impl NativeProgram {
                 active.0, exit.trap
             ));
         }
-        if i64::from(exit.kind) == SLOT_UNINIT || i64::from(exit.kind) == SLOT_OPAQUE {
+        if i64::from(exit.tag) == SLOT_UNINIT || i64::from(exit.tag) == SLOT_OPAQUE {
             return Ok(Some(NativeChunk::VmFallback));
         }
-        if state.finish_call(exit.value, i64::from(exit.kind), depth) {
+        if state.finish_call(exit.value, i64::from(exit.tag), depth) {
             return Ok(None);
         }
-        let Some(kind) = ScalarKind::from_tag(i64::from(exit.kind)) else {
+        let Some(kind) = ScalarType::from_tag(i64::from(exit.tag)) else {
             return Ok(Some(NativeChunk::VmFallback));
         };
         if compiled.result.is_some_and(|expected| expected != kind) {
@@ -288,7 +287,7 @@ impl NativeState {
         self.body = BodyId(exit.target);
         self.pc = 0;
         self.summary =
-            (exit.kind != SLOT_UNINIT as u32).then_some((exit.value, i64::from(exit.kind)));
+            (exit.tag != SLOT_UNINIT as u32).then_some((exit.value, i64::from(exit.tag)));
     }
 
     pub(super) fn finish_call(
@@ -361,7 +360,7 @@ impl NativeState {
         self.summary = None;
     }
 
-    pub(crate) fn started_tasks(&self) -> bool {
+    pub(crate) fn has_started_tasks(&self) -> bool {
         !self.started.is_empty()
     }
 
@@ -427,11 +426,11 @@ impl NativeState {
         let dst = destination.register;
         if self.materialize_elided_allocations || destination.result_scalar.is_none() {
             let handle = Heap::new(RefCell::new(TaskResult::Cancelled));
-            self.write_object(dst, GuestValue::Task(handle.clone()));
+            self.write_guest(dst, GuestValue::Task(handle.clone()));
             NativePendingHandle::Heap(handle)
         } else {
             let handle = NativeScalarTask::new(self.task_arena());
-            self.write_native_object(dst, NativeObject::ScalarTask(handle.clone()));
+            self.write_object(dst, NativeObject::ScalarTask(handle.clone()));
             NativePendingHandle::Compact(handle)
         }
     }
@@ -471,7 +470,7 @@ impl NativeState {
         let mut owners = HashMap::new();
         for (frame, (_, _, _, _, registers)) in windows.iter().enumerate() {
             for (reg, slot) in registers.as_chunks::<2>().0.iter().enumerate() {
-                if owned_tag(slot[1]) {
+                if is_owned_tag(slot[1]) {
                     owners
                         .entry((slot[1], slot[0]))
                         .or_insert((frame, reg as Reg));

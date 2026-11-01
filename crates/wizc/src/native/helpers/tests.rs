@@ -65,7 +65,7 @@ pub(super) fn take_value(state: &mut NativeState, reg: Reg) -> String {
 
 /// Leaves `reg` naming an object slot that no longer holds its object.
 pub(super) fn stale(state: &mut NativeState, reg: Reg) {
-    state.write_object(reg, GuestValue::Unit);
+    state.write_guest(reg, GuestValue::Unit);
     let at = reg as usize * 2;
     let slot = [state.registers[at], state.registers[at + 1]];
     drop(state.take_owned(reg));

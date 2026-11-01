@@ -49,7 +49,7 @@ fn borrow_owner_does_not_confuse_object_and_tree_handles() {
     for slot in state.registers.as_chunks_mut::<2>().0.iter_mut() {
         slot[1] = SLOT_UNINIT;
     }
-    state.write_native_object(
+    state.write_object(
         0,
         NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Unit]))),
     );
@@ -113,7 +113,7 @@ fn joining_a_compact_task_consumes_its_handle() {
     state.materialize_elided_allocations = false;
     let task = NativeScalarTask::new(state.task_arena());
     task.set_done(NativeValue::Int(42));
-    state.write_native_object(0, NativeObject::ScalarTask(task));
+    state.write_object(0, NativeObject::ScalarTask(task));
     let state_ptr = std::ptr::from_mut(&mut state);
 
     // SAFETY: `state_ptr` comes from the live state borrowed exclusively
@@ -258,7 +258,7 @@ fn unsupported_spawn_keeps_the_source_owner() {
 #[test]
 fn cloning_a_suspended_borrow_retags_the_saved_owner() {
     let mut state = materialized_tree_state();
-    state.write_native_object(
+    state.write_object(
         0,
         NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
     );
@@ -386,7 +386,7 @@ fn tree_fallback_preserves_an_unimportable_guest_field() {
         schema_tags,
         &pool,
     );
-    state.write_native_object(
+    state.write_object(
         0,
         NativeObject::Guest(GuestValue::Struct {
             id: StructId(77),
@@ -651,7 +651,7 @@ fn borrowing_a_packed_aggregate_does_not_steal_its_owner() {
     let mut state = native
         .start_region(BodyId(0))
         .expect("start native borrow region");
-    state.write_owned(
+    state.write_owned_packed(
         0,
         GuestValue::Struct {
             id: StructId(77),

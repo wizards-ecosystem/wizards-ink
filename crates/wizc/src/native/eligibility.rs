@@ -6,7 +6,7 @@ use crate::vm::code::{
     Root, local_operand, local_place, operand,
 };
 
-use super::ScalarKind;
+use super::ScalarType;
 use super::aggregates::{PackedKind, TreeSchema};
 use super::dataflow::{
     entry_reaches_without_write, forward, kills, op_successors, reaching_writes,
@@ -20,7 +20,7 @@ use super::tasks::{ScalarCapture, ScalarClosurePlan};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DirectParameterKind {
-    Scalar(ScalarKind),
+    Scalar(ScalarType),
     Tree,
     Tagged,
 }
@@ -38,7 +38,7 @@ struct TreeFacts<'facts> {
     results: &'facts [bool],
 }
 
-pub(super) fn result_kind(body: &Body, kinds: &[Option<ScalarKind>]) -> Option<ScalarKind> {
+pub(super) fn result_kind(body: &Body, kinds: &[Option<ScalarType>]) -> Option<ScalarType> {
     let mut result = None;
     for op in &body.code {
         let Op::Return(reg) = *op else {
@@ -53,7 +53,7 @@ pub(super) fn result_kind(body: &Body, kinds: &[Option<ScalarKind>]) -> Option<S
     result
 }
 
-pub(super) fn regional_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarKind>> {
+pub(super) fn region_register_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarType>> {
     let mut kinds = register_kinds(body, program);
     for op in &body.code {
         let (Op::VariantRef(dst, _, _)
@@ -72,7 +72,7 @@ pub(super) fn regional_kinds(body: &Body, program: &Program) -> Vec<Option<Scala
     kinds
 }
 
-pub(super) fn native_capture_kinds(body: &Body) -> Option<Vec<ScalarKind>> {
+pub(super) fn native_capture_kinds(body: &Body) -> Option<Vec<ScalarType>> {
     let count = body
         .code
         .iter()
@@ -85,7 +85,7 @@ pub(super) fn native_capture_kinds(body: &Body) -> Option<Vec<ScalarKind>> {
         let Some((dst, index)) = capture_copy(*op) else {
             continue;
         };
-        let kind = body.scalar_types[dst as usize]?.into();
+        let kind = body.scalar_types[dst as usize]?;
         match captures[index as usize] {
             Some(existing) if existing != kind => return None,
             _ => captures[index as usize] = Some(kind),
@@ -162,7 +162,7 @@ pub(super) fn direct_parameter_analysis(
         .map(|(body_id, body)| {
             (0..body.param_count())
                 .map(|reg| match body.scalar_types[reg as usize] {
-                    Some(kind) => DirectParameterKind::Scalar(kind.into()),
+                    Some(kind) => DirectParameterKind::Scalar(kind),
                     None if direct_bodies[body_id] => DirectParameterKind::Tree,
                     None => DirectParameterKind::Tagged,
                 })
@@ -223,7 +223,7 @@ pub(super) fn selected_field(program: &Program, path: u32) -> Option<u32> {
 pub(super) fn op_is_native(
     pc: usize,
     body: &Body,
-    kinds: &[Option<ScalarKind>],
+    kinds: &[Option<ScalarType>],
     program: &Program,
     direct_bodies: &[bool],
     direct_body: bool,
@@ -315,7 +315,7 @@ pub(super) fn native_capture_preloads(body: &Body) -> Option<Vec<(Reg, usize)>> 
 
 pub(super) fn scalar_closure_plan(
     outer: &Body,
-    kinds: &[Option<ScalarKind>],
+    kinds: &[Option<ScalarType>],
     pc: usize,
     body: BodyId,
     captures: u32,
@@ -612,14 +612,14 @@ fn plain_op_is_native(op: Op, program: &Program) -> bool {
     }
 }
 
-fn load_is_native(op: Op, body: &Body, kinds: &[Option<ScalarKind>], program: &Program) -> bool {
+fn load_is_native(op: Op, body: &Body, kinds: &[Option<ScalarType>], program: &Program) -> bool {
     let local = |reg: Reg| !body.cells.contains(&reg);
     match op {
         Op::Load(_, local_operand!(src, _)) => local(src),
         Op::Load(dst, local_operand!(src, path, _)) if list_index(program, path).is_some() => {
             local(dst)
                 && local(src)
-                && kinds[dst as usize] == Some(ScalarKind::Int)
+                && kinds[dst as usize] == Some(ScalarType::Int)
                 && list_index(program, path).is_some_and(local)
         }
         Op::Load(dst, local_operand!(src, path, _)) => {
@@ -641,7 +641,7 @@ fn window_is_local(body: &Body, start: Reg, count: u32) -> bool {
 fn builtin_call_is_native(
     op: Op,
     body: &Body,
-    kinds: &[Option<ScalarKind>],
+    kinds: &[Option<ScalarType>],
     program: &Program,
 ) -> bool {
     let local = |reg: Reg| !body.cells.contains(&reg);
@@ -666,10 +666,10 @@ fn builtin_call_is_native(
         {
             local(dst)
                 && local(start)
-                && kinds.get(dst as usize) == Some(&Some(ScalarKind::Int))
+                && kinds.get(dst as usize) == Some(&Some(ScalarType::Int))
                 && matches!(
                     kinds.get(start as usize),
-                    Some(Some(ScalarKind::Int | ScalarKind::Fixed(_)))
+                    Some(Some(ScalarType::Int | ScalarType::Fixed(_)))
                 )
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0) => {

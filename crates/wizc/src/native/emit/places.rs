@@ -6,15 +6,15 @@ use crate::native::{
     SLOT_BORROWED, SLOT_INT, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED,
     SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_SHARED_INT_LIST_BORROWED,
     SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
-    SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarKind,
+    SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarType,
 };
 use crate::vm::code::{
     Mode as OperandMode, Op, Proj, Reg, Root, local_operand, local_place, operand,
 };
 
 use super::collections::{
-    borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_read, emit_int_list_write,
-    emit_int_map_write, emit_tags_equal,
+    emit_borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_read,
+    emit_int_list_write, emit_int_map_write, emit_tags_equal,
 };
 use super::trees::{
     direct_scalar_kind_at, emit_field_path_helper, emit_tree_field_is_scalar, emit_tree_project,
@@ -210,7 +210,7 @@ fn emit_borrow_load(
         let borrowed = builder.ins().select(shared, shared_borrowed, borrowed);
         regs.set(builder, dst, view, borrowed);
     } else {
-        borrow_reg(builder, regs, exit, pc, dst, src);
+        emit_borrow_reg(builder, regs, exit, pc, dst, src);
     }
 }
 
@@ -259,7 +259,7 @@ fn emit_list_element_load(
     let value = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), element, 0);
-    store_reg(builder, context.regs, dst, value, ScalarKind::Int);
+    store_reg(builder, context.regs, dst, value, ScalarType::Int);
 }
 
 fn emit_field_load(

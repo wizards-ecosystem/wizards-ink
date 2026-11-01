@@ -193,7 +193,7 @@ fn a_write_through_an_owner_after_a_copy_of_its_borrow_leaves_the_copy_alone() {
     let mut depth = CallDepth::new(ExecutionProfile::default());
     let root = depth.admit().expect("root admission");
     let mut state = native.start_region(BodyId(0)).expect("a region at pc 0");
-    state.write_owned(
+    state.write_owned_packed(
         0,
         GuestValue::List(WzList::new((1..=4).map(GuestValue::Int).collect())),
     );

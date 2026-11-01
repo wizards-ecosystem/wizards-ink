@@ -108,7 +108,7 @@ fn resumed_chain(native: &NativeProgram, frame: NativeContinuationFrame) -> Nati
         match slot {
             NativeSlot::Uninit => {}
             NativeSlot::Scalar(value) => state.write(reg as Reg, value),
-            NativeSlot::Owned(object) => state.write_native_object(reg as Reg, object),
+            NativeSlot::Owned(object) => state.write_object(reg as Reg, object),
             NativeSlot::Opaque | NativeSlot::Borrowed { .. } => {
                 panic!("the chain keeps owned and scalar slots")
             }
@@ -396,7 +396,7 @@ fn native_traps_export_current_register_ownership() {
     let mut state = native.start_region(BodyId(0)).expect("native region");
     let value = WzList::new(vec![GuestValue::Int(11)]);
     let storage = value.as_slice().as_ptr();
-    state.write_native_object(0, NativeObject::Guest(GuestValue::List(value)));
+    state.write_object(0, NativeObject::Guest(GuestValue::List(value)));
     state.write(2, NativeValue::Int(3));
     state.write(3, NativeValue::Int(99));
     let mut depth = CallDepth::new(profile(1));
@@ -465,7 +465,7 @@ fn native_export_preserves_cross_window_borrow_origins_before_taking_owners() {
         Vec::<Vec<u8>>::new().into(),
         &pool,
     );
-    state.write_native_object(
+    state.write_object(
         0,
         NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
     );
@@ -554,7 +554,7 @@ fn native_borrowed_return_delivers_an_owner_before_retiring_the_callee() {
     };
     let native = NativeProgram::compile(&program).expect("native borrowed call");
     let mut state = native.start_region(BodyId(0)).expect("caller region");
-    state.write_native_object(
+    state.write_object(
         0,
         NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
     );
@@ -645,14 +645,14 @@ fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mut
     let root = depth.admit().expect("root admission");
 
     let mut state = suspended_chain(&native);
-    assert_eq!(state.pc(), 3);
+    assert_eq!(state.root_pc(), 3);
     assert_eq!(state.registers[1], SLOT_TREE_OBJECT);
     let storage = Rc::clone(&state.tree_arena.storage);
     let (chunk, _) = native
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
         .expect("resume in the arena");
     assert!(matches!(chunk, NativeChunk::VmFallback));
-    assert_eq!(state.pc(), 7);
+    assert_eq!(state.root_pc(), 7);
     let mut value = state.take_owned(0).expect("the finished chain");
     for _ in 0..3 {
         let GuestValue::Struct { id, fields } = value else {
@@ -672,7 +672,7 @@ fn a_resident_continuation_keeps_tree_handles_and_a_fresh_one_refuses_before_mut
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
         .expect("resume in a fresh arena");
     assert!(matches!(chunk, NativeChunk::VmFallback));
-    assert_eq!(state.pc(), 5);
+    assert_eq!(state.root_pc(), 5);
     assert_eq!(state.tree_view.field_len, 0);
     assert!(state.take_owned(3).is_some());
     depth.retire(root);
@@ -1212,7 +1212,7 @@ fn helpers_called_at_the_stack_floor_fit_in_the_reserve() {
                 let main = session.checked.main_fn().expect("program main");
                 let top = 0_u8;
                 let top = std::hint::black_box(&raw const top) as usize;
-                let low = stack::stack_low_below(top).expect("the platform reports stack bounds");
+                let low = stack::low_bound(top).expect("the platform reports stack bounds");
                 let mut at_floor = None;
                 for margin in (0..=64).rev().map(|step| step * 2 * 1024) {
                     let mut observed = None;

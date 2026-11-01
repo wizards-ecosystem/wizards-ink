@@ -457,7 +457,7 @@ fn direct_helpers_return_without_replaying_the_parent_call() {
     let mut state = native
         .start_region(BodyId(1))
         .expect("start fallback boundary");
-    state.write_native_object(
+    state.write_object(
         0,
         NativeObject::Guest(GuestValue::Struct {
             id: StructId(77),
@@ -470,7 +470,7 @@ fn direct_helpers_return_without_replaying_the_parent_call() {
         .expect("run fallback boundary");
     assert!(matches!(chunk, NativeChunk::VmFallback));
     assert_eq!(fuel, 16);
-    assert_eq!(state.pc(), 1);
+    assert_eq!(state.root_pc(), 1);
     assert_eq!(state.registers[1], SLOT_UNINIT);
     assert_eq!(depth.active(), 1);
     let owner = state
@@ -552,7 +552,7 @@ fn direct_tree_parameters_guard_a_vm_imported_representation() {
         .start_region(BodyId(1))
         .expect("start tree guard region");
     state.set_pc(4);
-    state.write_native_object(
+    state.write_object(
         3,
         NativeObject::Guest(GuestValue::Struct {
             id: StructId(77),
@@ -565,7 +565,7 @@ fn direct_tree_parameters_guard_a_vm_imported_representation() {
         .expect("run tree guard region");
     assert!(matches!(chunk, NativeChunk::VmFallback));
     assert_eq!(fuel, 17);
-    assert_eq!(state.pc(), 4);
+    assert_eq!(state.root_pc(), 4);
     assert!(state.take_owned(3).is_some());
 
     state.retire_calls(&mut depth);
@@ -592,7 +592,7 @@ fn a_call_result_the_vm_delivered_is_checked_before_tree_construction() {
     .expect("the callee's arena holds its result");
     let mut state = native.start_region(BodyId(1)).expect("caller region");
     state.set_pc(1);
-    state.write_native_object(0, NativeObject::Tree(delivered));
+    state.write_object(0, NativeObject::Tree(delivered));
     assert_eq!(state.registers[1], SLOT_OBJECT);
     state.tree_arena.storage.borrow_mut().fields.reserve(4);
     state.refresh_tree_view();
@@ -602,7 +602,7 @@ fn a_call_result_the_vm_delivered_is_checked_before_tree_construction() {
         .expect("run the resumed caller");
     assert!(matches!(chunk, NativeChunk::VmFallback));
     assert_eq!(fuel, 8);
-    assert_eq!(state.pc(), 2);
+    assert_eq!(state.root_pc(), 2);
     assert_eq!(state.tree_view.field_len, 0);
     assert!(matches!(
         state.take_owned(1),
@@ -628,7 +628,7 @@ fn a_call_result_delivered_in_the_same_state_constructs_in_its_arena() {
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
         .expect("run the caller");
     assert!(matches!(chunk, NativeChunk::VmFallback));
-    assert_eq!(state.pc(), 3);
+    assert_eq!(state.root_pc(), 3);
     assert_eq!(state.tree_view.field_len, 1);
     let Some(GuestValue::Struct { id, fields }) = state.take_owned(2) else {
         panic!("the caller constructs its struct natively")
@@ -1056,7 +1056,7 @@ fn borrowed_components_deliver_owners_without_fresh_call_admission() {
                 let mut depth = CallDepth::new(ExecutionProfile::default());
                 let root = depth.admit().unwrap();
                 let mut state = native.start_region(BodyId(0)).unwrap();
-                state.write_native_object(
+                state.write_object(
                     0,
                     NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
                 );
@@ -1122,7 +1122,7 @@ fn internal_borrowed_calls_keep_refused_and_guarded_owners() {
         let mut depth = CallDepth::new(profile);
         let root = depth.admit().unwrap();
         let mut state = native.start_region(BodyId(0)).unwrap();
-        state.write_native_object(
+        state.write_object(
             0,
             NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
         );
@@ -1155,7 +1155,7 @@ fn internal_borrowed_calls_keep_refused_and_guarded_owners() {
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().unwrap();
         let mut state = native.start_region(BodyId(0)).unwrap();
-        state.write_native_object(
+        state.write_object(
             0,
             NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
         );
@@ -1273,7 +1273,7 @@ fn counted_parameter_boundaries_move_every_declared_owner() {
                 let mut state = native.start_region(BodyId(0)).unwrap();
                 for (reg, param) in params.iter().enumerate() {
                     if param.ownership == OwnershipClass::Counted {
-                        state.write_native_object(
+                        state.write_object(
                             reg as u32,
                             NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(
                                 StructId(77 + reg as u32),
@@ -1382,7 +1382,7 @@ fn counted_parameter_admission_never_proves_a_runtime_owner() {
             depth.retire(root);
         }
         let mut state = native.start_region(BodyId(0)).unwrap();
-        state.write_native_object(
+        state.write_object(
             0,
             NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
         );
@@ -1400,7 +1400,7 @@ fn counted_parameter_admission_never_proves_a_runtime_owner() {
         depth.retire(root);
 
         let mut state = native.start_region(BodyId(0)).unwrap();
-        state.write_native_object(
+        state.write_object(
             0,
             NativeObject::Packed(PackedAggregate::new(PackedKind::Struct(StructId(77)))),
         );

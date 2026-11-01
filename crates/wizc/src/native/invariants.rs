@@ -1,16 +1,16 @@
 use crate::vm::code::{Body, Op};
 
-use super::ScalarKind;
+use super::ScalarType;
 
-pub(super) fn preparation(body: &Body, kinds: &[Option<ScalarKind>]) -> bool {
+pub(super) fn is_preparation_sound(body: &Body, kinds: &[Option<ScalarType>]) -> bool {
     kinds.len() == body.registers as usize
         && kinds
             .iter()
             .zip(&body.scalar_types)
-            .all(|(kind, declared)| kind.is_none() || *kind == declared.map(ScalarKind::from))
+            .all(|(kind, declared)| kind.is_none() || kind == declared)
 }
 
-pub(super) fn dataflow<D>(body: &Body, leaders: &[bool], entries: &[Option<D>]) -> bool {
+pub(super) fn is_dataflow_sound<D>(body: &Body, leaders: &[bool], entries: &[Option<D>]) -> bool {
     let length = body.code.len();
     if leaders.len() != length || entries.len() != length {
         return false;

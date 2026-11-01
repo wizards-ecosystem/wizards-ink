@@ -44,7 +44,7 @@ fn dependency_chains_use_the_default_stack_for_every_preparation_proof() {
         let program = without_scalar_annotations(code, DEPTH + 1);
         let body = &program.bodies[0];
         let kinds = register_kinds(body, &program);
-        assert!(scalar_kind_at(body, &program, &kinds, before, DEPTH) == Some(ScalarKind::Int));
+        assert!(scalar_kind_at(body, &program, &kinds, before, DEPTH) == Some(ScalarType::Int));
 
         let mut code = vec![Op::Load(1, Operand::local(0, OperandMode::Borrow))];
         for reg in 2..=DEPTH {
@@ -101,7 +101,7 @@ fn shared_dependencies_are_revisited_after_each_predecessor() {
     );
     let body = &program.bodies[0];
     let kinds = register_kinds(body, &program);
-    assert!(scalar_kind_at(body, &program, &kinds, 7, 2) == Some(ScalarKind::Int));
+    assert!(scalar_kind_at(body, &program, &kinds, 7, 2) == Some(ScalarType::Int));
     program.bodies[0].code[6] = Op::Float(2, 4.0);
     let body = &program.bodies[0];
     let kinds = register_kinds(body, &program);
@@ -123,7 +123,7 @@ fn a_kind_proof_stops_at_a_consumed_register() {
     program.paths.push(vec![Proj::Field(0)]);
     let body = &program.bodies[0];
     let kinds = register_kinds(body, &program);
-    assert!(scalar_kind_at(body, &program, &kinds, 3, 1) == Some(ScalarKind::Int));
+    assert!(scalar_kind_at(body, &program, &kinds, 3, 1) == Some(ScalarType::Int));
     assert!(scalar_kind_at(body, &program, &kinds, 3, 0).is_none());
 }
 
@@ -159,7 +159,7 @@ fn a_copy_keeps_its_register_wide_kind_only_where_its_source_proves_it() {
     ];
     let body = &joined.bodies[0];
     let kinds = register_kinds(body, &joined);
-    assert!(kinds == [Some(ScalarKind::Bool), None, None]);
+    assert!(kinds == [Some(ScalarType::Bool), None, None]);
     assert!(scalar_kind_at(body, &joined, &kinds, 8, 2).is_none());
 
     let mut straight = program(
@@ -182,5 +182,5 @@ fn a_copy_keeps_its_register_wide_kind_only_where_its_source_proves_it() {
         None,
     ];
     let kinds = register_kinds(&straight.bodies[0], &straight);
-    assert!(kinds == [None, None, Some(ScalarKind::Int), Some(ScalarKind::Bool)]);
+    assert!(kinds == [None, None, Some(ScalarType::Int), Some(ScalarType::Bool)]);
 }

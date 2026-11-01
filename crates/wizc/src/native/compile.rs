@@ -31,7 +31,7 @@ use super::fusion::{
 use super::guards::{ListGuards, guarded_loop_entries, native_list_guards, native_resume_points};
 use super::registers::{
     DirectEntry, NativeRegisterInit, NativeRegisters, abnormal_cleanup_publication,
-    initialized_registers, preserved_registers,
+    initialized_registers, owning_registers,
 };
 use super::sign::{RangeGuards, SignFacts};
 use super::state::{STATE_TREE_VIEW, TREE_FIELDS};
@@ -40,18 +40,18 @@ use super::{
     FIELD_HELPER, IS_VARIANT_HELPER, ITER_ELEMENT_HELPER, ITER_LEN_HELPER, LIST_NEW_HELPER,
     LIST_PUSH_HELPER, LIST_READ_HELPER, LIST_WRITE_HELPER, MAP_NEW_HELPER, MAP_READ_HELPER,
     MAP_WRITE_HELPER, NATIVE_FRAME_SETUP, NativeFn, RELEASE_HELPER, SPAWN_HELPER,
-    STAGE_CALL_HELPER, STATUS_INVALID_PC, STRUCT_HELPER, STRUCT_PROJECT_HELPER, ScalarKind,
+    STAGE_CALL_HELPER, STATUS_INVALID_PC, STRUCT_HELPER, STRUCT_PROJECT_HELPER, ScalarType,
     TASK_JOIN_HELPER, TREE_CONSTRUCT_HELPER,
 };
 
 pub(super) struct CompiledBody {
     pub(super) entry: NativeFn,
-    pub(super) params: Vec<ScalarKind>,
+    pub(super) params: Vec<ScalarType>,
     pub(super) registers: u32,
-    pub(super) result: Option<ScalarKind>,
+    pub(super) result: Option<ScalarType>,
     pub(super) complete: bool,
     pub(super) closure_complete: bool,
-    pub(super) captures: Vec<ScalarKind>,
+    pub(super) captures: Vec<ScalarType>,
     pub(super) capture_preloads: Vec<(Reg, usize)>,
     pub(super) entries: Vec<bool>,
     pub(super) guard_regions: Vec<Option<u32>>,
@@ -123,7 +123,7 @@ pub(super) struct BodyCompile<'direct_functions> {
     pub(super) direct_parameter_kinds: &'direct_functions [Vec<DirectParameterKind>],
     pub(super) tree_results: &'direct_functions [bool],
     pub(super) guarded_returns: &'direct_functions [Vec<DirectGuardedReturn>],
-    pub(super) kinds: &'direct_functions [Option<ScalarKind>],
+    pub(super) kinds: &'direct_functions [Option<ScalarType>],
     pub(super) native: &'direct_functions [bool],
     pub(super) entries: &'direct_functions [bool],
     pub(super) direct: bool,
@@ -172,13 +172,13 @@ enum Source {
 
 pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, String> {
     let pointer = module.target_config().pointer_type();
-    let construct = status_signature(module, pointer, 4);
+    let four_operands = status_signature(module, pointer, 4);
     let construct_project = status_signature(module, pointer, 7);
     let construct_enum = status_signature(module, pointer, 5);
     let construct_pair = status_signature(module, pointer, 10);
-    let three_registers = status_signature(module, pointer, 3);
-    let clone_object = status_signature(module, pointer, 2);
-    let new_object = status_signature(module, pointer, 1);
+    let three_operands = status_signature(module, pointer, 3);
+    let two_operands = status_signature(module, pointer, 2);
+    let one_operand = status_signature(module, pointer, 1);
 
     let mut field = module.make_signature();
     field.params.push(AbiParam::new(pointer));
@@ -214,28 +214,28 @@ pub(super) fn declare_helpers(module: &mut JITModule) -> Result<NativeHelpers, S
             .map_err(|error| error.to_string())
     };
     Ok(NativeHelpers {
-        construct_struct: import(STRUCT_HELPER, &construct)?,
+        construct_struct: import(STRUCT_HELPER, &four_operands)?,
         construct_project: import(STRUCT_PROJECT_HELPER, &construct_project)?,
         construct_enum: import(ENUM_HELPER, &construct_enum)?,
         construct_pair: import(AGGREGATE_PAIR_HELPER, &construct_pair)?,
         field: import(FIELD_HELPER, &field)?,
-        list_push: import(LIST_PUSH_HELPER, &construct)?,
-        clone_object: import(CLONE_HELPER, &clone_object)?,
-        list_read: import(LIST_READ_HELPER, &construct)?,
-        list_write: import(LIST_WRITE_HELPER, &three_registers)?,
-        list_new: import(LIST_NEW_HELPER, &new_object)?,
-        map_new: import(MAP_NEW_HELPER, &new_object)?,
-        map_read: import(MAP_READ_HELPER, &construct)?,
-        map_write: import(MAP_WRITE_HELPER, &construct)?,
-        is_variant: import(IS_VARIANT_HELPER, &construct)?,
-        release: import(RELEASE_HELPER, &new_object)?,
-        closure: import(CLOSURE_HELPER, &three_registers)?,
-        iter_len: import(ITER_LEN_HELPER, &clone_object)?,
-        iter_element: import(ITER_ELEMENT_HELPER, &three_registers)?,
-        task_join: import(TASK_JOIN_HELPER, &clone_object)?,
+        list_push: import(LIST_PUSH_HELPER, &four_operands)?,
+        clone_object: import(CLONE_HELPER, &two_operands)?,
+        list_read: import(LIST_READ_HELPER, &four_operands)?,
+        list_write: import(LIST_WRITE_HELPER, &three_operands)?,
+        list_new: import(LIST_NEW_HELPER, &one_operand)?,
+        map_new: import(MAP_NEW_HELPER, &one_operand)?,
+        map_read: import(MAP_READ_HELPER, &four_operands)?,
+        map_write: import(MAP_WRITE_HELPER, &four_operands)?,
+        is_variant: import(IS_VARIANT_HELPER, &four_operands)?,
+        release: import(RELEASE_HELPER, &one_operand)?,
+        closure: import(CLOSURE_HELPER, &three_operands)?,
+        iter_len: import(ITER_LEN_HELPER, &two_operands)?,
+        iter_element: import(ITER_ELEMENT_HELPER, &three_operands)?,
+        task_join: import(TASK_JOIN_HELPER, &two_operands)?,
         tree_construct: import(TREE_CONSTRUCT_HELPER, &tree_construct)?,
         stage_call: import(STAGE_CALL_HELPER, &stage_call)?,
-        spawn: import(SPAWN_HELPER, &three_registers)?,
+        spawn: import(SPAWN_HELPER, &three_operands)?,
     })
 }
 
@@ -247,7 +247,7 @@ pub(super) fn compile_body(
 ) -> Result<CompiledFunction, String> {
     let BodyCompile {
         id: body_id,
-        function: id,
+        function,
         direct_entry,
         direct_parameter_kinds,
         ..
@@ -266,15 +266,15 @@ pub(super) fn compile_body(
     };
     let mut context = module.make_context();
     context.func.signature = signature;
-    context.func.name = UserFuncName::user(0, id.as_u32());
+    context.func.name = UserFuncName::user(0, function.as_u32());
     let field_paths = declare_field_paths(module, &mut context.func, plan)?;
     let mut function_context = cranelift::frontend::FunctionBuilderContext::new();
     let builder = FunctionBuilder::new(&mut context.func, &mut function_context);
     let handoffs = emit_function(builder, module, helpers, plan, analysis, &field_paths)?;
-    remove_trivial_block_params(&mut context.func);
+    simplify_block_graph(&mut context.func);
     observe(body_id, &context.func);
     module
-        .define_function(id, &mut context)
+        .define_function(function, &mut context)
         .map_err(|error| format!("{error:?}"))?;
     let frame = context
         .compiled_code()
@@ -346,7 +346,7 @@ fn analyze_body(plan: &BodyCompile<'_>) -> Result<BodyAnalysis, String> {
     }
     let guarded_entries = guarded_loop_entries(body, native, &resumable, &list_guards);
     let fused = fused_instructions(plan);
-    let preserved = preserved_registers(body, program);
+    let preserved = owning_registers(body, program);
     let initialized = initialized_registers(body, program);
     let unwind = abnormal_cleanup_publication(body, program, &preserved, &initialized)?;
     let published = published_registers(body, program, &preserved, &initialized);
@@ -462,7 +462,7 @@ fn emit_function(
     );
     let helper_refs = declare_helper_refs(module, helpers, &mut builder);
     let direct_functions = declare_direct_functions(module, plan.direct_functions, &mut builder);
-    let emit = EmitContext {
+    let context = EmitContext {
         state,
         regs: &regs,
         exit,
@@ -496,10 +496,16 @@ fn emit_function(
     if body_blocks.blocks.is_empty() {
         return Err(format!("body {} has no instructions", body_id.0));
     }
-    emit_entry_dispatch(&mut builder, plan, &body_blocks, &analysis.resumable, emit);
+    emit_entry_dispatch(
+        &mut builder,
+        plan,
+        &body_blocks,
+        &analysis.resumable,
+        context,
+    );
     emit_resume_entries(
         &mut builder,
-        emit,
+        context,
         &body_blocks,
         &analysis.initialized,
         &analysis.guarded_entries,
@@ -510,7 +516,7 @@ fn emit_function(
         plan,
         &body_blocks,
         targets,
-        emit,
+        context,
         &analysis.fused.skipped,
     )?;
     builder.seal_all_blocks();
@@ -519,7 +525,7 @@ fn emit_function(
 }
 
 /// Sealing every block leaves trivial phis, which would carry invariants across a loop back edge.
-fn remove_trivial_block_params(function: &mut Function) {
+fn simplify_block_graph(function: &mut Function) {
     let blocks = fold_constant_branches(function);
     remove_unreachable_blocks(function, blocks);
     let entry = function.layout.entry_block();
@@ -825,7 +831,7 @@ fn emit_entry_dispatch(
 
 fn emit_resume_entries(
     builder: &mut FunctionBuilder<'_>,
-    emit: EmitContext<'_>,
+    context: EmitContext<'_>,
     body_blocks: &BodyBlocks,
     initialized: &[Option<Vec<bool>>],
     guarded_entries: &[bool],
@@ -836,7 +842,7 @@ fn emit_resume_entries(
         body,
         spill_at,
         ..
-    } = emit;
+    } = context;
     let BodyBlocks {
         blocks,
         entry_blocks,
@@ -852,7 +858,7 @@ fn emit_resume_entries(
             if let Some(initialized) = &initialized[pc]
                 && initialized[reg as usize]
                 && spill_at[pc][reg as usize]
-                && let Some(kind) = direct_scalar_kind_at(emit, pc, reg)
+                && let Some(kind) = direct_scalar_kind_at(context, pc, reg)
             {
                 let tag = builder.ins().iconst(types::I64, kind.tag());
                 let value = regs.value(builder, reg);
@@ -861,7 +867,7 @@ fn emit_resume_entries(
         }
         if guarded_entries[pc] {
             for guard in &list_guards.guards[list_guards.regions[pc]] {
-                emit_int_list_guard(builder, emit, pc, *guard);
+                emit_int_list_guard(builder, context, pc, *guard);
             }
         }
         builder
@@ -875,11 +881,11 @@ fn emit_instructions(
     plan: &BodyCompile<'_>,
     body_blocks: &BodyBlocks,
     targets: Targets<'_>,
-    emit: EmitContext<'_>,
+    context: EmitContext<'_>,
     skipped: &[bool],
 ) -> Result<(), String> {
     let BodyCompile { body, native, .. } = *plan;
-    let EmitContext { regs, exit, .. } = emit;
+    let EmitContext { regs, exit, .. } = context;
     let BodyBlocks {
         blocks, preheaders, ..
     } = body_blocks;
@@ -895,7 +901,7 @@ fn emit_instructions(
             builder.switch_to_block(blocks[pc]);
         }
         if native[pc] {
-            emit_op(builder, op, pc, targets, emit)?;
+            emit_op(builder, op, pc, targets, context)?;
         } else {
             emit_vm_fallback(builder, regs, exit, pc);
         }

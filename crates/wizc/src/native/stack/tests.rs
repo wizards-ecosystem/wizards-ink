@@ -10,7 +10,7 @@ fn a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away() 
         .spawn(|| {
             let here = 0_u8;
             let here = std::hint::black_box(&raw const here) as usize;
-            let low = stack_low_below(here).expect("the platform reports stack bounds");
+            let low = low_bound(here).expect("the platform reports stack bounds");
             assert!(low < here, "{low:#x} below {here:#x}");
             // Only a lower limit holds: glibc may hand a thread a larger cached stack.
             assert!(
@@ -18,7 +18,7 @@ fn a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away() 
                 "a {SIZE}-byte thread's frame lies only {} bytes above its low bound",
                 here - low
             );
-            assert_eq!(stack_low_below(here), Some(low));
+            assert_eq!(low_bound(here), Some(low));
         })
         .expect("a thread")
         .join()
@@ -30,8 +30,8 @@ fn a_thread_stack_low_bound_lies_below_its_live_frames_at_least_its_size_away() 
 fn an_address_outside_the_thread_stack_has_no_known_bound() {
     let here = 0_u8;
     let here = std::hint::black_box(&raw const here) as usize;
-    let low = stack_low_below(here).expect("the platform reports stack bounds");
+    let low = low_bound(here).expect("the platform reports stack bounds");
     let elsewhere = Box::new([0_u8; 64]);
-    assert_eq!(stack_low_below(elsewhere.as_ptr() as usize), None);
-    assert_eq!(stack_low_below(low), None);
+    assert_eq!(low_bound(elsewhere.as_ptr() as usize), None);
+    assert_eq!(low_bound(low), None);
 }

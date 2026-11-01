@@ -3,8 +3,8 @@ use cranelift::prelude::{Block, FunctionBuilder, InstBuilder, IntCC, Value, type
 use crate::native::calls::{emit_owns_heap_value, emit_tag_in};
 use crate::native::registers::NativeRegisters;
 use crate::native::{
-    EXIT_DST, EXIT_KIND, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TRAP, EXIT_VALUE, HELPER_SUCCESS,
-    OWNED_TAGS, SLOT_TREE_OBJECT, STATUS_FINISHED, STATUS_SPAWN, STATUS_YIELDED, ScalarKind,
+    EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TRAP, EXIT_VALUE, HELPER_SUCCESS,
+    OWNED_TAGS, SLOT_TREE_OBJECT, STATUS_FINISHED, STATUS_SPAWN, STATUS_YIELDED, ScalarType,
 };
 use crate::vm::code::Reg;
 
@@ -93,7 +93,7 @@ pub(super) fn emit_increment(
         let one = builder.ins().iconst(types::I64, 1);
         emit_checked(builder, context, pc, CheckedOp::Add, value, one)
     };
-    store_reg(builder, regs, reg, value, ScalarKind::Int);
+    store_reg(builder, regs, reg, value, ScalarType::Int);
     emit_backedge(
         builder,
         regs,
@@ -123,7 +123,7 @@ pub(super) fn emit_finish_return(
     store_exit(builder, exit, EXIT_PC, pc);
     let kind = regs.tag(builder, reg);
     let kind = builder.ins().ireduce(types::I32, kind);
-    store_exit(builder, exit, EXIT_KIND, kind);
+    store_exit(builder, exit, EXIT_TAG, kind);
     let status = builder.ins().iconst(types::I32, i64::from(STATUS_FINISHED));
     store_exit(builder, exit, EXIT_STATUS, status);
     regs.return_control(builder);
@@ -194,11 +194,7 @@ pub(super) fn emit_direct_return(
         body.result_scalar,
         context.tree_results[regs.body_id.0 as usize],
     ) {
-        (Some(kind), _) => {
-            builder
-                .ins()
-                .icmp_imm_s(IntCC::Equal, tag, ScalarKind::from(kind).tag())
-        }
+        (Some(kind), _) => builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag()),
         (None, true) => builder
             .ins()
             .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT),

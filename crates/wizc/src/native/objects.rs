@@ -6,7 +6,6 @@ use crate::interp::value::{Heap, NativeIntList, TaskResult, Value as GuestValue,
 use crate::vm::code::{BodyId, Reg, ScalarType};
 
 use super::aggregates::{NativeIntMap, PackedAggregate, TreeAggregate};
-use super::helpers::scalar_ref;
 use super::state::NativeView;
 use super::tasks::{NativeScalarClosure, NativeScalarTask, NativeTaskList};
 use super::{
@@ -257,7 +256,7 @@ pub(super) enum NativeOwned {
 
 impl NativeOwned {
     fn from_value(value: GuestValue) -> Self {
-        match scalar_ref(&value) {
+        match NativeValue::of_guest(&value) {
             Some(value) => Self::Scalar(value),
             None => Self::Object(NativeObject::from_value(value)),
         }

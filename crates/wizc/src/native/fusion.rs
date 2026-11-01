@@ -6,7 +6,7 @@ use super::aggregates::{PackedKind, TreeAggregate, TreeSchema};
 use super::eligibility::{fallthrough_only, selected_field};
 use super::helpers::construction_tags;
 use super::preparation::scalar_kind_at;
-use super::{NativeValue, SLOT_TREE_OBJECT, ScalarKind};
+use super::{NativeValue, SLOT_TREE_OBJECT, ScalarType};
 
 #[derive(Clone, Copy)]
 pub(super) struct FusedStruct {
@@ -149,7 +149,7 @@ pub(super) fn fused_aggregate_pairs(
 
 pub(super) fn collect_tree_schemas(
     program: &Program,
-    body_kinds: &[Vec<Option<ScalarKind>>],
+    body_kinds: &[Vec<Option<ScalarType>>],
 ) -> (Vec<TreeSchema>, Vec<Vec<u8>>) {
     let mut schemas = Vec::new();
     let mut schema_tags = Vec::new();
@@ -205,7 +205,7 @@ pub(super) fn collect_tree_schemas(
 pub(super) fn fused_tree_wrappers(
     run: FusionRun<'_>,
     program: &Program,
-    kinds: &[Option<ScalarKind>],
+    kinds: &[Option<ScalarType>],
     schemas: &[TreeSchema],
     schema_tags: &[Vec<u8>],
     covered: &mut [bool],
@@ -346,7 +346,7 @@ pub(super) fn direct_guarded_returns(
 pub(super) fn fused_struct_projects(
     run: FusionRun<'_>,
     program: &Program,
-    kinds: &[Option<ScalarKind>],
+    kinds: &[Option<ScalarType>],
     covered: &mut [bool],
 ) -> (Vec<Option<FusedStruct>>, Vec<bool>) {
     let FusionRun {
@@ -552,7 +552,7 @@ fn interpret_constant_op(
 fn scalar_shuffle(
     body: &Body,
     program: &Program,
-    kinds: &[Option<ScalarKind>],
+    kinds: &[Option<ScalarType>],
     pc: usize,
     forbidden: [Reg; 2],
 ) -> bool {

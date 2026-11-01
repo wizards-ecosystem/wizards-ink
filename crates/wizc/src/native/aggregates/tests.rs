@@ -1,6 +1,6 @@
 use crate::native::NativeProgram;
 use crate::native::eligibility::{
-    DirectParameterKind, direct_body_candidates, direct_parameter_analysis, regional_kinds,
+    DirectParameterKind, direct_body_candidates, direct_parameter_analysis, region_register_kinds,
 };
 use crate::native::fusion::collect_tree_schemas;
 use crate::native::helpers::RELEASE_CALLS;
@@ -79,7 +79,7 @@ fn parameter_kinds(source: &str) -> Vec<(String, Vec<DirectParameterKind>)> {
     let kinds: Vec<_> = program
         .bodies
         .iter()
-        .map(|body| regional_kinds(body, &program))
+        .map(|body| region_register_kinds(body, &program))
         .collect();
     let (schemas, _) = collect_tree_schemas(&program, &kinds);
     let analysis = direct_parameter_analysis(&program, &direct, &schemas);

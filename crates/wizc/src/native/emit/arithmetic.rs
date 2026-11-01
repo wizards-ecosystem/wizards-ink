@@ -1,11 +1,8 @@
 use cranelift::codegen::ir::MemFlagsData;
 use cranelift::prelude::{FloatCC, FunctionBuilder, Ieee64, InstBuilder, IntCC, Value, types};
 
-use crate::native::helpers::scalar_ref;
 use crate::native::registers::NativeRegisters;
-use crate::native::{
-    NativeTrapKind, NativeValue, SLOT_BOOL, SLOT_FLOAT, SLOT_INT, SLOT_UNIT, ScalarKind,
-};
+use crate::native::{NativeTrapKind, NativeValue, SLOT_BOOL, SLOT_FLOAT, SLOT_INT, SLOT_UNIT};
 use crate::numeric::{FloatKind, IntKind, NumKind, NumOp};
 use crate::vm::Program;
 use crate::vm::code::{Op, Reg, ScalarType};
@@ -36,7 +33,7 @@ pub(in crate::native) fn native_number(program: &Program, index: u32) -> Option<
         crate::vm::code::Number::Fixed(value) => crate::interp::value::Value::Fixed(value),
         crate::vm::code::Number::Raw(value) => crate::interp::value::Value::Raw(value),
     };
-    scalar_ref(&value)
+    NativeValue::of_guest(&value)
 }
 
 /// Cranelift has no raw float remainder, and a 64-bit negation or signed quotient has no wider word to range-check, so those stay on the VM.
@@ -85,13 +82,13 @@ pub(super) fn emit_count_ones(
     let value = regs.value(builder, start);
     // A narrow signed word is sign-extended; count only its own width.
     let value = match context.kinds[start as usize] {
-        Some(ScalarKind::Fixed(kind)) if kind.bits() < 64 => {
+        Some(ScalarType::Fixed(kind)) if kind.bits() < 64 => {
             builder.ins().band_imm_u(value, (1i64 << kind.bits()) - 1)
         }
         _ => value,
     };
     let count = builder.ins().popcnt(value);
-    store_reg(builder, regs, dst, count, ScalarKind::Int);
+    store_reg(builder, regs, dst, count, ScalarType::Int);
 }
 
 pub(super) fn emit_arithmetic_op(
@@ -202,7 +199,7 @@ fn emit_checked_int(
     let a = regs.value(builder, a);
     let b = regs.value(builder, b);
     let value = emit_checked(builder, context, pc, op, a, b);
-    store_reg(builder, regs, dst, value, ScalarKind::Int);
+    store_reg(builder, regs, dst, value, ScalarType::Int);
 }
 
 fn emit_checked_imm(
@@ -237,7 +234,7 @@ fn emit_checked_imm(
         let immediate = builder.ins().iconst(types::I64, immediate);
         emit_checked(builder, context, pc, op, value, immediate)
     });
-    store_reg(builder, regs, dst, value, ScalarKind::Int);
+    store_reg(builder, regs, dst, value, ScalarType::Int);
 }
 
 fn emit_div(
@@ -295,7 +292,7 @@ fn emit_div_imm(
                 quotient
             }
         };
-        store_reg(builder, regs, dst, value, ScalarKind::Int);
+        store_reg(builder, regs, dst, value, ScalarType::Int);
         return;
     }
     let rhs = builder.ins().iconst(types::I64, immediate);
@@ -315,7 +312,7 @@ fn emit_int_negate(
     let overflow = builder.ins().icmp(IntCC::Equal, value, minimum);
     trap_if(builder, context, overflow, pc, NativeTrapKind::NegOverflow);
     let value = builder.ins().ineg(value);
-    store_reg(builder, regs, dst, value, ScalarKind::Int);
+    store_reg(builder, regs, dst, value, ScalarType::Int);
 }
 
 fn emit_float(
@@ -356,7 +353,7 @@ fn emit_float(
     let masked = builder.ins().band(bits, exponent);
     let non_finite = builder.ins().icmp(IntCC::Equal, masked, exponent);
     trap_if(builder, context, non_finite, pc, kind);
-    store_reg(builder, regs, dst, bits, ScalarKind::Float);
+    store_reg(builder, regs, dst, bits, ScalarType::Float);
 }
 
 /// A result outside the domain, a zero divisor or a wide shift hands the instruction back to the VM.
@@ -435,8 +432,8 @@ fn emit_numeric(
         fallback_if(builder, regs, outside, exit, pc);
     }
     let stored = match kind {
-        IntKind::I64 => ScalarKind::Int,
-        kind => ScalarKind::Fixed(kind),
+        IntKind::I64 => ScalarType::Int,
+        kind => ScalarType::Fixed(kind),
     };
     store_reg(builder, regs, dst, value, stored);
 }
@@ -454,7 +451,7 @@ fn emit_equality(
     } = context;
     let kind = kinds[a as usize];
     if let Some(kind) = kind {
-        if kind == ScalarKind::Float {
+        if kind == ScalarType::Float {
             let a = load_float(builder, regs, a);
             let b = load_float(builder, regs, b);
             return builder.ins().fcmp(
@@ -590,7 +587,7 @@ fn emit_checked_div(
         trap_if(builder, context, overflow, pc, NativeTrapKind::DivOverflow);
         builder.ins().sdiv(lhs, rhs)
     };
-    store_reg(builder, context.regs, dst, value, ScalarKind::Int);
+    store_reg(builder, context.regs, dst, value, ScalarType::Int);
 }
 
 /// A NaN result becomes the canonical quiet NaN ([ADR-0157]).
@@ -639,7 +636,7 @@ fn emit_raw(
         .ins()
         .iconst(types::I64, kind.canonical_nan() as i64);
     let bits = builder.ins().select(nan, canonical, bits);
-    store_reg(builder, regs, dst, bits, ScalarKind::Raw(kind));
+    store_reg(builder, regs, dst, bits, ScalarType::Raw(kind));
 }
 
 /// The result and its overflow flag.
@@ -713,17 +710,17 @@ fn emit_ordering(
     } = context;
     let kind = kinds[a as usize];
     match kind {
-        Some(ScalarKind::Int) => {
+        Some(ScalarType::Int) => {
             let a = regs.value(builder, a);
             let b = regs.value(builder, b);
             return builder.ins().icmp(integer, a, b);
         }
-        Some(ScalarKind::Float) => {
+        Some(ScalarType::Float) => {
             let a = load_float(builder, regs, a);
             let b = load_float(builder, regs, b);
             return builder.ins().fcmp(float, a, b);
         }
-        Some(ScalarKind::Fixed(kind)) => {
+        Some(ScalarType::Fixed(kind)) => {
             let a = regs.value(builder, a);
             let b = regs.value(builder, b);
             let condition = if kind.signed() {

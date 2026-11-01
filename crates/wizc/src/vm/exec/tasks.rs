@@ -174,7 +174,7 @@ impl SchedulerTaskHandle {
             Self::Heap(handle) => *handle.borrow_mut() = TaskResult::Done(value),
             #[cfg(not(target_family = "wasm"))]
             Self::Compact(handle) => handle.set_done(
-                crate::native::scalar_ref(&value)
+                crate::native::NativeValue::of_guest(&value)
                     .unwrap_or_else(|| unreachable!("a compact scalar task returned {value:?}")),
             ),
         }

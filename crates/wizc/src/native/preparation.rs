@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::vm::Program;
 use crate::vm::code::{Body, Mode as OperandMode, Op, Reg, local_operand, local_place};
 
-use super::ScalarKind;
+use super::ScalarType;
 use super::dataflow::{entry_reaches_without_write, reaching_writes, unique_reaching_assignment};
 
 type Query = (usize, Reg);
@@ -11,7 +11,7 @@ type Query = (usize, Reg);
 struct ScalarFrame {
     query: Query,
     definitions: std::vec::IntoIter<(usize, Op)>,
-    found: Option<ScalarKind>,
+    found: Option<ScalarType>,
 }
 
 enum ScalarStep {
@@ -21,12 +21,8 @@ enum ScalarStep {
 }
 
 /// Each register's scalar kind: the compiler's type, dropped where a copy's source is not proven to hold it (ADR-0107).
-pub(super) fn register_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarKind>> {
-    let mut kinds: Vec<_> = body
-        .scalar_types
-        .iter()
-        .map(|kind| kind.map(ScalarKind::from))
-        .collect();
+pub(super) fn register_kinds(body: &Body, program: &Program) -> Vec<Option<ScalarType>> {
+    let mut kinds = body.scalar_types.clone();
     loop {
         let mut dropped = false;
         for (pc, op) in body.code.iter().copied().enumerate() {
@@ -46,7 +42,7 @@ pub(super) fn register_kinds(body: &Body, program: &Program) -> Vec<Option<Scala
         if !dropped {
             #[cfg(debug_assertions)]
             assert!(
-                super::invariants::preparation(body, &kinds),
+                super::invariants::is_preparation_sound(body, &kinds),
                 "native preparation annotations"
             );
             return kinds;
@@ -58,10 +54,10 @@ pub(super) fn register_kinds(body: &Body, program: &Program) -> Vec<Option<Scala
 pub(super) fn scalar_kind_at(
     body: &Body,
     program: &Program,
-    kinds: &[Option<ScalarKind>],
+    kinds: &[Option<ScalarType>],
     before: usize,
     reg: Reg,
-) -> Option<ScalarKind> {
+) -> Option<ScalarType> {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("native.proof.scalar");
     let mut visiting = HashSet::new();
@@ -84,7 +80,7 @@ pub(super) fn scalar_kind_at(
                     if reg >= body.param_count() {
                         return None;
                     }
-                    Some(body.scalar_types[reg as usize]?.into())
+                    Some(body.scalar_types[reg as usize]?)
                 } else {
                     None
                 };
@@ -105,7 +101,7 @@ pub(super) fn scalar_kind_at(
                 }
                 pending.push(ScalarStep::Merge(frame));
                 result = if let Some(kind) = body.scalar_results[pc] {
-                    Some(kind.into())
+                    Some(kind)
                 } else if let Some((_, src)) = copied_register(op) {
                     pending.push(ScalarStep::Enter((pc, src)));
                     None
@@ -178,7 +174,7 @@ fn shape_changes(body: &Body, reg: Reg) -> bool {
     })
 }
 
-fn produced_kind(op: Op) -> Option<ScalarKind> {
+fn produced_kind(op: Op) -> Option<ScalarType> {
     match op {
         Op::Int(..)
         | Op::AddInt(..)
@@ -193,14 +189,14 @@ fn produced_kind(op: Op) -> Option<ScalarKind> {
         | Op::RemIntImm(..)
         | Op::NegInt(..)
         | Op::IncrementInt(..)
-        | Op::IterLen(..) => Some(ScalarKind::Int),
+        | Op::IterLen(..) => Some(ScalarType::Int),
         Op::Float(..)
         | Op::AddFloat(..)
         | Op::SubFloat(..)
         | Op::MulFloat(..)
         | Op::DivFloat(..)
         | Op::RemFloat(..)
-        | Op::NegFloat(..) => Some(ScalarKind::Float),
+        | Op::NegFloat(..) => Some(ScalarType::Float),
         Op::Bool(..)
         | Op::Not(..)
         | Op::Eq(..)
@@ -209,8 +205,8 @@ fn produced_kind(op: Op) -> Option<ScalarKind> {
         | Op::Le(..)
         | Op::Gt(..)
         | Op::Ge(..)
-        | Op::IsVariant(..) => Some(ScalarKind::Bool),
-        Op::Unit(..) => Some(ScalarKind::Unit),
+        | Op::IsVariant(..) => Some(ScalarType::Bool),
+        Op::Unit(..) => Some(ScalarType::Unit),
         _ => None,
     }
 }

@@ -16,9 +16,9 @@ use super::state::{
     TREE_ENABLED,
 };
 use super::{
-    CLEARED_TAGS, EXIT_COUNT, EXIT_DST, EXIT_KIND, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TARGET,
+    CLEARED_TAGS, EXIT_COUNT, EXIT_DST, EXIT_PC, EXIT_START, EXIT_STATUS, EXIT_TAG, EXIT_TARGET,
     EXIT_VALUE, HEAP_OWNED_TAGS, SLOT_OPAQUE, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT,
-    STATUS_CALL, ScalarKind,
+    STATUS_CALL,
 };
 
 #[derive(Clone, Copy)]
@@ -109,9 +109,7 @@ pub(super) fn emit_call(
         context.program.body(target).result_scalar,
         context.tree_results[target.0 as usize],
     ) {
-        (Some(kind), _) => builder
-            .ins()
-            .iconst(types::I64, ScalarKind::from(kind).tag()),
+        (Some(kind), _) => builder.ins().iconst(types::I64, kind.tag()),
         (None, true) => builder.ins().iconst(types::I64, SLOT_TREE_OBJECT),
         (None, false) => tag,
     };
@@ -410,7 +408,7 @@ fn emit_request(
         (EXIT_START, i64::from(start)),
         (EXIT_COUNT, i64::from(count)),
         (EXIT_TARGET, i64::from(target.0)),
-        (EXIT_KIND, tag),
+        (EXIT_TAG, tag),
         (EXIT_STATUS, i64::from(STATUS_CALL)),
     ] {
         let value = builder.ins().iconst(types::I32, value);

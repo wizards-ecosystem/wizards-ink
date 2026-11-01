@@ -146,7 +146,7 @@ impl Vm<'_> {
                 else {
                     unreachable!("the slot just matched as native")
                 };
-                state.write_native_object(reg as Reg, value);
+                state.write_object(reg as Reg, value);
                 continue;
             }
             if matches!(&self.regs[at], Slot::Direct(value) if crate::native::NativeState::can_own(value))
@@ -155,7 +155,7 @@ impl Vm<'_> {
                 else {
                     unreachable!("the slot just matched as direct")
                 };
-                state.write_owned(reg as Reg, value);
+                state.write_owned_packed(reg as Reg, value);
                 continue;
             }
             let value = match &self.regs[at] {
@@ -163,8 +163,8 @@ impl Vm<'_> {
                 Slot::Float(value) => Some(NativeValue::Float(*value)),
                 Slot::Bool(value) => Some(NativeValue::Bool(*value)),
                 Slot::Unit => Some(NativeValue::Unit),
-                Slot::Direct(value) if crate::native::scalar_ref(value).is_some() => {
-                    crate::native::scalar_ref(value)
+                Slot::Direct(value) if crate::native::NativeValue::of_guest(value).is_some() => {
+                    crate::native::NativeValue::of_guest(value)
                 }
                 Slot::Native(_) => unreachable!("native slots were imported first"),
                 Slot::BorrowedPlace { .. } => {
@@ -192,12 +192,12 @@ impl Vm<'_> {
                 if state.write_borrowed(reg as Reg, owner_reg) {
                     None
                 } else {
-                    state
-                        .read(owner_reg)
-                        .or_else(|| crate::native::scalar_ref(&self.read_absolute(owner)))
+                    state.read(owner_reg).or_else(|| {
+                        crate::native::NativeValue::of_guest(&self.read_absolute(owner))
+                    })
                 }
             } else {
-                crate::native::scalar_ref(&self.read_absolute(owner))
+                crate::native::NativeValue::of_guest(&self.read_absolute(owner))
             };
             match value {
                 Some(value) => state.write(reg as Reg, value),
@@ -343,7 +343,7 @@ impl Vm<'_> {
             let mut state = native
                 .start_closure(pending.body, &pending.captures)
                 .expect("native closure eligibility and capture initialization agree");
-            let entry = state.pc();
+            let entry = state.root_pc();
             // The fuel left after the entry, as in the frame `enter_task` pushes.
             let key = self.current_key();
             let fuel = self.fuel.saturating_sub(1);
@@ -353,7 +353,7 @@ impl Vm<'_> {
                 .expect("native closure eligibility and execution agree");
             let returned = matches!(chunk, (crate::native::NativeChunk::Returned(_), _))
                 && state.owns_nothing()
-                && !state.started_tasks();
+                && !state.has_started_tasks();
             if span.is_some() {
                 self.observe_separations(Some(if returned {
                     self.observed_site(pending.site)
@@ -510,7 +510,7 @@ impl Vm<'_> {
     #[cfg(not(target_family = "wasm"))]
     fn keep_native(&mut self, index: usize, state: crate::native::NativeState) {
         let frame = &mut self.frames[index];
-        frame.pc = state.pc() as usize;
+        frame.pc = state.root_pc() as usize;
         frame.native = Some(state);
         frame.native_resident = true;
     }
@@ -569,7 +569,7 @@ impl Vm<'_> {
                 NativeSlot::Scalar(NativeValue::Float(value)) => Slot::Float(value),
                 NativeSlot::Scalar(NativeValue::Bool(value)) => Slot::Bool(value),
                 NativeSlot::Scalar(NativeValue::Unit) => Slot::Unit,
-                NativeSlot::Scalar(value) => Slot::Direct(crate::native::native_value(value)),
+                NativeSlot::Scalar(value) => Slot::Direct(value.into_guest()),
                 NativeSlot::Owned(value) => Slot::Native(value),
                 NativeSlot::Borrowed { frame, reg } => Slot::Borrowed(bases[frame] + reg as usize),
             };
@@ -643,5 +643,5 @@ impl Vm<'_> {
 
 #[cfg(not(target_family = "wasm"))]
 fn native_value(value: crate::native::NativeValue) -> Value {
-    crate::native::native_value(value)
+    value.into_guest()
 }

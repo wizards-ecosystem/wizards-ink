@@ -109,7 +109,7 @@ fn fused_projections(program: &Program) -> (NativeProgram, Vec<Option<FusedStruc
     let direct = direct_body_candidates(program, &vec![false; program.bodies.len()]);
     assert!(!direct[0], "the body is one the VM runs");
     let native = NativeProgram::compile(program).expect("compile the fused projection");
-    let kinds = regional_kinds(body, program);
+    let kinds = region_register_kinds(body, program);
     let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
     let supported: Vec<_> = body
         .code
@@ -224,7 +224,7 @@ fn fused_packed_wrappers_preserve_an_interior_logical_root() {
         .expect("project the original leaf");
     assert_eq!(projected.root, 0);
     assert_eq!(projected.nodes().len(), 2);
-    state.write_native_object(0, NativeObject::Packed(projected));
+    state.write_object(0, NativeObject::Packed(projected));
     state.write(4, NativeValue::Bool(true));
 
     let (chunk, _) = native
@@ -329,7 +329,7 @@ fn aggregate_equality_never_compares_native_handles() {
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
         .expect("run aggregate equality");
     assert!(matches!(chunk, NativeChunk::VmFallback));
-    assert_eq!(state.pc(), 4);
+    assert_eq!(state.root_pc(), 4);
 
     state.retire_calls(&mut depth);
     depth.retire(root);
@@ -392,7 +392,7 @@ fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
             let values = WzList::new(values);
             let alias = shared.then(|| values.clone());
             let mut state = native.start_region(BodyId(0)).expect("native push region");
-            state.write_object(0, GuestValue::List(values));
+            state.write_guest(0, GuestValue::List(values));
             state.write(2, NativeValue::Int(7));
             state.write(4, NativeValue::Bool(false));
             let mut depth = CallDepth::new(ExecutionProfile::default());
@@ -416,14 +416,14 @@ fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
                     NativeChunk::GuardFailed => "GuardFailed".to_owned(),
                     NativeChunk::Spawn { .. } => "Spawn".to_owned(),
                 },
-                state.pc(),
+                state.root_pc(),
             );
             assert_eq!(state.registers[3], SLOT_UNINIT);
             let GuestValue::List(values) = state.take_owned(0).expect("updated root") else {
                 panic!("push preserves the list root")
             };
             if shared {
-                assert_eq!(state.pc(), 0);
+                assert_eq!(state.root_pc(), 0);
                 assert_eq!(state.read(2), Some(NativeValue::Int(7)));
                 assert!(matches!(values.as_slice(), [GuestValue::Int(3)]));
             } else {
@@ -441,10 +441,10 @@ fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
 
     let mut state = native.start_region(BodyId(0)).expect("native push region");
     state.materialize_elided_allocations = false;
-    state.write_object(0, GuestValue::List(WzList::new(Vec::new())));
+    state.write_guest(0, GuestValue::List(WzList::new(Vec::new())));
     let task = NativeScalarTask::new(state.task_arena());
     task.set_done(NativeValue::Int(9));
-    state.write_native_object(2, NativeObject::ScalarTask(task));
+    state.write_object(2, NativeObject::ScalarTask(task));
     state.write(4, NativeValue::Bool(false));
     let mut depth = CallDepth::new(ExecutionProfile::default());
     let root = depth.admit().expect("root admission");
@@ -468,7 +468,7 @@ fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
     depth.retire(root);
 
     let mut state = native.start_region(BodyId(0)).expect("native push region");
-    state.write_object(
+    state.write_guest(
         0,
         GuestValue::List(WzList::new(vec![GuestValue::Float(1.5)])),
     );
@@ -480,7 +480,7 @@ fn atomic_list_push_uses_the_writeback_root_and_preserves_fallback_inputs() {
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
         .expect("unsupported native list shape returns to the VM");
     assert!(matches!(chunk, NativeChunk::VmFallback));
-    assert_eq!(state.pc(), 0);
+    assert_eq!(state.root_pc(), 0);
     assert_eq!(state.registers[3], SLOT_UNINIT);
     assert_eq!(state.read(2), Some(NativeValue::Float(2.5)));
     let GuestValue::List(values) = state.take_owned(0).expect("fallback retains the root") else {
@@ -578,7 +578,7 @@ fn list_push_transfers_an_owned_tree_after_an_atomic_fallback() {
     let mut state = native
         .start_region(BodyId(0))
         .expect("native tree construction");
-    state.write_object(0, GuestValue::List(WzList::new(vec![GuestValue::Int(9)])));
+    state.write_guest(0, GuestValue::List(WzList::new(vec![GuestValue::Int(9)])));
     state.write(4, NativeValue::Bool(false));
     let mut depth = CallDepth::new(ExecutionProfile::default());
     let root = depth.admit().expect("root admission");
@@ -586,7 +586,7 @@ fn list_push_transfers_an_owned_tree_after_an_atomic_fallback() {
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
         .unwrap();
     assert!(matches!(chunk, NativeChunk::VmFallback));
-    assert_eq!(state.pc(), 2);
+    assert_eq!(state.root_pc(), 2);
     assert!(state.owned(2));
     assert_eq!(state.object_handle(2), None);
     assert_eq!(state.registers[2 * 2 + 1], SLOT_TREE_OBJECT);
@@ -594,7 +594,7 @@ fn list_push_transfers_an_owned_tree_after_an_atomic_fallback() {
         panic!("list root")
     };
     assert!(matches!(retained.as_slice(), [GuestValue::Int(9)]));
-    state.write_object(0, GuestValue::List(WzList::new(Vec::new())));
+    state.write_guest(0, GuestValue::List(WzList::new(Vec::new())));
     let (chunk, _) = native
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 32)
         .unwrap();
@@ -669,7 +669,7 @@ fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {
     let node = &program.bodies[1];
     assert!(
         scalar_kind_at(node, &program, &register_kinds(node, &program), 4, 2)
-            == Some(ScalarKind::Int)
+            == Some(ScalarType::Int)
     );
 
     let native = NativeProgram::compile(&program).expect("compile projection");
@@ -683,7 +683,7 @@ fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 16)
         .expect("run the projection");
     assert!(matches!(chunk, NativeChunk::VmFallback));
-    assert_eq!(state.pc(), 5);
+    assert_eq!(state.root_pc(), 5);
     assert_eq!(state.registers[2 * 2 + 1], SLOT_TREE_OBJECT);
     assert!(matches!(
         state.take_owned(2),
@@ -794,7 +794,7 @@ fn yields_and_resumes_an_integer_loop_at_exact_backedge_budgets() {
             NativeChunk::Yielded => {
                 yields += 1;
                 assert_eq!(fuel, 0);
-                assert_eq!(state.pc(), 3);
+                assert_eq!(state.root_pc(), 3);
             }
             NativeChunk::Returned(value) => {
                 assert_eq!(value, NativeValue::Int(45));

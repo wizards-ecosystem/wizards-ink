@@ -65,7 +65,7 @@ fn construct_tree_at_builds_in_its_own_or_a_direct_window() {
     );
     assert_eq!(windows[4..], [9, SLOT_INT, 0, SLOT_UNINIT]);
 
-    state.write_owned(1, structure(BOX, vec![GuestValue::Int(6)]));
+    state.write_owned_packed(1, structure(BOX, vec![GuestValue::Int(6)]));
     assert_eq!(tag(&state, 1), SLOT_OBJECT);
     let registers = state.registers.as_mut_ptr();
     assert_eq!(

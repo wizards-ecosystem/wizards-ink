@@ -150,7 +150,7 @@ pub(super) fn forward<D: Clone + PartialEq>(
     }
     #[cfg(debug_assertions)]
     assert!(
-        super::invariants::dataflow(body, &fixpoint.leader, &fixpoint.entries),
+        super::invariants::is_dataflow_sound(body, &fixpoint.leader, &fixpoint.entries),
         "native dataflow block coverage"
     );
     fixpoint
@@ -198,9 +198,9 @@ pub(super) fn op_successors(body: &Body, pc: usize) -> Vec<usize> {
 }
 
 fn writes(op: Op, program: &Program, reg: Reg) -> bool {
-    let mut hit = false;
-    each_kill(op, program, |killed| hit |= killed == reg);
-    hit
+    let mut written = false;
+    each_kill(op, program, |killed| written |= killed == reg);
+    written
 }
 
 fn reaches_without(body: &Body, from: usize, target: usize, blocks: &dyn Fn(Op) -> bool) -> bool {

@@ -5,10 +5,10 @@ use std::rc::{Rc, Weak};
 use crate::check::types::{EnumId, StructId};
 use crate::interp::value::{Heap, MapKey, Value as GuestValue, WzMap, take_field};
 
-use super::helpers::{guest_field_tag, native_value, packed_field_tags, scalar_ref};
+use super::helpers::{guest_field_tag, packed_field_tags};
 use super::objects::{NativeObject, NativeOwned};
 use super::state::NativeView;
-use super::{NativeValue, SLOT_TREE_OBJECT, ScalarKind, count_transition};
+use super::{NativeValue, SLOT_TREE_OBJECT, ScalarType, count_transition};
 
 #[derive(Clone, Default)]
 pub(super) struct NativeIntMapData {
@@ -423,7 +423,7 @@ impl TreeField {
     }
 
     fn scalar_value(self) -> Option<NativeValue> {
-        ScalarKind::from_tag(self.tag).map(|kind| kind.decode(self.value))
+        ScalarType::from_tag(self.tag).map(|kind| kind.decode(self.value))
     }
 
     fn aggregate_handle(self) -> Option<i64> {
@@ -449,7 +449,7 @@ impl TreeSchema {
         let scalar_fields = tags
             .iter()
             .enumerate()
-            .filter(|(_, tag)| ScalarKind::from_tag(i64::from(**tag)).is_some())
+            .filter(|(_, tag)| ScalarType::from_tag(i64::from(**tag)).is_some())
             .fold(0, |mask, (field, _)| mask | 1 << field.min(63));
         Some(Self::new(
             kind,
@@ -634,7 +634,7 @@ impl TreeAggregate {
         let mut work = vec![value];
         let mut fields_to_append = 0usize;
         while let Some(value) = work.pop() {
-            if scalar_ref(value).is_some() {
+            if NativeValue::of_guest(value).is_some() {
                 continue;
             }
             let (kind, fields) = PackedKind::of_guest(value)?;
@@ -814,7 +814,7 @@ impl TreeAggregate {
                 RebuildStep::Visit(handle) => {
                     self.push_rebuild_steps(&storage.fields, handle, &mut work);
                 }
-                RebuildStep::Scalar(value) => values.push(native_value(value)),
+                RebuildStep::Scalar(value) => values.push(NativeValue::into_guest(value)),
                 RebuildStep::Finish(kind, count) => {
                     let start = values
                         .len()
@@ -844,7 +844,7 @@ impl TreeAggregate {
                     continue;
                 }
             };
-            if let Some(value) = scalar_ref(&value) {
+            if let Some(value) = NativeValue::of_guest(&value) {
                 plan.push(ImportedField::Scalar(value));
                 continue;
             }

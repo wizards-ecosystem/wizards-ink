@@ -14,7 +14,7 @@ use crate::vm::code::{
 
 use super::dataflow::{forward, kills};
 use super::eligibility::{DirectParameterKind, path_is_empty};
-use super::emit::{initialized_offset, register_offset, store_exit};
+use super::emit::{store_exit, tag_offset, value_offset};
 use super::{
     EXIT_FUEL, EXIT_PC, EXIT_STATUS, EXIT_TRAP_BODY, SLOT_OPAQUE, SLOT_TREE_OBJECT, SLOT_UNINIT,
     STATUS_HANDOFF,
@@ -62,14 +62,11 @@ impl NativeRegisters {
                         types::I64,
                         MemFlagsData::trusted(),
                         base,
-                        register_offset(reg),
+                        value_offset(reg),
                     ),
-                    builder.ins().load(
-                        types::I64,
-                        MemFlagsData::trusted(),
-                        base,
-                        initialized_offset(reg),
-                    ),
+                    builder
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), base, tag_offset(reg)),
                 ),
             };
             builder.def_var(value_var, value);
@@ -161,18 +158,12 @@ impl NativeRegisters {
             }
             let value = self.value(builder, reg);
             let tag = self.tag(builder, reg);
-            builder.ins().store(
-                MemFlagsData::trusted(),
-                value,
-                self.base,
-                register_offset(reg),
-            );
-            builder.ins().store(
-                MemFlagsData::trusted(),
-                tag,
-                self.base,
-                initialized_offset(reg),
-            );
+            builder
+                .ins()
+                .store(MemFlagsData::trusted(), value, self.base, value_offset(reg));
+            builder
+                .ins()
+                .store(MemFlagsData::trusted(), tag, self.base, tag_offset(reg));
         }
     }
 
@@ -191,7 +182,7 @@ impl NativeRegisters {
                     MemFlagsData::trusted(),
                     tag,
                     self.base,
-                    initialized_offset(reg as Reg),
+                    tag_offset(reg as Reg),
                 );
             }
         }
@@ -247,13 +238,13 @@ impl NativeRegisters {
                 types::I64,
                 MemFlagsData::trusted(),
                 self.base,
-                register_offset(reg),
+                value_offset(reg),
             );
             let tag = builder.ins().load(
                 types::I64,
                 MemFlagsData::trusted(),
                 self.base,
-                initialized_offset(reg),
+                tag_offset(reg),
             );
             builder.def_var(self.values[reg as usize], value);
             builder.def_var(self.tags[reg as usize], tag);
@@ -368,7 +359,7 @@ pub(super) fn list_push_writeback(program: &Program, writebacks: u32) -> Option<
     .then_some(root)
 }
 
-pub(super) fn preserved_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
+pub(super) fn owning_registers(body: &Body, program: &Program) -> Vec<Vec<bool>> {
     let registers = body.registers as usize;
     let mut entry = vec![false; registers];
     for (slot, scalar) in entry
@@ -616,8 +607,8 @@ fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) 
                 state[reg as usize] = false;
             }
         }
-        Op::MapLit(_, start, count, _) => {
-            for reg in start..start + count * 2 {
+        Op::MapLit(_, start, pairs, _) => {
+            for reg in start..start + pairs * 2 {
                 state[reg as usize] = false;
             }
         }

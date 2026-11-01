@@ -20,7 +20,7 @@ fn list_push_appends_ints_tasks_and_other_values() {
     for result in [3, 4] {
         let task = NativeScalarTask::new(state.task_arena());
         task.set_done(NativeValue::Int(result));
-        state.write_native_object(1, NativeObject::ScalarTask(task));
+        state.write_object(1, NativeObject::ScalarTask(task));
         assert_eq!(list_push(&mut state, 2, 0, 1, 0), HELPER_SUCCESS);
         assert_eq!(tag(&state, 1), SLOT_UNINIT);
     }
@@ -31,7 +31,7 @@ fn list_push_appends_ints_tasks_and_other_values() {
     ));
 
     for id in [BOX, PAIR] {
-        state.write_object(1, structure(id, Vec::new()));
+        state.write_guest(1, structure(id, Vec::new()));
         assert_eq!(list_push(&mut state, 2, 0, 1, 0), HELPER_SUCCESS);
         assert_eq!([tag(&state, 0), tag(&state, 1)], [SLOT_OBJECT, SLOT_UNINIT]);
     }
@@ -107,7 +107,7 @@ fn clone_object_copies_scalars_trees_and_objects() {
     assert_eq!(state.registers[2..4], state.registers[4..6]);
     assert_eq!(tag(&state, 2), SLOT_TREE_OBJECT);
 
-    state.write_object(0, list(vec![GuestValue::Int(5)]));
+    state.write_guest(0, list(vec![GuestValue::Int(5)]));
     assert_eq!(tag(&state, 0), SLOT_INT_LIST_OBJECT);
     assert_eq!(clone_object(&mut state, 3, 0), HELPER_SUCCESS);
     assert_eq!(
@@ -115,7 +115,7 @@ fn clone_object_copies_scalars_trees_and_objects() {
         [SLOT_SHARED_INT_LIST_OBJECT; 2]
     );
 
-    state.write_object(1, structure(PAIR, vec![GuestValue::Int(1)]));
+    state.write_guest(1, structure(PAIR, vec![GuestValue::Int(1)]));
     assert_eq!(clone_object(&mut state, 2, 1), HELPER_SUCCESS);
     assert_eq!([tag(&state, 1), tag(&state, 2)], [SLOT_OBJECT; 2]);
     for reg in [1, 2] {
@@ -142,18 +142,18 @@ fn list_read_reads_an_element_of_an_owned_or_borrowed_list() {
     let mut state = state(4);
     let ints = || list(vec![GuestValue::Int(5), GuestValue::Int(6)]);
     state.write(1, NativeValue::Int(1));
-    state.write_object(0, ints());
+    state.write_guest(0, ints());
     assert_eq!(list_read(&mut state, 2, 0, 1), HELPER_SUCCESS);
     assert_eq!(state.read(2), Some(NativeValue::Int(6)));
     assert_eq!(tag(&state, 0), SLOT_INT_LIST_OBJECT);
 
-    state.write_object(0, list(vec![GuestValue::Bool(true), GuestValue::Int(4)]));
+    state.write_guest(0, list(vec![GuestValue::Bool(true), GuestValue::Int(4)]));
     assert_eq!(tag(&state, 0), SLOT_OBJECT);
     assert_eq!(list_read(&mut state, 2, 0, 1), HELPER_SUCCESS);
     assert_eq!(state.read(2), Some(NativeValue::Int(4)));
     assert_eq!(tag(&state, 0), SLOT_OBJECT);
 
-    state.write_object(0, ints());
+    state.write_guest(0, ints());
     assert!(state.write_borrowed(3, 0));
     assert_eq!(list_read(&mut state, 2, 3, 1), HELPER_SUCCESS);
     assert_eq!(state.read(2), Some(NativeValue::Int(6)));
@@ -166,7 +166,7 @@ fn list_read_reads_an_element_of_an_owned_or_borrowed_list() {
 #[test]
 fn fused_list_read_retires_only_after_success() {
     let mut state = state(3);
-    state.write_object(0, list(vec![GuestValue::Int(5)]));
+    state.write_guest(0, list(vec![GuestValue::Int(5)]));
     state.write(1, NativeValue::Int(9));
     let before = state.registers.clone();
     // SAFETY: this live state is exclusively borrowed for each call.
@@ -194,12 +194,12 @@ fn fused_list_read_retires_only_after_success() {
 #[test]
 fn list_read_refuses_bad_registers_indices_and_elements_unchanged() {
     let mut state = state(8);
-    state.write_object(0, list(vec![GuestValue::Int(5)]));
+    state.write_guest(0, list(vec![GuestValue::Int(5)]));
     state.write(1, NativeValue::Int(0));
     state.write(2, NativeValue::Int(-1));
     state.write(3, NativeValue::Bool(false));
     state.write(4, NativeValue::Int(1));
-    state.write_object(5, list(vec![structure(BOX, Vec::new())]));
+    state.write_guest(5, list(vec![structure(BOX, Vec::new())]));
     assert_eq!(map_new(&mut state, 6), HELPER_SUCCESS);
     stale(&mut state, 7);
     let before = state.registers.clone();
@@ -234,7 +234,7 @@ fn list_write_writes_an_element_in_place() {
             "[Bool(true), Int(9)]",
         ),
     ] {
-        state.write_object(0, list(values));
+        state.write_guest(0, list(values));
         state.write(2, NativeValue::Int(9));
         assert_eq!(list_write(&mut state, 0, 1, 2), HELPER_SUCCESS);
         assert_eq!(
@@ -251,12 +251,12 @@ fn list_write_writes_an_element_in_place() {
 #[test]
 fn list_write_refuses_bad_registers_indices_values_and_lists_unchanged() {
     let mut state = state(9);
-    state.write_object(0, list(vec![GuestValue::Int(5)]));
+    state.write_guest(0, list(vec![GuestValue::Int(5)]));
     state.write(1, NativeValue::Int(0));
     state.write(2, NativeValue::Int(-1));
     state.write(3, NativeValue::Bool(false));
     state.write(4, NativeValue::Int(1));
-    state.write_object(5, list(vec![GuestValue::Bool(true)]));
+    state.write_guest(5, list(vec![GuestValue::Bool(true)]));
     assert!(state.write_borrowed(6, 0));
     assert_eq!(map_new(&mut state, 7), HELPER_SUCCESS);
     stale(&mut state, 8);
@@ -419,7 +419,7 @@ fn is_variant_compares_tree_and_object_variants() {
     ] {
         for materialized in [false, true] {
             state.materialize_elided_allocations = materialized;
-            state.write_native_object(1, object.clone());
+            state.write_object(1, object.clone());
             for (id, matched) in [(CHOICE, true), (EnumId(6), false)] {
                 assert_eq!(is_variant(&mut state, 0, 1, id.0, variant), HELPER_SUCCESS);
                 assert_eq!(state.read(0), Some(NativeValue::Bool(matched)));
@@ -435,7 +435,7 @@ fn is_variant_refuses_bad_registers_schemas_and_values_that_are_no_enum_unchange
     state.write(0, NativeValue::Int(7));
     assert_eq!(construct_struct(&mut state, 1, 0, 1, BOX.0), HELPER_SUCCESS);
     state.registers[4..6].copy_from_slice(&[TreeAggregate::encode_handle(0, 9), SLOT_TREE_OBJECT]);
-    state.write_object(3, structure(PAIR, Vec::new()));
+    state.write_guest(3, structure(PAIR, Vec::new()));
     assert_eq!(construct_struct(&mut state, 4, 0, 0, BOX.0), HELPER_SUCCESS);
     stale(&mut state, 5);
     let before = state.registers.clone();
@@ -488,7 +488,7 @@ fn iter_len_measures_every_list_form() {
         ),
         (NativeObject::TaskList(tasks), 1),
     ] {
-        state.write_native_object(1, object);
+        state.write_object(1, object);
         assert!(state.write_borrowed(2, 1));
         for src in [1, 2] {
             assert_eq!(iter_len(&mut state, 0, src), HELPER_SUCCESS);
@@ -500,7 +500,7 @@ fn iter_len_measures_every_list_form() {
 #[test]
 fn iter_elem_reads_every_list_form() {
     let mut state = state(3);
-    state.write_object(
+    state.write_guest(
         1,
         list(vec![
             GuestValue::Bool(true),
@@ -518,7 +518,7 @@ fn iter_elem_reads_every_list_form() {
     );
     assert_eq!(tag(&state, 1), SLOT_OBJECT);
 
-    state.write_object(1, list(vec![GuestValue::Int(5), GuestValue::Int(6)]));
+    state.write_guest(1, list(vec![GuestValue::Int(5), GuestValue::Int(6)]));
     assert_eq!(iter_element(&mut state, 0, 1, 2), HELPER_SUCCESS);
     assert_eq!(state.read(0), Some(NativeValue::Int(6)));
     assert_eq!(tag(&state, 1), SLOT_INT_LIST_OBJECT);
@@ -527,7 +527,7 @@ fn iter_elem_reads_every_list_form() {
     let task = NativeScalarTask::new(state.task_arena());
     task.set_done(NativeValue::Int(8));
     tasks.push(task);
-    state.write_native_object(1, NativeObject::TaskList(tasks));
+    state.write_object(1, NativeObject::TaskList(tasks));
     state.write(2, NativeValue::Int(0));
     assert_eq!(iter_element(&mut state, 0, 1, 2), HELPER_SUCCESS);
     let Some(NativeObject::ScalarTask(element)) = state.take_native_object(0) else {
@@ -543,7 +543,7 @@ fn iter_elem_reads_every_list_form() {
 #[test]
 fn iter_len_and_iter_elem_refuse_bad_registers_indices_and_lists_unchanged() {
     let mut state = state(6);
-    state.write_object(0, list(vec![GuestValue::Int(5)]));
+    state.write_guest(0, list(vec![GuestValue::Int(5)]));
     state.write(1, NativeValue::Int(1));
     state.write(2, NativeValue::Int(-1));
     state.write(3, NativeValue::Bool(false));

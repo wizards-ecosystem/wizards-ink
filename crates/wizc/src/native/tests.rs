@@ -40,7 +40,7 @@ use super::helpers::{materialize_tree_construction, take_materialized_slot};
 use super::objects::NativeCallFrame;
 use super::preparation::{borrowed_list_origin, register_kinds, scalar_kind_at};
 use super::regions::{guaranteed_tree_value, loop_regions};
-use super::registers::{abnormal_cleanup_publication, initialized_registers, preserved_registers};
+use super::registers::{abnormal_cleanup_publication, initialized_registers, owning_registers};
 use super::sign::SignFacts;
 use super::tasks::{NativeScalarClosure, NativeTaskArena, ScalarCapture};
 
@@ -308,7 +308,7 @@ pub(super) fn compile_source(path: &std::path::Path, source: String) -> Program 
 pub(super) fn native_instructions(program: &Program, index: usize) -> Vec<bool> {
     let direct_bodies = direct_body_candidates(program, &vec![false; program.bodies.len()]);
     let body = &program.bodies[index];
-    let kinds = regional_kinds(body, program);
+    let kinds = region_register_kinds(body, program);
     let ownership = crate::vm::memory::OwnershipFlow::new(program, body);
     body.code
         .iter()

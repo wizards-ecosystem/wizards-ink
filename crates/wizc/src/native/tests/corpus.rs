@@ -364,7 +364,7 @@ fn inout_publication_separates_resumption_from_terminal_traps() {
         let root = depth.admit().unwrap();
         let mut state = native.start_region(BodyId(0)).unwrap();
         state.write(0, NativeValue::Int(5));
-        state.write_native_object(
+        state.write_object(
             1,
             NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Int(11)]))),
         );
@@ -438,7 +438,7 @@ fn inout_publication_separates_resumption_from_terminal_traps() {
     body.spans = vec![Span::new(0, 0); 5];
     let native = NativeProgram::compile(&program).unwrap();
     let mut state = native.start_region(BodyId(0)).unwrap();
-    state.write_native_object(
+    state.write_object(
         1,
         NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Int(11)]))),
     );
@@ -486,7 +486,7 @@ fn inout_publication_separates_resumption_from_terminal_traps() {
     body.spans = vec![Span::new(0, 0); 5];
     let native = NativeProgram::compile(&program).unwrap();
     let mut state = native.start_region(BodyId(0)).unwrap();
-    state.write_native_object(
+    state.write_object(
         1,
         NativeObject::Guest(GuestValue::List(WzList::new(vec![GuestValue::Int(11)]))),
     );
@@ -496,7 +496,7 @@ fn inout_publication_separates_resumption_from_terminal_traps() {
         .run_chunk(&mut state, &mut depth, TaskKey::ROOT, 8)
         .unwrap();
     assert!(matches!(chunk, NativeChunk::VmFallback));
-    assert_eq!(state.pc(), 3);
+    assert_eq!(state.root_pc(), 3);
     assert_eq!(state.read(0), None);
     assert_eq!(state.registers[1], SLOT_UNINIT);
     depth.retire(root);
@@ -529,7 +529,7 @@ fn remaining_corpus_mutating_trap_keeps_its_vacancy_position() {
     let [Proj::Index(index)] = path.as_slice() else {
         panic!("the actual vacancy has an index")
     };
-    let owners = preserved_registers(body, &program);
+    let owners = owning_registers(body, &program);
     let initialized = initialized_registers(body, &program);
     let mask = abnormal_cleanup_publication(body, &program, &owners, &initialized).unwrap();
     assert!(!owners[pc][*index as usize]);
@@ -601,7 +601,7 @@ fn remaining_corpus_cleanup_masks_walk_mixed_paths_and_refuse_dead_operands() {
         kind: PlanKind::Scope,
     });
     program.bodies[0].unwind[4] = 1;
-    let owners = preserved_registers(&program.bodies[0], &program);
+    let owners = owning_registers(&program.bodies[0], &program);
     let initialized = initialized_registers(&program.bodies[0], &program);
     let mask =
         abnormal_cleanup_publication(&program.bodies[0], &program, &owners, &initialized).unwrap();
@@ -611,7 +611,7 @@ fn remaining_corpus_cleanup_masks_walk_mixed_paths_and_refuse_dead_operands() {
         let mut bad = program;
         bad.bodies[0].unwind[4] = 0;
         bad.bodies[0].unwind[at] = 1;
-        let owners = preserved_registers(&bad.bodies[0], &bad);
+        let owners = owning_registers(&bad.bodies[0], &bad);
         let initialized = initialized_registers(&bad.bodies[0], &bad);
         assert!(
             abnormal_cleanup_publication(&bad.bodies[0], &bad, &owners, &initialized)
@@ -624,7 +624,7 @@ fn remaining_corpus_cleanup_masks_walk_mixed_paths_and_refuse_dead_operands() {
         assert!(!initialized[at].as_ref().unwrap()[operand]);
     }
     program.paths[1] = vec![Proj::Field(0), Proj::Index(5)];
-    let owners = preserved_registers(&program.bodies[0], &program);
+    let owners = owning_registers(&program.bodies[0], &program);
     let initialized = initialized_registers(&program.bodies[0], &program);
     assert!(
         abnormal_cleanup_publication(&program.bodies[0], &program, &owners, &initialized)
@@ -670,7 +670,7 @@ fn remaining_corpus_task_result_premises_choose_both_publication_paths() {
                     }),
                 )]));
                 state.write(2, NativeValue::Int(7));
-                state.write_native_object(
+                state.write_object(
                     1,
                     NativeObject::ScalarClosure(NativeScalarClosure {
                         plan: Rc::clone(&state.closure_plans[&(1, 0)]),
@@ -735,7 +735,7 @@ fn remaining_corpus_unknown_task_refusal_keeps_the_closure_unpublished() {
     let program = program(vec![Op::Int(0, 1), Op::Return(0)], 3);
     let native = NativeProgram::compile(&program).unwrap();
     let mut state = native.start_region(BodyId(0)).unwrap();
-    state.write_native_object(
+    state.write_object(
         1,
         NativeObject::ScalarClosure(NativeScalarClosure {
             plan: Rc::new(ScalarClosurePlan {
@@ -758,7 +758,7 @@ fn remaining_corpus_unknown_task_refusal_keeps_the_closure_unpublished() {
     let before = state.registers.clone();
     assert_eq!(state.start_task(0, 1, 9), HELPER_FALLBACK);
     assert_eq!(state.registers, before);
-    assert!(!state.started_tasks());
+    assert!(!state.has_started_tasks());
     let handle = state.object_handle(1).unwrap();
     let Some(NativeObject::ScalarClosure(closure)) = &state.objects[handle] else {
         panic!("refusal keeps the captured owner")

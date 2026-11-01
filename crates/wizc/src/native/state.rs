@@ -12,7 +12,6 @@ use super::aggregates::{
     PackedAggregate, PackedKind, TreeAggregate, TreeArena, TreeField, TreeFieldPool, TreeSchema,
     TreeStorage, TreeView,
 };
-use super::helpers::scalar_ref;
 use super::objects::{NativeCallFrame, NativeObject, NativeStartedTask};
 use super::tasks::{NativeTaskArena, ScalarClosurePlan};
 use super::{
@@ -20,7 +19,7 @@ use super::{
     SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OPAQUE, SLOT_PACKED_BORROWED,
     SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
     SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_SHARED_PACKED_BORROWED,
-    SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarKind,
+    SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, ScalarType,
     count_transition,
 };
 
@@ -221,7 +220,7 @@ impl NativeState {
         (self.body, self.pc)
     }
 
-    pub(crate) fn pc(&self) -> u32 {
+    pub(crate) fn root_pc(&self) -> u32 {
         self.call_frames
             .first()
             .map_or(self.pc, |frame| frame.call_pc)
@@ -241,7 +240,7 @@ impl NativeState {
 
     pub(super) fn scalar_slot(&self, reg: Reg) -> Option<[i64; 2]> {
         let at = reg as usize * 2;
-        ScalarKind::from_tag(self.registers[at + 1])?;
+        ScalarType::from_tag(self.registers[at + 1])?;
         Some([self.registers[at], self.registers[at + 1]])
     }
 
@@ -253,7 +252,7 @@ impl NativeState {
 
     pub(crate) fn read(&self, reg: Reg) -> Option<NativeValue> {
         let at = reg as usize * 2;
-        ScalarKind::from_tag(self.registers[at + 1]).map(|kind| kind.decode(self.registers[at]))
+        ScalarType::from_tag(self.registers[at + 1]).map(|kind| kind.decode(self.registers[at]))
     }
 
     pub(crate) fn can_own(value: &GuestValue) -> bool {
@@ -273,20 +272,20 @@ impl NativeState {
                 .as_slice()
                 .iter()
                 .all(|value| matches!(value, GuestValue::Int(_))),
-            GuestValue::Struct { fields, .. } => {
-                fields.iter().all(|field| scalar_ref(field).is_some())
-            }
+            GuestValue::Struct { fields, .. } => fields
+                .iter()
+                .all(|field| NativeValue::of_guest(field).is_some()),
             GuestValue::Enum { .. } => unary_aggregate(value),
             _ => false,
         }) || unary_aggregate(value)
     }
 
     pub(crate) fn owned(&self, reg: Reg) -> bool {
-        owned_tag(self.registers[reg as usize * 2 + 1])
+        is_owned_tag(self.registers[reg as usize * 2 + 1])
     }
 
     pub(crate) fn borrowed(&self, reg: Reg) -> bool {
-        borrowed_tag(self.registers[reg as usize * 2 + 1])
+        is_borrowed_tag(self.registers[reg as usize * 2 + 1])
     }
 
     pub(crate) fn mark_opaque(&mut self, reg: Reg) {
@@ -294,7 +293,7 @@ impl NativeState {
         self.registers[reg as usize * 2 + 1] = SLOT_OPAQUE;
     }
 
-    pub(crate) fn write_owned(&mut self, reg: Reg, value: GuestValue) {
+    pub(crate) fn write_owned_packed(&mut self, reg: Reg, value: GuestValue) {
         let object = if self.materialize_elided_allocations {
             NativeObject::from_value(value)
         } else {
@@ -303,7 +302,7 @@ impl NativeState {
                 Err(value) => NativeObject::from_value(value),
             }
         };
-        self.write_native_object(reg, object);
+        self.write_object(reg, object);
     }
 
     pub(crate) fn write_borrowed(&mut self, reg: Reg, owner: Reg) -> bool {
@@ -348,7 +347,7 @@ impl NativeState {
             return None;
         }
         let at = reg as usize * 2;
-        if tree_tag(self.registers[at + 1]) {
+        if is_tree_tag(self.registers[at + 1]) {
             return None;
         }
         if matches!(
@@ -377,11 +376,11 @@ impl NativeState {
         }
     }
 
-    pub(super) fn write_object(&mut self, reg: Reg, value: GuestValue) {
-        self.write_native_object(reg, NativeObject::from_value(value));
+    pub(super) fn write_guest(&mut self, reg: Reg, value: GuestValue) {
+        self.write_object(reg, NativeObject::from_value(value));
     }
 
-    pub(crate) fn write_native_object(&mut self, reg: Reg, object: NativeObject) {
+    pub(crate) fn write_object(&mut self, reg: Reg, object: NativeObject) {
         self.discard_object(reg);
         let (value, tag) = self.insert_native_object(object);
         let at = reg as usize * 2;
@@ -414,7 +413,7 @@ impl NativeState {
         } else {
             self.views.push(Box::new(view));
         }
-        let value = if view_tag(tag) {
+        let value = if is_view_tag(tag) {
             std::ptr::from_mut::<NativeView>(self.views[handle].as_mut()) as usize as i64
         } else {
             handle as i64
@@ -527,7 +526,7 @@ impl NativeState {
             self.write(dst, value);
             return true;
         }
-        if tree_tag(self.registers[src as usize * 2 + 1]) {
+        if is_tree_tag(self.registers[src as usize * 2 + 1]) {
             self.discard_object(dst);
             let src_at = src as usize * 2;
             let dst_at = dst as usize * 2;
@@ -545,7 +544,7 @@ impl NativeState {
         object.sync(view);
         let cloned = object.clone();
         self.refresh_view(handle);
-        self.write_native_object(dst, cloned);
+        self.write_object(dst, cloned);
         if self.objects.get(handle).is_some_and(Option::is_some) {
             self.refresh_view(handle);
             self.retag_int_list(handle);
@@ -635,7 +634,7 @@ impl NativeState {
             return;
         }
         let holds_tree =
-            |registers: &[i64]| registers.chunks_exact(2).any(|slot| tree_tag(slot[1]));
+            |registers: &[i64]| registers.chunks_exact(2).any(|slot| is_tree_tag(slot[1]));
         if holds_tree(&self.registers)
             || self
                 .call_frames
@@ -646,7 +645,7 @@ impl NativeState {
                 .staged_active
                 .as_ref()
                 .is_some_and(|(_, registers)| holds_tree(registers))
-            || self.summary.is_some_and(|(_, tag)| tree_tag(tag))
+            || self.summary.is_some_and(|(_, tag)| is_tree_tag(tag))
         {
             return;
         }
@@ -769,7 +768,7 @@ impl NativeState {
             self.clear_scalar(reg);
             return Some(TreeField::scalar(value));
         }
-        if tree_tag(self.registers[reg as usize * 2 + 1]) {
+        if is_tree_tag(self.registers[reg as usize * 2 + 1]) {
             let handle = self.registers[reg as usize * 2];
             self.registers[reg as usize * 2 + 1] = SLOT_UNINIT;
             return Some(TreeField::aggregate(handle));
@@ -788,11 +787,11 @@ impl NativeState {
     }
 }
 
-pub(super) fn owned_tag(tag: i64) -> bool {
+pub(super) fn is_owned_tag(tag: i64) -> bool {
     OWNED_TAGS.contains(&tag)
 }
 
-pub(super) fn borrowed_tag(tag: i64) -> bool {
+pub(super) fn is_borrowed_tag(tag: i64) -> bool {
     matches!(
         tag,
         SLOT_BORROWED
@@ -806,11 +805,11 @@ pub(super) fn borrowed_tag(tag: i64) -> bool {
     )
 }
 
-pub(super) fn tree_tag(tag: i64) -> bool {
+pub(super) fn is_tree_tag(tag: i64) -> bool {
     matches!(tag, SLOT_TREE_OBJECT | SLOT_TREE_BORROWED)
 }
 
-pub(super) fn view_tag(tag: i64) -> bool {
+pub(super) fn is_view_tag(tag: i64) -> bool {
     matches!(
         tag,
         SLOT_INT_LIST_OBJECT

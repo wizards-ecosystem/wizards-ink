@@ -64,11 +64,11 @@ fn select_and_release_takes_tree_and_object_fields() {
             vec![GuestValue::Int(1), structure(BOX, vec![GuestValue::Int(2)])],
         )
     };
-    state.write_object(1, pair());
+    state.write_guest(1, pair());
     assert_eq!(select_and_release(&mut state, 0, 1, 0), HELPER_SUCCESS);
     assert_eq!(state.read(0), Some(NativeValue::Int(1)));
     assert_eq!(tag(&state, 1), SLOT_UNINIT);
-    state.write_object(1, pair());
+    state.write_guest(1, pair());
     assert_eq!(select_and_release(&mut state, 0, 1, 1), HELPER_SUCCESS);
     assert_eq!(tag(&state, 0), SLOT_OBJECT);
     assert_eq!(
@@ -91,7 +91,7 @@ fn select_and_release_takes_tree_and_object_fields() {
         "Struct { id: StructId(77), fields: [] }"
     );
 
-    state.write_native_object(
+    state.write_object(
         1,
         NativeObject::OptionalInt {
             id: CHOICE,
@@ -127,9 +127,9 @@ fn select_and_release_refuses_missing_fields_and_objects_unchanged() {
         assert_eq!(state.registers, before);
     }
 
-    state.write_object(0, structure(PAIR, vec![GuestValue::Int(1)]));
+    state.write_guest(0, structure(PAIR, vec![GuestValue::Int(1)]));
     assert_eq!(construct_struct(&mut state, 1, 0, 0, BOX.0), HELPER_SUCCESS);
-    state.write_native_object(
+    state.write_object(
         2,
         NativeObject::OptionalInt {
             id: CHOICE,
@@ -150,7 +150,7 @@ fn select_and_release_refuses_missing_fields_and_objects_unchanged() {
 #[test]
 fn selected_field_preserves_the_source_until_explicit_retirement() {
     let mut state = state(2);
-    state.write_object(
+    state.write_guest(
         0,
         structure(PAIR, vec![GuestValue::Int(1), GuestValue::Int(2)]),
     );
@@ -181,7 +181,7 @@ fn full_field_paths_select_guest_values_and_preserve_exact_transfer_residue() {
                 let mut state = state(4);
                 let source = nested_guest();
                 let alias = shared.then(|| source.clone());
-                state.write_object(0, source);
+                state.write_guest(0, source);
                 let mut expected_source = nested_guest();
                 let expected_alias = shared.then(|| expected_source.clone());
                 let expected = if mode == OperandMode::Move {
@@ -189,11 +189,11 @@ fn full_field_paths_select_guest_values_and_preserve_exact_transfer_residue() {
                 } else {
                     expected_source.copy_fields(path).unwrap()
                 };
-                state.write_object(1, structure(EMPTY, vec![]));
+                state.write_guest(1, structure(EMPTY, vec![]));
                 assert_eq!(select_path(&mut state, 1, 0, path, mode), HELPER_SUCCESS);
                 let actual = state
                     .read(1)
-                    .map_or_else(|| state.take_owned(1).unwrap(), native_value);
+                    .map_or_else(|| state.take_owned(1).unwrap(), NativeValue::into_guest);
                 assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
                 assert_eq!(take_value(&mut state, 0), format!("{expected_source:?}"));
                 assert_eq!(format!("{alias:?}"), format!("{expected_alias:?}"));
@@ -207,8 +207,8 @@ fn full_field_paths_preserve_sources_and_destinations_on_repeated_fallback() {
     for mode in [OperandMode::Copy, OperandMode::Borrow, OperandMode::Move] {
         for path in [&[9][..], &[0, 9][..], &[0, 0, 0, 0, 0][..], &[][..]] {
             let mut state = state(3);
-            state.write_object(0, nested_guest());
-            state.write_object(1, structure(EMPTY, vec![]));
+            state.write_guest(0, nested_guest());
+            state.write_guest(1, structure(EMPTY, vec![]));
             let before = state.registers.clone();
             let source = format!(
                 "{:?}",
@@ -314,7 +314,7 @@ fn full_field_paths_walk_packed_and_tree_descriptors_without_consuming_ancestors
                 } else {
                     NativeObject::Packed(PackedAggregate::from_value(value).unwrap())
                 };
-                state.write_native_object(0, object);
+                state.write_object(0, object);
                 if tree {
                     state.refresh_tree_view();
                 }
@@ -403,7 +403,7 @@ fn full_field_paths_are_native_for_all_modes_and_keep_module_owned_constants() {
         for _ in 0..1024 {
             value = GuestValue::Tuple(Heap::new(vec![value]));
         }
-        state.write_native_object(0, NativeObject::Guest(value));
+        state.write_object(0, NativeObject::Guest(value));
         let mut depth = CallDepth::new(ExecutionProfile::default());
         let root = depth.admit().unwrap();
         let (chunk, _) = native
@@ -429,7 +429,7 @@ fn full_field_paths_are_native_for_all_modes_and_keep_module_owned_constants() {
 fn full_field_paths_refuse_an_absent_payload_without_changing_either_register() {
     for mode in [OperandMode::Copy, OperandMode::Borrow, OperandMode::Move] {
         let mut state = state(2);
-        state.write_object(
+        state.write_guest(
             0,
             GuestValue::Enum {
                 id: CHOICE,
@@ -437,7 +437,7 @@ fn full_field_paths_refuse_an_absent_payload_without_changing_either_register() 
                 payload: Heap::new(Vec::new()),
             },
         );
-        state.write_object(1, structure(BOX, vec![GuestValue::Int(71)]));
+        state.write_guest(1, structure(BOX, vec![GuestValue::Int(71)]));
         let before = state.registers.clone();
         for _ in 0..2 {
             assert_eq!(
@@ -465,7 +465,7 @@ fn packed_field_publication_refreshes_source_and_borrow_alias_sharing() {
             .unwrap()
             .wrap(PackedKind::Struct(NEST))
             .unwrap();
-        state.write_native_object(0, NativeObject::Packed(value));
+        state.write_object(0, NativeObject::Packed(value));
         assert!(state.write_borrowed(2, 0));
         assert_eq!(tag(state, 0), SLOT_PACKED_OBJECT);
         assert_eq!(tag(state, 2), SLOT_PACKED_BORROWED);
@@ -481,7 +481,7 @@ fn packed_field_publication_refreshes_source_and_borrow_alias_sharing() {
     else {
         unreachable!()
     };
-    old.write_native_object(1, selected);
+    old.write_object(1, selected);
     assert_eq!(tag(&old, 0), SLOT_PACKED_OBJECT);
     assert_eq!(tag(&old, 2), SLOT_PACKED_BORROWED);
     let Some(NativeObject::Packed(value)) = &old.objects[handle] else {
@@ -508,7 +508,7 @@ fn dirty_packed_source_is_synchronized_before_a_failed_field_path() {
     let value = PackedAggregate::new(PackedKind::Struct(BOX))
         .wrap(PackedKind::Struct(WRAPPER))
         .unwrap();
-    state.write_native_object(0, NativeObject::Packed(value));
+    state.write_object(0, NativeObject::Packed(value));
     state.write(1, NativeValue::Int(99));
     let handle = state.object_handle(0).unwrap();
     state.views[handle].root = 0;
@@ -541,12 +541,12 @@ fn field_path_refuses_to_replace_the_owner_of_a_borrowed_source() {
                 nested_guest()
             };
             if packed {
-                state.write_native_object(
+                state.write_object(
                     0,
                     NativeObject::Packed(PackedAggregate::from_value(value.clone()).unwrap()),
                 );
             } else {
-                state.write_object(0, value.clone());
+                state.write_guest(0, value.clone());
             }
             assert!(state.write_borrowed(2, 0));
             let before = state.registers.clone();
@@ -560,7 +560,7 @@ fn field_path_refuses_to_replace_the_owner_of_a_borrowed_source() {
         let value = structure(NEST, vec![structure(BOX, vec![GuestValue::Int(17)])]);
         let aggregate =
             TreeAggregate::import_value(tree.tree_arena.clone(), value.clone()).unwrap();
-        tree.write_native_object(0, NativeObject::Tree(aggregate));
+        tree.write_object(0, NativeObject::Tree(aggregate));
         tree.refresh_tree_view();
         assert!(tree.write_borrowed(2, 0));
         let before = tree.registers.clone();
@@ -572,7 +572,7 @@ fn field_path_refuses_to_replace_the_owner_of_a_borrowed_source() {
         assert_eq!(tree.read(2), Some(NativeValue::Int(17)));
         assert_eq!(take_value(&mut tree, 0), format!("{value:?}"));
         let mut state = state(3);
-        state.write_object(0, nested_guest());
+        state.write_guest(0, nested_guest());
         assert!(state.write_borrowed(2, 0));
         assert_eq!(
             select_path(&mut state, 2, 0, &[0, 0, 0, 0], mode),

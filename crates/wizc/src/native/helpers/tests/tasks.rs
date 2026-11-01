@@ -60,7 +60,7 @@ fn construct_closure_refuses_a_missing_plan_or_capture_unchanged() {
 #[test]
 fn task_join_takes_a_finished_guest_result() {
     let mut state = state(2);
-    state.write_object(1, guest_task(TaskResult::Done(GuestValue::Int(42))));
+    state.write_guest(1, guest_task(TaskResult::Done(GuestValue::Int(42))));
     assert_eq!(task_join(&mut state, 0, 1), HELPER_SUCCESS);
     assert_eq!(state.read(0), Some(NativeValue::Int(42)));
     assert_eq!(tag(&state, 1), SLOT_UNINIT);
@@ -70,26 +70,26 @@ fn task_join_takes_a_finished_guest_result() {
 #[test]
 fn task_join_refuses_unfinished_tasks_and_other_values_unchanged() {
     let mut state = state(11);
-    state.write_object(0, guest_task(TaskResult::Running(TaskKey::ROOT)));
-    state.write_object(1, guest_task(TaskResult::Cancelled));
-    state.write_object(2, guest_task(TaskResult::Done(GuestValue::str("done"))));
+    state.write_guest(0, guest_task(TaskResult::Running(TaskKey::ROOT)));
+    state.write_guest(1, guest_task(TaskResult::Cancelled));
+    state.write_guest(2, guest_task(TaskResult::Done(GuestValue::str("done"))));
     let running = NativeScalarTask::new(state.task_arena());
     running.set_running(TaskKey::ROOT);
-    state.write_native_object(3, NativeObject::ScalarTask(running));
+    state.write_object(3, NativeObject::ScalarTask(running));
     let cancelled = NativeScalarTask::new(state.task_arena());
     cancelled.set_cancelled();
-    state.write_native_object(4, NativeObject::ScalarTask(cancelled));
+    state.write_object(4, NativeObject::ScalarTask(cancelled));
     assert_eq!(list_new(&mut state, 5), HELPER_SUCCESS);
     state.write(6, NativeValue::Int(1));
     let done = NativeScalarTask::new(state.task_arena());
     done.set_done(NativeValue::Int(42));
-    state.write_native_object(7, NativeObject::ScalarTask(done));
+    state.write_object(7, NativeObject::ScalarTask(done));
     stale(&mut state, 8);
-    state.write_object(9, guest_task(TaskResult::Exited));
+    state.write_guest(9, guest_task(TaskResult::Exited));
     let exited = NativeScalarTask::new(state.task_arena());
     exited.set_done(NativeValue::Int(7));
     exited.set_exited();
-    state.write_native_object(10, NativeObject::ScalarTask(exited));
+    state.write_object(10, NativeObject::ScalarTask(exited));
     let before = state.registers.clone();
     for (dst, src) in [
         (9, 0),
