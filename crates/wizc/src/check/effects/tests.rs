@@ -84,8 +84,8 @@ fn equal_paths_in_different_modules_are_nominally_distinct() {
     let local_io = effects.declare_in("io", ModuleId(6), false).unwrap();
     assert_ne!(first, second);
     assert_ne!(local_io, effects.lookup("io").unwrap());
-    assert_eq!(effects.lookup_in(ModuleId(6), "cache"), Some(first));
-    assert_eq!(effects.lookup_in(ModuleId(7), "cache"), Some(second));
+    assert_eq!(effects.lookup_of(ModuleId(6), "cache"), Some(first));
+    assert_eq!(effects.lookup_of(ModuleId(7), "cache"), Some(second));
     assert_eq!(
         effects.declare_in("cache", ModuleId(6), false),
         Err(DeclareError::Duplicate)
@@ -158,7 +158,7 @@ fn deep_namespaces_use_an_ordinary_stack() {
         let module = ModuleId(6);
         let reader = ModuleId(7);
         let leaf = effects.declare_in(&path, module, true).unwrap();
-        let root = effects.lookup_in(module, "n").unwrap();
+        let root = effects.lookup_of(module, "n").unwrap();
         assert!(effects.covers(root, leaf));
         assert!(effects.visible_to(root, reader));
         assert_eq!(

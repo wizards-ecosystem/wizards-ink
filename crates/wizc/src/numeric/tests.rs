@@ -3,7 +3,7 @@ use super::*;
 /// Each domain's bounds, written from its width alone.
 fn bounds(kind: IntKind) -> (i128, u128) {
     let bits = kind.bits();
-    if kind.signed() {
+    if kind.is_signed() {
         (-1i128 << (bits - 1), (1u128 << (bits - 1)) - 1)
     } else if bits == 128 {
         (0, u128::MAX)
@@ -48,16 +48,16 @@ fn literals_parse_exact_magnitudes_in_three_radixes() {
     );
     assert_eq!(
         Exact::parse("340282366920938463463374607431768211456"),
-        Err(LiteralFault::TooLarge)
+        Err(LiteralError::TooLarge)
     );
     assert_eq!(Exact::parse("0xff"), Ok(Exact::new(false, 255)));
     assert_eq!(Exact::parse("0xFF_FF"), Ok(Exact::new(false, 65535)));
     assert_eq!(Exact::parse("0b1010_0101"), Ok(Exact::new(false, 165)));
     assert_eq!(Exact::parse("1_000_000"), Ok(Exact::new(false, 1_000_000)));
-    assert_eq!(Exact::parse("0x"), Err(LiteralFault::Malformed));
-    assert_eq!(Exact::parse("0b"), Err(LiteralFault::Malformed));
-    assert_eq!(Exact::parse("0b102"), Err(LiteralFault::Malformed));
-    assert_eq!(Exact::parse("0xfg"), Err(LiteralFault::Malformed));
+    assert_eq!(Exact::parse("0x"), Err(LiteralError::Malformed));
+    assert_eq!(Exact::parse("0b"), Err(LiteralError::Malformed));
+    assert_eq!(Exact::parse("0b102"), Err(LiteralError::Malformed));
+    assert_eq!(Exact::parse("0xfg"), Err(LiteralError::Malformed));
     let minimum = Exact::parse("170141183460469231731687303715884105728")
         .unwrap()
         .negated();
@@ -85,7 +85,7 @@ fn ordinary_arithmetic_answers_only_inside_the_domain() {
         assert_eq!(one.divide(zero), Err(IntFault::DivideByZero));
         assert_eq!(one.remainder(zero), Err(IntFault::DivideByZero));
         assert_eq!(min.remainder(max), min.remainder(max));
-        if kind.signed() {
+        if kind.is_signed() {
             let minus_one = int(kind, -1);
             assert_eq!(min.divide(minus_one), Err(IntFault::Overflow), "{kind:?}");
             assert_eq!(min.remainder(minus_one), Ok(zero), "{kind:?}");
@@ -117,7 +117,7 @@ fn wrapping_is_arithmetic_modulo_the_width() {
         assert_eq!(kind.min().wrapping_sub(one), kind.max(), "{kind:?}");
         let two = int(kind, 2);
         let doubled = kind.max().wrapping_mul(two);
-        if kind.signed() {
+        if kind.is_signed() {
             assert_eq!(doubled, int(kind, -2), "{kind:?}");
             assert_eq!(kind.min().wrapping_neg(), kind.min());
             assert_eq!(kind.min().wrapping_abs(), kind.min());
@@ -139,7 +139,7 @@ fn saturation_stops_at_the_nearer_bound() {
         assert_eq!(kind.min().saturating_sub(one), kind.min());
         assert_eq!(kind.max().saturating_mul(two), kind.max());
         assert_eq!(int(kind, 1).saturating_add(one), two);
-        if kind.signed() {
+        if kind.is_signed() {
             let minus_one = int(kind, -1);
             assert_eq!(kind.min().saturating_add(minus_one), kind.min());
             assert_eq!(kind.max().saturating_sub(minus_one), kind.max());
@@ -170,7 +170,7 @@ fn shifts_discard_bits_and_refuse_counts_outside_the_width() {
         assert_eq!(one.shift_left(-1), None);
         assert_eq!(one.shift_right(bits), None);
         assert_eq!(one.shift_right(-1), None);
-        if kind.signed() {
+        if kind.is_signed() {
             assert_eq!(top, kind.min());
             assert_eq!(kind.min().shift_right(bits - 1), Some(int(kind, -1)));
             assert_eq!(int(kind, -2).shift_right(1), Some(int(kind, -1)));
@@ -199,7 +199,7 @@ fn bit_operations_act_on_the_pattern() {
     assert_eq!(a.bit_not(), int(IntKind::U8, 0b0011_0101));
     for kind in IntKind::ALL {
         let zero = int(kind, 0);
-        if kind.signed() {
+        if kind.is_signed() {
             assert_eq!(zero.bit_not(), int(kind, -1));
         } else {
             assert_eq!(zero.bit_not(), kind.max());
@@ -377,14 +377,14 @@ fn a_population_count_counts_the_pattern_in_its_own_width() {
         assert_eq!(int(kind, 0).count_ones(), 0, "{kind:?}");
         assert_eq!(
             kind.max().count_ones(),
-            if kind.signed() { bits - 1 } else { bits }
+            if kind.is_signed() { bits - 1 } else { bits }
         );
         assert_eq!(
             kind.min().count_ones(),
-            u32::from(kind.signed()),
+            u32::from(kind.is_signed()),
             "{kind:?}"
         );
-        if kind.signed() {
+        if kind.is_signed() {
             assert_eq!(int(kind, -1).count_ones(), bits, "{kind:?}");
         }
     }

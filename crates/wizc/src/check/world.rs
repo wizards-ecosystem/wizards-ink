@@ -487,7 +487,7 @@ impl World {
         let mut set = EffectSet::new_in(budget)?;
         for path in builtin_effects(kind) {
             budget.work(1)?;
-            if let Some(effect) = self.effects.lookup_with_budget(budget, path)? {
+            if let Some(effect) = self.effects.lookup_in(budget, path)? {
                 set.insert_in(budget, effect)?;
             }
         }
@@ -721,7 +721,7 @@ pub struct FnInfo {
     pub declared_effects: EffectSet,
     pub uses_span: Option<Span>,
     /// Where a machine-written `uses` clause is inserted or replaced from.
-    pub sig_end: u32,
+    pub signature_end: u32,
     /// Parameters of function type: bare `fn` in parameter position is effect-polymorphic.
     pub effect_params: Vec<u32>,
     pub body: ast::ExprId,

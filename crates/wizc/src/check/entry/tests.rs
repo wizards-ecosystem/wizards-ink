@@ -30,7 +30,7 @@ fn world_with_main(count: u32) -> (World, ModuleId) {
             params: Vec::new(),
             return_type: None,
             uses: None,
-            sig_end: 0,
+            signature_end: 0,
             body: ast::ExprId(index),
             public: false,
             span: Span::new(index, index + 1),

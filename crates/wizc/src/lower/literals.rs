@@ -2,7 +2,7 @@ use TokenKind as T;
 
 use crate::ast::{ExprKind, FloatLit};
 use crate::compiler_control::CompilerError;
-use crate::numeric::{Exact, LiteralFault};
+use crate::numeric::{Exact, LiteralError};
 use crate::syntax::token::{Token, TokenKind};
 use crate::syntax::tree::NodeId;
 
@@ -45,8 +45,8 @@ impl Lowerer<'_, '_, '_> {
         self.meter.work(1)?;
         match Exact::parse(source) {
             Ok(value) => return Ok(Some(value)),
-            Err(LiteralFault::Malformed) => {}
-            Err(LiteralFault::TooLarge) => self.error(
+            Err(LiteralError::Malformed) => {}
+            Err(LiteralError::TooLarge) => self.error(
                 "int-literal-range",
                 token.span,
                 format_args!(

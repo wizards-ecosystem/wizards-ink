@@ -171,7 +171,7 @@ impl ArenaCheck<'_> {
                     && self.optional_type(item.return_type)?
                     && self.uses(item.uses.as_ref())?
                     && self.expr_in_bounds(item.body)?
-                    && self.span(Span::new(item.sig_end, item.sig_end))?
+                    && self.span(Span::new(item.signature_end, item.signature_end))?
                     && item.conformance.is_none_or(|index| {
                         matches!(
                             self.module.items.get(index as usize),
@@ -396,7 +396,7 @@ impl ArenaCheck<'_> {
                         || !self.params(&function.params)?
                         || !self.optional_type(function.return_type)?
                         || !self.uses(function.uses.as_ref())?
-                        || !self.span(Span::new(function.sig_end, function.sig_end))?
+                        || !self.span(Span::new(function.signature_end, function.signature_end))?
                     {
                         return Ok(false);
                     }

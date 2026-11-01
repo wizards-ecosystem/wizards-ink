@@ -296,7 +296,7 @@ fn copy_rejected_function(
             .as_ref()
             .map(|uses| copy_uses_clause(budget, uses))
             .transpose()?,
-        sig_end: function.sig_end,
+        signature_end: function.signature_end,
         body: function.body,
         span: function.span,
     })

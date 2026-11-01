@@ -433,7 +433,7 @@ fn declarations_import_classification_and_binding_patterns_keep_diagnostic_order
         params: Vec::new(),
         return_type: None,
         uses: None,
-        sig_end: 12,
+        signature_end: 12,
         body: ast::ExprId(0),
         public: false,
         span: Span::new(11, 12),

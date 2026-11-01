@@ -163,7 +163,7 @@ impl<'request> FormatRun<'request> {
         )?;
         for diagnostic in diagnostics {
             if !self.json {
-                prepared.render_into_with_request(&diagnostic, self.output.stdout())?;
+                prepared.render_into(&diagnostic, self.output.stdout())?;
                 self.output.stdout().push_str("\n\n")?;
             }
             let Diagnostic {

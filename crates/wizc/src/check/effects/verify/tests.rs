@@ -126,7 +126,7 @@ fn function_info(public: bool, declared_effects: EffectSet) -> world::FnInfo {
         return_type: Ty::unit(),
         declared_effects,
         uses_span: Some(Span::new(10, 17)),
-        sig_end: 10,
+        signature_end: 10,
         effect_params: Vec::new(),
         body: ExprId(0),
         public,

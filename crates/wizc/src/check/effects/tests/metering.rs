@@ -346,10 +346,7 @@ fn controlled_namespaces_keep_parent_identity_visibility_and_duplicate_rules() {
         );
     }
     assert_eq!(meanings(&controlled), meanings(&ordinary));
-    let standard = controlled
-        .lookup_with_budget(&budget, "io")
-        .unwrap()
-        .unwrap();
+    let standard = controlled.lookup_in(&budget, "io").unwrap().unwrap();
     let local = controlled
         .lookup_with(&Controlled(&budget), Some(ModuleId(6)), "io")
         .unwrap()
@@ -414,7 +411,7 @@ fn lookup_and_ancestry_queries_have_small_exact_bills() {
             let budget = limited(work_limit, storage);
             let result = match module {
                 Some(module) => effects.lookup_with(&Controlled(&budget), Some(module), "a"),
-                None => effects.lookup_with_budget(&budget, "a"),
+                None => effects.lookup_in(&budget, "a"),
             };
             if succeeds {
                 assert_eq!(
@@ -460,7 +457,7 @@ fn lookup_and_ancestry_queries_have_small_exact_bills() {
     let branch = effects
         .declare_in("branch.leaf", ModuleId(8), true)
         .unwrap();
-    let branch_root = effects.lookup_in(ModuleId(8), "branch").unwrap();
+    let branch_root = effects.lookup_of(ModuleId(8), "branch").unwrap();
     assert_eq!(effects.parent(branch), Some(branch_root));
     for (work, storage, succeeds) in [(15, 160, true), (14, 160, false), (15, 159, false)] {
         let budget = limited(work, storage);
@@ -536,7 +533,7 @@ fn lookup_and_visibility_scratch_stop_at_their_exact_owner_admissions() {
     let leaf = effects
         .declare_in("branch.leaf", ModuleId(6), true)
         .unwrap();
-    let branch = effects.lookup_in(ModuleId(6), "branch").unwrap();
+    let branch = effects.lookup_of(ModuleId(6), "branch").unwrap();
     assert_eq!(effects.parent(leaf), Some(branch));
 
     for stop in [
@@ -566,7 +563,7 @@ fn admitted_scratch_needs_no_cleanup_charge_after_it_is_populated() {
     let leaf = effects
         .declare_in("branch.leaf", ModuleId(6), true)
         .unwrap();
-    let branch = effects.lookup_in(ModuleId(6), "branch").unwrap();
+    let branch = effects.lookup_of(ModuleId(6), "branch").unwrap();
     assert_eq!(effects.parent(leaf), Some(branch));
 
     for stop in [

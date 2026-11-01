@@ -364,7 +364,7 @@ pub struct FnDef {
     pub return_type: Option<TypeId>,
     pub uses: Option<UsesClause>,
     /// End of the signature proper: where a machine-written `uses` clause goes, and where an existing one is replaced from.
-    pub sig_end: u32,
+    pub signature_end: u32,
     pub body: ExprId,
     pub public: bool,
     pub span: Span,
@@ -379,7 +379,7 @@ pub struct RejectedFunction {
     pub params: Vec<Param>,
     pub return_type: Option<TypeId>,
     pub uses: Option<UsesClause>,
-    pub sig_end: u32,
+    pub signature_end: u32,
     pub body: ExprId,
     pub span: Span,
 }

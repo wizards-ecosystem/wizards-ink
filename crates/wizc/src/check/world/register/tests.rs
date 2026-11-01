@@ -158,7 +158,7 @@ fn functions(names: &[&str]) -> ast::Module {
             params: Vec::new(),
             return_type: None,
             uses: None,
-            sig_end: 0,
+            signature_end: 0,
             body: ast::ExprId(0),
             public: false,
             span: Span::new(index as u32, index as u32),
@@ -271,7 +271,7 @@ fn interface_module() -> ast::Module {
         params: Vec::new(),
         return_type: None,
         uses: None,
-        sig_end: 0,
+        signature_end: 0,
         body: ast::ExprId(0),
         public: false,
         span: Span::new(33, 39),
@@ -532,7 +532,7 @@ fn last_admission_cancellation_and_panic_leave_the_whole_registration_unpublishe
     assert_eq!(counted_world.fns.len(), 1);
     assert_eq!(counted_world.consts.len(), 1);
     assert_eq!(counted_world.tests.len(), 1);
-    let local = counted_world.effects.lookup_in(module_id, "local").unwrap();
+    let local = counted_world.effects.lookup_of(module_id, "local").unwrap();
     assert_eq!(counted_world.effects.owner(local), Some(module_id));
     assert_eq!(counted_diagnostics.len(), 1);
     let last = counter.calls.get();

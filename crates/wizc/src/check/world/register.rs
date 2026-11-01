@@ -924,7 +924,7 @@ fn unsigned_fn_info<M: DeclarationPolicy>(
             return_type: tuple(meter, vector(meter)?)?,
             declared_effects: EffectSet::new_with(meter)?,
             uses_span: def.uses.as_ref().map(|clause| clause.span),
-            sig_end: def.sig_end,
+            signature_end: def.signature_end,
             effect_params: vector(meter)?,
             body: def.body,
             public: def.public,

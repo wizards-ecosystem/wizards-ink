@@ -153,7 +153,7 @@ impl Projection<'_, '_> {
             meter.work(1)?;
             let effect = world
                 .effects
-                .lookup_with_budget(meter, path)?
+                .lookup_in(meter, path)?
                 .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
             let module = world
                 .effects

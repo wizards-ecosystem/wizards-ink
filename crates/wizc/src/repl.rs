@@ -1088,7 +1088,7 @@ fn render_repl_diagnostics<'diagnostics>(
             if !first {
                 answer.push_str("\n\n")?;
             }
-            source.render_into_with_request(diagnostic, &mut answer)?;
+            source.render_into(diagnostic, &mut answer)?;
             first = false;
         }
         answer.finish()

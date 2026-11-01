@@ -1062,12 +1062,12 @@ fn unrelated_modules_may_own_equal_effect_paths() {
     let first = checked
         .world()
         .effects
-        .lookup_in(first_module, "cache.read")
+        .lookup_of(first_module, "cache.read")
         .unwrap();
     let second = checked
         .world()
         .effects
-        .lookup_in(second_module, "cache.read")
+        .lookup_of(second_module, "cache.read")
         .unwrap();
     assert_ne!(first, second);
 }

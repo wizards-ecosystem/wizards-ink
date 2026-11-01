@@ -186,7 +186,7 @@ fn implementation(generics: u32, params: Vec<ParamSig>, return_type: Ty) -> FnIn
         return_type,
         declared_effects: EffectSet::new(),
         uses_span: None,
-        sig_end: 0,
+        signature_end: 0,
         effect_params: Vec::new(),
         body: ast::ExprId(0),
         public: false,

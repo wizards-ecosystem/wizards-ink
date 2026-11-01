@@ -484,11 +484,11 @@ pub struct SourceWithRequest<'request, 'source> {
 }
 
 impl SourceWithRequest<'_, '_> {
-    pub fn render_with_request(&self, diagnostic: &Diagnostic) -> Result<String, CompilerError> {
+    pub fn render(&self, diagnostic: &Diagnostic) -> Result<String, CompilerError> {
         self.source.render_string(self.request, diagnostic)
     }
 
-    pub fn render_into_with_request(
+    pub fn render_into(
         &self,
         diagnostic: &Diagnostic,
         output: &mut CompilerAnswer<'_>,

@@ -82,7 +82,7 @@ impl Operator {
             }
             Self::Bitwise(_) | Self::Flip => matches!(ty, Ty::Int | Ty::Fixed(_)),
             Self::Negate => match ty {
-                Ty::Fixed(kind) => kind.signed(),
+                Ty::Fixed(kind) => kind.is_signed(),
                 _ => matches!(ty, Ty::Int | Ty::Float | Ty::Raw(_)),
             },
         }

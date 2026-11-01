@@ -63,7 +63,7 @@ fn controlled_render(
 ) -> Result<String, CompilerError> {
     let prepared = Source::new_with_request(request, path, source)?;
     let mut answer = request.answer()?;
-    prepared.render_into_with_request(diagnostic, &mut answer)?;
+    prepared.render_into(diagnostic, &mut answer)?;
     let rendered = answer.finish()?;
     prepared.retire_with_request()?;
     Ok(rendered)
@@ -103,8 +103,8 @@ fn controlled_rendering_matches_the_ordinary_bytes_and_reuses_its_index() {
     let expected = render(&diagnostic, "ma\u{1b}in.wzi", source).unwrap();
     let request = CompilerRequest::new(CompilerProfile::default());
     let prepared = Source::new_with_request(&request, "ma\u{1b}in.wzi", source).unwrap();
-    let first = prepared.render_with_request(&diagnostic).unwrap();
-    let second = prepared.render_with_request(&diagnostic).unwrap();
+    let first = prepared.render(&diagnostic).unwrap();
+    let second = prepared.render(&diagnostic).unwrap();
     assert_eq!(first, expected);
     assert_eq!(second, expected);
     prepared.retire_with_request().unwrap();
@@ -199,7 +199,7 @@ fn controlled_source_retirement_is_an_exact_running_boundary() {
     let diagnostic = diagnostic_with_children(source);
     let measured = CompilerRequest::new(CompilerProfile::default());
     let prepared = Source::new_with_request(&measured, "main.wzi", source).unwrap();
-    let rendered = prepared.render_with_request(&diagnostic).unwrap();
+    let rendered = prepared.render(&diagnostic).unwrap();
     let before_retirement = measured.usage();
     prepared.retire_with_request().unwrap();
     let complete = measured.usage();
@@ -212,7 +212,7 @@ fn controlled_source_retirement_is_an_exact_running_boundary() {
         ..complete
     });
     let prepared = Source::new_with_request(&refused, "main.wzi", source).unwrap();
-    let rendered = prepared.render_with_request(&diagnostic).unwrap();
+    let rendered = prepared.render(&diagnostic).unwrap();
     assert_eq!(refused.usage(), before_retirement);
     let error = prepared.retire_with_request().unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
@@ -237,10 +237,7 @@ fn controlled_rendering_observes_cancellation_and_keeps_the_first_stop_sticky() 
     let prepared = Source::new_with_request(&request, "main.wzi", source).unwrap();
     let before = request.usage();
     assert!(request.cancel_handle().cancel());
-    assert_eq!(
-        prepared.render_with_request(&diagnostic),
-        Err(CompilerError::Cancelled)
-    );
+    assert_eq!(prepared.render(&diagnostic), Err(CompilerError::Cancelled));
     assert_eq!(
         prepared.retire_with_request(),
         Err(CompilerError::Cancelled)

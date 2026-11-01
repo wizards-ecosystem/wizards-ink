@@ -269,11 +269,11 @@ impl Effects {
         ordinary(self.lookup_with(&Ordinary, None, path))
     }
 
-    pub fn lookup_in(&self, module: ModuleId, path: &str) -> Option<EffectId> {
+    pub fn lookup_of(&self, module: ModuleId, path: &str) -> Option<EffectId> {
         ordinary(self.lookup_with(&Ordinary, Some(module), path))
     }
 
-    pub(crate) fn lookup_with_budget(
+    pub(crate) fn lookup_in(
         &self,
         budget: &dyn Budget,
         path: &str,

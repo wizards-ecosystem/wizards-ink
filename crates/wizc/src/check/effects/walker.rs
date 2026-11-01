@@ -351,7 +351,7 @@ impl<'budget> Walk<'budget> {
         self.budget.work(1)?;
         for path in world::builtin_effects(kind) {
             self.budget.work(1)?;
-            if let Some(effect) = self.world.effects.lookup_with_budget(self.budget, path)? {
+            if let Some(effect) = self.world.effects.lookup_in(self.budget, path)? {
                 found.ground.insert_in(self.budget, effect)?;
                 found.origins.insert_in(
                     self.budget,

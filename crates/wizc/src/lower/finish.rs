@@ -692,7 +692,7 @@ impl Lowerer<'_, '_, '_> {
         let name = self.item_name(node)?;
         let generics = self.generics(node)?;
         let uses = self.uses_of(node)?;
-        let sig_end = self.signature_end(node, return_node, &name)?;
+        let signature_end = self.signature_end(node, return_node, &name)?;
         self.meter.nodes(1)?;
         Ok(StmtKind::RejectedFunction(RejectedFunction {
             name,
@@ -700,7 +700,7 @@ impl Lowerer<'_, '_, '_> {
             params,
             return_type,
             uses,
-            sig_end,
+            signature_end,
             body,
             span: self.span(node)?,
         }))

@@ -110,7 +110,7 @@ fn integer_operations<M: WorldProducer>(
         if kind == IntKind::I64 {
             continue;
         }
-        if kind.signed() {
+        if kind.is_signed() {
             let sig = signature(
                 meter,
                 "abs",

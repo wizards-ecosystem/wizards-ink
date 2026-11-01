@@ -381,7 +381,7 @@ fn emit_numeric(
     let value = match numeric.op {
         NumOp::Add | NumOp::Sub | NumOp::Mul if wide => {
             let (value, overflow) =
-                emit_wide_overflowing(builder, numeric.op, kind.signed(), lhs, rhs());
+                emit_wide_overflowing(builder, numeric.op, kind.is_signed(), lhs, rhs());
             outside = Some(overflow);
             value
         }
@@ -418,7 +418,7 @@ fn emit_numeric(
                 i64::from(kind.bits()),
             );
             fallback_if(builder, regs, invalid, exit, pc);
-            match (numeric.op, kind.signed()) {
+            match (numeric.op, kind.is_signed()) {
                 (NumOp::Shl, _) => {
                     let value = builder.ins().ishl(lhs, count);
                     canonical_word(builder, kind, value)
@@ -665,7 +665,7 @@ fn canonical_word(builder: &mut FunctionBuilder<'_>, kind: IntKind, value: Value
         _ => return value,
     };
     let low = builder.ins().ireduce(narrow, value);
-    if kind.signed() {
+    if kind.is_signed() {
         builder.ins().sextend(types::I64, low)
     } else {
         builder.ins().uextend(types::I64, low)
@@ -680,7 +680,7 @@ fn emit_division(
     lhs: Value,
     rhs: Value,
 ) -> (Value, Option<Value>) {
-    if kind.signed() {
+    if kind.is_signed() {
         let value = if op == NumOp::Div {
             builder.ins().sdiv(lhs, rhs)
         } else {
@@ -723,7 +723,7 @@ fn emit_ordering(
         Some(ScalarType::Fixed(kind)) => {
             let a = regs.value(builder, a);
             let b = regs.value(builder, b);
-            let condition = if kind.signed() {
+            let condition = if kind.is_signed() {
                 integer
             } else {
                 integer.unsigned()

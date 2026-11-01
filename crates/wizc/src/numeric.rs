@@ -75,7 +75,7 @@ impl IntKind {
         }
     }
 
-    pub fn signed(self) -> bool {
+    pub fn is_signed(self) -> bool {
         matches!(
             self,
             Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::I128
@@ -83,7 +83,7 @@ impl IntKind {
     }
 
     pub fn min(self) -> FixedInt {
-        if self.signed() {
+        if self.is_signed() {
             FixedInt::wrap(self, 1u128 << (self.bits() - 1))
         } else {
             FixedInt::wrap(self, 0)
@@ -91,7 +91,7 @@ impl IntKind {
     }
 
     pub fn max(self) -> FixedInt {
-        if self.signed() {
+        if self.is_signed() {
             FixedInt::wrap(self, self.mask() >> 1)
         } else {
             FixedInt::wrap(self, self.mask())
@@ -287,8 +287,8 @@ impl IntOp {
         match self {
             Self::Add | Self::Sub | Self::Mul => true,
             Self::Rem | Self::Shl | Self::Shr => family == Family::Checked,
-            Self::Div => family == Family::Checked || kind.signed(),
-            Self::Neg | Self::Abs => kind.signed(),
+            Self::Div => family == Family::Checked || kind.is_signed(),
+            Self::Neg | Self::Abs => kind.is_signed(),
         }
     }
 
@@ -354,7 +354,7 @@ impl Exact {
     }
 
     /// Decimal digits, or hexadecimal after `0x` and binary after `0b`, with `_` separators.
-    pub fn parse(text: &str) -> Result<Self, LiteralFault> {
+    pub fn parse(text: &str) -> Result<Self, LiteralError> {
         let (radix, digits) = match text.get(..2) {
             Some("0x") => (16, &text[2..]),
             Some("0b") => (2, &text[2..]),
@@ -366,18 +366,18 @@ impl Exact {
             if character == '_' {
                 continue;
             }
-            let digit = character.to_digit(radix).ok_or(LiteralFault::Malformed)?;
+            let digit = character.to_digit(radix).ok_or(LiteralError::Malformed)?;
             magnitude = magnitude
                 .and_then(|value| value.checked_mul(u128::from(radix)))
                 .and_then(|value| value.checked_add(u128::from(digit)));
             any = true;
         }
         if !any {
-            return Err(LiteralFault::Malformed);
+            return Err(LiteralError::Malformed);
         }
         magnitude
             .map(|magnitude| Self::new(false, magnitude))
-            .ok_or(LiteralFault::TooLarge)
+            .ok_or(LiteralError::TooLarge)
     }
 
     pub fn succ(self) -> Option<Self> {
@@ -451,7 +451,7 @@ impl PartialOrd for Exact {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum LiteralFault {
+pub enum LiteralError {
     /// The lexer has already reported it.
     Malformed,
     /// No domain holds the magnitude.
@@ -490,7 +490,7 @@ impl FixedInt {
     }
 
     pub fn from_exact(kind: IntKind, value: Exact) -> Option<Self> {
-        if kind.signed() {
+        if kind.is_signed() {
             let limit = 1u128 << (kind.bits() - 1);
             if value.negative {
                 (value.magnitude <= limit).then(|| Self::wrap(kind, value.magnitude.wrapping_neg()))
@@ -518,7 +518,7 @@ impl FixedInt {
     }
 
     pub fn exact(self) -> Exact {
-        if self.kind.signed() {
+        if self.kind.is_signed() {
             let value = self.signed_value();
             Exact::new(value < 0, value.unsigned_abs())
         } else {
@@ -529,7 +529,7 @@ impl FixedInt {
     /// The value as one machine word, extended by its domain's sign; only widths up to 64 bits fit.
     pub fn word(self) -> i64 {
         debug_assert!(self.kind.bits() <= 64);
-        if self.kind.signed() {
+        if self.kind.is_signed() {
             self.signed_value() as i64
         } else {
             self.low as i64
@@ -575,7 +575,7 @@ impl FixedInt {
         if other.bits() == 0 {
             return Err(IntFault::DivideByZero);
         }
-        Ok(if self.kind.signed() {
+        Ok(if self.kind.is_signed() {
             let (left, right) = self.signed_pair(other);
             Self::wrap(self.kind, left.wrapping_rem(right) as u128)
         } else {
@@ -672,7 +672,7 @@ impl FixedInt {
     /// Arithmetic on a signed domain, logical on an unsigned one.
     pub fn shift_right(self, count: i64) -> Option<Self> {
         let count = self.shift_count(count)?;
-        Some(if self.kind.signed() {
+        Some(if self.kind.is_signed() {
             Self::wrap(self.kind, (self.signed_value() >> count) as u128)
         } else {
             Self::wrap(self.kind, self.bits() >> count)
@@ -705,7 +705,7 @@ impl FixedInt {
 
     /// The nearest binary64 value, ties to even.
     pub fn to_f64(self) -> f64 {
-        if self.kind.signed() {
+        if self.kind.is_signed() {
             self.signed_value() as f64
         } else {
             self.bits() as f64
@@ -718,8 +718,8 @@ impl FixedInt {
         if !truncated.is_finite() {
             return None;
         }
-        let limit = 2f64.powi(kind.bits() as i32 - i32::from(kind.signed()));
-        let floor = if kind.signed() { -limit } else { 0.0 };
+        let limit = 2f64.powi(kind.bits() as i32 - i32::from(kind.is_signed()));
+        let floor = if kind.is_signed() { -limit } else { 0.0 };
         if truncated < floor || truncated >= limit {
             return None;
         }
@@ -730,7 +730,7 @@ impl FixedInt {
     /// The order of values within one domain.
     pub fn compare(self, other: Self) -> Ordering {
         debug_assert_eq!(self.kind, other.kind);
-        if self.kind.signed() {
+        if self.kind.is_signed() {
             self.signed_value().cmp(&other.signed_value())
         } else {
             self.bits().cmp(&other.bits())
@@ -749,7 +749,7 @@ impl FixedInt {
         unsigned: fn(u128, u128) -> Option<u128>,
     ) -> Option<Self> {
         let kind = self.kind;
-        if kind.signed() {
+        if kind.is_signed() {
             let (left, right) = self.signed_pair(other);
             signed(left, right).and_then(|value| Self::from_signed(kind, value))
         } else {

@@ -530,8 +530,8 @@ fn private_diagnostic(
 
 fn edit_span(info: &world::FnInfo) -> Span {
     Span::new(
-        info.sig_end,
-        info.uses_span.map_or(info.sig_end, |span| span.end),
+        info.signature_end,
+        info.uses_span.map_or(info.signature_end, |span| span.end),
     )
 }
 

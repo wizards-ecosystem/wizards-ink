@@ -238,7 +238,7 @@ impl Lowerer<'_, '_, '_> {
         let return_node = self.type_child(node)?;
         let return_type = return_node.map(|node| self.lower_type(node)).transpose()?;
         let uses = self.uses_of(node)?;
-        let sig_end = self.signature_end(node, return_node, &name)?;
+        let signature_end = self.signature_end(node, return_node, &name)?;
         let body = self.lower_expr_opt(self.node_of(node, N::Block)?, self.span(node)?)?;
         let span = self.span(node)?;
         let docs = self.docs(node)?;
@@ -251,7 +251,7 @@ impl Lowerer<'_, '_, '_> {
             params,
             return_type,
             uses,
-            sig_end,
+            signature_end,
             body,
             public,
             span,

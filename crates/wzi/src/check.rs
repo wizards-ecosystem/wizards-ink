@@ -116,7 +116,7 @@ pub(super) fn render_diagnostics_into_with_request<'request, 'source>(
             current_file = &entry.file;
         }
         let prepared = current.as_ref().expect("prepared just above");
-        prepared.render_into_with_request(&entry.diagnostic, output)?;
+        prepared.render_into(&entry.diagnostic, output)?;
         output.push_str("\n\n")?;
     }
     if let Some(prepared) = current {

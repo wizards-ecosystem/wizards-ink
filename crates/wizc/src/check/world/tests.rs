@@ -273,7 +273,7 @@ impl LateFixture {
                         params: Vec::new(),
                         return_type: None,
                         uses: None,
-                        sig_end: 0,
+                        signature_end: 0,
                         body: ast::ExprId(0),
                         public: false,
                         span: Span::new(2 + index, 3 + index),

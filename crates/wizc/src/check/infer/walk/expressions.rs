@@ -284,7 +284,7 @@ impl<'input> Walk<'input> {
                 UnOp::Neg => match checker.shallow(&ty)? {
                     Ty::Int => materialize::int_type(checker.budget)?,
                     Ty::Float => materialize::float_type(checker.budget)?,
-                    Ty::Fixed(kind) if kind.signed() => {
+                    Ty::Fixed(kind) if kind.is_signed() => {
                         materialize::integer_type(checker.budget, kind)?
                     }
                     Ty::Raw(kind) => materialize::raw_type(checker.budget, kind)?,

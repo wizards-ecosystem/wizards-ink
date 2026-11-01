@@ -407,7 +407,7 @@ impl World {
                 return_type: owned_return_type,
                 declared_effects: EffectSet::new_with(meter)?,
                 uses_span: None,
-                sig_end: conformance.span.end,
+                signature_end: conformance.span.end,
                 effect_params: materialize::vector(meter)?,
                 body: def.body,
                 public: false,

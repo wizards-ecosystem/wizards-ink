@@ -22,7 +22,7 @@ macro_rules! conversions {
 macro_rules! domain {
     ($t:ty, $name:literal, signed) => {
         domain!(@common $t, $name, true, {
-            fn signed(self) -> Option<String> {
+            fn is_signed(self) -> Option<String> {
                 Some(format!(
                     "{} {} {} {} {} {}",
                     shown(self.checked_neg()),
@@ -43,7 +43,7 @@ macro_rules! domain {
     };
     ($t:ty, $name:literal, unsigned) => {
         domain!(@common $t, $name, false, {
-            fn signed(self) -> Option<String> {
+            fn is_signed(self) -> Option<String> {
                 None
             }
 
@@ -241,7 +241,7 @@ trait Domain: Copy + fmt::Display + PartialOrd + Ord + 'static {
     fn samples() -> Vec<Self>;
     fn arithmetic(self, other: Self) -> String;
     /// The negation and absolute-value families, on a signed domain.
-    fn signed(self) -> Option<String>;
+    fn is_signed(self) -> Option<String>;
     /// `wrapping_div` and `saturating_div`, on a signed domain and a nonzero divisor.
     fn division(self, other: Self) -> Option<String>;
     fn plain(self, other: Self) -> [Option<Self>; 5];
@@ -402,7 +402,7 @@ fn domain_probe<T: Domain>() -> (String, String) {
         writeln!(calls, "    convert({a})").unwrap();
         expected.push_str(&a.conversions());
         expected.push('\n');
-        if let Some(line) = a.signed() {
+        if let Some(line) = a.is_signed() {
             writeln!(calls, "    signed({a})").unwrap();
             expected.push_str(&line);
             expected.push('\n');
