@@ -932,6 +932,40 @@ pub(super) fn verify_enum_variant_arities(program: &Program) -> Result<(), Execu
     Ok(())
 }
 
+pub(super) fn block_starts(body: &Body) -> Vec<usize> {
+    let mut starts = vec![0, body.code.len()];
+    for (pc, &op) in body.code.iter().enumerate() {
+        if matches!(
+            op,
+            Op::Jump(_)
+                | Op::IncrementInt(..)
+                | Op::JumpIfFalse(..)
+                | Op::JumpIfTrue(..)
+                | Op::JumpIfIntGe(..)
+                | Op::Return(_)
+                | Op::Panic(_)
+                | Op::Unreachable
+        ) {
+            starts.push(pc + 1);
+            starts.extend(successors(op, pc + 1).into_iter().flatten());
+        }
+    }
+    starts.sort_unstable();
+    starts.dedup();
+    starts
+}
+
+pub(super) fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
+    match op {
+        Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
+        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
+            [Some(next), Some(target as usize)]
+        }
+        Op::Return(_) | Op::Panic(_) | Op::Unreachable => [None, None],
+        _ => [Some(next), None],
+    }
+}
+
 fn instructions(program: &Program) -> Result<(), ExecutionError> {
     for (index, body) in program.bodies.iter().enumerate() {
         let mut verifier = BodyVerifier {
@@ -1194,40 +1228,6 @@ fn in_key_order<K: Ord, V>(map: &HashMap<K, V>) -> Vec<(&K, &V)> {
     let mut entries: Vec<_> = map.iter().collect();
     entries.sort_unstable_by(|left, right| left.0.cmp(right.0));
     entries
-}
-
-pub(super) fn block_starts(body: &Body) -> Vec<usize> {
-    let mut starts = vec![0, body.code.len()];
-    for (pc, &op) in body.code.iter().enumerate() {
-        if matches!(
-            op,
-            Op::Jump(_)
-                | Op::IncrementInt(..)
-                | Op::JumpIfFalse(..)
-                | Op::JumpIfTrue(..)
-                | Op::JumpIfIntGe(..)
-                | Op::Return(_)
-                | Op::Panic(_)
-                | Op::Unreachable
-        ) {
-            starts.push(pc + 1);
-            starts.extend(successors(op, pc + 1).into_iter().flatten());
-        }
-    }
-    starts.sort_unstable();
-    starts.dedup();
-    starts
-}
-
-pub(super) fn successors(op: Op, next: usize) -> [Option<usize>; 2] {
-    match op {
-        Op::Jump(target) | Op::IncrementInt(_, target) => [Some(target as usize), None],
-        Op::JumpIfFalse(_, target) | Op::JumpIfTrue(_, target) | Op::JumpIfIntGe(_, _, target) => {
-            [Some(next), Some(target as usize)]
-        }
-        Op::Return(_) | Op::Panic(_) | Op::Unreachable => [None, None],
-        _ => [Some(next), None],
-    }
 }
 
 #[cfg(test)]

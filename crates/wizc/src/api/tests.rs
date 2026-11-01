@@ -1,6 +1,6 @@
 use super::*;
-use crate::check::types::StructId;
 
+use crate::check::types::StructId;
 use crate::check::types::Ty;
 use crate::compiler_control::CompilerUsage;
 use crate::compiler_control::materialize::reserve_vec;

@@ -1,6 +1,6 @@
-use super::*;
-
 mod metering;
+
+use super::*;
 
 #[test]
 fn each_name_class_accepts_exactly_its_spellings() {

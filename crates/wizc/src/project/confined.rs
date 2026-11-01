@@ -151,31 +151,6 @@ fn forbidden_windows_path(_path: &Path) -> bool {
     false
 }
 
-#[cfg(windows)]
-fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
-    let path_components: Vec<_> = path.components().collect();
-    let root_components: Vec<_> = root.components().collect();
-    if path_components.len() < root_components.len()
-        || !path_components
-            .iter()
-            .zip(&root_components)
-            .all(|(path, root)| path.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
-    {
-        return Err(());
-    }
-    Ok(path_components[root_components.len()..]
-        .iter()
-        .map(|component| component.as_os_str())
-        .collect())
-}
-
-#[cfg(not(windows))]
-fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
-    path.strip_prefix(root)
-        .map(Path::to_path_buf)
-        .map_err(|_| ())
-}
-
 fn absolute_path_with_request(
     request: &CompilerRequest,
     path: &Path,
@@ -235,6 +210,31 @@ fn confined_relative_with_request(
         .strip_prefix(root)
         .map_err(|_| RelativeWithRequestError::OutsideRoot)?;
     copy_path_with_request(request, relative).map_err(RelativeWithRequestError::Compiler)
+}
+
+#[cfg(windows)]
+fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
+    let path_components: Vec<_> = path.components().collect();
+    let root_components: Vec<_> = root.components().collect();
+    if path_components.len() < root_components.len()
+        || !path_components
+            .iter()
+            .zip(&root_components)
+            .all(|(path, root)| path.as_os_str().eq_ignore_ascii_case(root.as_os_str()))
+    {
+        return Err(());
+    }
+    Ok(path_components[root_components.len()..]
+        .iter()
+        .map(|component| component.as_os_str())
+        .collect())
+}
+
+#[cfg(not(windows))]
+fn confined_relative(path: &Path, root: &Path) -> Result<PathBuf, ()> {
+    path.strip_prefix(root)
+        .map(Path::to_path_buf)
+        .map_err(|_| ())
 }
 
 #[cfg(windows)]

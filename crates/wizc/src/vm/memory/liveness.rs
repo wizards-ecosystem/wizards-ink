@@ -61,6 +61,13 @@ pub(super) fn use_root(registers: &mut Vec<Reg>, root: Root) {
     }
 }
 
+pub(super) fn root_local(root: Root) -> Option<Reg> {
+    match root {
+        Root::Local(reg) => Some(reg),
+        Root::Capture(_) => None,
+    }
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn live_in(program: &Program, body: &Body) -> Vec<Vec<bool>> {
     let tables = Tables::of(program);
@@ -257,13 +264,6 @@ pub(super) fn flow(op: &Op, tables: Tables<'_>) -> Flow {
     flow
 }
 
-pub(super) fn root_local(root: Root) -> Option<Reg> {
-    match root {
-        Root::Local(reg) => Some(reg),
-        Root::Capture(_) => None,
-    }
-}
-
 fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
     if !registers.contains(&reg) {
         registers.push(reg);
@@ -273,6 +273,23 @@ fn push_once(registers: &mut Vec<Reg>, reg: Reg) {
 fn union(into: &mut [bool], from: &[bool]) {
     for (into, from) in into.iter_mut().zip(from) {
         *into |= *from;
+    }
+}
+
+fn whole_local(operand: Operand) -> Reg {
+    match operand {
+        local_operand!(src, OperandMode::Copy | OperandMode::Move) => src,
+        _ => unreachable!("verified operand domain"),
+    }
+}
+
+fn captured_local(source: &CaptureSrc) -> Option<Reg> {
+    match *source {
+        CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => root_local(root),
+        CaptureSrc::Snapshot(operand!(root, 0, OperandMode::Copy | OperandMode::Move)) => {
+            root_local(root)
+        }
+        CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
     }
 }
 
@@ -298,22 +315,5 @@ fn read_call(
             flow.define(reg);
         }
         flow.read_path(&tables.paths[writeback.source.place.path as usize]);
-    }
-}
-
-fn whole_local(operand: Operand) -> Reg {
-    match operand {
-        local_operand!(src, OperandMode::Copy | OperandMode::Move) => src,
-        _ => unreachable!("verified operand domain"),
-    }
-}
-
-fn captured_local(source: &CaptureSrc) -> Option<Reg> {
-    match *source {
-        CaptureSrc::Shared(root) | CaptureSrc::Boxed(root) => root_local(root),
-        CaptureSrc::Snapshot(operand!(root, 0, OperandMode::Copy | OperandMode::Move)) => {
-            root_local(root)
-        }
-        CaptureSrc::Snapshot(_) => unreachable!("verified snapshot operand"),
     }
 }

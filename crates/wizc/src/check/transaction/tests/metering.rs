@@ -3,11 +3,11 @@ use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
+use crate::check::transaction::retire::{Publication, Transferred, prepare_transfer};
 use crate::check::types::Ty;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 use super::super::*;
-use crate::check::transaction::retire::{Publication, Transferred, prepare_transfer};
 
 #[derive(Clone, Copy)]
 enum SplitStop {

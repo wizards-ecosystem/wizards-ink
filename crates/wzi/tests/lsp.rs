@@ -122,6 +122,29 @@ fn at(uri: &str, line: u32, character: u32) -> serde_json::Value {
     })
 }
 
+fn assert_map_duality_details(all: &[serde_json::Value]) {
+    let map_items = all
+        .iter()
+        .find(|reply| reply["id"] == 8)
+        .expect("map completion")["result"]["items"]
+        .as_array()
+        .expect("completion items");
+    let touch_details: Vec<_> = map_items
+        .iter()
+        .filter(|item| item["label"] == "touch")
+        .filter_map(|item| item["detail"].as_str())
+        .collect();
+    assert_eq!(touch_details.len(), 2, "{touch_details:?}");
+    assert!(
+        touch_details.contains(&"fn(Option<List<Int>>) -> Int"),
+        "{touch_details:?}"
+    );
+    assert!(
+        touch_details.contains(&"fn(List<Int>, Int) -> Int"),
+        "{touch_details:?}"
+    );
+}
+
 #[test]
 fn the_server_answers_every_request_it_is_given() {
     let output = talk(&[
@@ -391,29 +414,6 @@ fn an_unknown_request_still_gets_a_reply() {
         .filter_map(|reply| reply.get("id").and_then(serde_json::Value::as_u64))
         .collect();
     assert!(answered.contains(&2), "no reply to an unknown method");
-}
-
-fn assert_map_duality_details(all: &[serde_json::Value]) {
-    let map_items = all
-        .iter()
-        .find(|reply| reply["id"] == 8)
-        .expect("map completion")["result"]["items"]
-        .as_array()
-        .expect("completion items");
-    let touch_details: Vec<_> = map_items
-        .iter()
-        .filter(|item| item["label"] == "touch")
-        .filter_map(|item| item["detail"].as_str())
-        .collect();
-    assert_eq!(touch_details.len(), 2, "{touch_details:?}");
-    assert!(
-        touch_details.contains(&"fn(Option<List<Int>>) -> Int"),
-        "{touch_details:?}"
-    );
-    assert!(
-        touch_details.contains(&"fn(List<Int>, Int) -> Int"),
-        "{touch_details:?}"
-    );
 }
 
 #[test]

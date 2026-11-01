@@ -11,7 +11,6 @@ use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, append_owned_text, copy_owned_text, format_owned_text, text_eq,
     u64_len,
 };
-
 use crate::span::Span;
 
 use super::texts::{append_temporary_text, dedup_sorted_texts};

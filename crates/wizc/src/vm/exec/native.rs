@@ -517,6 +517,11 @@ impl Vm<'_> {
     }
 
     #[cfg(not(target_family = "wasm"))]
+    fn finish_frame(&mut self, value: Value) -> Trap<Value> {
+        self.finish_frame_slot(Slot::from_value(value))
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     fn native_resource_limit(
         &mut self,
         index: usize,
@@ -634,11 +639,6 @@ impl Vm<'_> {
             .expect("a native task requires a native program")
             .supports_closure(pending.body, &pending.captures);
         self.register_task_state(prepared, state, handle, linear, heap);
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    fn finish_frame(&mut self, value: Value) -> Trap<Value> {
-        self.finish_frame_slot(Slot::from_value(value))
     }
 }
 

@@ -13,6 +13,27 @@ fn budget(limits: CompilerLimits) -> CompilerError {
     }
 }
 
+fn reserve_nodes(operation: &CompilerControl, count: u64) -> Result<(), CompilerError> {
+    operation.charge(CompilerUsage {
+        storage: count * LOGICAL_NODE_BYTES,
+        ..CompilerUsage::default()
+    })
+}
+
+fn reserve_slots(
+    operation: &CompilerControl,
+    logical_capacity: &mut u64,
+    required: u64,
+) -> Result<(), CompilerError> {
+    let next = logical_capacity_growth(*logical_capacity, required).unwrap();
+    operation.charge(CompilerUsage {
+        storage: (next - *logical_capacity) * LOGICAL_SLOT_BYTES,
+        ..CompilerUsage::default()
+    })?;
+    *logical_capacity = next;
+    Ok(())
+}
+
 #[test]
 fn serialized_stops_preserve_the_full_profile_and_error_kind() {
     use serde_json::json;
@@ -265,27 +286,6 @@ fn all_cumulative_dimensions_admit_the_exact_limit_only() {
         );
         assert_eq!(CompilerUsage::default().checked_sub(unit), None);
     }
-}
-
-fn reserve_nodes(operation: &CompilerControl, count: u64) -> Result<(), CompilerError> {
-    operation.charge(CompilerUsage {
-        storage: count * LOGICAL_NODE_BYTES,
-        ..CompilerUsage::default()
-    })
-}
-
-fn reserve_slots(
-    operation: &CompilerControl,
-    logical_capacity: &mut u64,
-    required: u64,
-) -> Result<(), CompilerError> {
-    let next = logical_capacity_growth(*logical_capacity, required).unwrap();
-    operation.charge(CompilerUsage {
-        storage: (next - *logical_capacity) * LOGICAL_SLOT_BYTES,
-        ..CompilerUsage::default()
-    })?;
-    *logical_capacity = next;
-    Ok(())
 }
 
 #[test]

@@ -1007,6 +1007,13 @@ fn compile_main(
     })
 }
 
+fn refused_entry(error: CompileError) -> Result<EntryAnswer, CompilerError> {
+    match error {
+        CompileError::Rejected(report) => Ok(EntryAnswer::Prepared(Answer::Rejected(report))),
+        CompileError::Compiler(error) => Err(error),
+    }
+}
+
 fn render_repl_syntax_diagnostics(
     request: &CompilerRequest,
     module: &ModuleData,
@@ -1128,13 +1135,6 @@ fn prepare_closure_declarations(
     }
     meter.poll()?;
     Ok(declarations.into_inner())
-}
-
-fn refused_entry(error: CompileError) -> Result<EntryAnswer, CompilerError> {
-    match error {
-        CompileError::Rejected(report) => Ok(EntryAnswer::Prepared(Answer::Rejected(report))),
-        CompileError::Compiler(error) => Err(error),
-    }
 }
 
 /// Rewrites every identifier spelled `from`, holes included; coarser than resolution, and `fresh_name` keeps it safe.

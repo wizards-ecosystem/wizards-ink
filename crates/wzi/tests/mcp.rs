@@ -124,6 +124,88 @@ fn project_program(name: &str) -> (String, String) {
     (root.display().to_string(), file.display().to_string())
 }
 
+fn required_arguments(
+    tool: &serde_json::Value,
+    name: &str,
+    file: &str,
+    after: &str,
+) -> serde_json::Map<String, serde_json::Value> {
+    let required: Vec<&str> = tool["inputSchema"]["required"]
+        .as_array()
+        .map(|keys| keys.iter().filter_map(|key| key.as_str()).collect())
+        .unwrap_or_default();
+    let mut arguments = serde_json::Map::new();
+    for key in required {
+        let value = match key {
+            "file" => serde_json::json!(file),
+            "line" => serde_json::json!(if name == "rename" { 1 } else { 2 }),
+            "column" => serde_json::json!(if name == "rename" { 8 } else { 10 }),
+            "code" => serde_json::json!("missing-effect"),
+            "new_name" => serde_json::json!("visitor"),
+            "source" => serde_json::json!(after),
+            "expectedRevision" => serde_json::json!(0),
+            "beforeLine" | "afterLine" => serde_json::json!(4),
+            "beforeColumn" | "afterColumn" => serde_json::json!(3),
+            other => panic!("a required argument this test does not know: {other}"),
+        };
+        arguments.insert(key.to_string(), value);
+    }
+    arguments
+}
+
+fn assert_unchanged_transition(
+    transition: &serde_json::Value,
+    file: &str,
+    before: &str,
+    after: &str,
+    declaration_offset: usize,
+) {
+    assert_eq!(transition["assessed"], true);
+    assert_eq!(transition["overall"], "noChange");
+    assert_eq!(transition["source_pair"]["file"], file);
+    assert_eq!(transition["source_pair"]["replacement"], after);
+    assert_eq!(transition["source_pair"]["base_revision"], 0);
+    assert_eq!(
+        transition["source_pair"]["before_offset"],
+        declaration_offset
+    );
+    assert_eq!(
+        transition["source_pair"]["after_offset"],
+        declaration_offset
+    );
+    let context = transition["source_pair"]["context"]
+        .as_array()
+        .expect("retained source context");
+    let original = context
+        .iter()
+        .find(|source| source["file"] == file)
+        .expect("original fixture in context");
+    assert_eq!(original["source"], before);
+    for side in ["before", "after"] {
+        assert_eq!(transition[side]["outcome"], "checked");
+        assert_eq!(transition[side]["inference_complete"], true);
+        assert_eq!(transition[side]["declaration"]["name"], "greeting");
+        assert_eq!(
+            transition[side]["declaration"]["callable"]["inferred"],
+            serde_json::json!(["io"])
+        );
+    }
+    let ground = transition["before"]["declaration"]["ground"]
+        .as_array()
+        .expect("inferred ground authority");
+    assert_eq!(ground.len(), 1);
+    assert_eq!(ground[0]["effect"], "io");
+    assert_eq!(
+        transition["before"]["declaration"]["ground"],
+        transition["after"]["declaration"]["ground"]
+    );
+    for axis in ["exercise", "ceiling", "behavior"] {
+        assert_eq!(transition[axis]["complete"], true);
+        assert_eq!(transition[axis]["added"], serde_json::json!([]));
+        assert_eq!(transition[axis]["removed"], serde_json::json!([]));
+    }
+}
+
 #[test]
 fn modern_stdio_uses_explicit_workspace_state_end_to_end() {
     let file = program("modern-roundtrip");
@@ -222,88 +304,6 @@ fn modern_stdio_uses_explicit_workspace_state_end_to_end() {
         String::from_utf8_lossy(&finished.stderr)
     );
     let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().expect("parent"));
-}
-
-fn required_arguments(
-    tool: &serde_json::Value,
-    name: &str,
-    file: &str,
-    after: &str,
-) -> serde_json::Map<String, serde_json::Value> {
-    let required: Vec<&str> = tool["inputSchema"]["required"]
-        .as_array()
-        .map(|keys| keys.iter().filter_map(|key| key.as_str()).collect())
-        .unwrap_or_default();
-    let mut arguments = serde_json::Map::new();
-    for key in required {
-        let value = match key {
-            "file" => serde_json::json!(file),
-            "line" => serde_json::json!(if name == "rename" { 1 } else { 2 }),
-            "column" => serde_json::json!(if name == "rename" { 8 } else { 10 }),
-            "code" => serde_json::json!("missing-effect"),
-            "new_name" => serde_json::json!("visitor"),
-            "source" => serde_json::json!(after),
-            "expectedRevision" => serde_json::json!(0),
-            "beforeLine" | "afterLine" => serde_json::json!(4),
-            "beforeColumn" | "afterColumn" => serde_json::json!(3),
-            other => panic!("a required argument this test does not know: {other}"),
-        };
-        arguments.insert(key.to_string(), value);
-    }
-    arguments
-}
-
-fn assert_unchanged_transition(
-    transition: &serde_json::Value,
-    file: &str,
-    before: &str,
-    after: &str,
-    declaration_offset: usize,
-) {
-    assert_eq!(transition["assessed"], true);
-    assert_eq!(transition["overall"], "noChange");
-    assert_eq!(transition["source_pair"]["file"], file);
-    assert_eq!(transition["source_pair"]["replacement"], after);
-    assert_eq!(transition["source_pair"]["base_revision"], 0);
-    assert_eq!(
-        transition["source_pair"]["before_offset"],
-        declaration_offset
-    );
-    assert_eq!(
-        transition["source_pair"]["after_offset"],
-        declaration_offset
-    );
-    let context = transition["source_pair"]["context"]
-        .as_array()
-        .expect("retained source context");
-    let original = context
-        .iter()
-        .find(|source| source["file"] == file)
-        .expect("original fixture in context");
-    assert_eq!(original["source"], before);
-    for side in ["before", "after"] {
-        assert_eq!(transition[side]["outcome"], "checked");
-        assert_eq!(transition[side]["inference_complete"], true);
-        assert_eq!(transition[side]["declaration"]["name"], "greeting");
-        assert_eq!(
-            transition[side]["declaration"]["callable"]["inferred"],
-            serde_json::json!(["io"])
-        );
-    }
-    let ground = transition["before"]["declaration"]["ground"]
-        .as_array()
-        .expect("inferred ground authority");
-    assert_eq!(ground.len(), 1);
-    assert_eq!(ground[0]["effect"], "io");
-    assert_eq!(
-        transition["before"]["declaration"]["ground"],
-        transition["after"]["declaration"]["ground"]
-    );
-    for axis in ["exercise", "ceiling", "behavior"] {
-        assert_eq!(transition[axis]["complete"], true);
-        assert_eq!(transition[axis]["added"], serde_json::json!([]));
-        assert_eq!(transition[axis]["removed"], serde_json::json!([]));
-    }
 }
 
 /// Generating the list only guarantees the names match.
