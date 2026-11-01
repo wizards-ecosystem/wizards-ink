@@ -481,7 +481,7 @@ impl Workspace<'_> {
         }
     }
 
-    fn owner_cmp(
+    pub(in crate::check::determinism) fn owner_cmp(
         &self,
         budget: &dyn Budget,
         left: TaskOwner,

@@ -1,15 +1,18 @@
+use std::cmp::Ordering;
+
 use crate::ast::{ExprId, ExprKind, PatId};
 use crate::check::effects::BehaviorFacet;
 use crate::check::types::{FnId, ModuleId, Ty};
 use crate::check::{ArgSource, CallTarget, PatRes, world};
 use crate::compiler_control::CompilerError;
 
-use super::driver::{CallArgs, Caller, Frame, LoopTurn, NamedCall, NamedWalk, Traversal};
+use super::driver::{CallArgs, Caller, Frame, LoopTurn, NamedCall, Traversal};
 use super::storage::{
-    Activation, AggregateKind, CallSummary, CallableListId, CallableValueId, EnvId, Projection,
-    Recursion, Segment, TypeStackId, UnknownKind, ValueId, ValueListId,
+    Activation, AggregateKind, CallSummary, CallableListId, CallableValueId, ContextId, EnvId,
+    FinishedWalk, NamedWalk, Projection, Recursion, Segment, TypeStackId, UnknownKind, ValueId,
+    ValueListId,
 };
-use super::{Checker, LOOP_TURNS, Site};
+use super::{Checker, LOOP_TURNS, Site, WALK_LIMIT};
 
 pub(super) struct CallParts {
     pub(super) callee: Option<ExprId>,
@@ -243,8 +246,8 @@ impl<'budget> Checker<'budget, '_> {
     fn enter_named_turn(
         &mut self,
         call: NamedCall,
-        summary: CallSummary,
-        plural: bool,
+        mut summary: CallSummary,
+        mut plural: bool,
         number: u32,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
@@ -281,17 +284,40 @@ impl<'budget> Checker<'budget, '_> {
                     work.value = summary.returned;
                     return Ok(());
                 }
-                Recursion::Exhausted => {
-                    work.state.recursion_spent = true;
-                    self.note_unknown(UnknownKind::Channel, call_site, work)?;
-                    work.actuals = self.recursive_post_actuals(id, actuals, None)?;
-                    work.value = self.workspace.value_unknown(self.budget)?;
-                    return Ok(());
-                }
+                Recursion::Exhausted => return self.give_up_call(id, actuals, call_site, work),
                 Recursion::New => {}
             }
         }
+        if number == 0 {
+            if let Some((_, found)) = self.workspace.finished_walk(self.budget, id, activation)? {
+                if found.memo
+                    && self.workspace.owner_cmp(
+                        self.budget,
+                        found.activation.owner,
+                        activation.owner,
+                    )? == Ordering::Equal
+                {
+                    work.value = found.result.returned;
+                    work.actuals = found.result.inout;
+                    work.state.suspensions = work
+                        .state
+                        .suspensions
+                        .checked_add(found.crossings)
+                        .ok_or_else(|| self.budget.overflow_error())?;
+                    return Ok(());
+                }
+                if found.seed {
+                    summary = found.summary;
+                    plural = found.plural;
+                }
+            }
+            if work.state.walks >= WALK_LIMIT {
+                return self.give_up_call(id, actuals, call_site, work);
+            }
+        }
+        work.state.walks = work.state.walks.saturating_add(1);
         let turn = self.flow_mark(number, work);
+        let suspensions = work.state.suspensions;
         let spawns = work.state.spawns;
         let recursive = work.state.recursive;
 
@@ -299,8 +325,15 @@ impl<'budget> Checker<'budget, '_> {
             self.budget,
             work.state.active_calls,
             id,
-            activation,
-            summary,
+            NamedWalk {
+                activation,
+                suspensions,
+                summary,
+                plural,
+                spawns,
+                recursive,
+                turn,
+            },
         )?;
         let mut env = None;
         for (index, param) in info.params.iter().enumerate() {
@@ -336,11 +369,6 @@ impl<'budget> Checker<'budget, '_> {
             self.budget,
             Frame::NamedDone {
                 call,
-                summary,
-                plural,
-                spawns,
-                recursive,
-                turn,
                 discover,
                 caller,
             },
@@ -353,7 +381,6 @@ impl<'budget> Checker<'budget, '_> {
     pub(super) fn finish_named(
         &mut self,
         call: NamedCall,
-        walk: NamedWalk,
         discover: bool,
         caller: Caller,
         work: &mut Traversal<'budget>,
@@ -376,25 +403,110 @@ impl<'budget> Checker<'budget, '_> {
                 .value_list_push(self.budget, post_actuals, value)?;
         }
 
+        let walk = self
+            .workspace
+            .fn_stack_walk(self.budget, work.state.active_calls)?;
         let reentered = self.workspace.fn_stack_reentered(work.state.active_calls);
+        let context = work.state.call_context;
         work.state.call_context = self.workspace.context_parent(work.state.call_context);
         work.state.type_args = self.workspace.type_stack_pop(work.state.type_args);
         work.state.active_calls = self.workspace.fn_stack_pop(work.state.active_calls);
         work.state.recursive = walk.recursive;
         work.actuals = post_actuals;
         work.restore(caller);
-        if !reentered {
-            return Ok(());
-        }
-        let number = walk.turn.number;
-        let grown = self.grown_summary(id, walk.summary, post_actuals, number, work)?;
         let spawned = work.state.spawns != walk.spawns;
-        if grown.is_none() && (walk.plural || !spawned) {
-            return Ok(());
+        if reentered {
+            let number = walk.turn.number;
+            let grown = self.grown_summary(id, walk.summary, post_actuals, number, work)?;
+            if grown.is_some() || (spawned && !walk.plural) {
+                self.discard_turn(walk.turn, work)?;
+                let summary = grown.unwrap_or(walk.summary);
+                let plural = walk.plural || spawned;
+                return self.enter_named_turn(call, summary, plural, number + 1, work);
+            }
         }
-        self.discard_turn(walk.turn, work)?;
-        let summary = grown.unwrap_or(walk.summary);
-        self.enter_named_turn(call, summary, walk.plural || spawned, number + 1, work)
+        self.record_finished_walk(call, walk, context, spawned, work)
+    }
+
+    /// A walk is skipped only when the skip loses nothing: a repeat of a spawn is another task,
+    /// a returned allocation is another channel, and a closure writes to its creator.
+    fn record_finished_walk(
+        &mut self,
+        call: NamedCall,
+        walk: NamedWalk,
+        context: ContextId,
+        spawned: bool,
+        work: &Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        let result = CallSummary {
+            returned: work.value,
+            inout: work.actuals,
+        };
+        let fresh = self.summary_fresh_in(result, context)?
+            || self.summary_fresh_in(walk.summary, context)?;
+        let closure = self
+            .workspace
+            .callables_hold_closure(self.budget, call.callable_actuals)?;
+        let crossings = work
+            .state
+            .suspensions
+            .checked_sub(walk.suspensions)
+            .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
+        self.workspace.finished_add(
+            self.budget,
+            FinishedWalk {
+                function: call.id,
+                activation: walk.activation,
+                result,
+                summary: walk.summary,
+                plural: walk.plural,
+                crossings,
+                memo: !spawned && !fresh && !closure,
+                seed: !fresh,
+                previous: None,
+            },
+        )
+    }
+
+    fn summary_fresh_in(
+        &self,
+        summary: CallSummary,
+        context: ContextId,
+    ) -> Result<bool, CompilerError> {
+        if self
+            .workspace
+            .value_fresh_in(self.budget, summary.returned, context)?
+        {
+            return Ok(true);
+        }
+        for index in 0..summary.inout.len() {
+            self.budget.work(1)?;
+            let value = self
+                .workspace
+                .value_list_get(self.budget, summary.inout, index)?
+                .flatten();
+            if self.workspace.value_fresh_in(self.budget, value, context)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Past the bound a call is an unknown channel; only a scope's facts make that a rejection.
+    fn give_up_call(
+        &mut self,
+        id: FnId,
+        actuals: ValueListId,
+        call_site: Site,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if work.state.facts.is_some() {
+            work.state.recursion_spent = true;
+        }
+        self.note_unknown(UnknownKind::Channel, call_site, work)?;
+        work.actuals = self.recursive_post_actuals(id, actuals, None)?;
+        work.value = self.workspace.value_unknown(self.budget)?;
+        Ok(())
     }
 
     pub(super) fn call_type_args(

@@ -528,11 +528,13 @@ impl<'budget> Checker<'budget, '_> {
             self.workspace.facts_rewind(self.budget, &mut facts, mark)?;
             work.state.facts = Some(facts);
         }
+        self.workspace.finished_rewind(self.budget, turn.finished)?;
         self.discard_diagnostics(turn.diagnostics)
     }
 
     pub(super) fn flow_mark(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
         LoopTurn {
+            finished: self.workspace.finished_mark(),
             entry: work.env,
             entry_diverged: work.diverged,
             number,

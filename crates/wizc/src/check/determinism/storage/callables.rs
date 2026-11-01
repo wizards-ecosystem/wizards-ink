@@ -7,8 +7,8 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    BindingBatch, CallableRecord, CallableTarget, CallableValueId, CanonicalCandidates,
-    PreparedCallable, Segment, Workspace,
+    BindingBatch, CallableListId, CallableRecord, CallableTarget, CallableValueId,
+    CanonicalCandidates, PreparedCallable, Segment, Workspace,
 };
 
 impl Workspace<'_> {
@@ -39,6 +39,28 @@ impl Workspace<'_> {
     ) -> Result<CallableValueId, CompilerError> {
         let prepared = self.prepare_single_callable(budget)?;
         Ok(Some(self.publish_single_callable(prepared, target)))
+    }
+
+    pub(in crate::check::determinism) fn callables_hold_closure(
+        &self,
+        budget: &dyn Budget,
+        callables: CallableListId,
+    ) -> Result<bool, CompilerError> {
+        for index in 0..callables.len as usize {
+            budget.work(1)?;
+            let callable = self.callable_list_get(budget, callables, index)?.flatten();
+            let (targets, _) = self.callable_info(callable);
+            for target in 0..targets.len {
+                budget.work(1)?;
+                if matches!(
+                    self.callable_target(targets, target),
+                    CallableTarget::Closure { .. }
+                ) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
 
     pub(in crate::check::determinism) fn callable_closure(

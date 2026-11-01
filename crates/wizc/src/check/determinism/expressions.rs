@@ -442,6 +442,7 @@ impl<'budget> Checker<'budget, '_> {
             .facts
             .ok_or_else(|| self.budget.stop_error(CompilerError::Invalidated))?;
         self.report(facts)?;
+        self.workspace.finished_clear();
         work.state = original;
         work.restore(caller);
         Ok(())
@@ -670,6 +671,7 @@ impl<'budget> Checker<'budget, '_> {
         work.defer(self.budget, Frame::ScopeSuspend)?;
         work.expr(self.budget, body)?;
         if deterministic && work.state.discover_scopes {
+            self.workspace.finished_clear();
             let args = self.workspace.type_stack_top(work.state.type_args);
             let type_args = self.workspace.type_stack_push(self.budget, None, args)?;
             let facts = self.workspace.facts_start(

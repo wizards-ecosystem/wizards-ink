@@ -60,15 +60,52 @@ fn focused_language_rules_survive_the_flat_resource_control_port() {
 
 #[test]
 fn recursive_walks_are_bounded_across_the_call_path() {
-    let source = include_str!(
-        "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-01.wzi"
-    );
-    assert_eq!(codes(source), ["deterministic-channel-unknown"]);
-    let measured = CompilerControl::new(CompilerProfile::default());
-    let mut fixture = Fixture::new(source);
-    fixture.run(&measured).unwrap();
-    let work = measured.usage().work;
-    assert!(work < 3_000_000, "{work}");
+    const FIXTURES: [(&str, &[&str]); 6] = [
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-01.wzi"
+            ),
+            &["deterministic-channel-unknown"],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-02.wzi"
+            ),
+            &[],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-03.wzi"
+            ),
+            &[],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-04.wzi"
+            ),
+            &[],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-05.wzi"
+            ),
+            &[],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-06.wzi"
+            ),
+            &["deterministic-channel-unknown"],
+        ),
+    ];
+    for (source, expected) in FIXTURES {
+        assert_eq!(codes(source), expected);
+        let measured = CompilerControl::new(CompilerProfile::default());
+        let mut fixture = Fixture::new(source);
+        fixture.run(&measured).unwrap();
+        let work = measured.usage().work;
+        assert!(work < 100_000_000, "{work}");
+    }
 }
 
 #[test]

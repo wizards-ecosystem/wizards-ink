@@ -5,7 +5,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    Activation, CallSummary, CleanupNominal, ContextId, EnvId, FnStackId, FnStackNode,
+    Activation, CleanupNominal, ContextId, EnvId, FinishedWalk, FnStackId, FnStackNode, NamedWalk,
     NominalStackId, NominalStackNode, Recursion, ReturnFrame, ReturnStackId, Segment, SiteStackId,
     SiteStackNode, TrieRoot, TypeStackId, TypeStackNode, ValueId, ValueListId, Workspace,
 };
@@ -234,9 +234,9 @@ impl Workspace<'_> {
             if node.function != function {
                 continue;
             }
-            if self.activation_covers(budget, node.activation, activation)? {
+            if self.activation_covers(budget, node.walk.activation, activation)? {
                 self.fn_stacks.values[id].reentered = true;
-                return Ok(Recursion::Covered(node.summary));
+                return Ok(Recursion::Covered(node.walk.summary));
             }
         }
         Ok(if !spent && repeats < RECURSIVE_WALKS {
@@ -244,6 +244,87 @@ impl Workspace<'_> {
         } else {
             Recursion::Exhausted
         })
+    }
+
+    /// The finished walk with these arguments, whichever task made it.
+    pub(in crate::check::determinism) fn finished_walk(
+        &self,
+        budget: &dyn Budget,
+        function: FnId,
+        activation: Activation,
+    ) -> Result<Option<(usize, FinishedWalk)>, CompilerError> {
+        let mut next = self
+            .finished_heads
+            .get(budget, self.finished_root, function.0)?;
+        while let Some(index) = next {
+            budget.work(1)?;
+            let walk = self.finished_walks.values[index];
+            if self.activation_covers(budget, walk.activation, activation)?
+                && self.activation_covers(budget, activation, walk.activation)?
+            {
+                return Ok(Some((index, walk)));
+            }
+            next = walk.previous;
+        }
+        Ok(None)
+    }
+
+    pub(in crate::check::determinism) fn finished_add(
+        &mut self,
+        budget: &dyn Budget,
+        walk: FinishedWalk,
+    ) -> Result<(), CompilerError> {
+        let index = match self.finished_walk(budget, walk.function, walk.activation)? {
+            Some((index, found)) => {
+                self.finished_walks.values[index] = FinishedWalk {
+                    previous: found.previous,
+                    ..walk
+                };
+                index
+            }
+            None => {
+                let index = self.finished_walks.values.len();
+                let previous =
+                    self.finished_heads
+                        .get(budget, self.finished_root, walk.function.0)?;
+                self.finished_walks
+                    .push_shallow(budget, || FinishedWalk { previous, ..walk })?;
+                self.finished_root = self.finished_heads.insert(
+                    budget,
+                    self.finished_root,
+                    walk.function.0,
+                    index,
+                )?;
+                index
+            }
+        };
+        if walk.memo {
+            self.finished_log.push_shallow(budget, || index)?;
+        }
+        Ok(())
+    }
+
+    pub(in crate::check::determinism) fn finished_mark(&self) -> usize {
+        self.finished_log.values.len()
+    }
+
+    /// The facts of walks since `mark` were rewound, so those walks may only seed a new one.
+    pub(in crate::check::determinism) fn finished_rewind(
+        &mut self,
+        budget: &dyn Budget,
+        mark: usize,
+    ) -> Result<(), CompilerError> {
+        while self.finished_log.values.len() > mark {
+            budget.work(1)?;
+            if let Some(index) = self.finished_log.values.pop() {
+                self.finished_walks.values[index].memo = false;
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::check::determinism) fn finished_clear(&mut self) {
+        self.finished_root = TrieRoot::EMPTY;
     }
 
     fn activation_covers(
@@ -297,8 +378,7 @@ impl Workspace<'_> {
         budget: &dyn Budget,
         parent: FnStackId,
         function: FnId,
-        activation: Activation,
-        summary: CallSummary,
+        walk: NamedWalk,
     ) -> Result<FnStackId, CompilerError> {
         let parent_members = match parent {
             Some(id) => {
@@ -323,8 +403,7 @@ impl Workspace<'_> {
         let node = permit
             .create(|| FnStackNode {
                 function,
-                activation,
-                summary,
+                walk,
                 reentered: false,
                 repeat,
                 parent,
@@ -334,6 +413,16 @@ impl Workspace<'_> {
         self.fn_stacks.values.push(node);
         self.fn_stacks.capacity = capacity;
         Ok(Some(index))
+    }
+
+    pub(in crate::check::determinism) fn fn_stack_walk(
+        &self,
+        budget: &dyn Budget,
+        stack: FnStackId,
+    ) -> Result<NamedWalk, CompilerError> {
+        stack
+            .map(|id| self.fn_stacks.values[id].walk)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
     }
 
     pub(in crate::check::determinism) fn fn_stack_reentered(&self, stack: FnStackId) -> bool {

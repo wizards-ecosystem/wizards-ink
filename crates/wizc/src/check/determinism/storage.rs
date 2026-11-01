@@ -22,14 +22,15 @@ use crate::check::types::{BuiltinId, FnId, ModuleId, Ty};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{self, Budget, RetirementPermit};
 
+use super::driver::LoopTurn;
 use super::{Site, TaskOwner};
 use canonical::CanonicalCandidates;
 use trie::{Trie, TrieRoot};
 
-const WORKSPACE_ARENAS: u64 = 30;
+const WORKSPACE_ARENAS: u64 = 32;
 const WORKSPACE_SHELL_RETIREMENT: u64 = 1 + 2 * WORKSPACE_ARENAS;
-const TRIE_CARRIERS: u64 = 8;
-pub(super) const EMPTY_WORKSPACE_RETIREMENT: u64 = WORKSPACE_SHELL_RETIREMENT + 16;
+const TRIE_CARRIERS: u64 = 10;
+pub(super) const EMPTY_WORKSPACE_RETIREMENT: u64 = WORKSPACE_SHELL_RETIREMENT + 20;
 
 pub(super) type PathId = Option<usize>;
 pub(super) type ContextId = Option<usize>;
@@ -377,8 +378,7 @@ struct SiteStackNode {
 #[derive(Clone, Copy)]
 struct FnStackNode {
     function: FnId,
-    activation: Activation,
-    summary: CallSummary,
+    walk: NamedWalk,
     reentered: bool,
     repeat: bool,
     parent: FnStackId,
@@ -393,6 +393,33 @@ pub(super) struct Activation {
     pub(super) actuals: ValueListId,
     pub(super) callables: CallableListId,
     pub(super) type_args: Segment,
+}
+
+/// A finished walk of one function on one activation. `memo` lets an equal call skip the walk;
+/// `seed` lets a repeat of the walk start from its summary.
+#[derive(Clone, Copy)]
+pub(super) struct FinishedWalk {
+    pub(super) function: FnId,
+    pub(super) activation: Activation,
+    pub(super) result: CallSummary,
+    pub(super) summary: CallSummary,
+    pub(super) plural: bool,
+    pub(super) crossings: u64,
+    pub(super) memo: bool,
+    pub(super) seed: bool,
+    pub(super) previous: Option<usize>,
+}
+
+/// One walk of a named function, with the state it replaced and may need to walk again.
+#[derive(Clone, Copy)]
+pub(super) struct NamedWalk {
+    pub(super) activation: Activation,
+    pub(super) suspensions: u64,
+    pub(super) summary: CallSummary,
+    pub(super) plural: bool,
+    pub(super) spawns: u64,
+    pub(super) recursive: ContextId,
+    pub(super) turn: LoopTurn,
 }
 
 /// What a recursive call of a walk still in progress is taken to yield, from the turn before.
@@ -538,6 +565,10 @@ pub(super) struct Workspace<'paths> {
     value_lists: Trie<ValueListEntry>,
     return_frames: Arena<ReturnFrame>,
     capture_writes: Arena<CaptureWrite>,
+    finished_walks: Arena<FinishedWalk>,
+    finished_log: Arena<usize>,
+    finished_heads: Trie<usize>,
+    finished_root: TrieRoot<usize>,
     callable_lists: Trie<CallableListEntry>,
     site_stacks: Arena<SiteStackNode>,
     fn_stacks: Arena<FnStackNode>,
@@ -607,6 +638,10 @@ impl Workspace<'_> {
             value_lists: Trie::new(),
             return_frames: Arena::new(),
             capture_writes: Arena::new(),
+            finished_walks: Arena::new(),
+            finished_log: Arena::new(),
+            finished_heads: Trie::new(),
+            finished_root: TrieRoot::EMPTY,
             callable_lists: Trie::new(),
             site_stacks: Arena::new(),
             fn_stacks: Arena::new(),
@@ -659,6 +694,8 @@ impl retire::Retirement for Workspace<'_> {
             self.envs.values.len(),
             self.return_frames.values.len(),
             self.capture_writes.values.len(),
+            self.finished_walks.values.len(),
+            self.finished_log.values.len(),
             self.site_stacks.values.len(),
             self.fn_stacks.values.len(),
             self.type_stacks.values.len(),
@@ -686,6 +723,11 @@ impl retire::Retirement for Workspace<'_> {
         budget.work(shallow)?;
         let mut work = retire::add(budget, WORKSPACE_SHELL_RETIREMENT, shallow)?;
         work = retire::add(budget, work, self.memberships.retirement_work_in(budget)?)?;
+        work = retire::add(
+            budget,
+            work,
+            self.finished_heads.retirement_work_in(budget)?,
+        )?;
         work = retire::add(budget, work, self.bindings.retirement_work_in(budget)?)?;
         work = retire::add(budget, work, self.value_lists.retirement_work_in(budget)?)?;
         work = retire::add(

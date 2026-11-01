@@ -6,8 +6,8 @@ use crate::compiler_control::materialize::Budget;
 use crate::span::Span;
 
 use super::storage::{
-    AggregateKind, CallSummary, CallableListId, CallableValueId, CaptureSnapshot, ContextId, EnvId,
-    IndexKey, MapListId, Segment, Stack, ValueId, ValueListId,
+    AggregateKind, CallableListId, CallableValueId, CaptureSnapshot, EnvId, IndexKey, MapListId,
+    Segment, Stack, ValueId, ValueListId,
 };
 use super::{Checker, ScopeFacts, Site, TaskOwner, WalkState};
 
@@ -58,6 +58,7 @@ pub(super) struct CallArgs {
 /// One walk of a loop body, with the lengths its facts and diagnostics had when it began.
 #[derive(Clone, Copy)]
 pub(super) struct LoopTurn {
+    pub(super) finished: usize,
     pub(super) entry: EnvId,
     pub(super) entry_diverged: bool,
     pub(super) number: u32,
@@ -72,16 +73,6 @@ pub(super) struct NamedCall {
     pub(super) callable_actuals: CallableListId,
     pub(super) type_args: Segment,
     pub(super) call_site: Site,
-}
-
-/// One walk of a named function, with the state it replaced and may need to walk again.
-#[derive(Clone, Copy)]
-pub(super) struct NamedWalk {
-    pub(super) summary: CallSummary,
-    pub(super) plural: bool,
-    pub(super) spawns: u64,
-    pub(super) recursive: ContextId,
-    pub(super) turn: LoopTurn,
 }
 
 #[derive(Clone, Copy)]
@@ -266,11 +257,6 @@ pub(super) enum Frame<'key> {
     },
     NamedDone {
         call: NamedCall,
-        summary: CallSummary,
-        plural: bool,
-        spawns: u64,
-        recursive: ContextId,
-        turn: LoopTurn,
         discover: bool,
         caller: Caller,
     },
@@ -357,6 +343,7 @@ impl<'budget> Checker<'budget, '_> {
         owner: TaskOwner,
         state: &mut WalkState,
     ) -> Result<ValueId, CompilerError> {
+        self.workspace.finished_clear();
         let pending = Stack::new(self.budget)?;
         let mut work = Traversal {
             pending,
@@ -521,26 +508,9 @@ impl<'budget> Checker<'budget, '_> {
             Frame::UnknownCallResult { call } => self.finish_unknown_call(call, work),
             Frame::NamedDone {
                 call,
-                summary,
-                plural,
-                spawns,
-                recursive,
-                turn,
                 discover,
                 caller,
-            } => self.finish_named(
-                call,
-                NamedWalk {
-                    summary,
-                    plural,
-                    spawns,
-                    recursive,
-                    turn,
-                },
-                discover,
-                caller,
-                work,
-            ),
+            } => self.finish_named(call, discover, caller, work),
             Frame::BuiltinResult {
                 call,
                 builtin,

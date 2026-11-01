@@ -867,6 +867,14 @@ fn a_call_returning_never_diverges() {
 }
 
 #[test]
+fn a_failed_scan_call_does_not_mark_later_calls() {
+    let accepted = include_str!(
+        "fixtures/embedded/programs/determinism/a_failed_scan_call_does_not_mark_later_calls-01.wzi"
+    );
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

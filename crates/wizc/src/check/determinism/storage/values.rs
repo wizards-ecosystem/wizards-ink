@@ -495,6 +495,29 @@ impl<'paths> Workspace<'paths> {
         self.append_built_known(budget, value, channel)
     }
 
+    /// Whether `value` holds a channel allocated under the call `context`.
+    pub(in crate::check::determinism) fn value_fresh_in(
+        &self,
+        budget: &dyn Budget,
+        value: ValueId,
+        context: ContextId,
+    ) -> Result<bool, CompilerError> {
+        let Some(record) = self.value_record(value) else {
+            return Ok(false);
+        };
+        for known in self.known_slice(record.known) {
+            budget.work(1)?;
+            if let ChannelId::Created {
+                context: created, ..
+            } = known.id
+                && self.context_extends(budget, created, context)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub(super) fn push_loop_channels(
         &self,
         budget: &dyn Budget,

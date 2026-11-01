@@ -1,0 +1,230 @@
+fn f1(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f1(c, n - 1)
+    } else {
+        f2(c, n)
+    }
+}
+
+fn f2(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f2(c, n - 1)
+    } else {
+        f3(c, n)
+    }
+}
+
+fn f3(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f3(c, n - 1)
+    } else {
+        f4(c, n)
+    }
+}
+
+fn f4(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f4(c, n - 1)
+    } else {
+        f5(c, n)
+    }
+}
+
+fn f5(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f5(c, n - 1)
+    } else {
+        f6(c, n)
+    }
+}
+
+fn f6(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f6(c, n - 1)
+    } else {
+        f7(c, n)
+    }
+}
+
+fn f7(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f7(c, n - 1)
+    } else {
+        f8(c, n)
+    }
+}
+
+fn f8(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f8(c, n - 1)
+    } else {
+        f9(c, n)
+    }
+}
+
+fn f9(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f9(c, n - 1)
+    } else {
+        f10(c, n)
+    }
+}
+
+fn f10(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f10(c, n - 1)
+    } else {
+        f11(c, n)
+    }
+}
+
+fn f11(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f11(c, n - 1)
+    } else {
+        f12(c, n)
+    }
+}
+
+fn f12(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f12(c, n - 1)
+    } else {
+        f13(c, n)
+    }
+}
+
+fn f13(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f13(c, n - 1)
+    } else {
+        f14(c, n)
+    }
+}
+
+fn f14(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f14(c, n - 1)
+    } else {
+        f15(c, n)
+    }
+}
+
+fn f15(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f15(c, n - 1)
+    } else {
+        f16(c, n)
+    }
+}
+
+fn f16(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f16(c, n - 1)
+    } else {
+        f17(c, n)
+    }
+}
+
+fn f17(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f17(c, n - 1)
+    } else {
+        f18(c, n)
+    }
+}
+
+fn f18(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f18(c, n - 1)
+    } else {
+        f19(c, n)
+    }
+}
+
+fn f19(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f19(c, n - 1)
+    } else {
+        f20(c, n)
+    }
+}
+
+fn f20(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f20(c, n - 1)
+    } else {
+        f21(c, n)
+    }
+}
+
+fn f21(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f21(c, n - 1)
+    } else {
+        f22(c, n)
+    }
+}
+
+fn f22(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f22(c, n - 1)
+    } else {
+        f23(c, n)
+    }
+}
+
+fn f23(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f23(c, n - 1)
+    } else {
+        f24(c, n)
+    }
+}
+
+fn f24(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f24(c, n - 1)
+    } else {
+        f25(c, n)
+    }
+}
+
+fn f25(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f25(c, n - 1)
+    } else {
+        f26(c, n)
+    }
+}
+
+fn f26(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f26(c, n - 1)
+    } else {
+        f27(c, n)
+    }
+}
+
+fn f27(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f27(c, n - 1)
+    } else {
+        f28(c, n)
+    }
+}
+
+fn f28(c: Channel<Int>, n: Int) -> Channel<Int> {
+    if n > 0 {
+        f28(c, n - 1)
+    } else {
+        c
+    }
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        f1(a, 1).send(1)
+    }
+}
