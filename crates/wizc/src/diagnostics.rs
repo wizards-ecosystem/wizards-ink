@@ -662,7 +662,7 @@ impl Excerpt {
         let before = &self.shown[..self.before_end];
         let under = &self.shown[self.before_end..self.under_end];
         let after = &self.shown[self.under_end..];
-        let caret_padding = visible_width(budget, before)?;
+        visible_width(budget, before)?;
         let carets = visible_width(budget, under)?.max(1);
         push_decimal(budget, output, self.line_number)?;
         output.push_str(" | ")?;
@@ -672,7 +672,7 @@ impl Excerpt {
         output.push_str("\n")?;
         push_repeated(budget, output, " ", self.gutter_width)?;
         output.push_str(" | ")?;
-        push_repeated(budget, output, " ", caret_padding)?;
+        push_caret_padding(budget, output, before)?;
         push_repeated(budget, output, "^", carets)?;
         budget.poll()
     }
@@ -834,6 +834,21 @@ fn push_repeated(
     budget.poll()
 }
 
+fn push_caret_padding(
+    budget: &dyn Budget,
+    output: &mut CompilerAnswer<'_>,
+    before: &str,
+) -> Result<(), CompilerError> {
+    for character in before.chars() {
+        let cell = if character == '\t' { "\t" } else { " " };
+        for _ in 0..character_columns(character) {
+            budget.work(1)?;
+            output.push_str(cell)?;
+        }
+    }
+    budget.poll()
+}
+
 fn push_decimal(
     budget: &dyn Budget,
     output: &mut CompilerAnswer<'_>,
@@ -960,6 +975,14 @@ fn visible_width(budget: &dyn Budget, text: &str) -> Result<usize, CompilerError
     }
     budget.poll()?;
     Ok(width)
+}
+
+fn character_columns(character: char) -> usize {
+    match character {
+        '\t' => 1,
+        control if control.is_control() => 8,
+        _ => unicode_width::UnicodeWidthChar::width(character).unwrap_or(0),
+    }
 }
 
 fn retire_diagnostic_fields(

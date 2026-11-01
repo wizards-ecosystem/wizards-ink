@@ -508,3 +508,17 @@ fn a_reversed_span_has_no_length() {
     assert_eq!(Span::new(5, 2).len(), 0);
     assert_eq!(Span::new(2, 5).len(), 3);
 }
+
+#[test]
+fn a_caret_follows_the_tabs_before_it() {
+    let source = "\tlet\t= wrong";
+    let start = source.find("wrong").expect("in the line") as u32;
+    let span = Span::new(start, start + "wrong".len() as u32);
+    let rendered = render(&Diagnostic::error("test", span, "here"), "main.wzi", source).unwrap();
+    assert!(rendered.contains("1 | \tlet\t= wrong"), "{rendered}");
+    assert!(rendered.contains("main.wzi:1:8"), "{rendered}");
+    assert_eq!(
+        rendered.lines().last().expect("a caret line"),
+        "  | \t   \t  ^^^^^",
+    );
+}
