@@ -137,10 +137,10 @@ const structuredData = {
           <span class="road-ahead">Road ahead</span>
           <p>
             Nothing narrows that root and no primitive asks for it yet, so
-            authority below the entry is still ambient.
-            Attenuation, capability-taking operations, scoped grants, package
-            approval, and dependency authority diffs are planned for the
-            roadmap's M2 milestone and are not current security claims.
+            authority below the entry is still ambient. Attenuation,
+            capability-taking operations, scoped grants, package approval, and
+            dependency authority diffs are planned for the roadmap's M2
+            milestone and are not current security claims.
           </p>
         </article>
         <article class="pillar">
@@ -272,13 +272,13 @@ const structuredData = {
             five-sample records taken from clean commits hold all seven rows at
             commit 12e1564 on 2026-09-02, miss four at commit b3a2f79 on
             2026-09-23 (recursive allocation churn, unique copy-on-write
-            mutation, the 100k green-task fan-out and same-frame reuse), and hold
-            all seven again at commit bd730d6 on 2026-09-28. The gate is not held
-            on the laptop reference machine (Intel Core i7-10510U, Linux, rustc
-            1.97.1, Go 1.27.0): in two five-sample records at commit 80cf76c on
-            2026-10-29, unique copy-on-write mutation and the 100k green-task
-            fan-out exceed it in both, and the other five rows hold. These
-            native-tier results are not a general speed claim.
+            mutation, the 100k green-task fan-out and same-frame reuse), and
+            hold all seven again at commit bd730d6 on 2026-09-28. The gate is
+            not held on the laptop reference machine (Intel Core i7-10510U,
+            Linux, rustc 1.97.1, Go 1.27.0): in two five-sample records at
+            commit 80cf76c on 2026-10-29, unique copy-on-write mutation and the
+            100k green-task fan-out exceed it in both, and the other five rows
+            hold. These native-tier results are not a general speed claim.
             {" "}<a href={sitePath("design/evidence/memory-results/")}
               >Read every row</a
             >.
