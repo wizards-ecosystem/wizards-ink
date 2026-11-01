@@ -33,7 +33,7 @@ fn begin_boundaries() -> (usize, usize) {
     let control = generous_control();
     let budget = ProbeBudget::new(control.clone(), Fault::None);
     let mut ledger = Ledger::new(control);
-    begin_with_budget(
+    begin_in(
         &mut ledger,
         &budget,
         fixture.role(AnalysisPurpose::Check),
@@ -303,7 +303,7 @@ fn cancellation_at_each_begin_prepare_boundary_leaves_no_partial_state() {
         let mut ledger = Ledger::new(control);
         let before = snapshot(&ledger);
         assert_eq!(
-            begin_with_budget(
+            begin_in(
                 &mut ledger,
                 &budget,
                 fixture.role(AnalysisPurpose::Check),

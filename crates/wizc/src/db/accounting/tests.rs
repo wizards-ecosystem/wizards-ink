@@ -399,7 +399,7 @@ pub(super) fn schedule_usage(schedule: Schedule) -> CompilerUsage {
     control.usage()
 }
 
-pub(super) fn begin_with_budget(
+pub(super) fn begin_in(
     ledger: &mut Ledger,
     budget: &dyn Budget,
     role: RoleHandle,
