@@ -76,3 +76,49 @@ fn deep_scopes_fit_the_ordinary_thread_stack_and_stop_on_budget() {
     .join()
     .expect("the handle walk fits the ordinary thread stack");
 }
+
+#[test]
+fn a_tuple_assignment_cannot_keep_a_handle_past_its_scope() {
+    let declarations = "fn work() -> Int { 1 }\n";
+    for (body, refused) in [
+        (
+            "fn main() { var outer = None\nvar x = 0\nscope {\n(outer, x) = (Some(spawn work()), 1)\n}\n}",
+            true,
+        ),
+        (
+            "fn main() { var outer = None\nvar x = 0\nvar y = 0\nscope {\n((outer, x), y) = ((Some(spawn work()), 1), 2)\n}\n}",
+            true,
+        ),
+        (
+            "fn main() { var outer = None\nvar x = 0\nscope {\nlet pair = (Some(spawn work()), 1)\n(outer, x) = pair\n}\n}",
+            true,
+        ),
+        (
+            "fn main() { var x = 0\nscope {\nvar inner = None\n(inner, x) = (Some(spawn work()), 1)\n}\n}",
+            false,
+        ),
+        (
+            "fn main() { var x = 0\nscope {\nvar inner = None\nlet pair = (Some(spawn work()), 1)\n(inner, x) = pair\n}\n}",
+            false,
+        ),
+    ] {
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", format!("{declarations}{body}\n"))
+                .unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let codes = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == crate::diagnostics::Severity::Error)
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>();
+        let expected: &[&str] = if refused {
+            &["task-escapes-scope"]
+        } else {
+            &[]
+        };
+        assert_eq!(codes, expected, "{body}");
+    }
+}

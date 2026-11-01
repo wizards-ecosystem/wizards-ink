@@ -31,6 +31,8 @@ enum Step<'statement> {
     /// Binds a match arm's pattern to the scrutinee's region, kept on top.
     BindArm(PatId),
     Assign(ExprId, Span),
+    /// A tuple target's element and the tuple value's element that reaches it.
+    AssignElement(ExprId, ExprId),
     Call(ExprId, u32),
     Leave(ExprId, Exit),
     LeaveScope(ExprId),
@@ -311,12 +313,10 @@ impl<'budget> Walk<'budget, '_> {
                 }
                 Step::Assign(target, span) => {
                     let region = self.pop_value()?;
-                    if let Some((slot, name)) = self.place_root(target)? {
-                        let slot = self.slot(slot);
-                        if region > slot.declaration {
-                            self.report_binding(span, name)?;
-                        }
-                    }
+                    self.assign(target, region, span)?;
+                }
+                Step::AssignElement(target, value) => {
+                    self.schedule_assign(target, value, self.ast.expr(target).span)?;
                 }
                 Step::Call(expr, count) => self.call(expr, count)?,
                 Step::Leave(expr, exit) => {
@@ -455,6 +455,48 @@ impl<'budget> Walk<'budget, '_> {
         Ok(())
     }
 
+    fn schedule_assign(
+        &mut self,
+        target: ExprId,
+        value: ExprId,
+        span: Span,
+    ) -> Result<(), CompilerError> {
+        let ast = self.ast;
+        if let (ExprKind::Tuple(targets), ExprKind::Tuple(values)) =
+            (&ast.expr(target).kind, &ast.expr(value).kind)
+            && targets.len() == values.len()
+        {
+            for (&target, &value) in targets.iter().zip(values).rev() {
+                self.budget.work(1)?;
+                self.steps.push(|| Step::AssignElement(target, value))?;
+            }
+            return Ok(());
+        }
+        self.steps.push(|| Step::Assign(target, span))?;
+        self.steps.push(|| Step::Expr(value))
+    }
+
+    fn assign(&mut self, target: ExprId, region: u32, span: Span) -> Result<(), CompilerError> {
+        let ast = self.ast;
+        if let ExprKind::Tuple(targets) = &ast.expr(target).kind {
+            for &target in targets.iter().rev() {
+                self.budget.work(1)?;
+                let span = ast.expr(target).span;
+                self.steps.push(|| Step::Assign(target, span))?;
+                self.steps.push(|| Step::Carried(target))?;
+                self.steps.push(|| Step::Value(region))?;
+            }
+            return Ok(());
+        }
+        if let Some((slot, name)) = self.place_root(target)? {
+            let slot = self.slot(slot);
+            if region > slot.declaration {
+                self.report_binding(span, name)?;
+            }
+        }
+        Ok(())
+    }
+
     fn statement(&mut self, statement: &'budget ast::Stmt) -> Result<(), CompilerError> {
         match &statement.kind {
             StmtKind::RejectedFunction(_) => {}
@@ -471,8 +513,7 @@ impl<'budget> Walk<'budget, '_> {
             StmtKind::Assign { target, value, .. } => {
                 self.steps.push(|| Step::Discard)?;
                 self.steps.push(|| Step::Expr(*target))?;
-                self.steps.push(|| Step::Assign(*target, statement.span))?;
-                self.steps.push(|| Step::Expr(*value))?;
+                self.schedule_assign(*target, *value, statement.span)?;
             }
             StmtKind::Expr(expr) => {
                 self.steps.push(|| Step::Discard)?;
