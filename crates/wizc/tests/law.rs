@@ -1,9 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-/// The sections CONTRIBUTING's template requires of every record from
-/// ADR-0125 on, in the template's order. Earlier records predate the template
-/// and are exempt by that same rule.
+/// The sections CONTRIBUTING's template requires of every record from ADR-0125 on, in order; earlier records are exempt by that same rule.
 const REQUIRED_SECTIONS: [&str; 9] = [
     "Problem",
     "Program",
@@ -39,9 +37,7 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The pages a reader reaches without the evidence trail, plus the trail's
-/// own prose: root pages, everything under `docs/` except raw artifacts, and
-/// the authored site. Staged copies are generated from these and skipped.
+/// Root pages, everything under `docs/` except raw artifacts, and the authored site; staged copies are generated from these and skipped.
 fn reference_surfaces() -> Vec<PathBuf> {
     let root = root();
     let mut out: Vec<PathBuf> = [
@@ -81,9 +77,7 @@ fn reference_surfaces() -> Vec<PathBuf> {
     out
 }
 
-/// The number each record filename claims, paired with the filename, for the
-/// names shaped like a record: four digits, a dash, and the Markdown suffix.
-/// The index and any other file are ignored.
+/// Each record filename's claimed number with the filename; the index and any other file are ignored.
 fn decision_records<'names>(names: impl IntoIterator<Item = &'names str>) -> Vec<(String, String)> {
     let mut records: Vec<(String, String)> = names
         .into_iter()
@@ -99,8 +93,7 @@ fn decision_records<'names>(names: impl IntoIterator<Item = &'names str>) -> Vec
     records
 }
 
-/// The required sections `text` lacks, and whether the ones it carries follow
-/// the template's order; extra sections between them are allowed.
+/// The required sections `text` lacks, and whether those it carries follow the template's order; extra sections are allowed.
 fn required_section_problems(text: &str) -> (Vec<&'static str>, bool) {
     let headings: Vec<&str> = text
         .lines()
@@ -119,8 +112,6 @@ fn required_section_problems(text: &str) -> (Vec<&'static str>, bool) {
     (missing, in_order)
 }
 
-/// A record opens with the identity its filename claims, or it is not the
-/// record the filename says it is.
 fn record_identity_problem(name: &str, text: &str) -> Option<String> {
     let expected = format!("# ADR-{}: ", &name[..4]);
     (!text
@@ -130,7 +121,6 @@ fn record_identity_problem(name: &str, text: &str) -> Option<String> {
     .then(|| format!("{name} does not open with {expected:?}"))
 }
 
-/// Every number claimed by more than one record, with the records claiming it.
 fn duplicated_decision_numbers(records: &[(String, String)]) -> Vec<(String, Vec<String>)> {
     let mut by_number: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for (number, name) in records {
@@ -143,8 +133,7 @@ fn duplicated_decision_numbers(records: &[(String, String)]) -> Vec<(String, Vec
         .collect()
 }
 
-/// The record numbers on disk. Two records with one number is a broken
-/// chain, so it fails here, before any reference check trusts the set.
+/// Two records with one number is a broken chain, so it fails here, before any reference check trusts the set.
 fn decision_numbers() -> BTreeSet<String> {
     let names: Vec<String> = std::fs::read_dir(root().join("docs/decisions"))
         .expect("decision directory")
@@ -175,7 +164,6 @@ fn roadmap_rows() -> BTreeSet<String> {
         .collect()
 }
 
-/// Every `ADR-NNNN` written in `text` that names no record in `decisions`.
 fn missing_decision_references(text: &str, decisions: &BTreeSet<String>) -> Vec<String> {
     let mut missing = Vec::new();
     let mut from = 0;
@@ -193,7 +181,6 @@ fn missing_decision_references(text: &str, decisions: &BTreeSet<String>) -> Vec<
     missing
 }
 
-/// Every `G-NNN` ledger id written in `text` that has no row in `rows`.
 fn missing_ledger_references(text: &str, rows: &BTreeSet<String>) -> Vec<String> {
     let mut missing = Vec::new();
     let mut from = 0;
@@ -223,8 +210,6 @@ fn missing_ledger_references(text: &str, rows: &BTreeSet<String>) -> Vec<String>
     missing
 }
 
-/// Every Markdown link target in `index` that names a `.md` file which does
-/// not exist relative to `dir`.
 fn dangling_index_targets(index: &str, dir: &Path) -> Vec<String> {
     let mut dangling = Vec::new();
     let mut rest = index;
@@ -246,15 +231,14 @@ fn dangling_index_targets(index: &str, dir: &Path) -> Vec<String> {
     dangling
 }
 
-/// The body of one `## ` section, whitespace-normalized so a phrase may wrap.
+/// Whitespace-normalized so a phrase may wrap.
 fn section_words(text: &str, heading: &str) -> Option<String> {
     let (_, section) = text.split_once(&format!("\n## {heading}"))?;
     let section = section.split("\n## ").next()?;
     Some(section.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// What CONTRIBUTING.md and GOVERNANCE.md must say for the hand-off path
-/// [ADR-0150] decides, or `main` quietly regains several writers.
+/// What CONTRIBUTING.md and GOVERNANCE.md must say for the hand-off path [ADR-0150] decides.
 fn hand_off_defects(contributing: &str, governance: &str) -> Vec<String> {
     let record = "0150-work-reaches-main-daily-by-reviewed-pull-request.md";
     let mut defects = Vec::new();
@@ -351,8 +335,7 @@ fn every_matrix_row_is_complete_and_uniquely_indexed() {
     );
 }
 
-/// A decision that is named must exist: a typo or a renamed record is a
-/// broken supersession chain, not a style problem.
+/// A typo or a renamed record is a broken supersession chain, not a style problem.
 #[test]
 fn every_named_decision_exists() {
     let root = root();
@@ -372,8 +355,7 @@ fn every_named_decision_exists() {
     );
 }
 
-/// A ledger id that is named must have a roadmap row, so an item cannot be
-/// renumbered or dropped while prose keeps promising it.
+/// An item cannot be renumbered or dropped while prose keeps promising it.
 #[test]
 fn every_named_ledger_item_has_a_roadmap_row() {
     let root = root();
@@ -394,7 +376,6 @@ fn every_named_ledger_item_has_a_roadmap_row() {
     );
 }
 
-/// The research index may not point at a report that is gone.
 #[test]
 fn every_indexed_research_report_exists() {
     let research = root().join("docs/research");
@@ -406,7 +387,6 @@ fn every_indexed_research_report_exists() {
     );
 }
 
-/// The three scanners above are only worth having if they fire.
 #[test]
 fn the_reference_scanners_catch_what_they_exist_to_catch() {
     let decisions: BTreeSet<String> = ["0001".to_owned(), "0137".to_owned()].into_iter().collect();
@@ -429,7 +409,6 @@ fn the_reference_scanners_catch_what_they_exist_to_catch() {
     );
 }
 
-/// Every record on disk claims a number of its own.
 #[test]
 fn every_decision_number_names_one_record() {
     assert!(
@@ -438,8 +417,6 @@ fn every_decision_number_names_one_record() {
     );
 }
 
-/// Every governed record carries the template's nine sections in its order,
-/// and every record opens with the identity its filename claims.
 #[test]
 fn every_governed_record_has_the_template_shape_and_its_own_identity() {
     let decisions = root().join("docs/decisions");
@@ -485,8 +462,6 @@ fn every_governed_record_has_the_template_shape_and_its_own_identity() {
     );
 }
 
-/// The shape scanner names each missing section, accepts extra sections, and
-/// reports a required section that comes out of order.
 #[test]
 fn the_shape_scanner_names_what_a_record_lacks() {
     let complete = REQUIRED_SECTIONS
@@ -524,9 +499,6 @@ fn the_shape_scanner_names_what_a_record_lacks() {
     assert!(record_identity_problem("0140-teardown.md", "Teardown\n").is_some());
 }
 
-/// The duplicate scanner fires on a shared number, ignores the index, stray
-/// files, and non-Markdown files, and hands the reference check the same
-/// numbers it always had.
 #[test]
 fn the_decision_scanner_catches_a_number_claimed_twice() {
     let records = decision_records([
@@ -563,8 +535,7 @@ fn the_decision_scanner_catches_a_number_claimed_twice() {
     );
 }
 
-/// Every indexed report says how it is to be read, so a closed handoff or a
-/// retired plan can never pass for current guidance by omission.
+/// So a closed handoff or a retired plan can never pass for current guidance by omission.
 #[test]
 fn every_indexed_research_report_carries_a_lifecycle() {
     let index =
@@ -589,7 +560,6 @@ fn every_indexed_research_report_carries_a_lifecycle() {
     }
 }
 
-/// A report the index cannot reach is not an evidence trail.
 #[test]
 fn every_research_report_is_listed_by_its_index() {
     let root = root();
@@ -618,8 +588,7 @@ fn every_research_report_is_listed_by_its_index() {
     );
 }
 
-/// A closed record lives in `archive/` and opens by saying so; a live record
-/// does not live there. The split is what lets a reader skip the trail.
+/// The split is what lets a reader skip the trail.
 #[test]
 fn an_archived_report_lives_in_the_archive_and_says_so() {
     let research = root().join("docs/research");
@@ -655,8 +624,6 @@ fn an_archived_report_lives_in_the_archive_and_says_so() {
     }
 }
 
-/// The check tiers in CONTRIBUTING.md and AGENTS.md are the ones [ADR-0148]
-/// records, or the full suite quietly returns to every commit.
 #[test]
 fn the_check_tiers_agree_with_their_record() {
     let record = "0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md";
@@ -686,8 +653,6 @@ fn the_check_tiers_agree_with_their_record() {
     assert!(!agents.contains("Before any commit"));
 }
 
-/// The published sign-off rule and [ADR-0142] decide the same scope, or a
-/// contributor reads a requirement the project does not hold them to.
 #[test]
 fn the_sign_off_rule_names_who_it_binds() {
     let text = std::fs::read_to_string(root().join("CONTRIBUTING.md")).expect("CONTRIBUTING.md");

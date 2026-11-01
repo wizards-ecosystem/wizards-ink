@@ -652,22 +652,14 @@ fn a_keyless_map_entry_is_one_error_naming_the_typed_construction() {
     );
 }
 
-/// Both continuation directions parse, and `wzi fmt` writes the leading one
-/// ([ADR-0096]).
-/// A hole the parser cannot read as an expression is reported once, at its
-/// brace, and the lexical complaints about the text inside it go with the
-/// reading that produced them ([ADR-0047]). Before this, one unescaped brace
-/// in an embedded program drew seven errors, one of them about semicolons and
-/// pointing inside a string literal.
+/// The lexical complaints inside an unreadable hole go with the reading that produced them ([ADR-0047]).
 #[test]
 fn an_unparsed_hole_is_reported_at_its_brace() {
     assert_eq!(syntax_codes(UNPARSED_HOLE_EMBEDDED), vec!["unparsed-hole"]);
     assert_eq!(syntax_codes(UNPARSED_HOLE_TYPO), vec!["unparsed-hole"]);
-    // A string nested inside the hole carries holes of its own; the skip
-    // counts them rather than stopping at the first close it meets.
+    // A nested string carries holes of its own; the skip counts them rather than stopping at the first close.
     assert_eq!(syntax_codes(UNPARSED_HOLE_NESTED), vec!["unparsed-hole"]);
 
-    // The fix-it makes the literal brace the author meant.
     let parsed = syntax::parse(UNPARSED_HOLE_TYPO).unwrap();
     let fixit = &parsed.diagnostics[0].fixits[0];
     let repaired = wizc::diagnostics::apply(UNPARSED_HOLE_TYPO, &fixit.edits)
@@ -702,7 +694,7 @@ fn a_wrapped_operator_is_written_leading() {
         wizc::fmt::format(&canonical).expect("idempotent"),
         canonical
     );
-    // The trailing form the author may type is accepted and rewritten.
+    // The trailing form is accepted and rewritten ([ADR-0096]).
     let trailing = canonical.replace("\n        && epsilon", " &&\n        epsilon");
     assert_ne!(trailing, canonical);
     assert_eq!(

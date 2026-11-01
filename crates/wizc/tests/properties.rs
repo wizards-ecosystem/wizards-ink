@@ -1,38 +1,17 @@
-//! Invariants that hold for every input, checked on inputs nobody chose.
+//! Invariants that hold for every input, checked on inputs nobody chose:
+//! 1. **Nothing panics.**
+//! 2. **The tree is lossless.** `reconstruct` returns the source byte for byte, whether or not it parses.
+//! 3. **Formatting is idempotent.**
+//! 4. **Success is stable.** Output the formatter accepted is itself formattable.
 //!
-//! Every other test in this directory checks a case someone thought of, which
-//! is exactly the set of cases the implementation was written against. These
-//! four properties are the ones the whole toolchain rests on, and the way to
-//! test them is to stop choosing the input:
-//!
-//! 1. **Nothing panics.** A compiler that aborts on bad input has no
-//!    diagnostics to give, and every frontend (the CLI, the LSP, the harness)
-//!    dies with it.
-//! 2. **The tree is lossless.** `reconstruct` must return the source byte for
-//!    byte, for text that does not parse as much as for text that does. It is
-//!    what `wzi fmt` stands on.
-//! 3. **Formatting is idempotent.** The formatter verifies its own output
-//!    parses and says the same thing ([fmt::verify]), but nothing checks that
-//!    running it twice is running it once, and a formatter that oscillates
-//!    makes every diff a lie.
-//! 4. **Success is stable.** Output the formatter accepted must itself be
-//!    formattable. A file that formats once and is then refused would trap
-//!    anyone who ran the tool.
-//!
-//! Generation is seeded, and the seed is in the failure message, because a
-//! property failure nobody can reproduce is a rumour
-//! ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
+//! Seeds are in the failure messages ([ADR-0030](../../../docs/decisions/0030-deterministic-simulation.md)).
 
 mod shrink;
 
 use wizc::syntax;
 use wizc::{check, fmt, lower, project};
 
-/// Wizzy's own vocabulary, in an order nobody meant.
-///
-/// Real tokens rather than random bytes: a lexer rejects `\u{1}` in one branch
-/// and never reaches the interesting code. What breaks a parser is grammar that
-/// is *nearly* right.
+/// Real tokens rather than random bytes: what breaks a parser is grammar that is nearly right.
 const PIECES: &[&str] = &[
     "fn ",
     "let ",
@@ -132,8 +111,7 @@ const SEEDS: &[u64] = &[
     1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597,
 ];
 
-/// splitmix64: the generator the interpreter seeds its randomness with, so a
-/// failing case reproduces from its seed and nothing else.
+/// splitmix64, the generator the interpreter seeds its randomness with, so a failing case reproduces from its seed.
 struct Rng(u64);
 
 impl Rng {
@@ -154,8 +132,7 @@ impl Rng {
     }
 }
 
-/// One part of a generated program. `main` holds the statements and the items
-/// sit above it, whichever of each survive shrinking.
+/// `main` holds the statements and the items sit above it, whichever of each survive shrinking.
 #[derive(Clone)]
 enum Piece {
     Item(String),
@@ -170,17 +147,12 @@ fn format_source(source: &str) -> Result<String, Vec<wizc::diagnostics::Diagnost
     }
 }
 
-/// Soup, in the pieces it was made of, so a failure can be narrowed to the
-/// few that cause it rather than reported as the hundred that surround them.
+/// Soup in the pieces it was made of, so a failure can be narrowed to the few that cause it.
 fn source(rng: &mut Rng, pieces: usize) -> Vec<&'static str> {
     (0..pieces).map(|_| rng.pick(PIECES)).collect()
 }
 
-/// A program that parses, and means nothing.
-///
-/// The formatter's properties are about text it accepts, and soup is never
-/// that: the shape has to be right even when the content is nonsense. Names
-/// are not resolved and types are not checked, so this need only be grammar.
+/// Names are not resolved and types are not checked, so this need only be grammar.
 fn program(rng: &mut Rng) -> Vec<Piece> {
     let mut out = Vec::new();
     for _ in 0..rng.below(3) {
@@ -234,15 +206,7 @@ fn item(rng: &mut Rng) -> String {
     }
 }
 
-/// A comment on the end of the line just written, sometimes.
-///
-/// The generator used to place comments only as whole statements, so the
-/// positions that carry a comment *into* a construct (after an opening brace,
-/// after a block's tail expression) were never generated, and three formatter
-/// defects lived there: an own-line comment was pulled onto the brace line, a
-/// block holding one still measured as fitting and left its `}` on the last
-/// statement's line, and a comment on a tail expression left a blank line
-/// before the `}`.
+/// After an opening brace or a tail expression a trailing comment is carried into a construct, where three formatter defects lived.
 fn trailing(rng: &mut Rng) -> &'static str {
     match rng.below(4) {
         0 => " // t",
@@ -313,10 +277,7 @@ fn expr(rng: &mut Rng, depth: usize) -> String {
     }
 }
 
-/// The whole front end, on text that may be anything at all.
-///
-/// Returns the reconstruction so the caller can check it; the value of calling
-/// this is mostly that it returns at all.
+/// Returns the reconstruction so the caller can check it.
 fn front_end(text: &str) -> String {
     let text = text.to_string();
     std::thread::spawn(move || {
@@ -331,9 +292,7 @@ fn front_end(text: &str) -> String {
     .expect("the compiler thread finishes")
 }
 
-/// Whether the formatter accepts this text and formatting it again is a
-/// no-op. Text it refuses outright is not a failure of either property, so it
-/// answers `true`: there is nothing here for the shrinker to keep.
+/// Text the formatter refuses answers `true`: there is nothing here for the shrinker to keep.
 fn formats_the_same_way_twice(text: &str) -> bool {
     let Ok(once) = format_source(text) else {
         return true;
@@ -341,25 +300,12 @@ fn formats_the_same_way_twice(text: &str) -> bool {
     format_source(&once).is_ok_and(|twice| twice == once)
 }
 
-/// Whether the front end returns, and returns the source unchanged.
-///
-/// A panic counts as failing rather than as the end of the run, because
-/// "nothing panics" is the first property here and a panic is exactly the
-/// failure worth narrowing to the few bytes that cause it. The panic messages
-/// the shrinker's rejected candidates print are only ever seen in a run that
-/// is already failing.
+/// A panic counts as failing because it is the failure worth narrowing to the few bytes that cause it.
 fn survives_intact(text: &str) -> bool {
     std::panic::catch_unwind(|| front_end(text) == text).unwrap_or(false)
 }
 
-/// Every comment in the output is the last thing on its line.
-///
-/// A `//` comment runs to the end of its line, so anything the formatter emits
-/// after one on the same line is *inside* it: code commented out by the tool
-/// that was asked to lay it out. Three of those were found by hand in one
-/// audit: a list's separating comma, a chain's next link, and a binary
-/// operator. This is the property they all break, checked by lexing the output
-/// rather than by looking for the three shapes that happened to be found.
+/// A `//` comment runs to the end of its line, so anything emitted after one on the same line is inside it.
 fn comments_end_their_lines(text: &str) -> bool {
     let lexed = syntax::lex(text).unwrap();
     let mut after_comment = false;
@@ -376,12 +322,7 @@ fn comments_end_their_lines(text: &str) -> bool {
     true
 }
 
-/// A comment written on its own line stays on its own line.
-///
-/// Which line a comment sits on is what it appears to document, so a formatter
-/// that lifts one onto the line above has rewritten what the author said. One
-/// did: a `// note` above a block's first statement came back on the block's
-/// opening brace.
+/// Which line a comment sits on is what it appears to document.
 fn own_line_comments_stay_on_their_own_line(before: &str, after: &str) -> bool {
     fn own_line(text: &str) -> Vec<String> {
         let lexed = syntax::lex(text).unwrap();
@@ -437,8 +378,7 @@ fn formatting_twice_is_formatting_once() {
         for case in 0..40 {
             let pieces = program(&mut rng);
             let text = assemble(&pieces);
-            // Most generated text does not parse, and refusing it is correct;
-            // the property is about the text it accepts.
+            // Most generated text does not parse, and refusing it is correct; the property is about the text it accepts.
             let Ok(once) = format_source(&text) else {
                 continue;
             };
@@ -470,8 +410,6 @@ fn formatting_twice_is_formatting_once() {
 
 #[test]
 fn every_corpus_program_holds_the_same_invariants() {
-    // The generated cases are hostile and short; these are real and long, and
-    // the properties are the same ones.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut seen = 0;
     for dir in [
@@ -512,8 +450,7 @@ fn every_corpus_program_holds_the_same_invariants() {
 
 #[test]
 fn a_file_of_one_repeated_token_does_not_explode() {
-    // Every construct that nests, at a size no reader would write, because the
-    // bound that stops these is per-construct and easy to leave off one.
+    // Every construct that nests, because the bound that stops these is per-construct and easy to leave off one.
     for (open, close) in [("(", ")"), ("[", "]"), ("{", "}"), ("[:", "]")] {
         for depth in [1, 2, 300] {
             let text = format!(
@@ -560,8 +497,7 @@ fn an_empty_and_a_whitespace_only_file_are_programs() {
 
 #[test]
 fn the_checker_survives_a_program_that_did_not_parse() {
-    // ADR-0029: every parse tree elaborates. The point is not that the answers
-    // are good, it is that there are answers.
+    // ADR-0029: every parse tree elaborates.
     for text in [
         include_str!(
             "fixtures/embedded/syntax-errors/properties/the_checker_survives_a_program_that_did_not_parse-01.wzi"
@@ -583,8 +519,7 @@ fn the_checker_survives_a_program_that_did_not_parse() {
     ] {
         let modules = vec![project::analyze_source("main", "main.wzi", text.to_string()).unwrap()];
         let checked = project::check_modules(&modules, 0).unwrap();
-        // Reached here without panicking, and the tables exist to be asked.
-        // (There is one per module *and* one for the prelude.)
+        // One table per module and one for the prelude.
         assert!(!checked.module_tables().is_empty(), "{text:?}");
     }
 }
@@ -621,8 +556,7 @@ fn the_formatter_never_writes_into_a_comment_or_moves_one_up() {
         }
     }
 
-    // The three shapes an audit found by hand, kept as cases rather than left
-    // to chance.
+    // Three shapes kept as cases rather than left to chance.
     for source in [
         include_str!(
             "fixtures/embedded/programs/properties/the_formatter_never_writes_into_a_comment_or_moves_one_up-01.wzi"

@@ -1,13 +1,5 @@
 //! A machine-applicable fix-it produces source the compiler still accepts.
-//!
-//! `wzi fix` applies these without asking, so one that produces something the
-//! formatter or the parser refuses corrupts a file the author had merely
-//! written a typo in. The guard inside `wzi fix` catches it at the moment of
-//! writing; this catches it before anyone runs the tool.
-//!
-//! "Machine applicable" is the whole claim being tested. A `MaybeIncorrect`
-//! fix-it (`count++` becoming `count += 1`, which guesses at intent) is
-//! deliberately not applied and deliberately not checked here.
+//! A `MaybeIncorrect` fix-it guesses at intent, so it is never applied and not checked here.
 
 use wizc::diagnostics::{Applicability, Diagnostic, TextEdit};
 use wizc::syntax;
@@ -23,7 +15,6 @@ const BROKEN: &[&str] = &[
     include_str!("fixtures/embedded/templates/imports/a_redundant_alias_is_removed-01.wzi"),
 ];
 
-/// Everything one program reports, lexical and syntactic first.
 fn diagnostics(source: &str) -> Vec<Diagnostic> {
     let lexed = syntax::lex(source).unwrap();
     let parsed = syntax::parse(source).unwrap();
@@ -53,8 +44,7 @@ fn certain_edits(source: &str) -> Vec<TextEdit> {
         .collect()
 }
 
-/// Whether the text lexes and parses. The formatter's own bar, since `wzi fix`
-/// formats what it patched.
+/// The formatter's own bar, since `wzi fix` formats what it patched.
 fn readable(source: &str) -> bool {
     let lexed = syntax::lex(source).unwrap();
     lexed.diagnostics.is_empty() && syntax::parse(source).unwrap().diagnostics.is_empty()
@@ -80,8 +70,7 @@ fn callable_ambiguity_offers_choices_but_no_automatic_edits() {
     assert!(certain_edits(source).is_empty());
 }
 
-/// Discarding is a decision about the value, so the edit is offered and never
-/// applied by `wzi fix`.
+/// Discarding is a decision about the value, so `wzi fix` offers the edit and never applies it.
 #[test]
 fn an_unused_result_offers_its_explicit_discard() {
     let source = include_str!("fixtures/embedded/programs/check/unused_results_are_errors-01.wzi");
@@ -128,9 +117,7 @@ fn every_certain_fix_leaves_the_file_readable() {
     assert_eq!(applied, BROKEN.len());
 }
 
-/// Applying them all is a fixpoint: nothing certain remains, and running the
-/// tool again is a no-op. `wzi fix` loops precisely because one round can
-/// uncover another's diagnostics, so a round that undoes itself would spin.
+/// `wzi fix` loops because one round can uncover another's diagnostics, so a round that undoes itself would spin.
 #[test]
 fn applying_every_certain_fix_settles() {
     for source in BROKEN {
@@ -154,7 +141,6 @@ fn applying_every_certain_fix_settles() {
     }
 }
 
-/// Edits that overlap are refused rather than raced.
 #[test]
 fn overlapping_edits_are_refused() {
     let edits = vec![
@@ -174,7 +160,6 @@ fn overlapping_edits_are_refused() {
     );
 }
 
-/// A span past the end, or inside a character, belongs to a different text.
 #[test]
 fn an_edit_that_does_not_fit_this_text_is_refused() {
     let past = vec![TextEdit {

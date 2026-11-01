@@ -61,8 +61,7 @@ fn codes(modules: &[ModuleData]) -> Vec<&'static str> {
         .collect()
 }
 
-/// An import path may end at a `pub` type, and an enum imported that way puts
-/// its variants in scope the way a local enum's are ([ADR-0093]).
+/// An enum imported by its type puts its variants in scope like a local enum's ([ADR-0093]).
 #[test]
 fn an_import_may_name_a_type() {
     let main = module("main", TYPE_IMPORT_MAIN);
@@ -146,9 +145,7 @@ fn the_written_binding_is_the_only_qualifier() {
     assert!(codes(&[main, geometry]).is_empty());
 }
 
-/// Written or implicit, two imports binding one name, or an import binding a
-/// name the module declares, is an error and never a silent shadow
-/// ([ADR-0136]).
+/// Never a silent shadow, written or implicit ([ADR-0136]).
 #[test]
 fn import_bindings_never_overwrite_each_other_or_items() {
     for (source, code) in COLLISIONS {
@@ -182,10 +179,7 @@ fn program_loading_follows_the_path_not_the_alias() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `import std.json` loads the module from the compiler's own source, once,
-/// however many modules import it, by module or by a type inside it. A
-/// project module whose file calls itself `std.json` is an ordinary module
-/// and never the standard one.
+/// A project module whose file calls itself `std.json` is an ordinary module, never the standard one.
 #[test]
 fn a_standard_import_loads_the_compiler_source_once() {
     let main = module(
@@ -234,10 +228,7 @@ fn a_standard_import_loads_the_compiler_source_once() {
     assert_eq!(String::from_utf8(out).unwrap(), "{\"x\":1,\"y\":0}\n");
 }
 
-/// Without `as` an import binds its last path segment ([ADR-0136]); with an
-/// `as` that repeats the segment it binds the same and draws a warning whose
-/// machine fix removes the clause. A target that does not resolve binds a mark,
-/// so its uses report nothing more ([ADR-0119]).
+/// A repeating `as` draws a warning whose fix removes it; an unresolved target binds a mark, so uses report nothing more ([ADR-0119]).
 #[test]
 fn a_bare_import_binds_its_last_segment_and_a_rejected_one_is_a_mark() {
     let written = module(
@@ -259,9 +250,7 @@ fn a_bare_import_binds_its_last_segment_and_a_rejected_one_is_a_mark() {
         include_str!("fixtures/embedded/programs/imports/a_rejected_import_is_a_mark-01.wzi"),
     );
     assert_eq!(codes(&[rejected]), ["unknown-module"]);
-    // One mark answers the type namespace too: a field, parameter or return
-    // type naming a rejected type import, or a type reached through a rejected
-    // module import, reports nothing beyond the import's own error.
+    // One mark answers the type namespace too: a rejected type import reports nothing beyond the import's own error.
     let both = module(
         "main",
         include_str!("fixtures/embedded/programs/imports/a_rejected_import_is_a_mark-02.wzi"),
@@ -277,9 +266,7 @@ fn a_bare_import_binds_its_last_segment_and_a_rejected_one_is_a_mark() {
     );
 }
 
-/// Every query treats an implicit binding exactly as a written one: hover,
-/// definition, completion, members, allowed effects, the effect tree, and the
-/// capability manifest agree between `import std.fs as fs` and `import std.fs`.
+/// Hover, definition, completion, members, allowed effects, the effect tree and the capability manifest agree.
 #[test]
 fn an_implicit_binding_answers_every_query_like_a_written_one() {
     const WRITTEN: &str = include_str!(

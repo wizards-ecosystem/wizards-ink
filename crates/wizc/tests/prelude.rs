@@ -1,17 +1,10 @@
-//! The prelude is part of every program and part of nobody's program.
-//!
-//! Every case here is one an adversarial audit found: a module named
-//! `prelude` used to take the compiler's place, and what the prelude defines
-//! used to reach tools that should not have seen it.
+//! The prelude is part of every program and part of nobody's program:
+//! a module named `prelude` does not take the compiler's place, and its definitions stay out of tools.
 
 use wizc::api::Session;
 use wizc::project;
 
-/// The identifier words that name a shared-memory primitive. A name is refused
-/// when one of its words, split on `_` and on case changes, is exactly one of
-/// these: `Mutex` and `spin_lock` are, `clock` is not. An exact-word rule
-/// cannot see a primitive hiding under an unrelated name; it enforces the
-/// vocabulary, and the decision it guards ([ADR-0135]) is enforced by review.
+/// A name is refused when one of its words, split on `_` and case changes, is exactly one of these; the decision it guards ([ADR-0135]) is enforced by review.
 const SHARED_MEMORY_WORDS: [&str; 15] = [
     "mutex",
     "rwlock",
@@ -74,9 +67,6 @@ fn shared_memory_word(name: &str) -> Option<&'static str> {
 
 #[test]
 fn a_module_named_prelude_is_an_ordinary_module() {
-    // It used to take the compiler prelude's place three ways at once: the
-    // real one was never added, everything `pub` in it was published to every
-    // module without an import, and the editor stopped seeing its errors.
     let session = program(&[
         (
             "main",
@@ -114,8 +104,7 @@ fn a_module_named_prelude_is_an_ordinary_module() {
 
 #[test]
 fn nothing_a_module_named_prelude_defines_is_published() {
-    // `other` imports nothing, so it sees nothing: the prelude publish is
-    // the compiler's, and a filename cannot claim it.
+    // `other` imports nothing, so it sees nothing; a filename cannot claim the prelude publish.
     let session = program(&[
         (
             "main",
@@ -168,8 +157,7 @@ fn the_compilers_prelude_is_not_a_file_anyone_can_ask_about() {
 
 #[test]
 fn a_definition_in_the_prelude_is_not_a_place_to_jump_to() {
-    // The location is real and the file is not: an editor cannot open
-    // `<prelude>`, and a location that cannot be opened is worse than none.
+    // An editor cannot open `<prelude>`, and a location that cannot be opened is worse than none.
     let source = include_str!(
         "fixtures/embedded/programs/prelude/a_definition_in_the_prelude_is_not_a_place_to_jump_to-01.wzi"
     );
@@ -183,9 +171,7 @@ fn a_definition_in_the_prelude_is_not_a_place_to_jump_to() {
 
 #[test]
 fn a_first_argument_that_fits_nothing_says_so() {
-    // The prelude function is one more overload candidate, held to the same
-    // first-argument test, it used to be forwarded to unconditionally, which
-    // turned a good `no-overload` into a type mismatch against `List<{error}>`.
+    // The prelude function is one more overload candidate, held to the same first-argument test.
     let session = program(&[(
         "main",
         include_str!(
@@ -211,8 +197,7 @@ fn a_first_argument_that_fits_nothing_says_so() {
 
 #[test]
 fn a_name_with_no_builtins_left_is_not_an_overload_set() {
-    // `filter` kept an empty builtin set after its builtin moved into the
-    // prelude, and an empty set read as "several built-in functions".
+    // An empty builtin set must not read as "several built-in functions".
     let session = program(&[(
         "main",
         include_str!(
@@ -234,8 +219,6 @@ fn a_name_with_no_builtins_left_is_not_an_overload_set() {
 #[test]
 fn expected_type_never_answers_with_a_sentinel() {
     // A probe whose hole nothing pins down is not an answer about a position.
-    // It used to be returned anyway, as the string `{error}`, at 45 of the
-    // 128 cursor positions in a file this size.
     let source = include_str!(
         "fixtures/embedded/programs/prelude/expected_type_never_answers_with_a_sentinel-01.wzi"
     );
@@ -289,10 +272,7 @@ fn the_documented_inventory_is_generated_from_the_compiler() {
     );
 }
 
-/// Ordinary concurrency is tasks, values, moves and actors; direct shared
-/// memory is an expert library at M6 ([ADR-0135]). The shipped surface may not
-/// grow a lock or an atomic before then, and the way it would is by accident:
-/// a helper added beside the collections, not a decision anyone recorded.
+/// Direct shared memory is an expert library at M6 ([ADR-0135]); the surface may not grow a lock or an atomic by accident.
 #[test]
 fn the_shipped_surface_exposes_no_shared_memory_primitive() {
     let inventory = wizc::inventory::standard_inventory().unwrap();
@@ -309,8 +289,6 @@ fn the_shipped_surface_exposes_no_shared_memory_primitive() {
     }
 }
 
-/// The rule matches identifier words exactly, so a benign name that merely
-/// contains a reserved spelling passes and a primitive under any casing fails.
 #[test]
 fn the_shared_memory_rule_matches_words_not_substrings() {
     for innocent in [

@@ -16,9 +16,7 @@ use wizc::project::{self, ModuleData};
 use wizc::runtime::{ScheduleStrategy, SimulationDriver};
 use wizc::vm::{self, NativeTier, Program};
 
-/// What one launch of `main` shows its host: the simulation driver's
-/// arguments, files, environment, clock, input and entropy are fixed data and
-/// it schedules first in, first out, so a run is deterministic.
+/// The simulation driver's inputs are fixed data and it schedules first in, first out, so a run is deterministic.
 #[derive(PartialEq, Eq, Debug)]
 struct Observed {
     stdout: String,
@@ -37,8 +35,7 @@ impl Compiled {
         self.modules.iter().map(|module| module.unit()).collect()
     }
 
-    /// Launches `main` through the one launcher, on the VM or natively. A host
-    /// panic is recorded as its message, so it never counts as agreement.
+    /// A host panic is recorded as its message, so it never counts as agreement.
     fn run(&self, native: Option<&NativeProgram>) -> Observed {
         self.run_with_profile(native, ExecutionProfile::default())
     }
@@ -75,8 +72,7 @@ impl Compiled {
     }
 }
 
-/// Why a source is not a program; a program is a source with no syntax
-/// diagnostics that checks without errors and compiles to WIR-M.
+/// A program is a source with no syntax diagnostics that checks without errors and compiles to WIR-M.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Skip {
     Syntax,
@@ -86,7 +82,6 @@ enum Skip {
     Lowering,
 }
 
-/// What a corpus program is made of, as plain data both corpus tests share.
 enum Parts {
     Modules {
         main: String,
@@ -113,8 +108,7 @@ impl Parts {
     }
 }
 
-/// The corpus, selected once per test binary. Each test compiles the programs
-/// it needs from their parts, so no lock is held across that work.
+/// Selected once per test binary; each test compiles what it needs from the parts, so no lock is held across that work.
 struct Corpus {
     sources: usize,
     skipped: BTreeMap<Skip, Vec<String>>,
@@ -142,8 +136,6 @@ fn compile(modules: Vec<ModuleData>, entry: usize) -> Result<Compiled, Skip> {
     })
 }
 
-/// Compiles `main` with the named modules beside it, as the fixture tests
-/// load a module group.
 fn compile_group(main: &str, modules: &[(&str, &str)]) -> Result<Compiled, Skip> {
     let mut analyzed = vec![
         project::analyze_source("main", "main.wzi", main.to_string()).map_err(|_| Skip::Syntax)?,
@@ -157,9 +149,7 @@ fn compile_group(main: &str, modules: &[(&str, &str)]) -> Result<Compiled, Skip>
     compile(project::with_prelude(analyzed).map_err(|_| Skip::Check)?, 0)
 }
 
-/// Runs a fixture on the VM and natively, requires a native region in
-/// `native_body`, equal observations, and the VM's known answer, and returns
-/// the native run's transitions.
+/// Requires a native region in `native_body`, equal observations and the VM's known answer; returns the native run's transitions.
 fn agree(source: &'static str, native_body: &'static str, expected: &str) -> NativeTransitions {
     agree_group(source, &[], native_body, expected)
 }
@@ -177,8 +167,7 @@ fn agree_group(
     transitions
 }
 
-/// [`agree`] for a program whose run fails: both tiers print `expected` and
-/// fail with a message that starts with `failure`.
+/// [`agree`] for a program whose run fails: both tiers print `expected` and fail with a message that starts with `failure`.
 fn agree_failing(
     source: &'static str,
     native_body: &'static str,
@@ -193,8 +182,7 @@ fn agree_failing(
     transitions
 }
 
-/// The VM's observation, once the native run has observed the same, and the
-/// native run's transitions.
+/// The VM's observation, once the native run has observed the same, and the native run's transitions.
 fn observe_both(
     main: &'static str,
     modules: &'static [(&'static str, &'static str)],
@@ -235,9 +223,7 @@ fn identifiers(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
-/// The modules a source imports other than `std`'s, each with the names it
-/// takes from that module: `import lexer.Token` and `lexer.next(...)`
-/// take `Token` and `next` from `lexer`.
+/// `import lexer.Token` and `lexer.next(...)` take `Token` and `next` from `lexer`.
 fn imported_modules(source: &str) -> Vec<(&str, Vec<&str>)> {
     let mut names: Vec<_> = source
         .lines()
@@ -267,8 +253,6 @@ fn imported_modules(source: &str) -> Vec<(&str, Vec<&str>)> {
         .collect()
 }
 
-/// Whether a source declares `name` as a function, type, trait, constant or
-/// module value.
 fn declares(source: &str, name: &str) -> bool {
     let words: Vec<_> = identifiers(source).collect();
     words.windows(2).any(|pair| {
@@ -304,12 +288,7 @@ fn assignments(candidates: &[Vec<usize>]) -> Vec<Vec<usize>> {
     all
 }
 
-/// A source that imports modules other than `std`'s is compiled as `main`
-/// with other files of its directory as those modules: for each module, the
-/// files that declare every name the source takes from it, those of its own
-/// fixture group (the same name up to the `-NN` suffix) first. The first
-/// assignment that checks is the program, as the fixture's own test loads it;
-/// a source with none is not a program.
+/// Other files of its directory stand in for the modules, its own fixture group first; the first assignment that checks is the program.
 fn load_corpus() -> Corpus {
     fn wzi_files(path: &Path, files: &mut Vec<PathBuf>) {
         let mut entries: Vec<_> = std::fs::read_dir(path)
@@ -638,10 +617,7 @@ fn two_phase_arguments_read_the_place_natively() {
     );
 }
 
-/// A panic in an argument of a call in a native body, and a cancellation that
-/// reaches a suspended native loop inside an argument, both arrive before
-/// exclusive access begins: the frame that holds the ledger closes it without
-/// the call's write.
+/// Both arrive before exclusive access begins, so the frame that holds the ledger closes it without the call's write.
 #[test]
 fn a_failure_during_argument_evaluation_writes_nothing_back_natively() {
     let panicked = agree_failing(
@@ -934,10 +910,7 @@ fn a_direct_body_runs_every_instruction_a_struct_fusion_would_cover() {
     );
 }
 
-/// `xs.len()` copies `xs` while the borrow that feeds `xs[...]` is live, and
-/// the copy makes the list shared. Every register that can hold the list
-/// reloads its tag after the copy, so the borrow and its owner stay paired when
-/// native code leaves for the VM at `len`.
+/// `xs.len()` copies `xs` while the borrow feeding `xs[...]` is live, so every register that can hold the list reloads its tag after the copy.
 #[test]
 fn a_copied_list_reloads_its_tag_after_clone_object() {
     agree(
@@ -956,10 +929,7 @@ fn a_copied_list_reloads_its_tag_after_clone_object() {
     );
 }
 
-/// Read loops over a list another binding shares agree on both tiers: one
-/// copied with `let`, a parameter the callee stores as a shared copy, and two
-/// parameters sharing one list, each loop with its own guard. Each list is built
-/// natively; `memory.rs` counts that such a loop stays native.
+/// `memory.rs` counts that such a loop stays native.
 #[test]
 fn a_read_only_guard_accepts_a_shared_list() {
     agree(
@@ -985,10 +955,7 @@ fn a_read_only_guard_accepts_a_shared_list() {
     );
 }
 
-/// A read loop and a write loop over a list shorter than their index bound fail
-/// their guards and agree on both tiers, the VM reading or writing with its own
-/// checks; `memory.rs` counts that the VM keeps such a region for the rest of
-/// the activation.
+/// `memory.rs` counts that the VM keeps such a region for the rest of the activation.
 #[test]
 fn a_failed_guard_stops_re_entry_for_the_activation() {
     agree(
@@ -1007,13 +974,7 @@ fn a_failed_guard_stops_re_entry_for_the_activation() {
     );
 }
 
-/// A `match` passed as a call argument keeps its selected arm's value natively:
-/// interpolated in `main` (`-01`), in a function (`-02`), twice in one
-/// expression (`-03`), and bound by a `let` first (`-04`). Each body prints, so
-/// the VM runs the match and native code starts at the call. The compiler
-/// types the copy that passes the result by the match's unreachable last
-/// write, `Unit`, so native code must take the argument's kind from the
-/// writes that reach the call.
+/// The compiler types the copy that passes the result by the match's unreachable last write, `Unit`, so native code must take the kind from the writes that reach the call.
 #[test]
 fn a_match_passed_as_a_call_argument_keeps_its_arm() {
     agree(
@@ -1046,16 +1007,7 @@ fn a_match_passed_as_a_call_argument_keeps_its_arm() {
     );
 }
 
-/// A projected field is a tree only where the schema table says so. In `-01`
-/// a box holds an `Int`, so the generic payload `measure` passes on is not
-/// proven a tree, `weight` takes it with its tag, and the loop stays native:
-/// with the payload taken for a tree, every call fell back to the VM. `-02`
-/// passes both an `Int` and an `Option` payload the same way. In `-03`
-/// `Node` holds an `Int` in field 0, the field of a `Some` payload, and the
-/// recursion stays native; it would with every schema counted too, since a
-/// tagged tree argument takes the guarded return inline, so
-/// `a_match_arm_reads_the_schemas_of_its_variant` is the test of the match
-/// arm's narrowing.
+/// `a_match_arm_reads_the_schemas_of_its_variant` tests the arm's narrowing; this one pins a generic payload's tag (`-01`, `-02`) and field 0 of a `Some` payload (`-03`).
 #[test]
 fn a_tree_consumer_reads_field_kinds_from_the_schema() {
     for (fixture, body, expected, transitions) in [
@@ -1093,10 +1045,7 @@ fn a_tree_consumer_reads_field_kinds_from_the_schema() {
     }
 }
 
-/// The launcher runs a native program only beside the program it was compiled
-/// from. Both runs replay a recording of the VM's run, so the replay's report
-/// of recorded events it never saw shows that the refused launch still
-/// finished its driver.
+/// Both runs replay a recording of the VM's run, so the replay's report of unseen events shows the refused launch still finished its driver.
 #[test]
 fn the_launcher_refuses_a_native_program_compiled_from_another_program() {
     std::thread::spawn(|| {
@@ -1164,8 +1113,7 @@ fn the_launcher_refuses_a_native_program_compiled_from_another_program() {
     .expect("the launches complete");
 }
 
-/// A refusal is an instruction or body left to the VM, which compilation
-/// reports as success; any error is a lowering or verifier failure.
+/// A refusal is an instruction or body left to the VM; any error is a lowering or verifier failure.
 #[test]
 fn every_corpus_program_compiles_natively() {
     on_a_large_stack(corpus_compiles_natively);
@@ -1177,9 +1125,7 @@ fn every_corpus_program_runs_natively_like_the_vm() {
     on_a_large_stack(corpus_runs_natively_like_the_vm);
 }
 
-/// A generic function's Copy body runs on a direct call with `Copy` type arguments,
-/// and so do the defaults, closures and tasks it reaches; the native tier honours
-/// the same choice and gives the VM's answer, on ordinary and failing exits.
+/// The native tier honours the same choice, on ordinary and failing exits, through defaults, closures and tasks.
 #[test]
 fn copy_calls_agree_with_the_native_tier() {
     let ledger = include_str!("fixtures/embedded/programs/resources/module-01.wzi");

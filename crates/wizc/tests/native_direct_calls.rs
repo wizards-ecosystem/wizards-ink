@@ -1,7 +1,5 @@
-//! ADR-0137's permit and continuation controls on the native tier's direct
-//! calls. Each control runs beside its success counterpart, natively, natively
-//! with memory counters (which turn the tree arena off), and on the VM, and
-//! all three must agree.
+//! ADR-0137's permit and continuation controls on the native tier's direct calls.
+//! Each control and its success counterpart run natively, natively with memory counters (tree arena off), and on the VM, and all agree.
 #![cfg(not(target_family = "wasm"))]
 
 use wizc::execution::{ExecutionOptions, ExecutionProfile};
@@ -12,8 +10,7 @@ const DEEP: &str = include_str!(
     "fixtures/embedded/programs/native_direct_calls/deep_direct_recursion_with_large_frames_matches_the_vm-01.wzi"
 );
 
-/// The 256 register windows alone make at most one call exit per 256 calls:
-/// three for 600. More exits than that are the stack floor's.
+/// The 256 register windows alone make at most one call exit per 256 calls; more exits are the stack floor's.
 const WINDOWS_ALONE: u64 = 600_u64.div_ceil(256);
 
 #[derive(PartialEq, Eq, Debug)]
@@ -22,7 +19,6 @@ struct Observed {
     failure: Option<String>,
 }
 
-/// The two native runs' transitions: with the tree arena, and counted.
 struct Transitions {
     arena: NativeTransitions,
     counted: NativeTransitions,
@@ -34,8 +30,7 @@ fn profile(max_call_depth: u32) -> ExecutionProfile {
         .expect("a supported profile")
 }
 
-/// Runs `source` three ways, after checking that native code enters each
-/// function in `native` at its first instruction, so its calls run natively.
+/// Also checks that native code enters each function in `native` at its first instruction, so its calls run natively.
 fn agreed(source: &str, profile: ExecutionProfile, native: &[&str]) -> (Observed, Transitions) {
     agreed_on(source, profile, native, &mut |runs| runs())
 }
@@ -131,8 +126,7 @@ fn failure(observed: &Observed) -> &str {
     observed.failure.as_deref().expect("the run fails")
 }
 
-/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
-/// calls `run` there.
+/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then calls `run` there.
 #[inline(never)]
 fn below(stop: usize, run: &mut dyn FnMut()) {
     let pad = [0_u8; 4096];
@@ -145,8 +139,7 @@ fn below(stop: usize, run: &mut dyn FnMut()) {
     std::hint::black_box(&pad);
 }
 
-/// Runs `source` on a fresh 1 MiB thread, after compiling it there, with
-/// `left` bytes of that stack remaining when the program starts, if given.
+/// Compiles and runs on a fresh 1 MiB thread with `left` bytes of its stack remaining when the program starts.
 fn on_one_mib_thread(source: &'static str, left: Option<usize>) -> (Observed, Transitions) {
     const THREAD: usize = 1024 * 1024;
     std::thread::Builder::new()
@@ -476,11 +469,7 @@ fn a_spawn_refused_at_zero_allowance_publishes_nothing() {
     );
 }
 
-/// A guest `panic` never runs inside a direct call: a body that can panic is
-/// not a direct body, and a direct body calls only direct bodies. So the panic
-/// is raised by the chain's native caller as the 40-deep chain returns, with
-/// the caller's resource held; a VM-raised failure inside a nested chain is the
-/// fallback control's counted run.
+/// A body that can panic is not a direct body, so the panic is raised by the chain's native caller as the 40-deep chain returns.
 #[test]
 fn a_guest_panic_inside_a_nested_direct_call_matches_the_vm() {
     let (observed, transitions) = agreed(
@@ -509,10 +498,7 @@ fn a_guest_panic_inside_a_nested_direct_call_matches_the_vm() {
     );
 }
 
-/// A recursion 600 deep with 1,000 values live across each call finishes as on
-/// the VM on a fresh 1 MiB thread: direct calls stop at the entry's 256 KiB
-/// budget, and the trampoline takes the rest. With small frames the whole
-/// recursion stays direct.
+/// Direct calls stop at the entry's 256 KiB budget and the trampoline takes the rest; with small frames the whole recursion stays direct.
 #[test]
 fn deep_direct_recursion_with_large_frames_matches_the_vm() {
     let (observed, transitions) = on_one_mib_thread(DEEP, None);
@@ -534,10 +520,7 @@ fn deep_direct_recursion_with_large_frames_matches_the_vm() {
     assert_eq!(transitions.arena.call_exits, 0, "{:?}", transitions.arena);
 }
 
-/// The same recursion with only 192 KiB of stack left when the program starts:
-/// the entry's budget reaches below the thread's stack, so direct calls stop at
-/// the thread's low bound plus the reserve. The compile runs first, with more
-/// stack, since the debug build's front end needs more than 192 KiB.
+/// The entry's budget reaches below the thread's stack, so direct calls stop at the low bound plus the reserve; the compile runs first since the debug front end needs more than 192 KiB.
 #[test]
 fn deep_direct_recursion_with_192_kib_left_matches_the_vm() {
     let (observed, transitions) = on_one_mib_thread(DEEP, Some(192 * 1024));

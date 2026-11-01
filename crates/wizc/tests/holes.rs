@@ -121,8 +121,6 @@ fn a_hole_is_a_warning_not_an_error() {
         );
         assert_eq!(entry.diagnostic.message, "`???` here is User");
     }
-    // A program full of holes still checks: the hole is the answer, not a
-    // reason to stop.
     assert!(!session.checked.has_errors());
 }
 
@@ -156,7 +154,6 @@ fn what_already_has_the_type_is_offered_first() {
     let fits = &holes[0].fits;
     assert_eq!(fits[0].text, "fallback");
     assert_eq!(fits[0].kind, "exact");
-    // Then what would have it after a call, smallest first.
     assert!(
         fits.iter()
             .any(|f| f.text == "quiet(_)" && f.kind == "refine")
@@ -298,7 +295,6 @@ fn fits_answers_for_the_hole_under_a_cursor() {
 
 #[test]
 fn one_hole_does_not_cascade() {
-    // A hole takes the type its use requires, so the code around it still checks.
     let found = session(include_str!(
         "fixtures/embedded/programs/holes/one_hole_does_not_cascade-01.wzi"
     ))
@@ -310,9 +306,7 @@ fn one_hole_does_not_cascade() {
 
 #[test]
 fn a_hole_never_cascades() {
-    // Every one of these leaves something unknown that is not the hole itself:
-    // an operand type, a whole expression, a type argument. The unknown is the
-    // hole's, so it is the hole that gets reported, once, as a warning.
+    // Each leaves something unknown that is not the hole itself; the unknown is the hole's, so the hole alone is reported, once, as a warning.
     let source = include_str!("fixtures/embedded/programs/holes/a_hole_never_cascades-01.wzi");
     let session = session(source);
     let found = session.diagnostics().unwrap();
@@ -326,8 +320,7 @@ fn a_hole_never_cascades() {
 
 #[test]
 fn a_hole_takes_the_type_its_use_requires() {
-    // A pattern, an operator, a call and a loop each say something about the
-    // value they are handed; a hole there is that, not a mismatch.
+    // A pattern, an operator, a call and a loop each say something about the value they are handed; a hole there is that, not a mismatch.
     let cases = [
         (
             include_str!(
@@ -379,7 +372,7 @@ fn a_hole_takes_the_type_its_use_requires() {
             .collect();
         assert_eq!(reported(source), wanted, "{source}");
     }
-    // And a hole is no cover for a real mistake beside it.
+    // A hole is no cover for a real mistake beside it.
     assert_eq!(
         reported(include_str!(
             "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-06.wzi"
@@ -392,7 +385,7 @@ fn a_hole_takes_the_type_its_use_requires() {
             ),
         ]
     );
-    // Nor is it taken to be what no filling could make well typed.
+    // A hole is not taken to be what no filling could make well typed.
     assert_eq!(
         reported(include_str!(
             "fixtures/embedded/programs/holes/a_hole_takes_the_type_its_use_requires-09.wzi"
@@ -565,8 +558,7 @@ fn a_hole_takes_the_type_its_use_requires() {
 
 #[test]
 fn ordinary_code_keeps_its_diagnostics() {
-    // What a hole's use says about its type is the hole's alone: an unknown
-    // that is not a hole's still reports what it always did.
+    // What a hole's use says about its type is the hole's alone: an unknown that is not a hole's still reports what it always did.
     let codes = |source| {
         reported(source)
             .into_iter()
@@ -760,8 +752,7 @@ fn everything_around_a_hole_is_still_checked() {
         )),
         vec![unused("n"), ("hole", "`???` here is Int".to_string())]
     );
-    // A `for` over a hole makes the element settle with the hole, so a use of
-    // it is not an exit and the doubled close after it is still reported.
+    // A `for` over a hole makes the element settle with the hole, so a use of it is not an exit and the doubled close after it is still reported.
     assert_eq!(
         reported(include_str!(
             "fixtures/embedded/programs/holes/everything_around_a_hole_is_still_checked-16.wzi"
@@ -815,7 +806,6 @@ fn a_hole_nothing_pins_down_says_so() {
         "{:?}",
         found[0].diagnostic.message
     );
-    // What *is* known about a hole is still worth saying.
     let partial = session(include_str!(
         "fixtures/embedded/programs/holes/a_hole_nothing_pins_down_says_so-02.wzi"
     ));
@@ -827,10 +817,7 @@ fn a_hole_nothing_pins_down_says_so() {
 
 #[test]
 fn the_cursor_is_a_hole_even_where_none_is_written() {
-    // `expectedType` used to answer only inside an expression, because that is
-    // where a type lives. Between tokens the question is what a `???` written
-    // here would be, which the compiler already answers, so nothing new had
-    // to be invented.
+    // Between tokens the question is what a `???` written here would be.
     let source = include_str!(
         "fixtures/embedded/programs/holes/the_cursor_is_a_hole_even_where_none_is_written-01.wzi"
     );
@@ -852,7 +839,6 @@ fn the_cursor_is_a_hole_even_where_none_is_written() {
             .as_deref(),
         Some("User")
     );
-    // And the fuller answer is there too: effects, scope, and what would fit.
     let hole = session
         .hole_at("main.wzi", after("let who = greet("))
         .unwrap()
@@ -883,9 +869,7 @@ fn a_position_with_no_answer_says_so() {
 
 #[test]
 fn context_for_a_hole_is_assembled_by_the_compiler() {
-    // What a reader needs to fill a gap is the declaration of the type that
-    // belongs there and the shape of what could fill it: not whatever is
-    // written nearby. That is a compiler question, so it is a compiler query.
+    // What fills a gap is the declaration of the type that belongs there, not whatever is written nearby: a compiler query.
     let session = session(DOCUMENTED);
     let at = DOCUMENTED.find("???").expect("a hole") as u32;
     let context = session
@@ -902,8 +886,6 @@ fn context_for_a_hole_is_assembled_by_the_compiler() {
     assert!(related.contains(&"struct User"), "{related:?}");
     assert!(related.contains(&"fn anonymous"), "{related:?}");
 
-    // And the docs come with them, which is the point of assembling rather
-    // than retrieving.
     let user = context
         .related
         .iter()
@@ -957,7 +939,6 @@ fn context_answers_where_no_hole_is_written() {
     );
 }
 
-// A hole nothing pins down is reported once, where it is written.
 #[test]
 fn an_unpinned_hole_is_the_only_thing_reported() {
     let found = session(include_str!(
@@ -988,8 +969,7 @@ fn a_partly_known_hole_still_shows_what_is_known() {
 
 #[test]
 fn a_hole_the_run_reaches_says_what_belonged_there() {
-    // And when nothing pinned it down, it does not say `{error}`: a sentinel
-    // is the compiler's word for "already complained", not an answer.
+    // `{error}` is the compiler's word for "already complained", not an answer.
     backends::traps_everywhere(
         include_str!(
             "fixtures/embedded/programs/holes/a_hole_the_run_reaches_says_what_belonged_there-01.wzi"
@@ -1023,8 +1003,7 @@ fn a_reached_hole_says_what_its_warning_says() {
     );
 }
 
-/// A program that checks without errors hands no backend a type the checker
-/// marked as already reported, and runs on every backend until its hole.
+/// A program that checks hands no backend a type the checker marked as already reported.
 #[test]
 fn an_accepted_hole_program_runs_to_its_hole() {
     let unpinned = "reached a hole";

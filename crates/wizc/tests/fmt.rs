@@ -1,6 +1,5 @@
-//! The formatter's two safety properties, checked over the whole corpus and a
-//! battery of adversarial layouts: formatting never changes what a program
-//! means, and formatting twice equals formatting once.
+//! The formatter's two safety properties over the whole corpus and adversarial layouts:
+//! formatting never changes what a program means, and formatting twice equals formatting once.
 
 use std::path::{Path, PathBuf};
 
@@ -21,8 +20,7 @@ fn corpus(dir: &str) -> Vec<PathBuf> {
     paths
 }
 
-/// The syntax tree as a flat preorder shape: node kinds plus the text of every
-/// significant token. Two programs with the same shape are the same program.
+/// A flat preorder shape: two programs with the same shape are the same program.
 fn shape(source: &str) -> Vec<String> {
     let lexed = syntax::lex(source).unwrap();
     let parsed = syntax::parse(source).unwrap();
@@ -76,8 +74,7 @@ fn walk(
                 if wizc::syntax::tree::is_trivia(token.kind) {
                     continue;
                 }
-                // Newlines and commas are interchangeable separators whose
-                // presence is a layout choice, not part of the program.
+                // Newlines and commas are interchangeable separators, so their presence is layout.
                 if matches!(
                     token.kind,
                     wizc::syntax::token::TokenKind::Newline
@@ -205,8 +202,7 @@ fn noisy(source: &str) -> String {
         .map(|line| {
             let trimmed = line.trim_start();
             if trimmed.starts_with("//") {
-                // Comment indentation is layout too, but a comment's own
-                // text must survive verbatim.
+                // A comment's indentation is layout, but its text must survive verbatim.
                 format!("{trimmed}\n")
             } else {
                 format!("{}{trimmed}\n", " ".repeat(line.len() % 7))
@@ -225,9 +221,6 @@ fn v01_examples_are_canonical_and_stable() {
     }
 }
 
-/// Every example rewritten with hostile whitespace still formats back to the
-/// canonical text: the formatter's output cannot depend on its input's layout,
-/// only on its syntax.
 #[test]
 fn layout_noise_is_erased() {
     for path in corpus("v0.1") {
@@ -247,8 +240,7 @@ fn layout_noise_is_erased() {
     }
 }
 
-/// Requirements sit one per line, a conformance's functions take the blank
-/// line items take, and a bound keeps its path and arguments.
+/// Requirements sit one per line and a conformance's functions take the blank line items take.
 #[test]
 fn interface_declarations_format_idempotently() {
     for (label, source) in [
@@ -275,8 +267,7 @@ fn interface_declarations_format_idempotently() {
     }
 }
 
-/// A labeled variant declaration and its construction take the constructor
-/// layout: flat when it fits, one field per line with a trailing comma when not.
+/// Flat when it fits, one field per line with a trailing comma when not.
 #[test]
 fn labeled_variants_take_the_constructor_layout() {
     let canonical = include_str!(
@@ -290,8 +281,7 @@ fn labeled_variants_take_the_constructor_layout() {
     assert_eq!(assert_safe(label, written), canonical);
 }
 
-/// A struct update takes the constructor layout with `..base` first, flat or
-/// broken one argument per line.
+/// `..base` comes first, flat or broken one argument per line.
 #[test]
 fn a_struct_update_takes_the_constructor_layout() {
     let canonical = include_str!(
@@ -380,8 +370,7 @@ fn adversarial_layouts() {
     }
 }
 
-/// A long line has to break somewhere; nothing the formatter emits may exceed
-/// the width unless a single token already does.
+/// Only a single token may exceed the width.
 #[test]
 fn output_respects_the_width() {
     let source =
@@ -395,16 +384,10 @@ fn output_respects_the_width() {
     }
 }
 
-/// Every defect the formatter audit found, kept as a test so none can return.
-/// The classes, worst first: a comment hoisted in front of `{` (which produced
-/// a file that no longer parsed), a comment duplicated, a comment re-attached
-/// to the wrong member, and layout that was not idempotent.
+/// Classes, worst first: a comment hoisted before `{`, duplicated or re-attached to the wrong member, and non-idempotent layout.
 #[test]
 fn audit_regressions() {
     let cases = [
-        // Comma-separated members with comments: the cursor used to run past
-        // the `{`, so every comment before the last comma was hoisted into the
-        // header and emitted twice.
         (
             "struct field comment before a comma",
             include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-01.wzi"),
@@ -425,8 +408,6 @@ fn audit_regressions() {
             "comment inside an enum payload",
             include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-05.wzi"),
         ),
-        // A comment just before a closing delimiter used to be glued to the
-        // previous line and followed by a blank one.
         (
             "comment before a closing paren",
             include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-06.wzi"),
@@ -439,7 +420,6 @@ fn audit_regressions() {
             "comment after an opening bracket",
             include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-08.wzi"),
         ),
-        // A comment inside a broken method chain used to gain a stray space.
         (
             "comment inside a method chain",
             include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-09.wzi"),
@@ -463,8 +443,6 @@ fn audit_regressions() {
     }
 }
 
-/// Comma-separated members and newline-separated members are the same program,
-/// so a comment must document the same member either way.
 #[test]
 fn a_separator_choice_never_moves_a_comment() {
     let with_commas = fmt::format(include_str!(
@@ -479,7 +457,6 @@ fn a_separator_choice_never_moves_a_comment() {
     assert!(with_commas.contains("x: Int // c"), "{with_commas}");
 }
 
-/// The formatter must never format a dot path two different ways.
 #[test]
 fn spacing_in_the_input_never_survives() {
     assert_eq!(
@@ -523,8 +500,7 @@ fn if_branches_share_one_layout() {
     );
 }
 
-/// `if let` joins its chain's one layout group and `while let` takes the
-/// `while` layout ([ADR-0108], [ADR-0136]).
+/// `if let` joins its chain's one layout group and `while let` takes the `while` layout ([ADR-0108], [ADR-0136]).
 #[test]
 fn conditional_patterns_take_the_if_and_while_layouts() {
     let canonical = include_str!(
@@ -540,9 +516,7 @@ fn conditional_patterns_take_the_if_and_while_layouts() {
     );
 }
 
-/// A chain is one expression on the comparison level: it breaks before an
-/// operator like any binary run, and a parenthesized comparison stays one
-/// operand ([ADR-0136]).
+/// A chain breaks before an operator like any binary run; a parenthesized comparison stays one operand ([ADR-0136]).
 #[test]
 fn ordering_chains_format_as_one_expression() {
     let canonical = include_str!(
@@ -555,18 +529,9 @@ fn ordering_chains_format_as_one_expression() {
     assert_eq!(assert_safe("canonical chains", canonical), canonical);
 }
 
-/// Deeply nested expressions are formatted, not crashed on. The formatter walks
-/// the tree recursively, so it runs on the same generous stack the interpreter
-/// uses.
 #[test]
 fn deep_expressions_do_not_overflow() {
-    // A chain is a tree that leans left, and every pass after the parser walks
-    // it recursively. This used to be held open by a 256 MB stack, which is a
-    // CLI detail and not a guarantee: the same file through `wizc` as a
-    // library overflowed at a twentieth of the size, and four hundred thousand
-    // terms overflowed regardless, with no diagnostic at all. It is bounded
-    // like any other nesting now, so a chain nobody would write is a
-    // diagnostic rather than a stack the compiler runs off the end of.
+    // A chain leans left and every later pass walks it recursively, so nesting bounds it and a chain nobody would write is a diagnostic.
     let long = std::iter::repeat_n("1", 4000)
         .collect::<Vec<_>>()
         .join(" + ");
@@ -582,7 +547,6 @@ fn deep_expressions_do_not_overflow() {
     let codes: Vec<&str> = diagnostics.iter().map(|d| d.code).collect();
     assert!(codes.contains(&"nesting-limit"), "{codes:?}");
 
-    // One a person might actually write still formats, on an ordinary stack.
     let ordinary = std::iter::repeat_n("1", 200)
         .collect::<Vec<_>>()
         .join(" + ");
@@ -605,9 +569,7 @@ fn later_examples_are_canonical_and_stable() {
     }
 }
 
-/// Line endings and the byte-order mark are the formatter's two byte-level
-/// rewrites, and every line ending the language accepts has to reach the same
-/// canonical output.
+/// Line endings and the byte-order mark are the formatter's two byte-level rewrites.
 #[test]
 fn every_line_ending_is_written_back_as_lf() {
     let canonical = include_str!(
@@ -627,9 +589,7 @@ fn every_line_ending_is_written_back_as_lf() {
     );
 }
 
-/// Bit operators are spaced like the other binary operators, `>>` keeps its
-/// two closers together, prefix `~` stays flush, and a long chain breaks
-/// before its loosest operator ([ADR-0157]).
+/// `>>` keeps its two closers together, prefix `~` stays flush, and a long chain breaks before its loosest operator ([ADR-0157]).
 #[test]
 fn bit_operators_format_flush_and_spaced() {
     let canonical =

@@ -8,7 +8,6 @@ use wizc::project;
 
 const PROGRAM: &str = include_str!("fixtures/embedded/programs/memory/session-01.wzi");
 
-/// What one run of a program shows its host.
 #[cfg(not(target_family = "wasm"))]
 #[derive(PartialEq, Eq, Debug)]
 struct Observed {
@@ -17,8 +16,7 @@ struct Observed {
     failure: Option<String>,
 }
 
-/// A host whose scheduler panics at one scheduling event, so the machine is
-/// dropped mid-run with whatever its tasks hold.
+/// A host whose scheduler panics at one event, so the machine is dropped mid-run with whatever its tasks hold.
 #[cfg(not(target_family = "wasm"))]
 struct StopAt<'inner> {
     inner: wizc::runtime::ProductionDriver<'inner>,
@@ -184,8 +182,7 @@ fn compiled(source: &str) -> (Session, wizc::vm::Program, wizc::native::NativePr
     (session, program, native)
 }
 
-/// Runs a program on the VM, natively, and natively with counters, which turn
-/// the tree arena tier off, at the scheduler's own quantum.
+/// On the VM, natively, and natively with counters, which turn the tree arena tier off.
 #[cfg(not(target_family = "wasm"))]
 fn agreed(source: &str, label: &str) -> Observed {
     let (session, program, native) = compiled(source);
@@ -199,8 +196,7 @@ fn agreed(source: &str, label: &str) -> Observed {
     vm
 }
 
-/// Runs a program on the VM and natively at the scheduler's own quantum, which
-/// must agree, and returns the native run with the transitions it made.
+/// On the VM and natively at the scheduler's own quantum, which must agree.
 #[cfg(not(target_family = "wasm"))]
 fn transitions_of(source: &str, label: &str) -> (Observed, wizc::native::NativeTransitions) {
     let (observed, transitions, _) = transitions_and_counters_of(source, label);
@@ -230,10 +226,7 @@ fn transitions_and_counters_of(
     (observed, transitions, counters)
 }
 
-/// Runs a program to completion natively, then again under a host that stops
-/// at scheduling event 4, while its child is resident at a yield, and drops the
-/// machine from that panic. `exports_after_stop` counts the exports the
-/// finished run makes after that point. Returns the counters teardown left.
+/// Drops the machine from a host panic at scheduling event 4, the child resident at a yield; `exports_after_stop` counts the finished run's later exports.
 #[cfg(not(target_family = "wasm"))]
 fn torn_down_while_resident(
     source: &str,
@@ -247,8 +240,7 @@ fn torn_down_while_resident(
     if !expected.is_empty() {
         assert_eq!(observed.stdout, expected);
     }
-    // Counters turn the tree arena tier off, so the stopped run is compared
-    // with a finished run on the same tier.
+    // Counters turn the tree arena tier off, so the stopped run is compared with a finished run on the same tier.
     wizc::memory::reset_runtime_counters();
     wizc::native::reset_transitions();
     assert_eq!(observe(&session, &program, Some(&native)), vm);
@@ -387,15 +379,13 @@ fn a_path_reports_the_hops_it_uniquifies() {
         hops,
         vec![("xs", 0), ("rows[0]", 1), ("c", 0), ("m[\"a\"] = 1", 1)]
     );
-    // And a write through a path is a decision too, not just a `&` argument.
+    // A write through a path is a decision too, not just a `&` argument.
     let bump = report.iter().find(|e| e.function == "bump").expect("bump");
     assert_eq!(bump.decisions.len(), 1);
     assert_eq!(bump.decisions[0].kind, "written");
     assert_eq!(bump.decisions[0].hops, 1);
 }
 
-/// `wzi explain-memory` shows an update writing each replacement into its
-/// base, the reuse that is free when nothing else holds the base.
 #[test]
 fn an_update_writes_into_its_base() {
     let report = wizc::memory::explain(&session(include_str!(
@@ -452,10 +442,7 @@ fn a_program_that_decides_nothing_says_so() {
     assert!(text.starts_with("nothing here owns anything"), "{text}");
 }
 
-/// A call that runs its callee's general plan although its type arguments
-/// are `Copy` is named with its reason: a requirement call, or a call to a
-/// function whose Copy plan the checker declined (`relay`'s plan reports a
-/// `large-send`). The call to `measured` takes the Copy plan and is not named.
+/// The checker declined `relay`'s Copy plan (`large-send`); the call to `measured` takes the Copy plan and is not named.
 #[test]
 fn calls_that_run_the_general_plan_say_why() {
     let report = wizc::memory::explain(&session(include_str!(
@@ -544,9 +531,7 @@ fn a_retiring_task_hands_its_drops_to_the_scheduler() {
     assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
 }
 
-/// Teardown has no scheduler turn to charge, so it takes synthetic ones under
-/// the same bound ([ADR-0140]). Deep chains and copy-on-write sharing that
-/// survive to shutdown are the case that used to be paid in one step.
+/// Teardown has no scheduler turn to charge, so it takes synthetic ones under the same bound ([ADR-0140]).
 #[test]
 fn teardown_retires_wide_and_deep_structures_through_bounded_turns() {
     let counters = run_vm(include_str!(
@@ -566,9 +551,7 @@ fn teardown_retires_wide_and_deep_structures_through_bounded_turns() {
     assert_eq!(counters.unbudgeted_drained, 0, "{counters:?}");
 }
 
-/// A module-level value the machine itself holds drops after the scheduler is
-/// gone. It has to retire through the same bounded turns as orphaned task
-/// work, never through the one drain no turn budgets ([ADR-0140]).
+/// A value the machine holds drops after the scheduler is gone, so it must not take the one drain no turn budgets ([ADR-0140]).
 #[test]
 fn teardown_retires_the_machines_own_values_through_bounded_turns() {
     let counters = run_vm(include_str!(
@@ -577,8 +560,7 @@ fn teardown_retires_the_machines_own_values_through_bounded_turns() {
     assert_teardown_was_bounded(&counters);
 }
 
-/// The abnormal exit of the same path: the program panics while a deep local
-/// and a module-level value are alive.
+/// The abnormal exit of the same path.
 #[test]
 fn a_panicking_program_retires_its_survivors_through_bounded_turns() {
     let (result, counters) = execute_vm(include_str!(
@@ -643,11 +625,7 @@ fn a_cancelled_task_with_a_suspended_tree_loop_matches_the_vm() {
     );
 }
 
-/// A native tree loop that yields keeps one state with its arena across every
-/// yield: one region start, one export (the fallback that prints) and no tree
-/// copied into another arena, however many quanta the chain takes, so the work
-/// stays linear in the links. Wall-clock linearity belongs to the benchmark
-/// gate.
+/// One region start, one export (the fallback that prints) and no tree copied; wall-clock linearity belongs to the benchmark gate.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn a_yielding_tree_loop_counts_one_region_and_no_arena_copies() {
@@ -770,7 +748,6 @@ fn a_recursive_native_call_graph_makes_no_call_exits() {
     assert_eq!(transitions.call_exits, 0, "{transitions:?}");
 }
 
-/// The shared read loop retains one resident state across 50 native yields.
 /// Finite entries before and after the loop are counted separately.
 #[cfg(not(target_family = "wasm"))]
 #[test]
@@ -806,7 +783,6 @@ fn a_read_only_native_loop_over_a_shared_list_stays_native() {
     }
 }
 
-/// A refused loop stays on the VM for the rest of its activation.
 /// Finite caller computation entries are counted separately.
 #[cfg(not(target_family = "wasm"))]
 #[test]
@@ -918,9 +894,7 @@ fn a_hot_native_loop_carries_only_what_it_uses() {
     );
 }
 
-/// A machine dropped while a task's native state is resident at a yield, with
-/// or without direct calls in flight, releases it with the rest of the
-/// machine: nothing leaks and the next run on the thread is unaffected.
+/// Direct calls may be in flight; nothing leaks and the next run on the thread is unaffected.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn tearing_down_a_vm_with_a_resident_task_releases_its_state() {
@@ -940,9 +914,7 @@ fn tearing_down_a_vm_with_a_resident_task_releases_its_state() {
     );
 }
 
-/// The resident task holds a 2,000-deep chain, so teardown must retire it
-/// through synthetic turns under the per-turn bound ([ADR-0140]). Only the
-/// task's tail, which reads the chain on the VM, exports after the stop.
+/// The 2,000-deep chain retires through synthetic turns ([ADR-0140]); only the task's tail, which reads it on the VM, exports after the stop.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn tearing_down_a_vm_with_a_resident_task_retires_its_deep_value_through_bounded_turns() {
@@ -957,10 +929,7 @@ fn tearing_down_a_vm_with_a_resident_task_retires_its_deep_value_through_bounded
     assert!(counters.deferred_drained > 0, "{counters:?}");
 }
 
-/// A send that is the last use of storage nothing else holds moves it; the
-/// same send of a value the sender reads again copies it. Both programs print
-/// the same thing, and only their cost reports differ: the runtime counters,
-/// `explain-memory`, and the `large-send` lint that names the copying send.
+/// The runtime counters, `explain-memory` and the `large-send` lint report the difference; the output is the same.
 #[test]
 fn unique_and_aliased_sends_differ_only_in_cost() {
     let run = |source: &str| {

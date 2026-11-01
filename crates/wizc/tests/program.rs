@@ -10,8 +10,7 @@ const TYPED_STOPS: [&str; 4] = [
     "compiler-invalidated",
 ];
 
-/// Sentences that once stated planned behavior as current, or current
-/// behavior as planned, on the page named; each may not return.
+/// Sentences that once stated planned behavior as current, or current behavior as planned, on the page named; each may not return.
 const STALE_CLAIMS: [(&str, &str); 3] = [
     (
         "docs/design/compiler-architecture.md",
@@ -21,8 +20,7 @@ const STALE_CLAIMS: [(&str, &str); 3] = [
     ("docs/design/authority.md", "recovered today by"),
 ];
 
-/// One row of the roadmap's M2 delivery-stage table: the stage id, what it
-/// delivers, and the stage or roadmap ids it requires.
+/// One row of the roadmap's M2 delivery-stage table.
 struct Stage {
     id: String,
     delivers: String,
@@ -48,8 +46,7 @@ fn matrix_rows(prefix: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// A heading's anchor the way GitHub and the site derive it: lowercase,
-/// punctuation dropped, spaces to hyphens.
+/// A heading's anchor the way GitHub and the site derive it.
 fn slug(heading: &str) -> String {
     let mut out = String::new();
     for ch in heading.trim().chars() {
@@ -62,9 +59,7 @@ fn slug(heading: &str) -> String {
     out
 }
 
-/// The pages that may link into the readiness checklist: the top-level pages
-/// and every document one level under `docs/`, so retained artifacts keep
-/// their historical anchors.
+/// The top-level pages and every document one level under `docs/`, so retained artifacts keep their historical anchors.
 fn linking_pages() -> Vec<PathBuf> {
     let root = root();
     let mut out: Vec<PathBuf> = [
@@ -188,7 +183,6 @@ fn roadmap_rows(text: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// Whether `from` reaches `to` through stage prerequisites alone.
 fn stage_reaches(stages: &[Stage], from: &str, to: &str, seen: &mut BTreeSet<String>) -> bool {
     let Some(stage) = stages.iter().find(|stage| stage.id == from) else {
         return false;
@@ -201,8 +195,6 @@ fn stage_reaches(stages: &[Stage], from: &str, to: &str, seen: &mut BTreeSet<Str
     false
 }
 
-/// Why a stage table is not a usable delivery order, or `None` when it is:
-/// every id is unique and resolves, and no stage requires itself.
 fn stage_order_defect(stages: &[Stage], rows: &BTreeSet<String>) -> Option<String> {
     let ids: BTreeSet<&str> = stages.iter().map(|stage| stage.id.as_str()).collect();
     if ids.len() != stages.len() {
@@ -224,8 +216,7 @@ fn stage_order_defect(stages: &[Stage], rows: &BTreeSet<String>) -> Option<Strin
     None
 }
 
-/// The order the milestone exists to fix: networking waits on the secrets
-/// primitives, and the secrets primitives never wait on the joint witness.
+/// Networking waits on the secrets primitives, which never wait on the joint witness.
 fn secrets_precede_networking(stages: &[Stage]) -> Result<(), String> {
     let find = |id: &str, word: &str| {
         stages
@@ -268,8 +259,7 @@ fn prefix_query_defect(row: &str) -> Option<String> {
     .map(|word| format!("the row never mentions {word:?}"))
 }
 
-/// Why the source row of the pass-contract table conflates recovery with
-/// operation refusal, or `None` when it keeps them apart.
+/// Why the source row of the pass-contract table conflates recovery with operation refusal, or `None`.
 fn source_pass_defect(table: &str) -> Option<String> {
     let Some(row) = table
         .lines()
@@ -326,8 +316,6 @@ fn mandatory_interactions_are_total() {
     assert_eq!(rows.len(), 8, "the interaction matrix must have 8 rows");
 }
 
-/// ADR-0126: readiness has three gates, and every anchor written against it
-/// resolves to a heading it still has.
 #[test]
 fn readiness_has_three_gates_and_keeps_its_linked_anchors() {
     let root = root();
@@ -420,8 +408,7 @@ fn m1_delivery_has_no_dependency_on_later_milestones() {
     assert!(milestone_order_defect(&indirect).is_some());
 }
 
-/// G-070 and G-134 used to depend on each other through the acceptance
-/// column; the stage table is the order that replaced the loop.
+/// G-070 and G-134 must not depend on each other through the acceptance column; the stage table is their order.
 #[test]
 fn m2_delivery_stages_are_ordered_and_acyclic() {
     let roadmap = std::fs::read_to_string(root().join("ROADMAP.md")).expect("roadmap");

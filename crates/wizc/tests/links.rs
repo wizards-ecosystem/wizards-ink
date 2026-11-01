@@ -1,10 +1,4 @@
-//! A link in a doc comment points at something.
-//!
-//! These are written as paths from the source file, so a reader following one
-//! in an editor or on a forge lands where it says. That makes the number of
-//! `../` a fact about how deep the file sits, and thirty-three of them were
-//! one level short: three dots from `src/check/` reach `crates/docs`,
-//! which has never existed. Nothing checked, so nothing said.
+//! A link in a doc comment is a path from the source file, so its `../` count is a fact about how deep the file sits.
 
 use std::path::{Path, PathBuf};
 
@@ -22,10 +16,7 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Every markdown link target in a file that is a relative path, with its line.
-///
-/// The needle is built rather than written, so that this scanner does not
-/// find itself.
+/// The needle is built rather than written, so that this scanner does not find itself.
 fn links(text: &str) -> Vec<(usize, String)> {
     let needle = format!("{}{}", ']', '(');
     let mut out = Vec::new();

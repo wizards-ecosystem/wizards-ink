@@ -1,6 +1,5 @@
-//! A relation held over the generated corpus: each program and its rewrite
-//! run on the tree walker, the VM and the VM with native code, and every
-//! backend must answer the same for both.
+//! A relation held over the generated corpus: each program and its rewrite run on the tree walker,
+//! the VM and the VM with native code, and every backend must answer the same for both.
 
 pub(crate) mod transform;
 
@@ -43,8 +42,7 @@ impl Relation {
         }
     }
 
-    /// Half the native-enabled runs measured to run wholly as compiled code
-    /// when this floor was set.
+    /// Half the native-enabled runs measured to run wholly as compiled code when this floor was set.
     #[cfg(not(target_family = "wasm"))]
     fn complete_floor(self) -> usize {
         match self {
@@ -56,8 +54,7 @@ impl Relation {
         }
     }
 
-    /// Mixed into a seed for this relation's choices, so the programs are the
-    /// backend differential's and each relation rewrites them its own way.
+    /// Mixed into a seed for this relation's choices, so each relation rewrites the backend differential's programs its own way.
     fn salt(self) -> u64 {
         match self {
             Self::Rename => 0x5245_4e41_4d45,
@@ -69,8 +66,6 @@ impl Relation {
     }
 }
 
-/// What a program did on every backend, and how much of its native-enabled
-/// run was compiled code.
 #[derive(Debug)]
 pub(crate) struct Observed {
     ran: Ran,
@@ -80,9 +75,7 @@ pub(crate) struct Observed {
     admission: Admission,
 }
 
-/// The same output and the same panic on each backend, the panic compared by
-/// its message because a rewrite moves the code it names. A generated program
-/// never calls `exit`, so its exit status is 0 exactly when it does not panic.
+/// The panic compares by message because a rewrite moves the code it names; a generated program never calls `exit`, so exit status is 0 exactly when it does not panic.
 pub(crate) fn agrees(before: &Ran, after: &Ran) -> bool {
     let same = |before: &(String, String), after: &(String, String)| {
         before.0 == after.0 && first_line(&before.1) == first_line(&after.1)
@@ -119,13 +112,11 @@ fn same(before: &Observed, after: &Observed) -> bool {
     same
 }
 
-/// The rewrite every relation test applies: the relation's own.
 fn rewrite() -> Rewrite<'static> {
     &|pieces, target| target.apply(pieces)
 }
 
-/// Each seed's programs, until `relation` has rewritten `CASES` of them, each
-/// handed to `check` with its seed, its case and the chosen target.
+/// Each seed's programs, until `relation` has rewritten `CASES` of them, each handed to `check` with its seed, its case and the chosen target.
 fn over_corpus<T: Send>(
     relation: Relation,
     check: impl Fn(u64, usize, &[Piece], &Target) -> T + Sync,
@@ -157,15 +148,13 @@ fn over_corpus<T: Send>(
     .collect()
 }
 
-/// A program and its rewrite, as the sources a backend runs.
 fn sources(seed: u64, case: usize, pieces: &[Piece], target: &Target) -> (String, String) {
     let after = rewrite()(pieces, target)
         .unwrap_or_else(|| panic!("seed {seed}, case {case}: a chosen target applies"));
     (assemble(pieces), assemble(&after))
 }
 
-/// `relation` on every backend, over `CASES` programs of every seed: a
-/// disagreement fails the run with the smallest program that still shows it.
+/// A disagreement fails the run with the smallest program that still shows it.
 pub(crate) fn holds(relation: Relation) {
     let observed = over_corpus(relation, |seed, case, pieces, target| {
         let (original, changed) = sources(seed, case, pieces, target);
@@ -204,8 +193,7 @@ pub(crate) fn holds(relation: Relation) {
     admitted(relation, &observed);
 }
 
-/// How many native-enabled runs, of the programs and their rewrites, ran
-/// wholly as compiled code; the rest fell back to the VM in part or whole.
+/// How many native-enabled runs ran wholly as compiled code; the rest fell back to the VM in part or whole.
 #[cfg(not(target_family = "wasm"))]
 fn admitted(relation: Relation, observed: &[[Observed; 2]]) {
     let runs = 2 * observed.len();
@@ -226,8 +214,7 @@ fn admitted(relation: Relation, observed: &[[Observed; 2]]) {
     assert!(complete >= relation.complete_floor(), "{shares}");
 }
 
-/// The smallest part of the program on which `rewrite` still changes what
-/// `ran` observes, before and after: a broken relation arrives as a bug report.
+/// The smallest part of the program on which `rewrite` still changes what `ran` observes: a broken relation arrives as a bug report.
 #[expect(
     clippy::too_many_arguments,
     reason = "one report for every backend's observation"

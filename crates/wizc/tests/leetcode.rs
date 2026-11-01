@@ -1,7 +1,5 @@
-//! The audit suite's qualification record (`evals/leetcode/qualification.json`) pinned to
-//! the files it claims: every qualified solution exists at its recorded bytes, its
-//! comparison driver carries the solver unchanged, both check clean, and the driver still
-//! answers its recorded example on the tree walker and the VM.
+//! The audit suite's qualification record (`evals/leetcode/qualification.json`) pinned to the files it claims.
+//! Solver and driver check clean, and the driver answers its recorded example on the tree walker and the VM.
 
 use std::path::{Path, PathBuf};
 

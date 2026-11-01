@@ -1,12 +1,5 @@
-//! A recursion 600 deep with 1,000 values live across each call, run natively on
-//! the process's main thread, must print what the VM prints. The target has no test harness (`harness = false`): this `main`
-//! is the process's own entry, which Rust runs on the main thread, so the
-//! program runs there, not on a harness worker. Only 192 KiB of the main
-//! thread's stack is left when the program starts, so the direct calls must
-//! stop at the thread's own low bound; the compile runs first, with more stack.
-//! The recursion is the one `native_direct_calls.rs` runs on 1 MiB threads; here
-//! too `deep` is entered natively, some of its calls are direct, and the stack
-//! floor, not the register windows alone, ends them.
+//! Native recursion on the process's main thread prints what the VM prints, with only 192 KiB of stack left, so direct calls stop at the thread's low bound.
+//! `harness = false`: this `main` is the process's own entry, which Rust runs on the main thread; the compile runs first, with more stack.
 
 #[cfg(not(target_family = "wasm"))]
 fn main() {
@@ -86,9 +79,7 @@ fn main() {
         eprintln!("native on the main thread: {natively:?}\nvm: {vm:?}");
         std::process::exit(1);
     }
-    // The 256 register windows alone make at most one call exit per 256 calls:
-    // three for 600. More exits than that are the stack floor's, and fewer exits
-    // than the 600 calls mean some were direct.
+    // Register windows alone make three call exits for 600 calls; more are the stack floor's, and fewer than 600 mean some were direct.
     if transitions.call_exits <= 600_u64.div_ceil(256) || transitions.call_exits >= 600 {
         eprintln!("the stack floor did not end the direct calls: {transitions:?}");
         std::process::exit(1);
@@ -99,8 +90,7 @@ fn main() {
     );
 }
 
-/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then
-/// calls `run` there.
+/// Recurses in 4 KiB frames until the stack pointer is at or below `stop`, then calls `run` there.
 #[cfg(not(target_family = "wasm"))]
 #[inline(never)]
 fn below(stop: usize, run: &mut dyn FnMut()) {
@@ -114,8 +104,7 @@ fn below(stop: usize, run: &mut dyn FnMut()) {
     std::hint::black_box(&pad);
 }
 
-/// The main thread's lowest stack address, asked of the platform directly
-/// rather than through the tier under test.
+/// Asked of the platform directly rather than through the tier under test.
 #[cfg(windows)]
 fn main_stack_low() -> Option<usize> {
     let (mut low, mut high) = (0_usize, 0_usize);
@@ -124,13 +113,10 @@ fn main_stack_low() -> Option<usize> {
     unsafe {
         windows_sys::Win32::System::Threading::GetCurrentThreadStackLimits(&mut low, &mut high);
     }
-    // Above the reservation's base lie the last page, the guard page and the
-    // stack guarantee Rust sets.
+    // Above the reservation's base lie the last page, the guard page and the stack guarantee Rust sets.
     (low != 0 && low < high).then_some(low + 32 * 1024)
 }
 
-/// The main thread's lowest stack address, asked of the platform directly
-/// rather than through the tier under test.
 #[cfg(target_os = "linux")]
 fn main_stack_low() -> Option<usize> {
     let mut attr = std::mem::MaybeUninit::<libc::pthread_attr_t>::uninit();
@@ -150,7 +136,7 @@ fn main_stack_low() -> Option<usize> {
     }
 }
 
-/// The main thread's lowest stack address; compiled on macOS, not run here.
+/// Compiled on macOS, not run here.
 #[cfg(target_os = "macos")]
 fn main_stack_low() -> Option<usize> {
     // SAFETY: both calls only read the calling thread's own stack record.

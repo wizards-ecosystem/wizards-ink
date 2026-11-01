@@ -1,7 +1,4 @@
-//! What an adversarial audit found the query API answering wrongly.
-//!
-//! Every case here is a question an editor asks constantly, and every one of
-//! them used to come back with the wrong answer, a surprising one, or none.
+//! Questions an editor asks constantly, each pinned to the right answer.
 
 use wizc::api::Session;
 use wizc::project;
@@ -16,7 +13,6 @@ fn session(source: &str) -> Session {
     Session::from_modules(modules, 0).unwrap()
 }
 
-/// The byte offset of the `n`th occurrence of a needle.
 fn nth(source: &str, needle: &str, n: usize) -> u32 {
     source
         .match_indices(needle)
@@ -129,8 +125,7 @@ fn assert_answer_facts(facts: &serde_json::Value, inferred: bool, expanded: bool
 
 #[test]
 fn hovering_a_binding_declaration_answers_about_the_binding() {
-    // The commonest hover there is: the name in a `let`. It used to report the
-    // whole enclosing block, with type `()`.
+    // The commonest hover there is: the name in a `let`, not the enclosing block.
     let session = session(PROGRAM);
     let at = nth(PROGRAM, "let u = ", 0) + 4;
     let hover = session.hover("main.wzi", at).unwrap().expect("a hover");
@@ -173,7 +168,6 @@ fn a_shadow_wins_where_it_shadows() {
         .find(|s| s.name == "x")
         .expect("x");
     assert_eq!(shadow.ty.as_deref(), Some("String"));
-    // And the outer one is what is visible after the inner scope closes.
     let after = nth(PROGRAM, "let (low, high)", 0);
     let outer = session
         .symbols("main.wzi", after)
@@ -397,8 +391,7 @@ fn formatting_a_file_that_is_not_open_is_not_a_diagnostic() {
 
 #[test]
 fn effects_answer_even_when_the_program_does_not_check() {
-    // A half-written program is the normal state in an editor, and the query
-    // used to abort the process on one.
+    // A half-written program is the normal state in an editor.
     let session = session(include_str!(
         "fixtures/embedded/programs/queries/effects_answer_even_when_the_program_does_not_check-01.wzi"
     ));
@@ -544,8 +537,7 @@ fn sarif_carries_the_change_a_fix_would_make() {
     request.try_publish().unwrap();
     let result = &report["runs"][0]["results"][0];
     let fix = &result["fixes"][0];
-    // SARIF requires a fix to say what it changes; a description alone made
-    // every run invalid.
+    // SARIF requires a fix to say what it changes.
     let change = &fix["artifactChanges"][0];
     assert_eq!(
         change["artifactLocation"]["uri"],
@@ -556,7 +548,6 @@ fn sarif_carries_the_change_a_fix_would_make() {
         change["replacements"][0]["insertedContent"]["text"],
         serde_json::json!(" uses io")
     );
-    // And every rule a result names is declared.
     let rules = report["runs"][0]["tool"]["driver"]["rules"]
         .as_array()
         .expect("rules");
@@ -697,7 +688,6 @@ fn a_position_in_utf16_is_not_a_position_in_bytes() {
         .expect("a position");
     assert_ne!(wide, narrow, "three astral emoji sit between them");
     assert_eq!(&source[wide as usize..wide as usize + 3], "tag");
-    // And back again.
     let at = session
         .at_utf16("main.wzi", wide)
         .unwrap()
@@ -711,9 +701,7 @@ fn a_dot_offers_what_can_follow_it() {
         include_str!("fixtures/embedded/programs/queries/a_dot_offers_what_can_follow_it-01.wzi");
     let session = session(source);
 
-    // A struct offers its fields, then every function whose first parameter it
-    // fits: there are no methods, so this is the same UFCS resolution the
-    // checker does, asked one token early.
+    // There are no methods, so a struct offers its fields then every function whose first parameter it fits.
     let after = nth(source, "{p.shift", 0) + 3;
     let names: Vec<String> = session
         .members("main.wzi", after)
@@ -759,11 +747,7 @@ fn away_from_a_dot_there_are_no_members() {
     );
 }
 
-/// One name, several functions, and a dot offers the one that fits.
-///
-/// The lookup took the first function in the world with the name, so the
-/// answer depended on declaration order: a `Sound` was offered `describe`
-/// with `fn(Pixel) -> String` beside it, or was not offered it at all.
+/// The answer must not depend on declaration order: `Sound` is offered `describe` beside `fn(Pixel) -> String`.
 #[test]
 fn a_dot_offers_the_overload_that_takes_this_receiver() {
     const SHAPES: &str = include_str!(
@@ -796,9 +780,6 @@ fn a_dot_offers_the_overload_that_takes_this_receiver() {
 }
 
 /// A position that is not after a dot is not a member position.
-///
-/// It used to take the nearest dot anywhere behind the cursor, so a question
-/// asked halfway down a file was answered about an expression near the top.
 #[test]
 fn a_dot_offers_nothing_when_no_overload_takes_the_receiver() {
     let source = include_str!(
@@ -814,13 +795,7 @@ fn a_dot_offers_nothing_when_no_overload_takes_the_receiver() {
     assert!(!names.contains(&"describe".to_string()), "{names:?}");
 }
 
-/// A position that is not in the file is not a position.
-///
-/// `LineIndex` panics on an offset past the end, and an editor asks about the
-/// position after the last character every time a cursor sits at the end of a
-/// line, which took the whole language server down with it. And an offset
-/// that *is* in the file can still be past the end of the line it was asked
-/// about, in which case every query answered confidently about a later one.
+/// `LineIndex` panics past the end, and an editor asks about the position after the last character whenever a cursor ends a line.
 #[test]
 fn a_position_outside_the_file_is_no_position() {
     let source = include_str!(
@@ -848,11 +823,7 @@ fn a_column_inside_a_character_is_no_position() {
     assert!(session.members("main.wzi", 4).unwrap().is_empty());
 }
 
-/// A dot offers what a call here could reach, and nothing else.
-///
-/// The lookup searched every function in the program by name, so it offered
-/// one from another module (which the checker then refuses) and printed its
-/// signature, which for a private function is not the reader's to see.
+/// A private function's signature is not the reader's to see, and the checker refuses another module's.
 #[test]
 fn a_dot_does_not_offer_another_modules_function() {
     let other = project::analyze_source(
@@ -877,12 +848,7 @@ fn a_dot_does_not_offer_another_modules_function() {
     assert_eq!(names, vec!["n".to_string()], "only the field is in scope");
 }
 
-/// `a.f(b)` is `f(a, b)`, including when `a` is a map entry.
-///
-/// `m[k]` denotes two things and [spec/03](../../../docs/spec/03-types.md)
-/// says both: a lookup, which is `Option<V>`, and a place, which is the `V`.
-/// Only the lookup was ever asked, so `push(&m[k], 1)` worked and
-/// `m[k].push(1)` did not: the one identity [spec/05] leads with.
+/// `m[k]` is both a lookup, `Option<V>`, and a place, the `V` ([spec/03](../../../docs/spec/03-types.md)), and `a.f(b)` is `f(a, b)` for either.
 #[test]
 fn a_map_entry_is_both_a_lookup_and_a_place() {
     let source = include_str!(
@@ -981,8 +947,7 @@ fn map_entry_dot_calls_reject_the_two_invalid_receiver_identities() {
     let value_read = session(include_str!(
         "fixtures/embedded/programs/queries/map_entry_dot_calls_reject_invalid_receiver_identities-01.wzi"
     ));
-    // The message has to name both identities: the failing one alone leaves the
-    // reader looking at a signature that matches what the diagnostic quotes.
+    // The message has to name both identities: the failing one alone leaves the reader looking at a signature that matches what the diagnostic quotes.
     let value = reported(&value_read);
     assert_eq!(
         value,

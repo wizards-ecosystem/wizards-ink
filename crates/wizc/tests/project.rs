@@ -1,8 +1,4 @@
 //! A whole project, loaded the way the CLI loads one.
-//!
-//! `load_project` once returned its modules without the prelude, and the only
-//! symptom was an index off the end of the units list while compiling, from
-//! a command nothing exercised.
 
 use std::path::PathBuf;
 
@@ -74,14 +70,7 @@ fn a_single_file_program_is_assembled_the_same_way() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A module is named by what the file is called, not by what the filesystem
-/// will answer to.
-///
-/// `load_program` asked whether `A.wzi` existed and NTFS said yes for `a.wzi`,
-/// then registered the module under the *import's* spelling, while
-/// `load_project` named it from the file. The same tree gave opposite answers
-/// depending on which way it was loaded, and a program that "worked" here could
-/// not build on Linux.
+/// A module is named by what the file is called, not by what the filesystem will answer to.
 #[test]
 fn an_import_matches_the_file_name_exactly() {
     let root = std::env::temp_dir().join(format!("wizzy-project-case-{}", std::process::id()));
@@ -128,9 +117,7 @@ fn an_import_matches_the_file_name_exactly() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// Two files of the same name are one module name, and an `import` of it can
-/// only mean one of them. Both used to load, the later one won, and a program
-/// in `src/` silently ran the copy in `tests/`.
+/// Two files of the same name are one module name, and an `import` of it can only mean one of them.
 #[test]
 fn two_files_cannot_be_the_same_module() {
     let root = std::env::temp_dir().join(format!("wizzy-project-dup-{}", std::process::id()));
@@ -233,10 +220,7 @@ fn a_project_source_path_that_is_not_a_directory_is_a_load_error() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// Only where the host filesystem can hold such a name. APFS refuses a
-/// non-UTF-8 filename at creation (`EILSEQ`), so on macOS there is no file for
-/// the loader to see; the contract itself is covered without a filesystem by
-/// `project::tests::a_non_unicode_stem_is_an_invalid_module_path`.
+/// APFS refuses a non-UTF-8 filename at creation (`EILSEQ`), so `project::tests::a_non_unicode_stem_is_an_invalid_module_path` covers the contract without a filesystem.
 #[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn a_non_unicode_module_filename_is_a_load_error() {

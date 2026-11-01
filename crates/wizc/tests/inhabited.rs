@@ -1,10 +1,5 @@
 //! A type that leads back to itself with no way out holds no values.
-//!
-//! The rule is inhabitation, not size: every aggregate is behind one pointer,
-//! so `struct A { a: A }` is not too big: it is impossible. Because a
-//! generic parameter can carry the recursion (`struct A { b: Box<A> }`), the
-//! answer for a definition is a function of its parameters rather than a
-//! boolean, which is what [wizc::check::inhabited] computes.
+//! A generic parameter can carry the recursion, so the answer is a function of the parameters ([wizc::check::inhabited]).
 
 use wizc::api::Session;
 use wizc::project;
@@ -38,8 +33,7 @@ fn a_struct_holding_itself_is_rejected() {
 
 #[test]
 fn a_cycle_through_another_struct_names_both() {
-    // Both are equally unbuildable, and reporting one would leave the reader
-    // fixing the wrong end of the pair.
+    // Both are equally unbuildable; reporting one would leave the reader fixing the wrong end of the pair.
     assert_eq!(
         check(include_str!(
             "fixtures/embedded/programs/inhabited/a_cycle_through_another_struct_names_both-01.wzi"
@@ -100,8 +94,7 @@ fn an_enum_whose_every_variant_recurses_is_rejected() {
 
 #[test]
 fn a_generic_wrapper_carries_the_recursion() {
-    // The whole reason the answer is a function of the parameters: `Box` is
-    // perfectly inhabited, and `A` is not.
+    // `Box` is inhabited and `A` is not, which is why the answer is a function of the parameters.
     assert_eq!(
         check(include_str!(
             "fixtures/embedded/programs/inhabited/a_generic_wrapper_carries_the_recursion-01.wzi"
@@ -130,8 +123,7 @@ fn a_generic_definition_is_judged_on_its_own_recursion() {
 
 #[test]
 fn polymorphic_recursion_terminates_and_is_rejected() {
-    // The expansion `A<T>`, `A<List<T>>`, `A<List<List<T>>>` never ends, so a
-    // check over instantiations would not terminate; over parameters it does.
+    // The expansion `A<T>`, `A<List<T>>`, `A<List<List<T>>>` never ends, so only a check over parameters terminates.
     assert_eq!(
         check(include_str!(
             "fixtures/embedded/programs/inhabited/polymorphic_recursion_terminates_and_is_rejected-01.wzi"
@@ -152,9 +144,7 @@ fn recursion_behind_a_function_type_is_fine() {
 
 #[test]
 fn a_deliberate_empty_enum_is_left_alone() {
-    // Uninhabited, but nothing leads back to anything: the programmer meant
-    // it, and a diagnostic here would be second-guessing rather than
-    // reporting.
+    // Uninhabited, but nothing leads back to anything: the programmer meant it.
     assert!(
         check(include_str!(
             "fixtures/embedded/programs/inhabited/a_deliberate_empty_enum_is_left_alone-01.wzi"
@@ -195,13 +185,7 @@ fn the_rejection_points_at_the_name() {
     );
 }
 
-/// A type that is uninhabited for some *other* reason is not this pass's
-/// business.
-///
-/// `A` holds a `Void`, so it holds no values, and it also mentions itself
-/// through a `List`, which bottoms out perfectly well. Reporting on the
-/// strength of "uninhabited and cyclic" blamed the recursion and offered a fix
-/// (`hold it behind a List<A>`) that the type had already taken.
+/// `A` holds a `Void` and mentions itself through a `List`, which bottoms out, so the cycle is not the reason.
 #[test]
 fn a_type_with_a_non_recursive_reason_is_left_alone() {
     assert!(check(include_str!("fixtures/embedded/programs/inhabited/a_type_with_a_non_recursive_reason_is_left_alone-01.wzi")).is_empty());
@@ -210,16 +194,10 @@ fn a_type_with_a_non_recursive_reason_is_left_alone() {
 
 #[test]
 fn a_recursive_type_holding_an_empty_enum_is_still_left_alone() {
-    // Uninhabited whichever way the cycle is read, so the cycle is not why.
     assert!(check(include_str!("fixtures/embedded/programs/inhabited/a_recursive_type_holding_an_empty_enum_is_still_left_alone-01.wzi")).is_empty());
 }
 
-/// Forty independent either-or fields, in a file that is fine.
-///
-/// The exact answer is a monotone function of the parameters and `and`
-/// multiplies clause counts, so k of these cost 2^k: sixteen took four
-/// minutes. The formula widens to "inhabited" past a bound instead, which can
-/// only miss a type that holds no values, never reject one that does.
+/// `and` multiplies clause counts, so k of these cost 2^k; past a bound the formula widens to inhabited, which can only miss an empty type.
 #[test]
 fn independent_choices_do_not_multiply() {
     let mut source = String::from(include_str!(

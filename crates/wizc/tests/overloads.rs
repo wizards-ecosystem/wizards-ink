@@ -1,9 +1,4 @@
-//! One name, several functions: resolved on the first argument.
-//!
-//! [spec/05](../../../docs/spec/05-functions.md) always said a dot-call
-//! resolves among in-scope functions whose *first parameter* matches, and that
-//! two candidates with the same name *and matching first parameter* is the
-//! error. The implementation was stricter; ADR-0037 §2 closed the gap.
+//! One name, several functions: resolved on the first argument ([spec/05](../../../docs/spec/05-functions.md)).
 
 use wizc::api::Session;
 use wizc::compiler_control::{CompilerProfile, CompilerRequest};
@@ -20,7 +15,6 @@ fn session(source: &str) -> Session {
     Session::from_modules(modules, 0).unwrap()
 }
 
-/// Runs a checked session on the VM and returns what it printed.
 fn run(session: &Session) -> String {
     let units: Vec<wizc::interp::ModuleUnit<'_>> =
         session.modules.iter().map(|m| m.unit()).collect();
@@ -71,8 +65,7 @@ fn program(sources: &[(&str, &str)]) -> Session {
     Session::from_modules(modules, 0).unwrap()
 }
 
-/// The compiler's work for one program, which is deterministic where a duration
-/// is not.
+/// Deterministic where a duration is not.
 fn work(source: &str) -> u64 {
     let request = CompilerRequest::new(CompilerProfile::default());
     let opened = Session::from_buffer_with_request(&request, "main.wzi", source).unwrap();
@@ -84,8 +77,7 @@ fn work(source: &str) -> u64 {
     request.usage().work
 }
 
-/// Linear work adds the same amount over each 35 levels; super-linear work adds
-/// more over the second stretch than over the first.
+/// Linear work adds the same amount over each 35 levels; super-linear work adds more over the second stretch.
 fn grows_linearly(work_at: impl Fn(usize) -> u64) {
     let (small, middle, large) = (work_at(10), work_at(45), work_at(80));
     assert!(
@@ -104,7 +96,6 @@ fn a_name_carries_several_functions() {
 
 #[test]
 fn two_that_one_argument_could_match_are_still_an_error() {
-    // Identical first parameters.
     assert_eq!(
         codes(include_str!(
             "fixtures/embedded/programs/overloads/two_that_one_argument_could_match_are_still_an_error-01.wzi"
@@ -118,7 +109,6 @@ fn two_that_one_argument_could_match_are_still_an_error() {
         )),
         vec!["duplicate-name"]
     );
-    // Nothing to tell them apart by.
     assert_eq!(
         codes(include_str!(
             "fixtures/embedded/programs/overloads/two_that_one_argument_could_match_are_still_an_error-03.wzi"
@@ -156,8 +146,7 @@ fn the_error_names_the_other_one_and_why() {
 
 #[test]
 fn a_resource_per_module_is_no_longer_one_resource_per_module() {
-    // `close` is the name of a resource's cleanup, so one name per module was
-    // one *resource* per module ([ADR-0028] needs `std.fs` to have both).
+    // `std.fs` needs two resources in one module ([ADR-0028]), and `close` is the name of a resource's cleanup.
     let source = include_str!(
         "fixtures/embedded/programs/overloads/a_resource_per_module_is_no_longer_one_resource_per_module-01.wzi"
     );
@@ -166,10 +155,6 @@ fn a_resource_per_module_is_no_longer_one_resource_per_module() {
 
 #[test]
 fn map_is_one_name_on_two_containers() {
-    // `Option.map` was a builtin and `List.map` a prelude function, kept on
-    // two shelves because a prelude function could not overload. It can now,
-    // so `Option.map` moved into the prelude and the last builtin that called
-    // back into Wizzy is gone.
     let source = include_str!(
         "fixtures/embedded/programs/overloads/map_is_one_name_on_two_containers-01.wzi"
     );
@@ -178,11 +163,7 @@ fn map_is_one_name_on_two_containers() {
 
 #[test]
 fn a_pub_clause_may_reserve_headroom() {
-    // A `pub` clause is a promise about what a function may ever do, and
-    // widening one is a major version ([ADR-0034]), so reserving headroom is
-    // deliberate, and reporting it would be reporting the deliberate act. An
-    // audit found the alternative (a warning) fought two other mechanisms:
-    // `wzi fix` narrowed the clause back, and `--deny-warnings` failed CI.
+    // A `pub` clause is a promise, and widening one is a major version ([ADR-0034]), so reserving headroom is deliberate.
     use wizc::diagnostics::Severity;
     let public = session(include_str!(
         "fixtures/embedded/programs/overloads/a_pub_clause_may_reserve_headroom-01.wzi"
@@ -214,8 +195,7 @@ fn a_pub_clause_may_reserve_headroom() {
 
 #[test]
 fn a_reserved_word_says_what_it_is_reserved_for() {
-    // "Reserved for a future version" is a dead end. A word held for a decided
-    // feature names the feature and the ADR that decided it.
+    // A word held for a decided feature names the feature and the ADR that decided it.
     for (word, expected) in [
         ("query", "ADR-0035"),
         ("fip", "ADR-0032"),
@@ -239,10 +219,7 @@ fn a_reserved_word_says_what_it_is_reserved_for() {
     }
 }
 
-/// A function written beside its type is callable on that type from anywhere
-/// ([ADR-0092]). Candidacy follows the receiver's type rather than the import
-/// list, so this module shadows, `pub` still gates, and no import can change
-/// what an existing dot-call means.
+/// Candidacy follows the receiver's type, not the import list ([ADR-0092]), so no import can change what an existing dot-call means.
 #[test]
 fn a_dot_call_reaches_the_types_home_module() {
     let session = program(&[
@@ -267,8 +244,7 @@ fn a_dot_call_reaches_the_types_home_module() {
     ]);
     let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{found:?}");
-    // `b.area()` is the home module's; `c.area()` is this module's, which
-    // shadows the home module's for that type alone.
+    // `b.area()` is the home module's; `c.area()` is this module's, which shadows it for that type alone.
     assert_eq!(run(&session), "9\n999 6\nsquare 2 kind\n");
 }
 
@@ -283,13 +259,11 @@ fn a_shadowed_tier_answers_a_call_the_winner_cannot_take() {
     )]);
     let found = session.diagnostics().unwrap();
     assert!(found.is_empty(), "{found:?}");
-    // `xs.get(0, 0)` and `get(xs, 5, -1)` are the local one; `xs.get(i)` inside it
-    // and `get(xs, 0, fallback)` reach past it to the prelude and back again.
+    // `xs.get(0, 0)` and `get(xs, 5, -1)` are the local one; `xs.get(i)` and `get(xs, 0, fallback)` reach past it to the prelude.
     assert_eq!(run(&session), "7 -1 7\n");
     assert_eq!(run_tree(&session), "7 -1 7\n");
 }
 
-/// The same fall-through across a home module, in both spellings.
 #[test]
 fn a_shadowed_home_module_function_answers_the_arity_it_declared() {
     let session = program(&[
@@ -311,7 +285,6 @@ fn a_shadowed_home_module_function_answers_the_arity_it_declared() {
     assert_eq!(run(&session), "6 3\n");
 }
 
-/// A local rejected for a missing bound still owns the name; nothing falls through.
 #[test]
 fn a_bound_rejected_local_still_shadows() {
     let session = program(&[(
@@ -354,9 +327,7 @@ fn a_private_function_does_not_leave_its_module_by_dot_call() {
 
 #[test]
 fn a_qualified_call_resolves_inside_the_module_it_names() {
-    // An adversarial audit found `m.f(x)` resolving among the *caller's*
-    // candidates once `f` was overloaded, so a private local function, a
-    // builtin, or the prelude could silently answer for the module named.
+    // `m.f(x)` resolves among `m`'s candidates, never a private local, a builtin or the prelude of the caller.
     let session = program(&[
         (
             "main",
@@ -424,9 +395,7 @@ fn a_qualified_overload_needs_a_resolved_first_argument() {
 
 #[test]
 fn a_module_with_two_resources_can_have_both_consumed_from_outside() {
-    // The use case ADR-0037 §2 exists for: `std.fs` needs a `FileHandle` and a
-    // `Dir`. UFCS is module-local, so `fs.close(h)` is the only way a consumer
-    // ends one, and it was the path the qualified-call bug broke.
+    // `std.fs` needs a `FileHandle` and a `Dir` (ADR-0037 §2); UFCS is module-local, so `fs.close(h)` is the only way a consumer ends one.
     let session = program(&[
         (
             "main",
@@ -448,9 +417,7 @@ fn a_module_with_two_resources_can_have_both_consumed_from_outside() {
 
 #[test]
 fn main_is_the_entry_point_so_there_is_one() {
-    // Two `main`s with disjoint first parameters passed the overlap test, and
-    // every consumer of `main` went through `sole_fn()`, so entry-point
-    // validation silently never ran and `wzi capabilities` reported nothing.
+    // Two `main`s with disjoint first parameters pass the overlap test; every consumer of `main` assumes one.
     assert_eq!(
         codes(include_str!(
             "fixtures/embedded/programs/overloads/main_is_the_entry_point_so_there_is_one-01.wzi"
@@ -461,8 +428,7 @@ fn main_is_the_entry_point_so_there_is_one() {
 
 #[test]
 fn a_type_parameter_is_one_variable_and_not_a_wildcard() {
-    // `overlaps` recursed position-wise, so `(T, T)` matched `(Int, String)`.
-    // No argument is both, so they are distinguishable and must be legal.
+    // `(T, T)` does not match `(Int, String)`: no argument is both, so they are distinguishable and legal.
     assert!(
         codes(
             include_str!("fixtures/embedded/programs/overloads/a_type_parameter_is_one_variable_and_not_a_wildcard-01.wzi")
@@ -478,7 +444,6 @@ fn a_type_parameter_is_one_variable_and_not_a_wildcard() {
             .is_empty(),
         "a function type is disjoint the same way"
     );
-    // And a parameter that really does match still clashes.
     assert_eq!(
         codes(include_str!(
             "fixtures/embedded/programs/overloads/a_type_parameter_is_one_variable_and_not_a_wildcard-04.wzi"
@@ -489,8 +454,7 @@ fn a_type_parameter_is_one_variable_and_not_a_wildcard() {
 
 #[test]
 fn a_type_parameter_is_named_the_way_it_was_written() {
-    // Design rule 3: a tool that says `T0` where the author wrote `Elem` is
-    // reading something the IR lost. That applies to every message.
+    // Design rule 3: a tool that says `T0` where the author wrote `Elem` is reading something the IR lost.
     let clash = session(include_str!(
         "fixtures/embedded/programs/overloads/a_type_parameter_is_named_the_way_it_was_written-01.wzi"
     ));
@@ -529,12 +493,7 @@ fn heap_receiver_arguments_share_one_variable() {
     );
 }
 
-/// A label is the parameter's real name, and may be written anywhere.
-///
-/// Resolution keys on the first *parameter*, and the argument filling it is
-/// not always the first one written. It used to refuse the call outright,
-/// which contradicted [spec/05](../../../docs/spec/05-functions.md): labels
-/// are the caller's choice, never a restriction.
+/// Resolution keys on the first *parameter*, and labels are the caller's choice ([spec/05](../../../docs/spec/05-functions.md)).
 #[test]
 fn a_labelled_first_argument_still_picks_an_overload() {
     let session = session(LABELLED);
@@ -553,19 +512,14 @@ fn a_label_that_names_no_first_parameter_is_reported() {
 
 #[test]
 fn an_overloaded_name_used_as_a_value_says_which_one_is_missing() {
-    // Genuinely ambiguous: a value is one function, and there is no argument
-    // to pick it by. The message used to call user functions built-in.
+    // Genuinely ambiguous: a value is one function, and there is no argument to pick it by.
     let found = codes(&format!(
         "{SHAPES}\nfn main() uses io {{\n    let f = describe\n    print(f(1))\n}}\n"
     ));
     assert!(found.contains(&"ambiguous-name"), "{found:?}");
 }
 
-/// One mistake inside an overloaded call is one diagnostic.
-///
-/// Resolving the name infers the first argument, and checking the call
-/// infers it again against the parameter it landed on. Both reported, so
-/// everything wrong in that argument was said twice.
+/// Resolving the name infers the first argument and checking the call infers it again; only one may report.
 #[test]
 fn a_mistake_inside_an_overloaded_argument_is_reported_once() {
     let found = codes(&format!(
@@ -578,12 +532,7 @@ fn main() uses io {{
     assert_eq!(found, vec!["type-mismatch"]);
 }
 
-/// The same call means the same thing however its labels are ordered.
-///
-/// A label may be written anywhere ([spec/05](../../../docs/spec/05-functions.md)),
-/// so `f(a: 1, b: true)` and `f(b: true, a: 1)` are one call. Taking the
-/// first label in source order made them two different functions, quietly,
-/// with no diagnostic, on a program that checked clean.
+/// `f(a: 1, b: true)` and `f(b: true, a: 1)` are one call ([spec/05](../../../docs/spec/05-functions.md)).
 #[test]
 fn labels_that_name_two_candidates_first_are_ambiguous() {
     let found = codes(include_str!(
@@ -592,12 +541,7 @@ fn labels_that_name_two_candidates_first_are_ambiguous() {
     assert_eq!(found, vec!["ambiguous-call", "ambiguous-call"]);
 }
 
-/// Every argument is checked, whichever one the labels picked.
-///
-/// The cleanup loop skipped `args[0]` on the assumption it was the one
-/// already inferred. A label can pick a later one, and then `args[0]` was
-/// never looked at: an undefined name in it was reported or not depending on
-/// the order the labels were written in.
+/// A label can pick a later argument, so `args[0]` is not always the one already inferred.
 #[test]
 fn an_argument_a_label_did_not_pick_is_still_checked() {
     let found = codes(include_str!(
@@ -606,12 +550,7 @@ fn an_argument_a_label_did_not_pick_is_still_checked() {
     assert!(found.contains(&"unknown-name"), "{found:?}");
 }
 
-/// What the resolution probe found is not kept, in any of the places the
-/// checker keeps things.
-///
-/// Rolling back only the diagnostics left the lists that are read at the end:
-/// a `???` inside an overloaded call's first argument was answered twice, and
-/// so was a value with no text form.
+/// Neither the diagnostics nor the lists read at the end keep what the probe found.
 #[test]
 fn a_probe_leaves_nothing_behind() {
     let hole = codes(&format!(
@@ -842,8 +781,7 @@ fn an_inout_ufcs_receiver_must_be_a_mutable_exclusive_place() {
     assert_eq!(run(&immutable), "4\n");
     assert_eq!(run_tree(&immutable), "4\n");
 
-    // Arguments are evaluated before exclusive access begins, so an argument
-    // that reads the receiver no longer rules the `inout` candidate out.
+    // Arguments are evaluated before exclusive access begins, so one that reads the receiver leaves the `inout` candidate viable.
     let both = session(include_str!(
         "fixtures/embedded/programs/overloads/an_argument_that_reads_the_receiver_leaves_both_candidates_viable-01.wzi"
     ));

@@ -1,65 +1,31 @@
-//! The generated-corpus harness ([ADR-0041](../../../docs/decisions/0041-evidence-source.md)).
-//!
-//! Every "revisit if" in the corpus asks for the same evidence: *a program that
-//! should work and does not*. Nothing produces it. The acceptance corpus is
-//! seventeen programs written by the language's own designers as design tests,
-//! and adoption is deliberately not the success metric, so the condition that
-//! reopens a decision can never fire, and a design error that would surface in
-//! the hundredth program cannot surface in seventeen written to demonstrate the
-//! design.
-//!
-//! This is where that evidence comes from. Agents write Wizzy against the spec,
-//! the compiler's queries and its diagnostics: the situation a new user is in,
-//! and *not* the situation of someone with the examples in front of them. This
-//! file is the other half: it runs what comes back through the whole toolchain
-//! on both backends, and sorts what fails.
-//!
-//! It is deliberately not a `wzi` command. Generation needs an agent, which a
-//! compiler is not, and this half needs no user.
-//!
-//! ## The population
-//!
-//! Programs live in `generated/programs/*.wzi`, which is **not checked in**:
-//! it is a stress population, not an acceptance corpus, and a program that
-//! exposes a real defect graduates into `examples/` individually with a human
-//! reason attached ([ADR-0016](../../../docs/decisions/0016-corpus-split-and-gates.md)).
-//! With no population present every test here passes and says so: the harness
-//! is the instrument, and an instrument with nothing to measure is not a
-//! failure.
+//! The generated-corpus harness ([ADR-0041](../../../docs/decisions/0041-evidence-source.md)): every program through the toolchain on both backends, sorted by what fails.
+//! `generated/programs/*.wzi` is not checked in, so with no population every test here passes and says so ([ADR-0016](../../../docs/decisions/0016-corpus-split-and-gates.md)).
 
 use std::path::{Path, PathBuf};
 
 use wizc::project::{self, ModuleData};
 use wizc::{fmt, interp, vm};
 
-/// What running one program through the toolchain found.
 #[derive(PartialEq, Eq, Debug)]
 enum Verdict {
-    /// Checks, formats, runs, and both backends agree.
     Passes,
-    /// The compiler crashed. Always a compiler bug: bucket 1.
+    /// Always a compiler bug: bucket 1.
     Crashed(String),
-    /// The two backends printed different things. Bucket 1.
-    BackendsDisagree { vm: String, tree_walk: String },
+    /// Bucket 1.
+    BackendsDisagree {
+        vm: String,
+        tree_walk: String,
+    },
     /// `wzi fmt` refused its own output, or was not idempotent. Bucket 1.
     FormatterBug(String),
-    /// The compiler rejected it. Bucket 2 or 3, and which one is a judgement:
-    /// the codes are recorded so that a pattern across many programs is
-    /// visible, because one rejection is a user error and forty of the same
-    /// code is a finding about the language.
+    /// Bucket 2 or 3, a judgement: one rejection is a user error and forty of one code is a finding about the language.
     Rejected(Vec<String>),
-    /// It ran and panicked. Usually the program's own fault; recorded because
-    /// a panic the diagnostics could have prevented is bucket 2.
+    /// Usually the program's fault; recorded because a panic the diagnostics could have prevented is bucket 2.
     Panicked(String),
 }
 
 impl Verdict {
-    /// Whether this is a defect in the toolchain rather than in the program.
-    ///
-    /// The three buckets ADR-0041 asks for are a compiler bug, a diagnostic
-    /// that did not teach, and *the language made this hard to say*. Only the
-    /// first is mechanically decidable, and this is that decision; the other
-    /// two need a reader, which is why `Rejected` carries its codes.
+    /// Only bucket 1 of ADR-0041's three is mechanically decidable, and this is that decision; the other two need a reader.
     fn is_compiler_bug(&self) -> bool {
         matches!(
             self,
@@ -82,7 +48,6 @@ fn population() -> Vec<PathBuf> {
     out
 }
 
-/// What a caught panic said, as far as it can be recovered.
 fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload
         .downcast_ref::<String>()
@@ -102,10 +67,8 @@ fn units(modules: &[ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
     modules.iter().map(|m| m.unit()).collect()
 }
 
-/// One program, through everything.
 fn judge(source: &str) -> Verdict {
-    // The formatter first: it is the only stage whose failure is always the
-    // toolchain's, because it is the compiler reading what the compiler wrote.
+    // The formatter first: its failure is always the toolchain's, because it is the compiler reading what the compiler wrote.
     match fmt::format(source) {
         Ok(once) => match fmt::format(&once) {
             Ok(twice) if twice != once => {
@@ -182,10 +145,7 @@ fn judge(source: &str) -> Verdict {
         Err(payload) => return Verdict::Crashed(panic_message(payload.as_ref())),
     };
 
-    // Green threads are the VM's alone, and the tree-walker says so rather
-    // than pretending: a program it refuses on those grounds is not a
-    // divergence, and treating it as one would have the harness cry wolf on
-    // every concurrent program forever.
+    // Green threads are the VM's alone, so a program the tree-walker refuses on those grounds is not a divergence.
     let refused = |result: &Result<(), String>| matches!(result, Err(message) if message.contains(interp::VM_ONLY));
     if refused(&tw_result) {
         return match vm_result {
@@ -194,9 +154,6 @@ fn judge(source: &str) -> Verdict {
         };
     }
 
-    // The differential gate, on a population nobody curated. A program that
-    // runs on one backend and not the other is the clearest kind of finding
-    // there is: the two are supposed to be the same language.
     if vm_out != tw_out {
         return Verdict::BackendsDisagree {
             vm: vm_out,
@@ -221,8 +178,7 @@ fn judge(source: &str) -> Verdict {
 fn the_generated_population_is_triaged() {
     let programs = population();
     if programs.is_empty() {
-        // Nothing to measure. See this file's header: the population is not
-        // checked in, and its absence is not a failure.
+        // Nothing to measure: the population is not checked in, and its absence is not a failure.
         return;
     }
 
@@ -250,9 +206,7 @@ fn the_generated_population_is_triaged() {
         }
     }
 
-    // Bucket 1 fails the build. A crash, a backend divergence or a formatter
-    // that will not read its own output is a defect in the toolchain whatever
-    // the program was trying to say.
+    // Bucket 1 fails the build: a defect in the toolchain whatever the program was trying to say.
     assert!(
         bugs.is_empty(),
         "{} of {} generated programs found a compiler bug:\n{}",
@@ -261,10 +215,7 @@ fn the_generated_population_is_triaged() {
         bugs.join("\n")
     );
 
-    // Buckets 2 and 3 do not fail the build: they are evidence, and which
-    // bucket a rejection belongs in is a judgement a reader makes. What the
-    // harness owes is the pattern: forty programs rejected for one code is a
-    // finding about the language, and one is a user error.
+    // Buckets 2 and 3 do not fail the build: which bucket a rejection belongs in is a reader's judgement.
     eprintln!(
         "generated corpus: {passing} of {} pass, {} rejected",
         programs.len(),
@@ -275,11 +226,7 @@ fn the_generated_population_is_triaged() {
     }
 }
 
-/// The harness itself works, whether or not a population is present.
-///
-/// Without this, an empty `generated/` would make every run green and nothing
-/// would ever have been tested, which is the failure mode the instrument
-/// exists to avoid.
+/// Without this, an empty `generated/` would make every run green and nothing would ever have been tested.
 #[test]
 fn the_harness_sorts_what_it_is_given() {
     assert_eq!(
@@ -289,7 +236,6 @@ fn the_harness_sorts_what_it_is_given() {
         Verdict::Passes
     );
 
-    // Rejected, with the code that says why.
     assert_eq!(
         judge(include_str!(
             "fixtures/embedded/programs/generated/the_harness_sorts_what_it_is_given-02.wzi"
@@ -297,8 +243,7 @@ fn the_harness_sorts_what_it_is_given() {
         Verdict::Rejected(vec!["type-mismatch".to_string()])
     );
 
-    // A program that runs and panics is the program's business, not the
-    // toolchain's.
+    // A program that runs and panics is the program's business, not the toolchain's.
     assert!(matches!(
         judge(include_str!(
             "fixtures/embedded/programs/generated/the_harness_sorts_what_it_is_given-03.wzi"
@@ -306,7 +251,6 @@ fn the_harness_sorts_what_it_is_given() {
         Verdict::Passes | Verdict::Panicked(_)
     ));
 
-    // And a syntax error is a rejection, not a formatter bug.
     assert!(matches!(
         judge(include_str!(
             "fixtures/embedded/syntax-errors/generated/the_harness_sorts_what_it_is_given-04.wzi"

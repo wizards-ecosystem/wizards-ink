@@ -5,8 +5,7 @@ use wizc::interp;
 use wizc::project;
 use wizc::vm;
 
-/// Bit patterns a format can carry: quiet and signalling NaNs with payloads
-/// and either sign, both infinities and zeros, a subnormal, and plain numbers.
+/// Quiet and signalling NaNs with payloads and either sign, both infinities and zeros, a subnormal, and plain numbers.
 const SINGLES: [u32; 10] = [
     0x7fc0_0001,
     0xffc0_1234,
@@ -183,8 +182,6 @@ fn sqrt_of_a_negative_float_traps_on_both_backends() {
     );
 }
 
-/// Transport is not arithmetic: assignment, a list, a struct field, a map
-/// value, a parameter and a result keep every bit, NaN payloads included.
 #[test]
 fn raw_float_transport_keeps_every_bit_on_every_backend() {
     let source = include_str!("fixtures/embedded/templates/float/raw_transport-01.wzi")
@@ -196,8 +193,7 @@ fn raw_float_transport_keeps_every_bit_on_every_backend() {
     backends::assert_everywhere(&source, &expected, None);
 }
 
-/// Arithmetic is IEEE 754 in the value's own width, and a NaN result is the
-/// positive quiet NaN whatever the operands carried ([ADR-0157]).
+/// A NaN result is the positive quiet NaN whatever the operands carried ([ADR-0157]).
 #[test]
 fn raw_float_arithmetic_canonicalizes_nan_on_every_backend() {
     let source = include_str!("fixtures/embedded/templates/float/raw_arithmetic-01.wzi")
@@ -255,8 +251,7 @@ fn raw_floats_show_their_bits_and_convert_to_float_only_when_finite() {
     );
 }
 
-/// `total_key` orders raw floats by IEEE 754 `totalOrder`, so a sort is
-/// defined even though the type has no `Ord`.
+/// `total_key` gives a sort its order because the type has no `Ord`.
 #[test]
 fn total_keys_sort_raw_floats_in_ieee_total_order() {
     let mut expected = String::new();
@@ -285,8 +280,7 @@ fn total_keys_sort_raw_floats_in_ieee_total_order() {
     );
 }
 
-/// Raw float arithmetic is complete native code whose bits are the host's,
-/// with the canonical NaN on every NaN result.
+/// Native code's bits are the host's, with the canonical NaN on every NaN result.
 #[cfg(not(target_family = "wasm"))]
 #[test]
 fn raw_float_arithmetic_is_native_with_the_hosts_bits() {

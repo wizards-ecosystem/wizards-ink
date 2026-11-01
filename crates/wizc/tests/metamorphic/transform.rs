@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 
 use crate::generated::{Choices, Code, Part, Piece, Ty, assemble, fill, leaf, print_any};
 
-/// One rewrite of one program, with positions into its pieces.
 #[derive(Clone, Debug)]
 pub(crate) enum Target {
     Rename {
@@ -41,8 +40,7 @@ impl Target {
         }
     }
 
-    /// The same rewrite of the pieces a shrinker kept, which were at `kept` in
-    /// the program it was chosen for.
+    /// The same rewrite of the pieces a shrinker kept, which were at `kept` in the program it was chosen for.
     pub(crate) fn after_shrinking(&self, kept: &[usize]) -> Option<Self> {
         let position = |at: usize| kept.iter().position(|&original| original == at);
         Some(match self {
@@ -67,9 +65,7 @@ impl Target {
     }
 }
 
-/// `stem` and the first number that makes a name the program does not
-/// contain anywhere and `taken` does not hold, so it can neither capture a
-/// read nor be captured.
+/// A name the program does not contain anywhere and `taken` does not hold, so it can neither capture a read nor be captured.
 fn fresh(pieces: &[Piece], stem: &str, taken: &[String]) -> String {
     let program = assemble(pieces);
     (0..)
@@ -82,7 +78,6 @@ fn statements(pieces: &[Piece]) -> Vec<usize> {
     (0..pieces.len()).filter(|&at| !pieces[at].item).collect()
 }
 
-/// The bindings of `main` the statements before `at` declare.
 fn bound_before(pieces: &[Piece], at: usize) -> Vec<(String, Ty)> {
     pieces[..at]
         .iter()
@@ -108,9 +103,7 @@ pub(crate) fn choose_rename(pieces: &[Piece], rng: &mut impl Choices) -> Option<
     })
 }
 
-/// Every recorded occurrence of `from` becomes `to`, which the program does
-/// not contain: each binding keeps exactly its own reads, so the program is
-/// the same up to the names it chose.
+/// `to` is a name the program does not contain, so each binding keeps exactly its own reads.
 pub(crate) fn rename(pieces: &[Piece], from: &str, to: &str) -> Option<Vec<Piece>> {
     let named = pieces
         .iter()
@@ -159,11 +152,7 @@ fn reads_any(piece: &Piece, binds: &[(String, Ty)]) -> bool {
         .any(|read| binds.iter().any(|(name, _)| name == read))
 }
 
-/// Whether `first`, which comes before `second`, may trade places with it:
-/// two functions always, since declaration order means nothing; two
-/// statements when the second reads nothing the first declares and at most
-/// one of them prints or may trap. No statement writes a binding another
-/// declares, so that is every dependency between them.
+/// Two functions always; two statements when the second reads nothing the first declares and at most one prints or may trap, since no statement writes another's binding.
 fn independent(first: &Piece, second: &Piece) -> bool {
     match (first.item, second.item) {
         (true, true) => true,
@@ -174,7 +163,6 @@ fn independent(first: &Piece, second: &Piece) -> bool {
     }
 }
 
-/// The next piece of the same kind after `at`: the one it trades places with.
 fn next_of_kind(pieces: &[Piece], at: usize) -> Option<usize> {
     (at + 1..pieces.len()).find(|&next| pieces[next].item == pieces[at].item)
 }
@@ -203,7 +191,6 @@ pub(crate) fn reorder(pieces: &[Piece], first: usize, second: usize) -> Option<V
     Some(out)
 }
 
-/// How many times the pieces other than the one at `at` read `name`.
 fn reads(pieces: &[Piece], name: &str, at: usize) -> usize {
     pieces
         .iter()
@@ -213,12 +200,7 @@ fn reads(pieces: &[Piece], name: &str, at: usize) -> usize {
         .sum()
 }
 
-/// The binding a `let` at `at` declares, when inlining it preserves meaning:
-/// its value cannot trap, print or suspend, so running it once where it is
-/// bound or any number of times where it is read is unobservable; exactly
-/// one read of it exists; and the bindings its value reads are the same
-/// bindings at that read, since no statement writes a binding another
-/// declares and no generated binding shares a name with one of `main`.
+/// Sound because the value cannot trap, print or suspend, one read exists, and no statement writes a binding another declares or shares a name with one of `main`.
 fn inlinable(pieces: &[Piece], at: usize) -> Option<&str> {
     let piece = &pieces[at];
     let value = piece.value.as_ref()?;
@@ -254,8 +236,7 @@ pub(crate) fn inline(pieces: &[Piece], name: &str) -> Option<Vec<Piece>> {
     Some(out)
 }
 
-/// `code` with every read of `name` replaced by `value` in parentheses, which
-/// is an expression wherever a name is one.
+/// In parentheses, which is an expression wherever a name is one.
 fn substitute(code: &Code, name: &str, value: &Code) -> Code {
     let mut out = Code {
         parts: Vec::new(),
@@ -289,7 +270,6 @@ pub(crate) fn choose_extract(pieces: &[Piece], rng: &mut impl Choices) -> Option
     })
 }
 
-/// Codes separated by commas.
 fn list(codes: Vec<Code>) -> Code {
     let mut out = Code::default();
     for (at, code) in codes.into_iter().enumerate() {
@@ -301,12 +281,7 @@ fn list(codes: Vec<Code>) -> Code {
     out
 }
 
-/// A run of consecutive statements moved into a new function and replaced by
-/// a call. The bindings of `main` the run reads become parameters of the same
-/// names, passed by value; each binding the run declares that a later
-/// statement reads is written back through an `inout` parameter into a `var`
-/// the caller declares first, with a value nothing reads. The function says
-/// `uses io` exactly when the run prints, as the checker requires.
+/// Read bindings become by-value parameters; a declared binding a later statement reads writes back through `inout` into a `var` the caller declares first; `uses io` exactly when the run prints.
 pub(crate) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
     let statements = statements(pieces);
     let start = statements.iter().position(|at| Some(at) == run.first())?;
@@ -431,9 +406,7 @@ pub(crate) fn choose_dead_branch(pieces: &[Piece], rng: &mut impl Choices) -> Op
     Some(Target::DeadBranch { at, body, reads })
 }
 
-/// `if false` holding `body`, before the piece at `at`: a branch no run takes,
-/// whose body checks because every binding of `main` it reads is declared
-/// before it.
+/// A branch no run takes, whose body checks because every binding of `main` it reads is declared before it.
 pub(crate) fn dead_branch(
     pieces: &[Piece],
     at: usize,
@@ -472,7 +445,6 @@ mod tests {
     use super::*;
     use crate::generated::{ANY, Rng, SEEDS, program};
 
-    /// The programs the backend differential runs.
     fn corpus() -> Vec<Vec<Piece>> {
         let mut out = Vec::new();
         for &seed in SEEDS {
@@ -507,8 +479,7 @@ mod tests {
                     declared.push(name.clone());
                 }
             }
-            // A one-letter name is also a letter of other words, so only longer
-            // names can be looked for in the text around them.
+            // A one-letter name is also a letter of other words, so only longer names can be looked for in the text around them.
             let names: BTreeSet<&str> = pieces
                 .iter()
                 .flat_map(|piece| piece.code.names())
