@@ -421,6 +421,7 @@ fn an_ill_formed_directory_name_fails_only_at_its_first_source() {
         .unwrap()
         .any(|entry| entry.unwrap().file_name() == name)
     {
+        eprintln!("skipped: this filesystem respells an ill-formed directory name");
         return;
     }
     fs::write(fixture.path.join("kept.wzi"), "kept").unwrap();
