@@ -4,7 +4,7 @@ use crate::check::types::{EnumId, StructId, Ty};
 use crate::numeric::Exact;
 use crate::span::Span;
 use crate::vm::code::{
-    Decomposition, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Reg, Root,
+    Decomposition, Mode as OperandMode, Op, Operand, OwnershipClass, Place, Reg, Root, local_place,
 };
 
 use super::{Compiler, moved_or_copied, scalar_type};
@@ -119,13 +119,7 @@ impl<'checked> Compiler<'checked> {
         let discarded = self.ast(self.module()).pat(pat).span;
         let end = self.here() as usize;
         for pc in start..end {
-            if let Op::Store(
-                Place {
-                    root: Root::Local(reg),
-                    path: 0,
-                },
-                source,
-            ) = self.current_frame().code[pc]
+            if let Op::Store(local_place!(reg), source) = self.current_frame().code[pc]
                 && source.place
                     != (Place {
                         root: Root::Local(reg),

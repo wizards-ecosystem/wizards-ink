@@ -5,6 +5,7 @@ use crate::span::Span;
 use crate::vm::code::{
     Callee, CleanupPlan, FailureProbe, FailureProbePhase, FailureSiteId, FailureSiteKind,
     Mode as OperandMode, Number, Op, Operand, OwnershipClass, Place, Reg, Root, ScalarType,
+    local_operand, local_place, operand,
 };
 
 use super::{Compiler, ScalarState, scalar_type};
@@ -35,21 +36,7 @@ impl Compiler<'_> {
         self.note_op_scalar_type(op, hinted_scalar);
         let ownership = self.op_ownership(op, assigned, scalar_result, span);
         if let Some(dst) = assigned {
-            if let Op::Store(
-                Place {
-                    root: Root::Local(_),
-                    path: 0,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    ..
-                },
-            ) = op
-            {
+            if let Op::Store(local_place!(_), local_operand!(src, _)) = op {
                 self.copy_ownership(dst, src);
             } else {
                 self.note_ownership(dst, ownership);
@@ -249,28 +236,7 @@ impl Compiler<'_> {
             | Op::None(..)
             | Op::Spawn(..)
             | Op::Call(_, Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => None,
-            Op::Assign(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    ..
-                },
-            )
-            | Op::Load(
-                _,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    ..
-                },
-            ) => self
+            Op::Assign(_, local_operand!(src, _)) | Op::Load(_, local_operand!(src, _)) => self
                 .frames
                 .last()
                 .and_then(|frame| frame.current_scalar_types.get(src as usize))
@@ -295,27 +261,13 @@ impl Compiler<'_> {
             Op::Numeric(dst, _, _, numeric) | Op::NumericUnary(dst, _, numeric) => {
                 self.note_scalar_type(dst, ScalarType::of(numeric.kind))
             }
-            Op::Assign(
-                dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
-            )
+            Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
             | Op::Load(
                 dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
-                },
+                local_operand!(
+                    src,
+                    OperandMode::Copy | OperandMode::Borrow | OperandMode::Move
+                ),
             ) => {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
@@ -324,32 +276,19 @@ impl Compiler<'_> {
             }
             Op::Load(
                 dst,
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Capture(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Borrow | OperandMode::Move,
-                },
+                operand!(
+                    Root::Capture(src),
+                    0,
+                    OperandMode::Copy | OperandMode::Borrow | OperandMode::Move
+                ),
             ) => {
                 let ownership = self.frame().captures[src as usize].ownership;
                 self.note_scalar_type(dst, hinted_scalar);
                 self.note_ownership(dst, ownership);
             }
             Op::Store(
-                Place {
-                    root: Root::Local(dst),
-                    path: 0,
-                },
-                Operand {
-                    place:
-                        Place {
-                            root: Root::Local(src),
-                            path: 0,
-                        },
-                    mode: OperandMode::Copy | OperandMode::Move,
-                },
+                local_place!(dst),
+                local_operand!(src, OperandMode::Copy | OperandMode::Move),
             ) => {
                 let scalar = self.is_scalar(src);
                 self.note_scalar(dst, scalar);
@@ -526,17 +465,7 @@ fn heap_write(op: Op) -> Option<Reg> {
         | Op::Closure(dst, _, _)
         | Op::Concat(dst, _, _)
         | Op::Format(dst, _, _)
-        | Op::Some(
-            dst,
-            Operand {
-                place:
-                    Place {
-                        root: Root::Local(_),
-                        path: 0,
-                    },
-                mode: OperandMode::Copy | OperandMode::Move,
-            },
-        )
+        | Op::Some(dst, local_operand!(_, OperandMode::Copy | OperandMode::Move))
         | Op::None(dst)
         | Op::Spawn(dst, _)
         | Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), _, _, _) => Some(dst),
