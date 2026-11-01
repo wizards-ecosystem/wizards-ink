@@ -243,7 +243,7 @@ impl RunOutcome {
         }
     }
 
-    fn failed(text: String) -> Self {
+    pub(super) fn failed(text: String) -> Self {
         Self {
             failure: Some(text),
             ..Self::exited(1)

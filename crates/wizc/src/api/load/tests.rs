@@ -37,7 +37,7 @@ fn cancel_second_temporary_analysis(
                 assert!(request.cancel_handle().cancel());
                 return Err(CompilerError::Cancelled);
             }
-            project::analyze_source(name, path, source)
+            project::analyze_source(name, path, source.to_owned())
         },
     )
 }
@@ -140,13 +140,7 @@ fn refused_loader_inputs_do_not_register_files_or_start_queries() {
         let request = CompilerRequest::new(limits.validate().unwrap());
         let mut inputs = DatabaseModules::new(check_role("a.wzi"));
         let error = inputs
-            .analyze(
-                &request,
-                "a",
-                "./a.wzi",
-                "\n".to_string(),
-                ModuleOrigin::Program,
-            )
+            .analyze(&request, "a", "./a.wzi", "\n", ModuleOrigin::Program)
             .expect_err("input admission refused");
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert!(inputs.files.is_empty());
@@ -156,13 +150,7 @@ fn refused_loader_inputs_do_not_register_files_or_start_queries() {
         let fresh = CompilerRequest::new(CompilerProfile::default());
         let mut inputs = DatabaseModules::new(check_role("a.wzi"));
         let module = inputs
-            .analyze(
-                &fresh,
-                "a",
-                "./a.wzi",
-                "\n".to_string(),
-                ModuleOrigin::Program,
-            )
+            .analyze(&fresh, "a", "./a.wzi", "\n", ModuleOrigin::Program)
             .unwrap();
         assert_eq!(inputs.files.len(), 1);
         assert_eq!(module.name, "a");
@@ -199,13 +187,7 @@ fn exact_loader_source_admission_allows_empty_and_one_byte_sources() {
         );
         let mut inputs = DatabaseModules::new(check_role("a.wzi"));
         let module = inputs
-            .analyze(
-                &request,
-                "a",
-                "a.wzi",
-                source.to_string(),
-                ModuleOrigin::Program,
-            )
+            .analyze(&request, "a", "a.wzi", source, ModuleOrigin::Program)
             .unwrap();
         assert_eq!(module.source, source);
         assert_eq!(request.control().usage().operation_source_bytes, bytes);

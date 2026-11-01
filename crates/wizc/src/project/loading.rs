@@ -27,7 +27,7 @@ use crate::compiler_control::materialize::next_len;
 use access::{AmbientSourceAccess, InvalidSource, SourceAccess};
 
 type ModuleAnalyzer<'load> =
-    dyn FnMut(&str, &str, String, ModuleOrigin) -> Result<ModuleData, CompilerError> + 'load;
+    dyn FnMut(&str, &str, &str, ModuleOrigin) -> Result<ModuleData, CompilerError> + 'load;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ModuleOrigin {
@@ -71,7 +71,7 @@ impl LoadedModules<'_, '_> {
         origin: ModuleOrigin,
     ) -> Result<ModuleData, CompilerError> {
         admit_module_data_owner(request)?;
-        (self.analyze)(name, path, source, origin)
+        (self.analyze)(name, path, &source, origin)
     }
 
     fn push(&mut self, request: &CompilerRequest, module: ModuleData) -> Result<(), CompilerError> {
@@ -563,10 +563,7 @@ pub(crate) fn load_program_confined_with_analyzer(
     lookup.load_program(entry, analyze)
 }
 
-pub fn charge_module_data_retirement_walk(
-    request: &CompilerRequest,
-    _module: &ModuleData,
-) -> Result<(), CompilerError> {
+pub fn charge_module_data_retirement_walk(request: &CompilerRequest) -> Result<(), CompilerError> {
     request.poll()?;
     request.work(MODULE_DATA_RETIREMENT_WORK)?;
     request.poll()

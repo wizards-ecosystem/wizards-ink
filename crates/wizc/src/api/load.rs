@@ -36,7 +36,7 @@ impl DatabaseModules {
         request: &CompilerRequest,
         name: &str,
         path: &str,
-        source: String,
+        source: &str,
         origin: ModuleOrigin,
     ) -> Result<ModuleData, CompilerError> {
         let meter = request.control();
@@ -49,10 +49,9 @@ impl DatabaseModules {
             db,
             name,
             path,
-            &source,
+            source,
             origin == ModuleOrigin::Standard,
         )?;
-        drop(source);
         self.files.push(module);
         request
             .analyze_for_role(db, module, &self.role)?
@@ -315,7 +314,7 @@ impl Session {
         request.poll()?;
         let mut inputs = DatabaseModules::new(role);
         let analyzed = {
-            let mut analyze = |name: &str, path: &str, source, origin| {
+            let mut analyze = |name: &str, path: &str, source: &str, origin| {
                 inputs.analyze(request, name, path, source, origin)
             };
             analyze_temporary_modules(request, modules, &mut analyze)?
@@ -349,7 +348,7 @@ impl Session {
         let role = project::check_path_role_with_request(request, root)?;
         let mut inputs = DatabaseModules::new(role);
         let loaded = {
-            let mut analyze = |name: &str, path: &str, source: String, origin: ModuleOrigin| {
+            let mut analyze = |name: &str, path: &str, source: &str, origin: ModuleOrigin| {
                 inputs.analyze(request, name, path, source, origin)
             };
             if recover_load {
@@ -483,14 +482,14 @@ fn assemble_buffer_with_analyzer(
 fn analyze_temporary_modules(
     request: &CompilerRequest,
     modules: Vec<ModuleData>,
-    analyze: &mut impl FnMut(&str, &str, String, ModuleOrigin) -> Result<ModuleData, CompilerError>,
+    analyze: &mut impl FnMut(&str, &str, &str, ModuleOrigin) -> Result<ModuleData, CompilerError>,
 ) -> Result<Vec<ModuleData>, CompilerError> {
     project::admit_module_data_collection_owner(request)?;
     let mut analyzed = Vec::new();
     let mut capacity = 0;
     let prepared = (|| -> Result<(), CompilerError> {
         request.reserve_vec(&mut analyzed, &mut capacity, modules.len())?;
-        for mut module in modules {
+        for module in modules {
             request.control().charge_work(1)?;
             let origin = if module.is_standard() {
                 ModuleOrigin::Standard
@@ -498,8 +497,7 @@ fn analyze_temporary_modules(
                 ModuleOrigin::Program
             };
             project::admit_module_data_owner(request)?;
-            let source = std::mem::take(&mut module.source);
-            let module = analyze(module.input_name(), &module.path, source, origin)?;
+            let module = analyze(module.input_name(), &module.path, &module.source, origin)?;
             request.control().charge_work(1)?;
             analyzed.push(module);
         }

@@ -233,7 +233,7 @@ fn cancel_second_virtual_analysis(
                 assert!(request.cancel_handle().cancel());
                 return Err(request.poll().unwrap_err());
             }
-            project::reanalyze_source(request, &db, &session.role, module, name, path, source)
+            project::reanalyze_source(request, &db, &session.role, module, name, path, &source)
         },
     )
 }

@@ -50,7 +50,7 @@ pub fn analyze_source_with_request(
             &role,
             name,
             path,
-            source,
+            &source,
             ModuleOrigin::Program,
         )
     })
@@ -88,12 +88,11 @@ pub(super) fn analyze(
     role: &AnalysisRole,
     name: &str,
     path: &str,
-    source: String,
+    source: &str,
     origin: ModuleOrigin,
 ) -> Result<ModuleData, CompilerError> {
     let standard = origin == ModuleOrigin::Standard;
-    let input = module_input(request, db, name, path, &source, standard)?;
-    drop(source);
+    let input = module_input(request, db, name, path, source, standard)?;
     analyze_input(request, db, role, input)
 }
 

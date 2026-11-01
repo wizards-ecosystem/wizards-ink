@@ -178,7 +178,7 @@ fn analyze(
 fn retire_module(request: &CompilerRequest, module: ModuleData) -> Result<(), CompilerError> {
     let retirement = request
         .poll()
-        .and_then(|()| project::charge_module_data_retirement_walk(request, &module));
+        .and_then(|()| project::charge_module_data_retirement_walk(request));
     drop(module);
     retirement
 }

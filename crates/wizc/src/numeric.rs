@@ -292,10 +292,6 @@ impl IntOp {
         }
     }
 
-    pub fn unary(self) -> bool {
-        matches!(self, Self::Neg | Self::Abs)
-    }
-
     /// The operation's answer, or `Ok(None)` when it has none; `Err` is a wrapping or saturating division by zero.
     pub fn apply(
         self,

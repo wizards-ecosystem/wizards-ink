@@ -298,7 +298,7 @@ pub(super) fn reanalyze_source(
     module: &ModuleData,
     name: &str,
     path: &str,
-    source: String,
+    source: &str,
 ) -> Result<ModuleData, CompilerError> {
     db.with_database(|db| {
         if module.is_standard() {

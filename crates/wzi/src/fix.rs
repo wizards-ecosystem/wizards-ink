@@ -333,7 +333,7 @@ fn apply_workspace_change(
         project::admit_module_data_owner(request)?;
         let next =
             project::analyze_source_with_request(request, db, &module.name, &module.path, source)?;
-        project::charge_module_data_retirement_walk(request, &modules[index])?;
+        project::charge_module_data_retirement_walk(request)?;
         modules[index] = next;
     }
     for rename in &change.renames {
@@ -354,7 +354,7 @@ fn apply_workspace_change(
             project::analyze_source_with_request(request, db, &name, &rename.new_file, source)?;
         charge_owned_text_retirement_walk(request, &name)?;
         drop(name);
-        project::charge_module_data_retirement_walk(request, &modules[index])?;
+        project::charge_module_data_retirement_walk(request)?;
         modules[index] = next;
     }
     Ok(())

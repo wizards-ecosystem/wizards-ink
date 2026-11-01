@@ -61,16 +61,13 @@ impl Vm<'_> {
     }
 
     pub(super) fn raise_boxed(&self, module: ModuleId, span: Span, message: String) -> Box<Panic> {
-        Box::new(Panic {
+        Box::new(Panic::new(
             message,
+            FailureCause::Panic,
             module,
             span,
-            stack: self.stack.as_ref().clone(),
-            suppressed: Vec::new(),
-            unwind_module: module,
-            unwind_span: span,
-            cause: FailureCause::Panic,
-        })
+            self.stack.as_ref().clone(),
+        ))
     }
 
     pub(super) fn deadlock(&self, site: Site) -> Box<Panic> {

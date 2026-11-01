@@ -85,12 +85,12 @@ pub fn run_main_on(
 ) -> crate::interp::RunOutcome {
     if let Err(error) = crate::interp::validate_execution(checked, units) {
         driver.finish();
-        return launch_failure(format!("error: {error}"));
+        return crate::interp::RunOutcome::failed(format!("error: {error}"));
     }
     let entry = checked.entry;
     let Some(main) = checked.main_entry() else {
         driver.finish();
-        return launch_failure(format!(
+        return crate::interp::RunOutcome::failed(format!(
             "error: `{}` has no `fn main()`",
             units[entry.0 as usize - crate::check::world::STD_MODULES].path
         ));
@@ -108,7 +108,7 @@ pub fn run_main_on(
             }
             Err(error) => {
                 driver.finish();
-                return launch_failure(format!("error: {error}"));
+                return crate::interp::RunOutcome::failed(format!("error: {error}"));
             }
         },
     };
@@ -129,18 +129,8 @@ pub fn run_main_on(
                 crate::interp::ExecutionError::Configuration(error) => {
                     crate::interp::RunOutcome::configuration_refusal(error)
                 }
-                error => launch_failure(format!("error: {error}")),
+                error => crate::interp::RunOutcome::failed(format!("error: {error}")),
             }
         }
-    }
-}
-
-fn launch_failure(failure: String) -> crate::interp::RunOutcome {
-    crate::interp::RunOutcome {
-        code: 1,
-        entry_error: None,
-        failure_detail: None,
-        configuration_error: None,
-        failure: Some(failure),
     }
 }

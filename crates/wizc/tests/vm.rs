@@ -2397,6 +2397,12 @@ fn a_write_through_an_equal_map_key_stores_that_key() {
     let (walked, vm) = both(main_module(missing), vec!["main.wzi".to_string()]);
     assert!(walked.1.contains("no value for this key"), "{walked:?}");
     assert_eq!(vm, walked, "the backends disagree");
+    let out_of_bounds = include_str!(
+        "fixtures/embedded/programs/vm/a_write_through_an_equal_map_key_stores_that_key-03.wzi"
+    );
+    let (walked, vm) = both(main_module(out_of_bounds), vec!["main.wzi".to_string()]);
+    assert!(walked.1.contains("out of bounds"), "{walked:?}");
+    assert_eq!(vm, walked, "the backends disagree");
 }
 
 /// `n == 0` is an ordinary length, while two slice bounds are positions the author picked in one sequence.

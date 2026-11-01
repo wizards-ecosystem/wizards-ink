@@ -129,7 +129,7 @@ fn cancel_second_probe_analysis(
                 module,
                 &module.name,
                 &module.path,
-                source,
+                &source,
             )
         },
     )

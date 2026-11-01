@@ -484,7 +484,9 @@ operator works on `Result`; failure handling belongs to `try`
   if that cleanup fails, the still-pending map is closed before the failure propagates.
   `m[k]` returns `V?`; `m[k] = v` inserts/updates (map must be `var`). A present entry
   is also a place, so `m[k].push(v)` updates it in place and panics when the key is
-  absent; `m.insert_if_absent(k, v)` stores `v` only when `k` is absent and leaves a
+  absent. A write through a key equal to a stored one, directly or through a place such
+  as `m[k].v = x`, stores the written key and retains the entry's insertion position,
+  as a later equal key does in a literal. `m.insert_if_absent(k, v)` stores `v` only when `k` is absent and leaves a
   present entry untouched, so a grouped update is `groups.insert_if_absent(key, [])`
   followed by `groups[key].push(word)`. It requires `V: Copy`, because a present key
   would otherwise abandon the unused `v`. Core

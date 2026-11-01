@@ -1,0 +1,12 @@
+fn first() -> Map<Int, Int> {
+    [1: 1, 2: 2]
+}
+
+fn second() -> Map<Int, Int> {
+    [2: 2, 1: 1]
+}
+
+fn main() {
+    var nested: Map<Map<Int, Int>, List<Int>> = [first(): [0]]
+    nested[second()][9] = 5
+}

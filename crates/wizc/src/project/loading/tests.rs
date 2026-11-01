@@ -160,14 +160,14 @@ fn partial_module_load(
         present: false,
         visited: std::cell::Cell::new(0),
     };
-    let mut analyze = |name: &str, path: &str, source: String, _origin: ModuleOrigin| {
+    let mut analyze = |name: &str, path: &str, source: &str, _origin: ModuleOrigin| {
         calls.set(calls.get() + 1);
         if calls.get() == 2 {
             second_entry_work.set(request.usage().work);
             assert!(request.cancel_handle().cancel());
             return Err(CompilerError::Cancelled);
         }
-        analysis::analyze_source(name, path, source)
+        analysis::analyze_source(name, path, source.to_owned())
     };
     match shape {
         PartialModuleLoad::Program => {
