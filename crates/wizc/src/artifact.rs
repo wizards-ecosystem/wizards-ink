@@ -685,15 +685,14 @@ fn instruction_name(instruction: Op) -> &'static str {
         Op::IsVariant(..) | Op::Some(..) | Op::None(..) => "enum operation",
         Op::IterLen(..) | Op::IterAdvance(..) | Op::IterElem(..) => "aggregate iteration",
         Op::Spawn(..) | Op::ScopeEnter | Op::ScopeExit => "structured concurrency",
-        Op::Call(..) | Op::CallDefault(..) => "unsupported call",
-        Op::Int(..)
+        Op::CallDefault(..) => "default-argument call",
+        Op::Assign(..) | Op::Load(..) | Op::Store(..) => "non-local transfer",
+        Op::Call(..)
+        | Op::Int(..)
         | Op::Bool(..)
         | Op::Str(..)
         | Op::Unit(..)
-        | Op::Assign(..)
         | Op::Release(..)
-        | Op::Load(..)
-        | Op::Store(..)
         | Op::AddInt(..)
         | Op::SubInt(..)
         | Op::MulInt(..)
@@ -717,7 +716,7 @@ fn instruction_name(instruction: Op) -> &'static str {
         | Op::JumpIfTrue(..)
         | Op::Return(..)
         | Op::Panic(..)
-        | Op::Unreachable => "portable instruction",
+        | Op::Unreachable => "instruction the lowering refused",
     }
 }
 

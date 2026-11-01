@@ -109,6 +109,18 @@ fn allocation_layout(permuted: bool) -> (crate::vm::Program, BodyId) {
 }
 
 #[test]
+fn a_transfer_outside_a_local_is_named_as_one() {
+    let store = Op::Store(
+        Place {
+            root: Root::Local(0),
+            path: 1,
+        },
+        Operand::local(1, OperandMode::Copy),
+    );
+    assert_eq!(instruction_name(store), "non-local transfer");
+}
+
+#[test]
 fn artifact_bytes_ignore_body_string_and_duplicate_pool_allocation() {
     let (first, first_entry) = allocation_layout(false);
     let (second, second_entry) = allocation_layout(true);

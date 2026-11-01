@@ -124,10 +124,16 @@ fn defaults_and_generic_signatures_are_explicitly_refused_by_version_one() {
     assert!(matches!(
         default,
         BuildError::UnsupportedInstruction {
-            instruction: "unsupported call",
+            instruction: "default-argument call",
             ..
         }
     ));
+    assert!(
+        default
+            .to_string()
+            .ends_with("uses unsupported default-argument call"),
+        "{default}"
+    );
 
     let generic = build(include_str!(
         "fixtures/embedded/programs/artifact/defaults_and_generic_signatures_are_explicitly_refused_by_version_one-02.wzi"
