@@ -87,12 +87,11 @@ pub fn path_is_directory_with_request(
     }
     #[cfg(not(all(not(target_family = "wasm"), any(unix, windows))))]
     {
-        let error = LoadError::unreadable_with_control(
-            request.control(),
+        Err(operation_io(
+            request,
             path,
             &std::io::Error::from(std::io::ErrorKind::Unsupported),
-        )?;
-        Err(CompilerError::Load(error))
+        ))
     }
 }
 
