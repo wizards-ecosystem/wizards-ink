@@ -181,7 +181,7 @@ A call has more arguments than the function has parameters, or fewer.
 
 The count in the message includes the receiver: `xs.sort(f)` supplies two arguments,
 because `a.f(b)` *is* `f(a, b)`: there is no separate method concept
-([spec/05](../../../docs/spec/05-functions.md)).
+(docs/spec/05-functions.md).
 
 That is also the usual cause of this error. Wizzy's `sort` takes a list and nothing else:
 
@@ -207,7 +207,7 @@ Something reaches storage while a call holds it exclusively.
 
 A call evaluates its callee and every ordinary argument first, left to right. Only then
 does `f(&x)` *move* `x` out of its place, for the duration of the call, and write the
-result back when it returns ([ADR-0003](../../../docs/decisions/0003-value-semantics-inout.md)).
+result back when it returns (docs/decisions/0003-value-semantics-inout.md).
 An argument therefore may read the place the call is about to take:
 
     xs.push(xs.len())            // fine: `xs.len()` is evaluated first
@@ -243,7 +243,8 @@ part of the loop spelling:
         x *= 2
     }
 
-Ordinary `for x in xs` remains the form for `List`, `Map`, `Set`, `Deque`, and `Range`.
+Ordinary `for x in xs` remains the form for `List`, `Map`, `Set`, `Deque`, `Bytes`, and
+`Range`.
 Only `List` has mutating iteration because its stable integer positions identify the
 element that receives each writeback.
 
@@ -273,7 +274,7 @@ Arithmetic was applied to something that is not a number.
 
 `+ - * / %` are built in and purely numeric, on `Int`, `Float`, the fixed-width integer
 types and the raw floats `Float32` and `Float64`
-([ADR-0021](../../../docs/decisions/0021-calls-and-constants.md)). The bit operators
+(docs/decisions/0021-calls-and-constants.md). The bit operators
 `& | ^ ~ << >>` work on integer types only, and `-` negates only a signed integer or a
 float. No user-written function ever hides behind an operator symbol, and no two numeric
 types mix implicitly: write `Float(n)` or `Uint32(b)` to convert.
@@ -315,7 +316,7 @@ exactly that reason.
 
 Two things make it go away, and neither is a new rule. A `pub` function may reserve the
 effect already, because a public clause is a promise about the future
-([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)), so this is silent on a
+(docs/decisions/0034-effect-versioning.md), so this is silent on a
 `pub` signature. And when capability values arrive, a capability is a value that
 performs an effect, which is the primitive that has been missing.
 
@@ -469,10 +470,10 @@ See docs/spec/12-resources.md and docs/decisions/0082-linearity-is-structural.md
 A float literal names a value `Float` cannot hold.
 
 `Float` is IEEE 754 binary64
-([ADR-0013](../../../docs/decisions/0013-numeric-semantics.md)), so the largest finite
+(docs/decisions/0013-numeric-semantics.md), so the largest finite
 value is about 1.8e308 and `1e400` is not a number it can be. Rounding it to infinity
-would make the literal mean something nobody wrote, and reading it as 0.0 (which this
-used to do, silently) is further still.
+would make the literal mean something nobody wrote, and reading it as 0.0 is further
+still.
 
     let big = 1e400        // error
     let big = 1e308        // fine
@@ -549,7 +550,7 @@ A type leads back to itself with no way out, so it holds no values.
 
 Building a `Node` needs a `Node`. The type has a name and can never have a
 value, and every function that claims to return one is a promise nothing can
-keep. This is not about size (every aggregate is behind one pointer already)
+keep. This is not about size (every aggregate is behind one pointer already);
 it is about whether the recursion ever bottoms out.
 
 Put something that can be empty in the way:
@@ -907,9 +908,9 @@ Wizzy has no `trait` or `impl` declarations. The mechanism it has is an
 `conform` block says so. The functions in that block are ordinary functions, called
 by name or by dot like any other, so there is no second way to call a function.
 
-Show, Eq, Ord, Hash, Data, and Copy are structural properties the compiler derives.
-A type cannot replace their meaning with code, so a reader never has to hunt for a
-hidden equality, ordering, hash, or display implementation.
+Show, Eq, Ord, Hash, Data, Transfer, and Copy are structural properties the compiler
+derives. A type cannot replace their meaning with code, so a reader never has to hunt
+for a hidden equality, ordering, hash, or display implementation.
 
 See docs/spec/10-traits.md and
 docs/decisions/0133-an-interface-is-conformed-to-explicitly.md.",
@@ -994,8 +995,8 @@ See docs/spec/10-traits.md.",
     (
         "reserved-interface-name",
         "\
-An interface never takes the name of a derived trait (Show, Eq, Ord, Hash, Data, or
-Copy), declared or imported under it, so a bound such as `T: Ord` always means the
+An interface never takes the name of a derived trait (Show, Eq, Ord, Hash, Data,
+Transfer, or Copy), declared or imported under it, so a bound such as `T: Ord` always means the
 trait, never an interface a reader would have to look up.
 
 See docs/spec/10-traits.md.",
@@ -1017,8 +1018,8 @@ See docs/spec/10-traits.md.",
         "\
 `conform` names an interface after `to`, and an interface bound names an interface;
 this names a type or a derived trait. A type's behavior comes from functions, and the
-derived traits Show, Eq, Ord, Hash, Data, and Copy are structural, so no conformance
-supplies them.
+derived traits Show, Eq, Ord, Hash, Data, Transfer, and Copy are structural, so no
+conformance supplies them.
 
 See docs/spec/10-traits.md.",
     ),
@@ -1316,7 +1317,7 @@ See docs/spec/07-errors.md.",
 A `match` does not cover every case.
 
 Exhaustiveness is checked structurally, and the error names a value that would
-reach no arm: that witness is the point: it tells you which case you forgot
+reach no arm. That witness is the point: it tells you which case you forgot
 rather than only that you forgot one.
 
     match result {
@@ -1468,7 +1469,7 @@ See docs/spec/05-functions.md.",
     ),
     (
         "else-on-its-own-line",
-        "\\
+        "\
 An `else` belongs on the line its `}` is on.
 
     if ready { go() }
@@ -1477,9 +1478,11 @@ An `else` belongs on the line its `}` is on.
     if ready { go() } else { wait() }
 
 Statements end at newlines, and a line continues onto the next only when it
-ends inside a bracket, ends with an operator, `=`, `=>` or `,`, or the next
-line starts with `.`. None of those reaches an `else`, so the newline ends the
-`if` and the `else` starts a statement of its own.
+ends inside a bracket, ends with an operator, `=`, `=>`, `,`, `.` or `?.`, when
+the next line starts with `.`, `?.` or an operator that cannot begin an
+expression, or when the next line of a `fn` or `test` header starts with `->`,
+`uses` or `{`. None of those reaches an `else`, so the newline ends the `if` and
+the `else` starts a statement of its own.
 
 The compiler reads it as the `else` you meant anyway, so the rest of the file
 is still checked and `wzi fix` can join the two lines for you.
@@ -1546,12 +1549,12 @@ See docs/spec/02-bindings-and-mutation.md.",
         "\
 This type cannot be a map key.
 
-A key needs `Hash`, which is derived structurally: a type has it exactly when
-everything it is built from has it. That rules out `Float` and anything
-containing one. Float's no-`Hash` boundary is deliberate: choose and normalize
+A key needs `Hash` and `Copy`, which are derived structurally: a type has one
+exactly when everything it is built from has it. That rules out `Float` and
+anything containing one. Float's no-`Hash` boundary is deliberate: choose and normalize
 an `Int` or `String` key that represents identity in this program.
 
-Function types, tasks and channels have none of the five shipped traits at all.
+Function types, tasks and channels have no `Hash`.
 
 See docs/spec/10-traits.md.",
     ),
@@ -1579,10 +1582,10 @@ See docs/spec/10-traits.md and docs/spec/11-concurrency.md.",
         "\
 This type cannot be stored in a Set.
 
-A set element needs `Hash`, which includes `Eq` and is derived structurally.
-That rules out `Float`, functions, tasks, channels, and anything containing
-one of them. Add a `Hash` bound to a type parameter, or store a stable Int or
-String identity instead.
+A set element needs `Hash`, which includes `Eq`, and `Copy`, both derived
+structurally. That rules out `Float`, functions, tasks, channels, and anything
+containing one of them. Add `Hash + Copy` bounds to a type parameter, or store a
+stable Int or String identity instead.
 
 See docs/spec/03-types.md and docs/spec/10-traits.md.",
     ),
@@ -1591,9 +1594,9 @@ See docs/spec/03-types.md and docs/spec/10-traits.md.",
         "\
 This value has no text form, so it cannot go in a `{}` hole.
 
-Interpolation is checked against `Show`, derived structurally like the other
-three traits. Function values, tasks and channels have none of them: there is
-nothing honest to print for a running thread.
+Interpolation is checked against `Show`, derived structurally. Function values,
+tasks and channels have no `Show`: there is nothing honest to print for a running
+thread.
 
 See docs/spec/08-strings.md and docs/spec/10-traits.md.",
     ),
@@ -1963,16 +1966,16 @@ See docs/spec/03-types.md.",
 A program has exactly one entry, written one of four ways:
 
     fn main()
-    fn main() -> Result<(), E>          where E: Show
+    fn main() -> Result<(), E>            // where E: Show
     fn main(caps: Caps)
-    fn main(caps: Caps) -> Result<(), E> where E: Show
+    fn main(caps: Caps) -> Result<(), E>  // where E: Show
 
 `Caps` is the root capability, minted by the launch that authorized the run and
 passed by value. It takes no label, no default, and no `inout`, and `main` is
 never generic.
 
-Program arguments come from `std.env`, and a failure exits through a panic or an
-explicit exit rather than a returned code.
+Program arguments come from `std.env`. `Err` writes the shown error to stderr and
+exits with code 1; `main` returns no integer.
 
 See docs/spec/09-modules.md.",
     ),
@@ -2066,8 +2069,7 @@ A `match` with no arms.
 
 It cannot produce a value and cannot be exhaustive, so there is no type it
 could have. A `match` over a type with no values is written with no arms in
-some languages; here an uninhabited type is `unconstructible-type` at its
-declaration instead, and never reaches a match.
+some languages; here an empty `enum` is legal and its match still needs an arm.
 
 See docs/spec/06-pattern-matching.md.",
     ),
@@ -2113,7 +2115,7 @@ See docs/spec/04-expressions-and-control-flow.md.",
 A format spec that its value's type cannot take.
 
 `.N` fixes decimal digits, so it needs a `Float`; `x`, `X` and `b` render an
-integer's digits, so they need an `Int`; `,`, `+` and zero-padding are numeric.
+integer's digits, so they need an integer type; `,`, `+` and zero-padding are numeric.
 And `,` groups decimal thousands, which base 16, base 2 and an exponent do not
 have.
 
@@ -2196,7 +2198,7 @@ See docs/spec/01-lexical.md.",
         "\
 `break` or `continue` outside a loop.
 
-Both name the innermost enclosing `for`, and there is not one here. A `match`
+Both name the innermost enclosing loop, and there is not one here. A `match`
 arm or an `if` inside a loop is still inside it; a closure body is not, because
 the loop it was written in may have finished by the time it runs.
 
@@ -2254,9 +2256,10 @@ See docs/spec/04-expressions-and-control-flow.md.",
         "\
 A declaration used a built-in type's name.
 
-`Int`, `Float`, `Bool`, `String`, `List`, `Map`, `Set`, `Deque`, `Option`,
-`Result`, `ParseError`, `Task`, `Channel`, `Range`, and `Never` are the
-language's own. Shadowing one would make a signature mean different things in
+`Int`, the sized integers `Int8` to `Int128` and `Uint8` to `Uint128`, `Byte`,
+`Float`, `Float32`, `Float64`, `Bool`, `String`, `Bytes`, `List`, `Map`, `Set`,
+`Deque`, `Heap`, `Option`, `Result`, `ParseError`, `Utf8Error`, `Desc`, `Task`,
+`Channel`, `Range`, `Caps`, and `Never` are the language's own. Shadowing one would make a signature mean different things in
 different modules, which is precisely what a type name must not do.
 
 See docs/spec/03-types.md.",
@@ -2333,7 +2336,9 @@ See docs/spec/03-types.md.",
     (
         "one-tuple",
         "\
-`(x,)` is not a one-element tuple; it is `x` with a stray comma.
+`(x,)` is not a one-element tuple; it is `x` with a stray comma. A type or a
+pattern has no grouping parentheses either, so `(Int)` and `let (x) = 1` are the
+same mistake.
 
 A one-element tuple would be a wrapper indistinguishable from what it wraps
 everywhere except its type, and the trailing comma that spells it in some
@@ -2413,7 +2418,7 @@ the diagnostic. Inside the defining module the same declaration remains fully
 transparent.
 
 Across the boundary an ordinary opaque value retains `Copy` and exposes none of
-`Show`, `Eq`, `Ord`, `Hash`, or `Data`; an opaque resource does not have `Copy` either.
+`Show`, `Eq`, `Ord`, `Hash`, `Data`, or `Transfer`; an opaque resource does not have `Copy` either.
 
 See docs/spec/09-modules.md and
 docs/decisions/0081-opaque-types-seal-construction.md.",
