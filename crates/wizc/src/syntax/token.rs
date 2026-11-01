@@ -8,7 +8,6 @@ pub struct Token {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 pub enum TokenKind {
-    // Trivia (kept: the token stream is lossless)
     Whitespace,
     Newline,
     Comment,
@@ -18,7 +17,6 @@ pub enum TokenKind {
     Int,
     Float,
 
-    // Keywords
     Fn,
     Let,
     Var,
@@ -54,7 +52,7 @@ pub enum TokenKind {
     // Reserved words: lexed as one kind, rejected with guidance at parse time
     Reserved,
 
-    // String literal pieces (mode-stack lexing; see spec 08)
+    // Spec 08: string literal pieces.
     StringOpen,
     StringText,
     HoleOpen,
@@ -74,8 +72,7 @@ pub enum TokenKind {
     BangEq,
     Lt,
     LtEq,
-    /// `<<`. A right shift is two flush `>` tokens, so nested generic
-    /// closers stay two tokens ([ADR-0157]).
+    /// `<<`. A right shift is two flush `>` tokens, so nested generic closers stay two tokens ([ADR-0157]).
     LtLt,
     Gt,
     GtEq,

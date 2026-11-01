@@ -60,18 +60,7 @@ pub(crate) fn visit_with_budget<'lexed>(
     let mut count = 0usize;
     for diagnostic in &lexed.diagnostics {
         budget.work(1)?;
-        let mut retracted = false;
-        for hole in &parsed.unparsed_holes {
-            budget.work(2)?;
-            if diagnostic.span.start >= hole.start {
-                budget.work(1)?;
-                if diagnostic.span.end <= hole.end {
-                    retracted = true;
-                    break;
-                }
-            }
-        }
-        if !retracted {
+        if !retracted(diagnostic, parsed, |work| budget.work(work))? {
             visit(diagnostic)?;
             count = count
                 .checked_add(1)
@@ -114,18 +103,7 @@ fn collect<E>(
     let mut collected = Vec::new();
     for diagnostic in &lexed.diagnostics {
         work(1)?;
-        let mut retracted = false;
-        for hole in &parsed.unparsed_holes {
-            work(2)?;
-            if diagnostic.span.start >= hole.start {
-                work(1)?;
-                if diagnostic.span.end <= hole.end {
-                    retracted = true;
-                    break;
-                }
-            }
-        }
-        if !retracted {
+        if !retracted(diagnostic, parsed, &mut work)? {
             copy(&mut collected, diagnostic)?;
         }
     }
@@ -136,6 +114,23 @@ fn collect<E>(
     sort(&collected)?;
     collected.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
     Ok(collected)
+}
+
+fn retracted<E>(
+    diagnostic: &Diagnostic,
+    parsed: &Parsed,
+    mut work: impl FnMut(u64) -> Result<(), E>,
+) -> Result<bool, E> {
+    for hole in &parsed.unparsed_holes {
+        work(2)?;
+        if diagnostic.span.start >= hole.start {
+            work(1)?;
+            if diagnostic.span.end <= hole.end {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 #[cfg(test)]
