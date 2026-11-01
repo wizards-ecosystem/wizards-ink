@@ -618,6 +618,8 @@ fn opens_hole(op: Op) -> bool {
     matches!(
         op,
         Op::Load(_, operand!(_, _, Mode::Move))
+            | Op::ReadPath(_, local_operand!(_, _, Mode::Move))
+            | Op::Decompose(_, operand!(Root::Capture(_), 0, Mode::Move), _)
             | Op::TupleWrite(..)
             | Op::IterElem(_, operand!(_, _, Mode::Move), _)
     )

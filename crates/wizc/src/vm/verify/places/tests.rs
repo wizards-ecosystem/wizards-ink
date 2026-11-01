@@ -606,6 +606,37 @@ fn a_capture_hole_must_be_refilled_before_other_code_can_run() {
 }
 
 #[test]
+fn a_first_path_move_or_capture_decomposition_opens_a_hole() {
+    let moved = program(
+        3,
+        1,
+        vec![
+            Op::ReadPath(1, Operand::at(Root::Local(0), 0, Mode::Move)),
+            Op::ReadPath(2, Operand::at(Root::Local(0), 0, Mode::Copy)),
+            Op::Return(0),
+        ],
+        vec![field(0)],
+    );
+    refuses(&moved, 0, 1, HOLE);
+    let window = vec![CaptureSrc::Snapshot(Operand::local(0, Mode::Copy))];
+    let mut decomposed = closure_program(
+        window,
+        vec![
+            Op::Decompose(1, Operand::at(Root::Capture(0), 0, Mode::Move), 0),
+            Op::Load(2, Operand::at(Root::Capture(0), 1, Mode::Copy)),
+            Op::Return(2),
+        ],
+    );
+    decomposed
+        .decompositions
+        .push(crate::vm::code::Decomposition {
+            nominal: crate::check::types::StructId(0),
+            fields: vec![crate::vm::code::OwnershipClass::Counted],
+        });
+    refuses(&decomposed, 1, 1, HOLE);
+}
+
+#[test]
 fn a_closure_window_covers_every_capture_its_body_uses() {
     let code = vec![
         Op::Load(
