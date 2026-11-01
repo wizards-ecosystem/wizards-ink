@@ -165,50 +165,49 @@ fn exact_edit_distance(budget: &dyn Budget, left: &str, right: &str) -> CheckRes
     let left = codepoints(budget, left)?;
     left.with(budget, |left| {
         let right = codepoints(budget, right)?;
-        right.with(budget, |right| {
-            let columns = right
-                .len()
+        right.with(budget, |right| edit_distance_of(budget, left, right))
+    })
+}
+
+fn edit_distance_of(budget: &dyn Budget, left: &[u32], right: &[u32]) -> CheckResult<usize> {
+    let columns = right
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    let row = Scratch::collect(budget, |row| {
+        for index in 0..columns {
+            row.push_with(budget, || index)?;
+        }
+        Ok(())
+    })?;
+    row.with_mut(budget, |row| {
+        for (left_index, left_value) in left.iter().enumerate() {
+            budget.work(1)?;
+            let index = left_index
                 .checked_add(1)
                 .ok_or_else(|| budget.overflow_error())?;
-            let row = Scratch::collect(budget, |row| {
-                for index in 0..columns {
-                    row.push_with(budget, || index)?;
-                }
-                Ok(())
-            })?;
-            row.with_mut(budget, |row| {
-                for (left_index, left_value) in left.iter().enumerate() {
-                    budget.work(1)?;
-                    let index = left_index
-                        .checked_add(1)
-                        .ok_or_else(|| budget.overflow_error())?;
-                    let mut diagonal = row[0];
-                    row[0] = index;
-                    for right_index in 1..columns {
-                        budget.work(1)?;
-                        let above = row[right_index];
-                        let cost = usize::from(*left_value != right[right_index - 1]);
-                        row[right_index] = above
-                            .checked_add(1)
-                            .ok_or_else(|| budget.overflow_error())?
-                            .min(
-                                row[right_index - 1]
-                                    .checked_add(1)
-                                    .ok_or_else(|| budget.overflow_error())?,
-                            )
-                            .min(
-                                diagonal
-                                    .checked_add(cost)
-                                    .ok_or_else(|| budget.overflow_error())?,
-                            );
-                        diagonal = above;
-                    }
-                }
+            let mut diagonal = row[0];
+            row[0] = index;
+            for right_index in 1..columns {
                 budget.work(1)?;
-                Ok(row[right.len()])
-            })
-        })
+                let above = row[right_index];
+                let cost = usize::from(*left_value != right[right_index - 1]);
+                let inserted = row[right_index - 1];
+                row[right_index] = checked_step(budget, above, 1)?
+                    .min(checked_step(budget, inserted, 1)?)
+                    .min(checked_step(budget, diagonal, cost)?);
+                diagonal = above;
+            }
+        }
+        budget.work(1)?;
+        Ok(row[right.len()])
     })
+}
+
+fn checked_step(budget: &dyn Budget, value: usize, step: usize) -> CheckResult<usize> {
+    value
+        .checked_add(step)
+        .ok_or_else(|| budget.overflow_error())
 }
 
 fn lowercase_text(budget: &dyn Budget, text: &str) -> CheckResult<Scratch<String>> {

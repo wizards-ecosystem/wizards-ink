@@ -493,46 +493,48 @@ impl Context<'_> {
         span: Span,
         diagnostics: &mut TransferredVec<Diagnostic>,
     ) -> Result<(), CompilerError> {
-        if !may_discard(ty) {
-            let shown = display_prepaid_in(ty, self.world, self.budget)?;
-            let diagnostic = shown.retire_in(self.budget, |shown| {
-                        self.error(
-                            "unused-result",
-                            span,
-                            format_text(self.budget, format_args!(
-                                "this {shown} value is unused: a discarded value is written `let _ = ...`{}",
-                                if self.world.holds_resource_in(self.budget, ty)? {
-                                    ", which runs its cleanup at that point"
-                                } else {
-                                    ""
-                                }
-                            ))?,
-                        )
-                    })?;
-            let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
-                let mut edits = controlled_diagnostics::new_edits(self.budget)?;
-                let mut edit_capacity = 0;
-                controlled_diagnostics::push_edit(
-                    self.budget,
-                    &mut edits,
-                    &mut edit_capacity,
-                    Span::new(span.start, span.start),
-                    format_args!("let _ = "),
-                )?;
-                let mut fixit_capacity = 0;
-                controlled_diagnostics::push_fixit(
-                    self.budget,
-                    diagnostic,
-                    &mut fixit_capacity,
-                    format_args!("prefix it with `let _ =` to discard it on purpose"),
-                    edits,
-                    Applicability::MaybeIncorrect,
-                )
-            })?;
-            self.append(diagnostics, diagnostic)?;
+        if may_discard(ty) {
+            return Ok(());
         }
-
-        Ok(())
+        let shown = display_prepaid_in(ty, self.world, self.budget)?;
+        let diagnostic = shown.retire_in(self.budget, |shown| {
+            let cleanup = if self.world.holds_resource_in(self.budget, ty)? {
+                ", which runs its cleanup at that point"
+            } else {
+                ""
+            };
+            self.error(
+                "unused-result",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "this {shown} value is unused: a discarded value is written `let _ = ...`{cleanup}"
+                    ),
+                )?,
+            )
+        })?;
+        let diagnostic = diagnostic.try_continue(self.budget, |diagnostic| {
+            let mut edits = controlled_diagnostics::new_edits(self.budget)?;
+            let mut edit_capacity = 0;
+            controlled_diagnostics::push_edit(
+                self.budget,
+                &mut edits,
+                &mut edit_capacity,
+                Span::new(span.start, span.start),
+                format_args!("let _ = "),
+            )?;
+            let mut fixit_capacity = 0;
+            controlled_diagnostics::push_fixit(
+                self.budget,
+                diagnostic,
+                &mut fixit_capacity,
+                format_args!("prefix it with `let _ =` to discard it on purpose"),
+                edits,
+                Applicability::MaybeIncorrect,
+            )
+        })?;
+        self.append(diagnostics, diagnostic)
     }
 
     fn interpolation(
@@ -550,34 +552,7 @@ impl Context<'_> {
             Trait::Show,
             self.bounds,
         )? {
-            let shown = display_prepaid_in(ty, self.world, self.budget)?;
-            let culprit = self.culprit(ty, Trait::Show)?;
-            let blamed = display_prepaid_in(&culprit, self.world, self.budget)?;
-            let diagnostic = shown.retire_in(self.budget, |shown| {
-                        blamed.retire_in(self.budget, |blamed| {
-                            let message = if matches!(culprit, Ty::Param(_)) {
-                                format_text(
-                                    self.budget,
-                                    format_args!(
-                                        "`{shown}` has no text form: `{blamed}` is a type parameter without a `Show` bound"
-                                    ),
-                                )?
-                            } else if text_eq(self.budget, blamed, shown)? {
-                                format_text(
-                                    self.budget,
-                                    format_args!("`{shown}` has no text form"),
-                                )?
-                            } else {
-                                format_text(
-                                    self.budget,
-                                    format_args!(
-                                        "`{shown}` has no text form: `{blamed}` inside it has none"
-                                    ),
-                                )?
-                            };
-                            self.error("not-displayable", span, message)
-                        })
-                    })?;
+            let diagnostic = self.not_displayable(ty, span)?;
             self.append(diagnostics, diagnostic)?;
         }
         if let Some(spec) = format
@@ -587,6 +562,36 @@ impl Context<'_> {
         }
 
         Ok(())
+    }
+
+    fn not_displayable(
+        &self,
+        ty: &Ty,
+        span: Span,
+    ) -> Result<Transferred<Diagnostic>, CompilerError> {
+        let shown = display_prepaid_in(ty, self.world, self.budget)?;
+        let culprit = self.culprit(ty, Trait::Show)?;
+        let blamed = display_prepaid_in(&culprit, self.world, self.budget)?;
+        shown.retire_in(self.budget, |shown| {
+            blamed.retire_in(self.budget, |blamed| {
+                let message = if matches!(culprit, Ty::Param(_)) {
+                    format_text(
+                        self.budget,
+                        format_args!(
+                            "`{shown}` has no text form: `{blamed}` is a type parameter without a `Show` bound"
+                        ),
+                    )?
+                } else if text_eq(self.budget, blamed, shown)? {
+                    format_text(self.budget, format_args!("`{shown}` has no text form"))?
+                } else {
+                    format_text(
+                        self.budget,
+                        format_args!("`{shown}` has no text form: `{blamed}` inside it has none"),
+                    )?
+                };
+                self.error("not-displayable", span, message)
+            })
+        })
     }
 
     fn missing_bound(

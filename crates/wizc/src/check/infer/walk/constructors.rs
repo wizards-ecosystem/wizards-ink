@@ -5,9 +5,11 @@ use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::types::{EnumId, StructId, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget};
 use crate::compiler_control::materialize::{
-    append_format, append_text, copy_text, format_text, reserve_next, text_eq,
+    append_format, append_text, copy_text, format_text, reserve_next,
 };
 use crate::span::Span;
+
+use crate::check::infer::finalize::named;
 
 use super::Walk;
 
@@ -56,7 +58,7 @@ impl<'budget> Walk<'budget> {
             if args.first().is_some_and(|arg| arg.base) {
                 return walk.refuse_update(checker, args, span);
             }
-            if checker.sealed_enum(enumeration, span)? { walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(()); }
+            if checker.sealed_enum(enumeration, span)? { walk.abandon_call(args)?; return Ok(()); }
             let info = checker.world.enum_info(enumeration);
             let name = copy_text(checker.budget, &info.variants[index as usize].0)?;
             let generic_args = checker.instantiate_for_call(expr, &info.bounds, &name, span)?;
@@ -139,30 +141,7 @@ Ok(())
                 return Ok(());
             };
             let fields = &checker.world.struct_info(structure).fields;
-            let mut struct_shape =
-                args.is_empty() && fields.is_empty() || args.first().is_some_and(|arg| arg.base);
-            if !struct_shape {
-                for arg in &args {
-                    checker.budget.work(1)?;
-                    if arg.label.is_some() {
-                        struct_shape = true;
-                        break;
-                    }
-                    if let ExprKind::Name(name) = &checker.ast.expr(arg.value).kind {
-                        for (field, _) in fields {
-                            checker.budget.work(1)?;
-                            if text_eq(checker.budget, field, name)? {
-                                struct_shape = true;
-                                break;
-                            }
-                        }
-                        if struct_shape {
-                            break;
-                        }
-                    }
-                }
-            }
-            if struct_shape {
+            if has_struct_shape(checker, &args, fields)? {
                 walk.struct_call(expr, structure, args, span, None)?;
             } else {
                 walk.variant_call(expr, variant.0, variant.1, args, span, None)?;
@@ -184,8 +163,7 @@ Ok(())
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             if checker.sealed_struct(id, span)? {
-                walk.result(materialize::error_type(walk.budget)?)?;
-                walk.ignored_arguments(args)?;
+                walk.abandon_call(args)?;
                 return Ok(());
             }
             let info = checker.world.struct_info(id);
@@ -256,48 +234,21 @@ Ok(())
             let label = if let Some(label) = &arg.label {
                 Some((label.text.as_str(), label.span))
             } else if let ExprKind::Name(name) = &checker.ast.expr(value).kind {
-                let mut found = None;
-                for (field, _) in &state.fields {
-                    checker.budget.work(1)?;
-                    if text_eq(checker.budget, field, name)? {
-                        found = Some((name.as_str(), span));
-                        break;
-                    }
-                }
-                found
+                named(checker.budget, &state.fields, name)?
+                    .is_some()
+                    .then_some((name.as_str(), span))
             } else {
                 None
             };
-            let expected = if let Some((label, label_span)) = label {
-                let mut selected = None;
-                for (index, (name, _)) in state.fields.iter().enumerate() {
-                    checker.budget.work(1)?;
-                    if text_eq(checker.budget, name, label)? {
-                        selected = Some(index);
-                        break;
-                    }
-                }
-                match selected {
-                    Some(field) => {
-                        if state.sources[field].is_some() {
-                            checker.error(
-                                "duplicate-arg",
-                                label_span,
-                                format_args!("field `{label}` is given twice"),
-                            )?;
-                        }
-                        state.sources[field] = Some(ArgSource::Given(index as u32));
-                        Some(checker.copy_ty(&state.fields[field].1)?)
-                    }
-                    None => {
-                        checker.error(
-                            "unknown-field",
-                            label_span,
-                            format_args!("`{}` has no field `{label}`", state.name),
-                        )?;
-                        None
-                    }
-                }
+            let expected = if let Some(label) = label {
+                labeled_field_type(
+                    checker,
+                    &state.fields,
+                    &mut state.sources,
+                    &state.name,
+                    label,
+                    index as u32,
+                )?
             } else {
                 checker.error(
                     "labels-required",
@@ -380,4 +331,53 @@ Ok(())
 
         Ok(())
     }
+}
+
+fn has_struct_shape(
+    checker: &Checker<'_>,
+    args: &[ast::Arg],
+    fields: &[(String, Ty)],
+) -> CheckResult<bool> {
+    if args.is_empty() && fields.is_empty() || args.first().is_some_and(|arg| arg.base) {
+        return Ok(true);
+    }
+    for arg in args {
+        checker.budget.work(1)?;
+        if arg.label.is_some() {
+            return Ok(true);
+        }
+        if let ExprKind::Name(name) = &checker.ast.expr(arg.value).kind
+            && named(checker.budget, fields, name)?.is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn labeled_field_type(
+    checker: &mut Checker<'_>,
+    fields: &[(String, Ty)],
+    sources: &mut [Option<ArgSource>],
+    call_name: &str,
+    (label, label_span): (&str, Span),
+    argument: u32,
+) -> CheckResult<Option<Ty>> {
+    let Some(field) = named(checker.budget, fields, label)? else {
+        checker.error(
+            "unknown-field",
+            label_span,
+            format_args!("`{call_name}` has no field `{label}`"),
+        )?;
+        return Ok(None);
+    };
+    if sources[field].is_some() {
+        checker.error(
+            "duplicate-arg",
+            label_span,
+            format_args!("field `{label}` is given twice"),
+        )?;
+    }
+    sources[field] = Some(ArgSource::Given(argument));
+    Ok(Some(checker.copy_ty(&fields[field].1)?))
 }

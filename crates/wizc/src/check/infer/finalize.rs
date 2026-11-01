@@ -6,6 +6,7 @@ use crate::check::traits::{Trait, TraitSet};
 use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::{MapStorage, retire};
 use crate::check::types::{BuiltinId, Row, Ty, with_display_in};
+use crate::check::world::BoundWitness;
 use crate::check::world::{BoundScope, Entailment, TypeDef, TypeLoweringScope, ValueDef};
 use crate::check::{CallTarget, InoutMode, InoutSource, ModuleTables};
 use crate::compiler_control::materialize::{
@@ -180,6 +181,17 @@ impl Checker<'_> {
     pub(super) fn instantiate(&mut self, bounds: &[TraitSet], what: &str) -> CheckResult<Vec<Ty>> {
         let args = self.fresh_many(bounds.len())?;
         let span = self.span_hint;
+        self.require_bounds(&args, bounds, what, span)?;
+        Ok(args)
+    }
+
+    fn require_bounds(
+        &mut self,
+        args: &[Ty],
+        bounds: &[TraitSet],
+        what: &str,
+        span: Span,
+    ) -> CheckResult<()> {
         for (arg, wanted) in args.iter().zip(bounds) {
             self.budget.work(1)?;
             for &wanted in wanted {
@@ -192,7 +204,7 @@ impl Checker<'_> {
                 )?;
             }
         }
-        Ok(args)
+        Ok(())
     }
 
     pub(super) fn call_type_args(&self, expr: ExprId) -> CheckResult<Vec<ast::TypeId>> {
@@ -247,18 +259,7 @@ impl Checker<'_> {
                 push(self.budget, &mut args, &mut capacity, ty)?;
             }
         }
-        for (arg, wanted) in args.iter().zip(bounds) {
-            self.budget.work(1)?;
-            for &wanted in wanted {
-                self.budget.work(1)?;
-                self.require(
-                    arg,
-                    wanted,
-                    span,
-                    format_text(self.budget, format_args!("`{what}` needs it"))?,
-                )?;
-            }
-        }
+        self.require_bounds(&args, bounds, what, span)?;
         Ok(args)
     }
 
@@ -911,30 +912,7 @@ impl Checker<'_> {
                 // The call's own obligation reports a missing conformance.
                 Entailment::Missing => return Ok(()),
                 Entailment::Unknown => {
-                    // An earlier error explains an error type; an unsettled inference variable has no other report.
-                    let mut unresolved = !self.is_resolved(&written[witness.param as usize])?;
-                    let parts = materialize::instantiate_tys(self.budget, &witness.args, written)?;
-                    for part in &parts {
-                        self.budget.work(1)?;
-                        unresolved |= !self.is_resolved(part)?;
-                    }
-                    retire_tys(self.budget, &parts)?;
-                    if unresolved {
-                        let interface = &world.interface_info(witness.interface).name;
-                        self.error(
-                            "cannot-infer",
-                            self.ast.expr(expr).span,
-                            format_text(
-                                self.budget,
-                                format_args!(
-                                    "the type here can't be inferred, and `{}` needs it to \
-                                     choose a conformance to `{interface}`: annotate it",
-                                    info.name
-                                ),
-                            )?,
-                        )?;
-                    }
-                    return Ok(());
+                    return self.report_unsettled_witness(expr, &info.name, witness, written);
                 }
             };
             let required = found
@@ -960,6 +938,37 @@ impl Checker<'_> {
                 self.budget.work(work)
             },
         )
+    }
+
+    fn report_unsettled_witness(
+        &mut self,
+        expr: ExprId,
+        callee: &str,
+        witness: &BoundWitness,
+        written: &[Ty],
+    ) -> CheckResult<()> {
+        // An earlier error explains an error type; an unsettled inference variable has no other report.
+        let mut unresolved = !self.is_resolved(&written[witness.param as usize])?;
+        let parts = materialize::instantiate_tys(self.budget, &witness.args, written)?;
+        for part in &parts {
+            self.budget.work(1)?;
+            unresolved |= !self.is_resolved(part)?;
+        }
+        retire_tys(self.budget, &parts)?;
+        if unresolved {
+            let interface = &self.world.interface_info(witness.interface).name;
+            self.error(
+                "cannot-infer",
+                self.ast.expr(expr).span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "the type here can't be inferred, and `{callee}` needs it to                          choose a conformance to `{interface}`: annotate it"
+                    ),
+                )?,
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -1041,6 +1050,33 @@ pub(super) fn push<T>(
     reserve_next(budget, values, capacity)?;
     values.push(value);
     Ok(())
+}
+
+pub(super) fn push_node<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> CheckResult<()> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    reserve_next(budget, values, capacity)?;
+    values.push(value);
+    Ok(())
+}
+
+pub(super) fn named<T>(
+    budget: &dyn Budget,
+    values: &[(String, T)],
+    wanted: &str,
+) -> CheckResult<Option<usize>> {
+    for (index, (name, _)) in values.iter().enumerate() {
+        budget.work(1)?;
+        if text_eq(budget, name, wanted)? {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn reserved_in(budget: &dyn Budget, name: &str) -> CheckResult<bool> {

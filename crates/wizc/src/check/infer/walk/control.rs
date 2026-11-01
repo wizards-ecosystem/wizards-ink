@@ -280,22 +280,7 @@ impl<'budget> Walk<'budget> {
         self.next(move |checker, walk| {
             let target_ty = walk.take()?;
             if op.is_some() {
-                match checker.shallow(&target_ty)? {
-                    Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_) | Ty::Error | Ty::Never => {}
-                    Ty::Var(_) => {
-                        let operand =
-                            checker.open_operand(&target_ty, span, Operator::CompoundAssign)?;
-                        retire::finish(checker.budget, operand, Ok(()))?;
-                    }
-                    other => {
-                        let shown = checker.show(&other)?;
-                        shown.retire_in(checker.budget, |shown| {
-                            let (code, message) =
-                                Operator::CompoundAssign.refusal(checker.budget, &other, shown)?;
-                            checker.error(code, span, message)
-                        })?;
-                    }
-                }
+                check_compound_target(checker, &target_ty, span)?;
             }
             walk.next(|_, walk| {
                 walk.take()?;
@@ -607,41 +592,7 @@ impl Walk<'_> {
 
     pub(super) fn rejected_pattern_children(&mut self, pat: PatId) -> CheckResult<()> {
         self.next(move |checker, walk| {
-            let mut pending = Vec::new();
-            let mut capacity = 0;
-            let mut children = Vec::new();
-            let mut child_capacity = 0;
-            finalize::push(checker.budget, &mut pending, &mut capacity, pat)?;
-            while let Some(pat) = pending.pop() {
-                checker.budget.work(1)?;
-                match &checker.ast.pat(pat).kind {
-                    ast::PatKind::Missing(retained) => {
-                        for child in retained {
-                            finalize::push(
-                                checker.budget,
-                                &mut children,
-                                &mut child_capacity,
-                                (*child, checker.ast.pat(pat).span),
-                            )?;
-                        }
-                    }
-                    ast::PatKind::Wildcard(parts)
-                    | ast::PatKind::Tuple(parts)
-                    | ast::PatKind::Or(parts) => {
-                        for child in parts.iter().rev() {
-                            finalize::push(checker.budget, &mut pending, &mut capacity, *child)?;
-                        }
-                    }
-                    ast::PatKind::Path {
-                        args: Some(args), ..
-                    } => {
-                        for arg in args.args.iter().rev() {
-                            finalize::push(checker.budget, &mut pending, &mut capacity, arg.pat)?;
-                        }
-                    }
-                    _ => {}
-                }
-            }
+            let children = missing_pattern_children(checker, pat)?;
             for (child, boundary) in children.into_iter().rev() {
                 walk.next(move |checker, walk| {
                     checker.push_body_mode(
@@ -675,4 +626,61 @@ impl Walk<'_> {
             walk.infer(expr, Some(ty))
         })
     }
+}
+
+fn check_compound_target(checker: &mut Checker<'_>, target_ty: &Ty, span: Span) -> CheckResult<()> {
+    match checker.shallow(target_ty)? {
+        Ty::Int | Ty::Float | Ty::Fixed(_) | Ty::Raw(_) | Ty::Error | Ty::Never => Ok(()),
+        Ty::Var(_) => {
+            let operand = checker.open_operand(target_ty, span, Operator::CompoundAssign)?;
+            retire::finish(checker.budget, operand, Ok(()))
+        }
+        other => {
+            let shown = checker.show(&other)?;
+            shown.retire_in(checker.budget, |shown| {
+                let (code, message) =
+                    Operator::CompoundAssign.refusal(checker.budget, &other, shown)?;
+                checker.error(code, span, message)
+            })
+        }
+    }
+}
+
+fn missing_pattern_children(checker: &Checker<'_>, pat: PatId) -> CheckResult<Vec<(ExprId, Span)>> {
+    let mut pending = Vec::new();
+    let mut capacity = 0;
+    let mut children = Vec::new();
+    let mut child_capacity = 0;
+    finalize::push(checker.budget, &mut pending, &mut capacity, pat)?;
+    while let Some(pat) = pending.pop() {
+        checker.budget.work(1)?;
+        match &checker.ast.pat(pat).kind {
+            ast::PatKind::Missing(retained) => {
+                for child in retained {
+                    finalize::push(
+                        checker.budget,
+                        &mut children,
+                        &mut child_capacity,
+                        (*child, checker.ast.pat(pat).span),
+                    )?;
+                }
+            }
+            ast::PatKind::Wildcard(parts)
+            | ast::PatKind::Tuple(parts)
+            | ast::PatKind::Or(parts) => {
+                for child in parts.iter().rev() {
+                    finalize::push(checker.budget, &mut pending, &mut capacity, *child)?;
+                }
+            }
+            ast::PatKind::Path {
+                args: Some(args), ..
+            } => {
+                for arg in args.args.iter().rev() {
+                    finalize::push(checker.budget, &mut pending, &mut capacity, arg.pat)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(children)
 }

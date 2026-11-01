@@ -1,16 +1,16 @@
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire;
-use crate::check::types::{MAX_TYPE_NODES, StructId, Ty, display_prepaid_in};
+use crate::check::types::{MAX_TYPE_NODES, Ty, display_prepaid_in};
 use crate::check::{IndexKind, NameRes};
 use crate::compiler_control::materialize::{
-    Budget, append_text, format_text, reserve_next, reserve_vec, text_eq,
+    Budget, append_text, format_text, reserve_next, reserve_vec,
 };
 use crate::numeric::{Exact, FloatKind, IntKind};
 use crate::span::Span;
 
 use super::exclusivity::{AccessPath, Exclusivity};
-use super::finalize::{UNKNOWN_ITERABLE, absent_value_in};
+use super::finalize::{UNKNOWN_ITERABLE, absent_value_in, named};
 use super::obligations::Operator;
 use super::{CheckResult, Checker, Mutability, Resolved, materialize, walk};
 
@@ -397,55 +397,7 @@ impl Checker<'_> {
             Resolved::Value(resolution, ty) => {
                 self.insert_name_resolution(expr, resolution)?;
                 if need_mut {
-                    let how = match resolution {
-                        NameRes::Local(slot) => {
-                            if self.body().locals[slot as usize].assignable {
-                                Mutability::Yes
-                            } else {
-                                Mutability::Declared
-                            }
-                        }
-                        NameRes::Capture(index) => self.body().captures[index as usize].mutability,
-                        _ => Mutability::Declared,
-                    };
-                    if how != Mutability::Yes {
-                        // A closure that outlives the frame holds copies ([spec/05](../../../../../docs/spec/05-functions.md)).
-                        let (code, message) = match (resolution, how) {
-                            (_, Mutability::Copied) => (
-                                "escaping-capture",
-                                format_text(
-                                    self.budget,
-                                    format_args!(
-                                        "`{name}` is captured by value in an escaping closure"
-                                    ),
-                                )?,
-                            ),
-                            (NameRes::Const(_), _) => (
-                                "immutable",
-                                format_text(
-                                    self.budget,
-                                    format_args!("`{name}` is a constant and can never change"),
-                                )?,
-                            ),
-                            (NameRes::Local(_) | NameRes::Capture(_), _) => (
-                                "immutable",
-                                format_text(
-                                    self.budget,
-                                    format_args!(
-                                        "`{name}` is immutable: declare it with `var` to mutate it"
-                                    ),
-                                )?,
-                            ),
-                            _ => (
-                                "immutable",
-                                format_text(
-                                    self.budget,
-                                    format_args!("`{name}` is not a variable"),
-                                )?,
-                            ),
-                        };
-                        self.error(code, span, message)?;
-                    }
+                    self.require_mutable_name(name, resolution, span)?;
                 }
                 self.push_audit(span, self.copy_ty(&ty)?)?;
                 Ok(ty)
@@ -469,6 +421,51 @@ impl Checker<'_> {
         }
     }
 
+    fn require_mutable_name(
+        &mut self,
+        name: &str,
+        resolution: NameRes,
+        span: Span,
+    ) -> CheckResult<()> {
+        let how = match resolution {
+            NameRes::Local(slot) if self.body().locals[slot as usize].assignable => Mutability::Yes,
+            NameRes::Capture(index) => self.body().captures[index as usize].mutability,
+            _ => Mutability::Declared,
+        };
+        if how == Mutability::Yes {
+            return Ok(());
+        }
+        // A closure that outlives the frame holds copies ([spec/05](../../../../../docs/spec/05-functions.md)).
+        let (code, message) = match (resolution, how) {
+            (_, Mutability::Copied) => (
+                "escaping-capture",
+                format_text(
+                    self.budget,
+                    format_args!("`{name}` is captured by value in an escaping closure"),
+                )?,
+            ),
+            (NameRes::Const(_), _) => (
+                "immutable",
+                format_text(
+                    self.budget,
+                    format_args!("`{name}` is a constant and can never change"),
+                )?,
+            ),
+            (NameRes::Local(_) | NameRes::Capture(_), _) => (
+                "immutable",
+                format_text(
+                    self.budget,
+                    format_args!("`{name}` is immutable: declare it with `var` to mutate it"),
+                )?,
+            ),
+            _ => (
+                "immutable",
+                format_text(self.budget, format_args!("`{name}` is not a variable"))?,
+            ),
+        };
+        self.error(code, span, message)
+    }
+
     pub(super) fn place_field(
         &mut self,
         expr: ExprId,
@@ -478,42 +475,13 @@ impl Checker<'_> {
     ) -> CheckResult<Ty> {
         self.budget.work(1)?;
         let field_ty = match self.shallow(&base_ty)? {
-            Ty::Struct(id, ref args) => {
-                let info = self.world.struct_info(id);
-                match self.place_field_index(id, &name.text)? {
-                    Some(index) => {
-                        self.insert_field_resolution(
-                            expr,
-                            u32::try_from(index).map_err(|_| self.budget.overflow_error())?,
-                        )?;
-                        self.instantiate_ty(&info.fields[index].1, args)?
-                    }
-                    None => {
-                        let struct_name = &info.name;
-                        self.error(
-                            "unknown-field",
-                            name.span,
-                            format_text(
-                                self.budget,
-                                format_args!("`{struct_name}` has no field `{}`", name.text),
-                            )?,
-                        )?;
-                        materialize::error_type(self.budget)?
-                    }
-                }
-            }
+            Ty::Struct(id, ref args) => self.struct_field_type(expr, id, args, name)?,
             Ty::Never => materialize::never_type(self.budget)?,
             Ty::Error => materialize::error_type(self.budget)?,
             other => {
-                let shown = display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
-                shown.retire_in(self.budget, |shown| {
-                    self.error(
-                        "unknown-field",
-                        name.span,
-                        format_text(self.budget, format_args!("{shown} has no fields"))?,
-                    )
-                })?;
-                materialize::error_type(self.budget)?
+                self.refuse_resolved("unknown-field", name.span, &other, |budget, shown| {
+                    format_text(budget, format_args!("{shown} has no fields"))
+                })?
             }
         };
         self.push_audit(span, self.copy_ty(&field_ty)?)?;
@@ -582,20 +550,12 @@ impl Checker<'_> {
             (_, Ty::Never) => materialize::never_type(self.budget)?,
             (true, Ty::Error) => materialize::error_type(self.budget)?,
             (true, other) => {
-                let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
-                shown.retire_in(self.budget, |shown| {
-                    self.error(
-                        "inout-for-list",
-                        span,
-                        format_text(
-                            self.budget,
-                            format_args!(
-                                "mutating iteration needs a mutable List place, not {shown}"
-                            ),
-                        )?,
+                self.refuse_resolved("inout-for-list", span, other, |budget, shown| {
+                    format_text(
+                        budget,
+                        format_args!("mutating iteration needs a mutable List place, not {shown}"),
                     )
-                })?;
-                materialize::error_type(self.budget)?
+                })?
             }
             (false, Ty::List(element)) => element.take(),
             (false, Ty::Map(key, value)) => {
@@ -615,62 +575,24 @@ impl Checker<'_> {
             }
             (false, Ty::Error) => materialize::error_type(self.budget)?,
             (false, other) => {
-                let shown = display_prepaid_in(&self.resolve(other)?, self.world, self.budget)?;
-                shown.retire_in(self.budget, |shown| {
-                    self.error(
-                        "not-iterable",
-                        span,
-                        format_text(
-                            self.budget,
-                            format_args!(
-                                "`for` iterates a List, Map, Set, Deque, Bytes, or Range, not {shown}"
-                            ),
-                        )?,
+                self.refuse_resolved("not-iterable", span, other, |budget, shown| {
+                    format_text(
+                        budget,
+                        format_args!(
+                            "`for` iterates a List, Map, Set, Deque, Bytes, or Range, not {shown}"
+                        ),
                     )
-                })?;
-                materialize::error_type(self.budget)?
+                })?
             }
         })
     }
 
-    fn place_field_index(&self, id: StructId, name: &str) -> CheckResult<Option<usize>> {
-        for (index, (field, _)) in self.world.struct_info(id).fields.iter().enumerate() {
-            self.budget.work(1)?;
-            if text_eq(self.budget, field, name)? {
-                return Ok(Some(index));
-            }
-        }
-        Ok(None)
-    }
-
-    fn place_type_and_resource_ancestor(&mut self, mut expr: ExprId) -> CheckResult<(Ty, bool)> {
+    fn place_type_and_resource_ancestor(&mut self, expr: ExprId) -> CheckResult<(Ty, bool)> {
         self.budget.nodes(1)?;
         let mut pending = retire::admit(self.budget, 1, Vec::new)?;
         let mut capacity = 0;
         let result = (|| {
-            let mut ty = loop {
-                self.budget.work(1)?;
-                match &self.ast.expr(expr).kind {
-                    ExprKind::Name(name) => {
-                        break match self.resolve_name(name)? {
-                            Resolved::Value(_, ty) | Resolved::MarkedLocal(_, ty) => ty,
-                            _ => materialize::error_type(self.budget)?,
-                        };
-                    }
-                    ExprKind::Field {
-                        base,
-                        optional: false,
-                        ..
-                    }
-                    | ExprKind::Index { base, .. } => {
-                        reserve_next(self.budget, &mut pending, &mut capacity)?;
-                        self.budget.nodes(1)?;
-                        pending.push(retire::admit_fixed(self.budget, || expr)?);
-                        expr = *base;
-                    }
-                    _ => break materialize::error_type(self.budget)?,
-                }
-            };
+            let mut ty = self.place_root_type(expr, &mut pending, &mut capacity)?;
             let mut resource_ancestor = false;
             while !pending.is_empty() {
                 self.budget.work(2)?;
@@ -682,32 +604,7 @@ impl Checker<'_> {
                 let projected = (|| {
                     self.budget.lookup(4)?;
                     resource_ancestor |= self.world.is_resource(&base);
-                    match &self.ast.expr(expr).kind {
-                        ExprKind::Field { name, .. } => match &base {
-                            Ty::Struct(id, args) => {
-                                match self.place_field_index(*id, &name.text)? {
-                                    Some(index) => self.instantiate_ty(
-                                        &self.world.struct_info(*id).fields[index].1,
-                                        args,
-                                    ),
-                                    None => materialize::error_type(self.budget),
-                                }
-                            }
-                            _ => materialize::error_type(self.budget),
-                        },
-                        ExprKind::Index { .. } => {
-                            self.budget.lookup(4)?;
-                            match crate::check::index_projection_in(
-                                self.budget,
-                                &base,
-                                self.tables.index_kind.get(&expr).copied(),
-                            )? {
-                                Some((ty, _)) => Ok(ty),
-                                None => materialize::error_type(self.budget),
-                            }
-                        }
-                        _ => unreachable!("place projection"),
-                    }
+                    self.project_place(expr, &base)
                 })();
                 let next = match projected {
                     Ok(next) => next,
@@ -729,6 +626,64 @@ impl Checker<'_> {
                 Ok(value)
             }
             Err(error) => Err(retire::reject_owner(self.budget, pending, error)),
+        }
+    }
+
+    fn place_root_type(
+        &mut self,
+        mut expr: ExprId,
+        pending: &mut Vec<ExprId>,
+        capacity: &mut u64,
+    ) -> CheckResult<Ty> {
+        loop {
+            self.budget.work(1)?;
+            match &self.ast.expr(expr).kind {
+                ExprKind::Name(name) => {
+                    return match self.resolve_name(name)? {
+                        Resolved::Value(_, ty) | Resolved::MarkedLocal(_, ty) => Ok(ty),
+                        _ => materialize::error_type(self.budget),
+                    };
+                }
+                ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                }
+                | ExprKind::Index { base, .. } => {
+                    reserve_next(self.budget, pending, capacity)?;
+                    self.budget.nodes(1)?;
+                    pending.push(retire::admit_fixed(self.budget, || expr)?);
+                    expr = *base;
+                }
+                _ => return materialize::error_type(self.budget),
+            }
+        }
+    }
+
+    fn project_place(&mut self, expr: ExprId, base: &Ty) -> CheckResult<Ty> {
+        match &self.ast.expr(expr).kind {
+            ExprKind::Field { name, .. } => {
+                let Ty::Struct(id, args) = base else {
+                    return materialize::error_type(self.budget);
+                };
+                let fields = &self.world.struct_info(*id).fields;
+                match named(self.budget, fields, &name.text)? {
+                    Some(index) => self.instantiate_ty(&fields[index].1, args),
+                    None => materialize::error_type(self.budget),
+                }
+            }
+            ExprKind::Index { .. } => {
+                self.budget.lookup(4)?;
+                match crate::check::index_projection_in(
+                    self.budget,
+                    base,
+                    self.tables.index_kind.get(&expr).copied(),
+                )? {
+                    Some((ty, _)) => Ok(ty),
+                    None => materialize::error_type(self.budget),
+                }
+            }
+            _ => unreachable!("place projection"),
         }
     }
 

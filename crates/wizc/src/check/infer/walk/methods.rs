@@ -158,7 +158,7 @@ impl<'budget> Walk<'budget> {
                     span,
                     format_args!(
                         "`{module_name}.{0}` is an enum: construct it with \
-                                         `{module_name}.{0}.Variant(...)`",
+                         `{module_name}.{0}.Variant(...)`",
                         name.text
                     ),
                 )?;
@@ -293,42 +293,7 @@ impl<'budget> Walk<'budget> {
         self.next(move |checker, walk| {
             let base_ty = walk.take()?;
             if matches!(checker.shallow(&base_ty)?, Ty::Error) {
-                if walk.transaction_open(state.scope) {
-                    walk.rollback(checker, state.scope)?;
-                    let input = state.input;
-                    walk.contextual_method(
-                        input.copy_in(checker.budget)?,
-                        move |checker, walk, selected| {
-                            if let Some(target) = selected {
-                                walk.function_call(
-                                    input.call.expr,
-                                    target,
-                                    materialize::copy_args(checker.budget, &input.call.args)?,
-                                    Some(CallReceiver::Contextual(input.base)),
-                                    input.call.span,
-                                    input.expected,
-                                )?;
-                            } else {
-                                walk.result(materialize::error_type(walk.budget)?)?;
-                                walk.ignored_arguments(materialize::copy_args(
-                                    checker.budget,
-                                    &input.call.args,
-                                )?)?;
-                                walk.discard()?;
-                                walk.infer(input.base, None)?;
-                            }
-
-                            Ok(())
-                        },
-                    )?;
-                } else {
-                    walk.result(materialize::error_type(walk.budget)?)?;
-                    walk.ignored_arguments(materialize::copy_args(
-                        checker.budget,
-                        &state.input.call.args,
-                    )?)?;
-                }
-                return Ok(());
+                return walk.method_on_error_receiver(checker, state);
             }
             state.recv_ty = if state.input.syntax.optional {
                 let element = checker.fresh()?;
@@ -363,6 +328,47 @@ impl<'budget> Walk<'budget> {
         })?;
 
         Ok(())
+    }
+
+    fn method_on_error_receiver(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        state: Method,
+    ) -> CheckResult<()> {
+        if !self.transaction_open(state.scope) {
+            self.result(materialize::error_type(self.budget)?)?;
+            return self.ignored_arguments(materialize::copy_args(
+                checker.budget,
+                &state.input.call.args,
+            )?);
+        }
+        self.rollback(checker, state.scope)?;
+        let input = state.input;
+        self.contextual_method(
+            input.copy_in(checker.budget)?,
+            move |checker, walk, selected| {
+                if let Some(target) = selected {
+                    walk.function_call(
+                        input.call.expr,
+                        target,
+                        materialize::copy_args(checker.budget, &input.call.args)?,
+                        Some(CallReceiver::Contextual(input.base)),
+                        input.call.span,
+                        input.expected,
+                    )?;
+                } else {
+                    walk.result(materialize::error_type(walk.budget)?)?;
+                    walk.ignored_arguments(materialize::copy_args(
+                        checker.budget,
+                        &input.call.args,
+                    )?)?;
+                    walk.discard()?;
+                    walk.infer(input.base, None)?;
+                }
+
+                Ok(())
+            },
+        )
     }
 
     fn method_candidates(
@@ -441,33 +447,23 @@ impl<'budget> Walk<'budget> {
                     materialize::sequence(checker.budget, &place, |target| Ok(*target))?,
                     false,
                     move |checker, walk, place_probes| {
-                        if read_probes
-                            .iter()
-                            .chain(&place_probes)
-                            .any(|(_, probe)| probe.missing)
-                        {
-                            let used = materialize::used_bindings(
-                                checker.budget,
-                                read_probes
-                                    .iter()
-                                    .chain(&place_probes)
-                                    .map(|(_, probe)| probe),
-                                false,
-                            )?;
+                        let probes = || read_probes.iter().chain(&place_probes);
+                        if probes().any(|(_, probe)| probe.missing) {
+                            let outcomes = probes().map(|(_, probe)| probe);
+                            let used = materialize::used_bindings(checker.budget, outcomes, false)?;
                             checker.apply_used(&used)?;
                             walk.result(materialize::error_type(walk.budget)?)?;
                             return Ok(());
                         }
-                        state.candidates =
-                            if read_probes.iter().any(|(_, probe)| probe.is_possible()) {
-                                read
-                            } else if place_probes.iter().any(|(_, probe)| probe.is_possible()) {
-                                state.recv_ty = place_ty;
-                                state.field_allowed = false;
-                                place
-                            } else {
-                                read
-                            };
+                        let possible =
+                            |(_, probe): &(CallTarget, ProbeOutcome)| probe.is_possible();
+                        if read_probes.iter().any(possible) || !place_probes.iter().any(possible) {
+                            state.candidates = read;
+                        } else {
+                            state.recv_ty = place_ty;
+                            state.field_allowed = false;
+                            state.candidates = place;
+                        }
                         walk.method_context(checker, state)?;
 
                         Ok(())
@@ -504,21 +500,7 @@ impl<'budget> Walk<'budget> {
                 Ok(())
             })?;
             match checker.contextual_receiver_expected(target)? {
-                Some((expected, _, true)) => {
-                    self.next(move |checker, walk| {
-                        let receiver = walk.take()?;
-                        checker.unify_at(
-                            &receiver,
-                            &expected,
-                            checker.ast.expr(base).span,
-                            "the receiver",
-                        )?;
-                        walk.result(receiver)?;
-
-                        Ok(())
-                    })?;
-                    self.place(base, true)?;
-                }
+                Some((expected, _, true)) => self.inout_receiver(base, expected)?,
                 Some((expected, nonescaping, false)) => {
                     self.argument(base, Some(expected), nonescaping)?
                 }
@@ -529,6 +511,22 @@ impl<'budget> Walk<'budget> {
         }
 
         Ok(())
+    }
+
+    pub(super) fn inout_receiver(&mut self, base: ExprId, expected: Ty) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let receiver = walk.take()?;
+            checker.unify_at(
+                &receiver,
+                &expected,
+                checker.ast.expr(base).span,
+                "the receiver",
+            )?;
+            walk.result(receiver)?;
+
+            Ok(())
+        })?;
+        self.place(base, true)
     }
 
     /// The one callee a literal receiver could reach: `[0x89].to_bytes()` reaches `List<Byte>`.

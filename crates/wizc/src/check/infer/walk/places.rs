@@ -125,42 +125,7 @@ Ok(())
         match &mut container {
             Ty::List(_) | Ty::Bytes => {
                 self.next(move |checker, walk| {
-                    let ty = walk.take()?;
-                    let budget = checker.budget;
-                    let mut is_range = false;
-                    let result = (|| {
-                        let shallow = checker.shallow(&ty)?;
-                        is_range =
-                            matches!(&shallow, Ty::Struct(id, _) if *id == checker.world.range);
-                        retire::finish(budget, shallow, Ok(()))
-                    })();
-                    if let Err(error) = result {
-                        return retire::finish(budget, ty, Err(error));
-                    }
-                    if is_range {
-                        retire::finish(budget, ty, Ok(()))?;
-                        checker.insert_index_kind(expr, IndexKind::ListSlice)?;
-                        walk.result(container)?;
-                    } else {
-                        let what = match container {
-                            Ty::Bytes => "a byte index",
-                            _ => "a list index",
-                        };
-                        checker.consume_as(
-                            ty,
-                            materialize::int_type,
-                            checker.ast.expr(index).span,
-                            what,
-                        )?;
-                        checker.insert_index_kind(expr, IndexKind::ListIndex)?;
-                        let element = match &mut container {
-                            Ty::List(element) => element.take(),
-                            _ => materialize::integer_type(budget, crate::numeric::IntKind::U8)?,
-                        };
-                        walk.result(element)?;
-                    }
-
-                    Ok(())
+                    walk.sequence_index(checker, expr, container, index)
                 })?;
                 self.infer(index, None)?;
             }
@@ -181,20 +146,7 @@ Ok(())
                 self.infer(index, Some(key))?;
             }
             Ty::Str => {
-                self.next(move |checker, walk| {
-                    let ty = walk.take()?;
-                    let is_range = matches!(checker.shallow(&ty)?, Ty::Struct(id, _) if id == checker.world.range);
-                    if write {
-                        checker.error("no-string-position-write", span, "String positions are not assignable: named slices return values; build a replacement String and assign the whole variable")?;
-                    } else if is_range {
-                        checker.error("no-string-slice", span, "a bracket does not say whether its unit is code points or bytes: use `text.slice(range)` or `text.byte_slice(range)`")?;
-                    } else {
-                        checker.error("no-string-index", span, "strings aren't bracket-indexable: iterate `chars()` or use `s.slice(range)` / `s.byte_slice(range)`")?;
-                    }
-                    walk.result(materialize::error_type(walk.budget)?)?;
-
-Ok(())
-})?;
+                self.next(move |checker, walk| walk.string_index(checker, write, span))?;
                 self.infer(index, None)?;
             }
             Ty::Never => self.result(materialize::never_type(self.budget)?)?,
@@ -216,5 +168,77 @@ Ok(())
         }
 
         Ok(())
+    }
+
+    fn sequence_index(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        expr: ExprId,
+        mut container: Ty,
+        index: ExprId,
+    ) -> CheckResult<()> {
+        let ty = self.take()?;
+        let budget = checker.budget;
+        let mut is_range = false;
+        let result = (|| {
+            let shallow = checker.shallow(&ty)?;
+            is_range = matches!(&shallow, Ty::Struct(id, _) if *id == checker.world.range);
+            retire::finish(budget, shallow, Ok(()))
+        })();
+        if let Err(error) = result {
+            return retire::finish(budget, ty, Err(error));
+        }
+        if is_range {
+            retire::finish(budget, ty, Ok(()))?;
+            checker.insert_index_kind(expr, IndexKind::ListSlice)?;
+            return self.result(container);
+        }
+        let what = match container {
+            Ty::Bytes => "a byte index",
+            _ => "a list index",
+        };
+        checker.consume_as(
+            ty,
+            materialize::int_type,
+            checker.ast.expr(index).span,
+            what,
+        )?;
+        checker.insert_index_kind(expr, IndexKind::ListIndex)?;
+        let element = match &mut container {
+            Ty::List(element) => element.take(),
+            _ => materialize::integer_type(budget, crate::numeric::IntKind::U8)?,
+        };
+        self.result(element)
+    }
+
+    fn string_index(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        write: bool,
+        span: Span,
+    ) -> CheckResult<()> {
+        let ty = self.take()?;
+        let is_range =
+            matches!(checker.shallow(&ty)?, Ty::Struct(id, _) if id == checker.world.range);
+        if write {
+            checker.error(
+                "no-string-position-write",
+                span,
+                "String positions are not assignable: named slices return values; build a replacement String and assign the whole variable",
+            )?;
+        } else if is_range {
+            checker.error(
+                "no-string-slice",
+                span,
+                "a bracket does not say whether its unit is code points or bytes: use `text.slice(range)` or `text.byte_slice(range)`",
+            )?;
+        } else {
+            checker.error(
+                "no-string-index",
+                span,
+                "strings aren't bracket-indexable: iterate `chars()` or use `s.slice(range)` / `s.byte_slice(range)`",
+            )?;
+        }
+        self.result(materialize::error_type(self.budget)?)
     }
 }

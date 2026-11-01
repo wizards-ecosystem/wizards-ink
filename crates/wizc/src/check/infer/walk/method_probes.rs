@@ -183,66 +183,7 @@ impl<'budget> Walk<'budget> {
         let base = input.base;
         let name = copy_text(self.budget, &input.name.text)?;
         self.probe(
-            move |walk| {
-                walk.next(move |checker, walk| {
-                    let Some((expected, nonescaping, inout)) =
-                        checker.contextual_receiver_expected(target)?
-                    else {
-                        return Ok(());
-                    };
-                    walk.next(move |checker, walk| {
-                        let receiver = checker.known(&walk.take()?)?;
-                        let found = checker
-                            .world
-                            .ufcs_candidates_in(
-                                checker.module_id,
-                                &name,
-                                &receiver,
-                                &checker.param_bounds,
-                                checker.budget,
-                            )?
-                            .for_checking();
-                        let result = (|| {
-                            let selected = match target {
-                                CallTarget::Fn(id) => found.functions().contains(&id),
-                                CallTarget::Builtin(id) => found.builtins().contains(&id),
-                                _ => false,
-                            };
-                            if !selected {
-                                checker.error(
-                                    "unknown-method",
-                                    checker.ast.expr(base).span,
-                                    "receiver mismatch",
-                                )?;
-                            }
-
-                            Ok(())
-                        })();
-                        found.finish_in(checker.budget, result)
-                    })?;
-                    if inout {
-                        walk.next(move |checker, walk| {
-                            let receiver = walk.take()?;
-                            checker.unify_at(
-                                &receiver,
-                                &expected,
-                                checker.ast.expr(base).span,
-                                "the receiver",
-                            )?;
-                            walk.result(receiver)?;
-
-                            Ok(())
-                        })?;
-                        walk.place(base, true)?;
-                    } else {
-                        walk.argument(base, Some(expected), nonescaping)?;
-                    }
-
-                    Ok(())
-                })?;
-
-                Ok(())
-            },
+            move |walk| walk.contextual_receiver_probe(target, base, name),
             move |checker, walk, probe| {
                 if probe.is_possible() {
                     reserve_next(checker.budget, &mut selected, &mut selected_capacity)?;
@@ -257,6 +198,68 @@ impl<'budget> Walk<'budget> {
 
         Ok(())
     }
+
+    fn contextual_receiver_probe(
+        &mut self,
+        target: CallTarget,
+        base: ExprId,
+        name: String,
+    ) -> CheckResult<()> {
+        self.next(move |checker, walk| {
+            let Some((expected, nonescaping, inout)) =
+                checker.contextual_receiver_expected(target)?
+            else {
+                return Ok(());
+            };
+            walk.next(move |checker, walk| {
+                refuse_receiver_mismatch(checker, walk, target, base, &name)
+            })?;
+            if inout {
+                walk.inout_receiver(base, expected)?;
+            } else {
+                walk.argument(base, Some(expected), nonescaping)?;
+            }
+
+            Ok(())
+        })
+    }
+}
+
+fn refuse_receiver_mismatch(
+    checker: &mut Checker<'_>,
+    walk: &mut Walk<'_>,
+    target: CallTarget,
+    base: ExprId,
+    name: &str,
+) -> CheckResult<()> {
+    let receiver = checker.known(&walk.take()?)?;
+    let found = checker
+        .world
+        .ufcs_candidates_in(
+            checker.module_id,
+            name,
+            &receiver,
+            &checker.param_bounds,
+            checker.budget,
+        )?
+        .for_checking();
+    let result = (|| {
+        let selected = match target {
+            CallTarget::Fn(id) => found.functions().contains(&id),
+            CallTarget::Builtin(id) => found.builtins().contains(&id),
+            _ => false,
+        };
+        if !selected {
+            checker.error(
+                "unknown-method",
+                checker.ast.expr(base).span,
+                "receiver mismatch",
+            )?;
+        }
+
+        Ok(())
+    })();
+    found.finish_in(checker.budget, result)
 }
 
 fn map_place_shape(budget: &dyn Budget, ast: &ast::Module, mut expr: ExprId) -> CheckResult<bool> {

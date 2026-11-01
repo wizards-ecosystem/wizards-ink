@@ -1,14 +1,14 @@
 use crate::ast::{self, ExprId, ExprKind};
 use crate::check::NameRes;
 use crate::check::transaction::retire;
-use crate::check::types::{EnumId, FnId, ModuleId, Row, StructId, Ty, Unifier, display_prepaid_in};
+use crate::check::types::{EnumId, FnId, ModuleId, Row, StructId, Ty, Unifier};
 use crate::check::world::{TypeDef, ValueDef, World};
 use crate::compiler_control::materialize::{
     Budget, append_format, append_text, format_text, text_eq,
 };
 use crate::span::Span;
 
-use super::finalize::{UNKNOWN_HERE, absent_value_in, contains_nominal_in, reserved_in};
+use super::finalize::{UNKNOWN_HERE, absent_value_in, contains_nominal_in, named, reserved_in};
 use super::suggestions::{BorrowedCandidate, BorrowedCandidates};
 use super::{CheckResult, Checker, OpaqueNominal, Resolved, materialize};
 
@@ -183,36 +183,7 @@ impl Checker<'_> {
                 if self.sealed_struct(id, name.span)? {
                     return materialize::error_type(self.budget);
                 }
-                let world = self.world;
-                let info = world.struct_info(id);
-                let mut found = None;
-                for (index, (field, _)) in info.fields.iter().enumerate() {
-                    self.budget.work(1)?;
-                    if text_eq(self.budget, field, &name.text)? {
-                        found = Some(index);
-                        break;
-                    }
-                }
-                match found {
-                    Some(index) => {
-                        let field =
-                            u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
-                        self.insert_field_resolution(expr, field)?;
-                        self.instantiate_ty(&info.fields[index].1, args)?
-                    }
-                    None => {
-                        let struct_name = &info.name;
-                        self.error(
-                            "unknown-field",
-                            name.span,
-                            format_text(
-                                self.budget,
-                                format_args!("`{struct_name}` has no field `{}`", name.text),
-                            )?,
-                        )?;
-                        materialize::error_type(self.budget)?
-                    }
-                }
+                self.struct_field_type(expr, id, args, name)?
             }
             Ty::Never => materialize::never_type(self.budget)?,
             Ty::Error => materialize::error_type(self.budget)?,
@@ -222,18 +193,12 @@ impl Checker<'_> {
                 materialize::error_type(self.budget)?
             }
             other => {
-                let shown = display_prepaid_in(&self.resolve(&other)?, self.world, self.budget)?;
-                shown.retire_in(self.budget, |shown| {
-                    self.error(
-                        "unknown-field",
-                        name.span,
-                        format_text(
-                            self.budget,
-                            format_args!("{shown} has no fields: functions are called with `()`"),
-                        )?,
+                self.refuse_resolved("unknown-field", name.span, &other, |budget, shown| {
+                    format_text(
+                        budget,
+                        format_args!("{shown} has no fields: functions are called with `()`"),
                     )
-                })?;
-                materialize::error_type(self.budget)?
+                })?
             }
         };
 
@@ -242,6 +207,31 @@ impl Checker<'_> {
         } else {
             Ok(field_ty)
         }
+    }
+
+    pub(super) fn struct_field_type(
+        &mut self,
+        expr: ExprId,
+        id: StructId,
+        args: &[Ty],
+        name: &ast::Name,
+    ) -> CheckResult<Ty> {
+        let info = self.world.struct_info(id);
+        let Some(index) = named(self.budget, &info.fields, &name.text)? else {
+            let struct_name = &info.name;
+            self.error(
+                "unknown-field",
+                name.span,
+                format_text(
+                    self.budget,
+                    format_args!("`{struct_name}` has no field `{}`", name.text),
+                )?,
+            )?;
+            return materialize::error_type(self.budget);
+        };
+        let field = u32::try_from(index).map_err(|_| self.budget.overflow_error())?;
+        self.insert_field_resolution(expr, field)?;
+        self.instantiate_ty(&info.fields[index].1, args)
     }
 
     pub(super) fn wrap_optional(&mut self, expr: ExprId, member_ty: Ty) -> CheckResult<Ty> {
@@ -442,18 +432,7 @@ impl Checker<'_> {
         let module_name = &world.module(module).name;
         match declared_type(self.budget, world, module, &name.text)? {
             Some(TypeDef::Struct(id)) => {
-                self.check_type_visibility(TypeDef::Struct(id), module_name, span)?;
-                if self.sealed_struct(id, span)? {
-                    return materialize::error_type(self.budget);
-                }
-                self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
-                let info = world.struct_info(id);
-                let args = self.instantiate(&info.bounds, &info.name)?;
-                let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
-                    ty.instantiate_in(&args, self.budget)
-                })?;
-                let result = materialize::struct_type(self.budget, id, args)?;
-                return materialize::function_type(self.budget, fields, result, Row::free());
+                return self.module_struct_constructor(expr, id, module_name, span);
             }
             Some(TypeDef::Enum(_)) => {
                 self.error(
@@ -472,56 +451,74 @@ impl Checker<'_> {
             None => {}
         }
         self.budget.lookup(name.text.len() as u64)?;
-        match world.module(module).values.get(&name.text) {
-            Some(def) => {
-                let def = materialize::copy_value_def(self.budget, def)?;
-                let private = match &def {
-                    ValueDef::Fns(set) => {
-                        let mut private = true;
-                        for id in set {
-                            self.budget.work(1)?;
-                            if world.fn_info(*id).public {
-                                private = false;
-                                break;
-                            }
-                        }
-                        private
-                    }
-                    ValueDef::Const(id) => !world.const_info(*id).public,
-                    _ => false,
-                };
-                if private {
-                    self.error(
-                        "private-item",
-                        span,
-                        format_text(
-                            self.budget,
-                            format_args!("`{module_name}.{}` is private: mark it `pub`", name.text),
-                        )?,
-                    )?;
+        let Some(def) = world.module(module).values.get(&name.text) else {
+            self.error(
+                "unknown-name",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!("module `{module_name}` has no `{}`", name.text),
+                )?,
+            )?;
+            return materialize::error_type(self.budget);
+        };
+        let def = materialize::copy_value_def(self.budget, def)?;
+        if self.value_is_private(&def)? {
+            self.error(
+                "private-item",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!("`{module_name}.{}` is private: mark it `pub`", name.text),
+                )?,
+            )?;
+        }
+        match self.value_def_to_resolved(def)? {
+            Resolved::Value(resolution, ty) => {
+                if let NameRes::Fn(id) = resolution {
+                    self.refuse_fn_value(id, Some(module_name), &name.text, span)?;
                 }
-                match self.value_def_to_resolved(def)? {
-                    Resolved::Value(resolution, ty) => {
-                        if let NameRes::Fn(id) = resolution {
-                            self.refuse_fn_value(id, Some(module_name), &name.text, span)?;
-                        }
-                        self.insert_name_resolution(expr, resolution)?;
-                        Ok(ty)
+                self.insert_name_resolution(expr, resolution)?;
+                Ok(ty)
+            }
+            _ => materialize::error_type(self.budget),
+        }
+    }
+
+    fn module_struct_constructor(
+        &mut self,
+        expr: ExprId,
+        id: StructId,
+        module_name: &str,
+        span: Span,
+    ) -> CheckResult<Ty> {
+        self.check_type_visibility(TypeDef::Struct(id), module_name, span)?;
+        if self.sealed_struct(id, span)? {
+            return materialize::error_type(self.budget);
+        }
+        self.insert_name_resolution(expr, NameRes::StructCtor(id))?;
+        let info = self.world.struct_info(id);
+        let args = self.instantiate(&info.bounds, &info.name)?;
+        let fields = materialize::sequence(self.budget, &info.fields, |(_, ty)| {
+            ty.instantiate_in(&args, self.budget)
+        })?;
+        let result = materialize::struct_type(self.budget, id, args)?;
+        materialize::function_type(self.budget, fields, result, Row::free())
+    }
+
+    fn value_is_private(&self, def: &ValueDef) -> CheckResult<bool> {
+        match def {
+            ValueDef::Fns(set) => {
+                for id in set {
+                    self.budget.work(1)?;
+                    if self.world.fn_info(*id).public {
+                        return Ok(false);
                     }
-                    _ => materialize::error_type(self.budget),
                 }
+                Ok(true)
             }
-            None => {
-                self.error(
-                    "unknown-name",
-                    span,
-                    format_text(
-                        self.budget,
-                        format_args!("module `{module_name}` has no `{}`", name.text),
-                    )?,
-                )?;
-                materialize::error_type(self.budget)
-            }
+            ValueDef::Const(id) => Ok(!self.world.const_info(*id).public),
+            _ => Ok(false),
         }
     }
 

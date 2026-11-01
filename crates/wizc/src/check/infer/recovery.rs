@@ -7,10 +7,11 @@ use std::collections::HashSet;
 use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::types::ModuleId;
 use crate::check::world::World;
-use crate::compiler_control::materialize::{Budget, copy_text, reserve_next, reserve_set};
+use crate::compiler_control::materialize::{Budget, copy_text, reserve_set};
 use crate::span::Span;
 
 use super::CheckResult;
+use super::finalize::push_node;
 
 pub(super) struct Recovered {
     pub(super) missing: bool,
@@ -58,7 +59,7 @@ impl<'budget> Recovery<'budget> {
             self.budget.work(1)?;
             missing |= self.input_expr(arg.value, &mut bindings, &mut uses, &mut uses_capacity)?;
         }
-        push(
+        push_node(
             self.budget,
             &mut self.inputs,
             &mut self.input_capacity,
@@ -117,7 +118,7 @@ impl<'budget> Recovery<'budget> {
                     continue;
                 }
                 Step::RecordMethod(expr, before) => {
-                    push(
+                    push_node(
                         budget,
                         &mut self.inputs,
                         &mut self.input_capacity,
@@ -141,7 +142,7 @@ impl<'budget> Recovery<'budget> {
         let budget = self.budget;
         let mut pending = Vec::new();
         let mut capacity = 0;
-        push(budget, &mut pending, &mut capacity, pat)?;
+        push_node(budget, &mut pending, &mut capacity, pat)?;
         while !pending.is_empty() {
             budget.work(1)?;
             let pat = pending.pop().expect("a pending inference step");
@@ -151,13 +152,13 @@ impl<'budget> Recovery<'budget> {
                 | ast::PatKind::Tuple(parts)
                 | ast::PatKind::Or(parts) => {
                     for &pat in parts {
-                        push(budget, &mut pending, &mut capacity, pat)?;
+                        push_node(budget, &mut pending, &mut capacity, pat)?;
                     }
                 }
                 ast::PatKind::Path { args, .. } => {
                     if let Some(args) = args {
                         for arg in &args.args {
-                            push(budget, &mut pending, &mut capacity, arg.pat)?;
+                            push_node(budget, &mut pending, &mut capacity, arg.pat)?;
                         }
                     }
                 }
@@ -180,14 +181,14 @@ impl<'budget> Recovery<'budget> {
         let budget = self.budget;
         let mut pending = Vec::new();
         let mut capacity = 0;
-        push(budget, &mut pending, &mut capacity, (pat, role))?;
+        push_node(budget, &mut pending, &mut capacity, (pat, role))?;
         while !pending.is_empty() {
             budget.work(1)?;
             let (pat, role) = pending.pop().expect("a pending inference step");
             match &self.ast.pat(pat).kind {
                 ast::PatKind::Wildcard(parts) if !matches!(role, PatternRole::Mark) => {
                     for &pat in parts.iter().rev() {
-                        push(
+                        push_node(
                             budget,
                             &mut pending,
                             &mut capacity,
@@ -197,18 +198,18 @@ impl<'budget> Recovery<'budget> {
                 }
                 ast::PatKind::Tuple(parts) => {
                     for &pat in parts.iter().rev() {
-                        push(budget, &mut pending, &mut capacity, (pat, role))?;
+                        push_node(budget, &mut pending, &mut capacity, (pat, role))?;
                     }
                 }
                 ast::PatKind::Or(parts) => match role {
                     PatternRole::Let => {
                         for &pat in parts.iter().rev() {
-                            push(budget, &mut pending, &mut capacity, (pat, role))?;
+                            push_node(budget, &mut pending, &mut capacity, (pat, role))?;
                         }
                     }
                     PatternRole::Match => {
                         if let Some(&pat) = parts.first() {
-                            push(budget, &mut pending, &mut capacity, (pat, role))?;
+                            push_node(budget, &mut pending, &mut capacity, (pat, role))?;
                         }
                     }
                     PatternRole::Mark => (),
@@ -216,33 +217,11 @@ impl<'budget> Recovery<'budget> {
                 ast::PatKind::Path { segments, args } => match args {
                     Some(args) => {
                         for arg in args.args.iter().rev() {
-                            push(budget, &mut pending, &mut capacity, (arg.pat, role))?;
+                            push_node(budget, &mut pending, &mut capacity, (arg.pat, role))?;
                         }
                     }
                     None if segments.len() == 1 => {
-                        let name = copy_text(budget, &segments[0].text)?;
-                        let mut declarations = Vec::new();
-                        let mut declaration_capacity = 0;
-                        push(
-                            budget,
-                            &mut declarations,
-                            &mut declaration_capacity,
-                            self.ast.pat(pat).span,
-                        )?;
-                        if matches!(role, PatternRole::Match)
-                            && !self.world.bare_variants(self.module_id, &name).is_empty()
-                            && let Some(outer) = bindings.resolve(budget, &name)?
-                        {
-                            for declaration in outer {
-                                push(
-                                    budget,
-                                    &mut declarations,
-                                    &mut declaration_capacity,
-                                    *declaration,
-                                )?;
-                            }
-                        }
-                        bindings.bind(budget, name, declarations)?;
+                        self.bind_recovery_name(pat, &segments[0].text, role, bindings)?;
                     }
                     None => (),
                 },
@@ -257,32 +236,60 @@ impl<'budget> Recovery<'budget> {
         budget.poll()
     }
 
+    fn bind_recovery_name(
+        &self,
+        pat: PatId,
+        text: &str,
+        role: PatternRole,
+        bindings: &mut Bindings,
+    ) -> CheckResult<()> {
+        let budget = self.budget;
+        let name = copy_text(budget, text)?;
+        let mut declarations = Vec::new();
+        let mut capacity = 0;
+        push_node(
+            budget,
+            &mut declarations,
+            &mut capacity,
+            self.ast.pat(pat).span,
+        )?;
+        if matches!(role, PatternRole::Match)
+            && !self.world.bare_variants(self.module_id, &name).is_empty()
+            && let Some(outer) = bindings.resolve(budget, &name)?
+        {
+            for declaration in outer {
+                push_node(budget, &mut declarations, &mut capacity, *declaration)?;
+            }
+        }
+        bindings.bind(budget, name, declarations)
+    }
+
     fn rejected_pattern_inputs(&self, pat: PatId) -> CheckResult<Vec<ExprId>> {
         let mut pending = Vec::new();
         let mut capacity = 0;
         let mut inputs = Vec::new();
         let mut input_capacity = 0;
-        push(self.budget, &mut pending, &mut capacity, pat)?;
+        push_node(self.budget, &mut pending, &mut capacity, pat)?;
         while let Some(pat) = pending.pop() {
             self.budget.work(1)?;
             match &self.ast.pat(pat).kind {
                 ast::PatKind::Missing(children) => {
                     for child in children {
-                        push(self.budget, &mut inputs, &mut input_capacity, *child)?;
+                        push_node(self.budget, &mut inputs, &mut input_capacity, *child)?;
                     }
                 }
                 ast::PatKind::Wildcard(parts)
                 | ast::PatKind::Tuple(parts)
                 | ast::PatKind::Or(parts) => {
                     for part in parts.iter().rev() {
-                        push(self.budget, &mut pending, &mut capacity, *part)?;
+                        push_node(self.budget, &mut pending, &mut capacity, *part)?;
                     }
                 }
                 ast::PatKind::Path {
                     args: Some(args), ..
                 } => {
                     for arg in args.args.iter().rev() {
-                        push(self.budget, &mut pending, &mut capacity, arg.pat)?;
+                        push_node(self.budget, &mut pending, &mut capacity, arg.pat)?;
                     }
                 }
                 _ => {}
@@ -302,7 +309,7 @@ impl<'budget> Recovery<'budget> {
             ast::StmtKind::RejectedFunction(function) => {
                 frontier.mark(budget, true)?;
                 let mut declarations = Vec::new();
-                push(budget, &mut declarations, &mut 0, function.name.span)?;
+                push_node(budget, &mut declarations, &mut 0, function.name.span)?;
                 bindings.bind(
                     budget,
                     copy_text(budget, &function.name.text)?,
@@ -369,20 +376,7 @@ impl<'budget> Recovery<'budget> {
             }
             ExprKind::Name(name) => {
                 if let Some(declarations) = bindings.resolve(budget, name)? {
-                    for declaration in declarations {
-                        budget.work(1)?;
-                        budget.lookup(8)?;
-                        if !uses.contains(declaration) {
-                            budget.nodes(1)?;
-                            let required = uses
-                                .len()
-                                .checked_add(1)
-                                .ok_or_else(|| budget.overflow_error())?;
-                            reserve_set(budget, uses, uses_capacity, required)?;
-                            budget.lookup(8)?;
-                            uses.insert(*declaration);
-                        }
-                    }
+                    record_recovery_uses(budget, declarations, uses, uses_capacity)?;
                 }
             }
             ExprKind::MethodCall {
@@ -391,18 +385,12 @@ impl<'budget> Recovery<'budget> {
                 args,
                 ..
             } => {
-                for &ty in type_args {
-                    budget.work(1)?;
-                    frontier.mark(budget, self.recovery_type_missing(ty)?)?;
-                }
+                self.mark_missing_types(type_args, frontier)?;
                 frontier.push(budget, Step::MethodArgs(expr, args))?;
                 frontier.push(budget, Step::Expr(*base))?;
             }
             ExprKind::Call { type_args, .. } => {
-                for &ty in type_args {
-                    budget.work(1)?;
-                    frontier.mark(budget, self.recovery_type_missing(ty)?)?;
-                }
+                self.mark_missing_types(type_args, frontier)?;
                 for child in ast.expression_children_in(budget, expr)?.into_iter().rev() {
                     frontier.push(budget, Step::Expr(child))?;
                 }
@@ -461,11 +449,23 @@ impl<'budget> Recovery<'budget> {
         Ok(())
     }
 
+    fn mark_missing_types(
+        &self,
+        types: &[ast::TypeId],
+        frontier: &mut Frontier<'_>,
+    ) -> CheckResult<()> {
+        for &ty in types {
+            self.budget.work(1)?;
+            frontier.mark(self.budget, self.recovery_type_missing(ty)?)?;
+        }
+        Ok(())
+    }
+
     fn recovery_type_missing(&self, ty: ast::TypeId) -> CheckResult<bool> {
         let budget = self.budget;
         let mut pending = Vec::new();
         let mut capacity = 0;
-        push(budget, &mut pending, &mut capacity, ty)?;
+        push_node(budget, &mut pending, &mut capacity, ty)?;
         while !pending.is_empty() {
             budget.work(1)?;
             let ty = pending.pop().expect("a pending inference step");
@@ -473,11 +473,11 @@ impl<'budget> Recovery<'budget> {
                 ast::TypeRefKind::Missing => return Ok(true),
                 ast::TypeRefKind::Path { args, .. } | ast::TypeRefKind::Tuple(args) => {
                     for &ty in args {
-                        push(budget, &mut pending, &mut capacity, ty)?;
+                        push_node(budget, &mut pending, &mut capacity, ty)?;
                     }
                 }
                 ast::TypeRefKind::Optional(inner) => {
-                    push(budget, &mut pending, &mut capacity, *inner)?
+                    push_node(budget, &mut pending, &mut capacity, *inner)?
                 }
                 ast::TypeRefKind::Fn {
                     params,
@@ -485,10 +485,10 @@ impl<'budget> Recovery<'budget> {
                     ..
                 } => {
                     if let Some(return_type) = return_type {
-                        push(budget, &mut pending, &mut capacity, *return_type)?;
+                        push_node(budget, &mut pending, &mut capacity, *return_type)?;
                     }
                     for &ty in params {
-                        push(budget, &mut pending, &mut capacity, ty)?;
+                        push_node(budget, &mut pending, &mut capacity, ty)?;
                     }
                 }
             }
@@ -523,7 +523,7 @@ struct Frontier<'statement> {
 
 impl<'statement> Frontier<'statement> {
     fn push(&mut self, budget: &dyn Budget, step: Step<'statement>) -> CheckResult<()> {
-        push(budget, &mut self.pending, &mut self.capacity, step)
+        push_node(budget, &mut self.pending, &mut self.capacity, step)
     }
 
     fn mark(&mut self, budget: &dyn Budget, missing: bool) -> CheckResult<()> {
@@ -541,30 +541,25 @@ pub(super) fn collect_recovery_marks(
 ) -> CheckResult<()> {
     let mut pending = Vec::new();
     let mut capacity = 0;
-    push(budget, &mut pending, &mut capacity, expr)?;
+    push_node(budget, &mut pending, &mut capacity, expr)?;
     while !pending.is_empty() {
         budget.work(1)?;
         let expr = pending.pop().expect("a pending inference step");
         match &ast.expr(expr).kind {
-            ExprKind::Hole => push(budget, holes, hole_capacity, expr)?,
+            ExprKind::Hole => push_node(budget, holes, hole_capacity, expr)?,
             ExprKind::Missing(children) => {
                 *missing = true;
                 for &child in children.iter().rev() {
                     budget.work(1)?;
-                    push(budget, &mut pending, &mut capacity, child)?;
+                    push_node(budget, &mut pending, &mut capacity, child)?;
                 }
             }
-            _ => {
-                if let ExprKind::Block(block) = &ast.expr(expr).kind {
-                    for statement in &block.statements {
-                        budget.work(1)?;
-                        if matches!(statement.kind, ast::StmtKind::RejectedFunction(_)) {
-                            *missing = true;
-                        }
-                    }
+            kind => {
+                if let ExprKind::Block(block) = kind {
+                    *missing |= holds_rejected_function(budget, block)?;
                 }
                 for child in ast.expression_children_in(budget, expr)?.into_iter().rev() {
-                    push(budget, &mut pending, &mut capacity, child)?;
+                    push_node(budget, &mut pending, &mut capacity, child)?;
                 }
             }
         }
@@ -572,16 +567,35 @@ pub(super) fn collect_recovery_marks(
     budget.poll()
 }
 
-fn push<T>(
+fn holds_rejected_function(budget: &dyn Budget, block: &ast::Block) -> CheckResult<bool> {
+    let mut found = false;
+    for statement in &block.statements {
+        budget.work(1)?;
+        found |= matches!(statement.kind, ast::StmtKind::RejectedFunction(_));
+    }
+    Ok(found)
+}
+
+fn record_recovery_uses(
     budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
+    declarations: &[Span],
+    uses: &mut HashSet<Span>,
+    uses_capacity: &mut u64,
 ) -> CheckResult<()> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    reserve_next(budget, values, capacity)?;
-    values.push(value);
+    for declaration in declarations {
+        budget.work(1)?;
+        budget.lookup(8)?;
+        if !uses.contains(declaration) {
+            budget.nodes(1)?;
+            let required = uses
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| budget.overflow_error())?;
+            reserve_set(budget, uses, uses_capacity, required)?;
+            budget.lookup(8)?;
+            uses.insert(*declaration);
+        }
+    }
     Ok(())
 }
 

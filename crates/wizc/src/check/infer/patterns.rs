@@ -8,12 +8,12 @@ use crate::check::PatRes;
 use crate::check::transaction::retire;
 use crate::check::types::{EnumId, StructId, Ty, display_prepaid_in};
 use crate::compiler_control::materialize::{
-    Budget, append_text, copy_text, format_text, reserve_next, reserve_set, text_eq,
+    Budget, append_text, copy_text, format_text, reserve_set,
 };
 use crate::db::phase::scan::character;
 use crate::span::Span;
 
-use super::finalize::plural_in;
+use super::finalize::{named, plural_in, push_node};
 use super::{CheckResult, Checker, materialize};
 
 type Shared = Option<std::rc::Rc<Vec<(String, u32)>>>;
@@ -151,7 +151,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
     }
 
     fn push_step(&mut self, step: Step) -> CheckResult<()> {
-        push(
+        push_node(
             self.checker.budget,
             &mut self.pending,
             &mut self.pending_capacity,
@@ -201,7 +201,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
     fn mark_pattern(&mut self, pat: PatId, shared: Option<&[(String, u32)]>) -> CheckResult<()> {
         let mut pending = Vec::new();
         let mut capacity = 0;
-        push(self.checker.budget, &mut pending, &mut capacity, pat)?;
+        push_node(self.checker.budget, &mut pending, &mut capacity, pat)?;
         while !pending.is_empty() {
             self.checker.budget.work(1)?;
             let pat = pending.pop().expect("a pending pattern");
@@ -210,29 +210,28 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             {
                 ast::PatKind::Tuple(elems) => {
                     for pat in elems.into_iter().rev() {
-                        push(self.checker.budget, &mut pending, &mut capacity, pat)?;
+                        push_node(self.checker.budget, &mut pending, &mut capacity, pat)?;
                     }
                 }
-                ast::PatKind::Path { segments, args } => {
-                    match args {
-                        Some(args) => {
-                            for arg in args.args.iter().rev() {
-                                push(self.checker.budget, &mut pending, &mut capacity, arg.pat)?;
-                            }
-                        }
-                        // A bare lowercase path is a binding; a qualified one names a variant.
-                        None if segments.len() == 1
-                            && !character(self.checker.budget, &segments[0].text, 0)?
-                                .is_some_and(|first| first.is_ascii_uppercase()) =>
-                        {
-                            let budget = self.checker.budget;
-                            let error = materialize::error_type(budget)?;
-                            let result =
-                                self.bind_name(pat, &segments[0].text, &error, shared, span);
-                            retire::finish(budget, error, result)?;
-                        }
-                        None => {}
+                ast::PatKind::Path {
+                    args: Some(args), ..
+                } => {
+                    for arg in args.args.iter().rev() {
+                        push_node(self.checker.budget, &mut pending, &mut capacity, arg.pat)?;
                     }
+                }
+                // A bare lowercase path is a binding; a qualified one names a variant.
+                ast::PatKind::Path {
+                    segments,
+                    args: None,
+                } if segments.len() == 1
+                    && !character(self.checker.budget, &segments[0].text, 0)?
+                        .is_some_and(|first| first.is_ascii_uppercase()) =>
+                {
+                    let budget = self.checker.budget;
+                    let error = materialize::error_type(budget)?;
+                    let result = self.bind_name(pat, &segments[0].text, &error, shared, span);
+                    retire::finish(budget, error, result)?;
                 }
                 _ => {}
             }
@@ -263,8 +262,8 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         span: Span,
     ) -> CheckResult<()> {
         let slot = match shared {
-            Some(bindings) => match named(self.checker.budget, bindings, name)? {
-                Some(index) => {
+            Some(bindings) => {
+                if let Some(index) = named(self.checker.budget, bindings, name)? {
                     let slot = bindings[index].1;
                     let slot_ty = self
                         .checker
@@ -274,9 +273,10 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                     self.checker
                         .insert_pattern_resolution(pat, PatRes::Binding(slot))?;
                     Some(slot)
+                } else {
+                    None
                 }
-                None => None,
-            },
+            }
             None => {
                 let (mutable, parameter) = self.mode.flags();
                 let slot = self.checker.declare(
@@ -389,53 +389,7 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 budget,
             )?;
             shown.retire_in(budget, |shown| {
-                let types = match &mut self.checker.shallow(&expected)? {
-                    Ty::Tuple(parts) if parts.len() != elems.len() => {
-                        budget.work(1)?;
-                        self.checker.error(
-                            "pattern-arity",
-                            span,
-                            format_text(
-                                budget,
-                                format_args!(
-                                    "this pattern takes {} apart, but `{shown}` has {}",
-                                    plural_in(budget, elems.len(), "piece")?,
-                                    parts.len()
-                                ),
-                            )?,
-                        )?;
-                        for (pat, ty) in elems.into_iter().zip(std::mem::take(parts)).rev() {
-                            self.pattern(pat, ty, shared.clone())?;
-                        }
-                        return Ok(());
-                    }
-                    Ty::Never => {
-                        materialize::sequence(budget, &elems, |_| materialize::never_type(budget))?
-                    }
-                    Ty::Var(_) | Ty::Error | Ty::Tuple(_) => {
-                        let types = self.checker.fresh_many(elems.len())?;
-                        let copied = materialize::copy_tys(budget, &types)?;
-                        let found = materialize::tuple_type(budget, copied)?;
-                        let result =
-                            self.checker
-                                .unify_at(&found, &expected, span, "this tuple pattern");
-                        retire::finish(budget, found, result)?;
-                        types
-                    }
-                    _ => {
-                        self.checker.error(
-                            "pattern-type",
-                            span,
-                            format_text(
-                                budget,
-                                format_args!(
-                                    "`{shown}` is not a tuple, so it cannot be taken apart here"
-                                ),
-                            )?,
-                        )?;
-                        materialize::sequence(budget, &elems, |_| materialize::error_type(budget))?
-                    }
-                };
+                let types = self.tuple_element_types(&elems, &expected, span, shown)?;
                 for (pat, ty) in elems.into_iter().zip(types).rev() {
                     self.pattern(pat, ty, shared.clone())?;
                 }
@@ -443,6 +397,56 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
             })
         })();
         retire::finish(budget, expected, result)
+    }
+
+    fn tuple_element_types(
+        &mut self,
+        elems: &[PatId],
+        expected: &Ty,
+        span: Span,
+        shown: &str,
+    ) -> CheckResult<Vec<Ty>> {
+        let budget = self.checker.budget;
+        Ok(match &mut self.checker.shallow(expected)? {
+            Ty::Tuple(parts) if parts.len() != elems.len() => {
+                budget.work(1)?;
+                self.checker.error(
+                    "pattern-arity",
+                    span,
+                    format_text(
+                        budget,
+                        format_args!(
+                            "this pattern takes {} apart, but `{shown}` has {}",
+                            plural_in(budget, elems.len(), "piece")?,
+                            parts.len()
+                        ),
+                    )?,
+                )?;
+                std::mem::take(parts)
+            }
+            Ty::Never => materialize::sequence(budget, elems, |_| materialize::never_type(budget))?,
+            Ty::Var(_) | Ty::Error | Ty::Tuple(_) => {
+                let types = self.checker.fresh_many(elems.len())?;
+                let copied = materialize::copy_tys(budget, &types)?;
+                let found = materialize::tuple_type(budget, copied)?;
+                let result = self
+                    .checker
+                    .unify_at(&found, expected, span, "this tuple pattern");
+                retire::finish(budget, found, result)?;
+                types
+            }
+            _ => {
+                self.checker.error(
+                    "pattern-type",
+                    span,
+                    format_text(
+                        budget,
+                        format_args!("`{shown}` is not a tuple, so it cannot be taken apart here"),
+                    )?,
+                )?;
+                materialize::sequence(budget, elems, |_| materialize::error_type(budget))?
+            }
+        })
     }
     fn struct_pattern(&mut self, input: StructPattern) -> CheckResult<()> {
         self.push_step(Step::Fields {
@@ -470,80 +474,64 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
                 break;
             };
             next += 1;
-            let field_name = match &arg.label {
-                Some(label) => copy_text(self.checker.budget, &label.text)?,
-                None => match &self.checker.ast.pat(arg.pat).kind {
-                    ast::PatKind::Path {
-                        segments,
-                        args: None,
-                    } if segments.len() == 1 => copy_text(self.checker.budget, &segments[0].text)?,
-                    _ => {
-                        self.checker.error(
-                            "struct-pattern-field",
-                            self.checker.ast.pat(arg.pat).span,
-                            "struct patterns take `field` or `field: pattern`",
-                        )?;
-                        continue;
-                    }
-                },
+            let Some(field_name) = self.struct_pattern_field_name(arg)? else {
+                continue;
             };
-            match named(self.checker.budget, &input.fields, &field_name)? {
-                Some(index) => {
-                    self.checker.budget.lookup(0)?;
-                    if covered.contains(&index) {
-                        self.checker.error(
-                            "duplicate-field",
-                            self.checker.ast.pat(arg.pat).span,
-                            format_text(
-                                self.checker.budget,
-                                format_args!("field `{field_name}` matched twice"),
-                            )?,
-                        )?;
-                        continue;
-                    }
-                    self.checker.budget.nodes(1)?;
-                    let required = covered
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(|| self.checker.budget.overflow_error())?;
-                    reserve_set(
-                        self.checker.budget,
-                        &mut covered,
-                        &mut covered_capacity,
-                        required,
-                    )?;
-                    covered.insert(index);
-                    let pat = arg.pat;
-                    let ty = self.checker.copy_ty(&input.fields[index].1)?;
-                    let shared = input.shared.clone();
-                    let index =
-                        u32::try_from(index).map_err(|_| self.checker.budget.overflow_error())?;
-                    push(
-                        self.checker.budget,
-                        &mut mapping,
-                        &mut mapping_capacity,
-                        (index, pat),
-                    )?;
-                    self.push_step(Step::Fields {
-                        input,
-                        next,
-                        mapping,
-                        covered,
-                        mapping_capacity,
-                        covered_capacity,
-                    })?;
-                    self.pattern(pat, ty, shared)?;
-                    return Ok(());
-                }
-                None => self.checker.error(
+            let Some(index) = named(self.checker.budget, &input.fields, &field_name)? else {
+                self.checker.error(
                     "unknown-field",
                     self.checker.ast.pat(arg.pat).span,
                     format_text(
                         self.checker.budget,
                         format_args!("`{}` has no field `{field_name}`", input.name),
                     )?,
-                )?,
+                )?;
+                continue;
+            };
+            self.checker.budget.lookup(0)?;
+            if covered.contains(&index) {
+                self.checker.error(
+                    "duplicate-field",
+                    self.checker.ast.pat(arg.pat).span,
+                    format_text(
+                        self.checker.budget,
+                        format_args!("field `{field_name}` matched twice"),
+                    )?,
+                )?;
+                continue;
             }
+            self.checker.budget.nodes(1)?;
+            let required = covered
+                .len()
+                .checked_add(1)
+                .ok_or_else(|| self.checker.budget.overflow_error())?;
+            reserve_set(
+                self.checker.budget,
+                &mut covered,
+                &mut covered_capacity,
+                required,
+            )?;
+            covered.insert(index);
+            let pat = arg.pat;
+            let ty = self.checker.copy_ty(&input.fields[index].1)?;
+            let shared = input.shared.clone();
+            let index = u32::try_from(index).map_err(|_| self.checker.budget.overflow_error())?;
+            push_node(
+                self.checker.budget,
+                &mut mapping,
+                &mut mapping_capacity,
+                (index, pat),
+            )?;
+            self.push_step(Step::Fields {
+                input,
+                next,
+                mapping,
+                covered,
+                mapping_capacity,
+                covered_capacity,
+            })?;
+            self.pattern(pat, ty, shared)?;
+            return Ok(());
         }
         if !input.args.rest {
             self.refuse_missing_fields(&input, &covered)?;
@@ -562,6 +550,26 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         self.checker
             .insert_pattern_resolution(input.pat, resolution)?;
         Ok(())
+    }
+
+    fn struct_pattern_field_name(&mut self, arg: &ast::PatArg) -> CheckResult<Option<String>> {
+        if let Some(label) = &arg.label {
+            return Ok(Some(copy_text(self.checker.budget, &label.text)?));
+        }
+        if let ast::PatKind::Path {
+            segments,
+            args: None,
+        } = &self.checker.ast.pat(arg.pat).kind
+            && segments.len() == 1
+        {
+            return Ok(Some(copy_text(self.checker.budget, &segments[0].text)?));
+        }
+        self.checker.error(
+            "struct-pattern-field",
+            self.checker.ast.pat(arg.pat).span,
+            "struct patterns take `field` or `field: pattern`",
+        )?;
+        Ok(None)
     }
 
     fn refuse_missing_fields(
@@ -649,33 +657,6 @@ fn shared_bindings(budget: &dyn Budget, bindings: &[(String, u32)]) -> CheckResu
     })?;
     budget.nodes(1)?;
     Ok(Some(std::rc::Rc::new(copied)))
-}
-
-fn push<T>(
-    budget: &dyn Budget,
-    values: &mut Vec<T>,
-    capacity: &mut u64,
-    value: T,
-) -> CheckResult<()> {
-    budget.work(1)?;
-    budget.nodes(1)?;
-    reserve_next(budget, values, capacity)?;
-    values.push(value);
-    Ok(())
-}
-
-fn named<T>(
-    budget: &dyn Budget,
-    values: &[(String, T)],
-    wanted: &str,
-) -> CheckResult<Option<usize>> {
-    for (index, (name, _)) in values.iter().enumerate() {
-        budget.work(1)?;
-        if text_eq(budget, name, wanted)? {
-            return Ok(Some(index));
-        }
-    }
-    Ok(None)
 }
 
 #[cfg(test)]

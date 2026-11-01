@@ -7,11 +7,11 @@ use crate::check::transaction::retire;
 use crate::check::types::{EnumId, Row, StructId, Ty};
 use crate::check::world::{UfcsCandidates, ValueDef, World};
 use crate::check::{ArgSource, CallTarget};
+use crate::compiler_control::LOGICAL_SLOT_BYTES;
 use crate::compiler_control::allocation::prepare_box;
 use crate::compiler_control::materialize::{
     Budget, Prepaid, RetirementPermit, copy_text, reserve_next, reserve_vec,
 };
-use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 use crate::numeric::{FloatKind, IntKind};
 
 use super::CheckResult;
@@ -195,26 +195,9 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
         ExprKind::Float(value) => ExprKind::Float(*value),
         ExprKind::Bool(value) => ExprKind::Bool(*value),
         ExprKind::Name(value) => ExprKind::Name(copy_text(budget, value)?),
-        ExprKind::Str(parts) => ExprKind::Str(sequence(budget, parts, |part| {
-            record(budget)?;
-            Ok(match part {
-                StrPart::Text(value) => StrPart::Text(copy_text(budget, value)?),
-                StrPart::Hole {
-                    expr,
-                    source_text,
-                    format,
-                } => {
-                    if format.is_some() {
-                        record(budget)?;
-                    }
-                    StrPart::Hole {
-                        expr: *expr,
-                        source_text: copy_text(budget, source_text)?,
-                        format: *format,
-                    }
-                }
-            })
-        })?),
+        ExprKind::Str(parts) => {
+            ExprKind::Str(sequence(budget, parts, |part| copy_str_part(budget, part))?)
+        }
         ExprKind::Field {
             base,
             name,
@@ -327,6 +310,27 @@ pub(super) fn copy_expr_kind(budget: &dyn Budget, value: &ExprKind) -> CheckResu
         ExprKind::List(values) => ExprKind::List(sequence(budget, values, |value| Ok(*value))?),
         ExprKind::MapLit(values) => ExprKind::MapLit(sequence(budget, values, |value| Ok(*value))?),
         ExprKind::Tuple(values) => ExprKind::Tuple(sequence(budget, values, |value| Ok(*value))?),
+    })
+}
+
+fn copy_str_part(budget: &dyn Budget, part: &StrPart) -> CheckResult<StrPart> {
+    record(budget)?;
+    Ok(match part {
+        StrPart::Text(value) => StrPart::Text(copy_text(budget, value)?),
+        StrPart::Hole {
+            expr,
+            source_text,
+            format,
+        } => {
+            if format.is_some() {
+                record(budget)?;
+            }
+            StrPart::Hole {
+                expr: *expr,
+                source_text: copy_text(budget, source_text)?,
+                format: *format,
+            }
+        }
     })
 }
 
@@ -647,25 +651,25 @@ fn copy_rejected_function(
         uses: function
             .uses
             .as_ref()
-            .map(|uses| {
-                record(budget)?;
-                Ok::<_, CompilerError>(ast::UsesClause {
-                    effects: sequence(budget, &uses.effects, |effect| {
-                        record(budget)?;
-                        Ok(ast::EffectPath {
-                            segments: sequence(budget, &effect.segments, |name| {
-                                copy_name(budget, name)
-                            })?,
-                            span: effect.span,
-                        })
-                    })?,
-                    span: uses.span,
-                })
-            })
+            .map(|uses| copy_uses_clause(budget, uses))
             .transpose()?,
         sig_end: function.sig_end,
         body: function.body,
         span: function.span,
+    })
+}
+
+fn copy_uses_clause(budget: &dyn Budget, uses: &ast::UsesClause) -> CheckResult<ast::UsesClause> {
+    record(budget)?;
+    Ok(ast::UsesClause {
+        effects: sequence(budget, &uses.effects, |effect| {
+            record(budget)?;
+            Ok(ast::EffectPath {
+                segments: sequence(budget, &effect.segments, |name| copy_name(budget, name))?,
+                span: effect.span,
+            })
+        })?,
+        span: uses.span,
     })
 }
 

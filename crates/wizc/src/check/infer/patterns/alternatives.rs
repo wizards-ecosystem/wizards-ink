@@ -4,7 +4,7 @@ use crate::check::types::Ty;
 use crate::compiler_control::materialize::{Budget, copy_text, format_text, text_eq};
 use crate::span::Span;
 
-use super::{Patterns, Shared, Step, push};
+use super::{Patterns, Shared, Step, push_node};
 
 struct NamedBinding {
     name: String,
@@ -43,7 +43,7 @@ impl Patterns<'_, '_> {
             first: None,
             shared: None,
         };
-        push(
+        push_node(
             self.checker.budget,
             &mut self.alternatives,
             &mut self.alternatives_capacity,
@@ -81,7 +81,7 @@ impl Patterns<'_, '_> {
                 self.checker.budget.work(1)?;
                 if let Some(slot) = binding.slot {
                     let name = copy_text(self.checker.budget, &binding.name)?;
-                    push(
+                    push_node(
                         self.checker.budget,
                         &mut bindings,
                         &mut capacity,
@@ -99,7 +99,7 @@ impl Patterns<'_, '_> {
             let expected = self.checker.copy_ty(&frame.expected)?;
             let shared = frame.shared.clone();
             frame.current_pat = next;
-            push(
+            push_node(
                 self.checker.budget,
                 &mut self.alternatives,
                 &mut self.alternatives_capacity,
@@ -111,7 +111,7 @@ impl Patterns<'_, '_> {
             for binding in frame.first.expect("a completed first alternative") {
                 self.checker.budget.work(1)?;
                 if !contains(self.checker.budget, &parent.current, &binding.name)? {
-                    push(
+                    push_node(
                         self.checker.budget,
                         &mut parent.current,
                         &mut parent.current_capacity,
@@ -135,7 +135,7 @@ impl Patterns<'_, '_> {
         };
         if !contains(self.checker.budget, &frame.current, name)? {
             let name = copy_text(self.checker.budget, name)?;
-            push(
+            push_node(
                 self.checker.budget,
                 &mut frame.current,
                 &mut frame.current_capacity,

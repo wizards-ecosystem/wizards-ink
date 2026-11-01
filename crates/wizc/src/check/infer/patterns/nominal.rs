@@ -10,7 +10,7 @@ use crate::compiler_control::materialize::{
 use crate::db::phase::scan::character;
 use crate::span::Span;
 
-use super::{FieldOwner, Mode, PatternInput, Patterns, Shared, StructPattern, named, push};
+use super::{FieldOwner, Mode, PatternInput, Patterns, Shared, StructPattern, named, push_node};
 
 struct NamedPattern<'pattern> {
     name: &'pattern ast::Name,
@@ -565,49 +565,39 @@ impl Patterns<'_, '_> {
             named,
             unknown,
         } = named_pattern;
+        let bindings = shared.as_deref().map(Vec::as_slice);
         match (&scrutinee, args, uppercase) {
             // Bare name, no args: a variant of the scrutinee's enum, else a binding.
             (Ty::Enum(id, _), None, false) if matches!(self.mode, Mode::Match) => {
                 self.refuse_lowercase_variant(*id, name)?;
-                self.bind_name(
-                    pat,
-                    &name.text,
-                    expected,
-                    shared.as_deref().map(Vec::as_slice),
-                    span,
-                )?;
+                self.bind_name(pat, &name.text, expected, bindings, span)?;
             }
-            (Ty::Error, _, _) => {
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
-            }
+            (Ty::Error, _, _) => self.mark_pattern(pat, bindings)?,
             _ if uppercase && let Some(TypeDef::Enum(enumeration)) = named => {
                 if !self.checker.sealed_enum(enumeration, name.span)? {
                     let message = self.type_name_pattern(enumeration, &name.text)?;
                     self.checker.error("pattern-type", name.span, message)?;
                 }
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+                self.mark_pattern(pat, bindings)?;
             }
             _ if unknown => {
-                self.pattern_type_error(name.span, format_args!(
-                            "`{}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`",
-                            name.text
-                        ))?;
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+                self.pattern_type_error(
+                    name.span,
+                    format_args!(
+                        "`{}` names no variant or struct in scope: write a binding in lowercase, or a variant as `Type.Variant`",
+                        name.text
+                    ),
+                )?;
+                self.mark_pattern(pat, bindings)?;
             }
             (Ty::Never | Ty::Var(_), None, true) => {
                 self.pattern_type_error(
                     name.span,
                     format_args!("`{}` is a struct pattern and needs `(...)`", name.text),
                 )?;
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+                self.mark_pattern(pat, bindings)?;
             }
-            (_, None, false) => self.bind_name(
-                pat,
-                &name.text,
-                expected,
-                shared.as_deref().map(Vec::as_slice),
-                span,
-            )?,
+            (_, None, false) => self.bind_name(pat, &name.text, expected, bindings, span)?,
             (_, None, true) => {
                 let shown = self.checker.show(&scrutinee)?;
                 shown.retire_in(self.checker.budget, |shown| {
@@ -647,7 +637,7 @@ impl Patterns<'_, '_> {
                         format_args!("this pattern destructures, but the value is {shown}"),
                     )
                 })?;
-                self.mark_pattern(pat, shared.as_deref().map(Vec::as_slice))?;
+                self.mark_pattern(pat, bindings)?;
             }
         }
 
@@ -698,7 +688,7 @@ impl Patterns<'_, '_> {
             for (index, arg) in pat_args.args.iter().take(payload.len()).enumerate() {
                 let index =
                     u32::try_from(index).map_err(|_| self.checker.budget.overflow_error())?;
-                push(
+                push_node(
                     self.checker.budget,
                     &mut fields,
                     &mut capacity,
@@ -857,7 +847,7 @@ impl Patterns<'_, '_> {
         let mut capacity = 0;
         for (label, ty) in labels.iter().zip(payload) {
             let label = copy_text(self.checker.budget, label)?;
-            push(self.checker.budget, &mut fields, &mut capacity, (label, ty))?;
+            push_node(self.checker.budget, &mut fields, &mut capacity, (label, ty))?;
         }
         self.checker.budget.nodes(1)?;
         self.struct_pattern(StructPattern {
@@ -974,7 +964,7 @@ impl Patterns<'_, '_> {
                 key_bytes = key_bytes
                     .checked_add(binding.len() as u64)
                     .ok_or_else(|| budget.overflow_error())?;
-                push(budget, &mut type_bindings, &mut capacity, binding.as_str())?;
+                push_node(budget, &mut type_bindings, &mut capacity, binding.as_str())?;
             }
         }
         budget.sort(type_bindings.len() as u64, key_bytes)?;
@@ -996,7 +986,7 @@ impl Patterns<'_, '_> {
                 key_bytes = key_bytes
                     .checked_add(binding.len() as u64)
                     .ok_or_else(|| budget.overflow_error())?;
-                push(budget, &mut bindings, &mut capacity, binding.as_str())?;
+                push_node(budget, &mut bindings, &mut capacity, binding.as_str())?;
             }
         }
         budget.sort(bindings.len() as u64, key_bytes)?;

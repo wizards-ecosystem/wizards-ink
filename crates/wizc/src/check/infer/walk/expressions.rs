@@ -29,14 +29,7 @@ impl<'budget> Walk<'budget> {
             ExprKind::Break => self.loop_exit(checker, "break", span)?,
             ExprKind::Continue => self.loop_exit(checker, "continue", span)?,
             ExprKind::Return(value) => self.return_expr(checker, value, span)?,
-            ExprKind::Hole => {
-                let ty = match expected {
-                    Some(ty) => ty,
-                    None => checker.fresh()?,
-                };
-                checker.push_hole(expr, checker.copy_ty(&ty)?)?;
-                self.result(ty)?;
-            }
+            ExprKind::Hole => self.hole_expression(checker, expr, expected)?,
             ExprKind::Int(value) => {
                 self.result(checker.int_literal(value, expected.as_ref(), span)?)?;
             }
@@ -112,6 +105,20 @@ impl<'budget> Walk<'budget> {
         }
 
         Ok(())
+    }
+
+    fn hole_expression(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        expr: ExprId,
+        expected: Option<Ty>,
+    ) -> CheckResult<()> {
+        let ty = match expected {
+            Some(ty) => ty,
+            None => checker.fresh()?,
+        };
+        checker.push_hole(expr, checker.copy_ty(&ty)?)?;
+        self.result(ty)
     }
 
     fn missing(

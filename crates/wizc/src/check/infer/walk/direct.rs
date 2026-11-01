@@ -25,6 +25,11 @@ impl<'budget> Walk<'budget> {
         Ok(())
     }
 
+    pub(super) fn abandon_call(&mut self, args: Vec<ast::Arg>) -> CheckResult<()> {
+        self.result(materialize::error_type(self.budget)?)?;
+        self.ignored_arguments(args)
+    }
+
     /// The arguments of a call that is never reached; a closure among them takes parameters that settle with the hole.
     pub(super) fn unreached_arguments(&mut self, args: Vec<ast::Arg>) -> CheckResult<()> {
         for arg in args.into_iter().rev() {
@@ -138,43 +143,97 @@ impl<'budget> Walk<'budget> {
                 Ty::Fn(params, return_type, _) => {
                     let params = std::mem::take(params);
                     let return_type = return_type.take();
-                    if args.len() != params.len() {
-                        checker.error_with("arity", span, |budget| {
-                            budget.work(2)?;
-                            format_text(budget, format_args!("this function takes {} argument{}, found {}", params.len(), if params.len() == 1 { "" } else { "s" }, args.len()))
-                        })?;
-                    }
-                    let count = args.len().min(params.len());
-                    walk.next(move |checker, walk| {
-                        checker.insert_call_resolution(expr, CallRes { inout_sources: checker.empty_inout_sources()?, target: CallTarget::Value, args: materialize::given_args(checker.budget, count)? })?;
-                        walk.result(return_type)?;
-
-Ok(())
-})?;
-                    for (index, arg) in args.into_iter().enumerate().rev() {
-                        let expected = checker.copy_optional_ty(params.get(index))?;
-                        walk.next(move |checker, walk| {
-                            if expected.is_some() {
-                                if arg.label.is_some() { checker.error("unexpected-label", checker.ast.expr(arg.value).span, "function values take positional arguments")?; }
-                                if arg.by_ref { checker.error("unexpected-ref", checker.ast.expr(arg.value).span, "`&` marks inout parameters; function values have none")?; }
-                            }
-                            walk.discard()?; walk.argument(arg.value, expected, false)?;
-
-Ok(())
-})?;
-                    }
+                    walk.function_value_call(checker, expr, params, return_type, args, span)?;
                 }
-                Ty::Never => { walk.result(materialize::never_type(walk.budget)?)?; walk.ignored_arguments(args)?; }
-                Ty::Error => { walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; }
+                Ty::Never => {
+                    walk.result(materialize::never_type(walk.budget)?)?;
+                    walk.ignored_arguments(args)?;
+                }
+                Ty::Error => {
+                    walk.abandon_call(args)?;
+                }
                 other => {
                     let shown = checker.show(other)?;
-                    shown.retire_in(checker.budget, |shown| checker.error("not-callable", span, format_args!("this has type {shown}, which is not callable")))?;
-                    walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?;
+                    shown.retire_in(checker.budget, |shown| {
+                        checker.error(
+                            "not-callable",
+                            span,
+                            format_args!("this has type {shown}, which is not callable"),
+                        )
+                    })?;
+                    walk.abandon_call(args)?;
                 }
             }
 
-Ok(())
-})?;
+            Ok(())
+        })?;
+
+        Ok(())
+    }
+
+    fn function_value_call(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        expr: ExprId,
+        params: Vec<Ty>,
+        return_type: Ty,
+        args: Vec<ast::Arg>,
+        span: Span,
+    ) -> CheckResult<()> {
+        if args.len() != params.len() {
+            checker.error_with("arity", span, |budget| {
+                budget.work(2)?;
+                format_text(
+                    budget,
+                    format_args!(
+                        "this function takes {} argument{}, found {}",
+                        params.len(),
+                        if params.len() == 1 { "" } else { "s" },
+                        args.len()
+                    ),
+                )
+            })?;
+        }
+        let count = args.len().min(params.len());
+        self.next(move |checker, walk| {
+            checker.insert_call_resolution(
+                expr,
+                CallRes {
+                    inout_sources: checker.empty_inout_sources()?,
+                    target: CallTarget::Value,
+                    args: materialize::given_args(checker.budget, count)?,
+                },
+            )?;
+            walk.result(return_type)?;
+
+            Ok(())
+        })?;
+        for (index, arg) in args.into_iter().enumerate().rev() {
+            let expected = checker.copy_optional_ty(params.get(index))?;
+            self.next(move |checker, walk| {
+                let span = checker.ast.expr(arg.value).span;
+                if expected.is_some() {
+                    if arg.label.is_some() {
+                        checker.error(
+                            "unexpected-label",
+                            span,
+                            "function values take positional arguments",
+                        )?;
+                    }
+                    if arg.by_ref {
+                        checker.error(
+                            "unexpected-ref",
+                            span,
+                            "`&` marks inout parameters; function values have none",
+                        )?;
+                    }
+                }
+                walk.discard()?;
+                walk.argument(arg.value, expected, false)?;
+
+                Ok(())
+            })?;
+        }
 
         Ok(())
     }
@@ -185,34 +244,15 @@ Ok(())
         name: String,
         call: DirectCall,
     ) -> CheckResult<Option<DirectCall>> {
-        let DirectCall {
+        let Some(DirectCall {
             expr,
             args,
             span,
             expected,
-        } = call;
-        if !checker.const_mode && !checker.binds_local(&name)? {
-            let found = checker.receiverless_requirements(&name)?;
-            match found.as_slice() {
-                [] => {}
-                [target] => {
-                    self.function_call(expr, *target, args, None, span, expected)?;
-                    return Ok(None);
-                }
-                _ => {
-                    checker.error(
-                        "ambiguous-call",
-                        span,
-                        format_args!(
-                            "`{name}` is a requirement of more than one bound here, and nothing it is passed chooses between them"
-                        ),
-                    )?;
-                    self.result(materialize::error_type(self.budget)?)?;
-                    self.ignored_arguments(args)?;
-                    return Ok(None);
-                }
-            }
-        }
+        }) = self.receiverless_requirement_call(checker, &name, call)?
+        else {
+            return Ok(None);
+        };
         if !checker.const_mode
             && checker.requirement_called(&name, &args)?
             && !checker.binds_local(&name)?
@@ -283,6 +323,43 @@ Ok(())
             }
         }
 
+        Ok(None)
+    }
+
+    fn receiverless_requirement_call(
+        &mut self,
+        checker: &mut Checker<'budget>,
+        name: &str,
+        call: DirectCall,
+    ) -> CheckResult<Option<DirectCall>> {
+        if checker.const_mode || checker.binds_local(name)? {
+            return Ok(Some(call));
+        }
+        let found = checker.receiverless_requirements(name)?;
+        match found.as_slice() {
+            [] => return Ok(Some(call)),
+            [target] => {
+                self.function_call(
+                    call.expr,
+                    *target,
+                    call.args,
+                    None,
+                    call.span,
+                    call.expected,
+                )?;
+            }
+            _ => {
+                checker.error(
+                    "ambiguous-call",
+                    call.span,
+                    format_args!(
+                        "`{name}` is a requirement of more than one bound here, and nothing it is passed chooses between them"
+                    ),
+                )?;
+                self.result(materialize::error_type(self.budget)?)?;
+                self.ignored_arguments(call.args)?;
+            }
+        }
         Ok(None)
     }
 }

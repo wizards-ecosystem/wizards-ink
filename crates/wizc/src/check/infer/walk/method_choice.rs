@@ -193,57 +193,55 @@ impl<'budget> Walk<'budget> {
     ) -> CheckResult<()> {
         let shown = checker.show(recv_ty)?;
         shown.retire_in(checker.budget, |shown| {
-                        let mut message = String::new();
-                        let mut capacity = 0;
+            let mut message = String::new();
+            let mut capacity = 0;
+            append_format(
+                checker.budget,
+                &mut message,
+                &mut capacity,
+                format_args!(
+                    "no in-scope function `{}` takes {shown} first",
+                    input.name.text
+                ),
+            )?;
+            match map_place {
+                Some((place_ty, true)) => {
+                    let place = checker.show(place_ty)?;
+                    place.retire_in(checker.budget, |place| {
                         append_format(
                             checker.budget,
                             &mut message,
                             &mut capacity,
                             format_args!(
-                                "no in-scope function `{}` takes {shown} first",
-                                input.name.text
+                                ". A map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
                             ),
-                        )?;
-                        match map_place {
-                            Some((place_ty, true)) => {
-                                let place = checker.show(place_ty)?;
-                                place.retire_in(checker.budget, |place| {
-                                    append_format(
-                                        checker.budget,
-                                        &mut message,
-                                        &mut capacity,
-                                        format_args!(
-                                            ". A map entry reads as {shown}, and only an `inout` first parameter takes its {place}"
-                                        ),
-                                    )
-                                })?;
-                            }
-                            Some((_, false)) => {
-                                append_text(
-                                    checker.budget,
-                                    &mut message,
-                                    &mut capacity,
-                                    ". A nested map entry is a place, so it needs an `inout` first parameter",
-                                )?;
-                            }
-                            None => {
-                                if let Some(suggestion) =
-                                    checker.suggest_for(&input.name.text, recv_ty)?
-                                {
-                                    append_format(
-                                        checker.budget,
-                                        &mut message,
-                                        &mut capacity,
-                                        format_args!(". Did you mean `{suggestion}`?"),
-                                    )?;
-                                }
-                            }
-                        }
-                        checker.error("unknown-method", input.name.span, &message)?;
-                        checker.budget.work(1)?;
-                        drop(message);
-                        Ok(())
+                        )
                     })?;
+                }
+                Some((_, false)) => {
+                    append_text(
+                        checker.budget,
+                        &mut message,
+                        &mut capacity,
+                        ". A nested map entry is a place, so it needs an `inout` first parameter",
+                    )?;
+                }
+                None => {
+                    if let Some(suggestion) = checker.suggest_for(&input.name.text, recv_ty)? {
+                        append_format(
+                            checker.budget,
+                            &mut message,
+                            &mut capacity,
+                            format_args!(". Did you mean `{suggestion}`?"),
+                        )?;
+                    }
+                }
+            }
+            checker.error("unknown-method", input.name.span, &message)?;
+            checker.budget.work(1)?;
+            drop(message);
+            Ok(())
+        })?;
         self.result(materialize::error_type(self.budget)?)?;
         self.ignored_arguments(materialize::copy_args(checker.budget, &input.call.args)?)?;
 

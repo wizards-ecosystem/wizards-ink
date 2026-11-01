@@ -181,6 +181,20 @@ impl Checker<'_> {
         })
     }
 
+    pub(super) fn refuse_resolved(
+        &mut self,
+        code: &'static str,
+        span: Span,
+        ty: &Ty,
+        message: impl FnOnce(&dyn Budget, &str) -> CheckResult<String>,
+    ) -> CheckResult<Ty> {
+        let shown = display_prepaid_in(&self.resolve(ty)?, self.world, self.budget)?;
+        shown.retire_in(self.budget, |shown| {
+            self.error(code, span, message(self.budget, shown)?)
+        })?;
+        materialize::error_type(self.budget)
+    }
+
     pub(super) fn show(&self, ty: &Ty) -> CheckResult<PrepaidText> {
         let known = self.known(ty)?;
         let shown = display_prepaid_in(
@@ -265,65 +279,66 @@ impl Checker<'_> {
         let Err(mismatch) = self.unify(found, expected)? else {
             return Ok(());
         };
-        let result = (|| {
-            let found_ty = self.known(&mismatch.0)?;
-            let result = (|| {
-                let expected_ty = self.known(&mismatch.1)?;
-                let result = (|| {
-                    let found = display_prepaid_in(
-                        &found_ty,
-                        &crate::check::types::WithParams {
-                            names: self.world,
-                            params: &self.generic_names,
-                        },
-                        self.budget,
-                    )?;
-                    (|| {
-                        let expected = display_prepaid_in(
-                            &expected_ty,
-                            &crate::check::types::WithParams {
-                                names: self.world,
-                                params: &self.generic_names,
-                            },
-                            self.budget,
-                        )?;
-                        found.retire_in(self.budget, |found| {
-                            expected.retire_in(self.budget, |expected| {
-                                let mut contains_error = false;
-                                for offset in 0..expected.len() {
-                                    self.budget.work(1)?;
-                                    if expected.is_char_boundary(offset)
-                                        && crate::db::phase::scan::starts_with(
-                                            self.budget,
-                                            &expected[offset..],
-                                            "{error}",
-                                        )?
-                                    {
-                                        contains_error = true;
-                                        break;
-                                    }
-                                }
-                                self.error_with("type-mismatch", span, |budget| {
-                                    if contains_error {
-                                        format_text(budget, format_args!("{what} has type {found}"))
-                                    } else {
-                                        format_text(
-                                            budget,
-                                            format_args!(
-                                                "{what} has type {found}, but {expected} is required here"
-                                            ),
-                                        )
-                                    }
-                                })
-                            })
-                        })
-                    })()
-                })();
-                finish(self.budget, expected_ty, result)
-            })();
-            finish(self.budget, found_ty, result)
-        })();
+        let result = self.report_mismatch(&mismatch.0, &mismatch.1, span, what);
         finish(self.budget, mismatch, result)
+    }
+
+    fn report_mismatch(
+        &mut self,
+        found: &Ty,
+        expected: &Ty,
+        span: Span,
+        what: &str,
+    ) -> CheckResult<()> {
+        let found_ty = self.known(found)?;
+        let result = (|| {
+            let expected_ty = self.known(expected)?;
+            let result = self.report_known_mismatch(&found_ty, &expected_ty, span, what);
+            finish(self.budget, expected_ty, result)
+        })();
+        finish(self.budget, found_ty, result)
+    }
+
+    fn report_known_mismatch(
+        &mut self,
+        found: &Ty,
+        expected: &Ty,
+        span: Span,
+        what: &str,
+    ) -> CheckResult<()> {
+        let found = display_prepaid_in(
+            found,
+            &crate::check::types::WithParams {
+                names: self.world,
+                params: &self.generic_names,
+            },
+            self.budget,
+        )?;
+        let expected = display_prepaid_in(
+            expected,
+            &crate::check::types::WithParams {
+                names: self.world,
+                params: &self.generic_names,
+            },
+            self.budget,
+        )?;
+        found.retire_in(self.budget, |found| {
+            expected.retire_in(self.budget, |expected| {
+                let contains_error = mentions_error_type(self.budget, expected)?;
+                self.error_with("type-mismatch", span, |budget| {
+                    if contains_error {
+                        format_text(budget, format_args!("{what} has type {found}"))
+                    } else {
+                        format_text(
+                            budget,
+                            format_args!(
+                                "{what} has type {found}, but {expected} is required here"
+                            ),
+                        )
+                    }
+                })
+            })
+        })
     }
 
     pub(super) fn push_body(
@@ -1007,4 +1022,16 @@ fn reject_body_shell(
 ) -> CheckResult<()> {
     let result = finish(budget, scopes.into_inner(), Err(error));
     finish(budget, return_type, result)
+}
+
+fn mentions_error_type(budget: &dyn Budget, text: &str) -> CheckResult<bool> {
+    for offset in 0..text.len() {
+        budget.work(1)?;
+        if text.is_char_boundary(offset)
+            && crate::db::phase::scan::starts_with(budget, &text[offset..], "{error}")?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

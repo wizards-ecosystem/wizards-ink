@@ -47,7 +47,7 @@ impl<'budget> Walk<'budget> {
                     Ok(found) => found.map(|found| args.iter().position(|arg| std::ptr::eq(arg, found)).expect("the selected argument")),
                     Err(()) => {
                         checker.error("ambiguous-call", span, format_args!("`{name}` is several functions, and these labels name more than one of them first"))?;
-                        walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(());
+                        walk.abandon_call(args)?; return Ok(());
                     }
                 },
             };
@@ -104,7 +104,7 @@ Ok(())
             };
             let Some(first) = first else {
                 checker.error("ambiguous-call", span, format_args!("`{name}` is several functions here, and they are told apart by their first argument"))?;
-                walk.result(materialize::error_type(walk.budget)?)?; walk.ignored_arguments(args)?; return Ok(());
+                walk.abandon_call(args)?; return Ok(());
             };
             let value = args[first].value;
             let by_ref = args[first].by_ref;
@@ -264,14 +264,7 @@ Ok(())
                         walk.function_call(expr, CallTarget::Fn(*id), args, None, span, expected)?
                     }
                     [] => {
-                        let shown = checker.show(&first_ty)?;
-                        shown.retire_in(checker.budget, |shown| {
-                            checker.error(
-                                "no-overload",
-                                span,
-                                format_args!("no `{name}` in that module takes {shown} first"),
-                            )
-                        })?;
+                        refuse_named_overload(checker, &first_ty, &name, span)?;
                         walk.result(materialize::error_type(walk.budget)?)?;
                         walk.ignored_arguments(materialize::without_arg(
                             checker.budget,
@@ -344,81 +337,78 @@ Ok(())
     ) -> CheckResult<()> {
         let expr = state.call.expr;
         let span = state.call.span;
-        (|| {
-            if let UfcsSelection::Function(id) = selected {
-                self.rollback(checker, state.scope)?;
-                self.function_call(
-                    expr,
-                    CallTarget::Fn(id),
-                    materialize::copy_args(checker.budget, &state.call.args)?,
-                    state
-                        .receiver
-                        .map(|(expr, ty)| CallReceiver::Known(expr, ty)),
-                    span,
-                    state.expected,
-                )?;
-                return Ok(());
+        if let UfcsSelection::Function(id) = selected {
+            self.rollback(checker, state.scope)?;
+            self.function_call(
+                expr,
+                CallTarget::Fn(id),
+                materialize::copy_args(checker.budget, &state.call.args)?,
+                state
+                    .receiver
+                    .map(|(expr, ty)| CallReceiver::Known(expr, ty)),
+                span,
+                state.expected,
+            )?;
+            return Ok(());
+        }
+        let selecting = match &state.receiver {
+            Some((receiver, _)) => Some(*receiver),
+            None => state.first.map(|index| state.call.args[index].value),
+        };
+        if matches!(
+            selected,
+            UfcsSelection::MultipleFunctions | UfcsSelection::MultipleBuiltins
+        ) && let Some(selecting) = selecting
+            && let Some(never) = checker.unreached_call(
+                selecting,
+                &first_ty,
+                UnresolvedCall::Function(&state.name),
+                span,
+            )?
+        {
+            self.overload_error_arguments(state, Some(never))?;
+            return Ok(());
+        }
+        if selected == UfcsSelection::MultipleFunctions {
+            self.ambiguous_functions(checker, state, &first_ty, unresolved)?;
+            return Ok(());
+        }
+        match selected {
+            UfcsSelection::None => {
+                let shown = checker.show(&first_ty)?;
+                shown.retire_in(checker.budget, |shown| {
+                    checker.error(
+                        "no-overload",
+                        span,
+                        format_args!("`{}` does not accept {shown}", state.name),
+                    )
+                })?;
+                self.overload_error_arguments(state, None)?;
             }
-            let selecting = match &state.receiver {
-                Some((receiver, _)) => Some(*receiver),
-                None => state.first.map(|index| state.call.args[index].value),
-            };
-            if matches!(
-                selected,
-                UfcsSelection::MultipleFunctions | UfcsSelection::MultipleBuiltins
-            ) && let Some(selecting) = selecting
-                && let Some(never) = checker.unreached_call(
-                    selecting,
-                    &first_ty,
-                    UnresolvedCall::Function(&state.name),
-                    span,
-                )?
-            {
-                self.overload_error_arguments(state, Some(never))?;
-                return Ok(());
+            UfcsSelection::Builtin(id) => {
+                self.overload_builtin(checker, state, id, first_ty)?;
             }
-            if selected == UfcsSelection::MultipleFunctions {
-                self.ambiguous_functions(checker, state, &first_ty, unresolved)?;
-                return Ok(());
+            UfcsSelection::MultipleBuiltins => {
+                if unresolved {
+                    let message = checker.unresolved_call(UnresolvedCall::Function(&state.name))?;
+                    checker.error("cannot-infer", span, message)?;
+                } else {
+                    checker.error(
+                        "ambiguous-call",
+                        span,
+                        format_args!(
+                            "`{}` is ambiguous here: qualify or annotate the argument",
+                            state.name
+                        ),
+                    )?;
+                }
+                self.overload_error_arguments(state, None)?;
             }
-            match selected {
-                UfcsSelection::None => {
-                    let shown = checker.show(&first_ty)?;
-                    shown.retire_in(checker.budget, |shown| {
-                        checker.error(
-                            "no-overload",
-                            span,
-                            format_args!("`{}` does not accept {shown}", state.name),
-                        )
-                    })?;
-                    self.overload_error_arguments(state, None)?;
-                }
-                UfcsSelection::Builtin(id) => {
-                    self.overload_builtin(checker, state, id, first_ty)?;
-                }
-                UfcsSelection::MultipleBuiltins => {
-                    if unresolved {
-                        let message =
-                            checker.unresolved_call(UnresolvedCall::Function(&state.name))?;
-                        checker.error("cannot-infer", span, message)?;
-                    } else {
-                        checker.error(
-                            "ambiguous-call",
-                            span,
-                            format_args!(
-                                "`{}` is ambiguous here: qualify or annotate the argument",
-                                state.name
-                            ),
-                        )?;
-                    }
-                    self.overload_error_arguments(state, None)?;
-                }
-                UfcsSelection::Function(_) | UfcsSelection::MultipleFunctions => {
-                    unreachable!("function candidates return before builtin selection")
-                }
+            UfcsSelection::Function(_) | UfcsSelection::MultipleFunctions => {
+                unreachable!("function candidates return before builtin selection")
             }
-            Ok(())
-        })()
+        }
+        Ok(())
     }
 
     fn ambiguous_functions(
@@ -619,4 +609,20 @@ impl Checker<'_> {
 
         Ok(label_fits)
     }
+}
+
+fn refuse_named_overload(
+    checker: &mut Checker<'_>,
+    first_ty: &Ty,
+    name: &str,
+    span: Span,
+) -> CheckResult<()> {
+    let shown = checker.show(first_ty)?;
+    shown.retire_in(checker.budget, |shown| {
+        checker.error(
+            "no-overload",
+            span,
+            format_args!("no `{name}` in that module takes {shown} first"),
+        )
+    })
 }

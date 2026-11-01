@@ -106,38 +106,46 @@ impl Checker<'_> {
                 self.budget.work(1)?;
                 for (bound, binding) in scope.iter().rev() {
                     self.budget.work(1)?;
-                    if !text_eq(self.budget, bound, name)? {
-                        continue;
+                    if text_eq(self.budget, bound, name)? {
+                        return self.marked_binding(binding, level, level == top);
                     }
-                    return Ok(match binding {
-                        resources::ScopeBinding::Marked(mark) => Some(Resolved::MarkedLocal(
-                            *mark,
-                            materialize::error_type(self.budget)?,
-                        )),
-                        resources::ScopeBinding::Local(slot) => {
-                            if level != top
-                                && let Some(boundary) = self.recovery_boundary()
-                            {
-                                let local = &self.bodies[level].locals[*slot as usize];
-                                let declaration = self.tables.bindings
-                                    [local.binding.expect("a scoped local has a binding")]
-                                .declaration;
-                                Some(Resolved::MarkedLocal(
-                                    MarkedName {
-                                        declaration,
-                                        boundary,
-                                    },
-                                    self.resolve(&local.ty)?,
-                                ))
-                            } else {
-                                None
-                            }
-                        }
-                    });
                 }
             }
         }
         Ok(None)
+    }
+
+    fn marked_binding(
+        &self,
+        binding: &resources::ScopeBinding,
+        level: usize,
+        current_body: bool,
+    ) -> CheckResult<Option<Resolved>> {
+        let slot = match binding {
+            resources::ScopeBinding::Marked(mark) => {
+                return Ok(Some(Resolved::MarkedLocal(
+                    *mark,
+                    materialize::error_type(self.budget)?,
+                )));
+            }
+            resources::ScopeBinding::Local(slot) => *slot,
+        };
+        if current_body {
+            return Ok(None);
+        }
+        let Some(boundary) = self.recovery_boundary() else {
+            return Ok(None);
+        };
+        let local = &self.bodies[level].locals[slot as usize];
+        let declaration =
+            self.tables.bindings[local.binding.expect("a scoped local has a binding")].declaration;
+        Ok(Some(Resolved::MarkedLocal(
+            MarkedName {
+                declaration,
+                boundary,
+            },
+            self.resolve(&local.ty)?,
+        )))
     }
 
     pub(super) fn bind_rejected_name(
