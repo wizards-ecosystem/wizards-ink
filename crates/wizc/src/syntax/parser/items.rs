@@ -190,6 +190,15 @@ impl Parser<'_, '_, '_> {
             self.sync_to_newline()?;
             return Ok(());
         }
+        if after_pub == 1 && matches!(kind, T::Import | T::Test) {
+            self.error_here(
+                "expected-item",
+                format_args!("`pub` marks a declaration; an `import` or a `test` takes none"),
+            )?;
+            let visibility = self.open()?;
+            self.advance()?;
+            self.close(visibility, ErrorTree)?;
+        }
         match kind {
             T::Import => self.import_item()?,
             T::Struct | T::Resource => self.struct_item()?,

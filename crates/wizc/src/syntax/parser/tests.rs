@@ -210,6 +210,19 @@ fn the_closed_syntax_teaches_its_replacement() {
 }
 
 #[test]
+fn pub_before_an_import_or_a_test_is_one_mistake() {
+    for source in ["pub import x\n", "pub test \"x\" {\n}\n"] {
+        let lexed = lex(source);
+        let codes: Vec<_> = parse(source, &lexed)
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect();
+        assert_eq!(codes, ["expected-item"], "{source}");
+    }
+}
+
+#[test]
 fn a_refused_construct_after_pub_is_named_for_its_own_word() {
     for (source, code, word) in [
         (
