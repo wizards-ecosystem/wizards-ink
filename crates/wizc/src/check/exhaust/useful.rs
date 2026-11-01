@@ -320,9 +320,4 @@ pub(super) enum UsefulTask<'render> {
     },
 }
 
-impl retire::Retirement for UsefulTask<'_> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
+retire::scalars!(UsefulTask<'_>);

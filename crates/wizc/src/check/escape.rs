@@ -10,9 +10,7 @@ use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 use super::transaction::TransferredVec;
-use super::transaction::retire::{
-    FixedRetirement, Publication, Retirement, Transferred, prepare_transfer,
-};
+use super::transaction::retire::{Publication, Transferred, prepare_transfer, scalars};
 
 struct Walk<'budget> {
     budget: &'budget dyn Budget,
@@ -274,16 +272,7 @@ enum Step {
     Bind(PatId),
 }
 
-impl FixedRetirement for Step {
-    const RETIREMENT_WORK: u64 = 1;
-}
-
-impl Retirement for Step {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
+scalars!(Step);
 
 struct Pending<'budget, T> {
     budget: &'budget dyn Budget,

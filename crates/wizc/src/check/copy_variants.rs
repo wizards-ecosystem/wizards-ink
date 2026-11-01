@@ -6,39 +6,33 @@ use std::fmt;
 use crate::ast::{self, ExprId, ExprKind, PatId, StmtKind};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
+use crate::project::ModuleData;
 use crate::span::Span;
 
 use super::linear::{self, AnalysisResult, Drop};
-use super::replacement::{Node, walk, walk_body};
+use super::plan_walk::{
+    Node, admits_plans, pop, push, user_module_id, user_module_index, walk, walk_body,
+};
 use super::traits::{Trait, TraitSet};
-use super::transaction::retire::{self, FixedRetirement, Retirement, Transferred, TransferredVec};
+use super::transaction::retire::{self, Retirement, Transferred, TransferredVec};
 use super::types::{FnId, ModuleId, Ty};
-use super::world::{FnInfo, STD_MODULES, World};
+use super::world::{FnInfo, World};
 use super::{CallTarget, ModuleReferences, ModuleTables};
-
-macro_rules! fixed_retirement {
-    ($($ty:ty),* $(,)?) => {$(
-        impl FixedRetirement for $ty {
-            const RETIREMENT_WORK: u64 = 1;
-        }
-        impl Retirement for $ty {
-            fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
-                retire::record(budget, [])
-            }
-        }
-    )*};
-}
 
 const VARIANT_SHELL_RETIREMENT_WORK: u64 = 3;
 
 type Result<T> = std::result::Result<T, CompilerError>;
 
-/// A function's Copy plan, or why it has none: declined, or not needed.
-type Planned = std::result::Result<Transferred<Variant>, Option<Decline>>;
+/// A function's Copy plan, or why it has none.
+enum Planned<T> {
+    Variant(T),
+    NotNeeded,
+    Declined(Decline),
+}
 
 pub(super) struct Plan {
     variants: Vec<Variant>,
-    owners: Vec<Owner>,
+    covered_bodies: Vec<CoveredBody>,
     calls: Vec<Call>,
     declined: Vec<Declined>,
 }
@@ -51,8 +45,8 @@ impl Plan {
 
     /// The function whose Copy plan covers this body: its own, a default's or a closure's.
     pub(super) fn owner(&self, module: ModuleId, body: ExprId) -> Option<FnId> {
-        owner(&self.owners, module, body)
-            .map(|owner| self.variants[owner.variant as usize].function)
+        covered_body(&self.covered_bodies, module, body)
+            .map(|covered| self.variants[covered.variant as usize].function)
     }
 
     pub(super) fn declined(&self) -> impl Iterator<Item = (ModuleId, ExprId, Decline)> + '_ {
@@ -99,7 +93,7 @@ impl Retirement for Plan {
             budget,
             [
                 &self.variants as &dyn Retirement,
-                &self.owners,
+                &self.covered_bodies,
                 &self.calls,
                 &self.declined,
             ],
@@ -134,7 +128,7 @@ struct Variant {
     pats: Vec<PatId>,
     /// The function body, its parameter defaults and its closures, sorted.
     bodies: Vec<ExprId>,
-    output: AnalysisResult,
+    analysis: AnalysisResult,
 }
 
 impl Retirement for Variant {
@@ -148,7 +142,7 @@ impl Retirement for Variant {
                 &self.exprs,
                 &self.pats,
                 &self.bodies,
-                &self.output,
+                &self.analysis,
             ],
         )
     }
@@ -206,28 +200,28 @@ impl<'tables> Ownership<'tables> {
 
     pub(crate) fn drops(self, at: Span) -> Option<&'tables [Drop]> {
         match self.variant {
-            Some(variant) => variant.output.drop_plan(at),
+            Some(variant) => variant.analysis.drop_plan(at),
             None => self.tables.drops.get(&at).map(Vec::as_slice),
         }
     }
 
     pub(crate) fn unwind_drops(self, at: Span) -> Option<&'tables [Drop]> {
         match self.variant {
-            Some(variant) => variant.output.unwind_plan(at),
+            Some(variant) => variant.analysis.unwind_plan(at),
             None => self.tables.unwind_drops.get(&at).map(Vec::as_slice),
         }
     }
 
     pub(crate) fn pre_call_drops(self, call: ExprId) -> Option<&'tables [Drop]> {
         match self.variant {
-            Some(variant) => variant.output.pre_call_plan(call),
+            Some(variant) => variant.analysis.pre_call_plan(call),
             None => self.tables.pre_call_drops.get(&call).map(Vec::as_slice),
         }
     }
 
     pub(crate) fn writeback_drops(self, call: ExprId, ordinal: u32) -> Option<&'tables [Drop]> {
         match self.variant {
-            Some(variant) => variant.output.writeback_plan(call, ordinal),
+            Some(variant) => variant.analysis.writeback_plan(call, ordinal),
             None => self
                 .tables
                 .writeback_drops
@@ -240,7 +234,7 @@ impl<'tables> Ownership<'tables> {
 /// The lists a plan is built in, retired together when construction stops.
 struct Parts {
     variants: TransferredVec<Variant>,
-    owners: TransferredVec<Owner>,
+    covered_bodies: TransferredVec<CoveredBody>,
     calls: TransferredVec<Call>,
     declined: TransferredVec<Declined>,
 }
@@ -248,14 +242,14 @@ struct Parts {
 impl Parts {
     fn new(budget: &dyn Budget) -> Result<Self> {
         let variants = TransferredVec::new(budget)?;
-        let owners = match TransferredVec::new(budget) {
-            Ok(owners) => owners,
+        let covered_bodies = match TransferredVec::new(budget) {
+            Ok(covered_bodies) => covered_bodies,
             Err(error) => return Err(variants.finish().reject_in(budget, error)),
         };
         let calls = match TransferredVec::new(budget) {
             Ok(calls) => calls,
             Err(error) => {
-                let error = owners.finish().reject_in(budget, error);
+                let error = covered_bodies.finish().reject_in(budget, error);
                 return Err(variants.finish().reject_in(budget, error));
             }
         };
@@ -263,13 +257,13 @@ impl Parts {
             Ok(declined) => declined,
             Err(error) => {
                 let error = calls.finish().reject_in(budget, error);
-                let error = owners.finish().reject_in(budget, error);
+                let error = covered_bodies.finish().reject_in(budget, error);
                 return Err(variants.finish().reject_in(budget, error));
             }
         };
         Ok(Self {
             variants,
-            owners,
+            covered_bodies,
             calls,
             declined,
         })
@@ -278,7 +272,7 @@ impl Parts {
     fn reject(self, budget: &dyn Budget, error: CompilerError) -> CompilerError {
         let error = self.declined.finish().reject_in(budget, error);
         let error = self.calls.finish().reject_in(budget, error);
-        let error = self.owners.finish().reject_in(budget, error);
+        let error = self.covered_bodies.finish().reject_in(budget, error);
         self.variants.finish().reject_in(budget, error)
     }
 }
@@ -312,13 +306,13 @@ impl Entries {
     }
 
     fn sort(&mut self, budget: &dyn Budget) -> Result<()> {
-        for entries in [
+        for count in [
             self.exprs.as_slice().len(),
             self.pats.as_slice().len(),
             self.bodies.as_slice().len(),
         ] {
             budget.sort(
-                u64::try_from(entries).map_err(|_| budget.overflow_error())?,
+                u64::try_from(count).map_err(|_| budget.overflow_error())?,
                 4,
             )?;
         }
@@ -415,7 +409,7 @@ impl Visitor<'_> {
 
 /// A body a Copy plan covers, by module and body expression.
 #[derive(Clone, Copy, Debug)]
-struct Owner {
+struct CoveredBody {
     module: ModuleId,
     body: ExprId,
     variant: u32,
@@ -442,7 +436,7 @@ struct Declined {
     reason: Decline,
 }
 
-/// Finds the calls that enter a Copy plan and the requirement or declined-callee calls that cannot.
+/// The scan for calls that enter a Copy plan and requirement or declined-callee calls that cannot.
 struct CallScan<'scan> {
     budget: &'scan dyn Budget,
     world: &'scan World,
@@ -457,28 +451,23 @@ impl CallScan<'_> {
         &mut self,
         modules: &[(String, &ast::Module)],
         tables: &[ModuleTables],
-        owners: &[Owner],
+        covered_bodies: &[CoveredBody],
     ) -> Result<()> {
         let budget = self.budget;
         for (index, table) in tables.iter().enumerate() {
             budget.work(1)?;
-            let module = ModuleId(
-                index
-                    .checked_add(STD_MODULES)
-                    .and_then(|id| u32::try_from(id).ok())
-                    .ok_or_else(|| budget.overflow_error())?,
-            );
+            let module = user_module_id(budget, index)?;
             let ast = modules[index].1;
-            for expr in 0..ast.exprs.len() {
+            for expr_index in 0..ast.exprs.len() {
                 budget.lookup(4)?;
-                let body = ExprId(u32::try_from(expr).map_err(|_| budget.overflow_error())?);
+                let body = ExprId(u32::try_from(expr_index).map_err(|_| budget.overflow_error())?);
                 let Some(info) = table.bodies.get(&body) else {
                     continue;
                 };
                 budget.lookup(8)?;
-                let own = owner(owners, module, body)
-                    .map(|owner| self.variants[owner.variant as usize].bounds.as_slice());
-                self.scan_body(ast, body, module, table, &info.param_bounds, own)?;
+                let variant_bounds = covered_body(covered_bodies, module, body)
+                    .map(|covered| self.variants[covered.variant as usize].bounds.as_slice());
+                self.scan_body(ast, body, module, table, &info.param_bounds, variant_bounds)?;
             }
         }
         Ok(())
@@ -491,7 +480,7 @@ impl CallScan<'_> {
         module: ModuleId,
         table: &ModuleTables,
         param_bounds: &[TraitSet],
-        own: Option<&[TraitSet]>,
+        variant_bounds: Option<&[TraitSet]>,
     ) -> Result<()> {
         walk_body(self.budget, ast, body, |node| {
             if let Node::Expr(expr) = node
@@ -500,7 +489,7 @@ impl CallScan<'_> {
                     Some(ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Try(_))
                 )
             {
-                self.call(module, table, expr, param_bounds, own)?;
+                self.call(module, table, expr, param_bounds, variant_bounds)?;
             }
             Ok(true)
         })
@@ -512,7 +501,7 @@ impl CallScan<'_> {
         table: &ModuleTables,
         expr: ExprId,
         param_bounds: &[TraitSet],
-        own: Option<&[TraitSet]>,
+        variant_bounds: Option<&[TraitSet]>,
     ) -> Result<()> {
         let budget = self.budget;
         budget.lookup(4)?;
@@ -561,7 +550,7 @@ impl CallScan<'_> {
             }
         }
         let mut general = false;
-        for (bounds, from_variant) in [(Some(param_bounds), false), (own, true)] {
+        for (bounds, from_variant) in [(Some(param_bounds), false), (variant_bounds, true)] {
             let Some(bounds) = bounds else {
                 continue;
             };
@@ -604,20 +593,20 @@ impl CallScan<'_> {
     }
 }
 
-fixed_retirement!(Call, Owner, Declined);
+retire::scalars!(Call, CoveredBody, Declined);
 
-pub(super) fn build(
+pub(super) fn plan(
     budget: &dyn Budget,
     world: &World,
-    modules: &[crate::project::ModuleData],
-    fallback: Option<&crate::project::ModuleData>,
+    modules: &[ModuleData],
+    fallback: Option<&ModuleData>,
     tables: &[ModuleTables],
 ) -> Result<Transferred<Plan>> {
     budget.work(1)?;
     budget.nodes(1)?;
     let mut parts = Parts::new(budget)?;
     let result = (|| {
-        if !super::replacement::admits_plans(budget, modules, fallback, tables)? {
+        if !admits_plans(budget, modules, fallback, tables)? {
             return Ok(());
         }
         let mut references = ModuleReferences::new(budget)?;
@@ -630,7 +619,7 @@ pub(super) fn build(
             }
             let Parts {
                 variants,
-                owners,
+                covered_bodies,
                 calls,
                 declined,
             } = &mut parts;
@@ -643,7 +632,7 @@ pub(super) fn build(
                 declined,
             )?;
             sort_declined(budget, declined)?;
-            collect_owners(budget, variants.as_slice(), owners)?;
+            collect_covered_bodies(budget, variants.as_slice(), covered_bodies)?;
             let declined_functions = declined.as_slice().len();
             CallScan {
                 budget,
@@ -653,7 +642,7 @@ pub(super) fn build(
                 calls,
                 declined,
             }
-            .collect(references.as_slice(), tables, owners.as_slice())
+            .collect(references.as_slice(), tables, covered_bodies.as_slice())
         })();
         references.finish(budget, collected)?;
         budget.sort(
@@ -676,13 +665,13 @@ pub(super) fn build(
     };
     let Parts {
         variants,
-        owners,
+        covered_bodies,
         calls,
         declined,
     } = parts;
     producer.create(|| Plan {
         variants: variants.finish().into_inner(),
-        owners: owners.finish().into_inner(),
+        covered_bodies: covered_bodies.finish().into_inner(),
         calls: calls.finish().into_inner(),
         declined: declined.finish().into_inner(),
     })
@@ -696,7 +685,7 @@ fn variant(
     index: usize,
     function: FnId,
     info: &FnInfo,
-) -> Result<Planned> {
+) -> Result<Planned<Transferred<Variant>>> {
     let bounds = assumed_bounds(budget, &info.bounds)?;
     let mut entries = match Entries::new(budget) {
         Ok(entries) => entries,
@@ -712,13 +701,13 @@ fn variant(
             bounds.as_ref(),
             &mut entries,
         )? {
-            return Ok(Err(reason));
+            return Ok(Planned::Declined(reason));
         }
         if entries.exprs.as_slice().is_empty() && entries.pats.as_slice().is_empty() {
-            return Ok(Ok(None));
+            return Ok(Planned::NotNeeded);
         }
         entries.sort(budget)?;
-        let output = linear::analyze_assuming_copy(
+        let analysis = linear::analyze_assuming_copy(
             budget,
             world,
             modules,
@@ -726,21 +715,21 @@ fn variant(
             function,
             bounds.as_ref(),
         )?;
-        if output.is_clean() {
-            Ok(Ok(Some(output)))
+        if analysis.is_clean() {
+            Ok(Planned::Variant(analysis))
         } else {
-            retire::finish(budget, output, Ok(()))?;
-            Ok(Err(Decline::Unplanned))
+            retire::finish(budget, analysis, Ok(()))?;
+            Ok(Planned::Declined(Decline::Unplanned))
         }
     })();
-    let output = match specialized {
-        Ok(Ok(Some(output))) => output,
-        Ok(declined) => {
+    let analysis = match specialized {
+        Ok(Planned::Variant(analysis)) => analysis,
+        Ok(unplanned) => {
             let result = entries.retire(budget);
             bounds.finish_in(budget, result)?;
-            return Ok(match declined {
-                Err(reason) => Err(Some(reason)),
-                Ok(_) => Err(None),
+            return Ok(match unplanned {
+                Planned::Declined(reason) => Planned::Declined(reason),
+                _ => Planned::NotNeeded,
             });
         }
         Err(error) => {
@@ -752,7 +741,7 @@ fn variant(
         match retire::prepare_transfer_with::<Variant>(budget, VARIANT_SHELL_RETIREMENT_WORK) {
             Ok(producer) => producer,
             Err(error) => {
-                let error = retire::reject_owner(budget, output, error);
+                let error = retire::reject_owner(budget, analysis, error);
                 let error = entries.reject(budget, error);
                 return Err(bounds.reject_in(budget, error));
             }
@@ -770,26 +759,22 @@ fn variant(
             exprs: exprs.finish().into_inner(),
             pats: pats.finish().into_inner(),
             bodies: bodies.finish().into_inner(),
-            output,
+            analysis,
         })
-        .map(Ok)
+        .map(Planned::Variant)
 }
 
-fn owner(owners: &[Owner], module: ModuleId, body: ExprId) -> Option<&Owner> {
-    owners
-        .binary_search_by_key(&(module.0, body.0), |owner| (owner.module.0, owner.body.0))
+fn covered_body(
+    covered_bodies: &[CoveredBody],
+    module: ModuleId,
+    body: ExprId,
+) -> Option<&CoveredBody> {
+    covered_bodies
+        .binary_search_by_key(&(module.0, body.0), |covered| {
+            (covered.module.0, covered.body.0)
+        })
         .ok()
-        .map(|found| &owners[found])
-}
-
-fn push<T: FixedRetirement + Retirement + Copy>(
-    budget: &dyn Budget,
-    values: &mut TransferredVec<T>,
-    value: T,
-) -> Result<()> {
-    values.try_push_with(budget, || {
-        retire::prepare_transfer_with(budget, T::RETIREMENT_WORK)?.create(|| value)
-    })
+        .map(|found| &covered_bodies[found])
 }
 
 fn collect_variants(
@@ -802,21 +787,21 @@ fn collect_variants(
 ) -> Result<()> {
     for (id, info) in world.fns.iter().enumerate() {
         budget.work(1)?;
-        let Some(index) = table_index(budget, info.module, tables.len())? else {
+        let Some(index) = user_module_index(budget, info.module, tables.len())? else {
             continue;
         };
-        let mut unbounded = false;
+        let mut lacks_copy = false;
         for bound in &info.bounds {
             budget.work(1)?;
-            unbounded |= !bound.contains(&Trait::Copy);
+            lacks_copy |= !bound.contains(&Trait::Copy);
         }
-        if !unbounded {
+        if !lacks_copy {
             continue;
         }
         let function = FnId(u32::try_from(id).map_err(|_| budget.overflow_error())?);
         match variant(budget, world, modules, tables, index, function, info)? {
-            Ok(variant) => variants.push(budget, variant)?,
-            Err(Some(reason)) => push(
+            Planned::Variant(variant) => variants.push(budget, variant)?,
+            Planned::Declined(reason) => push(
                 budget,
                 declined,
                 Declined {
@@ -825,7 +810,7 @@ fn collect_variants(
                     reason,
                 },
             )?,
-            Err(None) => {}
+            Planned::NotNeeded => {}
         }
     }
     Ok(())
@@ -844,18 +829,18 @@ fn sort_declined(budget: &dyn Budget, declined: &mut TransferredVec<Declined>) -
 }
 
 /// The bodies each Copy plan covers, sorted by module and body expression.
-fn collect_owners(
+fn collect_covered_bodies(
     budget: &dyn Budget,
     variants: &[Variant],
-    owners: &mut TransferredVec<Owner>,
+    covered_bodies: &mut TransferredVec<CoveredBody>,
 ) -> Result<()> {
     for (index, variant) in variants.iter().enumerate() {
         for body in &variant.bodies {
             budget.work(1)?;
             push(
                 budget,
-                owners,
-                Owner {
+                covered_bodies,
+                CoveredBody {
                     module: variant.module,
                     body: *body,
                     variant: u32::try_from(index).map_err(|_| budget.overflow_error())?,
@@ -864,13 +849,13 @@ fn collect_owners(
         }
     }
     budget.sort(
-        u64::try_from(owners.as_slice().len()).map_err(|_| budget.overflow_error())?,
+        u64::try_from(covered_bodies.as_slice().len()).map_err(|_| budget.overflow_error())?,
         8,
     )?;
     budget.poll()?;
-    owners
+    covered_bodies
         .as_mut_slice()
-        .sort_unstable_by_key(|owner| (owner.module.0, owner.body.0));
+        .sort_unstable_by_key(|covered| (covered.module.0, covered.body.0));
     Ok(())
 }
 
@@ -928,7 +913,7 @@ fn copied_entries(
                 walk(budget, ast, Node::Expr(default), |node| visitor.visit(node))?;
             }
         }
-        while let Some(closure) = super::replacement::pop(budget, &mut visitor.closures)? {
+        while let Some(closure) = pop(budget, &mut visitor.closures)? {
             push(budget, &mut visitor.entries.bodies, closure)?;
             walk_body(budget, ast, closure, |node| visitor.visit(node))?;
             if let Some(ExprKind::Closure { params, .. }) =
@@ -947,13 +932,6 @@ fn copied_entries(
     let rejected = visitor.rejected;
     visitor.closures.finish().finish_in(budget, result)?;
     Ok(rejected.then_some(Decline::Unchecked))
-}
-
-fn table_index(budget: &dyn Budget, module: ModuleId, tables: usize) -> Result<Option<usize>> {
-    budget.work(1)?;
-    Ok((module.0 as usize)
-        .checked_sub(STD_MODULES)
-        .filter(|index| *index < tables))
 }
 
 #[cfg(test)]

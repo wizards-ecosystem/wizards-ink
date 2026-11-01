@@ -3,6 +3,7 @@ use super::*;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::check::world::STD_MODULES;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::project::{self, ModuleData};
 
@@ -96,7 +97,7 @@ fn rebuild(
     modules: &[ModuleData],
     checked: &crate::check::Checked,
 ) -> Result<Transferred<Plan>> {
-    build(
+    super::plan(
         budget,
         checked.world(),
         &modules[..1],
@@ -115,7 +116,7 @@ fn named(checked: &crate::check::Checked, name: &str) -> FnId {
     FnId(index as u32)
 }
 
-fn plan(checked: &crate::check::Checked) -> &Plan {
+fn published_plan(checked: &crate::check::Checked) -> &Plan {
     checked.copy_plan.as_ref().unwrap()
 }
 
@@ -206,7 +207,7 @@ fn counted(
 #[test]
 fn copy_arguments_enter_the_copy_plan_and_relays_pass_it_on() {
     let (_, checked) = fixture(RELAY);
-    let plan = plan(&checked);
+    let plan = published_plan(&checked);
     let (unbounded, relay) = (named(&checked, "unbounded"), named(&checked, "relay"));
     for function in [unbounded, relay] {
         let bounds = plan.bounds(function).unwrap();
@@ -239,7 +240,7 @@ fn the_copy_view_drops_nothing_that_only_a_parameter_made_linear() {
     let (modules, checked) = fixture(RELAY);
     let unbounded = named(&checked, "unbounded");
     let info = checked.world().fn_info(unbounded);
-    let variant = plan(&checked).variant(unbounded).unwrap();
+    let variant = published_plan(&checked).variant(unbounded).unwrap();
     assert!(!variant.exprs.is_empty());
     assert!(!variant.pats.is_empty());
     let general = checked.ownership(MAIN, None);
@@ -271,7 +272,7 @@ fn closures_tasks_and_defaults_join_the_plan_and_requirements_decline_it() {
          fn plain(xs: List<String>) -> Int {\n xs.len()\n}\n\
          fn main() {\n let _ = mapped([1])\n let _ = padded([1])\n let _ = scoped([1])\n let _ = measured([1], 2)\n let _ = bounded([1])\n let _ = plain([\"a\"])\n}\n";
     let (modules, checked) = fixture(source);
-    let plan = plan(&checked);
+    let plan = published_plan(&checked);
     for name in ["mapped", "padded", "tally", "scoped", "measured"] {
         assert!(plan.bounds(named(&checked, name)).is_some(), "{name}");
     }
@@ -328,7 +329,7 @@ fn construction_and_retirement_have_exact_and_one_under_limits() {
 #[test]
 fn construction_stops_on_allocation_failure_cancel_and_panic_without_publishing() {
     let (modules, checked) = fixture(RELAY);
-    let published = format!("{:?}", plan(&checked));
+    let published = format!("{:?}", published_plan(&checked));
     let measured = StopBudget::new(usize::MAX, Stop::Cancel);
     let built = rebuild(&measured, &modules, &checked).unwrap();
     let terminal = measured.polls.get();
@@ -345,7 +346,7 @@ fn construction_stops_on_allocation_failure_cancel_and_panic_without_publishing(
                 | (Stop::Panic, Err(_)) => {}
                 _ => panic!("unexpected copy plan outcome at poll {point}"),
             }
-            assert_eq!(format!("{:?}", plan(&checked)), published);
+            assert_eq!(format!("{:?}", published_plan(&checked)), published);
         }
     }
     let retry = CompilerControl::new(CompilerProfile::default());
@@ -361,7 +362,7 @@ fn a_failed_publication_keeps_the_previous_copy_plan() {
         let construction = CompilerControl::new(CompilerProfile::default());
         let first_modules =
             crate::check::output::execution_modules(&construction, &modules[..1], None).unwrap();
-        let first_replacement = crate::check::replacement::build(
+        let first_replacement = crate::check::replacement::plan(
             &construction,
             checked.world(),
             &modules[..1],
@@ -377,7 +378,7 @@ fn a_failed_publication_keeps_the_previous_copy_plan() {
         let contents = format!("{:?}", target_copy.as_ref().unwrap());
         let next_modules =
             crate::check::output::execution_modules(&construction, &modules[..1], None).unwrap();
-        let next_replacement = crate::check::replacement::build(
+        let next_replacement = crate::check::replacement::plan(
             &construction,
             checked.world(),
             &modules[..1],

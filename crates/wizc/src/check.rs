@@ -16,6 +16,7 @@ pub mod linear;
 mod module_names;
 mod naming;
 mod output;
+mod plan_walk;
 mod replacement;
 mod standalone;
 pub mod traits;

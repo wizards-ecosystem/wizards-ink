@@ -277,12 +277,12 @@ fn assert_retirement_formula(value: &dyn Retirement, expected: (u64, u64, u64)) 
 }
 
 fn empty_replacement_plan(budget: &dyn Budget) -> Transferred<crate::check::replacement::Plan> {
-    crate::check::replacement::build(budget, &crate::check::world::World::new(), &[], None, &[])
+    crate::check::replacement::plan(budget, &crate::check::world::World::new(), &[], None, &[])
         .unwrap()
 }
 
 fn empty_copy_plan(budget: &dyn Budget) -> Transferred<crate::check::copy_variants::Plan> {
-    crate::check::copy_variants::build(budget, &crate::check::world::World::new(), &[], None, &[])
+    crate::check::copy_variants::plan(budget, &crate::check::world::World::new(), &[], None, &[])
         .unwrap()
 }
 

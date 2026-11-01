@@ -23,18 +23,23 @@ use super::Append;
 
 macro_rules! scalars {
     ($($ty:ty),* $(,)?) => {$(
-        impl FixedRetirement for $ty {
+        impl $crate::check::transaction::retire::FixedRetirement for $ty {
             const RETIREMENT_WORK: u64 = 1;
         }
 
-        impl Retirement for $ty {
-            fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
+        impl $crate::check::transaction::retire::Retirement for $ty {
+            fn retirement_work_in(
+                &self,
+                budget: &dyn $crate::compiler_control::materialize::Budget,
+            ) -> ::std::result::Result<u64, $crate::compiler_control::CompilerError> {
                 budget.work(1)?;
                 Ok(1)
             }
         }
     )*};
 }
+
+pub(in crate::check) use scalars;
 
 pub(in crate::check) trait Retirement {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError>;

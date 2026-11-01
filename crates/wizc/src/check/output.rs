@@ -132,7 +132,7 @@ impl PreparedChecked {
             Ok(replacement) => replacement,
             Err(error) => return Err(self.reject_error(budget, error)),
         };
-        let plan = match super::replacement::build(
+        let plan = match super::replacement::plan(
             budget,
             &self.value.as_ref().world,
             modules,
@@ -145,7 +145,7 @@ impl PreparedChecked {
                 return Err(self.reject_error(budget, error));
             }
         };
-        let copy_plan = match super::copy_variants::build(
+        let copy_plan = match super::copy_variants::plan(
             budget,
             &self.value.as_ref().world,
             modules,

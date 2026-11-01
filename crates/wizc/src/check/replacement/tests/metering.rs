@@ -74,7 +74,7 @@ fn control(work: u64, storage: u64) -> CompilerControl {
 }
 
 fn empty_copy_plan(budget: &dyn Budget) -> Transferred<crate::check::copy_variants::Plan> {
-    crate::check::copy_variants::build(budget, &World::new(), &[], None, &[]).unwrap()
+    crate::check::copy_variants::plan(budget, &World::new(), &[], None, &[]).unwrap()
 }
 
 #[test]
@@ -82,8 +82,8 @@ fn empty_plan_record_has_exact_work_node_storage_and_retirement_admission() {
     let world = World::new();
     let storage = crate::compiler_control::LOGICAL_NODE_BYTES;
     let exact = control(3, storage);
-    let plan = build(&exact, &world, &[], None, &[]).unwrap();
-    assert!(plan.as_ref().transfers.is_empty());
+    let empty = plan(&exact, &world, &[], None, &[]).unwrap();
+    assert!(empty.as_ref().transfers.is_empty());
     assert_eq!(
         exact.usage(),
         CompilerUsage {
@@ -93,11 +93,11 @@ fn empty_plan_record_has_exact_work_node_storage_and_retirement_admission() {
         }
     );
     let retirement = CompilerControl::new(CompilerProfile::default());
-    assert_eq!(plan.as_ref().retirement_work_in(&retirement), Ok(2));
-    plan.retire_in(&retirement).unwrap();
+    assert_eq!(empty.as_ref().retirement_work_in(&retirement), Ok(2));
+    empty.retire_in(&retirement).unwrap();
     for budget in [control(2, storage), control(3, storage - 1)] {
         assert!(matches!(
-            build(&budget, &world, &[], None, &[]),
+            plan(&budget, &world, &[], None, &[]),
             Err(CompilerError::BudgetExceeded { .. })
         ));
     }
@@ -180,11 +180,11 @@ fn deeply_nested_types_are_iterative_and_cancellable() {
         ty = Ty::List(Box::new(ty));
     }
     let passing = StopBudget::new(usize::MAX, InjectedStop::Error);
-    assert!(data_type(&passing, &world, MAIN, &ty, &[]).unwrap());
+    assert!(is_data_type(&passing, &world, MAIN, &ty, &[]).unwrap());
     assert!(passing.polls.get() > 100);
     let cancelled = StopBudget::new(100, InjectedStop::Cancel);
     assert_eq!(
-        data_type(&cancelled, &world, MAIN, &ty, &[]),
+        is_data_type(&cancelled, &world, MAIN, &ty, &[]),
         Err(CompilerError::Cancelled)
     );
 }

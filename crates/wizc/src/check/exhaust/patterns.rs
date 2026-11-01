@@ -21,12 +21,7 @@ pub(super) enum Normalize<'ctor> {
     },
 }
 
-impl retire::Retirement for Normalize<'_> {
-    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        budget.work(1)?;
-        Ok(1)
-    }
-}
+retire::scalars!(Normalize<'_>);
 
 impl<'world> Context<'world> {
     pub(super) fn marked(

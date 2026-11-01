@@ -41,7 +41,7 @@ pub(super) fn rebuild(
     modules: &[ModuleData],
     checked: &crate::check::Checked,
 ) -> Result<Transferred<Plan>> {
-    build(
+    plan(
         budget,
         checked.world(),
         &modules[..1],
@@ -141,9 +141,9 @@ fn finalized_data_requires_the_actual_lexical_bound() {
     let data = [crate::check::traits::close([Trait::Data])];
     let copy = [crate::check::traits::close([Trait::Copy])];
     let nested = Ty::List(Box::new(Ty::Param(0)));
-    assert!(data_type(&budget, &world, MAIN, &nested, &data).unwrap());
-    assert!(!data_type(&budget, &world, MAIN, &nested, &copy).unwrap());
-    assert!(!data_type(&budget, &world, MAIN, &nested, &[]).unwrap());
+    assert!(is_data_type(&budget, &world, MAIN, &nested, &data).unwrap());
+    assert!(!is_data_type(&budget, &world, MAIN, &nested, &copy).unwrap());
+    assert!(!is_data_type(&budget, &world, MAIN, &nested, &[]).unwrap());
     for ty in [
         Ty::Error,
         Ty::Var(0),
@@ -151,7 +151,7 @@ fn finalized_data_requires_the_actual_lexical_bound() {
         Ty::Task(Box::new(Ty::Int)),
         Ty::Chan(Box::new(Ty::Int)),
     ] {
-        assert!(!data_type(&budget, &world, MAIN, &ty, &data).unwrap());
+        assert!(!is_data_type(&budget, &world, MAIN, &ty, &data).unwrap());
     }
 }
 
