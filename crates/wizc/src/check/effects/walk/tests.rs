@@ -1097,3 +1097,60 @@ fn receiver_given_and_default_arguments_keep_original_execution_order() {
     pending.finish().unwrap();
     assert!(walker.finish().unwrap().diagnostics.as_ref().is_empty());
 }
+
+#[test]
+fn an_assignment_target_is_written_not_held_as_an_escaping_value() {
+    let declarations = "struct Loud { f: fn() uses io }\nstruct Calm { f: fn() }\nfn loud() uses io { print(\"x\") }\nfn calm() {}\n";
+    for (body, expected) in [
+        (
+            "fn run() uses io { var s = Loud(f: loud)\ns.f = loud\n(s.f)()\n}",
+            &[][..],
+        ),
+        (
+            "fn run() uses io { var s = Loud(f: loud)\nvar n = 0\n(s.f, n) = (loud, 1)\n(s.f)()\n}",
+            &[],
+        ),
+        (
+            "fn run() uses io { var f = loud\nvar n = 0\n((f, n), n) = ((loud, 1), 2)\nf()\n}",
+            &[],
+        ),
+        (
+            "fn run() uses io { var fs = [loud]\nvar n = 0\n(fs[0], n) = (loud, 1)\nfs[0] = loud\n(fs[0])()\n}",
+            &[],
+        ),
+        (
+            "fn run() { var s = Calm(f: calm)\ns.f = loud\n}",
+            &["escaping-effectful-fn"],
+        ),
+        (
+            "fn run() { var s = Calm(f: calm)\nvar n = 0\n(s.f, n) = (loud, 1)\n}",
+            &["type-mismatch"],
+        ),
+        (
+            "fn run() { var f = calm\nvar n = 0\n(f, n) = (loud, 1)\nf()\n}",
+            &["missing-effect"],
+        ),
+        (
+            "fn run(g: fn() uses io, t: (fn() uses io, Int)) { var f = g\nvar n = 0\n(f, n) = t\nf()\n}",
+            &["missing-effect"],
+        ),
+    ] {
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source(
+                "main",
+                "main.wzi",
+                format!("{declarations}{body}\nfn main() {{}}\n"),
+            )
+            .unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let codes = checked.module_tables()[0]
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == crate::diagnostics::Severity::Error)
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>();
+        assert_eq!(codes, expected, "{body}");
+    }
+}

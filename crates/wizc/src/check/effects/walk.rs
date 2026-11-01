@@ -16,6 +16,8 @@ enum Step<'statement> {
     Stmt(&'statement ast::Stmt),
     Pattern(ast::PatId),
     Abandon(Span),
+    /// An assignment target and, when the source pairs them, the value that reaches it.
+    Assign(ExprId, Option<ExprId>),
     Structural(ExprId, Position),
     Default(FnId, ExprId),
     CallTarget(ExprId, Option<ExprId>, Option<CallTarget>),
@@ -122,6 +124,7 @@ impl<'budget> Walker<'budget> {
                 Step::Stmt(statement) => self.schedule_statement(statement, &mut pending)?,
                 Step::Pattern(pat) => self.schedule_pattern(pat, &mut pending)?,
                 Step::Abandon(span) => self.abandon(span)?,
+                Step::Assign(target, value) => self.schedule_assign(target, value, &mut pending)?,
                 Step::Structural(expr, position) => self.place_structural_fn(expr, position)?,
                 Step::Default(callee, default) => {
                     let found = self.default_effects(callee, default)?;
@@ -274,20 +277,7 @@ impl<'budget> Walker<'budget> {
                 pending.push(|| Step::Expr(*value, position))?;
             }
             StmtKind::Assign { target, value, .. } => {
-                self.budget.lookup(4)?;
-                let slot = match self.tables.name_resolutions.get(target) {
-                    Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, *slot)),
-                    Some(NameRes::Capture(index)) => {
-                        self.resolve_capture(self.scopes.len() - 1, *index)?
-                    }
-                    _ => None,
-                };
-                if let Some((scope, slot)) = slot {
-                    pending.push(|| Step::Expr(*value, Position::Bind(scope, slot)))?;
-                } else {
-                    pending.push_value(*value)?;
-                    pending.push_value(*target)?;
-                }
+                self.schedule_assign(*target, Some(*value), pending)?;
             }
             StmtKind::Expr(expr) => pending.push_value(*expr)?,
             StmtKind::Loop(kind) => match kind {
@@ -317,6 +307,93 @@ impl<'budget> Walker<'budget> {
             }
         }
         Ok(())
+    }
+
+    fn schedule_assign(
+        &mut self,
+        target: ExprId,
+        value: Option<ExprId>,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        let expression = self.ast().expr(target);
+        match &expression.kind {
+            ExprKind::Name(_) => return self.schedule_assign_name(target, value, pending),
+            ExprKind::Field { base, .. } => {
+                if let Some(value) = value {
+                    pending.push_value(value)?;
+                }
+                pending.push(|| Step::Abandon(expression.span))?;
+                pending.push_value(*base)?;
+            }
+            ExprKind::Index { base, index } => {
+                if let Some(value) = value {
+                    pending.push_value(value)?;
+                }
+                pending.push(|| Step::Abandon(expression.span))?;
+                pending.push_value(*index)?;
+                pending.push_value(*base)?;
+            }
+            ExprKind::Tuple(targets) => {
+                let values = value.and_then(|value| match &self.ast().expr(value).kind {
+                    ExprKind::Tuple(values) if values.len() == targets.len() => {
+                        Some((value, values.as_slice()))
+                    }
+                    _ => None,
+                });
+                pending.push(|| Step::Abandon(expression.span))?;
+                if let Some((value, values)) = values {
+                    let span = self.ast().expr(value).span;
+                    pending.push(|| Step::Abandon(span))?;
+                    pending.extend(
+                        targets
+                            .iter()
+                            .zip(values)
+                            .rev()
+                            .map(|(&target, &value)| Step::Assign(target, Some(value))),
+                    )?;
+                } else {
+                    if let Some(value) = value {
+                        pending.push_value(value)?;
+                    }
+                    pending.extend(
+                        targets
+                            .iter()
+                            .rev()
+                            .map(|&target| Step::Assign(target, None)),
+                    )?;
+                }
+            }
+            _ => {
+                if let Some(value) = value {
+                    pending.push_value(value)?;
+                }
+                pending.push_value(target)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn schedule_assign_name(
+        &mut self,
+        target: ExprId,
+        value: Option<ExprId>,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        let Some(value) = value else {
+            return self.lend_slot(target);
+        };
+        self.budget.lookup(4)?;
+        let slot = match self.tables.name_resolutions.get(&target) {
+            Some(NameRes::Local(slot)) => Some((self.scopes.len() - 1, *slot)),
+            Some(NameRes::Capture(index)) => self.resolve_capture(self.scopes.len() - 1, *index)?,
+            _ => None,
+        };
+        if let Some((scope, slot)) = slot {
+            pending.push(|| Step::Expr(value, Position::Bind(scope, slot)))
+        } else {
+            pending.push_value(value)?;
+            pending.push_value(target)
+        }
     }
 
     fn schedule_pattern(
