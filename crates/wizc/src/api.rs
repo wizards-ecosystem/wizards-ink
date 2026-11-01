@@ -71,6 +71,8 @@ pub struct Session {
     revisions: Vec<u64>,
     complete_project: bool,
     role: AnalysisRole,
+    #[cfg(not(target_family = "wasm"))]
+    confined: Option<project::ConfinedSourceRoot>,
 }
 
 impl Session {

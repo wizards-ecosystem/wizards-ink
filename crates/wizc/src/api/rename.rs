@@ -725,8 +725,15 @@ impl Session {
         if !same_destination {
             meter.work(1)?;
             meter.poll()?;
-            match std::fs::symlink_metadata(new) {
-                Ok(_) => destination_exists = true,
+            let inspected = match self.inspect_destination(request, new) {
+                Ok(inspected) => inspected,
+                Err(error) => {
+                    retire_owned_text(meter, new_file)?;
+                    return Err(error.into());
+                }
+            };
+            match inspected {
+                Ok(()) => destination_exists = true,
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => {
                     let message = format_owned_text(
@@ -759,6 +766,31 @@ impl Session {
             new_file,
             revision: self.revisions[index],
         }))
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Session {
+    fn inspect_destination(
+        &self,
+        request: &CompilerRequest,
+        new: &Path,
+    ) -> Result<std::io::Result<()>, CompilerError> {
+        match &self.confined {
+            Some(confined) => confined.inspect_nofollow_with_request(request, new),
+            None => Ok(std::fs::symlink_metadata(new).map(|_| ())),
+        }
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl Session {
+    fn inspect_destination(
+        &self,
+        _request: &CompilerRequest,
+        new: &Path,
+    ) -> Result<std::io::Result<()>, CompilerError> {
+        Ok(std::fs::symlink_metadata(new).map(|_| ()))
     }
 }
 

@@ -143,6 +143,7 @@ impl Session {
             revisions,
             complete_project,
             role,
+            ..
         } = self;
         drop((
             checked,

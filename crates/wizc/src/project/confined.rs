@@ -62,6 +62,33 @@ impl ConfinedSourceRoot {
         self.relative_with_request(request, path).map(|_| ())
     }
 
+    pub(crate) fn try_clone_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<Self, CompilerError> {
+        let directory = self.directory.try_clone().map_err(|error| {
+            let error = LoadError::unreadable_with_control(request.control(), &self.named, &error);
+            stop_load_error(request, error)
+        })?;
+        Ok(Self {
+            named: self.named.clone(),
+            ambient_base: self.ambient_base.clone(),
+            directory,
+        })
+    }
+
+    pub(crate) fn inspect_nofollow_with_request(
+        &self,
+        request: &CompilerRequest,
+        path: &Path,
+    ) -> Result<std::io::Result<()>, CompilerError> {
+        let relative = self.relative_with_request(request, path)?;
+        let inspected = self.directory.symlink_metadata(&relative).map(|_| ());
+        request.poll()?;
+        charge_path_retirement_walk(request)?;
+        Ok(inspected)
+    }
+
     pub(super) fn relative_with_request(
         &self,
         request: &CompilerRequest,

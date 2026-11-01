@@ -207,7 +207,10 @@ impl Session {
             sources,
             &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
         )?;
-        Self::assemble_loaded_database(request, inputs, modules, entry, true)
+        let retained = confined.try_clone_with_request(request)?;
+        let mut session = Self::assemble_loaded_database(request, inputs, modules, entry, true)?;
+        session.confined = Some(retained);
+        Ok(session)
     }
 
     /// Opens one live editor buffer as a standalone program.
@@ -435,6 +438,8 @@ impl Session {
             revisions,
             complete_project,
             role,
+            #[cfg(not(target_family = "wasm"))]
+            confined: None,
         })
     }
 }

@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use wizc::api::{RenameError, RenameFailure, Session, WorkspaceChange};
 use wizc::compiler_control::{CompilerError, CompilerLimits, CompilerRequest};
+use wizc::project::ConfinedSourceRoot;
 
 fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = std::env::temp_dir().join(format!(
@@ -888,4 +889,37 @@ fn a_local_effect_wins_over_an_import_of_the_same_name() {
     assert!(changed.contains("effect fs.scan"), "{changed}");
     assert!(changed.contains("uses fs.scan"), "{changed}");
     assert!(changed.contains("fs.exists"), "{changed}");
+}
+
+#[test]
+fn a_confined_session_inspects_a_rename_destination_through_its_root() {
+    let root = semantic_project();
+    let models = root.join("src/models.wzi");
+    let outside = root.with_extension("outside");
+    let _ = std::fs::remove_dir_all(&outside);
+    std::fs::create_dir_all(&outside).expect("a directory outside the root");
+    std::fs::write(outside.join("entities.wzi"), "").expect("a file outside the root");
+
+    let confined = ConfinedSourceRoot::open(&root).expect("confinement root");
+    let session = Session::open_project_confined_from_sources(&confined, &root, &[])
+        .expect("confined project opens");
+    let renamed_away = renamed(&session, &models, 0, "entities");
+    assert!(renamed_away.renames[0].new_file.ends_with("entities.wzi"));
+
+    std::fs::rename(root.join("src"), root.join("kept")).expect("the source directory moves");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, root.join("src")).expect("a link leaving the root");
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(root.join("src"))
+            .arg(&outside)
+            .output()
+            .expect("mklink runs")
+            .status
+            .success()
+    );
+    let RenameFailure { code, .. } = rejection(&session, &models, 0, "entities");
+    assert_eq!(code, "rename-destination-unreadable");
 }
