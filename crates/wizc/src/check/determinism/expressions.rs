@@ -294,14 +294,25 @@ impl<'budget> Checker<'budget, '_> {
             .arm
             .checked_add(1)
             .ok_or_else(|| self.budget.overflow_error())?;
-        work.defer(self.budget, Frame::MatchArmDone(state))?;
-        work.expr(self.budget, body)?;
-        let span = self.ast(work.module).pat(pat).span;
-        work.defer(self.budget, Frame::Cleanup(span))?;
         if let Some(guard) = guard {
-            work.expr(self.budget, guard)?;
+            work.defer(self.budget, Frame::MatchGuardDone { state, pat, body })?;
+            return work.expr(self.budget, guard);
         }
-        Ok(())
+        self.enter_match_body(state, pat, body, work)
+    }
+
+    /// A later arm starts from what this guard may have assigned before it failed.
+    pub(super) fn finish_match_guard(
+        &mut self,
+        mut state: MatchState,
+        pat: ast::PatId,
+        body: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        state.original = self
+            .workspace
+            .env_merge(self.budget, state.original, work.env)?;
+        self.enter_match_body(state, pat, body, work)
     }
 
     pub(super) fn finish_match_arm(
@@ -438,6 +449,19 @@ impl<'budget> Checker<'budget, '_> {
                 ..state
             }),
         )
+    }
+
+    fn enter_match_body(
+        &mut self,
+        state: MatchState,
+        pat: ast::PatId,
+        body: ExprId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        work.defer(self.budget, Frame::MatchArmDone(state))?;
+        work.expr(self.budget, body)?;
+        let span = self.ast(work.module).pat(pat).span;
+        work.defer(self.budget, Frame::Cleanup(span))
     }
 
     fn enter_missing(

@@ -121,6 +121,11 @@ pub(super) enum Frame<'key> {
         then_env: EnvId,
     },
     MatchNext(MatchState),
+    MatchGuardDone {
+        state: MatchState,
+        pat: PatId,
+        body: ExprId,
+    },
     MatchArmDone(MatchState),
     DrainDone {
         receiver: ExprId,
@@ -381,6 +386,9 @@ impl<'budget> Checker<'budget, '_> {
                 then_env,
             } => self.finish_if_else(then_value, then_env, work),
             Frame::MatchNext(state) => self.next_match_arm(state, work),
+            Frame::MatchGuardDone { state, pat, body } => {
+                self.finish_match_guard(state, pat, body, work)
+            }
             Frame::MatchArmDone(state) => self.finish_match_arm(state, work),
             Frame::DrainDone { receiver } => self.finish_drain(receiver, work),
             Frame::ClosureDone { caller } => self.finish_closure(caller, work),

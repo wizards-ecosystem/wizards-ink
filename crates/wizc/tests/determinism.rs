@@ -984,6 +984,46 @@ fn main() {
 }
 
 #[test]
+fn a_failed_guard_keeps_what_it_assigned() {
+    let rejected = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        let _ = spawn a.send(1)
+        match 0 {
+            0 if {
+                c = a
+                false
+            } => {}
+            _ => c.send(2)
+        }
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let accepted = r#"
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        let _ = spawn a.send(1)
+        match 0 {
+            0 if {
+                c = b
+                false
+            } => {}
+            _ => c.send(2)
+        }
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"
