@@ -1,11 +1,15 @@
 use std::path::Path;
 
 use crate::RootDatabase;
-use crate::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
+use crate::check;
+use crate::compiler_control::materialize::{Budget, text_eq};
+use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::db::{AnalysisPurpose, AnalysisRole, Db, ModuleFile};
 
+use super::identity::is_virtual_uri_with_budget;
+use super::paths::{os_str_text_with_budget, path_file_stem_with_budget};
 use super::{
-    ModuleData, PRELUDE, check_modules_inner, file_key_arc_with_request, path_text_with_request,
+    ModuleData, PRELUDE, file_key_arc_with_request, path_text_with_request, publish_default,
 };
 
 pub(crate) fn check_path_role_with_request(
@@ -17,11 +21,9 @@ pub(crate) fn check_path_role_with_request(
 }
 
 pub fn analyze_source(name: &str, path: &str, source: String) -> Result<ModuleData, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let value =
-        analyze_source_with_request(&request, &RootDatabase::default(), name, path, source)?;
-    request.try_publish()?;
-    Ok(value)
+    publish_default(|request| {
+        analyze_source_with_request(request, &RootDatabase::default(), name, path, source)
+    })
 }
 
 pub fn analyze_source_with_request(
@@ -36,30 +38,8 @@ pub fn analyze_source_with_request(
     db.with_database(|db| analyze(request, db, &role, name, path, source, false))
 }
 
-#[cfg(test)]
-pub(crate) fn reanalyze_source(
-    request: &CompilerRequest,
-    db: &RootDatabase,
-    role: &AnalysisRole,
-    module: &ModuleData,
-    name: &str,
-    path: &str,
-    source: String,
-) -> Result<ModuleData, CompilerError> {
-    db.with_database(|db| {
-        if module.is_standard() {
-            analyze(request, db, role, module.input_name(), path, source, true)
-        } else {
-            analyze(request, db, role, name, path, source, false)
-        }
-    })
-}
-
 pub fn with_prelude(modules: Vec<ModuleData>) -> Result<Vec<ModuleData>, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let value = with_prelude_with_request(&request, &RootDatabase::default(), modules)?;
-    request.try_publish()?;
-    Ok(value)
+    publish_default(|request| with_prelude_with_request(request, &RootDatabase::default(), modules))
 }
 
 pub fn with_prelude_with_request(
@@ -128,10 +108,9 @@ pub fn check_modules(
     modules: &[ModuleData],
     entry: usize,
 ) -> Result<crate::check::Checked, CompilerError> {
-    let request = CompilerRequest::new(CompilerProfile::default());
-    let value = check_modules_with_request(&request, &RootDatabase::default(), modules, entry)?;
-    request.try_publish()?;
-    Ok(value)
+    publish_default(|request| {
+        check_modules_with_request(request, &RootDatabase::default(), modules, entry)
+    })
 }
 
 pub fn check_modules_with_request(
@@ -229,168 +208,162 @@ fn has_prelude_with_request(
     Ok(false)
 }
 
-#[cfg(test)]
-mod request_tests {
-    use super::*;
-    use crate::compiler_control::{CompilerError, CompilerLimits, CompilerUsage};
-
-    #[test]
-    fn path_roles_have_exact_request_boundaries_and_sticky_refusal() {
-        let path = Path::new("./Main.wzi");
-        let baseline = CompilerRequest::new(CompilerProfile::default());
-        let expected = check_path_role_with_request(&baseline, path).unwrap();
-        assert_eq!(expected.root.as_ref(), super::super::file_key("./Main.wzi"));
-        assert_eq!(expected.purpose, AnalysisPurpose::Check);
-        let usage = baseline.usage();
-        assert!(usage.work > 0);
-        assert!(usage.storage > 0);
-
-        let exact = CompilerRequest::new(
-            CompilerLimits {
-                work: usage.work,
-                storage: usage.storage,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        assert_eq!(
-            check_path_role_with_request(&exact, path).unwrap(),
-            expected
-        );
-        assert_eq!(exact.usage(), usage);
-        exact.try_publish().unwrap();
-
-        for limits in [
-            CompilerLimits {
-                work: usage.work - 1,
-                ..CompilerLimits::V1
-            },
-            CompilerLimits {
-                storage: usage.storage - 1,
-                ..CompilerLimits::V1
-            },
-        ] {
-            let request = CompilerRequest::new(limits.validate().unwrap());
-            let error = check_path_role_with_request(&request, path).err().unwrap();
-            assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-            let stopped = request.usage();
-            assert_eq!(
-                check_path_role_with_request(&request, path).err(),
-                Some(error.clone())
-            );
-            assert_eq!(request.usage(), stopped);
-            assert_eq!(request.try_publish(), Err(error));
-        }
-    }
-
-    /// Loading a program that imports a standard module analyzes its embedded
-    /// source under the program's request: the exact budget reproduces the
-    /// same bill, one unit less of work or storage refuses, and a cancelled
-    /// request stops before charging anything.
-    #[test]
-    fn a_standard_import_loads_under_the_request_budget() {
-        let load = |request: &CompilerRequest| {
-            let main = analyze_source_with_request(
-                request,
-                &RootDatabase::default(),
-                "main",
-                "main.wzi",
-                "import std.json\n".to_string(),
-            )?;
-            with_prelude_with_request(request, &RootDatabase::default(), vec![main])
-        };
-        let measured = CompilerRequest::new(CompilerProfile::default());
-        let loaded = load(&measured).unwrap();
-        let names: Vec<&str> = loaded.iter().map(|module| module.name.as_str()).collect();
-        assert_eq!(names, ["main", "<prelude>", "std.json"]);
-        assert!(loaded[2].is_standard() && !loaded[2].is_prelude());
-        let usage = measured.usage();
-        measured.try_publish().unwrap();
-        drop(loaded);
-
-        let request_for = |work: u64, storage: u64| {
-            CompilerRequest::new(
-                CompilerLimits {
-                    work,
-                    storage,
-                    ..CompilerLimits::V1
-                }
-                .validate()
-                .unwrap(),
-            )
-        };
-        let exact = request_for(usage.work, usage.storage);
-        let loaded = load(&exact).unwrap();
-        assert_eq!(exact.usage(), usage);
-        exact.try_publish().unwrap();
-        drop(loaded);
-        for request in [
-            request_for(usage.work - 1, usage.storage),
-            request_for(usage.work, usage.storage - 1),
-        ] {
-            let error = load(&request).err().unwrap();
-            assert!(
-                matches!(error, CompilerError::BudgetExceeded { .. }),
-                "{error:?}"
-            );
-            assert_eq!(request.try_publish(), Err(error));
-        }
-
-        let cancelled = CompilerRequest::new(CompilerProfile::default());
-        assert!(cancelled.cancel_handle().cancel());
-        assert_eq!(load(&cancelled).err(), Some(CompilerError::Cancelled));
-        assert_eq!(cancelled.usage(), CompilerUsage::default());
-    }
-
-    #[test]
-    fn prelude_search_has_an_exact_sticky_work_boundary() {
-        let user = analyze_source("main", "main.wzi", String::new()).unwrap();
-        let modules = with_prelude(vec![user]).unwrap();
-
-        let exact = CompilerRequest::new(
-            CompilerLimits {
-                work: 2,
-                storage: 0,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        assert_eq!(has_prelude_with_request(&exact, &modules), Ok(true));
-        assert_eq!(
-            exact.usage(),
-            CompilerUsage {
-                work: 2,
-                ..CompilerUsage::default()
-            }
-        );
-        exact.try_publish().unwrap();
-
-        let limited = CompilerRequest::new(
-            CompilerLimits {
-                work: 1,
-                storage: 0,
-                ..CompilerLimits::V1
-            }
-            .validate()
-            .unwrap(),
-        );
-        let error = has_prelude_with_request(&limited, &modules).unwrap_err();
-        assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-        assert_eq!(limited.usage().work, 1);
-        assert_eq!(
-            has_prelude_with_request(&limited, &modules),
-            Err(error.clone())
-        );
-        assert_eq!(limited.try_publish(), Err(error));
-
-        let cancelled = CompilerRequest::new(CompilerProfile::default());
-        assert!(cancelled.cancel_handle().cancel());
-        assert_eq!(
-            has_prelude_with_request(&cancelled, &modules),
-            Err(CompilerError::Cancelled)
-        );
-        assert_eq!(cancelled.usage(), CompilerUsage::default());
-    }
+pub(super) fn check_modules_inner(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    entry: usize,
+    fallback_prelude: Option<&ModuleData>,
+) -> Result<check::PreparedChecked, CompilerError> {
+    check_modules_inner_with_inference(budget, modules, entry, fallback_prelude, None)
 }
+
+pub(crate) fn check_modules_recording_with_world_inner(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    entry: usize,
+    fallback_prelude: Option<&ModuleData>,
+    previous: (
+        Option<&check::InferenceArchive>,
+        Option<(&check::Checked, &[ModuleData])>,
+    ),
+    counters: &check::InferenceCounters,
+    output: &mut Option<check::InferenceArchive>,
+) -> Result<check::PreparedChecked, CompilerError> {
+    let fallback = if prelude_position(budget, modules)?.is_none() {
+        fallback_prelude
+    } else {
+        None
+    };
+    check::with_inference_sources(budget, modules, fallback, |sources| {
+        let mut inference = check::InferenceRequest {
+            sources,
+            previous: previous.0,
+            previous_world: previous
+                .1
+                .map(|(checked, previous_modules)| check::WorldReuse {
+                    checked,
+                    previous_modules,
+                    modules,
+                    fallback,
+                }),
+            counters,
+            output: None,
+        };
+        let result = check_modules_inner_with_inference(
+            budget,
+            modules,
+            entry,
+            fallback_prelude,
+            Some(&mut inference),
+        );
+        *output = inference.output;
+        result
+    })
+}
+
+fn check_modules_inner_with_inference(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    entry: usize,
+    fallback_prelude: Option<&ModuleData>,
+    inference: Option<&mut check::InferenceRequest<'_>>,
+) -> Result<check::PreparedChecked, CompilerError> {
+    let mut refs = check::ModuleReferences::new(budget)?;
+    for module in modules {
+        refs.push(budget, &module.name, module.ast())?;
+    }
+    let (prelude, bound_fallback) = match prelude_position(budget, modules)? {
+        Some(prelude) => (prelude, None),
+        None => {
+            let Some(prelude) = fallback_prelude else {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            };
+            budget.work(1)?;
+            if !prelude.is_prelude() {
+                return Err(budget.stop_error(CompilerError::Invalidated));
+            }
+            let prelude_index = refs.as_slice().len();
+            refs.push(budget, PRELUDE, prelude.ast())?;
+            (prelude_index, Some(prelude))
+        }
+    };
+    let standard = check::StandardModules {
+        prelude,
+        json: standard_position(budget, modules, crate::standard::JSON.name)?,
+    };
+    let result = match inference {
+        Some(inference) => check::check_loaded_program_recording(
+            budget,
+            refs.as_slice(),
+            entry,
+            standard,
+            inference,
+        ),
+        None => check::check_loaded_program(budget, refs.as_slice(), entry, standard),
+    };
+    let checked = refs.finish_checked(budget, result)?;
+    let checked = checked.with_filename_diagnostics(budget, |diagnostics| {
+        for (index, module) in modules.iter().enumerate() {
+            budget.work(1)?;
+            if module.is_standard() {
+                continue;
+            }
+            append_filename_diagnostic(budget, diagnostics, index, &module.path)?;
+        }
+        Ok(())
+    })?;
+    checked.bind_execution_modules(budget, modules, bound_fallback)
+}
+
+fn prelude_position(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+) -> Result<Option<usize>, CompilerError> {
+    for (index, module) in modules.iter().enumerate() {
+        budget.work(1)?;
+        if module.is_prelude() {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+fn standard_position(
+    budget: &dyn Budget,
+    modules: &[ModuleData],
+    name: &str,
+) -> Result<Option<usize>, CompilerError> {
+    for (index, module) in modules.iter().enumerate() {
+        budget.work(1)?;
+        if module.is_standard() && text_eq(budget, &module.name, name)? {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+fn append_filename_diagnostic(
+    budget: &dyn Budget,
+    diagnostics: &mut check::FilenameDiagnostics,
+    module: usize,
+    path: &str,
+) -> Result<(), CompilerError> {
+    if is_virtual_uri_with_budget(budget, path)? {
+        return Ok(());
+    }
+    let path = Path::new(path);
+    let Some(stem) = path_file_stem_with_budget(budget, path)? else {
+        return Ok(());
+    };
+    let Some(stem) = os_str_text_with_budget(budget, stem)? else {
+        return Ok(());
+    };
+    if crate::naming::is_canonical_in(budget, stem, crate::naming::NameClass::Snake)? {
+        return Ok(());
+    }
+    let canonical = crate::naming::canonicalize_in(budget, stem, crate::naming::NameClass::Snake)?;
+    diagnostics.push_noncanonical(budget, module, stem, canonical)
+}
+
+#[cfg(test)]
+mod tests;

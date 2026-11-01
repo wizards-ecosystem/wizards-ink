@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::project::read;
 
-use super::{LoadError, LoadFailureMode, load_error};
+use super::{LoadError, LoadFailureMode};
 
 #[derive(Clone, Copy)]
 pub(super) enum InvalidSource {
@@ -87,9 +87,8 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         let relative = self.relative_with_request(request, path)?;
         read::precharge_file_open_and_retirement(request)?;
         let file = self.directory.open(relative).map_err(|error| {
-            load_error(
+            failure.resolve(
                 request,
-                failure,
                 LoadError::unreadable_with_control(request.control(), path, &error),
             )
         })?;
@@ -160,9 +159,8 @@ fn entry_error(
     directory: &Path,
     error: std::io::Error,
 ) -> CompilerError {
-    load_error(
+    failure.resolve(
         request,
-        failure,
         LoadError::unreadable_with_control(request.control(), directory, &error),
     )
 }

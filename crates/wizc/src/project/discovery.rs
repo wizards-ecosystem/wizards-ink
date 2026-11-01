@@ -328,7 +328,7 @@ fn discover_native(
             Ok(())
         })();
         finish_owned(request.control(), directory_path, result, |_, _| {
-            super::charge_path_retirement_walk(request)
+            super::paths::charge_path_retirement_walk(request)
         })?;
     }
     directories.finish(request)?;
@@ -592,7 +592,7 @@ fn materialize_candidate(
         push_owned_value(request, sources, source_capacity, source)
     })();
     finish_owned(request.control(), spelling, result, |_, _| {
-        super::charge_path_retirement_walk(request)
+        super::paths::charge_path_retirement_walk(request)
     })
 }
 
@@ -645,7 +645,7 @@ fn target_key_bytes(request: &CompilerRequest, target: &TargetKey) -> Result<u64
 
 #[cfg(all(not(target_family = "wasm"), any(unix, windows)))]
 fn retire_path_owner(request: &CompilerRequest, path: PathBuf) -> Result<(), CompilerError> {
-    let retirement = super::charge_path_retirement_walk(request);
+    let retirement = super::paths::charge_path_retirement_walk(request);
     drop(path);
     retirement
 }

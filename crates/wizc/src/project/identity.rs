@@ -118,7 +118,7 @@ fn path_text_platform(control: &CompilerControl, path: &Path) -> Result<String, 
 fn path_text_platform(control: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
     use std::os::windows::ffi::OsStrExt;
 
-    super::scan_bytes(control, path.as_os_str().len())?;
+    super::paths::scan_bytes(control, path.as_os_str().len())?;
     let mut output = String::new();
     let mut capacity = 0;
     if let Some(text) = path.to_str() {
@@ -288,7 +288,7 @@ fn virtual_uri<E>(text: &str, work: &mut impl FnMut(u64) -> Result<(), E>) -> Re
 
 #[cfg(not(windows))]
 fn path_text_from_bytes(control: &CompilerControl, bytes: &[u8]) -> Result<String, CompilerError> {
-    super::scan_bytes(control, bytes.len())?;
+    super::paths::scan_bytes(control, bytes.len())?;
     let mut output = String::new();
     let mut capacity = 0;
     for chunk in bytes.utf8_chunks() {

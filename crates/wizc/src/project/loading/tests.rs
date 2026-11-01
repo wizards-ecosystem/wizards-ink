@@ -1,9 +1,7 @@
 use super::*;
 
 use crate::compiler_control::materialize::COLLECTION_SHELL_RETIREMENT_WORK;
-use crate::compiler_control::{CompilerLimits, CompilerUsage};
-
-use super::super::module_stem_text_with_request;
+use crate::compiler_control::{CompilerLimits, CompilerProfile, CompilerUsage};
 
 #[derive(PartialEq, Eq, Debug)]
 enum RetirementEvent {
@@ -100,9 +98,8 @@ impl SourceAccess for PartialFailureAccess {
             visit(path)?;
         }
         let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "y");
-        Err(load_error(
+        Err(failure.resolve(
             request,
-            failure,
             LoadError::unreadable_with_control(request.control(), directory, &error),
         ))
     }
@@ -125,9 +122,8 @@ enum PartialModuleLoad {
 
 fn unreadable(request: &CompilerRequest) -> CompilerError {
     let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "y");
-    load_error(
+    LoadFailureMode::Stop.resolve(
         request,
-        LoadFailureMode::Stop,
         LoadError::unreadable_with_control(request.control(), Path::new("x"), &error),
     )
 }
@@ -186,14 +182,13 @@ fn partial_module_load(
                     "fn value() {}\n".to_string(),
                 ),
             ];
-            load_program_with_access(
+            SourceLookup {
                 request,
-                &entry,
-                &sources,
-                &access,
-                LoadFailureMode::Stop,
-                &mut analyze,
-            )
+                sources: &sources,
+                access: &access,
+                failure: LoadFailureMode::Stop,
+            }
+            .load_program(&entry, &mut analyze)
             .map(drop)
         }
         PartialModuleLoad::Project => {
@@ -207,14 +202,13 @@ fn partial_module_load(
                     "fn b() {}\n".to_string(),
                 ),
             ];
-            load_project_with_access(
+            SourceLookup {
                 request,
-                &root,
-                &sources,
-                &access,
-                LoadFailureMode::Stop,
-                &mut analyze,
-            )
+                sources: &sources,
+                access: &access,
+                failure: LoadFailureMode::Stop,
+            }
+            .load_project(&root, &mut analyze)
             .map(drop)
         }
     }
@@ -529,14 +523,13 @@ fn module_lookup_scans_the_directory_before_returning_an_exact_match() {
             visited: std::cell::Cell::new(0),
         };
         let request = CompilerRequest::new(CompilerProfile::default());
-        let found = find_module(
-            &request,
-            directory,
-            "wanted",
-            &[],
-            &access,
-            LoadFailureMode::Stop,
-        );
+        let found = SourceLookup {
+            request: &request,
+            sources: &[],
+            access: &access,
+            failure: LoadFailureMode::Stop,
+        }
+        .find_module(directory, "wanted");
         let visited = access.visited.get();
         let usage = request.usage();
         request.try_publish().unwrap();
@@ -564,14 +557,13 @@ fn module_lookup_scans_the_directory_before_returning_an_exact_match() {
             visited: std::cell::Cell::new(0),
         };
         let limited = request(forward.2.work - 1, CompilerLimits::V1.storage);
-        let error = find_module(
-            &limited,
-            directory,
-            "wanted",
-            &[],
-            &access,
-            LoadFailureMode::Stop,
-        )
+        let error = SourceLookup {
+            request: &limited,
+            sources: &[],
+            access: &access,
+            failure: LoadFailureMode::Stop,
+        }
+        .find_module(directory, "wanted")
         .unwrap_err();
         assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
         assert_eq!(limited.poll(), Err(error.clone()));
@@ -608,18 +600,15 @@ fn editor_only_modules_survive_missing_directories_in_sorted_order() {
     let request = CompilerRequest::new(CompilerProfile::default());
     let db = RootDatabase::default();
     let role = analysis::check_path_role_with_request(&request, &root).unwrap();
-    let (modules, _) = load_project_with_access(
-        &request,
-        &root,
-        &sources,
-        &access,
-        LoadFailureMode::Stop,
-        &mut |name, path, source, prelude| {
-            db.with_database(|db| {
-                analysis::analyze(&request, db, &role, name, path, source, prelude)
-            })
-        },
-    )
+    let (modules, _) = SourceLookup {
+        request: &request,
+        sources: &sources,
+        access: &access,
+        failure: LoadFailureMode::Stop,
+    }
+    .load_project(&root, &mut |name, path, source, prelude| {
+        db.with_database(|db| analysis::analyze(&request, db, &role, name, path, source, prelude))
+    })
     .unwrap();
 
     assert_eq!(
@@ -671,14 +660,15 @@ fn partial_directory_enumeration_prepays_path_collection_retirement() {
         entry_work: std::cell::Cell::new(0),
     };
     let measured = CompilerRequest::new(CompilerProfile::default());
-    let result = load_project_with_access(
-        &measured,
-        &root,
-        &[],
-        &access,
-        LoadFailureMode::Recover,
-        &mut |_, _, _, _| panic!("enumeration failure reached analysis"),
-    );
+    let result = SourceLookup {
+        request: &measured,
+        sources: &[],
+        access: &access,
+        failure: LoadFailureMode::Recover,
+    }
+    .load_project(&root, &mut |_, _, _, _| {
+        panic!("enumeration failure reached analysis")
+    });
     let Err(CompilerError::Load(error)) = result else {
         panic!("directory I/O failure did not remain recoverable")
     };
@@ -696,14 +686,15 @@ fn partial_directory_enumeration_prepays_path_collection_retirement() {
         visited: std::cell::Cell::new(0),
         entry_work: std::cell::Cell::new(0),
     };
-    let Err(error) = load_project_with_access(
-        &exact,
-        &root,
-        &[],
-        &exact_access,
-        LoadFailureMode::Recover,
-        &mut |_, _, _, _| panic!("work refusal reached analysis"),
-    ) else {
+    let Err(error) = SourceLookup {
+        request: &exact,
+        sources: &[],
+        access: &exact_access,
+        failure: LoadFailureMode::Recover,
+    }
+    .load_project(&root, &mut |_, _, _, _| {
+        panic!("work refusal reached analysis")
+    }) else {
         panic!("exact boundary unexpectedly loaded a project")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
@@ -718,18 +709,33 @@ fn partial_directory_enumeration_prepays_path_collection_retirement() {
         visited: std::cell::Cell::new(0),
         entry_work: std::cell::Cell::new(0),
     };
-    let Err(error) = load_project_with_access(
-        &one_under,
-        &root,
-        &[],
-        &limited_access,
-        LoadFailureMode::Recover,
-        &mut |_, _, _, _| panic!("work refusal reached analysis"),
-    ) else {
+    let Err(error) = SourceLookup {
+        request: &one_under,
+        sources: &[],
+        access: &limited_access,
+        failure: LoadFailureMode::Recover,
+    }
+    .load_project(&root, &mut |_, _, _, _| {
+        panic!("work refusal reached analysis")
+    }) else {
         panic!("one-under boundary unexpectedly loaded a project")
     };
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(limited_access.entered.get(), 0);
     assert_eq!(limited_access.visited.get(), 0);
     assert_eq!(one_under.usage().work, boundary - 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_unicode_stem_is_an_invalid_module_path() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = std::path::Path::new(std::ffi::OsStr::from_bytes(b"src/bad\xff.wzi"));
+    let error = super::module_name(path).expect_err("no module identity");
+    assert_eq!(error.code, "invalid-module-path");
+    assert_eq!(
+        super::module_name(std::path::Path::new("src/good.wzi")).expect("a stem"),
+        "good"
+    );
 }
