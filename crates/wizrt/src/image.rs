@@ -380,38 +380,26 @@ impl Image {
         Ok(())
     }
 
-    fn validate_body_structure(
-        &self,
-        body_index: usize,
-        body: &Body,
-    ) -> Result<(), ValidationError> {
+    fn validate_body_structure(&self, index: usize, body: &Body) -> Result<(), ValidationError> {
         for (pc, instruction) in body.code.iter().copied().enumerate() {
             let (registers, register_count) = registers(instruction);
-            for register in &registers[..register_count] {
-                if *register >= body.registers {
-                    return Err(ValidationError::RegisterOutOfBounds {
-                        body: body_index,
-                        pc,
-                    });
-                }
+            if registers[..register_count]
+                .iter()
+                .any(|register| *register >= body.registers)
+            {
+                return Err(ValidationError::RegisterOutOfBounds { body: index, pc });
             }
             match instruction {
                 Instruction::String { string, .. } => {
                     if string as usize >= self.strings.len() {
-                        return Err(ValidationError::StringOutOfBounds {
-                            body: body_index,
-                            pc,
-                        });
+                        return Err(ValidationError::StringOutOfBounds { body: index, pc });
                     }
                 }
                 Instruction::Jump { target }
                 | Instruction::JumpIfFalse { target, .. }
                 | Instruction::JumpIfTrue { target, .. } => {
                     if target as usize >= body.code.len() {
-                        return Err(ValidationError::JumpOutOfBounds {
-                            body: body_index,
-                            pc,
-                        });
+                        return Err(ValidationError::JumpOutOfBounds { body: index, pc });
                     }
                 }
                 Instruction::Call {
@@ -420,51 +408,20 @@ impl Image {
                     count,
                     ..
                 } => {
-                    let end = arguments.checked_add(count).ok_or(
-                        ValidationError::ArgumentWindowOutOfBounds {
-                            body: body_index,
-                            pc,
-                        },
-                    )?;
-                    if end > body.registers {
-                        return Err(ValidationError::ArgumentWindowOutOfBounds {
-                            body: body_index,
-                            pc,
-                        });
-                    }
-                    let arity = match callee {
-                        Callee::Body(target) => self
-                            .bodies
-                            .get(target as usize)
-                            .ok_or(ValidationError::BodyOutOfBounds {
-                                body: body_index,
-                                pc,
-                            })?
-                            .params(),
-                        Callee::Builtin(builtin) => builtin.arity(),
-                    };
-                    if count != arity {
-                        return Err(ValidationError::ArityMismatch {
-                            body: body_index,
-                            pc,
-                        });
-                    }
+                    let site = InstructionSite { body: index, pc };
+                    self.validate_call_structure(site, body.registers, callee, arguments, count)?;
                 }
                 _ => {}
             }
             if pc + 1 == body.code.len() && instruction_has_fallthrough(instruction) {
-                return Err(ValidationError::FallsOffBody { body: body_index });
+                return Err(ValidationError::FallsOffBody { body: index });
             }
         }
         Ok(())
     }
 
     fn validate_body_order(&self) -> Result<(), ValidationError> {
-        let mut discovered = Vec::new();
-        discovered
-            .try_reserve_exact(self.bodies.len())
-            .map_err(|_| ValidationError::AllocationFailed)?;
-        discovered.resize(self.bodies.len(), false);
+        let mut discovered = filled_vec(self.bodies.len(), false)?;
         discovered[0] = true;
         let mut pending = VecDeque::new();
         enqueue(&mut pending, 0)?;
@@ -499,10 +456,7 @@ impl Image {
     }
 
     fn validate_string_uses(&self) -> Result<(), ValidationError> {
-        let mut used = Vec::new();
-        used.try_reserve_exact(self.strings.len())
-            .map_err(|_| ValidationError::AllocationFailed)?;
-        used.resize(self.strings.len(), false);
+        let mut used = filled_vec(self.strings.len(), false)?;
         for instruction in self.bodies.iter().flat_map(|body| &body.code) {
             if let Instruction::String { string, .. } = instruction {
                 used[*string as usize] = true;
@@ -516,36 +470,169 @@ impl Image {
 
     fn validate_body_types(
         &self,
-        body_index: usize,
+        index: usize,
         body: &Body,
         budget: &mut ValidationBudget,
     ) -> Result<(), ValidationError> {
+        let mut flow = TypeFlow::new(body)?;
+        while let Some(pc) = flow.pending.pop_front() {
+            budget.spend(flow.registers)?;
+            flow.enter(pc);
+            let instruction = body.code[pc];
+            let site = InstructionSite { body: index, pc };
+            self.transfer_types(instruction, body.result, site, &mut flow.scratch)?;
+            flow.propagate_successors(instruction, pc)?;
+        }
+        Ok(())
+    }
+
+    fn validate_call_structure(
+        &self,
+        InstructionSite { body, pc }: InstructionSite,
+        registers: u32,
+        callee: Callee,
+        arguments: u32,
+        count: u32,
+    ) -> Result<(), ValidationError> {
+        let end = arguments
+            .checked_add(count)
+            .ok_or(ValidationError::ArgumentWindowOutOfBounds { body, pc })?;
+        if end > registers {
+            return Err(ValidationError::ArgumentWindowOutOfBounds { body, pc });
+        }
+        let arity = match callee {
+            Callee::Body(target) => self
+                .bodies
+                .get(target as usize)
+                .ok_or(ValidationError::BodyOutOfBounds { body, pc })?
+                .params(),
+            Callee::Builtin(builtin) => builtin.arity(),
+        };
+        if count != arity {
+            return Err(ValidationError::ArityMismatch { body, pc });
+        }
+        Ok(())
+    }
+
+    fn transfer_types(
+        &self,
+        instruction: Instruction,
+        result: ValueType,
+        site: InstructionSite,
+        state: &mut [u8],
+    ) -> Result<(), ValidationError> {
+        use Instruction as I;
+        match instruction {
+            I::Nop | I::Jump { .. } => {}
+            I::Int { dst, .. } => write_type(state, dst, INT),
+            I::Bool { dst, .. } => write_type(state, dst, BOOL),
+            I::String { dst, .. } => write_type(state, dst, STRING),
+            I::Unit { dst } => write_type(state, dst, UNIT),
+            I::Copy { dst, src } => {
+                let value = read_initialized(state, src, site)?;
+                write_type(state, dst, value);
+            }
+            I::Move { dst, src } => {
+                let value = read_initialized(state, src, site)?;
+                if dst != src {
+                    write_type(state, src, UNINITIALIZED);
+                    write_type(state, dst, value);
+                }
+            }
+            I::Release { register } => {
+                read_initialized(state, register, site)?;
+                write_type(state, register, UNINITIALIZED);
+            }
+            I::AddInt { dst, lhs, rhs }
+            | I::SubInt { dst, lhs, rhs }
+            | I::MulInt { dst, lhs, rhs }
+            | I::DivInt { dst, lhs, rhs }
+            | I::RemInt { dst, lhs, rhs } => {
+                require_type(state, lhs, INT, site)?;
+                require_type(state, rhs, INT, site)?;
+                write_type(state, dst, INT);
+            }
+            I::AddIntImmediate { dst, src, .. }
+            | I::SubIntImmediate { dst, src, .. }
+            | I::MulIntImmediate { dst, src, .. }
+            | I::DivIntImmediate { dst, src, .. }
+            | I::RemIntImmediate { dst, src, .. }
+            | I::NegateInt { dst, src } => {
+                require_type(state, src, INT, site)?;
+                write_type(state, dst, INT);
+            }
+            I::Not { dst, src } => {
+                require_type(state, src, BOOL, site)?;
+                write_type(state, dst, BOOL);
+            }
+            I::Equal { dst, lhs, rhs } | I::NotEqual { dst, lhs, rhs } => {
+                require_comparable(state, lhs, rhs, is_exact_type, site)?;
+                write_type(state, dst, BOOL);
+            }
+            I::Less { dst, lhs, rhs }
+            | I::LessEqual { dst, lhs, rhs }
+            | I::Greater { dst, lhs, rhs }
+            | I::GreaterEqual { dst, lhs, rhs } => {
+                require_comparable(state, lhs, rhs, is_ordered_type, site)?;
+                write_type(state, dst, BOOL);
+            }
+            I::JumpIfFalse { condition, .. } | I::JumpIfTrue { condition, .. } => {
+                require_type(state, condition, BOOL, site)?;
+            }
+            I::Call {
+                dst,
+                callee: Callee::Body(called),
+                arguments,
+                ..
+            } => {
+                let called = &self.bodies[called as usize];
+                for (offset, expected) in called.parameters.iter().copied().enumerate() {
+                    require_type(state, arguments + offset as u32, type_mask(expected), site)?;
+                }
+                write_type(state, dst, type_mask(called.result));
+            }
+            I::Call {
+                dst,
+                callee: Callee::Builtin(builtin),
+                arguments,
+                ..
+            } => {
+                require_type(state, arguments, STRING, site)?;
+                if builtin != Builtin::Panic {
+                    write_type(state, dst, UNIT);
+                }
+            }
+            I::Return { src } => require_type(state, src, type_mask(result), site)?,
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+struct InstructionSite {
+    body: usize,
+    pc: usize,
+}
+
+struct TypeFlow {
+    registers: usize,
+    states: Vec<u8>,
+    reached: Vec<bool>,
+    queued: Vec<bool>,
+    scratch: Vec<u8>,
+    pending: VecDeque<usize>,
+}
+
+impl TypeFlow {
+    fn new(body: &Body) -> Result<Self, ValidationError> {
         let registers = body.registers as usize;
         let cells = registers
             .checked_mul(body.code.len())
             .ok_or(ValidationError::ValidationStateTooLarge)?;
-
-        let mut states = Vec::new();
-        states
-            .try_reserve_exact(cells)
-            .map_err(|_| ValidationError::AllocationFailed)?;
-        states.resize(cells, 0_u8);
-        let mut reached = Vec::new();
-        reached
-            .try_reserve_exact(body.code.len())
-            .map_err(|_| ValidationError::AllocationFailed)?;
-        reached.resize(body.code.len(), false);
-        let mut queued = Vec::new();
-        queued
-            .try_reserve_exact(body.code.len())
-            .map_err(|_| ValidationError::AllocationFailed)?;
-        queued.resize(body.code.len(), false);
-        let mut scratch = Vec::new();
-        scratch
-            .try_reserve_exact(registers)
-            .map_err(|_| ValidationError::AllocationFailed)?;
-        scratch.resize(registers, UNINITIALIZED);
-
+        let mut states = filled_vec(cells, 0_u8)?;
+        let mut reached = filled_vec(body.code.len(), false)?;
+        let mut queued = filled_vec(body.code.len(), false)?;
+        let scratch = filled_vec(registers, UNINITIALIZED)?;
         if registers != 0 {
             states[..registers].fill(UNINITIALIZED);
             for (slot, ty) in body.parameters.iter().copied().enumerate() {
@@ -556,287 +643,58 @@ impl Image {
         queued[0] = true;
         let mut pending = VecDeque::new();
         enqueue(&mut pending, 0)?;
+        Ok(Self {
+            registers,
+            states,
+            reached,
+            queued,
+            scratch,
+            pending,
+        })
+    }
 
-        while let Some(pc) = pending.pop_front() {
-            budget.spend(registers)?;
-            queued[pc] = false;
-            let start = pc * registers;
-            scratch.copy_from_slice(&states[start..start + registers]);
-            let instruction = body.code[pc];
-            use Instruction as I;
-            match instruction {
-                I::Nop => propagate_fallthrough(
-                    pc,
-                    &scratch,
-                    registers,
-                    &mut states,
-                    &mut reached,
-                    &mut queued,
-                    &mut pending,
-                )?,
-                I::Int { dst, .. } => {
-                    write_type(&mut scratch, dst, INT);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Bool { dst, .. } => {
-                    write_type(&mut scratch, dst, BOOL);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::String { dst, .. } => {
-                    write_type(&mut scratch, dst, STRING);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Unit { dst } => {
-                    write_type(&mut scratch, dst, UNIT);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Copy { dst, src } => {
-                    let value = read_initialized(&scratch, src, body_index, pc)?;
-                    write_type(&mut scratch, dst, value);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Move { dst, src } => {
-                    let value = read_initialized(&scratch, src, body_index, pc)?;
-                    if dst != src {
-                        write_type(&mut scratch, src, UNINITIALIZED);
-                        write_type(&mut scratch, dst, value);
-                    }
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Release { register } => {
-                    read_initialized(&scratch, register, body_index, pc)?;
-                    write_type(&mut scratch, register, UNINITIALIZED);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::AddInt { dst, lhs, rhs }
-                | I::SubInt { dst, lhs, rhs }
-                | I::MulInt { dst, lhs, rhs }
-                | I::DivInt { dst, lhs, rhs }
-                | I::RemInt { dst, lhs, rhs } => {
-                    require_type(&scratch, lhs, INT, body_index, pc)?;
-                    require_type(&scratch, rhs, INT, body_index, pc)?;
-                    write_type(&mut scratch, dst, INT);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::AddIntImmediate { dst, src, .. }
-                | I::SubIntImmediate { dst, src, .. }
-                | I::MulIntImmediate { dst, src, .. }
-                | I::DivIntImmediate { dst, src, .. }
-                | I::RemIntImmediate { dst, src, .. }
-                | I::NegateInt { dst, src } => {
-                    require_type(&scratch, src, INT, body_index, pc)?;
-                    write_type(&mut scratch, dst, INT);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Not { dst, src } => {
-                    require_type(&scratch, src, BOOL, body_index, pc)?;
-                    write_type(&mut scratch, dst, BOOL);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Equal { dst, lhs, rhs } | I::NotEqual { dst, lhs, rhs } => {
-                    let lhs = read_initialized(&scratch, lhs, body_index, pc)?;
-                    let rhs = read_initialized(&scratch, rhs, body_index, pc)?;
-                    if !is_exact_type(lhs) || lhs != rhs {
-                        return Err(ValidationError::TypeMismatch {
-                            body: body_index,
-                            pc,
-                        });
-                    }
-                    write_type(&mut scratch, dst, BOOL);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Less { dst, lhs, rhs }
-                | I::LessEqual { dst, lhs, rhs }
-                | I::Greater { dst, lhs, rhs }
-                | I::GreaterEqual { dst, lhs, rhs } => {
-                    let lhs = read_initialized(&scratch, lhs, body_index, pc)?;
-                    let rhs = read_initialized(&scratch, rhs, body_index, pc)?;
-                    if lhs != rhs || !matches!(lhs, INT | STRING) {
-                        return Err(ValidationError::TypeMismatch {
-                            body: body_index,
-                            pc,
-                        });
-                    }
-                    write_type(&mut scratch, dst, BOOL);
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Jump { target } => propagate_state(
-                    target as usize,
-                    &scratch,
-                    registers,
-                    &mut states,
-                    &mut reached,
-                    &mut queued,
-                    &mut pending,
-                )?,
-                I::JumpIfFalse { condition, target } | I::JumpIfTrue { condition, target } => {
-                    require_type(&scratch, condition, BOOL, body_index, pc)?;
-                    propagate_state(
-                        target as usize,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Call {
-                    dst,
-                    callee: Callee::Body(called),
-                    arguments,
-                    ..
-                } => {
-                    let called = &self.bodies[called as usize];
-                    for (offset, expected) in called.parameters.iter().copied().enumerate() {
-                        require_type(
-                            &scratch,
-                            arguments + offset as u32,
-                            type_mask(expected),
-                            body_index,
-                            pc,
-                        )?;
-                    }
-                    write_type(&mut scratch, dst, type_mask(called.result));
-                    propagate_fallthrough(
-                        pc,
-                        &scratch,
-                        registers,
-                        &mut states,
-                        &mut reached,
-                        &mut queued,
-                        &mut pending,
-                    )?;
-                }
-                I::Call {
-                    dst,
-                    callee: Callee::Builtin(builtin),
-                    arguments,
-                    ..
-                } => {
-                    require_type(&scratch, arguments, STRING, body_index, pc)?;
-                    if builtin != Builtin::Panic {
-                        write_type(&mut scratch, dst, UNIT);
-                        propagate_fallthrough(
-                            pc,
-                            &scratch,
-                            registers,
-                            &mut states,
-                            &mut reached,
-                            &mut queued,
-                            &mut pending,
-                        )?;
-                    }
-                }
-                I::Return { src } => {
-                    require_type(&scratch, src, type_mask(body.result), body_index, pc)?;
-                }
+    fn enter(&mut self, pc: usize) {
+        self.queued[pc] = false;
+        let start = pc * self.registers;
+        self.scratch
+            .copy_from_slice(&self.states[start..start + self.registers]);
+    }
+
+    fn propagate_successors(
+        &mut self,
+        instruction: Instruction,
+        pc: usize,
+    ) -> Result<(), ValidationError> {
+        match instruction {
+            Instruction::Jump { target } => self.propagate(target as usize),
+            Instruction::JumpIfFalse { target, .. } | Instruction::JumpIfTrue { target, .. } => {
+                self.propagate(target as usize)?;
+                self.propagate(pc + 1)
             }
+            _ if instruction_has_fallthrough(instruction) => self.propagate(pc + 1),
+            _ => Ok(()),
+        }
+    }
+
+    fn propagate(&mut self, target: usize) -> Result<(), ValidationError> {
+        let start = target * self.registers;
+        let destination = &mut self.states[start..start + self.registers];
+        let changed = if self.reached[target] {
+            let mut changed = false;
+            for (destination, incoming) in destination.iter_mut().zip(&self.scratch) {
+                let merged = *destination | *incoming;
+                changed |= merged != *destination;
+                *destination = merged;
+            }
+            changed
+        } else {
+            destination.copy_from_slice(&self.scratch);
+            self.reached[target] = true;
+            true
+        };
+        if changed && !self.queued[target] {
+            self.queued[target] = true;
+            enqueue(&mut self.pending, target)?;
         }
         Ok(())
     }
@@ -985,33 +843,21 @@ fn instruction_has_fallthrough(instruction: Instruction) -> bool {
     )
 }
 
+fn filled_vec<T: Clone>(length: usize, value: T) -> Result<Vec<T>, ValidationError> {
+    let mut filled = Vec::new();
+    filled
+        .try_reserve_exact(length)
+        .map_err(|_| ValidationError::AllocationFailed)?;
+    filled.resize(length, value);
+    Ok(filled)
+}
+
 fn enqueue(pending: &mut VecDeque<usize>, value: usize) -> Result<(), ValidationError> {
     pending
         .try_reserve(1)
         .map_err(|_| ValidationError::AllocationFailed)?;
     pending.push_back(value);
     Ok(())
-}
-
-const fn type_mask(ty: ValueType) -> u8 {
-    match ty {
-        ValueType::Int => INT,
-        ValueType::Bool => BOOL,
-        ValueType::String => STRING,
-        ValueType::Unit => UNIT,
-    }
-}
-
-fn propagate_fallthrough(
-    pc: usize,
-    state: &[u8],
-    registers: usize,
-    states: &mut [u8],
-    reached: &mut [bool],
-    queued: &mut [bool],
-    pending: &mut VecDeque<usize>,
-) -> Result<(), ValidationError> {
-    propagate_state(pc + 1, state, registers, states, reached, queued, pending)
 }
 
 fn write_type(state: &mut [u8], register: u32, value: u8) {
@@ -1021,8 +867,7 @@ fn write_type(state: &mut [u8], register: u32, value: u8) {
 fn read_initialized(
     state: &[u8],
     register: u32,
-    body: usize,
-    pc: usize,
+    InstructionSite { body, pc }: InstructionSite,
 ) -> Result<u8, ValidationError> {
     let value = state[register as usize];
     if value == 0 || value & UNINITIALIZED != 0 {
@@ -1035,10 +880,26 @@ fn require_type(
     state: &[u8],
     register: u32,
     expected: u8,
-    body: usize,
-    pc: usize,
+    site: InstructionSite,
 ) -> Result<(), ValidationError> {
-    if read_initialized(state, register, body, pc)? != expected {
+    if read_initialized(state, register, site)? != expected {
+        let InstructionSite { body, pc } = site;
+        return Err(ValidationError::TypeMismatch { body, pc });
+    }
+    Ok(())
+}
+
+fn require_comparable(
+    state: &[u8],
+    lhs: u32,
+    rhs: u32,
+    comparable: fn(u8) -> bool,
+    site: InstructionSite,
+) -> Result<(), ValidationError> {
+    let lhs = read_initialized(state, lhs, site)?;
+    let rhs = read_initialized(state, rhs, site)?;
+    if lhs != rhs || !comparable(lhs) {
+        let InstructionSite { body, pc } = site;
         return Err(ValidationError::TypeMismatch { body, pc });
     }
     Ok(())
@@ -1048,33 +909,15 @@ fn is_exact_type(value: u8) -> bool {
     matches!(value, INT | BOOL | STRING | UNIT)
 }
 
-fn propagate_state(
-    target: usize,
-    state: &[u8],
-    registers: usize,
-    states: &mut [u8],
-    reached: &mut [bool],
-    queued: &mut [bool],
-    pending: &mut VecDeque<usize>,
-) -> Result<(), ValidationError> {
-    let start = target * registers;
-    let destination = &mut states[start..start + registers];
-    let changed = if reached[target] {
-        let mut changed = false;
-        for (destination, incoming) in destination.iter_mut().zip(state) {
-            let merged = *destination | *incoming;
-            changed |= merged != *destination;
-            *destination = merged;
-        }
-        changed
-    } else {
-        destination.copy_from_slice(state);
-        reached[target] = true;
-        true
-    };
-    if changed && !queued[target] {
-        queued[target] = true;
-        enqueue(pending, target)?;
+fn is_ordered_type(value: u8) -> bool {
+    matches!(value, INT | STRING)
+}
+
+const fn type_mask(ty: ValueType) -> u8 {
+    match ty {
+        ValueType::Int => INT,
+        ValueType::Bool => BOOL,
+        ValueType::String => STRING,
+        ValueType::Unit => UNIT,
     }
-    Ok(())
 }
