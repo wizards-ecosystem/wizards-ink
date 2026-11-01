@@ -287,11 +287,15 @@ impl Projection<'_, '_> {
                 .ok_or_else(|| meter.overflow_error())?,
         )?;
         visible.sort_by_key(|binding| binding.over.end - binding.over.start);
+        let enclosing = self.fn_at(index, offset)?;
 
         for binding in &visible {
             meter.work(1)?;
             let callable = self.type_callable(&binding.ty)?;
-            let ty = self.show(&binding.ty)?;
+            let ty = match enclosing {
+                Some(id) => self.show_fn(id, &binding.ty)?,
+                None => self.show(&binding.ty)?,
+            };
             let declared_at = self.locate(index, binding.declaration)?;
             admit_aggregate_owner(meter)?;
             let symbol = Symbol {

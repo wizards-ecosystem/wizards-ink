@@ -611,7 +611,7 @@ impl Projection<'_, '_> {
                     ),
                 };
                 let callable = self.type_callable(ty)?;
-                let ty = Some(self.show(ty)?);
+                let ty = Some(self.show_at(index, offset, ty)?);
                 return self.hover_value(what, ty, callable, docs, span).map(Some);
             }
         }

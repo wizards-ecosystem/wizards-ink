@@ -2153,3 +2153,26 @@ fn a_standard_definition_is_not_a_place_to_jump_to() {
     let pattern = nth(source, "Null", 0);
     assert!(session.definition("main.wzi", pattern).unwrap().is_none());
 }
+
+#[test]
+fn generic_names_show_in_patterns_and_scope() {
+    let source =
+        include_str!("fixtures/embedded/programs/queries/generic_names_show_everywhere-01.wzi");
+    let session = session(source);
+    let hover = session
+        .hover("main.wzi", nth(source, "bound =>", 0))
+        .unwrap()
+        .expect("a pattern hover");
+    assert_eq!(hover.ty.as_deref(), Some("Elem"));
+    let symbols = session
+        .symbols("main.wzi", nth(source, "=> bound", 0) + 3)
+        .unwrap();
+    let shown = |name: &str| {
+        symbols
+            .iter()
+            .find(|symbol| symbol.name == name)
+            .and_then(|symbol| symbol.ty.as_deref())
+    };
+    assert_eq!(shown("value"), Some("Elem"));
+    assert_eq!(shown("bound"), Some("Elem"));
+}

@@ -1,0 +1,5 @@
+fn same<Elem>(value: Elem) -> Elem {
+    match value {
+        bound => bound
+    }
+}
