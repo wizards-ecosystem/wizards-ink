@@ -303,67 +303,99 @@ fn adversarial_layouts_format_safely() {
         ("only a comment", "// nothing here\n"),
         (
             "comment before EOF",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-01.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-01.wzi"
+            ),
         ),
         (
             "comment as the only block content",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-02.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-02.wzi"
+            ),
         ),
         (
             "comment inside an argument list",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-03.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-03.wzi"
+            ),
         ),
         (
             "nested closures",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-04.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-04.wzi"
+            ),
         ),
         (
             "deeply nested match",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-05.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-05.wzi"
+            ),
         ),
         (
             "inout paths and slices",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-06.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-06.wzi"
+            ),
         ),
         (
             "tuple assignment",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-07.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-07.wzi"
+            ),
         ),
         (
             "or patterns with guards",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-08.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-08.wzi"
+            ),
         ),
         (
             "generic signatures",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-09.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-09.wzi"
+            ),
         ),
         (
             "fn-typed parameters",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-10.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-10.wzi"
+            ),
         ),
         (
             "string holes with nested strings",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-11.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-11.wzi"
+            ),
         ),
         (
             "trailing commas everywhere",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-12.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-12.wzi"
+            ),
         ),
         (
             "line continuations",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-13.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-13.wzi"
+            ),
         ),
         (
             "doc comments on every item",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-14.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-14.wzi"
+            ),
         ),
         (
             "empty declarations",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-15.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-15.wzi"
+            ),
         ),
         (
             "condition and infinite loops",
-            include_str!("fixtures/embedded/layout-inputs/fmt/adversarial_layouts-16.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-16.wzi"
+            ),
         ),
     ];
     for (label, source) in cases {
@@ -391,52 +423,76 @@ fn audited_layouts_format_safely() {
     let cases = [
         (
             "struct field comment before a comma",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-01.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-01.wzi"
+            ),
         ),
         (
             "struct doc comment between comma-separated fields",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-02.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-02.wzi"
+            ),
         ),
         (
             "enum variant trailing comment",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-03.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-03.wzi"
+            ),
         ),
         (
             "match arm trailing comment",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-04.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-04.wzi"
+            ),
         ),
         (
             "comment inside an enum payload",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-05.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-05.wzi"
+            ),
         ),
         (
             "comment before a closing paren",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-06.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-06.wzi"
+            ),
         ),
         (
             "comment before a closing bracket",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-07.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-07.wzi"
+            ),
         ),
         (
             "comment after an opening bracket",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-08.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-08.wzi"
+            ),
         ),
         (
             "comment inside a method chain",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-09.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-09.wzi"
+            ),
         ),
         // A comment inside a string hole must never grow a line break.
         (
             "comment inside a string hole",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-10.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-10.wzi"
+            ),
         ),
         (
             "comment inside a uses clause",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-11.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-11.wzi"
+            ),
         ),
         (
             "comment on a signature line",
-            include_str!("fixtures/embedded/layout-inputs/fmt/audit_regressions-12.wzi"),
+            include_str!(
+                "fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-12.wzi"
+            ),
         ),
     ];
     for (label, source) in cases {

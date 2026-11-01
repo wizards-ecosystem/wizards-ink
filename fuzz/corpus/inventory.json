@@ -266,7 +266,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/audit_regressions-09.wzi"
+          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/audited_layouts_format_safely-09.wzi"
         ],
         "path": "commented-chain.wzi",
         "sha256": "b97ef8b7bc87a00be7b9307f1c248b5187e5bf03102a93b232464815dd2424f6",
@@ -284,7 +284,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/adversarial_layouts-16.wzi"
+          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-16.wzi"
         ],
         "path": "loop-layout.wzi",
         "sha256": "d8471a4e564321d4e7d7340390cfbde957a2026717dc792b78973313d9eab528",
@@ -293,7 +293,7 @@
       {
         "encoding": "lossy-utf8-source",
         "origins": [
-          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/adversarial_layouts-05.wzi"
+          "crates/wizc/tests/fixtures/embedded/layout-inputs/fmt/adversarial_layouts_format_safely-05.wzi"
         ],
         "path": "nested-match.wzi",
         "sha256": "52576c346a6cf3621746f78a6b3d195d9416c5f1b63d4cb589f366ff7fce5242",
