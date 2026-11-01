@@ -722,10 +722,7 @@ pub(super) fn member_access_with_request(
         return Ok(None);
     };
     let qualifier = if receiver.kind == TokenKind::Ident {
-        let Some(qualifier) = member_qualifier(meter, head, lexed, receiver_index)? else {
-            return Ok(None);
-        };
-        Some(qualifier)
+        member_qualifier(meter, head, lexed, receiver_index)?
     } else {
         None
     };
@@ -959,7 +956,10 @@ fn member_qualifier(
         return Ok(None);
     };
     let mut before = skip_member_trivia(meter, lexed, receiver_index)?;
-    let module = if before > 0 && lexed.tokens[before - 1].kind == TokenKind::Dot {
+    let module = if before > 0 && is_member_operator(lexed.tokens[before - 1].kind) {
+        if lexed.tokens[before - 1].kind == TokenKind::QuestionDot {
+            return Ok(None);
+        }
         before = skip_member_trivia(meter, lexed, before - 1)?;
         let Some(alias_index) = before.checked_sub(1) else {
             return Ok(None);
@@ -968,14 +968,13 @@ fn member_qualifier(
         let Some(alias) = lexed.tokens.get(alias_index) else {
             return Ok(None);
         };
-        if alias.kind == TokenKind::Ident {
-            let Some(text) = head.get(alias.span.start as usize..alias.span.end as usize) else {
-                return Ok(None);
-            };
-            Some((text, alias.span.start))
-        } else {
-            None
+        if alias.kind != TokenKind::Ident {
+            return Ok(None);
         }
+        let Some(text) = head.get(alias.span.start as usize..alias.span.end as usize) else {
+            return Ok(None);
+        };
+        Some((text, alias.span.start))
     } else {
         None
     };
@@ -1028,6 +1027,10 @@ pub(super) fn innermost_binding<'tables>(
         }
     }
     Ok(best.map(|(binding, _)| binding))
+}
+
+fn is_member_operator(kind: TokenKind) -> bool {
+    matches!(kind, TokenKind::Dot | TokenKind::QuestionDot)
 }
 
 fn member_trivia(kind: TokenKind) -> bool {

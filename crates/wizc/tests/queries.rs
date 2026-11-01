@@ -2121,3 +2121,23 @@ fn definition_follows_scope_and_captures() {
         Some(nth(source, "item)", 0))
     );
 }
+
+#[test]
+fn a_qualifier_is_never_read_past_a_non_identifier() {
+    let source =
+        include_str!("fixtures/embedded/programs/queries/qualifier_needs_an_identifier-01.wzi");
+    let session = session(source);
+    let found = session.diagnostics().unwrap();
+    assert!(found.is_empty(), "{found:?}");
+    for (needle, member) in [
+        ("make().fs.", "size"),
+        ("items[0].fs.", "size"),
+        ("maybe?.fs.", "is_some"),
+    ] {
+        let names = member_names(&session, "main.wzi", source, needle, 0);
+        assert!(names.contains(&member.to_string()), "{needle}: {names:?}");
+        assert!(!names.contains(&"Error".to_string()), "{needle}: {names:?}");
+    }
+    let names = member_names(&session, "main.wzi", source, "    fs.", 0);
+    assert!(names.contains(&"Error".to_string()), "{names:?}");
+}
