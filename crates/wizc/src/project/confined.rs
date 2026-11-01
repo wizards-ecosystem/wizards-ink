@@ -115,7 +115,7 @@ impl ConfinedSourceRoot {
                 let error = match error {
                     RelativeWithRequestError::Compiler(error) => return error,
                     RelativeWithRequestError::OutsideRoot => {
-                        LoadError::outside_root_with_control(request.control(), path, &self.named)
+                        LoadError::outside_root_in(request.control(), path, &self.named)
                     }
                 };
                 stop_load_error(request, error)

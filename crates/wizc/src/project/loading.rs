@@ -250,7 +250,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         if matches.len() > 1 {
             return Err(self.failure.resolve(
                 self.request.control(),
-                LoadError::duplicate_module_with_control(
+                LoadError::duplicate_module_in(
                     self.request.control(),
                     name,
                     &matches[0],
@@ -380,7 +380,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
         if project.modules.is_empty() {
             return Err(self.failure.resolve(
                 request.control(),
-                LoadError::no_sources_with_control(request.control(), root),
+                LoadError::no_sources_in(request.control(), root),
             ));
         }
         let mut entry = 0;
@@ -507,7 +507,7 @@ impl<Access: SourceAccess> SourceLookup<'_, Access> {
                 if known.name == name {
                     return Err(self.failure.resolve(
                         request.control(),
-                        LoadError::duplicate_module_with_control(
+                        LoadError::duplicate_module_in(
                             request.control(),
                             &name,
                             Path::new(&known.path),
@@ -673,7 +673,7 @@ pub(super) fn module_name_with_request(
     let Some(stem) = stem else {
         return Err(failure.resolve(
             request.control(),
-            LoadError::invalid_module_path_with_control(request.control(), path),
+            LoadError::invalid_module_path_in(request.control(), path),
         ));
     };
     copy_owned_text(request.control(), stem)

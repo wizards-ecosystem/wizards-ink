@@ -925,7 +925,7 @@ fn execution_module(
         let path = copy_text(budget, &module.path)?;
         let source = copy_text(budget, &module.source)?;
         let mut malformed = false;
-        module.visit_frontend_diagnostics_with_budget(budget, |diagnostic| {
+        module.visit_frontend_diagnostics_in(budget, |diagnostic| {
             budget.work(1)?;
             malformed |= diagnostic.severity == crate::diagnostics::Severity::Error;
             Ok(())

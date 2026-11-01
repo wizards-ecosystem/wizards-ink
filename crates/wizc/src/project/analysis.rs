@@ -6,8 +6,8 @@ use crate::compiler_control::materialize::{Budget, text_eq};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::db::{AnalysisPurpose, AnalysisRole, Db, ModuleFile};
 
-use super::identity::is_virtual_uri_with_budget;
-use super::paths::{os_str_text_with_budget, path_file_stem_with_budget};
+use super::identity::is_virtual_uri_in;
+use super::paths::{os_str_text_in, path_file_stem_in};
 use super::{
     ModuleData, ModuleOrigin, PRELUDE, file_key_arc_with_request, path_text_with_request,
     publish_default,
@@ -223,7 +223,7 @@ fn analyze_input(
     input: ModuleFile,
 ) -> Result<ModuleData, CompilerError> {
     let value = request.analyze_in(db, input, role)?;
-    value.copy_with_meter(request.control())
+    value.copy_in(request.control())
 }
 
 fn check_modules_in_database(
@@ -349,14 +349,14 @@ fn append_filename_diagnostic(
     module: usize,
     path: &str,
 ) -> Result<(), CompilerError> {
-    if is_virtual_uri_with_budget(budget, path)? {
+    if is_virtual_uri_in(budget, path)? {
         return Ok(());
     }
     let path = Path::new(path);
-    let Some(stem) = path_file_stem_with_budget(budget, path)? else {
+    let Some(stem) = path_file_stem_in(budget, path)? else {
         return Ok(());
     };
-    let Some(stem) = os_str_text_with_budget(budget, stem)? else {
+    let Some(stem) = os_str_text_in(budget, stem)? else {
         return Ok(());
     };
     if crate::naming::is_canonical_in(budget, stem, crate::naming::NameClass::Snake)? {

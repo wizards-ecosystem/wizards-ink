@@ -36,7 +36,7 @@ impl<'db> PhaseMeter<'db> {
     pub(super) fn begin(db: &'db dyn Db, key: PhaseKey) -> Result<Self, CompilerError> {
         let active = operation::context(db);
         let phase_control = active.request.control().clone();
-        let meter = Self::begin_with_control(active, key, phase_control)?;
+        let meter = Self::begin_with(active, key, phase_control)?;
         meter.work(PUBLICATION_WORK)?;
         meter.nodes(PUBLICATION_NODES)?;
         Ok(meter)
@@ -113,7 +113,7 @@ impl<'db> PhaseMeter<'db> {
         self.phase_control.stop_reason().unwrap_or(error)
     }
 
-    fn begin_with_control(
+    fn begin_with(
         active: Active,
         key: PhaseKey,
         phase_control: CompilerControl,
@@ -216,8 +216,7 @@ pub(crate) fn with_test_meter<T>(
             &role.root,
             &text,
         )?;
-        let meter =
-            PhaseMeter::begin_with_control(active, PhaseKey::Parse(source), phase_control.clone())?;
+        let meter = PhaseMeter::begin_with(active, PhaseKey::Parse(source), phase_control.clone())?;
         let value = work(&meter, &phase_control)?;
         phase_control.poll()?;
         Ok(value)

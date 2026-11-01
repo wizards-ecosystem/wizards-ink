@@ -44,7 +44,7 @@ fn controlled_io_errors_do_not_format_host_payloads() {
 
     let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, HostPayload);
     let request = CompilerRequest::new(CompilerProfile::default());
-    let load = super::LoadError::unreadable_with_control(
+    let load = super::LoadError::unreadable_in(
         request.control(),
         std::path::Path::new("main.wzi"),
         &error,
@@ -60,7 +60,7 @@ fn controlled_load_error_text_has_exact_failure_and_stop_boundaries() {
     let path = std::path::Path::new("workspace/main.wzi");
     let root = std::path::Path::new("workspace/root");
     let build = |request: &CompilerRequest| {
-        super::LoadError::outside_root_with_control(request.control(), path, root)
+        super::LoadError::outside_root_in(request.control(), path, root)
     };
 
     let measured = CompilerRequest::new(CompilerProfile::default());
@@ -222,7 +222,7 @@ fn filename_diagnostic_appends_after_checker_diagnostics() {
 fn virtual_filename_classification_charges_its_exact_work() {
     let uri = "untitled:Buffer";
     let measured = CompilerRequest::new(CompilerProfile::default());
-    assert!(super::identity::is_virtual_uri_with_budget(measured.control(), uri).unwrap());
+    assert!(super::identity::is_virtual_uri_in(measured.control(), uri).unwrap());
     assert_eq!(
         measured.usage(),
         CompilerUsage {
@@ -232,12 +232,12 @@ fn virtual_filename_classification_charges_its_exact_work() {
     );
 
     let exact = request(20, 0, 0);
-    assert!(super::identity::is_virtual_uri_with_budget(exact.control(), uri).unwrap());
+    assert!(super::identity::is_virtual_uri_in(exact.control(), uri).unwrap());
     assert_eq!(exact.usage(), measured.usage());
     exact.try_publish().unwrap();
 
     let one_under = request(19, 0, 0);
-    let error = super::identity::is_virtual_uri_with_budget(one_under.control(), uri).unwrap_err();
+    let error = super::identity::is_virtual_uri_in(one_under.control(), uri).unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.usage().work, 19);
     assert_eq!(one_under.poll(), Err(error.clone()));

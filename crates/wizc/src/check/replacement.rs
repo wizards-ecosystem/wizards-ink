@@ -351,7 +351,7 @@ pub(super) fn admits_plans(
 ) -> Result<bool> {
     for module in modules.iter().chain(fallback) {
         let mut rejected = false;
-        module.visit_frontend_diagnostics_with_budget(budget, |diagnostic| {
+        module.visit_frontend_diagnostics_in(budget, |diagnostic| {
             budget.work(1)?;
             rejected |= diagnostic.severity == crate::diagnostics::Severity::Error;
             Ok(())

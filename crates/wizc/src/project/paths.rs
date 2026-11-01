@@ -11,10 +11,10 @@ pub fn module_stem_text_with_request<'path>(
     path: &'path Path,
 ) -> Result<Option<&'path str>, CompilerError> {
     let budget = request.control();
-    let Some(stem) = path_file_stem_with_budget(budget, path)? else {
+    let Some(stem) = path_file_stem_in(budget, path)? else {
         return Ok(None);
     };
-    os_str_text_with_budget(budget, stem)
+    os_str_text_in(budget, stem)
 }
 
 pub fn module_path_text_with_request<'path>(
@@ -25,7 +25,7 @@ pub fn module_path_text_with_request<'path>(
     path.to_str().ok_or_else(|| {
         stop_load_error(
             request,
-            LoadError::invalid_module_path_with_control(request.control(), path),
+            LoadError::invalid_module_path_in(request.control(), path),
         )
     })
 }
@@ -126,7 +126,7 @@ pub(crate) fn charge_path_retirement_walk(request: &CompilerRequest) -> Result<(
     request.work(1)
 }
 
-pub(super) fn path_file_stem_with_budget<'path>(
+pub(super) fn path_file_stem_in<'path>(
     budget: &dyn Budget,
     path: &'path Path,
 ) -> Result<Option<&'path OsStr>, CompilerError> {
@@ -134,7 +134,7 @@ pub(super) fn path_file_stem_with_budget<'path>(
     Ok(path.file_stem())
 }
 
-pub(super) fn os_str_text_with_budget<'text>(
+pub(super) fn os_str_text_in<'text>(
     budget: &dyn Budget,
     text: &'text OsStr,
 ) -> Result<Option<&'text str>, CompilerError> {

@@ -30,9 +30,7 @@ pub use identity::{
     file_key, file_key_with_request, is_virtual_uri, is_virtual_uri_with_request, same_file,
     same_file_with_request,
 };
-pub(super) use identity::{
-    file_key_arc_with_request, file_key_with_budget, path_text_with_request,
-};
+pub(super) use identity::{file_key_arc_with_request, file_key_in, path_text_with_request};
 pub(super) use loading::{
     ModuleOrigin, append_prelude_with_analyzer, append_prelude_with_analyzer_capacity,
     load_program_with_analyzer, load_project_recoverable_with_analyzer, load_project_with_analyzer,
@@ -139,13 +137,13 @@ impl LoadError {
         }
     }
 
-    fn unreadable_with_control(
+    fn unreadable_in(
         control: &CompilerControl,
         path: &Path,
         error: &std::io::Error,
     ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
-        let path = identity::path_text_with_control(control, path)?;
+        let path = identity::path_text_in(control, path)?;
         let reason = controlled_io_error_reason(error);
         let message = format_owned_text(control, format_args!("cannot read {path}: {reason}"))?;
         Self::finish(control, "cannot-read", path, message)
@@ -165,14 +163,14 @@ impl LoadError {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    fn outside_root_with_control(
+    fn outside_root_in(
         control: &CompilerControl,
         path: &Path,
         root: &Path,
     ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
-        let path = identity::path_text_with_control(control, path)?;
-        let root = identity::path_text_with_control(control, root)?;
+        let path = identity::path_text_in(control, path)?;
+        let root = identity::path_text_in(control, root)?;
         let message = format_owned_text(
             control,
             format_args!("`{path}` is outside `{root}`, which is all this service answers about"),
@@ -181,12 +179,12 @@ impl LoadError {
         Self::finish(control, "outside-root", path, message)
     }
 
-    fn invalid_module_path_with_control(
+    fn invalid_module_path_in(
         control: &CompilerControl,
         path: &Path,
     ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
-        let path = identity::path_text_with_control(control, path)?;
+        let path = identity::path_text_in(control, path)?;
         let message = format_owned_text(
             control,
             format_args!("module path has no valid Unicode filename stem: {path}"),
@@ -194,15 +192,15 @@ impl LoadError {
         Self::finish(control, "invalid-module-path", path, message)
     }
 
-    fn duplicate_module_with_control(
+    fn duplicate_module_in(
         control: &CompilerControl,
         name: &str,
         first: &Path,
         second: &Path,
     ) -> Result<Self, CompilerError> {
         Self::admit(control)?;
-        let first = identity::path_text_with_control(control, first)?;
-        let second = identity::path_text_with_control(control, second)?;
+        let first = identity::path_text_in(control, first)?;
+        let second = identity::path_text_in(control, second)?;
         let message = format_owned_text(
             control,
             format_args!(
@@ -213,12 +211,9 @@ impl LoadError {
         Self::finish(control, "duplicate-module", second, message)
     }
 
-    fn no_sources_with_control(
-        control: &CompilerControl,
-        root: &Path,
-    ) -> Result<Self, CompilerError> {
+    fn no_sources_in(control: &CompilerControl, root: &Path) -> Result<Self, CompilerError> {
         Self::admit(control)?;
-        let root = identity::path_text_with_control(control, root)?;
+        let root = identity::path_text_in(control, root)?;
         let message = format_owned_text(
             control,
             format_args!("no .wzi files under {root}/src or {root}/tests"),

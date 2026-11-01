@@ -355,7 +355,7 @@ pub struct Source<'path> {
 impl<'path> Source<'path> {
     pub fn new(path: &'path str, text: &'path str) -> Result<Self, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
-        let source = Self::new_controlled(request.control(), path, text)?;
+        let source = Self::new_in(request.control(), path, text)?;
         source.index.charge_retirement_walk(request.control())?;
         request.try_publish()?;
         Ok(source)
@@ -366,14 +366,14 @@ impl<'path> Source<'path> {
         path: &'path str,
         text: &'path str,
     ) -> Result<SourceWithRequest<'request, 'path>, CompilerError> {
-        let source = Self::new_controlled(request.control(), path, text)?;
+        let source = Self::new_in(request.control(), path, text)?;
         request.poll()?;
         Ok(SourceWithRequest { request, source })
     }
 
     pub fn render(&self, diagnostic: &Diagnostic) -> Result<String, CompilerError> {
         let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
-        let output = self.render_to_answer(&request, diagnostic)?;
+        let output = self.render_string(&request, diagnostic)?;
         request.try_publish()?;
         Ok(output)
     }
@@ -384,14 +384,14 @@ impl<'path> Source<'path> {
         sink: &mut impl fmt::Write,
     ) -> Result<(), RenderError> {
         let request = CompilerRequest::new(CompilerProfile::INTERNAL_UNBOUNDED);
-        let rendered = self.render_to_answer(&request, diagnostic)?;
+        let rendered = self.render_string(&request, diagnostic)?;
         let written = sink.write_str(&rendered);
         retire_owned_text(request.control(), rendered)?;
         request.try_publish()?;
         written.map_err(RenderError::Write)
     }
 
-    fn new_controlled(
+    fn new_in(
         budget: &dyn Budget,
         path: &'path str,
         text: &'path str,
@@ -403,17 +403,17 @@ impl<'path> Source<'path> {
         })
     }
 
-    fn render_to_answer(
+    fn render_string(
         &self,
         request: &CompilerRequest,
         diagnostic: &Diagnostic,
     ) -> Result<String, CompilerError> {
         let mut answer = request.answer()?;
-        self.render_controlled(request, diagnostic, &mut answer)?;
+        self.render_into_answer(request, diagnostic, &mut answer)?;
         answer.finish()
     }
 
-    fn render_controlled(
+    fn render_into_answer(
         &self,
         request: &CompilerRequest,
         diagnostic: &Diagnostic,
@@ -484,7 +484,7 @@ pub struct SourceWithRequest<'request, 'source> {
 
 impl SourceWithRequest<'_, '_> {
     pub fn render_with_request(&self, diagnostic: &Diagnostic) -> Result<String, CompilerError> {
-        self.source.render_to_answer(self.request, diagnostic)
+        self.source.render_string(self.request, diagnostic)
     }
 
     pub fn render_into_with_request(
@@ -493,7 +493,7 @@ impl SourceWithRequest<'_, '_> {
         output: &mut CompilerAnswer<'_>,
     ) -> Result<(), CompilerError> {
         self.source
-            .render_controlled(self.request, diagnostic, output)
+            .render_into_answer(self.request, diagnostic, output)
     }
 
     pub fn retire_with_request(self) -> Result<(), CompilerError> {
@@ -586,7 +586,7 @@ struct Excerpt {
 
 impl Excerpt {
     fn new(budget: &dyn Budget, source: &Source<'_>, span: Span) -> Result<Self, CompilerError> {
-        let offset = clamped_with_budget(budget, source.text, span.start)?;
+        let offset = clamped(budget, source.text, span.start)?;
         let position = source
             .index
             .at(budget, offset, PositionColumns::Scalar)?
@@ -596,30 +596,30 @@ impl Excerpt {
             .line_range(budget, position.line)?
             .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
         let line_start = usize::try_from(range.start).map_err(|_| budget.overflow_error())?;
-        let line = line_text_with_budget(budget, source.text, range)?;
+        let line = line_text(budget, source.text, range)?;
         let byte_column = usize::try_from(offset)
             .map_err(|_| budget.overflow_error())?
             .saturating_sub(line_start)
             .min(line.len());
         let ascii = source.index.is_ascii();
-        let column = chars_in_with_budget(budget, line, byte_column, ascii)?;
+        let column = chars_in(budget, line, byte_column, ascii)?;
         let rest = &line[byte_column..];
-        let width = chars_in_with_budget(
+        let width = chars_in(
             budget,
             rest,
             usize::try_from(span.len()).map_err(|_| budget.overflow_error())?,
             ascii,
         )?
         .max(1);
-        let characters = chars_in_with_budget(budget, line, line.len(), ascii)?;
+        let characters = chars_in(budget, line, line.len(), ascii)?;
         let ExcerptWindow {
             from,
             to,
             shown_column,
             shown_width,
         } = ExcerptWindow::around(characters, column, width);
-        let from_byte = byte_of_with_budget(budget, line, from, ascii)?;
-        let to_byte = byte_of_with_budget(budget, line, to, ascii)?;
+        let from_byte = byte_of(budget, line, from, ascii)?;
+        let to_byte = byte_of(budget, line, to, ascii)?;
         let mut shown = OwnedText::default();
         if from > 0 {
             shown.append(budget, "...")?;
@@ -629,8 +629,8 @@ impl Excerpt {
             shown.append(budget, "...")?;
         }
         let shown = shown.into_inner();
-        let before_end = byte_of_with_budget(budget, &shown, shown_column, ascii)?;
-        let under_end = byte_of_with_budget(
+        let before_end = byte_of(budget, &shown, shown_column, ascii)?;
+        let under_end = byte_of(
             budget,
             &shown,
             shown_column.saturating_add(shown_width),
@@ -858,11 +858,7 @@ fn push_decimal(
     output.push_format(format_args!("{value}"))
 }
 
-fn clamped_with_budget(
-    budget: &dyn Budget,
-    source: &str,
-    offset: u32,
-) -> Result<u32, CompilerError> {
+fn clamped(budget: &dyn Budget, source: &str, offset: u32) -> Result<u32, CompilerError> {
     budget.work(1)?;
     let mut offset = usize::try_from(offset)
         .map_err(|_| budget.overflow_error())?
@@ -875,7 +871,7 @@ fn clamped_with_budget(
     u32::try_from(offset).map_err(|_| budget.overflow_error())
 }
 
-fn line_text_with_budget<'source>(
+fn line_text<'source>(
     budget: &dyn Budget,
     source: &'source str,
     range: Range<u32>,
@@ -893,7 +889,7 @@ fn line_text_with_budget<'source>(
     Ok(&source[start..end])
 }
 
-fn chars_in_with_budget(
+fn chars_in(
     budget: &dyn Budget,
     text: &str,
     bytes: usize,
@@ -924,7 +920,7 @@ fn chars_in_with_budget(
     Ok(characters)
 }
 
-fn byte_of_with_budget(
+fn byte_of(
     budget: &dyn Budget,
     text: &str,
     character: usize,

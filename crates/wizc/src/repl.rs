@@ -1032,7 +1032,7 @@ fn render_repl_syntax_diagnostics(
     request: &CompilerRequest,
     module: &ModuleData,
 ) -> Result<Option<(&'static str, String)>, CompilerError> {
-    let diagnostics = module.syntax_diagnostics_with_budget(request.control())?;
+    let diagnostics = module.syntax_diagnostics_in(request.control())?;
     let rendered = match diagnostics.first() {
         Some(first) => render_repl_diagnostics(request, module, diagnostics.iter())
             .map(|text| Some((first.code, text))),

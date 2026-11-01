@@ -45,10 +45,7 @@ fn ordinary_and_controlled_identity_keep_filesystem_and_uri_spelling_contracts()
             expected,
             "{file:?}, windows={windows}"
         );
-        assert_eq!(
-            file_key_for_with_budget(&meter, file, windows).unwrap(),
-            expected
-        );
+        assert_eq!(file_key_for_in(&meter, file, windows).unwrap(), expected);
     }
     for (text, expected) in [
         ("untitled:Buffer", true),
@@ -79,7 +76,7 @@ fn empty_identity_has_exact_scan_and_copy_limits_with_sticky_refusal() {
                 .validate()
                 .unwrap(),
             );
-            let result = file_key_for_with_budget(&meter, "", windows);
+            let result = file_key_for_in(&meter, "", windows);
             if succeeds {
                 assert_eq!(result.unwrap(), "p\0");
                 assert_eq!(
@@ -93,10 +90,7 @@ fn empty_identity_has_exact_scan_and_copy_limits_with_sticky_refusal() {
             } else {
                 let error = result.expect_err("whole identity required");
                 assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
-                assert_eq!(
-                    file_key_for_with_budget(&meter, "", windows),
-                    Err(error.clone())
-                );
+                assert_eq!(file_key_for_in(&meter, "", windows), Err(error.clone()));
                 assert_eq!(meter.try_publish(), Err(error));
             }
         }
@@ -104,7 +98,7 @@ fn empty_identity_has_exact_scan_and_copy_limits_with_sticky_refusal() {
     let meter = CompilerControl::new(CompilerLimits::V1.validate().unwrap());
     assert!(meter.cancel_handle().cancel());
     assert_eq!(
-        file_key_with_budget(&meter, "untitled:Buffer"),
+        file_key_in(&meter, "untitled:Buffer"),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(meter.usage(), CompilerUsage::default());
@@ -217,8 +211,8 @@ fn virtual_uri_classification_has_exact_cumulative_limits_and_sticky_stops() {
     };
 
     let exact = CompilerControl::new(limits(40));
-    assert_eq!(is_virtual_uri_with_budget(&exact, uri), Ok(true));
-    assert_eq!(is_virtual_uri_with_budget(&exact, uri), Ok(true));
+    assert_eq!(is_virtual_uri_in(&exact, uri), Ok(true));
+    assert_eq!(is_virtual_uri_in(&exact, uri), Ok(true));
     assert_eq!(
         exact.usage(),
         CompilerUsage {
@@ -229,20 +223,17 @@ fn virtual_uri_classification_has_exact_cumulative_limits_and_sticky_stops() {
     exact.try_publish().unwrap();
 
     let one_under = CompilerControl::new(limits(39));
-    assert_eq!(is_virtual_uri_with_budget(&one_under, uri), Ok(true));
-    let error = is_virtual_uri_with_budget(&one_under, uri).unwrap_err();
+    assert_eq!(is_virtual_uri_in(&one_under, uri), Ok(true));
+    let error = is_virtual_uri_in(&one_under, uri).unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.usage().work, 39);
-    assert_eq!(
-        is_virtual_uri_with_budget(&one_under, uri),
-        Err(error.clone())
-    );
+    assert_eq!(is_virtual_uri_in(&one_under, uri), Err(error.clone()));
     assert_eq!(one_under.try_publish(), Err(error));
 
     let cancelled = CompilerControl::new(limits(20));
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
-        is_virtual_uri_with_budget(&cancelled, uri),
+        is_virtual_uri_in(&cancelled, uri),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.usage(), CompilerUsage::default());

@@ -100,7 +100,7 @@ impl SourceAccess for PartialFailureAccess {
         let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "y");
         Err(failure.resolve(
             request.control(),
-            LoadError::unreadable_with_control(request.control(), directory, &error),
+            LoadError::unreadable_in(request.control(), directory, &error),
         ))
     }
 
@@ -124,7 +124,7 @@ fn unreadable(request: &CompilerRequest) -> CompilerError {
     let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "y");
     LoadFailureMode::Stop.resolve(
         request.control(),
-        LoadError::unreadable_with_control(request.control(), Path::new("x"), &error),
+        LoadError::unreadable_in(request.control(), Path::new("x"), &error),
     )
 }
 

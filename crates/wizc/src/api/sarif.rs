@@ -230,14 +230,14 @@ impl<'source, 'request> Preparation<'source, 'request> {
         let meter = self.request.control();
         self.sources.reserve_slot(meter)?;
         admit_aggregate_owner(meter)?;
-        let key = project::file_key_with_budget(meter, path)?;
+        let key = project::file_key_in(meter, path)?;
         self.sources.push_reserved(PreparedSource { key, source });
         Ok(())
     }
 
     fn prepare_file(&mut self, file: &str) -> Result<usize, CompilerError> {
         let meter = self.request.control();
-        let key = project::file_key_with_budget(meter, file)?;
+        let key = project::file_key_in(meter, file)?;
         for (index, prepared) in self.files.values.iter().enumerate() {
             if text_eq(meter, &prepared.key, &key)? {
                 retire_owned_text(meter, key)?;

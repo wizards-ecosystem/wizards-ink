@@ -13,7 +13,7 @@ use crate::diagnostics::Diagnostic;
 use super::ModuleData;
 
 impl ModuleData {
-    pub(crate) fn visit_frontend_diagnostics_with_budget<'module_data>(
+    pub(crate) fn visit_frontend_diagnostics_in<'module_data>(
         &'module_data self,
         budget: &dyn Budget,
         mut visit: impl FnMut(&'module_data Diagnostic) -> Result<(), CompilerError>,
@@ -33,7 +33,7 @@ impl ModuleData {
         Ok(count)
     }
 
-    pub(crate) fn syntax_diagnostics_with_budget(
+    pub(crate) fn syntax_diagnostics_in(
         &self,
         budget: &dyn Budget,
     ) -> Result<Vec<Diagnostic>, CompilerError> {
@@ -72,10 +72,7 @@ impl ModuleData {
         Ok(found)
     }
 
-    pub(crate) fn copy_with_meter(
-        &self,
-        meter: &(impl Budget + ?Sized),
-    ) -> Result<Self, CompilerError> {
+    pub(crate) fn copy_in(&self, meter: &(impl Budget + ?Sized)) -> Result<Self, CompilerError> {
         meter.charge(CompilerUsage {
             work: 1,
             storage: LOGICAL_NODE_BYTES + 4 * LOGICAL_SLOT_BYTES,
@@ -110,7 +107,7 @@ pub(crate) fn copy_modules<T: Borrow<ModuleData>>(
             work: 1,
             ..CompilerUsage::default()
         })?;
-        copied.push(module.copy_with_meter(meter)?);
+        copied.push(module.copy_in(meter)?);
     }
     meter.poll()?;
     Ok(copied)

@@ -70,7 +70,7 @@ impl<S: BuildHasher> SourceRegistry<S> {
         let admitted = if canonical {
             self.admit_key(budget, &path, &text, Some(&text))?
         } else {
-            let key = crate::project::file_key_with_budget(budget, &path)?;
+            let key = crate::project::file_key_in(budget, &path)?;
             self.admit_key(budget, &key, &text, Some(&text))?
         };
         let required = next_len(budget, self.immutable.len())?;
@@ -115,7 +115,7 @@ impl<S: BuildHasher> SourceRegistry<S> {
         path: &str,
         text: &str,
     ) -> Result<AdmittedSource, CompilerError> {
-        let key = crate::project::file_key_with_budget(budget, path)?;
+        let key = crate::project::file_key_in(budget, path)?;
         self.admit_key(budget, &key, text, None)
     }
 

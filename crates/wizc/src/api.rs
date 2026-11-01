@@ -650,7 +650,7 @@ impl Session {
         inserted: &str,
     ) -> Result<AnalysisRole, CompilerError> {
         let meter = request.control();
-        let file = project::file_key_with_budget(meter, &self.modules[index].path)?;
+        let file = project::file_key_in(meter, &self.modules[index].path)?;
         let selection = format_owned_text(
             meter,
             format_args!(

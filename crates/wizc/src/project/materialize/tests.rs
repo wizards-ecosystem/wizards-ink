@@ -17,7 +17,7 @@ fn owned_module_copies_bill_text_and_references_and_preserve_the_assembly() {
             .validate()
             .unwrap(),
         );
-        let copied = original.copy_with_meter(&control);
+        let copied = original.copy_in(&control);
         if succeeds {
             let copied = copied.unwrap();
             assert_eq!(copied.name, "a");
@@ -130,10 +130,7 @@ fn controlled_syntax_projection_preserves_lower_suppression_and_retracted_holes(
             .unwrap(),
         );
         assert_eq!(module.syntax_diagnostics(), expected);
-        assert_eq!(
-            module.syntax_diagnostics_with_budget(&meter).unwrap(),
-            expected
-        );
+        assert_eq!(module.syntax_diagnostics_in(&meter).unwrap(), expected);
         assert_eq!(meter.usage().diagnostics, 0);
     }
 }
@@ -157,7 +154,7 @@ fn lower_diagnostic_projection_has_exact_copy_limits_and_sticky_refusal() {
             .validate()
             .unwrap(),
         );
-        let result = module.syntax_diagnostics_with_budget(&meter);
+        let result = module.syntax_diagnostics_in(&meter);
         if succeeds {
             assert_eq!(result.unwrap(), std::slice::from_ref(&diagnostic));
             assert_eq!(
@@ -172,7 +169,7 @@ fn lower_diagnostic_projection_has_exact_copy_limits_and_sticky_refusal() {
             let error = result.expect_err("complete diagnostic required");
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
             assert_eq!(meter.try_publish(), Err(error.clone()));
-            assert_eq!(module.syntax_diagnostics_with_budget(&meter), Err(error));
+            assert_eq!(module.syntax_diagnostics_in(&meter), Err(error));
         }
         assert_eq!(meter.usage().diagnostics, 0);
     }

@@ -98,6 +98,6 @@ pub fn path_is_directory_with_request(
 fn operation_io(request: &CompilerRequest, path: &Path, error: &std::io::Error) -> CompilerError {
     stop_load_error(
         request,
-        LoadError::unreadable_with_control(request.control(), path, error),
+        LoadError::unreadable_in(request.control(), path, error),
     )
 }

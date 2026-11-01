@@ -723,7 +723,7 @@ fn reject_invalid_candidates(
     let path = materialize_path(request, base, &candidate.name, decoded.utf8_bytes)?;
     Err(EntryError::Compiler(failure.resolve(
         request.control(),
-        LoadError::invalid_module_path_with_control(request.control(), &path),
+        LoadError::invalid_module_path_in(request.control(), &path),
     )))
 }
 

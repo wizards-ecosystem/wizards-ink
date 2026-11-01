@@ -108,10 +108,7 @@ fn unreadable(
     error: &io::Error,
     failure: LoadFailureMode,
 ) -> CompilerError {
-    failure.resolve(
-        meter,
-        LoadError::unreadable_with_control(meter, path, error),
-    )
+    failure.resolve(meter, LoadError::unreadable_in(meter, path, error))
 }
 
 fn fill(

@@ -87,7 +87,7 @@ impl SourceAccess for crate::project::ConfinedSourceRoot {
         let file = self.directory.open(relative).map_err(|error| {
             failure.resolve(
                 request.control(),
-                LoadError::unreadable_with_control(request.control(), path, &error),
+                LoadError::unreadable_in(request.control(), path, &error),
             )
         })?;
         request.control().poll()?;
@@ -176,7 +176,7 @@ fn entry_error(
 ) -> CompilerError {
     failure.resolve(
         request.control(),
-        LoadError::unreadable_with_control(request.control(), directory, error),
+        LoadError::unreadable_in(request.control(), directory, error),
     )
 }
 

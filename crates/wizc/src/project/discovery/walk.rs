@@ -186,7 +186,7 @@ impl MaterializedSources {
             if explicit {
                 return Err(not_regular(request, spelling));
             }
-            let error = LoadError::unreadable_with_control(
+            let error = LoadError::unreadable_in(
                 request.control(),
                 spelling,
                 &std::io::Error::from(std::io::ErrorKind::InvalidInput),
@@ -336,7 +336,7 @@ fn recover_entry<T>(
     match result {
         Ok(value) => Ok(Ok(value)),
         Err(access::EntryError::Compiler(error)) => Err(error),
-        Err(access::EntryError::Io(error)) => Ok(Err(LoadError::unreadable_with_control(
+        Err(access::EntryError::Io(error)) => Ok(Err(LoadError::unreadable_in(
             request.control(),
             path,
             &error,

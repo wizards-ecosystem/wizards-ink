@@ -798,7 +798,7 @@ fn visit_program_diagnostics(
     }
     for (index, module) in view.modules.iter().enumerate() {
         budget.work(1)?;
-        let syntax = module.syntax_diagnostics_with_budget(budget)?;
+        let syntax = module.syntax_diagnostics_in(budget)?;
         let visited = syntax
             .iter()
             .try_for_each(|diagnostic| visit(index, diagnostic));

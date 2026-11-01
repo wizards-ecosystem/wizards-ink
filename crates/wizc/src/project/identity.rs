@@ -19,20 +19,17 @@ pub fn file_key_with_request(
     request: &CompilerRequest,
     file: &str,
 ) -> Result<String, CompilerError> {
-    file_key_with_budget(request.control(), file)
+    file_key_in(request.control(), file)
 }
 
 pub(crate) fn path_text_with_request(
     request: &CompilerRequest,
     path: &Path,
 ) -> Result<String, CompilerError> {
-    path_text_with_control(request.control(), path)
+    path_text_in(request.control(), path)
 }
 
-pub(super) fn path_text_with_control(
-    meter: &CompilerControl,
-    path: &Path,
-) -> Result<String, CompilerError> {
+pub(super) fn path_text_in(meter: &CompilerControl, path: &Path) -> Result<String, CompilerError> {
     path_text_platform(meter, path)
 }
 
@@ -64,19 +61,16 @@ pub fn same_file_with_request(
     right: &str,
 ) -> Result<bool, CompilerError> {
     let meter = request.control();
-    let left = file_key_with_budget(meter, left)?;
-    let right = file_key_with_budget(meter, right)?;
+    let left = file_key_in(meter, left)?;
+    let right = file_key_in(meter, right)?;
     let same = text_eq(meter, &left, &right)?;
     retire_owned_text(meter, left)?;
     retire_owned_text(meter, right)?;
     Ok(same)
 }
 
-pub(crate) fn file_key_with_budget(
-    budget: &dyn Budget,
-    file: &str,
-) -> Result<String, CompilerError> {
-    file_key_for_with_budget(budget, file, cfg!(windows))
+pub(crate) fn file_key_in(budget: &dyn Budget, file: &str) -> Result<String, CompilerError> {
+    file_key_for_in(budget, file, cfg!(windows))
 }
 
 /// Non-file document URIs are document identities, not filesystem paths.
@@ -89,13 +83,10 @@ pub fn is_virtual_uri_with_request(
     request: &CompilerRequest,
     text: &str,
 ) -> Result<bool, CompilerError> {
-    is_virtual_uri_with_budget(request.control(), text)
+    is_virtual_uri_in(request.control(), text)
 }
 
-pub(super) fn is_virtual_uri_with_budget(
-    budget: &dyn Budget,
-    text: &str,
-) -> Result<bool, CompilerError> {
+pub(super) fn is_virtual_uri_in(budget: &dyn Budget, text: &str) -> Result<bool, CompilerError> {
     budget.poll()?;
     let result = virtual_uri(text, &mut |work| budget.work(work))?;
     budget.poll()?;
@@ -221,7 +212,7 @@ fn normalize<E>(
     Ok(output)
 }
 
-fn file_key_for_with_budget(
+fn file_key_for_in(
     budget: &dyn Budget,
     file: &str,
     windows: bool,
