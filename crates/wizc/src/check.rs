@@ -620,17 +620,19 @@ impl Phase<'_> {
             let check = |previous: ModuleTables,
                          storage: &mut infer::TableStorage,
                          recorder: Option<&LookupRecorder>| {
-                infer::check_const_body_recording_in(
-                    budget,
-                    world,
-                    module_id,
-                    ast,
+                infer::check_const_body(
+                    infer::BodyInput {
+                        budget,
+                        world,
+                        module_id,
+                        ast,
+                        const_tys: types,
+                        tables: previous,
+                        table_storage: storage,
+                        lookups: recorder,
+                    },
                     ConstId(index as u32),
                     value,
-                    types,
-                    previous,
-                    storage,
-                    recorder,
                 )
             };
             let ty = match bodies {
@@ -705,13 +707,19 @@ impl Phase<'_> {
         let check = |previous: ModuleTables,
                      storage: &mut infer::TableStorage,
                      recorder: Option<&LookupRecorder>| {
+            let input = infer::BodyInput {
+                budget,
+                world,
+                module_id,
+                ast,
+                const_tys,
+                tables: previous,
+                table_storage: storage,
+                lookups: recorder,
+            };
             match definition {
-                linear::Definition::Function(id) => infer::check_fn_body_recording_in(
-                    budget, world, module_id, ast, id, const_tys, previous, storage, recorder,
-                ),
-                linear::Definition::Test(index) => infer::check_test_body_recording_in(
-                    budget, world, module_id, ast, index, const_tys, previous, storage, recorder,
-                ),
+                linear::Definition::Function(id) => infer::check_fn_body(input, id),
+                linear::Definition::Test(index) => infer::check_test_body(input, index),
             }
             .map(|checked| ((), checked))
         };

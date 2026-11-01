@@ -290,15 +290,18 @@ fn assemble_main(
     let mut target = ModuleTables::default();
     let target_storage = infer::TableStorage::default();
     let (_, body) = BodyResult::check(budget, |tables, storage| {
-        infer::check_fn_body_in(
-            budget,
-            checked.world(),
-            checked.world().fn_info(id).module,
-            module.ast(),
+        infer::check_fn_body(
+            infer::BodyInput {
+                budget,
+                world: checked.world(),
+                module_id: checked.world().fn_info(id).module,
+                ast: module.ast(),
+                const_tys: &checked.const_tys,
+                tables,
+                table_storage: storage,
+                lookups: None,
+            },
             id,
-            &checked.const_tys,
-            tables,
-            storage,
         )
         .map(|tables| ((), tables))
     })?;
@@ -1017,16 +1020,18 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
         .unwrap();
     let events = LookupRecorder::new(&budget).unwrap();
     let (_, body) = BodyResult::check(&budget, |tables, storage| {
-        infer::check_fn_body_recording_in(
-            &budget,
-            left.world(),
-            ModuleId(STD_MODULES as u32),
-            left_modules[0].ast(),
+        infer::check_fn_body(
+            infer::BodyInput {
+                budget: &budget,
+                world: left.world(),
+                module_id: ModuleId(STD_MODULES as u32),
+                ast: left_modules[0].ast(),
+                const_tys: &left.const_tys,
+                tables,
+                table_storage: storage,
+                lookups: Some(&events),
+            },
             FnId(left_index as u32),
-            &left.const_tys,
-            tables,
-            storage,
-            Some(&events),
         )
         .map(|tables| ((), tables))
     })
@@ -1056,18 +1061,21 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     )
     .unwrap();
 
-    let mut storage = infer::TableStorage::default();
+    let storage = infer::TableStorage::default();
     assert_eq!(
         left_tables,
-        infer::check_fn_body_in(
-            &budget,
-            left.world(),
-            ModuleId(STD_MODULES as u32),
-            left_modules[0].ast(),
-            FnId(left_index as u32),
-            &left.const_tys,
-            ModuleTables::default(),
-            &mut storage
+        infer::check_fn_body(
+            infer::BodyInput {
+                budget: &budget,
+                world: left.world(),
+                module_id: ModuleId(STD_MODULES as u32),
+                ast: left_modules[0].ast(),
+                const_tys: &left.const_tys,
+                tables: ModuleTables::default(),
+                table_storage: &storage,
+                lookups: None
+            },
+            FnId(left_index as u32)
         )
         .unwrap()
     );
@@ -1091,16 +1099,19 @@ fn immutable_body_reuse_rebinds_nominals_calls_defaults_patterns_and_spans() {
     let shared = StoredBody::share(&budget, &stored).unwrap();
     assert!(std::sync::Arc::ptr_eq(&stored, &shared));
 
-    let mut storage = infer::TableStorage::default();
-    let expected = infer::check_fn_body_in(
-        &budget,
-        right.world(),
-        ModuleId(STD_MODULES as u32),
-        right_modules[0].ast(),
+    let storage = infer::TableStorage::default();
+    let expected = infer::check_fn_body(
+        infer::BodyInput {
+            budget: &budget,
+            world: right.world(),
+            module_id: ModuleId(STD_MODULES as u32),
+            ast: right_modules[0].ast(),
+            const_tys: &right.const_tys,
+            tables: ModuleTables::default(),
+            table_storage: &storage,
+            lookups: None,
+        },
         FnId(right_index as u32),
-        &right.const_tys,
-        ModuleTables::default(),
-        &mut storage,
     )
     .unwrap();
     assert_eq!(actual, expected);
@@ -1150,29 +1161,34 @@ fn failed_overload_probes_keep_actual_negative_lookup_events() {
         .unwrap();
     let budget = CompilerControl::new(CompilerProfile::default());
     let lookups = LookupRecorder::new(&budget).unwrap();
-    let mut storage = infer::TableStorage::default();
-    let recorded = infer::check_fn_body_recording_in(
-        &budget,
-        world,
-        ModuleId(STD_MODULES as u32),
-        modules[0].ast(),
+    let storage = infer::TableStorage::default();
+    let recorded = infer::check_fn_body(
+        infer::BodyInput {
+            budget: &budget,
+            world,
+            module_id: ModuleId(STD_MODULES as u32),
+            ast: modules[0].ast(),
+            const_tys: &checked.const_tys,
+            tables: ModuleTables::default(),
+            table_storage: &storage,
+            lookups: Some(&lookups),
+        },
         FnId(index as u32),
-        &checked.const_tys,
-        ModuleTables::default(),
-        &mut storage,
-        Some(&lookups),
     )
     .unwrap();
-    let mut storage = infer::TableStorage::default();
-    let fresh = infer::check_fn_body_in(
-        &budget,
-        world,
-        ModuleId(STD_MODULES as u32),
-        modules[0].ast(),
+    let storage = infer::TableStorage::default();
+    let fresh = infer::check_fn_body(
+        infer::BodyInput {
+            budget: &budget,
+            world,
+            module_id: ModuleId(STD_MODULES as u32),
+            ast: modules[0].ast(),
+            const_tys: &checked.const_tys,
+            tables: ModuleTables::default(),
+            table_storage: &storage,
+            lookups: None,
+        },
         FnId(index as u32),
-        &checked.const_tys,
-        ModuleTables::default(),
-        &mut storage,
     )
     .unwrap();
     assert_eq!(recorded, fresh);
@@ -1327,7 +1343,7 @@ fn independent_inference_results_equal_cumulative_tables() {
         let checked = project::check_modules(&modules, 0).unwrap();
         let budget = CompilerControl::new(CompilerProfile::default());
         let mut cumulative = ModuleTables::default();
-        let mut cumulative_storage = infer::TableStorage::default();
+        let cumulative_storage = infer::TableStorage::default();
         let mut assembled = ModuleTables::default();
         let assembled_storage = infer::TableStorage::default();
         let world = checked.world();
@@ -1338,30 +1354,36 @@ fn independent_inference_results_equal_cumulative_tables() {
             if info.module != module {
                 continue;
             }
-            let (expected, next) = infer::check_const_body_in(
-                &budget,
-                world,
-                module,
-                ast,
+            let (expected, next) = infer::check_const_body(
+                infer::BodyInput {
+                    budget: &budget,
+                    world,
+                    module_id: module,
+                    ast,
+                    const_tys: &checked.const_tys,
+                    tables: cumulative,
+                    table_storage: &cumulative_storage,
+                    lookups: None,
+                },
                 *id,
                 info.value,
-                &checked.const_tys,
-                cumulative,
-                &mut cumulative_storage,
             )
             .unwrap();
             cumulative = next;
             let (actual, body) = BodyResult::check(&budget, |tables, storage| {
-                infer::check_const_body_in(
-                    &budget,
-                    world,
-                    module,
-                    ast,
+                infer::check_const_body(
+                    infer::BodyInput {
+                        budget: &budget,
+                        world,
+                        module_id: module,
+                        ast,
+                        const_tys: &checked.const_tys,
+                        tables,
+                        table_storage: storage,
+                        lookups: None,
+                    },
                     *id,
                     info.value,
-                    &checked.const_tys,
-                    tables,
-                    storage,
                 )
             })
             .unwrap();
@@ -1374,27 +1396,33 @@ fn independent_inference_results_equal_cumulative_tables() {
                 continue;
             }
             let id = FnId(index as u32);
-            cumulative = infer::check_fn_body_in(
-                &budget,
-                world,
-                module,
-                ast,
+            cumulative = infer::check_fn_body(
+                infer::BodyInput {
+                    budget: &budget,
+                    world,
+                    module_id: module,
+                    ast,
+                    const_tys: &checked.const_tys,
+                    tables: cumulative,
+                    table_storage: &cumulative_storage,
+                    lookups: None,
+                },
                 id,
-                &checked.const_tys,
-                cumulative,
-                &mut cumulative_storage,
             )
             .unwrap();
             let (_, body) = BodyResult::check(&budget, |tables, storage| {
-                infer::check_fn_body_in(
-                    &budget,
-                    world,
-                    module,
-                    ast,
+                infer::check_fn_body(
+                    infer::BodyInput {
+                        budget: &budget,
+                        world,
+                        module_id: module,
+                        ast,
+                        const_tys: &checked.const_tys,
+                        tables,
+                        table_storage: storage,
+                        lookups: None,
+                    },
                     id,
-                    &checked.const_tys,
-                    tables,
-                    storage,
                 )
                 .map(|tables| ((), tables))
             })
@@ -1406,27 +1434,33 @@ fn independent_inference_results_equal_cumulative_tables() {
             if info.module != module {
                 continue;
             }
-            cumulative = infer::check_test_body_in(
-                &budget,
-                world,
-                module,
-                ast,
+            cumulative = infer::check_test_body(
+                infer::BodyInput {
+                    budget: &budget,
+                    world,
+                    module_id: module,
+                    ast,
+                    const_tys: &checked.const_tys,
+                    tables: cumulative,
+                    table_storage: &cumulative_storage,
+                    lookups: None,
+                },
                 index,
-                &checked.const_tys,
-                cumulative,
-                &mut cumulative_storage,
             )
             .unwrap();
             let (_, body) = BodyResult::check(&budget, |tables, storage| {
-                infer::check_test_body_in(
-                    &budget,
-                    world,
-                    module,
-                    ast,
+                infer::check_test_body(
+                    infer::BodyInput {
+                        budget: &budget,
+                        world,
+                        module_id: module,
+                        ast,
+                        const_tys: &checked.const_tys,
+                        tables,
+                        table_storage: storage,
+                        lookups: None,
+                    },
                     index,
-                    &checked.const_tys,
-                    tables,
-                    storage,
                 )
                 .map(|tables| ((), tables))
             })

@@ -32,10 +32,10 @@ use crate::check::types::{
 };
 use crate::check::world::{BoundWitness, ParamSig, ReceiverUse, World};
 use crate::check::{CallTarget, CaptureSource, MarkedName, ModuleTables, NameRes};
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, copy_text, reserve_vec, text_eq,
 };
-use crate::compiler_control::{CompilerError, CompilerRequest};
 use crate::span::Span;
 
 use super::transaction::copy::BeforeImage;
@@ -299,6 +299,39 @@ struct CheckerInput<'input> {
     table_storage: &'input TableStorage,
     generic_names: Vec<String>,
     param_bounds: Vec<TraitSet>,
+}
+
+pub(in crate::check) struct BodyInput<'input> {
+    pub(in crate::check) budget: &'input dyn Budget,
+    pub(in crate::check) world: &'input World,
+    pub(in crate::check) module_id: ModuleId,
+    pub(in crate::check) ast: &'input ast::Module,
+    pub(in crate::check) const_tys: &'input [Ty],
+    pub(in crate::check) tables: ModuleTables,
+    pub(in crate::check) table_storage: &'input TableStorage,
+    pub(in crate::check) lookups: Option<&'input super::definitions::LookupRecorder>,
+}
+
+impl<'input> BodyInput<'input> {
+    fn checker(
+        self,
+        generic_names: Vec<String>,
+        param_bounds: Vec<TraitSet>,
+    ) -> CheckResult<Checker<'input>> {
+        let mut checker = Checker::new(CheckerInput {
+            budget: self.budget,
+            world: self.world,
+            module_id: self.module_id,
+            ast: self.ast,
+            const_tys: self.const_tys,
+            tables: self.tables,
+            table_storage: self.table_storage,
+            generic_names,
+            param_bounds,
+        })?;
+        checker.lookup_dependencies = self.lookups;
+        Ok(checker)
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -891,78 +924,15 @@ inference_checker! {
     }
 }
 
-pub fn check_fn_body(
-    request: &CompilerRequest,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
+pub(in crate::check) fn check_fn_body(
+    input: BodyInput<'_>,
     fn_id: FnId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
 ) -> CheckResult<ModuleTables> {
-    check_fn_body_in(
-        request.control(),
-        world,
-        module_id,
-        ast,
-        fn_id,
-        const_tys,
-        tables,
-        &mut TableStorage::default(),
-    )
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(crate) fn check_fn_body_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    fn_id: FnId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-) -> CheckResult<ModuleTables> {
-    check_fn_body_recording_in(
-        budget,
-        world,
-        module_id,
-        ast,
-        fn_id,
-        const_tys,
-        tables,
-        table_storage,
-        None,
-    )
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(in crate::check) fn check_fn_body_recording_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    fn_id: FnId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-    lookups: Option<&super::definitions::LookupRecorder>,
-) -> CheckResult<ModuleTables> {
+    let (budget, world, ast) = (input.budget, input.world, input.ast);
     let info = world.fn_info(fn_id);
     let generics = fn_generic_names(budget, ast, info.body)?;
     let bounds = info.bounds.copy_in(budget)?;
-    let mut checker = Checker::new(CheckerInput {
-        budget,
-        world,
-        module_id,
-        ast,
-        const_tys,
-        tables,
-        table_storage,
-        generic_names: generics,
-        param_bounds: bounds,
-    })?;
-    checker.lookup_dependencies = lookups;
+    let mut checker = input.checker(generics, bounds)?;
     checker.derived_body = world.is_derived(fn_id);
     checker.witnesses = &info.witnesses;
     checker.params = &info.params;
@@ -1021,76 +991,13 @@ pub(in crate::check) fn check_fn_body_recording_in(
     checker.finish()
 }
 
-pub fn check_test_body(
-    request: &CompilerRequest,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
+pub(in crate::check) fn check_test_body(
+    input: BodyInput<'_>,
     test_index: usize,
-    const_tys: &[Ty],
-    tables: ModuleTables,
 ) -> CheckResult<ModuleTables> {
-    check_test_body_in(
-        request.control(),
-        world,
-        module_id,
-        ast,
-        test_index,
-        const_tys,
-        tables,
-        &mut TableStorage::default(),
-    )
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(crate) fn check_test_body_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    test_index: usize,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-) -> CheckResult<ModuleTables> {
-    check_test_body_recording_in(
-        budget,
-        world,
-        module_id,
-        ast,
-        test_index,
-        const_tys,
-        tables,
-        table_storage,
-        None,
-    )
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(in crate::check) fn check_test_body_recording_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    test_index: usize,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-    lookups: Option<&super::definitions::LookupRecorder>,
-) -> CheckResult<ModuleTables> {
-    let body = world.tests[test_index].body;
-    let mut checker = Checker::new(CheckerInput {
-        budget,
-        world,
-        module_id,
-        ast,
-        const_tys,
-        tables,
-        table_storage,
-        generic_names: Vec::new(),
-        param_bounds: Vec::new(),
-    })?;
-    checker.lookup_dependencies = lookups;
+    let budget = input.budget;
+    let body = input.world.tests[test_index].body;
+    let mut checker = input.checker(Vec::new(), Vec::new())?;
     let unit = checker.unit_type()?;
     let result = (|| {
         checker.push_body(body, checker.copy_ty(&unit)?, false)?;
@@ -1103,87 +1010,20 @@ pub(in crate::check) fn check_test_body_recording_in(
     checker.finish()
 }
 
-#[expect(clippy::too_many_arguments)]
-pub fn check_const_body(
-    request: &CompilerRequest,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
+pub(in crate::check) fn check_const_body(
+    input: BodyInput<'_>,
     const_id: ConstId,
     value: ExprId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-) -> CheckResult<(Ty, ModuleTables)> {
-    let (ty, tables) = check_const_body_in(
-        request.control(),
-        world,
-        module_id,
-        ast,
-        const_id,
-        value,
-        const_tys,
-        tables,
-        &mut TableStorage::default(),
-    )?;
-    Ok((ty.transfer(), tables))
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(in crate::check) fn check_const_body_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    const_id: ConstId,
-    value: ExprId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
 ) -> CheckResult<(PrepaidTy, ModuleTables)> {
-    check_const_body_recording_in(
-        budget,
-        world,
-        module_id,
-        ast,
-        const_id,
-        value,
-        const_tys,
-        tables,
-        table_storage,
-        None,
-    )
-}
-
-#[expect(clippy::too_many_arguments)]
-pub(in crate::check) fn check_const_body_recording_in(
-    budget: &dyn Budget,
-    world: &World,
-    module_id: ModuleId,
-    ast: &ast::Module,
-    const_id: ConstId,
-    value: ExprId,
-    const_tys: &[Ty],
-    tables: ModuleTables,
-    table_storage: &mut TableStorage,
-    lookups: Option<&super::definitions::LookupRecorder>,
-) -> CheckResult<(PrepaidTy, ModuleTables)> {
-    if let Some(lookups) = lookups {
+    let budget = input.budget;
+    if let Some(lookups) = input.lookups {
         lookups.constant_signature(budget, const_id)?;
     }
-    let annotation =
-        materialize::copy_optional_ty(budget, world.const_info(const_id).annotation.as_ref())?;
-    let mut checker = Checker::new(CheckerInput {
+    let annotation = materialize::copy_optional_ty(
         budget,
-        world,
-        module_id,
-        ast,
-        const_tys,
-        tables,
-        table_storage,
-        generic_names: Vec::new(),
-        param_bounds: Vec::new(),
-    })?;
-    checker.lookup_dependencies = lookups;
+        input.world.const_info(const_id).annotation.as_ref(),
+    )?;
+    let mut checker = input.checker(Vec::new(), Vec::new())?;
     let unit = checker.unit_type()?;
     checker.push_body(value, unit, false)?;
     checker.const_mode = true;

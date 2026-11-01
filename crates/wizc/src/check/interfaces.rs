@@ -237,15 +237,18 @@ pub(super) fn check_named_body(
         .position(|info| info.name == name)
         .expect("a declared function");
     let id = crate::check::types::FnId(id as u32);
-    crate::check::infer::check_fn_body_in(
-        budget,
-        &checked.world,
-        checked.world.fn_info(id).module,
-        module.ast(),
+    crate::check::infer::check_fn_body(
+        crate::check::infer::BodyInput {
+            budget,
+            world: &checked.world,
+            module_id: checked.world.fn_info(id).module,
+            ast: module.ast(),
+            const_tys: &checked.const_tys,
+            tables: crate::check::ModuleTables::default(),
+            table_storage: &crate::check::infer::TableStorage::default(),
+            lookups: None,
+        },
         id,
-        &checked.const_tys,
-        crate::check::ModuleTables::default(),
-        &mut crate::check::infer::TableStorage::default(),
     )
 }
 
@@ -1424,15 +1427,18 @@ fn check_wrap_body(
         .position(|info| info.name == "wrap")
         .expect("`wrap`");
     let wrap = crate::check::types::FnId(wrap as u32);
-    crate::check::infer::check_fn_body_in(
-        budget,
-        &checked.world,
-        checked.world.fn_info(wrap).module,
-        module.ast(),
+    crate::check::infer::check_fn_body(
+        crate::check::infer::BodyInput {
+            budget,
+            world: &checked.world,
+            module_id: checked.world.fn_info(wrap).module,
+            ast: module.ast(),
+            const_tys: &checked.const_tys,
+            tables: crate::check::ModuleTables::default(),
+            table_storage: &crate::check::infer::TableStorage::default(),
+            lookups: None,
+        },
         wrap,
-        &checked.const_tys,
-        crate::check::ModuleTables::default(),
-        &mut crate::check::infer::TableStorage::default(),
     )
 }
 
