@@ -266,20 +266,6 @@ impl<'checker, 'input> Patterns<'checker, 'input> {
         Ok(())
     }
 
-    #[cfg(test)]
-    fn current_scope_bindings(
-        &self,
-    ) -> CheckResult<Vec<(String, crate::check::infer::resources::ScopeBinding)>> {
-        self.checker.budget.work(1)?;
-        match self.checker.body().scopes.last() {
-            Some(scope) => materialize::sequence(self.checker.budget, scope, |(name, slot)| {
-                self.checker.budget.nodes(1)?;
-                Ok((copy_text(self.checker.budget, name)?, *slot))
-            }),
-            None => Ok(Vec::new()),
-        }
-    }
-
     fn bind_name(
         &mut self,
         pat: PatId,
@@ -654,23 +640,6 @@ impl Checker<'_> {
     ) -> CheckResult<()> {
         Patterns::new(self, Mode::Binder { mutable, parameter }).bind_binder(pat, ty, root)?;
         Ok(())
-    }
-
-    #[cfg(test)]
-    pub(super) fn mark_pattern(
-        &mut self,
-        pat: PatId,
-        shared: Option<&[(String, u32)]>,
-    ) -> CheckResult<()> {
-        Patterns::new(self, Mode::Match).mark_pattern(pat, shared)?;
-        Ok(())
-    }
-
-    #[cfg(test)]
-    pub(super) fn current_scope_bindings(
-        &mut self,
-    ) -> CheckResult<Vec<(String, crate::check::infer::resources::ScopeBinding)>> {
-        Patterns::new(self, Mode::Match).current_scope_bindings()
     }
 }
 

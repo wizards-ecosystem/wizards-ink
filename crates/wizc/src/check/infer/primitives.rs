@@ -396,50 +396,6 @@ impl Checker<'_> {
         )
     }
 
-    #[cfg(test)]
-    pub(super) fn push_obligation(
-        &mut self,
-        ty: Ty,
-        span: Span,
-        requirement: super::obligations::Demand,
-    ) -> CheckResult<()> {
-        match requirement {
-            super::obligations::Demand::Discarded => self.push_discarded_obligation(ty, span),
-            super::obligations::Demand::Interpolation(format) => {
-                self.push_interpolation_obligation(ty, span, format)
-            }
-            super::obligations::Demand::MapKey => self.push_map_key_obligation(ty, span),
-            super::obligations::Demand::SetElement => self.push_set_element_obligation(ty, span),
-            super::obligations::Demand::Bound { wanted, why } => {
-                self.push_bound_obligation(ty, span, wanted, &why)
-            }
-            super::obligations::Demand::Interface { interface, why } => {
-                self.obligations.push_interface(
-                    ty,
-                    span,
-                    interface,
-                    &why,
-                    self.budget,
-                    &mut self.resources.obligations,
-                )
-            }
-            super::obligations::Demand::Operator(operator) => self.obligations.push_operator(
-                ty,
-                span,
-                operator,
-                self.budget,
-                &mut self.resources.obligations,
-            ),
-            super::obligations::Demand::Unreached(message) => self.obligations.push_unreached(
-                ty,
-                span,
-                &message,
-                self.budget,
-                &mut self.resources.obligations,
-            ),
-        }
-    }
-
     pub(super) fn push_diagnostic(
         &mut self,
         diagnostic: Transferred<Diagnostic>,
