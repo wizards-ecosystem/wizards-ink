@@ -9,12 +9,12 @@ use windows_sys::Win32::Foundation::{
     GENERIC_READ, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    BY_HANDLE_FILE_INFORMATION, CreateFileW, FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    CreateFileW, FILE_ATTRIBUTE_DEVICE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_ATTRIBUTE_TAG_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_ID_BOTH_DIR_INFO, FILE_NAME_NORMALIZED, FILE_SHARE_DELETE, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FileIdBothDirectoryInfo, FileIdBothDirectoryRestartInfo, GetFileAttributesW,
-    GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
-    INVALID_FILE_ATTRIBUTES, OPEN_EXISTING,
+    FILE_SHARE_WRITE, FileAttributeTagInfo, FileIdBothDirectoryInfo,
+    FileIdBothDirectoryRestartInfo, GetFileAttributesW, GetFileInformationByHandleEx,
+    GetFinalPathNameByHandleW, INVALID_FILE_ATTRIBUTES, OPEN_EXISTING,
 };
 
 use crate::compiler_control::{CompilerError, CompilerRequest, CompilerUsage};
@@ -28,6 +28,9 @@ const WORD_BYTES: usize = size_of::<u64>();
 const NAME_OFFSET: usize = offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
 const NAME_LENGTH_OFFSET: usize = offset_of!(FILE_ID_BOTH_DIR_INFO, FileNameLength);
 const ATTRIBUTES_OFFSET: usize = offset_of!(FILE_ID_BOTH_DIR_INFO, FileAttributes);
+// A directory record keeps a reparse point's tag in its extended attribute size.
+const REPARSE_TAG_OFFSET: usize = offset_of!(FILE_ID_BOTH_DIR_INFO, EaSize);
+const REPARSE_TAG_NAME_SURROGATE: u32 = 0x2000_0000;
 
 struct Scratch {
     words: Vec<u64>,
@@ -240,12 +243,27 @@ pub(in crate::project) fn inspect_path(
     if let Some(error) = error {
         return Err(EntryError::Io(error));
     }
-    Ok(kind_from_attributes(attributes))
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return inspect_handle(
+            request,
+            path,
+            FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        );
+    }
+    Ok(kind_from_attributes(attributes, 0))
 }
 
 pub(in crate::project) fn inspect_path_follow(
     request: &CompilerRequest,
     path: &Path,
+) -> Result<PathKind, EntryError> {
+    inspect_handle(request, path, FILE_FLAG_BACKUP_SEMANTICS)
+}
+
+fn inspect_handle(
+    request: &CompilerRequest,
+    path: &Path,
+    flags: u32,
 ) -> Result<PathKind, EntryError> {
     let wide = wide_path(request, path)?;
     request.work(2)?;
@@ -258,7 +276,7 @@ pub(in crate::project) fn inspect_path_follow(
             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
             std::ptr::null(),
             OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
+            flags,
             std::ptr::null_mut(),
         )
     };
@@ -269,8 +287,7 @@ pub(in crate::project) fn inspect_path_follow(
     }
     // SAFETY: `CreateFileW` returned a fresh valid owned handle.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
-    let information = file_information(request, &file)?;
-    Ok(kind_from_attributes(information.dwFileAttributes))
+    handle_kind(request, &file)
 }
 
 pub(in crate::project) fn open_directory_nofollow(
@@ -314,8 +331,7 @@ pub(in crate::project) fn open_file_nofollow(
         FILE_FLAG_OPEN_REPARSE_POINT,
         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
     )?;
-    let information = file_information(request, &file)?;
-    if kind_from_attributes(information.dwFileAttributes) != PathKind::Regular {
+    if handle_kind(request, &file)? != PathKind::Regular {
         return Err(EntryError::Io(std::io::ErrorKind::InvalidInput.into()));
     }
     Ok(cap_std::fs::File::from_std(file))
@@ -325,8 +341,7 @@ pub(in crate::project) fn file_is_regular(
     request: &CompilerRequest,
     file: &cap_std::fs::File,
 ) -> Result<bool, EntryError> {
-    let information = file_information(request, file)?;
-    Ok(kind_from_attributes(information.dwFileAttributes) == PathKind::Regular)
+    Ok(handle_kind(request, file)? == PathKind::Regular)
 }
 
 pub(in crate::project) fn canonical_file_path(
@@ -463,8 +478,10 @@ fn wide_path(request: &CompilerRequest, path: &Path) -> Result<Vec<u16>, Compile
     Ok(wide)
 }
 
-fn kind_from_attributes(attributes: u32) -> PathKind {
-    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+fn kind_from_attributes(attributes: u32, reparse_tag: u32) -> PathKind {
+    if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        && reparse_tag & REPARSE_TAG_NAME_SURROGATE != 0
+    {
         PathKind::Symlink
     } else if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
         PathKind::Directory
@@ -475,21 +492,30 @@ fn kind_from_attributes(attributes: u32) -> PathKind {
     }
 }
 
-fn file_information(
+fn handle_kind(
     request: &CompilerRequest,
     file: &(impl AsRawHandle + ?Sized),
-) -> Result<BY_HANDLE_FILE_INFORMATION, EntryError> {
-    let mut information = BY_HANDLE_FILE_INFORMATION::default();
+) -> Result<PathKind, EntryError> {
+    let mut information = FILE_ATTRIBUTE_TAG_INFO::default();
     request.work(1)?;
     // SAFETY: the handle remains borrowed and `information` is writable for its full size.
-    let succeeded =
-        unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut information) };
+    let succeeded = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileAttributeTagInfo,
+            (&raw mut information).cast(),
+            size_of::<FILE_ATTRIBUTE_TAG_INFO>() as u32,
+        )
+    };
     let error = (succeeded == 0).then(std::io::Error::last_os_error);
     request.poll()?;
     if let Some(error) = error {
         return Err(EntryError::Io(error));
     }
-    Ok(information)
+    Ok(kind_from_attributes(
+        information.FileAttributes,
+        information.ReparseTag,
+    ))
 }
 
 fn open_directory(
@@ -498,8 +524,7 @@ fn open_directory(
     flags: u32,
 ) -> Result<cap_std::fs::Dir, EntryError> {
     let file = open_native(request, path, flags, FILE_SHARE_READ | FILE_SHARE_WRITE)?;
-    let information = file_information(request, &file)?;
-    if kind_from_attributes(information.dwFileAttributes) != PathKind::Directory {
+    if handle_kind(request, &file)? != PathKind::Directory {
         return Err(EntryError::Io(std::io::ErrorKind::NotADirectory.into()));
     }
     Ok(cap_std::fs::Dir::from_std_file(file))
@@ -639,18 +664,18 @@ fn parse_discovery_batch(
     invalid_candidates: &mut InvalidCandidates,
     visit: &mut dyn FnMut(DiscoveryEntry) -> Result<(), CompilerError>,
 ) -> Result<(), EntryError> {
-    for_each_record(request, bytes, |name, attributes| {
-        if is_dot_name(name) || attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+    for_each_record(request, bytes, |name, kind| {
+        if is_dot_name(name) {
             return Ok(());
         }
-        if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+        if kind == PathKind::Directory {
             let decoded = decoded_name(request, name)?;
             if !decoded.valid {
                 return Err(invalid_data());
             }
             let path = materialize_path(request, base, name, decoded.utf8_bytes)?;
             visit(DiscoveryEntry::Directory(path))?;
-        } else if attributes & FILE_ATTRIBUTE_DEVICE == 0 && is_source_name(name) {
+        } else if kind == PathKind::Regular && is_source_name(name) {
             let decoded = decoded_name(request, name)?;
             if decoded.valid {
                 let path = materialize_path(request, base, name, decoded.utf8_bytes)?;
@@ -699,7 +724,7 @@ fn reject_invalid_candidates(
 fn for_each_record(
     request: &CompilerRequest,
     bytes: &[u8],
-    mut visit: impl FnMut(&[u8], u32) -> Result<(), EntryError>,
+    mut visit: impl FnMut(&[u8], PathKind) -> Result<(), EntryError>,
 ) -> Result<(), EntryError> {
     let mut offset = 0usize;
     loop {
@@ -710,6 +735,7 @@ fn for_each_record(
         }
         let next = read_u32(bytes, offset).ok_or_else(invalid_data)? as usize;
         let attributes = read_u32(bytes, offset + ATTRIBUTES_OFFSET).ok_or_else(invalid_data)?;
+        let reparse_tag = read_u32(bytes, offset + REPARSE_TAG_OFFSET).ok_or_else(invalid_data)?;
         let name_bytes =
             read_u32(bytes, offset + NAME_LENGTH_OFFSET).ok_or_else(invalid_data)? as usize;
         if !name_bytes.is_multiple_of(size_of::<u16>()) {
@@ -734,7 +760,10 @@ fn for_each_record(
             Some(next_offset)
         };
         request.work(u64::try_from(name_bytes).map_err(|_| overflow(request))?)?;
-        visit(&bytes[header_end..record_end], attributes)?;
+        visit(
+            &bytes[header_end..record_end],
+            kind_from_attributes(attributes, reparse_tag),
+        )?;
 
         let Some(next_offset) = next_offset else {
             return Ok(());

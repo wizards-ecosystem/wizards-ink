@@ -715,3 +715,27 @@ fn callback_error_stops_before_a_later_record() {
         Err(EntryError::Compiler(CompilerError::Invalidated))
     ));
 }
+
+#[test]
+fn only_a_name_surrogate_reparse_tag_is_a_link() {
+    const SYMLINK: u32 = 0xA000_000C;
+    const MOUNT_POINT: u32 = 0xA000_0003;
+    const CLOUD: u32 = 0x9000_001A;
+    const DEDUP: u32 = 0x8000_0013;
+    for tag in [SYMLINK, MOUNT_POINT] {
+        assert_eq!(
+            kind_from_attributes(FILE_ATTRIBUTE_REPARSE_POINT, tag),
+            PathKind::Symlink
+        );
+    }
+    for tag in [CLOUD, DEDUP] {
+        assert_eq!(
+            kind_from_attributes(FILE_ATTRIBUTE_REPARSE_POINT, tag),
+            PathKind::Regular
+        );
+        assert_eq!(
+            kind_from_attributes(FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY, tag),
+            PathKind::Directory
+        );
+    }
+}

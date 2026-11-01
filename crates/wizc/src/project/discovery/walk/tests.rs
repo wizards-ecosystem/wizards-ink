@@ -336,3 +336,64 @@ fn a_fifo_behind_a_source_name_is_refused_without_waiting_for_a_writer() {
     assert_eq!(load.code, "not-regular-file");
     assert!(!regular);
 }
+
+#[cfg(windows)]
+fn set_reparse_tag(path: &Path, tag: u32) {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+
+    const FSCTL_SET_REPARSE_POINT: u32 = 0x0009_00A4;
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .unwrap();
+    let mut buffer = Vec::new();
+    buffer.extend_from_slice(&tag.to_le_bytes());
+    buffer.extend_from_slice(&8_u16.to_le_bytes());
+    buffer.extend_from_slice(&[0; 2]);
+    buffer.extend_from_slice(&[0x5a; 16]);
+    buffer.extend_from_slice(&[0; 8]);
+    let mut returned = 0;
+    // SAFETY: the handle remains borrowed and `buffer` is readable for its full length.
+    let succeeded = unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            FSCTL_SET_REPARSE_POINT,
+            buffer.as_ptr().cast(),
+            buffer.len() as u32,
+            std::ptr::null_mut(),
+            0,
+            &raw mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    assert_ne!(succeeded, 0, "{}", std::io::Error::last_os_error());
+}
+
+#[cfg(windows)]
+#[test]
+fn a_reparse_point_that_names_nothing_else_is_a_source() {
+    let fixture = Fixture::new("reparse-tag");
+    let placeholder = fixture.path.join("placeholder.wzi");
+    fs::write(&placeholder, "kept").unwrap();
+    set_reparse_tag(&placeholder, 0x0000_0099);
+
+    let request = CompilerRequest::new(CompilerProfile::default());
+    assert_eq!(
+        access::inspect_path(&request, &placeholder).unwrap(),
+        access::PathKind::Regular
+    );
+    let sources =
+        discover_format_sources_with_request(&request, std::slice::from_ref(&fixture.path))
+            .unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].file.as_ref().unwrap().text, "kept");
+    sources.retire_with_request(&request).unwrap();
+    request.try_publish().unwrap();
+}
