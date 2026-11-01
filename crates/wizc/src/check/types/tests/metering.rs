@@ -8,6 +8,7 @@ use std::cell::{Cell, RefCell};
 
 use crate::check::types::materialize::{Controlled, PrepaidWorkspace, Producer};
 use crate::check::types::*;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 pub(super) struct Names;
@@ -30,16 +31,9 @@ impl TypeNames for Names {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum AdmissionStop {
-    Cancel,
-    Error,
-    Panic,
-}
-
 pub(super) struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     admissions: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     polls: Cell<usize>,
@@ -47,7 +41,7 @@ pub(super) struct AdmissionBudget {
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -96,12 +90,12 @@ impl Budget for AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Panic => panic!("retirement admission {target}"),
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
 }
@@ -109,13 +103,13 @@ impl Budget for AdmissionBudget {
 pub(super) struct StorageStopBudget {
     control: CompilerControl,
     storage: u64,
-    stop: AdmissionStop,
+    stop: InjectedStop,
     admissions: Cell<usize>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl StorageStopBudget {
-    fn new(storage: u64, stop: AdmissionStop) -> Self {
+    fn new(storage: u64, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             storage,
@@ -134,12 +128,12 @@ impl Budget for StorageStopBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match self.stop {
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Panic => panic!("storage admission {}", self.storage),
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Panic => panic!("storage admission {}", self.storage),
         }
     }
 
@@ -165,14 +159,14 @@ impl Budget for StorageStopBudget {
 pub(super) struct PollStopBudget {
     control: CompilerControl,
     target: usize,
-    stop: AdmissionStop,
+    stop: InjectedStop,
     polls: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl PollStopBudget {
-    fn new(target: usize, stop: AdmissionStop) -> Self {
+    fn new(target: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -203,12 +197,12 @@ impl Budget for PollStopBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match self.stop {
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 assert!(self.control.cancel_handle().cancel());
                 self.control.poll()
             }
-            AdmissionStop::Panic => panic!("poll {poll}"),
+            InjectedStop::Panic => panic!("poll {poll}"),
         }
     }
 

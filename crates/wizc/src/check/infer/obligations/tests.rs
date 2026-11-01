@@ -10,15 +10,9 @@ use crate::check::infer::CheckerInput;
 use crate::check::infer::probes::ProbeViability;
 use crate::check::infer::resources::TableStorage;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerProfile, CompilerUsage};
 use crate::diagnostics::Applicability;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum AdmissionBoundary {
@@ -28,7 +22,7 @@ enum AdmissionBoundary {
 
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Cell<Option<(AdmissionBoundary, AdmissionStop)>>,
+    target: Cell<Option<(AdmissionBoundary, InjectedStop)>>,
     admissions: RefCell<Vec<u64>>,
     polls: Cell<usize>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
@@ -45,7 +39,7 @@ impl AdmissionBudget {
         }
     }
 
-    fn arm(&self, boundary: AdmissionBoundary, stop: AdmissionStop) {
+    fn arm(&self, boundary: AdmissionBoundary, stop: InjectedStop) {
         self.target.set(Some((boundary, stop)));
     }
 
@@ -58,12 +52,12 @@ impl AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 assert!(self.control.cancel_handle().cancel());
                 self.control.poll()
             }
-            AdmissionStop::Panic => panic!("obligation stop at {boundary:?}"),
+            InjectedStop::Panic => panic!("obligation stop at {boundary:?}"),
         }
     }
 }
@@ -188,9 +182,9 @@ fn bound_obligation_admission_stops_leave_the_target_empty_and_usage_frozen() {
         ),
     ] {
         for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let budget = AdmissionBudget::new();
             let ty = crate::check::infer::materialize::int_type(&budget).unwrap();
@@ -208,13 +202,13 @@ fn bound_obligation_admission_stops_leave_the_target_empty_and_usage_frozen() {
                 )
             };
             match stop {
-                AdmissionStop::Error => {
+                InjectedStop::Error => {
                     assert_eq!(run(), Err(CompilerError::Invalidated));
                 }
-                AdmissionStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert_eq!(run(), Err(CompilerError::Cancelled));
                 }
-                AdmissionStop::Panic => {
+                InjectedStop::Panic => {
                     assert!(catch_unwind(AssertUnwindSafe(run)).is_err());
                 }
             }

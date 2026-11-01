@@ -9,6 +9,7 @@ use crate::check::effects::walker::WalkInputs;
 use crate::check::effects::{EffectAnalysis, SlotEffects};
 use crate::check::world::Builtin;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
 struct Fixture {
@@ -52,17 +53,10 @@ impl Fixture {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct FaultBudget {
     control: CompilerControl,
-    admission_target: Cell<Option<(usize, Stop)>>,
-    poll_target: Cell<Option<(usize, Stop)>>,
+    admission_target: Cell<Option<(usize, InjectedStop)>>,
+    poll_target: Cell<Option<(usize, InjectedStop)>>,
     admissions: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     polls: Cell<usize>,
@@ -82,12 +76,12 @@ impl FaultBudget {
         }
     }
 
-    fn stop_at_admission(&self, offset: usize, stop: Stop) {
+    fn stop_at_admission(&self, offset: usize, stop: InjectedStop) {
         self.admission_target
             .set(Some((self.admissions.get() + offset, stop)));
     }
 
-    fn stop_at_poll(&self, offset: usize, stop: Stop) {
+    fn stop_at_poll(&self, offset: usize, stop: InjectedStop) {
         self.poll_target
             .set(Some((self.polls.get() + offset, stop)));
     }
@@ -99,15 +93,15 @@ impl FaultBudget {
         );
     }
 
-    fn stop(&self, stop: Stop, at: &str) -> Result<(), CompilerError> {
+    fn stop(&self, stop: InjectedStop, at: &str) -> Result<(), CompilerError> {
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            Stop::Panic => panic!("{at}"),
+            InjectedStop::Panic => panic!("{at}"),
         }
     }
 }
@@ -183,21 +177,21 @@ fn found_with(world: &World, paths: &[&str]) -> FnEffects {
     found
 }
 
-fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: Stop) {
+fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: InjectedStop) {
     match stop {
-        Stop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
-        Stop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
-        Stop::Panic => unreachable!("panic is caught at its boundary"),
+        InjectedStop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => unreachable!("panic is caught at its boundary"),
     }
 }
 
 fn assert_stopped_call<T>(
     budget: &FaultBudget,
-    stop: Stop,
+    stop: InjectedStop,
     call: impl FnOnce() -> Result<T, CompilerError>,
 ) {
     match stop {
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(call)).is_err()),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(call)).is_err()),
         _ => assert_error_or_cancel(call(), stop),
     }
     budget.assert_stopped();
@@ -358,7 +352,11 @@ fn forbidden_name_admission_stops_leave_no_uncovered_owner() {
     ] {
         let found = found_with(&world, paths);
         for target in 1..=owners {
-            for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for stop in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = FaultBudget::new();
                 budget.stop_at_admission(target, stop);
                 assert_stopped_call(&budget, stop, || forbidden_names(&budget, &world, &found));
@@ -369,7 +367,11 @@ fn forbidden_name_admission_stops_leave_no_uncovered_owner() {
 
 #[test]
 fn report_scratch_final_polls_discard_prepaid_owners_without_more_work() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = FaultBudget::new();
         budget.stop_at_poll(6, stop);
         assert_stopped_call(&budget, stop, || {
@@ -421,7 +423,11 @@ fn escape_reporting_publishes_only_after_its_last_owner_and_final_poll() {
         success.control.cancel_handle().cancel();
         drop(outcome);
 
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = FaultBudget::new();
             let mut walker = fixture.walker(&budget).unwrap();
             budget.stop_at_admission(operation_admissions.len(), stop);
@@ -476,7 +482,11 @@ fn deterministic_forbidden_names_publish_only_after_every_member_is_covered() {
 
     let found = found_with(&fixture.world, &["random", "time"]);
     for owner in 1..=3 {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = FaultBudget::new();
             let mut walker = fixture.walker(&budget).unwrap();
             budget.stop_at_admission(owner, stop);
@@ -574,7 +584,11 @@ fn retiring_text_and_names_is_charged_and_stops_when_cancelled() {
 
 #[test]
 fn name_retirement_observes_every_final_poll_exit() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = FaultBudget::new();
         budget.stop_at_poll(1, stop);
         assert_stopped_call(&budget, stop, || retire_names(&budget, vec!["io", "fs"]));

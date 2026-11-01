@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::{EnumId, StructId};
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 struct Entry {
@@ -13,16 +14,9 @@ struct Entry {
     effects: Vec<String>,
 }
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     admissions: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     polls: Cell<usize>,
@@ -30,7 +24,7 @@ struct AdmissionBudget {
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -79,12 +73,12 @@ impl Budget for AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 assert!(self.control.cancel_handle().cancel());
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("retirement admission {target}"),
+            InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
 }
@@ -227,9 +221,9 @@ fn every_hole_fit_shell_admission_preserves_abnormal_stops() {
     let allowed = Vec::new();
     for target in 1..=4 {
         for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let run = || {
@@ -237,13 +231,13 @@ fn every_hole_fit_shell_admission_preserves_abnormal_stops() {
                 fits.finish_in(&budget)
             };
             match stop {
-                AdmissionStop::Error => {
+                InjectedStop::Error => {
                     assert!(matches!(run(), Err(CompilerError::Invalidated)))
                 }
-                AdmissionStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(matches!(run(), Err(CompilerError::Cancelled)))
                 }
-                AdmissionStop::Panic => {
+                InjectedStop::Panic => {
                     assert!(catch_unwind(AssertUnwindSafe(run)).is_err())
                 }
             }
@@ -258,21 +252,21 @@ fn every_hole_fit_shell_admission_preserves_abnormal_stops() {
             assert_eq!(
                 budget.polls.get(),
                 match stop {
-                    AdmissionStop::Cancel => target,
-                    AdmissionStop::Error | AdmissionStop::Panic => target - 1,
+                    InjectedStop::Cancel => target,
+                    InjectedStop::Error | InjectedStop::Panic => target - 1,
                 }
             );
             match stop {
-                AdmissionStop::Error => {
+                InjectedStop::Error => {
                     assert_eq!(
                         budget.control.stop_reason(),
                         Some(CompilerError::Invalidated)
                     )
                 }
-                AdmissionStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled))
                 }
-                AdmissionStop::Panic => assert_eq!(budget.control.stop_reason(), None),
+                InjectedStop::Panic => assert_eq!(budget.control.stop_reason(), None),
             }
             assert_eq!(budget.control.usage(), expected_usage);
         }
@@ -334,20 +328,20 @@ fn typed_choice_and_collection_carriers_have_exact_transfer_boundaries() {
 #[test]
 fn choice_owner_admissions_stop_before_choice_construction() {
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new(Some((1, stop)));
         let run = || PrepaidChoice::exact(&Controlled(&budget), 7, "x");
         match stop {
-            AdmissionStop::Error => {
+            InjectedStop::Error => {
                 assert!(matches!(run(), Err(CompilerError::Invalidated)))
             }
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert!(matches!(run(), Err(CompilerError::Cancelled)))
             }
-            AdmissionStop::Panic => {
+            InjectedStop::Panic => {
                 assert!(catch_unwind(AssertUnwindSafe(run)).is_err())
             }
         }
@@ -355,7 +349,7 @@ fn choice_owner_admissions_stop_before_choice_construction() {
         budget.assert_unit_admissions(1);
         assert_eq!(
             budget.polls.get(),
-            1 + usize::from(matches!(stop, AdmissionStop::Cancel))
+            1 + usize::from(matches!(stop, InjectedStop::Cancel))
         );
         let expected = CompilerUsage {
             work: 3,
@@ -483,30 +477,30 @@ fn shape_frames_admit_before_insertion_and_retire_at_exact_boundaries() {
 
     for target in 2..=3 {
         for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let meter = Controlled(&budget);
             let mut frames = ShapeFrames::new_for(&meter).unwrap();
             let mut run = || frames.push(&meter, &candidate, &expected);
             match stop {
-                AdmissionStop::Error => {
+                InjectedStop::Error => {
                     assert!(matches!(run(), Err(CompilerError::Invalidated)))
                 }
-                AdmissionStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(matches!(run(), Err(CompilerError::Cancelled)))
                 }
-                AdmissionStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+                InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
             }
             assert!(frames.values.is_empty());
             budget.assert_unit_admissions(target);
             assert_eq!(
                 budget.polls.get(),
                 match stop {
-                    AdmissionStop::Cancel => target,
-                    AdmissionStop::Error | AdmissionStop::Panic => target - 1,
+                    InjectedStop::Cancel => target,
+                    InjectedStop::Error | InjectedStop::Panic => target - 1,
                 }
             );
             let expected = CompilerUsage {

@@ -3,20 +3,14 @@ use super::*;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-
-#[derive(Clone, Copy)]
-enum PollStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct StopAtPoll {
     control: CompilerControl,
     polls: Cell<usize>,
     stop_at: Option<usize>,
-    stop: PollStop,
+    stop: InjectedStop,
 }
 
 impl StopAtPoll {
@@ -25,11 +19,11 @@ impl StopAtPoll {
             control: CompilerControl::new(CompilerProfile::default()),
             polls: Cell::new(0),
             stop_at: None,
-            stop: PollStop::Error,
+            stop: InjectedStop::Error,
         }
     }
 
-    fn stopping(stop_at: usize, stop: PollStop) -> Self {
+    fn stopping(stop_at: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             polls: Cell::new(0),
@@ -49,13 +43,13 @@ impl Budget for StopAtPoll {
         self.polls.set(poll);
         if self.stop_at == Some(poll) {
             match self.stop {
-                PollStop::Error => {
+                InjectedStop::Error => {
                     return Err(self.control.stop_error(CompilerError::Invalidated));
                 }
-                PollStop::Cancel => {
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                 }
-                PollStop::Panic => panic!("injected exhaustiveness poll panic"),
+                InjectedStop::Panic => panic!("injected exhaustiveness poll panic"),
             }
         }
         self.control.poll()
@@ -372,14 +366,18 @@ fn every_owner_poll_handles_error_cancellation_and_panic_through_retirement() {
         let polls = counting.polls.get();
         assert!(polls > 20, "{name} did not reach its owner boundaries");
 
-        for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             for poll in 1..=polls {
                 let budget = StopAtPoll::stopping(poll, stop);
                 let result = catch_unwind(AssertUnwindSafe(|| run(&budget)));
                 match (stop, result) {
-                    (PollStop::Error, Ok(Err(CompilerError::Invalidated))) => {}
-                    (PollStop::Cancel, Ok(Err(CompilerError::Cancelled))) => {}
-                    (PollStop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated))) => {}
+                    (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled))) => {}
+                    (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected {name} owner-boundary outcome at poll {poll}"),
                 }
             }

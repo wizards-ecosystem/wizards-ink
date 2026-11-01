@@ -7,6 +7,7 @@ use std::rc::Rc;
 use crate::check::traits::TraitSet;
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{Builtin, EnumInfo, StructInfo};
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
 
@@ -36,13 +37,6 @@ impl Budget for CancelAt {
 }
 
 #[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-#[derive(Clone, Copy)]
 enum PopBoundary {
     Admission,
     AdmissionPoll,
@@ -52,13 +46,13 @@ enum PopBoundary {
 struct PopBudget {
     control: CompilerControl,
     boundary: PopBoundary,
-    stop: AdmissionStop,
+    stop: InjectedStop,
     admissions: Cell<usize>,
     polls: Cell<usize>,
 }
 
 impl PopBudget {
-    fn new(boundary: PopBoundary, stop: AdmissionStop) -> Self {
+    fn new(boundary: PopBoundary, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             boundary,
@@ -70,12 +64,12 @@ impl PopBudget {
 
     fn stop_at_poll(&self) -> Result<(), CompilerError> {
         match self.stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            AdmissionStop::Panic => panic!("prepaid option poll"),
+            InjectedStop::Panic => panic!("prepaid option poll"),
         }
     }
 }
@@ -113,12 +107,12 @@ impl Budget for PopBudget {
             return Ok(());
         }
         match self.stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("prepaid option admission"),
+            InjectedStop::Panic => panic!("prepaid option admission"),
         }
     }
 }
@@ -133,14 +127,14 @@ impl Drop for PopProbe {
 
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -189,12 +183,12 @@ impl Budget for AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("retirement admission {target}"),
+            InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
 }
@@ -624,9 +618,9 @@ fn prepaid_pop_preserves_the_sequence_at_every_abnormal_boundary() {
             PopBoundary::FinalPoll,
         ] {
             for stop in [
-                AdmissionStop::Error,
-                AdmissionStop::Cancel,
-                AdmissionStop::Panic,
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
             ] {
                 let drops = Rc::new(Cell::new(0));
                 let value = occupied.then(|| PopProbe(Rc::clone(&drops)));
@@ -636,13 +630,13 @@ fn prepaid_pop_preserves_the_sequence_at_every_abnormal_boundary() {
                     catch_unwind(AssertUnwindSafe(|| sequence.pop_for(&Controlled(&budget))));
 
                 match stop {
-                    AdmissionStop::Error => {
+                    InjectedStop::Error => {
                         assert!(matches!(result.unwrap(), Err(CompilerError::Invalidated)));
                     }
-                    AdmissionStop::Cancel => {
+                    InjectedStop::Cancel => {
                         assert!(matches!(result.unwrap(), Err(CompilerError::Cancelled)));
                     }
-                    AdmissionStop::Panic => assert!(result.is_err()),
+                    InjectedStop::Panic => assert!(result.is_err()),
                 }
                 assert_eq!(sequence.len(), usize::from(occupied));
                 assert_eq!(drops.get(), 0);
@@ -658,7 +652,7 @@ fn prepaid_pop_preserves_the_sequence_at_every_abnormal_boundary() {
                 assert_eq!(
                     budget.polls.get(),
                     match (boundary, stop) {
-                        (PopBoundary::Admission, AdmissionStop::Error | AdmissionStop::Panic) => 0,
+                        (PopBoundary::Admission, InjectedStop::Error | InjectedStop::Panic) => 0,
                         (PopBoundary::Admission | PopBoundary::AdmissionPoll, _) => 1,
                         (PopBoundary::FinalPoll, _) => 2,
                     }
@@ -680,19 +674,19 @@ fn every_cleanup_owner_is_admitted_before_failure_cancellation_and_panic() {
     assert_eq!(success.admitted.borrow().as_slice(), vec![1; ADMISSIONS]);
 
     for target in 1..=ADMISSIONS {
-        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let result = world.cleanup_fns_in(&budget, &ty);
             match stop {
-                AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
-                AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
-                AdmissionStop::Panic => unreachable!(),
+                InjectedStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+                InjectedStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+                InjectedStop::Panic => unreachable!(),
             }
             budget.assert_stopped_without_cleanup_charge(target);
             assert_eq!(ty, before);
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let result = catch_unwind(AssertUnwindSafe(|| world.cleanup_fns_in(&budget, &ty)));
         assert!(result.is_err());
         budget.assert_stopped_without_cleanup_charge(target);
@@ -710,18 +704,18 @@ fn every_carriable_path_owner_is_admitted_before_failure_cancellation_and_panic(
     assert_eq!(success.admitted.borrow().as_slice(), vec![1; ADMISSIONS]);
 
     for target in 1..=ADMISSIONS {
-        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let result = world.carriable_effects_in(&budget);
             match stop {
-                AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
-                AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
-                AdmissionStop::Panic => unreachable!(),
+                InjectedStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+                InjectedStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+                InjectedStop::Panic => unreachable!(),
             }
             budget.assert_stopped_without_cleanup_charge(target);
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let result = catch_unwind(AssertUnwindSafe(|| world.carriable_effects_in(&budget)));
         assert!(result.is_err());
         budget.assert_stopped_without_cleanup_charge(target);

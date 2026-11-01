@@ -4,24 +4,18 @@ use std::cell::Cell;
 
 use crate::check::definitions::{InferenceArchive, InferenceCounters};
 use crate::check::transaction::retire::Retirement;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct Stops {
     control: CompilerControl,
     counts: [Cell<usize>; 3],
-    target: Option<(usize, usize, Stop)>,
+    target: Option<(usize, usize, InjectedStop)>,
     stopped: Cell<Option<CompilerUsage>>,
 }
 
 impl Stops {
-    fn new(target: Option<(usize, usize, Stop)>) -> Self {
+    fn new(target: Option<(usize, usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             counts: [const { Cell::new(0) }; 3],
@@ -41,12 +35,12 @@ impl Stops {
         }
         self.stopped.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            Stop::Panic => panic!("injected frozen-body retirement stop"),
+            InjectedStop::Panic => panic!("injected frozen-body retirement stop"),
         }
     }
 }
@@ -124,14 +118,18 @@ fn abnormal(exercise: impl Fn(&dyn Budget) -> Result<(), CompilerError>) {
     exercise(&trace).unwrap();
     for kind in 0..3 {
         for index in 1..=trace.counts[kind].get() {
-            for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for stop in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = Stops::new(Some((kind, index, stop)));
                 let result =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
                 match (stop, result) {
-                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                    | (Stop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected body retirement boundary {kind}/{index}"),
                 }
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());

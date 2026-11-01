@@ -3,6 +3,7 @@ use super::*;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
 
@@ -27,23 +28,16 @@ impl Budget for CancelOnDiagnostic {
     }
 }
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -92,26 +86,26 @@ impl Budget for AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("name-check admission {target}"),
+            InjectedStop::Panic => panic!("name-check admission {target}"),
         }
     }
 }
 
 struct DiagnosticAppendStop {
     control: CompilerControl,
-    stop: AdmissionStop,
+    stop: InjectedStop,
     diagnostic_admitted: Cell<bool>,
     stopped: Cell<bool>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl DiagnosticAppendStop {
-    fn new(stop: AdmissionStop) -> Self {
+    fn new(stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             stop,
@@ -146,12 +140,12 @@ impl Budget for DiagnosticAppendStop {
         self.stopped.set(true);
         self.usage_at_stop.set(Some(self.control.usage()));
         match self.stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("diagnostic append reservation"),
+            InjectedStop::Panic => panic!("diagnostic append reservation"),
         }
     }
 
@@ -625,19 +619,19 @@ fn module_name_outputs_admit_each_owner_before_every_abnormal_exit() {
     diagnostics.finish_in(&success, Ok(())).unwrap();
 
     for target in 1..=ADMISSIONS.len() {
-        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let result = check_module(&budget, &module);
             match stop {
-                AdmissionStop::Error => assert_error(result, CompilerError::Invalidated),
-                AdmissionStop::Cancel => assert_error(result, CompilerError::Cancelled),
-                AdmissionStop::Panic => unreachable!(),
+                InjectedStop::Error => assert_error(result, CompilerError::Invalidated),
+                InjectedStop::Cancel => assert_error(result, CompilerError::Cancelled),
+                InjectedStop::Panic => unreachable!(),
             }
             budget.assert_no_cleanup_charge(target);
             assert_eq!(module.items.len(), 1);
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let result = catch_unwind(AssertUnwindSafe(|| check_module(&budget, &module)));
         assert!(result.is_err());
         budget.assert_no_cleanup_charge(target);
@@ -649,18 +643,18 @@ fn module_name_outputs_admit_each_owner_before_every_abnormal_exit() {
 fn populated_diagnostic_append_stops_need_no_post_hoc_cleanup_work() {
     let mut module = ast::Module::default();
     module.items.push(constant("A", 0));
-    for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+    for stop in [InjectedStop::Error, InjectedStop::Cancel] {
         let budget = DiagnosticAppendStop::new(stop);
         let result = check_module(&budget, &module);
         match stop {
-            AdmissionStop::Error => assert_error(result, CompilerError::Invalidated),
-            AdmissionStop::Cancel => assert_error(result, CompilerError::Cancelled),
-            AdmissionStop::Panic => unreachable!(),
+            InjectedStop::Error => assert_error(result, CompilerError::Invalidated),
+            InjectedStop::Cancel => assert_error(result, CompilerError::Cancelled),
+            InjectedStop::Panic => unreachable!(),
         }
         budget.assert_no_cleanup_charge();
     }
 
-    let budget = DiagnosticAppendStop::new(AdmissionStop::Panic);
+    let budget = DiagnosticAppendStop::new(InjectedStop::Panic);
     let result = catch_unwind(AssertUnwindSafe(|| check_module(&budget, &module)));
     assert!(result.is_err());
     budget.assert_no_cleanup_charge();

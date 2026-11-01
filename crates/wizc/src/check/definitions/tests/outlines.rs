@@ -241,14 +241,18 @@ fn semantic_outline_growth_stops_before_every_unadmitted_owner() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
             match (kind, result) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected outline outcome at admission={admission}, index={index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());

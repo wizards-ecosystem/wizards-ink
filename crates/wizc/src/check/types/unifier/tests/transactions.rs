@@ -33,7 +33,11 @@ fn probe_preserves_an_open_transaction_on_success_mismatch_and_abnormal_exit() {
         assert!(polls > 0);
 
         for target in lifecycle_targets(admissions.len(), polls) {
-            for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for stop in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let unifier = open_transaction_probe_unifier();
                 let before = snapshot(&unifier);
                 let budget = StopBudget::new(Some((target, stop)));
@@ -85,7 +89,11 @@ fn compatibility_terminal_preserves_nonbinding_open_state_and_caller_storage() {
         let polls = success.polls.get();
 
         for target in lifecycle_targets(admissions.len(), polls) {
-            for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for stop in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = StopBudget::new(Some((target, stop)));
                 let mut unifier = open_transaction_probe_unifier();
                 let before = snapshot(&unifier);

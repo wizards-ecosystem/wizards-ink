@@ -6,49 +6,20 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::ast::{Arg, BinOp, ConstDef, Expr, ExprId, ExprKind, Item, Name, StrPart, UnOp};
 use crate::check::types::ModuleId;
 use crate::check::world::ValueDef;
+use crate::compiler_control::materialize::doubles::CancelAtBudget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
 
-struct CancelAfter {
-    control: CompilerControl,
-    work: u64,
-}
-
-impl Budget for CancelAfter {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
-
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Cancel,
-    Error,
-    Panic,
-}
-
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -87,12 +58,12 @@ impl Budget for AdmissionBudget {
             return Ok(());
         }
         match stop {
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Panic => panic!("retirement admission {target}"),
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
 }
@@ -538,24 +509,24 @@ fn every_owner_is_admitted_before_failure_cancellation_or_panic() {
     assert_eq!(diagnostic_oracle.usage().work, 4);
 
     for target in 1..=12 {
-        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let mut table = ModuleTables::default();
             let result = checked(&budget, &world, &module, &mut table);
             match stop {
-                AdmissionStop::Error => {
+                InjectedStop::Error => {
                     assert!(matches!(result, Err(CompilerError::Invalidated)))
                 }
-                AdmissionStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(matches!(result, Err(CompilerError::Cancelled)))
                 }
-                AdmissionStop::Panic => unreachable!(),
+                InjectedStop::Panic => unreachable!(),
             }
             assert_eq!(budget.seen.get(), target);
             assert_eq!(table.diagnostics.len(), if target == 12 { 1 } else { 0 });
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let mut table = ModuleTables::default();
         let result = catch_unwind(AssertUnwindSafe(|| {
             checked(&budget, &world, &module, &mut table)
@@ -578,7 +549,7 @@ fn cancellation_keeps_graph_unpublished_and_stop_cleanup_nonrejecting() {
         Err(CompilerError::Cancelled)
     ));
     assert_eq!(initial.usage(), CompilerUsage::default());
-    let late = CancelAfter {
+    let late = CancelAtBudget {
         control: limited(17, 64),
         work: 17,
     };

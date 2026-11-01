@@ -6,17 +6,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::check::traits::Trait;
 use crate::check::world::builtins::Builtin;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
     LOGICAL_SLOT_BYTES,
 };
-
-#[derive(Clone, Copy, Debug)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum StopAt {
@@ -26,7 +20,7 @@ enum StopAt {
 
 struct StopBudget {
     control: CompilerControl,
-    target: Option<(StopAt, Stop)>,
+    target: Option<(StopAt, InjectedStop)>,
     admissions: Cell<usize>,
     polls: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
@@ -34,7 +28,7 @@ struct StopBudget {
 }
 
 impl StopBudget {
-    fn new(target: Option<(StopAt, Stop)>) -> Self {
+    fn new(target: Option<(StopAt, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -54,12 +48,12 @@ impl StopBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            Stop::Panic => panic!("injected receiver viability stop"),
+            InjectedStop::Panic => panic!("injected receiver viability stop"),
         }
     }
 }
@@ -191,11 +185,11 @@ fn lifecycle_targets(admissions: usize, polls: usize) -> Vec<StopAt> {
 
 fn assert_stopped(
     budget: &StopBudget,
-    stop: Stop,
+    stop: InjectedStop,
     run: impl FnOnce() -> std::result::Result<ReceiverViability, CompilerError>,
 ) {
     match stop {
-        Stop::Error => {
+        InjectedStop::Error => {
             let result = run();
             assert_eq!(
                 result,
@@ -204,7 +198,7 @@ fn assert_stopped(
                 budget.target
             );
         }
-        Stop::Cancel => {
+        InjectedStop::Cancel => {
             let result = run();
             assert_eq!(
                 result,
@@ -213,7 +207,7 @@ fn assert_stopped(
                 budget.target
             );
         }
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
     }
     assert_eq!(
         budget.control.usage(),
@@ -223,13 +217,13 @@ fn assert_stopped(
 
 fn assert_unit_stopped(
     budget: &StopBudget,
-    stop: Stop,
+    stop: InjectedStop,
     run: impl FnOnce() -> std::result::Result<(), CompilerError>,
 ) {
     match stop {
-        Stop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-        Stop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+        InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
     }
     assert_eq!(
         budget.control.usage(),
@@ -361,7 +355,11 @@ fn builtin_bounds_own_every_construction_and_retirement_abnormal_exit() {
     assert_eq!(trace.control.usage().storage, 672);
 
     for target in lifecycle_targets(10, 23) {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let world = World::new();
             let budget = StopBudget::new(Some((target, stop)));
             assert_unit_stopped(&budget, stop, || {
@@ -479,7 +477,11 @@ fn candidate_tiers_and_function_buffer_own_every_composition_stop() {
         ),
     ] {
         for target in lifecycle_targets(admissions, polls) {
-            for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for stop in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = StopBudget::new(Some((target, stop)));
                 assert_unit_stopped(&budget, stop, || compose(&budget));
             }
@@ -744,7 +746,11 @@ fn receiver_viability_owns_every_outcome_admission_and_poll_abnormal_exit() {
         let targets = lifecycle_targets(trace.admissions.get(), trace.polls.get());
 
         for target in targets {
-            for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for stop in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let world = World::new();
                 let budget = StopBudget::new(Some((target, stop)));
                 assert_stopped(&budget, stop, || run_receiver_case(&world, &budget, case));

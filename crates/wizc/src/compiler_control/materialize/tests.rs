@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -73,16 +74,9 @@ impl Drop for DropOwner {
     }
 }
 
-#[derive(Clone, Copy)]
-enum RetirementStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct RetirementPollBudget {
     control: CompilerControl,
-    stop: RetirementStop,
+    stop: InjectedStop,
     target: usize,
     polls: Cell<usize>,
 }
@@ -97,13 +91,13 @@ impl Budget for RetirementPollBudget {
         self.polls.set(poll);
         if poll == self.target {
             match self.stop {
-                RetirementStop::Error => {
+                InjectedStop::Error => {
                     return Err(self.control.stop_error(CompilerError::Invalidated));
                 }
-                RetirementStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(self.control.cancel_handle().cancel());
                 }
-                RetirementStop::Panic => panic!("collection retirement poll"),
+                InjectedStop::Panic => panic!("collection retirement poll"),
             }
         }
         self.control.poll()
@@ -554,9 +548,9 @@ fn shared_prepaid_push_publishes_only_after_exact_shell_and_slot_admission() {
 #[test]
 fn post_materialization_poll_stops_do_not_publish_owned_text() {
     for stop in [
-        RetirementStop::Error,
-        RetirementStop::Cancel,
-        RetirementStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = RetirementPollBudget {
             control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
@@ -567,9 +561,9 @@ fn post_materialization_poll_stops_do_not_publish_owned_text() {
         let run = || copy_owned_text(&budget, "x");
 
         match stop {
-            RetirementStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            RetirementStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            RetirementStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
         }
         assert_eq!(budget.polls.get(), 1);
         assert_eq!(
@@ -785,9 +779,9 @@ fn admitted_collection_core_refuses_one_under_before_the_next_element() {
 #[test]
 fn admitted_collection_core_propagates_abnormal_final_polls() {
     for stop in [
-        RetirementStop::Error,
-        RetirementStop::Cancel,
-        RetirementStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = RetirementPollBudget {
             control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
@@ -809,9 +803,9 @@ fn admitted_collection_core_propagates_abnormal_final_polls() {
         };
 
         match stop {
-            RetirementStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            RetirementStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            RetirementStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
         }
         assert_eq!(visited.get(), 2);
         assert_eq!(budget.polls.get(), 1);
@@ -825,7 +819,7 @@ fn finish_collection_polls_before_starting_retirement() {
     let visited = Cell::new(0);
     let budget = RetirementPollBudget {
         control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
-        stop: RetirementStop::Error,
+        stop: InjectedStop::Error,
         target: 1,
         polls: Cell::new(0),
     };
@@ -876,9 +870,9 @@ fn collection_retirement_refuses_an_element_before_its_callback() {
 #[test]
 fn callback_stops_drop_the_current_and_unvisited_elements_once() {
     for stop in [
-        RetirementStop::Error,
-        RetirementStop::Cancel,
-        RetirementStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let drops = Rc::new(RefCell::new(Vec::new()));
         let visited = RefCell::new(Vec::new());
@@ -892,20 +886,20 @@ fn callback_stops_drop_the_current_and_unvisited_elements_once() {
                 |meter, owner| {
                     visited.borrow_mut().push(owner.index);
                     match stop {
-                        RetirementStop::Error => Err(meter.stop_error(CompilerError::Invalidated)),
-                        RetirementStop::Cancel => {
+                        InjectedStop::Error => Err(meter.stop_error(CompilerError::Invalidated)),
+                        InjectedStop::Cancel => {
                             assert!(budget.cancel_handle().cancel());
                             meter.poll()
                         }
-                        RetirementStop::Panic => panic!("collection element retirement"),
+                        InjectedStop::Panic => panic!("collection element retirement"),
                     }
                 },
             )
         };
         match stop {
-            RetirementStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            RetirementStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            RetirementStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
         }
         assert_eq!(&*visited.borrow(), &[0]);
         assert_each_owner_dropped_once(&drops);
@@ -915,9 +909,9 @@ fn callback_stops_drop_the_current_and_unvisited_elements_once() {
 #[test]
 fn final_retirement_poll_stops_drop_every_element_once() {
     for stop in [
-        RetirementStop::Error,
-        RetirementStop::Cancel,
-        RetirementStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let drops = Rc::new(RefCell::new(Vec::new()));
         let visited = RefCell::new(Vec::new());
@@ -934,9 +928,9 @@ fn final_retirement_poll_stops_drop_every_element_once() {
             })
         };
         match stop {
-            RetirementStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            RetirementStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            RetirementStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
         }
         assert_eq!(&*visited.borrow(), &[0, 1, 2]);
         assert_each_owner_dropped_once(&drops);

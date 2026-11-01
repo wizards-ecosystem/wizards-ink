@@ -10,11 +10,16 @@ use std::time::Duration;
 use crate::check::types::ModuleId;
 use crate::check::types::materialize::{Controlled, Ordinary, ordinary};
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };
 
-const STOPS: [Stop; 3] = [Stop::Error, Stop::Cancel, Stop::Panic];
+const STOPS: [InjectedStop; 3] = [
+    InjectedStop::Error,
+    InjectedStop::Cancel,
+    InjectedStop::Panic,
+];
 
 /// How long a hit may take before it counts as waiting behind a solve.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -22,23 +27,16 @@ const PATIENCE: Duration = Duration::from_secs(30);
 /// How long a hit that never answers is given before it is reported.
 const SHORT: Duration = Duration::from_millis(250);
 
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, Stop)>,
+    target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, Stop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -88,12 +86,12 @@ impl Budget for AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(CompilerError::Invalidated),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            Stop::Panic => panic!("trait table admission {target}"),
+            InjectedStop::Panic => panic!("trait table admission {target}"),
         }
     }
 }
@@ -101,13 +99,13 @@ impl Budget for AdmissionBudget {
 struct PollBudget {
     control: CompilerControl,
     target: usize,
-    stop: Stop,
+    stop: InjectedStop,
     seen: Cell<usize>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl PollBudget {
-    fn new(target: usize, stop: Stop) -> Self {
+    fn new(target: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -137,11 +135,11 @@ impl Budget for PollBudget {
         if seen == self.target {
             self.usage_at_stop.set(Some(self.control.usage()));
             match self.stop {
-                Stop::Error => return Err(CompilerError::Invalidated),
-                Stop::Cancel => {
+                InjectedStop::Error => return Err(CompilerError::Invalidated),
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                 }
-                Stop::Panic => panic!("trait table poll {seen}"),
+                InjectedStop::Panic => panic!("trait table poll {seen}"),
             }
         }
         self.control.poll()
@@ -316,11 +314,11 @@ fn assert_exact(
     }
 }
 
-fn assert_stop<T>(stop: Stop, run: impl FnOnce() -> Result<T, CompilerError>) {
+fn assert_stop<T>(stop: InjectedStop, run: impl FnOnce() -> Result<T, CompilerError>) {
     match stop {
-        Stop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        Stop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
     }
 }
 
@@ -528,7 +526,7 @@ fn immutable_retirement_snapshot_preserves_published_tables_at_every_stop() {
             assert_eq!(cache.entries(), 1);
         }
     }
-    let count = PollBudget::new(usize::MAX, Stop::Error);
+    let count = PollBudget::new(usize::MAX, InjectedStop::Error);
     cache.prepare_drop(&Controlled(&count)).unwrap();
     for stop in STOPS {
         for target in 1..=count.seen.get() {
@@ -920,7 +918,7 @@ fn won_and_lost_publication_poll_before_lock_commit_and_disposal() {
 fn hit_and_miss_have_a_final_poll_after_the_solved_wrapper_exists() {
     for hit in [false, true] {
         let world = empty_world();
-        let count = PollBudget::new(usize::MAX, Stop::Error);
+        let count = PollBudget::new(usize::MAX, InjectedStop::Error);
         let cache = settled();
         if hit {
             let warm = ordinary(cache.solve(&world, Trait::Show, ModuleId(u32::MAX), &Ordinary));

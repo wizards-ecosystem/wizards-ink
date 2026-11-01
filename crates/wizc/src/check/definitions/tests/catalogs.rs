@@ -230,15 +230,19 @@ fn request_evaluation_growth_and_retirement_have_exact_and_abnormal_boundaries()
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 evaluate_request_owners(&budget, &checked, &catalog, &previous)
             }));
             match (kind, outcome) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("request evaluation failed at an unexpected boundary"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -291,15 +295,19 @@ fn shared_capture_and_constant_epoch_replacement_stop_before_every_unowned_fact(
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 capture_evaluation_transaction(&budget, &checked, &modules)
             }));
             match (kind, outcome) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("capture transaction failed at an unexpected boundary"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -366,7 +374,11 @@ fn request_mapping_restores_detached_storage_at_every_abnormal_boundary() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let mut retained = None;
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -378,9 +390,9 @@ fn request_mapping_restores_detached_storage_at_every_abnormal_boundary() {
                 Ok::<_, CompilerError>(())
             }));
             match (kind, result) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("mapping boundary admission={admission}, index={index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -746,14 +758,18 @@ fn initial_catalog_construction_capture_and_reuse_have_exact_abnormal_boundaries
             .map(|index| (true, index))
             .chain((1..=trace.polls.get()).map(|index| (false, index)))
         {
-            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for kind in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = Stops::new(Some((admission, index, kind)));
                 let outcome =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
                 match (kind, outcome) {
-                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                    | (Stop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected initial catalog owner exit {admission}/{index}"),
                 }
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -864,14 +880,18 @@ fn initial_catalog_request_replacements_preserve_versions_on_all_abnormal_exits(
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let outcome =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
             match (kind, outcome) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected replacement owner exit {admission}/{index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());

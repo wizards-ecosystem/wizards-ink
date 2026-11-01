@@ -10,15 +10,9 @@ use crate::check::types::ModuleId;
 use crate::check::world;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
-
-#[derive(Clone, Copy)]
-enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct PollBudget {
     control: CompilerControl,

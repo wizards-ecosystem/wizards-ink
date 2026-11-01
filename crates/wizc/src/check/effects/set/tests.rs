@@ -1,31 +1,8 @@
 use super::*;
 
 use crate::check::types::materialize::Controlled;
+use crate::compiler_control::materialize::doubles::CancelAtBudget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-
-struct CancelAt {
-    control: CompilerControl,
-    work: u64,
-}
-
-impl Budget for CancelAt {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
 
 struct CancelAtStorage {
     control: CompilerControl,
@@ -284,7 +261,7 @@ fn cancellation_before_access_or_at_final_union_admission_preserves_the_set() {
         Err(CompilerError::Cancelled)
     );
     assert_eq!(stopped.usage(), CompilerUsage::default());
-    let late = CancelAt {
+    let late = CancelAtBudget {
         control: limited(24, 224),
         work: 24,
     };

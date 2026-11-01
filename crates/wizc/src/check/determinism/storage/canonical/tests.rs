@@ -1,21 +1,15 @@
 use super::*;
 
 use std::cell::Cell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::determinism::storage::*;
 use crate::check::transaction::retire;
 use crate::check::types::ModuleId;
 use crate::check::world;
+use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::assert_stopped;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
-
-#[derive(Clone, Copy)]
-enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct PollBudget {
     control: CompilerControl,
@@ -190,14 +184,6 @@ fn populated_return_case(budget: &dyn Budget) -> (Workspace<'static>, ReturnStac
     workspace.return_frame_add(budget, frame, None).unwrap();
     let values = frame_values(&workspace, frame);
     (workspace, frame, values)
-}
-
-fn assert_stopped<R>(stop: InjectedStop, run: impl FnOnce() -> Result<R, CompilerError>) {
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
 }
 
 #[test]

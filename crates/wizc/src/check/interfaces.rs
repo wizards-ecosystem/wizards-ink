@@ -8,6 +8,7 @@ use crate::check::types::{ConformanceId, StructId, Ty};
 use crate::check::world::{Evidence, Head};
 use crate::check::{CallTarget, CaptureSource, Checked};
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerRequest, CompilerUsage,
 };
@@ -149,24 +150,17 @@ fn run(code: Int) -> Result<Int, AppError> {
 }
 ";
 
-#[derive(Clone, Copy)]
-pub(super) enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 /// Counts admissions and polls, and stops at one of them when armed.
 pub(super) struct StopBudget {
     pub(super) control: CompilerControl,
-    target: Option<(bool, usize, Stop)>,
+    target: Option<(bool, usize, InjectedStop)>,
     pub(super) admissions: Cell<usize>,
     pub(super) polls: Cell<usize>,
     pub(super) usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl StopBudget {
-    pub(super) fn new(target: Option<(bool, usize, Stop)>) -> Self {
+    pub(super) fn new(target: Option<(bool, usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -185,12 +179,12 @@ impl StopBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(CompilerError::Invalidated),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            Stop::Panic => panic!("injected stop in a bounded body's check"),
+            InjectedStop::Panic => panic!("injected stop in a bounded body's check"),
         }
     }
 }
@@ -1493,15 +1487,23 @@ fn a_bounded_body_check_stops_cleanly_at_every_admission_and_poll() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)));
     for (admission, index) in targets {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((admission, index, stop)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 check_wrap_body(&budget, &checked, &modules[0])
             }));
             match (stop, result) {
-                (Stop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
-                (Stop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
-                (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Invalidated)
+                }
+                (InjectedStop::Cancel, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Cancelled)
+                }
+                (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at {admission} {index}"),
             }
             assert_eq!(
@@ -1615,15 +1617,23 @@ fn a_converting_body_check_stops_cleanly_at_every_admission_and_poll() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)));
     for (admission, index) in targets {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((admission, index, stop)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 check_named_body(&budget, &checked, &modules[0], "run")
             }));
             match (stop, result) {
-                (Stop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
-                (Stop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
-                (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Invalidated)
+                }
+                (InjectedStop::Cancel, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Cancelled)
+                }
+                (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at {admission} {index}"),
             }
             assert_eq!(

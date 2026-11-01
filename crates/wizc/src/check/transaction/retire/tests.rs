@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 struct Owner {
@@ -72,22 +73,15 @@ impl Budget for ProbeBudget {
     }
 }
 
-#[derive(Clone, Copy)]
-enum PollStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct StopAtPollBudget {
     control: CompilerControl,
     stop_at: usize,
-    stop: PollStop,
+    stop: InjectedStop,
     polls: Cell<usize>,
 }
 
 impl StopAtPollBudget {
-    fn new(stop_at: usize, stop: PollStop) -> Self {
+    fn new(stop_at: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             stop_at,
@@ -107,12 +101,12 @@ impl Budget for StopAtPollBudget {
         self.polls.set(poll);
         if poll == self.stop_at {
             return match self.stop {
-                PollStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-                PollStop::Cancel => {
+                InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                     self.control.poll()
                 }
-                PollStop::Panic => panic!("injected publication panic"),
+                InjectedStop::Panic => panic!("injected publication panic"),
             };
         }
         self.control.poll()
@@ -250,7 +244,11 @@ fn remap_owns_cancellation_and_mapper_panic() {
 
 #[test]
 fn remap_final_poll_never_publishes_on_error_cancel_or_panic() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let dropped = Rc::new(Cell::new(false));
         let budget = StopAtPollBudget::new(3, stop);
         let source = Transferred(admit(&budget, 3, || Owner::new(Rc::clone(&dropped), 3)).unwrap());
@@ -264,20 +262,20 @@ fn remap_final_poll_never_publishes_on_error_cancel_or_panic() {
         }));
 
         match (stop, result) {
-            (PollStop::Error, Ok(result)) => {
+            (InjectedStop::Error, Ok(result)) => {
                 assert!(matches!(result, Err(CompilerError::Invalidated)));
             }
-            (PollStop::Cancel, Ok(result)) => {
+            (InjectedStop::Cancel, Ok(result)) => {
                 assert!(matches!(result, Err(CompilerError::Cancelled)));
             }
-            (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected remap publication outcome"),
         }
         assert!(mapped.get());
         assert!(dropped.get());
         assert_eq!(
             budget.polls.get(),
-            if matches!(stop, PollStop::Panic) {
+            if matches!(stop, InjectedStop::Panic) {
                 3
             } else {
                 4
@@ -534,7 +532,11 @@ fn transferred_vec_pop_retires_after_exact_preparation() {
 
 #[test]
 fn transferred_vec_pop_keeps_the_value_on_error_cancel_or_panic() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPollBudget::new(7, stop);
         let mut values = TransferredVec::new(&budget).unwrap();
         values
@@ -543,13 +545,13 @@ fn transferred_vec_pop_keeps_the_value_on_error_cancel_or_panic() {
         let result = catch_unwind(AssertUnwindSafe(|| values.pop_retired_scratch(&budget)));
 
         match (stop, result) {
-            (PollStop::Error, Ok(result)) => {
+            (InjectedStop::Error, Ok(result)) => {
                 assert!(matches!(result, Err(CompilerError::Invalidated)));
             }
-            (PollStop::Cancel, Ok(result)) => {
+            (InjectedStop::Cancel, Ok(result)) => {
                 assert!(matches!(result, Err(CompilerError::Cancelled)));
             }
-            (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected pop outcome"),
         }
         assert_eq!(values.as_slice(), [17]);
@@ -567,7 +569,11 @@ fn transferred_vec_pop_keeps_the_value_on_error_cancel_or_panic() {
 
 #[test]
 fn transferred_vec_final_poll_never_publishes_on_error_cancel_or_panic() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPollBudget::new(5, stop);
         let mut values = TransferredVec::new(&budget).unwrap();
         let result = catch_unwind(AssertUnwindSafe(|| {
@@ -575,20 +581,20 @@ fn transferred_vec_final_poll_never_publishes_on_error_cancel_or_panic() {
         }));
 
         match (stop, result) {
-            (PollStop::Error, Ok(result)) => {
+            (InjectedStop::Error, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Invalidated));
             }
-            (PollStop::Cancel, Ok(result)) => {
+            (InjectedStop::Cancel, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Cancelled));
             }
-            (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected publication outcome"),
         }
         assert!(values.values.as_mut().is_empty());
         assert_eq!(values.capacity, 0);
         assert_eq!(
             budget.polls.get(),
-            if matches!(stop, PollStop::Panic) {
+            if matches!(stop, InjectedStop::Panic) {
                 5
             } else {
                 6
@@ -607,7 +613,11 @@ fn transferred_vec_final_poll_never_publishes_on_error_cancel_or_panic() {
 
 #[test]
 fn transferred_vec_push_retires_its_carrier_when_slot_preparation_stops() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPollBudget::new(4, stop);
         let mut values = TransferredVec::new(&budget).unwrap();
         let value = prepare_transfer::<u32>(&budget)
@@ -617,20 +627,20 @@ fn transferred_vec_push_retires_its_carrier_when_slot_preparation_stops() {
         let result = catch_unwind(AssertUnwindSafe(|| values.push(&budget, value)));
 
         match (stop, result) {
-            (PollStop::Error, Ok(result)) => {
+            (InjectedStop::Error, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Invalidated));
             }
-            (PollStop::Cancel, Ok(result)) => {
+            (InjectedStop::Cancel, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Cancelled));
             }
-            (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected slot preparation outcome"),
         }
         assert!(values.values.as_mut().is_empty());
         assert_eq!(values.capacity, 0);
         assert_eq!(
             budget.polls.get(),
-            if matches!(stop, PollStop::Panic) {
+            if matches!(stop, InjectedStop::Panic) {
                 4
             } else {
                 5
@@ -807,17 +817,21 @@ fn optional_diagnostic_producer_has_exact_and_one_under_shell_accounting() {
 
 #[test]
 fn optional_diagnostic_final_poll_owns_error_cancel_and_panic() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPollBudget::new(2, stop);
         let result = catch_unwind(AssertUnwindSafe(|| admit_optional_none(&budget)));
         match (stop, result) {
-            (PollStop::Error, Ok(result)) => {
+            (InjectedStop::Error, Ok(result)) => {
                 assert!(matches!(result, Err(CompilerError::Invalidated)));
             }
-            (PollStop::Cancel, Ok(result)) => {
+            (InjectedStop::Cancel, Ok(result)) => {
                 assert!(matches!(result, Err(CompilerError::Cancelled)));
             }
-            (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected optional diagnostic outcome"),
         }
         assert_eq!(
@@ -830,7 +844,7 @@ fn optional_diagnostic_final_poll_owns_error_cancel_and_panic() {
         );
         assert_eq!(
             budget.polls.get(),
-            if matches!(stop, PollStop::Panic) {
+            if matches!(stop, InjectedStop::Panic) {
                 2
             } else {
                 3

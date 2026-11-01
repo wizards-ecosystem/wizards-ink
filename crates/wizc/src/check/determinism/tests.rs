@@ -16,6 +16,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::ast::StmtKind;
 use crate::check::Checked;
 use crate::check::types::BuiltinId;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::diagnostics::Severity;
 use crate::project::ModuleData;
@@ -89,13 +90,6 @@ impl Fixture {
             .iter()
             .all(|storage| storage.diagnostic_capacity() == 0)
     }
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
 }
 
 pub(super) struct PollBudget {

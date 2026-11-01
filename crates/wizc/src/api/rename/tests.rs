@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::api::RetireWithRequest;
 use crate::ast;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
 use super::edits::{
@@ -19,16 +20,9 @@ use super::retirement::{
 
 const REQUIREMENT: &str = "interface Describe {\n    fn describe(value: Self) -> String\n}\n\nstruct Point {\n    x: Int\n}\n\nstruct Label {\n    text: String\n}\n\nconform Point to Describe {\n    fn describe(point: Point) -> String {\n        \"point\"\n    }\n}\n\nconform Label to Describe {\n    fn describe(label: Label) -> String {\n        label.text\n    }\n}\n\nfn twice<T: Describe>(value: T) -> String {\n    value.describe()\n}\n\nfn show() -> String {\n    let label = Label(text: \"a\")\n    \"{Point(x: 1).describe()} {describe(label)}\"\n}\n";
 
-#[derive(Clone, Copy, Debug)]
-enum InsertionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct InsertionBudget {
     control: CompilerControl,
-    stop: InsertionStop,
+    stop: InjectedStop,
     target: usize,
     polls: Cell<usize>,
 }
@@ -43,13 +37,13 @@ impl Budget for InsertionBudget {
         self.polls.set(poll);
         if poll == self.target {
             match self.stop {
-                InsertionStop::Error => {
+                InjectedStop::Error => {
                     return Err(self.control.stop_error(CompilerError::Invalidated));
                 }
-                InsertionStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(self.control.cancel_handle().cancel());
                 }
-                InsertionStop::Panic => panic!("injected rename insertion panic"),
+                InjectedStop::Panic => panic!("injected rename insertion panic"),
             }
         }
         self.control.poll()
@@ -67,7 +61,7 @@ impl Budget for InsertionBudget {
 struct DeclarationBoundary {
     control: CompilerControl,
     calls: Cell<usize>,
-    stop: Option<(usize, InsertionStop)>,
+    stop: Option<(usize, InjectedStop)>,
 }
 
 impl DeclarationBoundary {
@@ -78,13 +72,13 @@ impl DeclarationBoundary {
             && call == target
         {
             match stop {
-                InsertionStop::Error => {
+                InjectedStop::Error => {
                     return Err(self.control.stop_error(CompilerError::Invalidated));
                 }
-                InsertionStop::Cancel => {
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                 }
-                InsertionStop::Panic => panic!("declaration index boundary"),
+                InjectedStop::Panic => panic!("declaration index boundary"),
             }
         }
         self.control.poll()
@@ -811,9 +805,9 @@ fn text_owners_cover_every_insertion_exit_after_construction() {
         [(2, true, (2, 4)), (2, false, (6, 36)), (3, false, (7, 100))]
     {
         for stop in [
-            InsertionStop::Error,
-            InsertionStop::Cancel,
-            InsertionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let budget = InsertionBudget {
                 control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
@@ -831,13 +825,13 @@ fn text_owners_cover_every_insertion_exit_after_construction() {
                 insert_replacement(&budget, &mut values, &mut capacity, value)
             };
             match stop {
-                InsertionStop::Error => {
+                InjectedStop::Error => {
                     assert_eq!(run(), Err(CompilerError::Invalidated));
                 }
-                InsertionStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert_eq!(run(), Err(CompilerError::Cancelled));
                 }
-                InsertionStop::Panic => {
+                InjectedStop::Panic => {
                     assert!(catch_unwind(AssertUnwindSafe(run)).is_err());
                 }
             }
@@ -1306,9 +1300,9 @@ fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
     }
     for target in 1..=measured.calls.get() {
         for stop in [
-            InsertionStop::Error,
-            InsertionStop::Cancel,
-            InsertionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let meter = DeclarationBoundary {
                 control: CompilerControl::new(CompilerProfile::default()),
@@ -1316,7 +1310,7 @@ fn declaration_index_owns_partial_construction_and_retirement_on_every_exit() {
                 stop: Some((target, stop)),
             };
             let result = catch_unwind(AssertUnwindSafe(|| run(&meter)));
-            if matches!(stop, InsertionStop::Panic) {
+            if matches!(stop, InjectedStop::Panic) {
                 assert!(result.is_err(), "target {target}");
             } else {
                 assert!(result.unwrap().is_err(), "target {target}");

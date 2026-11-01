@@ -9,6 +9,7 @@ use super::*;
 
 use crate::check::{ModuleTables, infer, types::FnId, world::STD_MODULES};
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
     LOGICAL_SLOT_BYTES,
@@ -42,25 +43,18 @@ pub(super) const SOURCES: &[&str] = &[
     ),
 ];
 
-#[derive(Clone, Copy)]
-pub(super) enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 pub(super) struct Stops {
     control: CompilerControl,
-    target: Option<(bool, usize, Stop)>,
+    target: Option<(bool, usize, InjectedStop)>,
     admissions: std::cell::Cell<usize>,
     polls: std::cell::Cell<usize>,
     stopped: std::cell::Cell<Option<CompilerUsage>>,
     charges: std::cell::Cell<usize>,
-    charge_target: Option<(usize, Stop)>,
+    charge_target: Option<(usize, InjectedStop)>,
 }
 
 impl Stops {
-    fn new(target: Option<(bool, usize, Stop)>) -> Self {
+    fn new(target: Option<(bool, usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -72,7 +66,7 @@ impl Stops {
         }
     }
 
-    fn new_charge(index: usize, kind: Stop) -> Self {
+    fn new_charge(index: usize, kind: InjectedStop) -> Self {
         Self {
             charge_target: Some((index, kind)),
             ..Self::new(None)
@@ -89,15 +83,15 @@ impl Stops {
         self.failure(kind)
     }
 
-    fn failure(&self, kind: Stop) -> Result<(), CompilerError> {
+    fn failure(&self, kind: InjectedStop) -> Result<(), CompilerError> {
         self.stopped.set(Some(self.control.usage()));
         match kind {
-            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            Stop::Panic => panic!("injected body-result stop"),
+            InjectedStop::Panic => panic!("injected body-result stop"),
         }
     }
 }

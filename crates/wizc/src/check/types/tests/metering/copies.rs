@@ -1,5 +1,7 @@
 use super::*;
 
+use crate::compiler_control::materialize::doubles::CancelAtBudget;
+
 #[test]
 fn copy_admits_the_exact_owned_type_formula() {
     for (ty, owners) in [
@@ -32,13 +34,13 @@ fn every_owned_type_admission_is_safe_on_failure_cancellation_and_panic() {
     let ty = Ty::Map(Box::new(Ty::Int), Box::new(Ty::Int));
     const OWNERS: usize = 10;
     for target in 1..=OWNERS {
-        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let result = ty.copy_in(&budget);
             match stop {
-                AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
-                AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
-                AdmissionStop::Panic => unreachable!(),
+                InjectedStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+                InjectedStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+                InjectedStop::Panic => unreachable!(),
             }
             assert_eq!(budget.admissions.get(), target);
             assert_eq!(
@@ -47,7 +49,7 @@ fn every_owned_type_admission_is_safe_on_failure_cancellation_and_panic() {
             );
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ty.copy_in(&budget)));
         assert!(result.is_err());
         assert_eq!(budget.admissions.get(), target);
@@ -192,16 +194,16 @@ fn scalar_retirement_preserves_source_at_charge_and_poll_abnormal_exits() {
     ] {
         let original = source.clone();
         for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let charged = StorageStopBudget::new(0, stop);
             let run = || source.retirement_work_in(&charged);
             match stop {
-                AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-                AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-                AdmissionStop::Panic => {
+                InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+                InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+                InjectedStop::Panic => {
                     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
                 }
             }
@@ -213,9 +215,9 @@ fn scalar_retirement_preserves_source_at_charge_and_poll_abnormal_exits() {
             let polled = PollStopBudget::new(1, stop);
             let run = || source.retirement_work_in(&polled);
             match stop {
-                AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-                AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-                AdmissionStop::Panic => {
+                InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+                InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+                InjectedStop::Panic => {
                     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
                 }
             }
@@ -263,34 +265,7 @@ fn variable_rewriting_uses_the_shared_walk_and_retains_callback_failures() {
 
 #[test]
 fn rebuild_polls_leaf_and_replacement_before_disarming_cleanup() {
-    struct CancelAtWork {
-        control: CompilerControl,
-        work: u64,
-    }
-
-    impl Budget for CancelAtWork {
-        fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-            self.control.charge(usage)?;
-            if self.control.usage().work == self.work {
-                self.control.cancel_handle().cancel();
-            }
-            Ok(())
-        }
-
-        fn poll(&self) -> Result<(), CompilerError> {
-            self.control.poll()
-        }
-
-        fn stop_error(&self, error: CompilerError) -> CompilerError {
-            self.control.stop_error(error)
-        }
-
-        fn overflow_error(&self) -> CompilerError {
-            self.control.overflow_error()
-        }
-    }
-
-    let leaf = CancelAtWork {
+    let leaf = CancelAtBudget {
         control: control(2, 64),
         work: 2,
     };
@@ -304,7 +279,7 @@ fn rebuild_polls_leaf_and_replacement_before_disarming_cleanup() {
         }
     );
 
-    let replacement = CancelAtWork {
+    let replacement = CancelAtBudget {
         control: control(2, 64),
         work: 2,
     };
@@ -360,7 +335,7 @@ fn copy_charges_nodes_frames_vector_slots_and_box_ownership() {
 fn workspace_growth_and_box_materialization_stop_without_post_hoc_cleanup() {
     let list = Ty::List(Box::new(Ty::Int));
     for (storage, work) in [(448, 9), (456, 14)] {
-        let budget = StorageStopBudget::new(storage, AdmissionStop::Cancel);
+        let budget = StorageStopBudget::new(storage, InjectedStop::Cancel);
         assert_eq!(list.copy_in(&budget), Err(CompilerError::Cancelled));
         let usage = CompilerUsage {
             work,

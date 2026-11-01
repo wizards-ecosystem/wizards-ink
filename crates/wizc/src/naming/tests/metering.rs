@@ -1,25 +1,19 @@
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::naming::*;
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<AdmissionStop>,
+    target: Option<InjectedStop>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<AdmissionStop>) -> Self {
+    fn new(target: Option<InjectedStop>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -61,26 +55,26 @@ impl Budget for AdmissionBudget {
         };
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("canonical output admission"),
+            InjectedStop::Panic => panic!("canonical output admission"),
         }
     }
 }
 
 struct PopulatedOutputStop {
     control: CompilerControl,
-    stop: AdmissionStop,
+    stop: InjectedStop,
     populated: Cell<bool>,
     stopped: Cell<bool>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl PopulatedOutputStop {
-    fn new(stop: AdmissionStop) -> Self {
+    fn new(stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             stop,
@@ -113,12 +107,12 @@ impl Budget for PopulatedOutputStop {
         self.stopped.set(true);
         self.usage_at_stop.set(Some(self.control.usage()));
         match self.stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("populated canonical output"),
+            InjectedStop::Panic => panic!("populated canonical output"),
         }
     }
 
@@ -287,19 +281,19 @@ fn canonical_output_is_admitted_before_every_exit_and_retired_on_none() {
     );
     assert!(early_none.admitted.borrow().is_empty());
 
-    for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+    for stop in [InjectedStop::Error, InjectedStop::Cancel] {
         let budget = AdmissionBudget::new(Some(stop));
         let result = canonicalize_in(&budget, "A", NameClass::Snake);
         match stop {
-            AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => unreachable!(),
+            InjectedStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => unreachable!(),
         }
         assert_eq!(budget.admitted.borrow().as_slice(), &[1]);
         budget.assert_no_cleanup_charge();
     }
 
-    let budget = AdmissionBudget::new(Some(AdmissionStop::Panic));
+    let budget = AdmissionBudget::new(Some(InjectedStop::Panic));
     let result = catch_unwind(AssertUnwindSafe(|| {
         canonicalize_in(&budget, "A", NameClass::Snake)
     }));
@@ -310,18 +304,18 @@ fn canonical_output_is_admitted_before_every_exit_and_retired_on_none() {
 
 #[test]
 fn populated_output_stops_need_no_post_hoc_cleanup_work() {
-    for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+    for stop in [InjectedStop::Error, InjectedStop::Cancel] {
         let budget = PopulatedOutputStop::new(stop);
         let result = canonicalize_in(&budget, "A", NameClass::Snake);
         match stop {
-            AdmissionStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => unreachable!(),
+            InjectedStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => unreachable!(),
         }
         budget.assert_no_cleanup_charge();
     }
 
-    let budget = PopulatedOutputStop::new(AdmissionStop::Panic);
+    let budget = PopulatedOutputStop::new(InjectedStop::Panic);
     let result = catch_unwind(AssertUnwindSafe(|| {
         canonicalize_in(&budget, "A", NameClass::Snake)
     }));

@@ -4,21 +4,15 @@ use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits};
 use crate::diagnostics::Applicability;
 
 const CHILD_PUBLICATION_POLL: usize = 6;
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Cancel,
-    Error,
-    Panic,
-}
-
 struct FinalPollBudget {
     control: CompilerControl,
-    stop: Cell<Option<AdmissionStop>>,
+    stop: Cell<Option<InjectedStop>>,
     polls: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
 }
@@ -33,7 +27,7 @@ impl FinalPollBudget {
         }
     }
 
-    fn stop_at_publication(&self, stop: AdmissionStop) {
+    fn stop_at_publication(&self, stop: InjectedStop) {
         self.polls.set(0);
         self.stop.set(Some(stop));
     }
@@ -52,12 +46,12 @@ impl Budget for FinalPollBudget {
         }
         match self.stop.get() {
             None => self.control.poll(),
-            Some(AdmissionStop::Cancel) => {
+            Some(InjectedStop::Cancel) => {
                 assert!(self.control.cancel_handle().cancel());
                 self.control.poll()
             }
-            Some(AdmissionStop::Error) => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Some(AdmissionStop::Panic) => panic!("child publication poll"),
+            Some(InjectedStop::Error) => Err(self.control.stop_error(CompilerError::Invalidated)),
+            Some(InjectedStop::Panic) => panic!("child publication poll"),
         }
     }
 
@@ -78,13 +72,13 @@ impl Budget for FinalPollBudget {
 
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
             target,
@@ -123,21 +117,21 @@ impl Budget for AdmissionBudget {
             return Ok(());
         }
         match stop {
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Panic => panic!("retirement admission {target}"),
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
 }
 
-fn assert_injected_stop(stop: AdmissionStop, run: impl FnOnce() -> Result<(), CompilerError>) {
+fn assert_injected_stop(stop: InjectedStop, run: impl FnOnce() -> Result<(), CompilerError>) {
     match stop {
-        AdmissionStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        AdmissionStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        AdmissionStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
     }
 }
 
@@ -585,23 +579,23 @@ fn nested_copy_admits_each_owner_before_every_abnormal_exit() {
     assert_eq!(success.admitted.borrow().as_slice(), &[4, 2, 1, 2, 2]);
 
     for target in 1..=5 {
-        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let result = copy(&budget, &original);
             match stop {
-                AdmissionStop::Error => {
+                InjectedStop::Error => {
                     assert!(matches!(result, Err(CompilerError::Invalidated)))
                 }
-                AdmissionStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(matches!(result, Err(CompilerError::Cancelled)))
                 }
-                AdmissionStop::Panic => unreachable!(),
+                InjectedStop::Panic => unreachable!(),
             }
             assert_eq!(budget.seen.get(), target);
             assert_eq!(original, nested_diagnostic());
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let result = catch_unwind(AssertUnwindSafe(|| copy(&budget, &original)));
         assert!(result.is_err());
         assert_eq!(budget.seen.get(), target);
@@ -625,9 +619,9 @@ fn lazy_message_panic_happens_only_after_the_base_owner_admission() {
 #[test]
 fn child_admission_stops_leave_existing_collections_unchanged() {
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new(Some((2, stop)));
         let mut edits = new_edits(&budget).unwrap();
@@ -642,11 +636,11 @@ fn child_admission_stops_leave_existing_collections_unchanged() {
             )
         };
         match stop {
-            AdmissionStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-            AdmissionStop::Error => {
+            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            InjectedStop::Error => {
                 assert!(matches!(run(), Err(CompilerError::Invalidated)))
             }
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert!(matches!(run(), Err(CompilerError::Cancelled)))
             }
         }
@@ -666,11 +660,11 @@ fn child_admission_stops_leave_existing_collections_unchanged() {
             )
         };
         match stop {
-            AdmissionStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-            AdmissionStop::Error => {
+            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            InjectedStop::Error => {
                 assert!(matches!(run(), Err(CompilerError::Invalidated)))
             }
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert!(matches!(run(), Err(CompilerError::Cancelled)))
             }
         }
@@ -692,11 +686,11 @@ fn child_admission_stops_leave_existing_collections_unchanged() {
             )
         };
         match stop {
-            AdmissionStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-            AdmissionStop::Error => {
+            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            InjectedStop::Error => {
                 assert!(matches!(run(), Err(CompilerError::Invalidated)))
             }
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert!(matches!(run(), Err(CompilerError::Cancelled)))
             }
         }
@@ -708,9 +702,9 @@ fn child_admission_stops_leave_existing_collections_unchanged() {
 #[test]
 fn final_poll_stops_leave_child_publication_atomic() {
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = FinalPollBudget::new();
         let mut edits = new_edits(&budget).unwrap();

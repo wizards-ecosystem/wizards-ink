@@ -3,20 +3,14 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use crate::check::escape::*;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::span::Span;
-
-#[derive(Clone, Copy)]
-enum ProducerStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct StopAtElementAdmission {
     control: CompilerControl,
     admissions: Cell<usize>,
-    stop: ProducerStop,
+    stop: InjectedStop,
 }
 
 impl Budget for StopAtElementAdmission {
@@ -41,13 +35,13 @@ impl Budget for StopAtElementAdmission {
         self.admissions.set(admission);
         if admission == 2 {
             match self.stop {
-                ProducerStop::Error => {
+                InjectedStop::Error => {
                     return Err(self.control.stop_error(CompilerError::Invalidated));
                 }
-                ProducerStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(self.control.cancel_handle().cancel());
                 }
-                ProducerStop::Panic => panic!("escape result element admission"),
+                InjectedStop::Panic => panic!("escape result element admission"),
             }
         }
         self.control.charge(CompilerUsage {
@@ -87,7 +81,7 @@ enum PendingStopTarget {
 struct PendingStopBudget {
     control: CompilerControl,
     target: Option<PendingStopTarget>,
-    stop: ProducerStop,
+    stop: InjectedStop,
     admissions: Cell<usize>,
     polls: Cell<usize>,
 }
@@ -97,13 +91,13 @@ impl PendingStopBudget {
         Self {
             control: CompilerControl::new(Default::default()),
             target: None,
-            stop: ProducerStop::Error,
+            stop: InjectedStop::Error,
             admissions: Cell::new(0),
             polls: Cell::new(0),
         }
     }
 
-    fn stopping(target: PendingStopTarget, stop: ProducerStop) -> Self {
+    fn stopping(target: PendingStopTarget, stop: InjectedStop) -> Self {
         Self {
             target: Some(target),
             stop,
@@ -113,12 +107,12 @@ impl PendingStopBudget {
 
     fn inject(&self) -> Result<(), CompilerError> {
         match self.stop {
-            ProducerStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            ProducerStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 assert!(self.control.cancel_handle().cancel());
                 self.control.poll()
             }
-            ProducerStop::Panic => panic!("injected escape pending stop"),
+            InjectedStop::Panic => panic!("injected escape pending stop"),
         }
     }
 }
@@ -152,7 +146,7 @@ impl Budget for PendingStopBudget {
             self.target,
             Some(PendingStopTarget::Admission(target)) if target == admission
         ) {
-            if matches!(self.stop, ProducerStop::Cancel) {
+            if matches!(self.stop, InjectedStop::Cancel) {
                 self.control.admit_retirement(work)?;
             }
             return self.inject();
@@ -215,15 +209,15 @@ fn pending_probe_run(
     pending.finish()
 }
 
-fn assert_pending_stop(stop: ProducerStop, result: std::thread::Result<Result<(), CompilerError>>) {
+fn assert_pending_stop(stop: InjectedStop, result: std::thread::Result<Result<(), CompilerError>>) {
     match (stop, result) {
-        (ProducerStop::Error, Ok(result)) => {
+        (InjectedStop::Error, Ok(result)) => {
             assert_eq!(result, Err(CompilerError::Invalidated));
         }
-        (ProducerStop::Cancel, Ok(result)) => {
+        (InjectedStop::Cancel, Ok(result)) => {
             assert_eq!(result, Err(CompilerError::Cancelled));
         }
-        (ProducerStop::Panic, Err(_)) => {}
+        (InjectedStop::Panic, Err(_)) => {}
         _ => panic!("unexpected escape pending outcome"),
     }
 }
@@ -449,9 +443,9 @@ fn nonescaping_result_elements_are_admitted_before_their_analysis() {
         conformance: None,
     };
     for stop in [
-        ProducerStop::Error,
-        ProducerStop::Cancel,
-        ProducerStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = StopAtElementAdmission {
             control: CompilerControl::new(Default::default()),
@@ -460,13 +454,13 @@ fn nonescaping_result_elements_are_admitted_before_their_analysis() {
         };
         let run = || nonescaping_params_in(&budget, &module, &def);
         match stop {
-            ProducerStop::Error => {
+            InjectedStop::Error => {
                 assert!(matches!(run(), Err(CompilerError::Invalidated)));
             }
-            ProducerStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert!(matches!(run(), Err(CompilerError::Cancelled)));
             }
-            ProducerStop::Panic => {
+            InjectedStop::Panic => {
                 assert!(catch_unwind(AssertUnwindSafe(run)).is_err());
             }
         }
@@ -489,9 +483,9 @@ fn pending_admits_every_owner_before_error_cancel_or_panic() {
 
     for target in 1..=success.admissions.get() {
         for stop in [
-            ProducerStop::Error,
-            ProducerStop::Cancel,
-            ProducerStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let budget = PendingStopBudget::stopping(PendingStopTarget::Admission(target), stop);
             let created = Cell::new(0);
@@ -524,9 +518,9 @@ fn pending_owns_every_post_creation_poll_stop() {
 
     for target in 1..=polls {
         for stop in [
-            ProducerStop::Error,
-            ProducerStop::Cancel,
-            ProducerStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let budget = PendingStopBudget::stopping(PendingStopTarget::Poll(target), stop);
             let created = Cell::new(0);

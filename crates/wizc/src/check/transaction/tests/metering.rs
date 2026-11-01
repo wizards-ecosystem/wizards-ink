@@ -5,22 +5,16 @@ use std::rc::Rc;
 
 use crate::check::transaction::retire::{Publication, Transferred, prepare_transfer};
 use crate::check::types::Ty;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 use super::super::*;
-
-#[derive(Clone, Copy)]
-enum SplitStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct SplitProbe {
     control: CompilerControl,
     polls: Cell<usize>,
     stop_at: usize,
-    stop: SplitStop,
+    stop: InjectedStop,
 }
 
 impl Budget for SplitProbe {
@@ -33,13 +27,13 @@ impl Budget for SplitProbe {
         self.polls.set(poll);
         if poll == self.stop_at {
             match self.stop {
-                SplitStop::Error => {
+                InjectedStop::Error => {
                     return Err(self.control.stop_error(CompilerError::AllocationFailed));
                 }
-                SplitStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(self.control.cancel_handle().cancel());
                 }
-                SplitStop::Panic => panic!("injected transferred-list split panic"),
+                InjectedStop::Panic => panic!("injected transferred-list split panic"),
             }
         }
         self.control.poll()
@@ -99,7 +93,7 @@ struct PublicationProbe {
     control: CompilerControl,
     armed: Cell<bool>,
     armed_polls: Cell<usize>,
-    stop: SplitStop,
+    stop: InjectedStop,
 }
 
 impl Budget for PublicationProbe {
@@ -113,13 +107,13 @@ impl Budget for PublicationProbe {
             self.armed_polls.set(poll);
             if poll == 1 {
                 match self.stop {
-                    SplitStop::Error => {
+                    InjectedStop::Error => {
                         return Err(self.control.stop_error(CompilerError::AllocationFailed));
                     }
-                    SplitStop::Cancel => {
+                    InjectedStop::Cancel => {
                         assert!(self.control.cancel_handle().cancel());
                     }
-                    SplitStop::Panic => panic!("injected journal publication panic"),
+                    InjectedStop::Panic => panic!("injected journal publication panic"),
                 }
             }
         }
@@ -138,7 +132,7 @@ impl Budget for PublicationProbe {
 struct JournalExtendProbe {
     control: CompilerControl,
     polls: Cell<usize>,
-    stop: SplitStop,
+    stop: InjectedStop,
 }
 
 impl Budget for JournalExtendProbe {
@@ -151,13 +145,13 @@ impl Budget for JournalExtendProbe {
         self.polls.set(poll);
         if poll == 14 {
             match self.stop {
-                SplitStop::Error => {
+                InjectedStop::Error => {
                     return Err(self.control.stop_error(CompilerError::AllocationFailed));
                 }
-                SplitStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(self.control.cancel_handle().cancel());
                 }
-                SplitStop::Panic => panic!("injected journal extend panic"),
+                InjectedStop::Panic => panic!("injected journal extend panic"),
             }
         }
         self.control.poll()
@@ -227,7 +221,7 @@ fn transferred_values(
     output.finish()
 }
 
-fn publication_probe(stop: SplitStop) -> PublicationProbe {
+fn publication_probe(stop: InjectedStop) -> PublicationProbe {
     PublicationProbe {
         control: CompilerControl::new(CompilerProfile::default()),
         armed: Cell::new(false),
@@ -284,7 +278,11 @@ fn transferred_list_batch_has_exact_and_one_under_bills() {
 #[test]
 fn transferred_list_batch_is_atomic_at_preparation_and_final_poll() {
     for (stop_at, stopped_usage) in [(11, usage(8, 320)), (12, usage(9, 320))] {
-        for stop in [SplitStop::Error, SplitStop::Cancel, SplitStop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = SplitProbe {
                 control: CompilerControl::new(CompilerProfile::default()),
                 polls: Cell::new(0),
@@ -306,18 +304,18 @@ fn transferred_list_batch_is_atomic_at_preparation_and_final_poll() {
             let mut merged = TransferredVec::new(&budget).unwrap();
             let result = catch_unwind(AssertUnwindSafe(|| merged.extend(&budget, values)));
             match (stop, result) {
-                (SplitStop::Error, Ok(Err(error))) => {
+                (InjectedStop::Error, Ok(Err(error))) => {
                     assert_eq!(error, CompilerError::AllocationFailed)
                 }
-                (SplitStop::Cancel, Ok(Err(error))) => {
+                (InjectedStop::Cancel, Ok(Err(error))) => {
                     assert_eq!(error, CompilerError::Cancelled)
                 }
-                (SplitStop::Panic, Err(_)) => {}
+                (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected transferred-list batch outcome"),
             }
             assert_eq!(
                 budget.polls.get(),
-                stop_at + usize::from(!matches!(stop, SplitStop::Panic))
+                stop_at + usize::from(!matches!(stop, InjectedStop::Panic))
             );
             assert_eq!(budget.control.usage(), stopped_usage);
             assert_eq!(merged.logical_capacity(), 0);
@@ -353,7 +351,11 @@ fn append_publication_has_exact_admission_and_one_under_refusals() {
 
 #[test]
 fn journal_push_final_poll_retires_the_owner_without_mutation() {
-    for stop in [SplitStop::Error, SplitStop::Cancel, SplitStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = publication_probe(stop);
         let dropped = Rc::new(Cell::new(false));
         let value = prepare_transfer::<PublicationOwner>(&budget)
@@ -372,17 +374,17 @@ fn journal_push_final_poll_retires_the_owner_without_mutation() {
         budget.armed.set(true);
         let result = catch_unwind(AssertUnwindSafe(|| prepared.publish_transferred(value)));
         match (stop, result) {
-            (SplitStop::Error, Ok(Err(error))) => {
+            (InjectedStop::Error, Ok(Err(error))) => {
                 assert_eq!(error, CompilerError::AllocationFailed)
             }
-            (SplitStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
-            (SplitStop::Panic, Err(_)) => {}
+            (InjectedStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected journal publication outcome"),
         }
         assert!(dropped.get());
         assert_eq!(
             budget.armed_polls.get(),
-            if matches!(stop, SplitStop::Panic) {
+            if matches!(stop, InjectedStop::Panic) {
                 1
             } else {
                 2
@@ -437,7 +439,11 @@ fn append_construction_error_is_atomic_and_keeps_a_sticky_cancellation() {
 
 #[test]
 fn journal_transferred_builder_error_cancel_or_panic_is_atomic() {
-    for stop in [SplitStop::Error, SplitStop::Cancel, SplitStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = CompilerControl::new(CompilerProfile::default());
         let dropped = Rc::new(Cell::new(false));
         let mut journal = Journal::new(Vec::<PublicationOwner>::new());
@@ -455,21 +461,21 @@ fn journal_transferred_builder_error_cancel_or_panic_is_atomic() {
                         dropped: Rc::clone(&dropped_in_builder),
                     })?;
                 match stop {
-                    SplitStop::Error => Err(CompilerError::AllocationFailed),
-                    SplitStop::Cancel => {
+                    InjectedStop::Error => Err(CompilerError::AllocationFailed),
+                    InjectedStop::Cancel => {
                         assert!(budget.cancel_handle().cancel());
                         Err(CompilerError::AllocationFailed)
                     }
-                    SplitStop::Panic => panic!("injected journal builder panic"),
+                    InjectedStop::Panic => panic!("injected journal builder panic"),
                 }
             })
         }));
         match (stop, result) {
-            (SplitStop::Error, Ok(Err(error))) => {
+            (InjectedStop::Error, Ok(Err(error))) => {
                 assert_eq!(error, CompilerError::AllocationFailed)
             }
-            (SplitStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
-            (SplitStop::Panic, Err(_)) => {}
+            (InjectedStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected journal builder outcome"),
         }
         assert!(dropped.get());
@@ -608,7 +614,11 @@ fn journal_extend_has_exact_pre_mutation_bills() {
 
 #[test]
 fn journal_extend_source_retirement_is_atomic_on_error_cancellation_and_panic() {
-    for stop in [SplitStop::Error, SplitStop::Cancel, SplitStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = JournalExtendProbe {
             control: CompilerControl::new(CompilerProfile::default()),
             polls: Cell::new(0),
@@ -641,11 +651,11 @@ fn journal_extend_source_retirement_is_atomic_on_error_cancellation_and_panic() 
             .unwrap();
         let result = catch_unwind(AssertUnwindSafe(|| prepared.publish_transferred(values)));
         match (stop, result) {
-            (SplitStop::Error, Ok(Err(error))) => {
+            (InjectedStop::Error, Ok(Err(error))) => {
                 assert_eq!(error, CompilerError::AllocationFailed)
             }
-            (SplitStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
-            (SplitStop::Panic, Err(_)) => {}
+            (InjectedStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected journal extend outcome"),
         }
         assert!(journal.is_empty());
@@ -653,7 +663,7 @@ fn journal_extend_source_retirement_is_atomic_on_error_cancellation_and_panic() 
         assert!(dropped.iter().all(|owner| owner.get()));
         assert_eq!(
             budget.polls.get(),
-            if matches!(stop, SplitStop::Panic) {
+            if matches!(stop, InjectedStop::Panic) {
                 14
             } else {
                 15

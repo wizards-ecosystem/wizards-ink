@@ -22,9 +22,9 @@ fn prepaid_type_drain_leaves_its_range_on_work_refusal_and_abnormal_poll() {
     assert_eq!(limited.usage(), expected);
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = PollStopBudget::new(4, stop);
         let meter = Controlled(&budget);
@@ -33,13 +33,13 @@ fn prepaid_type_drain_leaves_its_range_on_work_refusal_and_abnormal_poll() {
         workspace.push_prepaid_ty(&meter, value).unwrap();
         let mut run = || workspace.drain_from(&meter, 0).map(drop);
         match stop {
-            AdmissionStop::Error => {
+            InjectedStop::Error => {
                 assert!(matches!(run(), Err(CompilerError::Invalidated)))
             }
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert!(matches!(run(), Err(CompilerError::Cancelled)))
             }
-            AdmissionStop::Panic => {
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
             }
         }
@@ -54,16 +54,16 @@ fn prepaid_type_drain_leaves_its_range_on_work_refusal_and_abnormal_poll() {
         assert_eq!(budget.usage_at_stop.get(), Some(expected));
         assert_eq!(budget.control.usage(), expected);
         match stop {
-            AdmissionStop::Error => {
+            InjectedStop::Error => {
                 assert_eq!(
                     budget.control.stop_reason(),
                     Some(CompilerError::Invalidated)
                 )
             }
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled))
             }
-            AdmissionStop::Panic => assert_eq!(budget.control.stop_reason(), None),
+            InjectedStop::Panic => assert_eq!(budget.control.stop_reason(), None),
         }
         drop(workspace);
         assert_eq!(budget.control.usage(), expected);
@@ -195,17 +195,17 @@ fn prepaid_type_box_transfer_has_exact_success_and_one_under_boundaries() {
 #[test]
 fn prepaid_type_box_transfer_preserves_post_allocation_stops() {
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = PollStopBudget::new(4, stop);
         let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
         let run = || Controlled(&budget).box_prepaid_ty(value);
         match stop {
-            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => {
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
             }
         }
@@ -219,18 +219,18 @@ fn prepaid_type_box_transfer_preserves_post_allocation_stops() {
         assert_eq!(budget.usage_at_stop.get(), Some(expected));
         assert_eq!(budget.control.usage(), expected);
         match stop {
-            AdmissionStop::Error => {
+            InjectedStop::Error => {
                 assert_eq!(
                     budget.control.stop_reason(),
                     Some(CompilerError::Invalidated)
                 );
                 assert_eq!(budget.control.poll(), Err(CompilerError::Invalidated));
             }
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
                 assert_eq!(budget.control.poll(), Err(CompilerError::Cancelled));
             }
-            AdmissionStop::Panic => {
+            InjectedStop::Panic => {
                 assert_eq!(budget.control.stop_reason(), None);
                 assert_eq!(budget.control.poll(), Ok(()));
             }
@@ -242,9 +242,9 @@ fn prepaid_type_box_transfer_preserves_post_allocation_stops() {
 #[test]
 fn prepaid_type_transfers_drop_safely_on_error_cancellation_and_panic() {
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = StorageStopBudget::new(160, stop);
         let meter = Controlled(&budget);
@@ -252,9 +252,9 @@ fn prepaid_type_transfers_drop_safely_on_error_cancellation_and_panic() {
         let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
         let run = || completed.push_prepaid_ty(&meter, value);
         match stop {
-            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => {
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
             }
         }
@@ -275,17 +275,17 @@ fn prepaid_type_transfers_drop_safely_on_error_cancellation_and_panic() {
     }
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new(Some((2, stop)));
         let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
         let run = || Controlled(&budget).box_prepaid_ty(value);
         match stop {
-            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => {
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
             }
         }
@@ -305,17 +305,17 @@ fn prepaid_type_transfers_drop_safely_on_error_cancellation_and_panic() {
     }
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = StorageStopBudget::new(72, stop);
         let value = Ty::Int.copy_prepaid_in(&budget).unwrap();
         let run = || Controlled(&budget).box_prepaid_ty(value);
         match stop {
-            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => {
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
             }
         }

@@ -7,29 +7,23 @@ use crate::check::infer::TableStorage;
 use crate::check::types::Ty;
 use crate::check::world::SignatureTypeCheck;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
 
 use super::materialize::{function, leaf, map, tuple, unary};
 
-#[derive(Clone, Copy)]
-enum PollStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct StopAtPoll {
     control: CompilerControl,
     target: usize,
-    stop: PollStop,
+    stop: InjectedStop,
     polls: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl StopAtPoll {
-    fn new(target: usize, stop: PollStop) -> Self {
+    fn new(target: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -54,12 +48,12 @@ impl Budget for StopAtPoll {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match self.stop {
-            PollStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            PollStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 assert!(self.control.cancel_handle().cancel());
                 self.control.poll()
             }
-            PollStop::Panic => panic!("poll {poll}"),
+            InjectedStop::Panic => panic!("poll {poll}"),
         }
     }
 
@@ -224,13 +218,17 @@ fn type_constructors_admit_their_records_and_actual_box_storage() {
 
 #[test]
 fn map_second_box_preserves_abnormal_stops_after_admitting_the_whole_input() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPoll::new(9, stop);
         let run = || admitted_map(&budget);
         match stop {
-            PollStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            PollStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            PollStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
         }
         assert_eq!(budget.polls.get(), 9);
         assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1, 1, 1]);
@@ -242,18 +240,18 @@ fn map_second_box_preserves_abnormal_stops_after_admitting_the_whole_input() {
         assert_eq!(budget.usage_at_stop.get(), Some(expected));
         assert_eq!(budget.control.usage(), expected);
         match stop {
-            PollStop::Error => {
+            InjectedStop::Error => {
                 assert_eq!(
                     budget.control.stop_reason(),
                     Some(CompilerError::Invalidated)
                 );
                 assert_eq!(budget.control.poll(), Err(CompilerError::Invalidated));
             }
-            PollStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
                 assert_eq!(budget.control.poll(), Err(CompilerError::Cancelled));
             }
-            PollStop::Panic => assert_eq!(budget.control.stop_reason(), None),
+            InjectedStop::Panic => assert_eq!(budget.control.stop_reason(), None),
         }
         assert_eq!(budget.control.usage(), expected);
     }
@@ -261,13 +259,17 @@ fn map_second_box_preserves_abnormal_stops_after_admitting_the_whole_input() {
 
 #[test]
 fn function_return_box_preserves_abnormal_stops_after_admitting_the_whole_input() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPoll::new(6, stop);
         let run = || admitted_function(&budget);
         match stop {
-            PollStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            PollStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            PollStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
         }
         assert_eq!(budget.polls.get(), 6);
         assert_eq!(&*budget.admitted.borrow(), &[1, 1, 1, 1]);
@@ -279,18 +281,18 @@ fn function_return_box_preserves_abnormal_stops_after_admitting_the_whole_input(
         assert_eq!(budget.usage_at_stop.get(), Some(expected));
         assert_eq!(budget.control.usage(), expected);
         match stop {
-            PollStop::Error => {
+            InjectedStop::Error => {
                 assert_eq!(
                     budget.control.stop_reason(),
                     Some(CompilerError::Invalidated)
                 );
                 assert_eq!(budget.control.poll(), Err(CompilerError::Invalidated));
             }
-            PollStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
                 assert_eq!(budget.control.poll(), Err(CompilerError::Cancelled));
             }
-            PollStop::Panic => assert_eq!(budget.control.stop_reason(), None),
+            InjectedStop::Panic => assert_eq!(budget.control.stop_reason(), None),
         }
         assert_eq!(budget.control.usage(), expected);
     }

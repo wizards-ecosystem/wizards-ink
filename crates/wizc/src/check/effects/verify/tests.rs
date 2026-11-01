@@ -7,19 +7,13 @@ use crate::ast::{ExprId, ItemId};
 use crate::check::effects::FnEffects;
 use crate::check::types::{ModuleId, Ty};
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct FaultBudget {
     control: CompilerControl,
-    admission_target: Cell<Option<(usize, Stop)>>,
-    poll_target: Cell<Option<(usize, Stop)>>,
+    admission_target: Cell<Option<(usize, InjectedStop)>>,
+    poll_target: Cell<Option<(usize, InjectedStop)>>,
     admissions: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     admission_polls: RefCell<Vec<usize>>,
@@ -41,25 +35,25 @@ impl FaultBudget {
         }
     }
 
-    fn stop_at_admission(&self, offset: usize, stop: Stop) {
+    fn stop_at_admission(&self, offset: usize, stop: InjectedStop) {
         self.admission_target
             .set(Some((self.admissions.get() + offset, stop)));
     }
 
-    fn stop_at_poll(&self, offset: usize, stop: Stop) {
+    fn stop_at_poll(&self, offset: usize, stop: InjectedStop) {
         self.poll_target
             .set(Some((self.polls.get() + offset, stop)));
     }
 
-    fn stop(&self, stop: Stop, at: &str) -> Result<(), CompilerError> {
+    fn stop(&self, stop: InjectedStop, at: &str) -> Result<(), CompilerError> {
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            Stop::Panic => panic!("{at}"),
+            InjectedStop::Panic => panic!("{at}"),
         }
     }
 
@@ -171,21 +165,21 @@ fn clause_fixture(
     )
 }
 
-fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: Stop) {
+fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: InjectedStop) {
     match stop {
-        Stop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
-        Stop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
-        Stop::Panic => unreachable!("panic is caught at its boundary"),
+        InjectedStop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => unreachable!("panic is caught at its boundary"),
     }
 }
 
 fn assert_stopped_call<T>(
     budget: &FaultBudget,
-    stop: Stop,
+    stop: InjectedStop,
     call: impl FnOnce() -> Result<T, CompilerError>,
 ) {
     match stop {
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(call)).is_err()),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(call)).is_err()),
         _ => assert_error_or_cancel(call(), stop),
     }
     budget.assert_stopped();
@@ -508,7 +502,11 @@ fn scratch_and_output_admission_stops_are_cleanup_free() {
     let info = function_info(false, EffectSet::new());
 
     for target in 1..=3 {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = FaultBudget::new();
             budget.stop_at_admission(target, stop);
             assert_stopped_call(&budget, stop, || {
@@ -522,7 +520,11 @@ fn scratch_and_output_admission_stops_are_cleanup_free() {
         }
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = FaultBudget::new();
         budget.stop_at_admission(1, stop);
         assert_stopped_call(&budget, stop, || {
@@ -548,7 +550,11 @@ fn difference_and_dead_kind_stop_at_destructive_and_output_polls() {
     let world = World::new();
     let empty = EffectSet::new();
     let read_and_io = effects(&world, &["fs.read", "io"]);
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = FaultBudget::new();
         budget.stop_at_poll(8, stop);
         assert_stopped_call(&budget, stop, || {
@@ -591,7 +597,11 @@ fn wanted_option_is_admitted_before_none_and_retired_before_transfer() {
         assert_eq!(budget.usage().diagnostics, 0);
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = FaultBudget::new();
         budget.stop_at_admission(1, stop);
         assert_stopped_call(&budget, stop, || {
@@ -735,7 +745,11 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
     );
 
     for poll in [private_polls - 2, private_polls - 1, private_polls] {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = FaultBudget::new();
             budget.stop_at_poll(poll, stop);
             assert_stopped_call(&budget, stop, || {
@@ -760,7 +774,11 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
     let private_empty = function_info(false, EffectSet::new());
     let public_empty = function_info(true, EffectSet::new());
     for (info, final_poll) in [(&private_empty, 3), (&public_empty, 6)] {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = FaultBudget::new();
             budget.stop_at_poll(final_poll, stop);
             assert_stopped_call(&budget, stop, || {
@@ -803,7 +821,11 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
         output.retire_in(&public_success),
         Err(CompilerError::Cancelled)
     );
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = FaultBudget::new();
         budget.stop_at_poll(public_polls, stop);
         assert_stopped_call(&budget, stop, || {
@@ -846,7 +868,11 @@ fn verifier_output_and_private_scratch_polls_are_atomic() {
         output.retire_in(&canonical_success),
         Err(CompilerError::Cancelled)
     );
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = FaultBudget::new();
         budget.stop_at_poll(canonical_polls, stop);
         assert_stopped_call(&budget, stop, || {
@@ -885,7 +911,11 @@ fn option_consumption_precedes_diagnostic_publication() {
         } else {
             polls - 2
         };
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let (world, analysis, mut tables, storage) = clause_fixture(exercised);
             let budget = FaultBudget::new();
             budget.stop_at_poll(consumer_poll, stop);

@@ -1,5 +1,6 @@
-use crate::check::interfaces::{Stop, StopBudget, check_named_body};
+use crate::check::interfaces::{StopBudget, check_named_body};
 use crate::check::types::Row;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerProfile};
 use crate::project;
 
@@ -90,15 +91,23 @@ fn a_flowing_body_check_stops_cleanly_at_every_admission_and_poll() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)));
     for (admission, index) in targets {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((admission, index, stop)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 check_named_body(&budget, &checked, &modules[0], "run")
             }));
             match (stop, result) {
-                (Stop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
-                (Stop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
-                (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Invalidated)
+                }
+                (InjectedStop::Cancel, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Cancelled)
+                }
+                (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at {admission} {index}"),
             }
             assert_eq!(

@@ -73,7 +73,11 @@ fn canonical_term_publication_and_rollback_observe_every_stop() {
     let usage = measured.control.usage();
     boundary(usage.work, usage.storage, operation, |()| {});
     for target in lifecycle_targets(measured.admissions.get(), measured.polls.get()) {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((target, stop)));
             assert_stopped(&budget, stop, || operation(&budget));
         }

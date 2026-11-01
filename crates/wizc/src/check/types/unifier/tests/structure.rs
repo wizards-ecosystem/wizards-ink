@@ -174,7 +174,11 @@ fn compatible_map_and_function_extraction_clean_up_at_every_boundary() {
         assert_eq!((storage.bindings.get(), storage.trail.get()), (0, 0));
 
         for target in lifecycle_targets(admissions.len(), polls) {
-            for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for stop in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let mut unifier = Unifier::default();
                 let before = snapshot(&unifier);
                 let storage = UnifierStorage::new(&unifier);
@@ -206,7 +210,11 @@ fn structural_unification_resolves_owned_variables_without_overwriting_the_sourc
     let polls = success.polls.get();
 
     for target in lifecycle_targets(admissions.len(), polls) {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let left = Ty::Tuple(vec![Ty::Var(0)]);
             let right = Ty::Tuple(vec![Ty::Bool]);
             let mut unifier = nested_bound_mismatch_unifier();
@@ -262,7 +270,11 @@ fn occurs_mismatch_preserves_the_original_owned_pair_and_free_source() {
     assert_eq!(unifier, occurs_mismatch_unifier());
 
     for target in lifecycle_targets(ADMISSIONS.len(), 36) {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let mut unifier = occurs_mismatch_unifier();
             let before = snapshot(&unifier);
             let budget = StopBudget::new(Some((target, stop)));

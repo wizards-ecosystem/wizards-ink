@@ -91,7 +91,11 @@ fn unifier_retirement_uses_the_exact_root_binding_and_trail_formula() {
     let final_poll = success.polls.get();
 
     for target in 1..=final_poll {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((StopAt::Poll(target), stop)));
             let unifier = populated();
             assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
@@ -129,7 +133,11 @@ fn unifier_composite_retirement_has_exact_workspace_boundaries() {
     let final_poll = success.polls.get();
 
     for target in 1..=4 {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((StopAt::Admission(target), stop)));
             let unifier = populated();
             assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
@@ -141,7 +149,11 @@ fn unifier_composite_retirement_has_exact_workspace_boundaries() {
         }
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopBudget::new(Some((StopAt::Poll(final_poll), stop)));
         let unifier = populated();
         assert_stopped(&budget, stop, || unifier.retirement_work_in(&budget));
@@ -203,7 +215,11 @@ fn nontransactional_set_retires_only_the_displaced_child_before_mutation() {
     success.assert_admissions(&[]);
     assert_eq!(success.polls.get(), 2);
     for target in 1..=success.polls.get() {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((StopAt::Poll(target), stop)));
             let mut unifier = unifier_bound_to(Ty::Int);
             assert_stopped(&budget, stop, || {
@@ -276,7 +292,11 @@ fn nontransactional_composite_set_preserves_actual_workspace_before_mutation() {
     assert_eq!(final_poll, 8);
 
     for target in 1..=2 {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((StopAt::Admission(target), stop)));
             let mut unifier = unifier_bound_to(Ty::Tuple(Vec::new()));
             assert_stopped(&budget, stop, || {
@@ -296,7 +316,11 @@ fn nontransactional_composite_set_preserves_actual_workspace_before_mutation() {
     }
 
     for target in 1..=final_poll {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((StopAt::Poll(target), stop)));
             let mut unifier = unifier_bound_to(Ty::Tuple(Vec::new()));
             assert_stopped(&budget, stop, || {
@@ -347,7 +371,11 @@ fn transactional_set_admits_the_trail_base_and_transfers_the_old_child() {
     success.assert_admissions(&[3]);
     let final_poll = success.polls.get();
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopBudget::new(Some((StopAt::Admission(1), stop)));
         let mut unifier = unifier_bound_to(Ty::Int);
         unifier.transactions = 1;

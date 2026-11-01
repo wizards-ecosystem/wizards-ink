@@ -35,30 +35,30 @@ fn nominal_rebinding_uses_the_controlled_iterative_type_copier() {
 fn nominal_rebinding_keeps_the_source_on_callback_error_cancellation_and_panic() {
     let source = Ty::Struct(StructId(3), vec![Ty::Enum(EnumId(5), vec![Ty::Int])]);
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new(None);
         let run = || {
             source.copy_rebinding_in(
                 &budget,
                 |_| match stop {
-                    AdmissionStop::Error => Err(CompilerError::Invalidated),
-                    AdmissionStop::Cancel => {
+                    InjectedStop::Error => Err(CompilerError::Invalidated),
+                    InjectedStop::Cancel => {
                         budget.control.cancel_handle().cancel();
                         Err(CompilerError::Cancelled)
                     }
-                    AdmissionStop::Panic => panic!("nominal rebinding callback"),
+                    InjectedStop::Panic => panic!("nominal rebinding callback"),
                 },
                 Ok,
                 Ok,
             )
         };
         match stop {
-            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => {
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }

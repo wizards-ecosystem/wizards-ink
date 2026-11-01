@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::materialize::Producer;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
 };
@@ -59,26 +60,19 @@ const CHECKED_RETIREMENT_FIXTURE_WORK: u64 = 2
     + FIELD_RETIREMENT_WORK;
 const CHECKED_RETIREMENT_FIXTURE_STORAGE: u64 = WORLD_PREPARATION_STORAGE + FIELD_FORMULA_STORAGE;
 
-#[derive(Clone, Copy)]
-enum PollStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct StopAtPollBudget {
     control: CompilerControl,
     stop_at: usize,
-    stop: PollStop,
+    stop: InjectedStop,
     polls: Cell<usize>,
 }
 
 impl StopAtPollBudget {
     fn passing() -> Self {
-        Self::new(usize::MAX, PollStop::Error)
+        Self::new(usize::MAX, InjectedStop::Error)
     }
 
-    fn new(stop_at: usize, stop: PollStop) -> Self {
+    fn new(stop_at: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             stop_at,
@@ -98,12 +92,12 @@ impl Budget for StopAtPollBudget {
         self.polls.set(poll);
         if poll == self.stop_at {
             return match self.stop {
-                PollStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-                PollStop::Cancel => {
+                InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                     self.control.poll()
                 }
-                PollStop::Panic => panic!("injected checked-output publication panic"),
+                InjectedStop::Panic => panic!("injected checked-output publication panic"),
             };
         }
         self.control.poll()
@@ -360,18 +354,22 @@ fn checked_creation_final_poll_owns_error_cancel_and_panic() {
     ));
     assert!(identity.upgrade().is_none());
 
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPollBudget::new(terminal, stop);
         let result = catch_unwind(AssertUnwindSafe(|| prepared_fixture(&budget, 0)));
         match (stop, result) {
-            (PollStop::Error, Ok(Err(CompilerError::Invalidated)))
-            | (PollStop::Cancel, Ok(Err(CompilerError::Cancelled)))
-            | (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+            | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+            | (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected checked creation outcome"),
         }
         assert_eq!(
             budget.polls.get(),
-            if matches!(stop, PollStop::Panic) {
+            if matches!(stop, InjectedStop::Panic) {
                 terminal
             } else {
                 terminal + 1
@@ -435,7 +433,11 @@ fn table_handoff_final_poll_owns_error_cancel_and_panic() {
     let terminal = measured.polls.get();
     assert!(target.float_exprs.contains(&crate::ast::ExprId(8)));
 
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPollBudget::new(terminal, stop);
         let mut target = marked_table();
         let checked = Cell::new(false);
@@ -447,9 +449,9 @@ fn table_handoff_final_poll_owns_error_cancel_and_panic() {
             })
         }));
         match (stop, result) {
-            (PollStop::Error, Ok(Err(CompilerError::Invalidated)))
-            | (PollStop::Cancel, Ok(Err(CompilerError::Cancelled)))
-            | (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+            | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+            | (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected table handoff outcome"),
         }
         assert!(checked.get());
@@ -501,7 +503,11 @@ fn filename_publication_has_a_fixed_exact_bill() {
 
 #[test]
 fn filename_publication_is_atomic_at_the_terminal_poll() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let construction = CompilerControl::new(CompilerProfile::default());
         let diagnostics = filename_candidates(&construction, [0, 1]).unwrap();
         let (mut tables, storage) = empty_filename_targets();
@@ -510,9 +516,9 @@ fn filename_publication_is_atomic_at_the_terminal_poll() {
             publish_filename_diagnostics(&budget, &mut tables, &storage, diagnostics)
         }));
         match (stop, result) {
-            (PollStop::Error, Ok(Err(CompilerError::Invalidated)))
-            | (PollStop::Cancel, Ok(Err(CompilerError::Cancelled)))
-            | (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+            | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+            | (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected filename publication outcome"),
         }
         assert!(tables.iter().all(|table| table.diagnostics.is_empty()));
@@ -578,7 +584,11 @@ fn checked_publication_rejects_unsettled_storage() {
 
 #[test]
 fn checked_publication_terminal_owns_error_cancel_and_panic() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let construction = CompilerControl::new(CompilerProfile::default());
         let prepared = prepared_fixture(&construction, 1).unwrap();
         let identity = Arc::downgrade(&prepared.value.as_ref().execution_identity);
@@ -587,9 +597,9 @@ fn checked_publication_terminal_owns_error_cancel_and_panic() {
             prepared.prepare_publish(&budget, Ok(()))
         }));
         match (stop, result) {
-            (PollStop::Error, Ok(Err(CompilerError::Invalidated)))
-            | (PollStop::Cancel, Ok(Err(CompilerError::Cancelled)))
-            | (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+            | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+            | (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected checked publication outcome"),
         }
         assert!(identity.upgrade().is_none());
@@ -730,16 +740,20 @@ fn temporary_checked_retirement_owns_every_poll_exit() {
     drop(checked);
 
     for stop_at in 1..=polls {
-        for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let construction = CompilerControl::new(CompilerProfile::default());
             let checked = published_with_execution(&construction, &module);
             let identity = Arc::downgrade(checked.execution_identity());
             let budget = StopAtPollBudget::new(stop_at, stop);
             let result = catch_unwind(AssertUnwindSafe(|| checked.prepare_temporary(&budget)));
             match (stop, result) {
-                (PollStop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (PollStop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (PollStop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected temporary Checked retirement outcome"),
             }
             assert!(identity.upgrade().is_none());
@@ -825,7 +839,7 @@ fn full_partial_rejection_owns_nested_graphs_on_every_exit() {
     let construction = CompilerControl::new(CompilerProfile::default());
     let prepared = prepared_with_execution(&construction, &module);
     let identity = Arc::downgrade(&prepared.value.as_ref().execution_identity);
-    let panicking = StopAtPollBudget::new(1, PollStop::Panic);
+    let panicking = StopAtPollBudget::new(1, InjectedStop::Panic);
     assert!(
         catch_unwind(AssertUnwindSafe(|| {
             let _: Result<(), CompilerError> =

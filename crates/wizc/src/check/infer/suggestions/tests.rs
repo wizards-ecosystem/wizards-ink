@@ -4,6 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -52,22 +53,15 @@ impl Budget for TraceBudget {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct StopAtPoll {
     control: CompilerControl,
     target: usize,
-    stop: Stop,
+    stop: InjectedStop,
     polls: Cell<usize>,
 }
 
 impl StopAtPoll {
-    fn new(target: usize, stop: Stop) -> Self {
+    fn new(target: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -87,12 +81,12 @@ impl Budget for StopAtPoll {
         self.polls.set(poll);
         if poll == self.target {
             return match self.stop {
-                Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-                Stop::Cancel => {
+                InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                     self.control.poll()
                 }
-                Stop::Panic => panic!("injected suggestion terminal panic"),
+                InjectedStop::Panic => panic!("injected suggestion terminal panic"),
             };
         }
         self.control.poll()
@@ -186,7 +180,11 @@ fn canonical_sort_makes_hash_insertion_order_and_refusal_trace_irrelevant() {
 
 #[test]
 fn candidate_terminal_rejects_error_cancellation_and_panic_before_use() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPoll::new(10, stop);
         let used = Cell::new(false);
         let result = catch_unwind(AssertUnwindSafe(|| {
@@ -200,9 +198,11 @@ fn candidate_terminal_rejects_error_cancellation_and_panic_before_use() {
             })
         }));
         match (stop, result) {
-            (Stop::Error, Ok(result)) => assert_eq!(result, Err(CompilerError::Invalidated)),
-            (Stop::Cancel, Ok(result)) => assert_eq!(result, Err(CompilerError::Cancelled)),
-            (Stop::Panic, Err(_)) => {}
+            (InjectedStop::Error, Ok(result)) => {
+                assert_eq!(result, Err(CompilerError::Invalidated))
+            }
+            (InjectedStop::Cancel, Ok(result)) => assert_eq!(result, Err(CompilerError::Cancelled)),
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected candidate terminal outcome"),
         }
         assert!(!used.get());
@@ -254,13 +254,19 @@ fn lowercase_distance_preserves_unicode_expansions() {
 
 #[test]
 fn edit_distance_terminal_rejects_error_cancellation_and_panic() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPoll::new(24, stop);
         let result = catch_unwind(AssertUnwindSafe(|| edit_distance_in(&budget, "a", "b")));
         match (stop, result) {
-            (Stop::Error, Ok(result)) => assert_eq!(result, Err(CompilerError::Invalidated)),
-            (Stop::Cancel, Ok(result)) => assert_eq!(result, Err(CompilerError::Cancelled)),
-            (Stop::Panic, Err(_)) => {}
+            (InjectedStop::Error, Ok(result)) => {
+                assert_eq!(result, Err(CompilerError::Invalidated))
+            }
+            (InjectedStop::Cancel, Ok(result)) => assert_eq!(result, Err(CompilerError::Cancelled)),
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected edit-distance terminal outcome"),
         }
     }

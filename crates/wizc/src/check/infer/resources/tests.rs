@@ -4,24 +4,18 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::transaction::TransferredVec;
 use crate::check::transaction::retire::{prepare_diagnostic, prepare_optional_diagnostic};
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
 use crate::diagnostics::Severity;
 use crate::span::Span;
 
-#[derive(Clone, Copy)]
-enum PollStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct FinalPollBudget {
     control: CompilerControl,
-    stop: PollStop,
+    stop: InjectedStop,
 }
 
 impl FinalPollBudget {
-    fn new(stop: PollStop) -> Self {
+    fn new(stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(Default::default()),
             stop,
@@ -36,12 +30,12 @@ impl Budget for FinalPollBudget {
 
     fn poll(&self) -> Result<(), CompilerError> {
         match self.stop {
-            PollStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            PollStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            PollStop::Panic => panic!("injected reserve final-poll panic"),
+            InjectedStop::Panic => panic!("injected reserve final-poll panic"),
         }
     }
 
@@ -57,12 +51,12 @@ impl Budget for FinalPollBudget {
 struct StopAtPollBudget {
     control: CompilerControl,
     stop_at: usize,
-    stop: PollStop,
+    stop: InjectedStop,
     polls: Cell<usize>,
 }
 
 impl StopAtPollBudget {
-    fn new(stop_at: usize, stop: PollStop) -> Self {
+    fn new(stop_at: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(Default::default()),
             stop_at,
@@ -82,12 +76,12 @@ impl Budget for StopAtPollBudget {
         self.polls.set(poll);
         if poll == self.stop_at {
             return match self.stop {
-                PollStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-                PollStop::Cancel => {
+                InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                     self.control.poll()
                 }
-                PollStop::Panic => panic!("injected diagnostic publication panic"),
+                InjectedStop::Panic => panic!("injected diagnostic publication panic"),
             };
         }
         self.control.poll()
@@ -232,7 +226,11 @@ fn prepared_diagnostic_capacity_is_exact_and_commits_explicitly() {
 
 #[test]
 fn reserve_final_poll_never_commits_a_stopped_capacity() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let cell = Cell::new(4);
         let mut values = vec![0_u8];
         let budget = FinalPollBudget::new(stop);
@@ -243,13 +241,13 @@ fn reserve_final_poll_never_commits_a_stopped_capacity() {
         }));
 
         match (stop, result) {
-            (PollStop::Error, Ok(result)) => {
+            (InjectedStop::Error, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Invalidated));
             }
-            (PollStop::Cancel, Ok(result)) => {
+            (InjectedStop::Cancel, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Cancelled));
             }
-            (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected reserve outcome"),
         }
         assert_eq!(cell.get(), 4);
@@ -401,7 +399,11 @@ fn prepared_diagnostic_has_exact_and_one_under_accounting() {
 
 #[test]
 fn prepared_diagnostic_final_poll_is_atomic_on_error_cancel_and_panic() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPollBudget::new(4, stop);
         let storage = TableStorage::default();
         let mut diagnostics = Vec::new();
@@ -411,13 +413,13 @@ fn prepared_diagnostic_final_poll_is_atomic_on_error_cancel_and_panic() {
         }));
 
         match (stop, result) {
-            (PollStop::Error, Ok(result)) => {
+            (InjectedStop::Error, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Invalidated));
             }
-            (PollStop::Cancel, Ok(result)) => {
+            (InjectedStop::Cancel, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Cancelled));
             }
-            (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected diagnostic publication outcome"),
         }
         assert!(built.get());
@@ -535,7 +537,11 @@ fn optional_diagnostic_terminal_has_exact_and_one_under_accounting() {
 #[test]
 fn optional_diagnostic_terminal_is_atomic_on_error_cancel_and_panic() {
     for stop_at in [5, 6, 7] {
-        for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopAtPollBudget::new(stop_at, stop);
             let storage = TableStorage::default();
             let mut diagnostics = Vec::new();
@@ -544,13 +550,13 @@ fn optional_diagnostic_terminal_is_atomic_on_error_cancel_and_panic() {
                 publish_optional_fixture(&budget, &storage, &mut diagnostics, true, &built)
             }));
             match (stop, result) {
-                (PollStop::Error, Ok(result)) => {
+                (InjectedStop::Error, Ok(result)) => {
                     assert_eq!(result, Err(CompilerError::Invalidated));
                 }
-                (PollStop::Cancel, Ok(result)) => {
+                (InjectedStop::Cancel, Ok(result)) => {
                     assert_eq!(result, Err(CompilerError::Cancelled));
                 }
-                (PollStop::Panic, Err(_)) => {}
+                (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected optional diagnostic terminal outcome"),
             }
             assert!(built.get());
@@ -576,7 +582,7 @@ fn optional_diagnostic_terminal_is_atomic_on_error_cancel_and_panic() {
             );
             assert_eq!(
                 budget.polls.get(),
-                if matches!(stop, PollStop::Panic) {
+                if matches!(stop, InjectedStop::Panic) {
                     stop_at
                 } else {
                     stop_at + 1
@@ -669,7 +675,11 @@ fn prepared_diagnostic_batch_has_exact_and_one_under_accounting() {
 
 #[test]
 fn prepared_diagnostic_batch_final_poll_is_atomic_on_error_cancel_and_panic() {
-    for stop in [PollStop::Error, PollStop::Cancel, PollStop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopAtPollBudget::new(10, stop);
         let storage = TableStorage::default();
         let mut diagnostics = Vec::new();
@@ -678,13 +688,13 @@ fn prepared_diagnostic_batch_final_poll_is_atomic_on_error_cancel_and_panic() {
         }));
 
         match (stop, result) {
-            (PollStop::Error, Ok(result)) => {
+            (InjectedStop::Error, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Invalidated));
             }
-            (PollStop::Cancel, Ok(result)) => {
+            (InjectedStop::Cancel, Ok(result)) => {
                 assert_eq!(result, Err(CompilerError::Cancelled));
             }
-            (PollStop::Panic, Err(_)) => {}
+            (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected diagnostic batch outcome"),
         }
         assert!(diagnostics.is_empty());

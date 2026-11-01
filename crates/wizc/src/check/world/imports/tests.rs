@@ -5,26 +5,21 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::{ConstId, EnumId};
 use crate::check::world::ValueDef;
+use crate::compiler_control::materialize::doubles::CancelAtBudget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::span::Span;
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(Default::default()),
             target,
@@ -74,37 +69,13 @@ impl Budget for AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("import retirement admission {target}"),
+            InjectedStop::Panic => panic!("import retirement admission {target}"),
         }
-    }
-}
-
-struct CancelAt {
-    control: CompilerControl,
-    work: u64,
-}
-
-impl Budget for CancelAt {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
     }
 }
 
@@ -169,15 +140,15 @@ fn world() -> (World, ModuleId, HashMap<String, ModuleId>) {
 fn assert_fresh_import_admission_stops(ast: &ast::Module, admissions: &[u64]) {
     for target in 1..=admissions.len() {
         for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let (mut world, main, users) = world();
             let budget = AdmissionBudget::new(Some((target, stop)));
             let mut diagnostics = Vec::new();
             match stop {
-                AdmissionStop::Error | AdmissionStop::Cancel => {
+                InjectedStop::Error | InjectedStop::Cancel => {
                     let result = world.resolve_imports_in(
                         &budget,
                         main,
@@ -187,16 +158,16 @@ fn assert_fresh_import_admission_stops(ast: &ast::Module, admissions: &[u64]) {
                         &TableStorage::default(),
                     );
                     match stop {
-                        AdmissionStop::Error => {
+                        InjectedStop::Error => {
                             assert_eq!(result, Err(CompilerError::Invalidated));
                         }
-                        AdmissionStop::Cancel => {
+                        InjectedStop::Cancel => {
                             assert_eq!(result, Err(CompilerError::Cancelled));
                         }
-                        AdmissionStop::Panic => unreachable!(),
+                        InjectedStop::Panic => unreachable!(),
                     }
                 }
-                AdmissionStop::Panic => {
+                InjectedStop::Panic => {
                     let result = catch_unwind(AssertUnwindSafe(|| {
                         world.resolve_imports_in(
                             &budget,
@@ -580,9 +551,9 @@ fn a_marked_import_admits_its_mark_before_abnormal_exit() {
     assert_eq!(diagnostics.len(), 1);
     for target in 1..=admissions.len() {
         for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let (mut world, main, users) = world();
             let budget = AdmissionBudget::new(Some((target, stop)));
@@ -598,13 +569,13 @@ fn a_marked_import_admits_its_mark_before_abnormal_exit() {
                 )
             }));
             match (stop, result) {
-                (AdmissionStop::Error, Ok(result)) => {
+                (InjectedStop::Error, Ok(result)) => {
                     assert_eq!(result, Err(CompilerError::Invalidated));
                 }
-                (AdmissionStop::Cancel, Ok(result)) => {
+                (InjectedStop::Cancel, Ok(result)) => {
                     assert_eq!(result, Err(CompilerError::Cancelled));
                 }
-                (AdmissionStop::Panic, Err(_)) => {}
+                (InjectedStop::Panic, Err(_)) => {}
                 (stop, _) => panic!("admission {target} stopped wrongly for {}", stop as u8),
             }
             budget.assert_stopped_without_cleanup_charge(&admissions[..target]);
@@ -671,7 +642,7 @@ fn type_import_values_have_their_own_admissions() {
 
 #[test]
 fn duplicate_declared_name_observes_cancellation_before_returning() {
-    let budget = CancelAt {
+    let budget = CancelAtBudget {
         control: control(14, 160, 0),
         work: 10,
     };
@@ -709,7 +680,7 @@ fn stopped_diagnostics_and_late_cancelled_insertions_never_publish_partial_succe
         Err(CompilerError::Cancelled)
     );
     assert_eq!(stopped.usage(), CompilerUsage::default());
-    let late = CancelAt {
+    let late = CancelAtBudget {
         control: control(37, 324, 0),
         work: 33,
     };

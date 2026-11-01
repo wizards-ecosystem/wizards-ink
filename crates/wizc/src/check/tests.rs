@@ -1,33 +1,7 @@
 use super::*;
 
+use crate::compiler_control::materialize::doubles::CancelAtBudget;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-
-struct CancelAtWork {
-    control: CompilerControl,
-    work: u64,
-}
-
-impl Budget for CancelAtWork {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-}
 
 fn control(work: u64) -> CompilerControl {
     CompilerControl::new(
@@ -126,7 +100,7 @@ fn owned_index_projection_prepays_its_type_before_materialization() {
     assert_eq!(one_under.usage().storage, retirement_usage.storage);
     assert_eq!(one_under.try_publish(), Err(error));
 
-    let cancelled = CancelAtWork {
+    let cancelled = CancelAtBudget {
         control: CompilerControl::new(CompilerLimits::V1.validate().unwrap()),
         work: prepayment,
     };

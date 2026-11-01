@@ -8,6 +8,7 @@ use crate::check::traits::Trait;
 use crate::check::types::MAX_TYPE_NODES;
 use crate::check::world::UfcsCandidates;
 use crate::check::{ArgSource, CallRes, IndexKind, InoutMode, InoutSource, PatRes};
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 use super::obligations::Requirement;
@@ -20,13 +21,6 @@ enum MemberFit {
     Variant,
 }
 
-#[derive(Clone, Copy)]
-enum MemberStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MemberStopAt {
     Charge(usize),
@@ -36,7 +30,7 @@ enum MemberStopAt {
 
 struct MemberStopBudget {
     control: CompilerControl,
-    target: Cell<Option<(MemberStopAt, MemberStop)>>,
+    target: Cell<Option<(MemberStopAt, InjectedStop)>>,
     charges: Cell<usize>,
     admissions: Cell<usize>,
     polls: Cell<usize>,
@@ -57,7 +51,7 @@ impl MemberStopBudget {
         }
     }
 
-    fn arm(&self, target: Option<(MemberStopAt, MemberStop)>) {
+    fn arm(&self, target: Option<(MemberStopAt, InjectedStop)>) {
         self.target.set(target);
         self.charges.set(0);
         self.admissions.set(0);
@@ -75,12 +69,12 @@ impl MemberStopBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            MemberStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            MemberStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            MemberStop::Panic => panic!("injected member fit stop"),
+            InjectedStop::Panic => panic!("injected member fit stop"),
         }
     }
 }
@@ -339,7 +333,7 @@ fn run_member_fit(
     ast: &ast::Module,
     storage: &TableStorage,
     budget: &MemberStopBudget,
-    target: Option<(MemberStopAt, MemberStop)>,
+    target: Option<(MemberStopAt, InjectedStop)>,
     fit: MemberFit,
     compatible: bool,
 ) -> CheckResult<bool> {
@@ -404,13 +398,13 @@ fn body_checker<'budget>(
 
 fn assert_member_stopped(
     budget: &MemberStopBudget,
-    stop: MemberStop,
+    stop: InjectedStop,
     run: impl FnOnce() -> CheckResult<bool>,
 ) {
     match stop {
-        MemberStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        MemberStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        MemberStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
     }
     assert_eq!(
         budget.control.usage(),
@@ -420,7 +414,7 @@ fn assert_member_stopped(
 
 fn run_call_targets(
     budget: &MemberStopBudget,
-    target: Option<(MemberStopAt, MemberStop)>,
+    target: Option<(MemberStopAt, InjectedStop)>,
 ) -> CheckResult<Vec<CallTarget>> {
     let found = UfcsCandidates::one_function_in(budget, FnId(7))?;
     budget.arm(target);
@@ -429,13 +423,13 @@ fn run_call_targets(
 
 fn assert_call_targets_stopped(
     budget: &MemberStopBudget,
-    stop: MemberStop,
+    stop: InjectedStop,
     run: impl FnOnce() -> CheckResult<Vec<CallTarget>>,
 ) {
     match stop {
-        MemberStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        MemberStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        MemberStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
     }
     assert_eq!(
         budget.control.usage(),
@@ -445,7 +439,7 @@ fn assert_call_targets_stopped(
 
 fn source_fact_transaction(
     budget: &MemberStopBudget,
-    target: Option<(MemberStopAt, MemberStop)>,
+    target: Option<(MemberStopAt, InjectedStop)>,
     source_ty: &Ty,
 ) -> (CheckResult<()>, bool) {
     use crate::check::transaction::copy::BeforeImage;
@@ -843,7 +837,11 @@ fn body_publication_is_atomic_at_every_admission_and_poll() {
     let targets = member_targets(trace.admissions.get(), trace.polls.get());
 
     for target in targets {
-        for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = MemberStopBudget::new();
             let table_storage = TableStorage::default();
             let mut checker = body_checker(&budget, &world, &ast, &table_storage);
@@ -853,13 +851,13 @@ fn body_publication_is_atomic_at_every_admission_and_poll() {
                 checker.push_body(body, return_type, false)
             }));
             match (stop, result) {
-                (MemberStop::Error, Ok(Err(error))) => {
+                (InjectedStop::Error, Ok(Err(error))) => {
                     assert_eq!(error, CompilerError::Invalidated)
                 }
-                (MemberStop::Cancel, Ok(Err(error))) => {
+                (InjectedStop::Cancel, Ok(Err(error))) => {
                     assert_eq!(error, CompilerError::Cancelled)
                 }
-                (MemberStop::Panic, Err(_)) => {}
+                (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected body publication outcome"),
             }
             assert_eq!(
@@ -884,7 +882,11 @@ fn call_targets_keeps_its_exact_prepaid_output_through_candidate_cleanup() {
     let targets = member_targets(trace.admissions.get(), trace.polls.get());
 
     for target in targets {
-        for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = MemberStopBudget::new();
             assert_call_targets_stopped(&budget, stop, || {
                 run_call_targets(&budget, Some((target, stop)))
@@ -909,7 +911,11 @@ fn member_fit_candidates_finish_match_and_mismatch_on_every_abnormal_exit() {
             let targets = member_targets(trace.admissions.get(), trace.polls.get());
 
             for target in targets {
-                for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
+                for stop in [
+                    InjectedStop::Error,
+                    InjectedStop::Cancel,
+                    InjectedStop::Panic,
+                ] {
                     let budget = MemberStopBudget::new();
                     assert_member_stopped(&budget, stop, || {
                         run_member_fit(
@@ -1130,14 +1136,18 @@ fn inout_source_staging_and_publication_rollback_at_every_stop() {
             .collect::<Vec<_>>();
         assert!(targets.len() > 30);
         for target in targets {
-            for stop in [MemberStop::Error, MemberStop::Cancel, MemberStop::Panic] {
+            for stop in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = MemberStopBudget::new();
                 let (result, panicked) =
                     source_fact_transaction(&budget, Some((target, stop)), &source_ty);
                 match stop {
-                    MemberStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
-                    MemberStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
-                    MemberStop::Panic => assert!(panicked),
+                    InjectedStop::Error => assert_eq!(result, Err(CompilerError::Invalidated)),
+                    InjectedStop::Cancel => assert_eq!(result, Err(CompilerError::Cancelled)),
+                    InjectedStop::Panic => assert!(panicked),
                 }
                 assert_eq!(budget.control.usage(), budget.usage_at_stop.get().unwrap());
             }

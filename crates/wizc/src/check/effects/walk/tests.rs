@@ -9,18 +9,12 @@ use crate::check::types::BuiltinId;
 use crate::check::world::{self, World};
 use crate::check::{CallRes, ModuleTables};
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
-
-#[derive(Clone, Copy, Debug)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Cell<Option<(usize, Stop)>>,
+    target: Cell<Option<(usize, InjectedStop)>>,
     admissions: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
@@ -37,7 +31,7 @@ impl AdmissionBudget {
         }
     }
 
-    fn arm(&self, target: usize, stop: Stop) {
+    fn arm(&self, target: usize, stop: InjectedStop) {
         self.target.set(Some((target, stop)));
         self.admissions.set(0);
         self.admitted.borrow_mut().clear();
@@ -91,19 +85,19 @@ impl Budget for AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(CompilerError::Invalidated),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            Stop::Panic => panic!("retirement admission {target}"),
+            InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
 }
 
 struct PollBudget {
     control: CompilerControl,
-    target: Cell<Option<(usize, Stop)>>,
+    target: Cell<Option<(usize, InjectedStop)>>,
     polls: Cell<usize>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
@@ -118,7 +112,7 @@ impl PollBudget {
         }
     }
 
-    fn arm(&self, target: usize, stop: Stop) {
+    fn arm(&self, target: usize, stop: InjectedStop) {
         self.target.set(Some((target, stop)));
         self.polls.set(0);
         self.usage_at_stop.set(None);
@@ -149,12 +143,12 @@ impl Budget for PollBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(CompilerError::Invalidated),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            Stop::Panic => panic!("poll {target}"),
+            InjectedStop::Panic => panic!("poll {target}"),
         }
     }
 
@@ -167,11 +161,11 @@ impl Budget for PollBudget {
     }
 }
 
-fn expect_stop(stop: Stop, operation: impl FnOnce() -> Result<(), CompilerError>) {
+fn expect_stop(stop: InjectedStop, operation: impl FnOnce() -> Result<(), CompilerError>) {
     match stop {
-        Stop::Error => assert_eq!(operation(), Err(CompilerError::Invalidated)),
-        Stop::Cancel => assert_eq!(operation(), Err(CompilerError::Cancelled)),
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(operation)).is_err()),
+        InjectedStop::Error => assert_eq!(operation(), Err(CompilerError::Invalidated)),
+        InjectedStop::Cancel => assert_eq!(operation(), Err(CompilerError::Cancelled)),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(operation)).is_err()),
     }
 }
 
@@ -482,7 +476,11 @@ fn pending_root_is_admitted_before_construction_on_every_abnormal_exit() {
     assert_eq!(success.admitted.borrow().as_slice(), ADMISSIONS);
     drop(pending);
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = AdmissionBudget::new();
         budget.arm(1, stop);
         expect_stop(stop, || Pending::new(&budget).map(drop));
@@ -504,7 +502,11 @@ fn push_admits_the_step_before_construction_and_preserves_existing_capacity() {
     assert!(step.is_some());
     pending.finish().unwrap();
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = AdmissionBudget::new();
         let mut pending = Pending::new(&budget).unwrap();
         pending
@@ -548,7 +550,11 @@ fn extend_admits_each_step_before_advancing_its_iterator() {
     assert!(step.is_some());
     pending.finish().unwrap();
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = AdmissionBudget::new();
         let mut pending = Pending::new(&budget).unwrap();
         pending
@@ -664,7 +670,11 @@ fn next_admits_one_output_wrapper_before_empty_and_populated_results() {
 
 #[test]
 fn next_output_admission_stops_without_popping_or_cleanup_work() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = AdmissionBudget::new();
         let mut pending = Pending::new(&budget).unwrap();
         budget.arm(1, stop);
@@ -675,7 +685,11 @@ fn next_output_admission_stops_without_popping_or_cleanup_work() {
     }
 
     for deterministic in [false, true] {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = AdmissionBudget::new();
             let mut outer = FnEffects::new_in(&budget).unwrap();
             outer.unknown = true;
@@ -713,7 +727,11 @@ fn next_output_admission_stops_without_popping_or_cleanup_work() {
 
 #[test]
 fn next_output_consumption_stops_while_the_wrapper_is_intact() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new();
         let mut pending = Pending::new(&budget).unwrap();
         let output = pending.next().unwrap();
@@ -730,7 +748,11 @@ fn next_output_consumption_stops_while_the_wrapper_is_intact() {
     }
 
     for deterministic in [false, true] {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = PollBudget::new();
             let mut outer = FnEffects::new_in(&budget).unwrap();
             outer.unknown = true;
@@ -781,7 +803,11 @@ fn poly_argument_shell_and_members_have_distinct_admission_boundaries() {
     drop(values);
 
     for target in 1..=2 {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let (resolved, params) = resolved_poly_call(1);
             let budget = AdmissionBudget::new();
             budget.arm(target, stop);
@@ -826,14 +852,22 @@ fn constructor_iterator_and_poly_scratch_panics_need_no_cleanup_charge() {
 
 #[test]
 fn pending_final_polls_precede_construction_publication_and_destructive_moves() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new();
         budget.arm(2, stop);
         expect_stop(stop, || Pending::new(&budget).map(drop));
         budget.assert_stopped(2);
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new();
         let mut pending = Pending::new(&budget).unwrap();
         pending
@@ -858,7 +892,11 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
         budget.assert_stopped(3);
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new();
         let mut pending = Pending::new(&budget).unwrap();
         let before = (pending.steps.len(), pending.capacity);
@@ -869,7 +907,11 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
         budget.assert_stopped(1);
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new();
         let mut pending = Pending::new(&budget).unwrap();
         pending
@@ -895,7 +937,11 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
     }
 
     for target in [1, 2] {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = PollBudget::new();
             let mut pending = Pending::new(&budget).unwrap();
             pending
@@ -911,7 +957,11 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
     }
 
     for target in [1, 2] {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = PollBudget::new();
             let mut pending = Pending::new(&budget).unwrap();
             pending
@@ -930,7 +980,11 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
         }
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new();
         let pending = Pending::new(&budget).unwrap();
         budget.arm(1, stop);
@@ -942,7 +996,11 @@ fn pending_final_polls_precede_construction_publication_and_destructive_moves() 
 #[test]
 fn poly_argument_final_polls_precede_each_return_push_and_disposal() {
     for target in [2, 3] {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = PollBudget::new();
             budget.arm(target, stop);
             expect_stop(stop, || poly_args(&budget, None, None).map(drop));
@@ -950,7 +1008,11 @@ fn poly_argument_final_polls_precede_each_return_push_and_disposal() {
         }
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         use crate::check::types::FnId;
 
         let resolved = CallRes {
@@ -966,7 +1028,11 @@ fn poly_argument_final_polls_precede_each_return_push_and_disposal() {
         budget.assert_stopped(3);
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let (resolved, params) = resolved_poly_call(1);
         let budget = PollBudget::new();
         budget.arm(5, stop);
@@ -976,7 +1042,11 @@ fn poly_argument_final_polls_precede_each_return_push_and_disposal() {
         budget.assert_stopped(5);
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let (resolved, params) = resolved_poly_call(1);
         let budget = PollBudget::new();
         let values = poly_args(&budget, Some(&resolved), Some(&params)).unwrap();

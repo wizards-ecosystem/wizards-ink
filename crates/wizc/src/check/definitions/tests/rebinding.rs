@@ -29,7 +29,11 @@ fn phase_abnormal(exercise: impl Fn(&dyn Budget) -> Result<(), CompilerError>) {
         .chain((1..=trace.polls.get()).map(|index| (1, index)))
         .chain((1..=trace.charges.get()).map(|index| (2, index)));
     for (boundary, index) in targets {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = if boundary == 2 {
                 Stops::new_charge(index, kind)
             } else {
@@ -38,9 +42,9 @@ fn phase_abnormal(exercise: impl Fn(&dyn Budget) -> Result<(), CompilerError>) {
             let outcome =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
             match (kind, outcome) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected phase boundary {boundary}/{index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -607,15 +611,19 @@ fn immutable_archive_retirement_bills_payload_with_exact_and_abnormal_boundaries
             continue;
         }
         for index in [1, count] {
-            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for kind in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = Stops::new(Some((admission, index, kind)));
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     archive.prepare_retirement(&budget)
                 }));
                 match (kind, result) {
-                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                    | (Stop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected retirement outcome"),
                 }
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -932,28 +940,36 @@ fn immutable_global_rebinding_has_exact_and_abnormal_owner_boundaries() {
             .map(|index| (true, index))
             .chain((1..=trace.polls.get()).map(|index| (false, index)))
         {
-            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for kind in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = Stops::new(Some((admission, index, kind)));
                 let result =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&budget, warm)));
                 match (kind, result) {
-                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                    | (Stop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected global rebinding outcome"),
                 }
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
             }
         }
         for index in 1..=trace.charges.get() {
-            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for kind in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = Stops::new_charge(index, kind);
                 let result =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&budget, warm)));
                 match (kind, result) {
-                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                    | (Stop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected global charge outcome"),
                 }
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -1515,15 +1531,19 @@ fn body_result_assembly_has_exact_limits_and_stops_at_every_failure_boundary() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)));
     for (admission, index) in boundaries {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 assemble_main(&budget, &checked, &modules[0])
             }));
             match (kind, result) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected outcome at admission={admission}, index={index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -1649,15 +1669,19 @@ fn direct_assembly_preserves_nonempty_targets_and_rejects_map_collisions() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 direct_assembly_into_nonempty(&budget, &fixture, false)
             }));
             match (kind, result) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("direct assembly boundary admission={admission}, index={index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -1777,7 +1801,11 @@ fn world_reuse_proof_has_exact_and_abnormal_boundaries() {
     let measured = Stops::new(None);
     run(&measured).unwrap();
     for admission in 1..=measured.admissions.get() {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((true, admission, stop)));
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&budget)));
             assert!(outcome.is_err() || outcome.unwrap().is_err());
@@ -1785,7 +1813,11 @@ fn world_reuse_proof_has_exact_and_abnormal_boundaries() {
         }
     }
     for poll in 1..=measured.polls.get() {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((false, poll, stop)));
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&budget)));
             assert!(outcome.is_err() || outcome.unwrap().is_err());

@@ -1,101 +1,27 @@
 use super::*;
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::effects::EffectId;
 use crate::check::effects::{BehaviorFacet, CaptureOrigin, CaptureProvenance, FnEffects};
 use crate::check::types::materialize::Ordinary;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::AdmissionBudget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
 const KEY: SlotKey = (Some(ExprId(3)), 2);
 const NONE_KEY: SlotKey = (None, 2);
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
-struct AdmissionBudget {
-    control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
-    admissions: Cell<usize>,
-    admitted: RefCell<Vec<u64>>,
-    usage_at_stop: Cell<Option<CompilerUsage>>,
-}
-
-impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
-        Self {
-            control: CompilerControl::new(Default::default()),
-            target,
-            admissions: Cell::new(0),
-            admitted: RefCell::new(Vec::new()),
-            usage_at_stop: Cell::new(None),
-        }
-    }
-
-    fn assert_stopped(&self, target: usize, expected: &[u64]) {
-        assert_eq!(self.admissions.get(), target);
-        assert_eq!(self.admitted.borrow().as_slice(), &expected[..target]);
-        assert_eq!(
-            self.control.usage(),
-            self.usage_at_stop.get().expect("stop usage")
-        );
-    }
-}
-
-impl Budget for AdmissionBudget {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)
-    }
-
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
-    }
-
-    fn admit_retirement(&self, work: u64) -> Result<(), CompilerError> {
-        self.control.admit_retirement(work)?;
-        self.admitted.borrow_mut().push(work);
-        let admission = self.admissions.get() + 1;
-        self.admissions.set(admission);
-        let Some((target, stop)) = self.target else {
-            return Ok(());
-        };
-        if admission != target {
-            return Ok(());
-        }
-        self.usage_at_stop.set(Some(self.control.usage()));
-        match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
-                self.control.cancel_handle().cancel();
-                Ok(())
-            }
-            AdmissionStop::Panic => panic!("retirement admission {target}"),
-        }
-    }
-}
-
 struct PollStopBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     polls: Cell<usize>,
 }
 
 impl PollStopBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(Default::default()),
             target,
@@ -119,12 +45,12 @@ impl Budget for PollStopBudget {
             return self.control.poll();
         }
         match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            AdmissionStop::Panic => panic!("poll {target}"),
+            InjectedStop::Panic => panic!("poll {target}"),
         }
     }
 
@@ -216,8 +142,8 @@ fn assert_new_entry_owner_boundaries(key: SlotKey, admissions: &[u64]) {
 
     for target in 1..=admissions.len() {
         for (stop, error) in [
-            (AdmissionStop::Error, CompilerError::Invalidated),
-            (AdmissionStop::Cancel, CompilerError::Cancelled),
+            (InjectedStop::Error, CompilerError::Invalidated),
+            (InjectedStop::Cancel, CompilerError::Cancelled),
         ] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let mut slots = empty_slots();
@@ -226,7 +152,7 @@ fn assert_new_entry_owner_boundaries(key: SlotKey, admissions: &[u64]) {
             budget.assert_stopped(target, admissions);
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let mut slots = empty_slots();
         assert!(catch_unwind(AssertUnwindSafe(|| slots.absorb_in(&budget, key, &found))).is_err());
         assert!(slots.entries.is_empty());
@@ -311,15 +237,15 @@ fn final_publication_polls_leave_new_and_replaced_entries_unchanged() {
     let insertion_poll = count.polls.get();
 
     for (stop, error) in [
-        (AdmissionStop::Error, CompilerError::Invalidated),
-        (AdmissionStop::Cancel, CompilerError::Cancelled),
+        (InjectedStop::Error, CompilerError::Invalidated),
+        (InjectedStop::Cancel, CompilerError::Cancelled),
     ] {
         let budget = PollStopBudget::new(Some((insertion_poll, stop)));
         let mut slots = empty_slots();
         assert_eq!(slots.absorb_in(&budget, KEY, &found), Err(error));
         assert!(slots.entries.is_empty());
     }
-    let budget = PollStopBudget::new(Some((insertion_poll, AdmissionStop::Panic)));
+    let budget = PollStopBudget::new(Some((insertion_poll, InjectedStop::Panic)));
     let mut slots = empty_slots();
     assert!(catch_unwind(AssertUnwindSafe(|| slots.absorb_in(&budget, KEY, &found))).is_err());
     assert!(slots.entries.is_empty());
@@ -331,15 +257,15 @@ fn final_publication_polls_leave_new_and_replaced_entries_unchanged() {
     let replacement_poll = count.polls.get();
 
     for (stop, error) in [
-        (AdmissionStop::Error, CompilerError::Invalidated),
-        (AdmissionStop::Cancel, CompilerError::Cancelled),
+        (InjectedStop::Error, CompilerError::Invalidated),
+        (InjectedStop::Cancel, CompilerError::Cancelled),
     ] {
         let budget = PollStopBudget::new(Some((replacement_poll, stop)));
         let mut slots = slots_with(KEY, &found);
         assert_eq!(slots.absorb_in(&budget, KEY, &added), Err(error));
         assert_eq!(slots.entries.get(&KEY), Some(&found));
     }
-    let budget = PollStopBudget::new(Some((replacement_poll, AdmissionStop::Panic)));
+    let budget = PollStopBudget::new(Some((replacement_poll, InjectedStop::Panic)));
     let mut slots = slots_with(KEY, &found);
     assert!(catch_unwind(AssertUnwindSafe(|| slots.absorb_in(&budget, KEY, &added))).is_err());
     assert_eq!(slots.entries.get(&KEY), Some(&found));
@@ -383,25 +309,25 @@ fn every_slot_owner_is_admitted_before_construction() {
     assert_eq!(success.admitted.borrow().as_slice(), ADMISSIONS);
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new(Some((1, stop)));
         match stop {
-            AdmissionStop::Error => {
+            InjectedStop::Error => {
                 assert!(matches!(
                     SlotEffects::new_in(&budget),
                     Err(CompilerError::Invalidated)
                 ));
             }
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert!(matches!(
                     SlotEffects::new_in(&budget),
                     Err(CompilerError::Cancelled)
                 ));
             }
-            AdmissionStop::Panic => {
+            InjectedStop::Panic => {
                 assert!(catch_unwind(AssertUnwindSafe(|| SlotEffects::new_in(&budget))).is_err());
             }
         }
@@ -427,8 +353,8 @@ fn every_replacement_owner_is_admitted_before_the_old_summary_changes() {
 
     for target in 1..=ADMISSIONS.len() {
         for (stop, error) in [
-            (AdmissionStop::Error, CompilerError::Invalidated),
-            (AdmissionStop::Cancel, CompilerError::Cancelled),
+            (InjectedStop::Error, CompilerError::Invalidated),
+            (InjectedStop::Cancel, CompilerError::Cancelled),
         ] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let mut slots = slots_with(KEY, &found);
@@ -437,7 +363,7 @@ fn every_replacement_owner_is_admitted_before_the_old_summary_changes() {
             budget.assert_stopped(target, ADMISSIONS);
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let mut slots = slots_with(KEY, &found);
         assert!(catch_unwind(AssertUnwindSafe(|| slots.absorb_in(&budget, KEY, &added))).is_err());
         assert_eq!(slots.entries.get(&KEY), Some(&found));

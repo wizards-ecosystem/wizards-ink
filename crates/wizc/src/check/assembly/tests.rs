@@ -1,26 +1,20 @@
 use super::*;
 
 use crate::check::definitions::{SourceModule, components::Projection, outline::Catalog};
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::project;
 
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct Stops {
     control: CompilerControl,
-    target: Option<(bool, usize, Stop)>,
+    target: Option<(bool, usize, InjectedStop)>,
     admissions: std::cell::Cell<usize>,
     polls: std::cell::Cell<usize>,
     stopped: std::cell::Cell<Option<CompilerUsage>>,
 }
 
 impl Stops {
-    fn new(target: Option<(bool, usize, Stop)>) -> Self {
+    fn new(target: Option<(bool, usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -39,12 +33,12 @@ impl Stops {
         }
         self.stopped.set(Some(self.control.usage()));
         match kind {
-            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            Stop::Panic => panic!("injected body-result stop"),
+            InjectedStop::Panic => panic!("injected body-result stop"),
         }
     }
 }
@@ -140,14 +134,18 @@ fn retained_assembly_inputs_have_exact_and_abnormal_boundaries() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let outcome =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
             match (kind, outcome) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected assembly outcome {admission}/{index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());

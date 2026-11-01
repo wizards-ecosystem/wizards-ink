@@ -13,16 +13,16 @@ fn workspace_shell_stops_before_construction_at_storage_and_retirement_admission
     assert_eq!(refused.usage(), CompilerUsage::default());
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = StorageStopBudget::new(64, stop);
         let run = || Ty::unit().retirement_work_in(&budget);
         match stop {
-            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => {
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
             }
         }
@@ -41,16 +41,16 @@ fn workspace_shell_stops_before_construction_at_storage_and_retirement_admission
     }
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new(Some((1, stop)));
         let run = || Ty::unit().retirement_work_in(&budget);
         match stop {
-            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => {
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
             }
         }
@@ -162,9 +162,9 @@ fn workspace_push_with_refuses_one_under_before_running_the_producer() {
 #[test]
 fn workspace_push_with_keeps_error_cancellation_and_panic_before_the_producer() {
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = AdmissionBudget::new(Some((2, stop)));
         let meter = Controlled(&budget);
@@ -177,9 +177,9 @@ fn workspace_push_with_keeps_error_cancellation_and_panic_before_the_producer() 
             })
         };
         match stop {
-            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => {
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
             }
         }
@@ -201,8 +201,8 @@ fn workspace_push_with_keeps_error_cancellation_and_panic_before_the_producer() 
         assert_eq!(
             budget.polls.get(),
             match stop {
-                AdmissionStop::Cancel => 3,
-                AdmissionStop::Error | AdmissionStop::Panic => 2,
+                InjectedStop::Cancel => 3,
+                InjectedStop::Error | InjectedStop::Panic => 2,
             }
         );
     }
@@ -254,9 +254,9 @@ fn workspace_pop_leaves_its_entry_on_work_refusal_and_abnormal_poll() {
     assert_eq!(limited.usage(), expected);
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = PollStopBudget::new(4, stop);
         let meter = Controlled(&budget);
@@ -264,9 +264,9 @@ fn workspace_pop_leaves_its_entry_on_work_refusal_and_abnormal_poll() {
         workspace.push_with(&meter, || 7_u32).unwrap();
         let mut run = || workspace.pop(&meter);
         match stop {
-            AdmissionStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-            AdmissionStop::Panic => {
+            InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+            InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
             }
         }
@@ -281,18 +281,18 @@ fn workspace_pop_leaves_its_entry_on_work_refusal_and_abnormal_poll() {
         assert_eq!(budget.usage_at_stop.get(), Some(expected));
         assert_eq!(budget.control.usage(), expected);
         match stop {
-            AdmissionStop::Error => {
+            InjectedStop::Error => {
                 assert_eq!(
                     budget.control.stop_reason(),
                     Some(CompilerError::Invalidated)
                 );
                 assert_eq!(budget.control.poll(), Err(CompilerError::Invalidated));
             }
-            AdmissionStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert_eq!(budget.control.stop_reason(), Some(CompilerError::Cancelled));
                 assert_eq!(budget.control.poll(), Err(CompilerError::Cancelled));
             }
-            AdmissionStop::Panic => {
+            InjectedStop::Panic => {
                 assert_eq!(budget.control.stop_reason(), None);
                 assert_eq!(budget.control.poll(), Ok(()));
             }

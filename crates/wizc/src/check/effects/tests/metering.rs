@@ -3,6 +3,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::materialize::Controlled;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerError, CompilerLimits, CompilerUsage};
 
 use super::super::*;
@@ -38,18 +39,11 @@ impl Budget for CancelAtFinalDeclaration {
     }
 }
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct StopAtScratchAdmission {
     control: CompilerControl,
     at: usize,
     admissions: Cell<usize>,
-    stop: AdmissionStop,
+    stop: InjectedStop,
 }
 
 impl Budget for StopAtScratchAdmission {
@@ -77,12 +71,12 @@ impl Budget for StopAtScratchAdmission {
             return Ok(());
         }
         match self.stop {
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("scratch retirement admission {admissions}"),
+            InjectedStop::Panic => panic!("scratch retirement admission {admissions}"),
         }
     }
 }
@@ -91,7 +85,7 @@ struct StopWithOwnedScratch {
     control: CompilerControl,
     work: u64,
     storage: u64,
-    stop: AdmissionStop,
+    stop: InjectedStop,
 }
 
 impl Budget for StopWithOwnedScratch {
@@ -102,12 +96,12 @@ impl Budget for StopWithOwnedScratch {
             return Ok(());
         }
         match self.stop {
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            AdmissionStop::Panic => panic!("owned scratch at {current:?}"),
+            InjectedStop::Panic => panic!("owned scratch at {current:?}"),
         }
     }
 
@@ -182,7 +176,7 @@ fn assert_scratch_admission<T>(
     at: usize,
     work: u64,
     storage: u64,
-    stop: AdmissionStop,
+    stop: InjectedStop,
     run: impl FnOnce(&StopAtScratchAdmission) -> Result<T, CompilerError>,
 ) {
     let budget = StopAtScratchAdmission {
@@ -193,19 +187,19 @@ fn assert_scratch_admission<T>(
     };
     let outcome = catch_unwind(AssertUnwindSafe(|| run(&budget)));
     match stop {
-        AdmissionStop::Error => {
+        InjectedStop::Error => {
             let Ok(result) = outcome else {
                 panic!("scratch admission error must not unwind")
             };
             assert!(matches!(result, Err(CompilerError::Invalidated)));
         }
-        AdmissionStop::Cancel => {
+        InjectedStop::Cancel => {
             let Ok(result) = outcome else {
                 panic!("scratch admission cancellation must not unwind")
             };
             assert!(matches!(result, Err(CompilerError::Cancelled)));
         }
-        AdmissionStop::Panic => assert!(outcome.is_err()),
+        InjectedStop::Panic => assert!(outcome.is_err()),
     }
     assert_eq!(budget.admissions.get(), at);
     assert_eq!(
@@ -221,7 +215,7 @@ fn assert_scratch_admission<T>(
 fn assert_owned_scratch_stop<T>(
     work: u64,
     storage: u64,
-    stop: AdmissionStop,
+    stop: InjectedStop,
     run: impl FnOnce(&StopWithOwnedScratch) -> Result<T, CompilerError>,
 ) {
     let budget = StopWithOwnedScratch {
@@ -232,19 +226,19 @@ fn assert_owned_scratch_stop<T>(
     };
     let outcome = catch_unwind(AssertUnwindSafe(|| run(&budget)));
     match stop {
-        AdmissionStop::Error => {
+        InjectedStop::Error => {
             let Ok(result) = outcome else {
                 panic!("owned scratch error must not unwind")
             };
             assert!(matches!(result, Err(CompilerError::Invalidated)));
         }
-        AdmissionStop::Cancel => {
+        InjectedStop::Cancel => {
             let Ok(result) = outcome else {
                 panic!("owned scratch cancellation must not unwind")
             };
             assert!(matches!(result, Err(CompilerError::Cancelled)));
         }
-        AdmissionStop::Panic => assert!(outcome.is_err()),
+        InjectedStop::Panic => assert!(outcome.is_err()),
     }
     assert_eq!(
         budget.control.usage(),
@@ -557,9 +551,9 @@ fn lookup_and_visibility_scratch_stop_at_their_exact_owner_admissions() {
     assert_eq!(effects.parent(leaf), Some(branch));
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         assert_scratch_admission(1, 1, 0, stop, |budget| {
             effects.lookup_for(&Controlled(budget), None, "a")
@@ -587,9 +581,9 @@ fn admitted_scratch_needs_no_cleanup_charge_after_it_is_populated() {
     assert_eq!(effects.parent(leaf), Some(branch));
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         assert_owned_scratch_stop(5, 68, stop, |budget| {
             effects.lookup_for(&Controlled(budget), None, "a")

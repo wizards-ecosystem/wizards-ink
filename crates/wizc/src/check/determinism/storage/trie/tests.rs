@@ -4,14 +4,8 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::compiler_control::LOGICAL_NODE_BYTES;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-
-#[derive(Clone, Copy)]
-enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct PollBudget {
     control: CompilerControl,

@@ -3,6 +3,7 @@ use super::*;
 use crate::check::infer::TableStorage;
 use crate::check::types::materialize::{Controlled, Ordinary, Producer};
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };
@@ -94,22 +95,15 @@ impl Budget for StopAtPreludeSort {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
-enum LoweringPublicationStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct StopAtDiagnosticAppend {
     control: CompilerControl,
-    stop: LoweringPublicationStop,
+    stop: InjectedStop,
     diagnostic_seen: std::cell::Cell<bool>,
     stopped_at: std::cell::Cell<Option<CompilerUsage>>,
 }
 
 impl StopAtDiagnosticAppend {
-    fn new(stop: LoweringPublicationStop) -> Self {
+    fn new(stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             stop,
@@ -136,14 +130,12 @@ impl Budget for StopAtDiagnosticAppend {
         }
         self.stopped_at.set(Some(self.control.usage()));
         match self.stop {
-            LoweringPublicationStop::Error => {
-                Err(self.control.stop_error(CompilerError::Invalidated))
-            }
-            LoweringPublicationStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 assert!(self.control.cancel_handle().cancel());
                 Ok(())
             }
-            LoweringPublicationStop::Panic => panic!("diagnostic append node"),
+            InjectedStop::Panic => panic!("diagnostic append node"),
         }
     }
 
@@ -412,18 +404,11 @@ impl LateFixture {
     }
 }
 
-#[derive(Clone, Copy)]
-enum FinalPollStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct StopAtPoll {
     control: CompilerControl,
     target: usize,
     polls: std::cell::Cell<usize>,
-    stop: Option<FinalPollStop>,
+    stop: Option<InjectedStop>,
 }
 
 impl StopAtPoll {
@@ -436,7 +421,7 @@ impl StopAtPoll {
         }
     }
 
-    fn stopping(target: usize, stop: FinalPollStop) -> Self {
+    fn stopping(target: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -456,13 +441,13 @@ impl Budget for StopAtPoll {
         self.polls.set(poll);
         if poll == self.target {
             match self.stop.expect("a configured final-poll stop") {
-                FinalPollStop::Error => {
+                InjectedStop::Error => {
                     return Err(self.control.stop_error(CompilerError::Invalidated));
                 }
-                FinalPollStop::Cancel => {
+                InjectedStop::Cancel => {
                     assert!(self.control.cancel_handle().cancel());
                 }
-                FinalPollStop::Panic => panic!("late world final poll"),
+                InjectedStop::Panic => panic!("late world final poll"),
             }
         }
         self.control.poll()
@@ -477,24 +462,17 @@ impl Budget for StopAtPoll {
     }
 }
 
-#[derive(Clone, Copy)]
-enum PassStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 /// Counts admissions and polls, and stops at one of them when armed, keeping the bill at the stop.
 struct PassStopBudget {
     control: CompilerControl,
-    target: Option<(bool, usize, PassStop)>,
+    target: Option<(bool, usize, InjectedStop)>,
     admissions: std::cell::Cell<usize>,
     polls: std::cell::Cell<usize>,
     usage_at_stop: std::cell::Cell<Option<CompilerUsage>>,
 }
 
 impl PassStopBudget {
-    fn new(target: Option<(bool, usize, PassStop)>) -> Self {
+    fn new(target: Option<(bool, usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -513,12 +491,12 @@ impl PassStopBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            PassStop::Error => Err(CompilerError::Invalidated),
-            PassStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            PassStop::Panic => panic!("injected stop in the conformance pass"),
+            InjectedStop::Panic => panic!("injected stop in the conformance pass"),
         }
     }
 }
@@ -700,15 +678,23 @@ fn sweep_stops<S>(
         .map(|index| (true, index))
         .chain((1..=counting.polls.get()).map(|index| (false, index)));
     for (admission, index) in targets {
-        for stop in [PassStop::Error, PassStop::Cancel, PassStop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = PassStopBudget::new(Some((admission, index, stop)));
             let mut state = setup();
             let result =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(&mut state, &budget)));
             match (stop, result) {
-                (PassStop::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
-                (PassStop::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
-                (PassStop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Invalidated)
+                }
+                (InjectedStop::Cancel, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Cancelled)
+                }
+                (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at {admission} {index}"),
             }
             assert_eq!(
@@ -1036,9 +1022,9 @@ fn controlled_type_lowering_has_exact_diagnostic_accounting() {
 #[test]
 fn controlled_type_lowering_retires_diagnostics_on_abnormal_append_exit() {
     for stop in [
-        LoweringPublicationStop::Error,
-        LoweringPublicationStop::Cancel,
-        LoweringPublicationStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let budget = StopAtDiagnosticAppend::new(stop);
         let module = missing_type_module();
@@ -1056,13 +1042,13 @@ fn controlled_type_lowering_retires_diagnostics_on_abnormal_append_exit() {
             )
         };
         match stop {
-            LoweringPublicationStop::Error => {
+            InjectedStop::Error => {
                 assert!(matches!(run(), Err(CompilerError::Invalidated)));
             }
-            LoweringPublicationStop::Cancel => {
+            InjectedStop::Cancel => {
                 assert!(matches!(run(), Err(CompilerError::Cancelled)));
             }
-            LoweringPublicationStop::Panic => {
+            InjectedStop::Panic => {
                 assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err());
             }
         }
@@ -1280,17 +1266,17 @@ fn late_world_boundaries_publish_only_after_the_final_poll() {
         LateFixture::new(kind).run(&counting).unwrap();
         let final_poll = counting.polls.get();
         for stop in [
-            FinalPollStop::Error,
-            FinalPollStop::Cancel,
-            FinalPollStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let budget = StopAtPoll::stopping(final_poll, stop);
             let mut fixture = LateFixture::new(kind);
             let mut run = || fixture.run(&budget);
             match stop {
-                FinalPollStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
-                FinalPollStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
-                FinalPollStop::Panic => {
+                InjectedStop::Error => assert_eq!(run(), Err(CompilerError::Invalidated)),
+                InjectedStop::Cancel => assert_eq!(run(), Err(CompilerError::Cancelled)),
+                InjectedStop::Panic => {
                     assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err())
                 }
             }

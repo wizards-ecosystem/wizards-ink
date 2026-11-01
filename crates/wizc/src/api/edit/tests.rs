@@ -1,28 +1,22 @@
 use super::*;
 
 use crate::compiler_control::CompilerUsage;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 
 const MAIN: &str = "import values\nfn main() { let _: Int = values.answer() }\n";
 const VALUES: &str = "pub fn answer() -> Int { 41 }\n";
 const CHANGED: &str = "pub fn answer() -> Str { \"changed\" }\n";
 
-#[derive(Clone, Copy)]
-enum OwnerObservationStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct OwnerObservationBudget {
     control: crate::compiler_control::CompilerControl,
     polls: std::cell::Cell<usize>,
     admissions: std::cell::Cell<usize>,
-    target: Option<(bool, usize, OwnerObservationStop)>,
+    target: Option<(bool, usize, InjectedStop)>,
     stopped: std::cell::Cell<Option<CompilerUsage>>,
 }
 
 impl OwnerObservationBudget {
-    fn new(target: Option<(bool, usize, OwnerObservationStop)>) -> Self {
+    fn new(target: Option<(bool, usize, InjectedStop)>) -> Self {
         Self {
             control: crate::compiler_control::CompilerControl::new(CompilerProfile::default()),
             polls: std::cell::Cell::new(0),
@@ -40,12 +34,12 @@ impl OwnerObservationBudget {
         }
         self.stopped.set(Some(self.control.usage()));
         match kind {
-            OwnerObservationStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            OwnerObservationStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            OwnerObservationStop::Panic => panic!("owner observation stop"),
+            InjectedStop::Panic => panic!("owner observation stop"),
         }
     }
 }
@@ -1318,18 +1312,18 @@ fn semantic_owner_observation_has_exact_and_abnormal_boundaries() {
             .chain((1..=trace.polls.get()).map(|index| (false, index)))
         {
             for kind in [
-                OwnerObservationStop::Error,
-                OwnerObservationStop::Cancel,
-                OwnerObservationStop::Panic,
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
             ] {
                 let budget = OwnerObservationBudget::new(Some((admission, index, kind)));
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     session.retained_counts_in(&budget)
                 }));
                 match (kind, outcome) {
-                    (OwnerObservationStop::Error, Ok(Err(CompilerError::Invalidated)))
-                    | (OwnerObservationStop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                    | (OwnerObservationStop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected owner observation exit {admission}/{index}"),
                 }
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());

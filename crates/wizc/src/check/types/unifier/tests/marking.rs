@@ -145,7 +145,11 @@ fn marking_is_atomic_at_every_workspace_and_publication_boundary() {
         .map(StopAt::Admission)
         .chain((1..=success.polls.get()).map(StopAt::Poll))
     {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let (mut unifier, ty) = duplicate_mark_unifier();
             let before = Unifier {
                 bindings: unifier.bindings.clone(),

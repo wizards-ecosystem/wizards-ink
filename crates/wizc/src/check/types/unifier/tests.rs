@@ -13,17 +13,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::materialize::Controlled;
 use crate::check::types::*;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage, LOGICAL_NODE_BYTES,
     LOGICAL_SLOT_BYTES,
 };
-
-#[derive(Clone, Copy, Debug)]
-pub(super) enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum StopAt {
@@ -33,7 +27,7 @@ pub(super) enum StopAt {
 
 pub(super) struct StopBudget {
     control: CompilerControl,
-    target: Option<(StopAt, Stop)>,
+    target: Option<(StopAt, InjectedStop)>,
     admissions: Cell<usize>,
     polls: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
@@ -41,7 +35,7 @@ pub(super) struct StopBudget {
 }
 
 impl StopBudget {
-    fn new(target: Option<(StopAt, Stop)>) -> Self {
+    fn new(target: Option<(StopAt, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -61,12 +55,12 @@ impl StopBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(CompilerError::Invalidated),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            Stop::Panic => panic!("injected unifier stop"),
+            InjectedStop::Panic => panic!("injected unifier stop"),
         }
     }
 
@@ -147,22 +141,22 @@ pub(super) fn boundary<T>(
 
 pub(super) fn assert_stopped<T: Debug>(
     budget: &StopBudget,
-    stop: Stop,
+    stop: InjectedStop,
     run: impl FnOnce() -> Result<T, CompilerError>,
 ) {
     match stop {
-        Stop::Error | Stop::Cancel => {
+        InjectedStop::Error | InjectedStop::Cancel => {
             let expected = match stop {
-                Stop::Error => CompilerError::Invalidated,
-                Stop::Cancel => CompilerError::Cancelled,
-                Stop::Panic => unreachable!(),
+                InjectedStop::Error => CompilerError::Invalidated,
+                InjectedStop::Cancel => CompilerError::Cancelled,
+                InjectedStop::Panic => unreachable!(),
             };
             match run() {
                 Err(error) => assert_eq!(error, expected),
                 Ok(value) => panic!("operation succeeded with {value:?}"),
             }
         }
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
     }
     assert_eq!(
         budget.control.usage(),

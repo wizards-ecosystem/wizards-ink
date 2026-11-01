@@ -7,15 +7,9 @@ use crate::check::traits::TraitSet;
 use crate::check::transaction::retire::{self, Retirement};
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{EnumInfo, StructInfo};
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
-
-#[derive(Clone, Copy, Debug)]
-enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct PollBudget {
     control: CompilerControl,

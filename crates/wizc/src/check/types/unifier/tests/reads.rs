@@ -138,7 +138,11 @@ fn read_workspaces_stop_cleanly_at_every_shared_lifecycle_boundary() {
             StopAt::Poll(finish_entry_poll),
             StopAt::Poll(finish_exit_poll),
         ] {
-            for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for stop in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = StopBudget::new(Some((target, stop)));
                 let unifier = Unifier::default();
                 let snapshot = Unifier::default();

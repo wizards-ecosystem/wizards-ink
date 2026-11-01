@@ -5,6 +5,7 @@ use crate::check::traits;
 use crate::check::traits::Trait;
 use crate::check::types::materialize::Ordinary;
 use crate::check::world::EnumInfo;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 const USER: ModuleId = ModuleId(STD_MODULES as u32);
@@ -14,22 +15,15 @@ const EMPTY: BoundScope<'static> = BoundScope {
     interfaces: &[],
 };
 
-#[derive(Clone, Copy)]
-enum Halt {
-    Error,
-    Cancel,
-    Panic,
-}
-
 /// Counts polls, and stops at one of them when armed.
 struct PollStop {
     control: CompilerControl,
-    target: Option<(usize, Halt)>,
+    target: Option<(usize, InjectedStop)>,
     polls: std::cell::Cell<usize>,
 }
 
 impl PollStop {
-    fn new(target: Option<(usize, Halt)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -50,11 +44,11 @@ impl Budget for PollStop {
             && at == poll
         {
             match halt {
-                Halt::Error => return Err(CompilerError::Invalidated),
-                Halt::Cancel => {
+                InjectedStop::Error => return Err(CompilerError::Invalidated),
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                 }
-                Halt::Panic => panic!("injected stop in entailment"),
+                InjectedStop::Panic => panic!("injected stop in entailment"),
             }
         }
         self.control.poll()
@@ -838,15 +832,23 @@ fn entailment_has_an_exact_budget_and_refuses_cleanly_below_it_or_cancelled() {
     let polls = counting.polls.get();
     assert!(polls > 1);
     for stop_at in 1..=polls {
-        for stop in [Halt::Error, Halt::Cancel, Halt::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = PollStop::new(Some((stop_at, stop)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 world.entails_in(&budget, &ty, describe, &arguments, EMPTY)
             }));
             match (stop, result) {
-                (Halt::Error, Ok(Err(error))) => assert_eq!(error, CompilerError::Invalidated),
-                (Halt::Cancel, Ok(Err(error))) => assert_eq!(error, CompilerError::Cancelled),
-                (Halt::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Invalidated)
+                }
+                (InjectedStop::Cancel, Ok(Err(error))) => {
+                    assert_eq!(error, CompilerError::Cancelled)
+                }
+                (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at poll {stop_at}"),
             }
         }

@@ -442,14 +442,18 @@ fn namespace_weak_owners_have_exact_and_abnormal_boundaries() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let outcome =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
             match (kind, outcome) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected namespace owner boundary {admission}/{index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -774,14 +778,18 @@ fn projection_weak_capture_and_borrowed_or_owned_carriers_have_exact_abnormal_bo
             .map(|index| (true, index))
             .chain((1..=trace.polls.get()).map(|index| (false, index)))
         {
-            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for kind in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = Stops::new(Some((admission, index, kind)));
                 let outcome =
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
                 match (kind, outcome) {
-                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                    | (Stop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected projection owner exit {admission}/{index}"),
                 }
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());

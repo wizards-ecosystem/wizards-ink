@@ -1,18 +1,12 @@
 use std::cell::Cell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::determinism::driver::Frame;
 use crate::check::determinism::storage::Stack;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
+use crate::compiler_control::materialize::doubles::assert_stopped;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-
-#[derive(Clone, Copy)]
-enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct PollBudget {
     control: CompilerControl,
@@ -147,14 +141,6 @@ fn frame_stack_lifecycle(budget: &dyn Budget) -> Result<(), CompilerError> {
         Ok(())
     })();
     stack.finish(budget, result)
-}
-
-fn assert_stopped(stop: InjectedStop, run: impl FnOnce() -> Result<(), CompilerError>) {
-    match stop {
-        InjectedStop::Error => assert!(matches!(run(), Err(CompilerError::Invalidated))),
-        InjectedStop::Cancel => assert!(matches!(run(), Err(CompilerError::Cancelled))),
-        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
-    }
 }
 
 #[test]

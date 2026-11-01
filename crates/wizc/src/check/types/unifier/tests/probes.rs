@@ -135,7 +135,11 @@ fn scalar_mismatch_probe_cleans_up_at_every_admission_and_poll() {
     const POLLS: usize = 27;
 
     for target in lifecycle_targets(ADMISSIONS.len(), POLLS) {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let unifier = Unifier::default();
             let before = snapshot(&unifier);
             let budget = StopBudget::new(Some((target, stop)));
@@ -189,7 +193,11 @@ fn probes_copy_bound_and_free_bindings_with_exact_bills() {
     assert_eq!(free, before);
 
     for target in lifecycle_targets(FREE_ADMISSIONS.len(), 21) {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let unifier = free_probe_unifier();
             let before = snapshot(&unifier);
             let budget = StopBudget::new(Some((target, stop)));
@@ -220,7 +228,11 @@ fn nested_mismatch_retires_the_unvisited_composite_sibling_at_every_boundary() {
     assert_eq!((storage.bindings.get(), storage.trail.get()), (0, 0));
 
     for target in lifecycle_targets(admissions.len(), polls) {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let (left, right) = live_sibling_mismatch_types();
             let mut unifier = Unifier::default();
             let before = snapshot(&unifier);

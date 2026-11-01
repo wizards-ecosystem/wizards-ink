@@ -6,26 +6,20 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::check::types::materialize::Ordinary;
 use crate::check::types::{EnumId, ModuleId, StructId};
 use crate::check::world::{EnumInfo, StructInfo};
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 use crate::span::Span;
 
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -75,25 +69,25 @@ impl Budget for AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            AdmissionStop::Error => Err(CompilerError::Invalidated),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("resource retirement admission {target}"),
+            InjectedStop::Panic => panic!("resource retirement admission {target}"),
         }
     }
 }
 
 struct PollBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl PollBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -124,11 +118,11 @@ impl Budget for PollBudget {
         {
             self.usage_at_stop.set(Some(self.control.usage()));
             match stop {
-                AdmissionStop::Error => return Err(CompilerError::Invalidated),
-                AdmissionStop::Cancel => {
+                InjectedStop::Error => return Err(CompilerError::Invalidated),
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                 }
-                AdmissionStop::Panic => panic!("resource publication poll {target}"),
+                InjectedStop::Panic => panic!("resource publication poll {target}"),
             }
         }
         self.control.poll()
@@ -211,11 +205,11 @@ fn structure(name: &str, fields: Vec<(String, Ty)>, resource: bool) -> StructInf
     }
 }
 
-fn assert_result<T>(result: Result<T, CompilerError>, stop: AdmissionStop) {
+fn assert_result<T>(result: Result<T, CompilerError>, stop: InjectedStop) {
     match stop {
-        AdmissionStop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
-        AdmissionStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
-        AdmissionStop::Panic => unreachable!(),
+        InjectedStop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => unreachable!(),
     }
 }
 
@@ -230,16 +224,16 @@ fn assert_cleanup_query_admissions(ty: &Ty, params: &[u32], admissions: &[u64]) 
 
     for target in 1..=admissions.len() {
         for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             match stop {
-                AdmissionStop::Error | AdmissionStop::Cancel => {
+                InjectedStop::Error | InjectedStop::Cancel => {
                     assert_result(world.cleanup_params_in(&budget, ty), stop);
                 }
-                AdmissionStop::Panic => {
+                InjectedStop::Panic => {
                     let result =
                         catch_unwind(AssertUnwindSafe(|| world.cleanup_params_in(&budget, ty)));
                     assert!(result.is_err());
@@ -306,19 +300,19 @@ fn every_empty_fixpoint_owner_is_admitted_before_abnormal_exit() {
 
     for target in 1..=ADMISSIONS.len() {
         for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let mut world = empty_world();
             let settled = world.trait_tables.is_settled();
             let entries = world.trait_tables.entries();
             let budget = AdmissionBudget::new(Some((target, stop)));
             match stop {
-                AdmissionStop::Error | AdmissionStop::Cancel => {
+                InjectedStop::Error | InjectedStop::Cancel => {
                     assert_result(world.refresh_resource_shapes_in(&budget), stop);
                 }
-                AdmissionStop::Panic => {
+                InjectedStop::Panic => {
                     let result = catch_unwind(AssertUnwindSafe(|| {
                         world.refresh_resource_shapes_in(&budget)
                     }));
@@ -484,17 +478,17 @@ fn union_admits_all_entries_before_atomic_publication() {
 
     for target in 1..=ADMISSIONS.len() {
         for stop in [
-            AdmissionStop::Error,
-            AdmissionStop::Cancel,
-            AdmissionStop::Panic,
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
         ] {
             let (mut left, right) = two_member_union();
             let budget = AdmissionBudget::new(Some((target, stop)));
             match stop {
-                AdmissionStop::Error | AdmissionStop::Cancel => {
+                InjectedStop::Error | InjectedStop::Cancel => {
                     assert_result(left.union(right, &Controlled(&budget)), stop);
                 }
-                AdmissionStop::Panic => {
+                InjectedStop::Panic => {
                     let result =
                         catch_unwind(AssertUnwindSafe(|| left.union(right, &Controlled(&budget))));
                     assert!(result.is_err());
@@ -516,17 +510,17 @@ fn union_commit_is_linear_and_its_final_poll_preserves_the_left_side() {
     assert_eq!(left.params, [0, 1, 2]);
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let (mut left, right) = two_member_union();
         let budget = PollBudget::new(Some((final_poll, stop)));
         match stop {
-            AdmissionStop::Error | AdmissionStop::Cancel => {
+            InjectedStop::Error | InjectedStop::Cancel => {
                 assert_result(left.union(right, &Controlled(&budget)), stop);
             }
-            AdmissionStop::Panic => {
+            InjectedStop::Panic => {
                 assert!(
                     catch_unwind(AssertUnwindSafe(|| {
                         left.union(right, &Controlled(&budget))
@@ -708,9 +702,9 @@ fn every_final_world_publication_stop_preserves_resource_and_trait_state() {
     assert_ne!(final_poll, 0);
 
     for stop in [
-        AdmissionStop::Error,
-        AdmissionStop::Cancel,
-        AdmissionStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let mut world = prepared_world();
         let shapes = world.resource_shapes.structs.as_ptr();
@@ -718,13 +712,13 @@ fn every_final_world_publication_stop_preserves_resource_and_trait_state() {
         let entries = world.trait_tables.entries();
         let budget = PollBudget::new(Some((final_poll, stop)));
         match stop {
-            AdmissionStop::Error | AdmissionStop::Cancel => {
+            InjectedStop::Error | InjectedStop::Cancel => {
                 assert_result(
                     world.refresh_resource_shapes_with(&Controlled(&budget)),
                     stop,
                 );
             }
-            AdmissionStop::Panic => {
+            InjectedStop::Panic => {
                 assert!(
                     catch_unwind(AssertUnwindSafe(|| {
                         world.refresh_resource_shapes_with(&Controlled(&budget))

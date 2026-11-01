@@ -6,21 +6,15 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::check::transaction::TransferredVec;
 use crate::check::transaction::retire;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 use crate::diagnostics::Severity;
 use crate::span::Span;
 
-#[derive(Clone, Copy, Debug)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct FaultBudget {
     control: CompilerControl,
-    admission_target: Cell<Option<(usize, Stop)>>,
-    poll_target: Cell<Option<(usize, Stop)>>,
+    admission_target: Cell<Option<(usize, InjectedStop)>>,
+    poll_target: Cell<Option<(usize, InjectedStop)>>,
     admissions: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     polls: Cell<usize>,
@@ -40,23 +34,23 @@ impl FaultBudget {
         }
     }
 
-    fn stop_at_admission(&self, target: usize, stop: Stop) {
+    fn stop_at_admission(&self, target: usize, stop: InjectedStop) {
         self.admission_target.set(Some((target, stop)));
     }
 
-    fn stop_at_poll(&self, target: usize, stop: Stop) {
+    fn stop_at_poll(&self, target: usize, stop: InjectedStop) {
         self.poll_target.set(Some((target, stop)));
     }
 
-    fn stop(&self, stop: Stop, point: &str) -> Result<(), CompilerError> {
+    fn stop(&self, stop: InjectedStop, point: &str) -> Result<(), CompilerError> {
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(CompilerError::Invalidated),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            Stop::Panic => panic!("{point}"),
+            InjectedStop::Panic => panic!("{point}"),
         }
     }
 
@@ -108,13 +102,13 @@ impl Budget for FaultBudget {
 
 fn expect_stop<T>(
     budget: &FaultBudget,
-    stop: Stop,
+    stop: InjectedStop,
     operation: impl FnOnce() -> Result<T, CompilerError>,
 ) {
     match stop {
-        Stop::Error => assert!(matches!(operation(), Err(CompilerError::Invalidated))),
-        Stop::Cancel => assert!(matches!(operation(), Err(CompilerError::Cancelled))),
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(operation)).is_err()),
+        InjectedStop::Error => assert!(matches!(operation(), Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(operation(), Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(operation)).is_err()),
     }
     budget.assert_stopped();
 }
@@ -313,7 +307,11 @@ fn diagnostic_batch_publication_has_exact_and_one_under_bills() {
 
 #[test]
 fn diagnostic_batch_builder_and_every_terminal_poll_are_atomic() {
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = FaultBudget::new();
         let mut tables = [ModuleTables::default()];
         let storage = [TableStorage::default()];
@@ -348,7 +346,11 @@ fn diagnostic_batch_builder_and_every_terminal_poll_are_atomic() {
     assert_eq!(polls, 11);
 
     for target in 1..=polls {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = FaultBudget::new();
             budget.stop_at_poll(target, stop);
             let mut tables = [ModuleTables::default()];
@@ -374,7 +376,11 @@ fn recursive_component_ownership_has_exact_and_every_abnormal_boundary() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = FaultBudget::new();
             if admission {
                 budget.stop_at_admission(index, stop);

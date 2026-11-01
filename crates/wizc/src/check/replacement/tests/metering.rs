@@ -3,27 +3,21 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use tests::MAIN;
 
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 use super::super::*;
-
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct StopBudget {
     control: CompilerControl,
     polls: Cell<usize>,
     target: usize,
-    stop: Stop,
+    stop: InjectedStop,
     admissions: Cell<u64>,
 }
 
 impl StopBudget {
-    fn new(target: usize, stop: Stop) -> Self {
+    fn new(target: usize, stop: InjectedStop) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             polls: Cell::new(0),
@@ -43,11 +37,13 @@ impl Budget for StopBudget {
         self.polls.set(next);
         if next == self.target {
             match self.stop {
-                Stop::Error => return Err(self.control.stop_error(CompilerError::Invalidated)),
-                Stop::Cancel => {
+                InjectedStop::Error => {
+                    return Err(self.control.stop_error(CompilerError::Invalidated));
+                }
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                 }
-                Stop::Panic => panic!("replacement proof publication"),
+                InjectedStop::Panic => panic!("replacement proof publication"),
             }
         }
         self.control.poll()
@@ -136,21 +132,25 @@ fn construction_and_retirement_have_exact_and_one_under_limits() {
 fn scratch_and_result_boundaries_retire_on_failure_cancel_and_panic() {
     let (modules, checked) = tests::fixture("fn main() {\n var value = 1\n value = value + 1\n}");
     let original = checked.replacement_plan.as_ref().unwrap().transfers.clone();
-    let measured = StopBudget::new(usize::MAX, Stop::Error);
+    let measured = StopBudget::new(usize::MAX, InjectedStop::Error);
     let plan = tests::rebuild(&measured, &modules, &checked).unwrap();
     let terminal = measured.polls.get();
     assert!(terminal > 20 && measured.admissions.get() > 10);
     plan.retire_in(&measured).unwrap();
     for point in [1, terminal / 4, terminal / 2, terminal - 1, terminal] {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(point, stop);
             let result = catch_unwind(AssertUnwindSafe(|| {
                 tests::rebuild(&budget, &modules, &checked)
             }));
             match (stop, result) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("unexpected replacement outcome at poll {point}"),
             }
             assert_eq!(
@@ -179,10 +179,10 @@ fn deeply_nested_types_are_iterative_and_cancellable() {
     for _ in 0..1024 {
         ty = Ty::List(Box::new(ty));
     }
-    let passing = StopBudget::new(usize::MAX, Stop::Error);
+    let passing = StopBudget::new(usize::MAX, InjectedStop::Error);
     assert!(data_type(&passing, &world, MAIN, &ty, &[]).unwrap());
     assert!(passing.polls.get() > 100);
-    let cancelled = StopBudget::new(100, Stop::Cancel);
+    let cancelled = StopBudget::new(100, InjectedStop::Cancel);
     assert_eq!(
         data_type(&cancelled, &world, MAIN, &ty, &[]),
         Err(CompilerError::Cancelled)
@@ -192,7 +192,11 @@ fn deeply_nested_types_are_iterative_and_cancellable() {
 #[test]
 fn paired_publication_preserves_both_old_payloads_on_failure_cancel_and_panic() {
     let (modules, checked) = tests::fixture("fn main() {\n var value = 1\n value = value + 1\n}");
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let construction = CompilerControl::new(CompilerProfile::default());
         let first_modules =
             crate::check::output::execution_modules(&construction, &modules[..1], None).unwrap();
@@ -224,9 +228,9 @@ fn paired_publication_preserves_both_old_payloads_on_failure_cancel_and_panic() 
             )
         }));
         match (stop, result) {
-            (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-            | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-            | (Stop::Panic, Err(_)) => {}
+            (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+            | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+            | (InjectedStop::Panic, Err(_)) => {}
             _ => panic!("unexpected paired publication outcome"),
         }
         assert_eq!(target.as_ref().unwrap().as_ptr(), modules_pointer);

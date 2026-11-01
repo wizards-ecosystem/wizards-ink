@@ -39,16 +39,20 @@ fn stable_identity_admits_each_owner_before_every_abnormal_exit() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)));
     for (admission, index) in boundaries {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let candidate = Identity::create(&budget, Kind::Function, "main", "f", "", "Int")?;
                 candidate.same(&budget, &candidate)
             }));
             match (kind, result) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("identity boundary admission={admission}, index={index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -139,14 +143,18 @@ fn identity_coordinates_have_exact_and_abnormal_boundaries() {
         .map(|index| (true, index))
         .chain((1..=trace.polls.get()).map(|index| (false, index)))
     {
-        for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for kind in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = Stops::new(Some((admission, index, kind)));
             let outcome =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| exercise(&budget)));
             match (kind, outcome) {
-                (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                | (Stop::Panic, Err(_)) => {}
+                (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                | (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("identity coordinate boundary {admission}/{index}"),
             }
             assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());
@@ -245,7 +253,7 @@ fn stable_identity_comparison_preserves_every_charge_failure_boundary() {
     struct ComparisonStops {
         control: CompilerControl,
         calls: std::cell::Cell<usize>,
-        target: Option<(usize, Stop)>,
+        target: Option<(usize, InjectedStop)>,
         stopped: std::cell::Cell<Option<CompilerUsage>>,
     }
     impl Budget for ComparisonStops {
@@ -257,14 +265,14 @@ fn stable_identity_comparison_preserves_every_charge_failure_boundary() {
             {
                 self.stopped.set(Some(self.control.usage()));
                 match kind {
-                    Stop::Error => {
+                    InjectedStop::Error => {
                         return Err(self.control.stop_error(CompilerError::Invalidated));
                     }
-                    Stop::Cancel => {
+                    InjectedStop::Cancel => {
                         self.control.cancel_handle().cancel();
                         return self.control.poll();
                     }
-                    Stop::Panic => panic!("injected identity comparison stop"),
+                    InjectedStop::Panic => panic!("injected identity comparison stop"),
                 }
             }
             self.control.charge(usage)
@@ -312,7 +320,11 @@ fn stable_identity_comparison_preserves_every_charge_failure_boundary() {
             assert!(trace.calls.get() > 1);
         }
         for index in 1..=trace.calls.get() {
-            for kind in [Stop::Error, Stop::Cancel, Stop::Panic] {
+            for kind in [
+                InjectedStop::Error,
+                InjectedStop::Cancel,
+                InjectedStop::Panic,
+            ] {
                 let budget = ComparisonStops {
                     control: CompilerControl::new(CompilerProfile::default()),
                     calls: std::cell::Cell::new(0),
@@ -323,9 +335,9 @@ fn stable_identity_comparison_preserves_every_charge_failure_boundary() {
                     left.same(&budget, other)
                 }));
                 match (kind, result) {
-                    (Stop::Error, Ok(Err(CompilerError::Invalidated)))
-                    | (Stop::Cancel, Ok(Err(CompilerError::Cancelled)))
-                    | (Stop::Panic, Err(_)) => {}
+                    (InjectedStop::Error, Ok(Err(CompilerError::Invalidated)))
+                    | (InjectedStop::Cancel, Ok(Err(CompilerError::Cancelled)))
+                    | (InjectedStop::Panic, Err(_)) => {}
                     _ => panic!("unexpected identity comparison outcome at charge {index}"),
                 }
                 assert_eq!(budget.control.usage(), budget.stopped.get().unwrap());

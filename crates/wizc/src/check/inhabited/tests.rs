@@ -5,24 +5,19 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::types::{EnumId, ModuleId, StructId, Ty};
 use crate::check::world::{EnumInfo, StructInfo};
+use crate::compiler_control::materialize::doubles::CancelAtBudget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-
-#[derive(Clone, Copy)]
-enum AdmissionStop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, AdmissionStop)>,
+    target: Option<(usize, InjectedStop)>,
     seen: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, AdmissionStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -61,37 +56,13 @@ impl Budget for AdmissionBudget {
             return Ok(());
         }
         match stop {
-            AdmissionStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            AdmissionStop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            AdmissionStop::Panic => panic!("inhabitation admission {target}"),
+            InjectedStop::Panic => panic!("inhabitation admission {target}"),
         }
-    }
-}
-
-struct CancelAfter {
-    control: CompilerControl,
-    work: u64,
-}
-
-impl Budget for CancelAfter {
-    fn charge(&self, usage: CompilerUsage) -> Result<(), CompilerError> {
-        self.control.charge(usage)?;
-        if self.control.usage().work == self.work {
-            self.control.cancel_handle().cancel();
-        }
-        Ok(())
-    }
-    fn poll(&self) -> Result<(), CompilerError> {
-        self.control.poll()
-    }
-    fn stop_error(&self, error: CompilerError) -> CompilerError {
-        self.control.stop_error(error)
-    }
-    fn overflow_error(&self) -> CompilerError {
-        self.control.overflow_error()
     }
 }
 
@@ -320,18 +291,18 @@ fn formula_owner_admission_stops_cleanly_on_error_cancellation_and_panic() {
     value.dispose(&success).unwrap();
 
     for target in 1..=3 {
-        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let result = Formula::param(&budget, 7);
             assert!(matches!(
                 (stop, result),
-                (AdmissionStop::Error, Err(CompilerError::Invalidated))
-                    | (AdmissionStop::Cancel, Err(CompilerError::Cancelled))
+                (InjectedStop::Error, Err(CompilerError::Invalidated))
+                    | (InjectedStop::Cancel, Err(CompilerError::Cancelled))
             ));
             assert_eq!(budget.seen.get(), target);
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let result = catch_unwind(AssertUnwindSafe(|| Formula::param(&budget, 7)));
         assert!(result.is_err());
         assert_eq!(budget.seen.get(), target);
@@ -512,7 +483,7 @@ fn empty_fixed_points_have_exact_limits_and_cancel_before_returning() {
         Err(CompilerError::Cancelled)
     );
     assert_eq!(initial.usage(), CompilerUsage::default());
-    let late = CancelAfter {
+    let late = CancelAtBudget {
         control: limited(23, 128),
         work: 23,
     };
@@ -538,18 +509,18 @@ fn fixed_point_table_admission_stops_cleanly_on_every_abnormal_exit() {
     assert_eq!(success.admitted.borrow().as_slice(), [3, 3]);
 
     for target in 1..=2 {
-        for stop in [AdmissionStop::Error, AdmissionStop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let result = check_in(&budget, &world, &mut [], &[]);
             assert!(matches!(
                 (stop, result),
-                (AdmissionStop::Error, Err(CompilerError::Invalidated))
-                    | (AdmissionStop::Cancel, Err(CompilerError::Cancelled))
+                (InjectedStop::Error, Err(CompilerError::Invalidated))
+                    | (InjectedStop::Cancel, Err(CompilerError::Cancelled))
             ));
             assert_eq!(budget.seen.get(), target);
         }
 
-        let budget = AdmissionBudget::new(Some((target, AdmissionStop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let result = catch_unwind(AssertUnwindSafe(|| check_in(&budget, &world, &mut [], &[])));
         assert!(result.is_err());
         assert_eq!(budget.seen.get(), target);
@@ -605,7 +576,7 @@ fn diagnostic_preparation_preserves_prefix_on_refusal_and_capacity_on_reuse() {
     }
     let prefix = Diagnostic::error("prefix", Span::new(0, 1), "earlier");
     let mut output = vec![prefix.clone()];
-    let late = CancelAfter {
+    let late = CancelAtBudget {
         control: limited(16, 168),
         work: 16,
     };

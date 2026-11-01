@@ -4,14 +4,8 @@ use std::cell::{Cell, RefCell};
 use std::fmt::Debug;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
-
-#[derive(Clone, Copy, Debug)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum StopAt {
@@ -21,7 +15,7 @@ enum StopAt {
 
 struct StopBudget {
     control: CompilerControl,
-    target: Option<(StopAt, Stop)>,
+    target: Option<(StopAt, InjectedStop)>,
     admissions: Cell<usize>,
     polls: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
@@ -29,7 +23,7 @@ struct StopBudget {
 }
 
 impl StopBudget {
-    fn new(target: Option<(StopAt, Stop)>) -> Self {
+    fn new(target: Option<(StopAt, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -49,12 +43,12 @@ impl StopBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(CompilerError::Invalidated),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(CompilerError::Invalidated),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            Stop::Panic => panic!("injected settlement stop"),
+            InjectedStop::Panic => panic!("injected settlement stop"),
         }
     }
 }
@@ -112,22 +106,22 @@ fn snapshot(unifier: &Unifier) -> Unifier {
 
 fn assert_stopped<T: Debug>(
     budget: &StopBudget,
-    stop: Stop,
+    stop: InjectedStop,
     run: impl FnOnce() -> Result<T, CompilerError>,
 ) {
     match stop {
-        Stop::Error | Stop::Cancel => {
+        InjectedStop::Error | InjectedStop::Cancel => {
             let expected = match stop {
-                Stop::Error => CompilerError::Invalidated,
-                Stop::Cancel => CompilerError::Cancelled,
-                Stop::Panic => unreachable!(),
+                InjectedStop::Error => CompilerError::Invalidated,
+                InjectedStop::Cancel => CompilerError::Cancelled,
+                InjectedStop::Panic => unreachable!(),
             };
             match run() {
                 Err(error) => assert_eq!(error, expected),
                 Ok(value) => panic!("settlement succeeded with {value:?}"),
             }
         }
-        Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
+        InjectedStop::Panic => assert!(catch_unwind(AssertUnwindSafe(run)).is_err()),
     }
     assert_eq!(
         budget.control.usage(),
@@ -292,7 +286,11 @@ fn restored_bindings_cover_every_owner_and_atomic_boundary() {
     .into_iter()
     .chain((1..=success.polls.get()).map(StopAt::Poll))
     {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((target, stop)));
             assert_stopped(&budget, stop, || {
                 unifier.settlement_work_in(&checkpoint, true, &budget)

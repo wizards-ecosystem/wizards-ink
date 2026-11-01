@@ -15,6 +15,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::ast::StmtKind;
 use crate::check::transaction::retire::Retirement;
 use crate::check::{CallTarget, NameRes};
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{
     CompilerControl, CompilerError, CompilerLimits, CompilerProfile, CompilerUsage,
 };
@@ -49,13 +50,6 @@ impl LinearSnapshot {
             bodies: tables.bodies.clone(),
         }
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-enum InjectedStop {
-    Error,
-    Cancel,
-    Panic,
 }
 
 struct PollBudget {

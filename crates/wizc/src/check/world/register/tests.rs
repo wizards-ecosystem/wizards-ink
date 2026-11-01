@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::check::effects::EffectId;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
 #[derive(PartialEq, Eq, Debug)]
@@ -64,22 +65,15 @@ impl Budget for AdmissionBoundary {
     }
 }
 
-#[derive(Clone, Copy)]
-enum PublicationStop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct PublicationBoundary {
     control: CompilerControl,
-    target: Option<(usize, PublicationStop)>,
+    target: Option<(usize, InjectedStop)>,
     polls: Cell<usize>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl PublicationBoundary {
-    fn new(target: Option<(usize, PublicationStop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(CompilerProfile::default()),
             target,
@@ -102,11 +96,11 @@ impl Budget for PublicationBoundary {
         {
             self.usage_at_stop.set(Some(self.control.usage()));
             match stop {
-                PublicationStop::Error => return Err(CompilerError::Invalidated),
-                PublicationStop::Cancel => {
+                InjectedStop::Error => return Err(CompilerError::Invalidated),
+                InjectedStop::Cancel => {
                     self.control.cancel_handle().cancel();
                 }
-                PublicationStop::Panic => panic!("module publication poll {target}"),
+                InjectedStop::Panic => panic!("module publication poll {target}"),
             }
         }
         self.control.poll()
@@ -665,9 +659,9 @@ fn naming_and_registration_publish_one_batch_only_after_the_final_poll() {
     assert_ne!(final_poll, 0);
 
     for stop in [
-        PublicationStop::Error,
-        PublicationStop::Cancel,
-        PublicationStop::Panic,
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
     ] {
         let mut world = World::new();
         world.refresh_resource_shapes_with(&Ordinary).unwrap();
@@ -676,15 +670,15 @@ fn naming_and_registration_publish_one_batch_only_after_the_final_poll() {
         let before = snapshot(&world, &diagnostics, &storage);
         let budget = PublicationBoundary::new(Some((final_poll, stop)));
         match stop {
-            PublicationStop::Error => assert!(matches!(
+            InjectedStop::Error => assert!(matches!(
                 register_after_naming(&mut world, &budget, &module, &mut diagnostics, &storage,),
                 Err(CompilerError::Invalidated)
             )),
-            PublicationStop::Cancel => assert!(matches!(
+            InjectedStop::Cancel => assert!(matches!(
                 register_after_naming(&mut world, &budget, &module, &mut diagnostics, &storage,),
                 Err(CompilerError::Cancelled)
             )),
-            PublicationStop::Panic => assert!(
+            InjectedStop::Panic => assert!(
                 catch_unwind(AssertUnwindSafe(|| {
                     let _ = register_after_naming(
                         &mut world,

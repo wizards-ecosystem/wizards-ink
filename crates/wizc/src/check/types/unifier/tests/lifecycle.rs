@@ -24,7 +24,11 @@ fn controlled_constructor_admits_the_unifier_before_publication() {
     success.assert_admissions(&[4]);
     let final_poll = success.polls.get();
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopBudget::new(Some((StopAt::Admission(1), stop)));
         assert_stopped(&budget, stop, || Unifier::new_in(&budget));
         budget.assert_admissions(&[4]);
@@ -131,7 +135,11 @@ fn scoped_temporary_unifier_retires_success_and_every_failure_exit() {
         }
     );
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopBudget::new(Some((StopAt::Poll(7), stop)));
         assert_stopped(&budget, stop, || {
             Unifier::with_temporary_in(&budget, |temporary, storage| {
@@ -143,7 +151,11 @@ fn scoped_temporary_unifier_retires_success_and_every_failure_exit() {
     }
 
     for target in lifecycle_targets(ADMISSIONS.len(), 8) {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((target, stop)));
             assert_stopped(&budget, stop, || {
                 Unifier::with_temporary_in(&budget, |temporary, storage| {
@@ -193,7 +205,11 @@ fn checkpoint_preparation_admits_the_owner_before_publication() {
         StopAt::Poll(1),
         StopAt::Poll(final_poll),
     ] {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((target, stop)));
             assert_stopped(&budget, stop, || {
                 unifier
@@ -264,7 +280,11 @@ fn fresh_is_atomic_at_every_owner_admission_and_final_poll() {
     let final_poll = success.polls.get();
 
     for target in 1..=2 {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((StopAt::Admission(target), stop)));
             let mut unifier = Unifier::default();
             let storage = UnifierStorage::new(&unifier);
@@ -274,7 +294,11 @@ fn fresh_is_atomic_at_every_owner_admission_and_final_poll() {
         }
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopBudget::new(Some((StopAt::Poll(final_poll), stop)));
         let mut unifier = Unifier::default();
         let storage = UnifierStorage::new(&unifier);
@@ -317,7 +341,11 @@ fn fresh_many_admits_its_vec_shell_and_commits_the_whole_batch_once() {
     let final_poll = success.polls.get();
 
     for target in 1..=5 {
-        for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+        for stop in [
+            InjectedStop::Error,
+            InjectedStop::Cancel,
+            InjectedStop::Panic,
+        ] {
             let budget = StopBudget::new(Some((StopAt::Admission(target), stop)));
             let mut unifier = Unifier::default();
             let storage = UnifierStorage::new(&unifier);
@@ -329,7 +357,11 @@ fn fresh_many_admits_its_vec_shell_and_commits_the_whole_batch_once() {
         }
     }
 
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = StopBudget::new(Some((StopAt::Poll(final_poll), stop)));
         let mut unifier = Unifier::default();
         let storage = UnifierStorage::new(&unifier);
@@ -340,10 +372,10 @@ fn fresh_many_admits_its_vec_shell_and_commits_the_whole_batch_once() {
         assert_eq!(storage.bindings.get(), 4);
     }
 
-    let budget = StopBudget::new(Some((StopAt::Admission(4), Stop::Error)));
+    let budget = StopBudget::new(Some((StopAt::Admission(4), InjectedStop::Error)));
     let mut unifier = Unifier::default();
     let storage = UnifierStorage::new(&unifier);
-    assert_stopped(&budget, Stop::Error, || {
+    assert_stopped(&budget, InjectedStop::Error, || {
         unifier.fresh_many_in(2, &budget, &storage)
     });
     assert!(unifier.bindings.is_empty());

@@ -6,6 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::ast::ExprKind;
 use crate::check::types::BuiltinId;
 use crate::compiler_control::materialize::Budget;
+use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerUsage};
 
 const WALKER_ADMISSIONS: &[u64] = &[2, 3, 2, 2, 2, 2, 1, 1, 2, 1];
@@ -47,23 +48,16 @@ impl Fixture {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Stop {
-    Error,
-    Cancel,
-    Panic,
-}
-
 struct AdmissionBudget {
     control: CompilerControl,
-    target: Option<(usize, Stop)>,
+    target: Option<(usize, InjectedStop)>,
     admissions: Cell<usize>,
     admitted: RefCell<Vec<u64>>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl AdmissionBudget {
-    fn new(target: Option<(usize, Stop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(Default::default()),
             target,
@@ -113,25 +107,25 @@ impl Budget for AdmissionBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 Ok(())
             }
-            Stop::Panic => panic!("retirement admission {target}"),
+            InjectedStop::Panic => panic!("retirement admission {target}"),
         }
     }
 }
 
 struct PollBudget {
     control: CompilerControl,
-    target: Option<(usize, Stop)>,
+    target: Option<(usize, InjectedStop)>,
     polls: Cell<usize>,
     usage_at_stop: Cell<Option<CompilerUsage>>,
 }
 
 impl PollBudget {
-    fn new(target: Option<(usize, Stop)>) -> Self {
+    fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
             control: CompilerControl::new(Default::default()),
             target,
@@ -164,12 +158,12 @@ impl Budget for PollBudget {
         }
         self.usage_at_stop.set(Some(self.control.usage()));
         match stop {
-            Stop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
-            Stop::Cancel => {
+            InjectedStop::Error => Err(self.control.stop_error(CompilerError::Invalidated)),
+            InjectedStop::Cancel => {
                 self.control.cancel_handle().cancel();
                 self.control.poll()
             }
-            Stop::Panic => panic!("poll {target}"),
+            InjectedStop::Panic => panic!("poll {target}"),
         }
     }
 
@@ -194,11 +188,11 @@ fn limited(work: u64, storage: u64) -> CompilerControl {
     )
 }
 
-fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: Stop) {
+fn assert_error_or_cancel<T>(result: Result<T, CompilerError>, stop: InjectedStop) {
     match stop {
-        Stop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
-        Stop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
-        Stop::Panic => unreachable!("panic is caught at its boundary"),
+        InjectedStop::Error => assert!(matches!(result, Err(CompilerError::Invalidated))),
+        InjectedStop::Cancel => assert!(matches!(result, Err(CompilerError::Cancelled))),
+        InjectedStop::Panic => unreachable!("panic is caught at its boundary"),
     }
 }
 
@@ -340,13 +334,13 @@ fn every_walker_owner_is_admitted_before_construction() {
     drop(walker);
 
     for target in 1..=WALKER_ADMISSIONS.len() {
-        for stop in [Stop::Error, Stop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             assert_error_or_cancel(fixture.walker(&budget), stop);
             budget.assert_stopped(target, WALKER_ADMISSIONS);
         }
 
-        let budget = AdmissionBudget::new(Some((target, Stop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         assert!(catch_unwind(AssertUnwindSafe(|| fixture.walker(&budget))).is_err());
         budget.assert_stopped(target, WALKER_ADMISSIONS);
     }
@@ -370,7 +364,7 @@ fn every_scope_owner_is_admitted_before_the_stack_changes() {
         (WALKER_ADMISSIONS.len() + 1, 0),
         (WALKER_ADMISSIONS.len() + 2, 1),
     ] {
-        for stop in [Stop::Error, Stop::Cancel] {
+        for stop in [InjectedStop::Error, InjectedStop::Cancel] {
             let budget = AdmissionBudget::new(Some((target, stop)));
             let mut walker = fixture.walker(&budget).unwrap();
             if before == 1 {
@@ -387,7 +381,7 @@ fn every_scope_owner_is_admitted_before_the_stack_changes() {
             budget.assert_stopped(target, &expected);
         }
 
-        let budget = AdmissionBudget::new(Some((target, Stop::Panic)));
+        let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
         let mut walker = fixture.walker(&budget).unwrap();
         if before == 1 {
             walker.enter_test().unwrap();
@@ -419,14 +413,14 @@ fn the_outcome_parent_is_admitted_before_finish_publishes_it() {
     success.control.cancel_handle().cancel();
     drop(outcome);
 
-    for stop in [Stop::Error, Stop::Cancel] {
+    for stop in [InjectedStop::Error, InjectedStop::Cancel] {
         let budget = AdmissionBudget::new(Some((target, stop)));
         let result = fixture.walker(&budget).and_then(Walker::finish);
         assert_error_or_cancel(result, stop);
         budget.assert_stopped(target, &expected);
     }
 
-    let budget = AdmissionBudget::new(Some((target, Stop::Panic)));
+    let budget = AdmissionBudget::new(Some((target, InjectedStop::Panic)));
     assert!(
         catch_unwind(AssertUnwindSafe(|| {
             fixture.walker(&budget).unwrap().finish()
@@ -445,10 +439,14 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
     let constructor_poll = count.polls.get();
     count.control.cancel_handle().cancel();
     drop(walker);
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new(Some((constructor_poll, stop)));
         match stop {
-            Stop::Panic => {
+            InjectedStop::Panic => {
                 assert!(catch_unwind(AssertUnwindSafe(|| fixture.walker(&budget))).is_err())
             }
             _ => assert_error_or_cancel(fixture.walker(&budget), stop),
@@ -462,11 +460,17 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
     let scope_poll = count.polls.get();
     count.control.cancel_handle().cancel();
     drop(walker);
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new(Some((scope_poll, stop)));
         let mut walker = fixture.walker(&budget).unwrap();
         match stop {
-            Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(|| walker.enter_test())).is_err()),
+            InjectedStop::Panic => {
+                assert!(catch_unwind(AssertUnwindSafe(|| walker.enter_test())).is_err())
+            }
             _ => assert_error_or_cancel(walker.enter_test(), stop),
         }
         assert!(walker.scopes.is_empty());
@@ -481,12 +485,18 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
     let pop_poll = count.polls.get();
     count.control.cancel_handle().cancel();
     drop(walker);
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new(Some((pop_poll, stop)));
         let mut walker = fixture.walker(&budget).unwrap();
         walker.enter_test().unwrap();
         match stop {
-            Stop::Panic => assert!(catch_unwind(AssertUnwindSafe(|| walker.pop_scope())).is_err()),
+            InjectedStop::Panic => {
+                assert!(catch_unwind(AssertUnwindSafe(|| walker.pop_scope())).is_err())
+            }
             _ => assert_error_or_cancel(walker.pop_scope(), stop),
         }
         assert_eq!(walker.scopes.len(), 1);
@@ -499,10 +509,14 @@ fn final_polls_precede_constructor_scope_pop_and_outcome_publication() {
     let outcome_poll = count.polls.get();
     count.control.cancel_handle().cancel();
     drop(outcome);
-    for stop in [Stop::Error, Stop::Cancel, Stop::Panic] {
+    for stop in [
+        InjectedStop::Error,
+        InjectedStop::Cancel,
+        InjectedStop::Panic,
+    ] {
         let budget = PollBudget::new(Some((outcome_poll, stop)));
         match stop {
-            Stop::Panic => assert!(
+            InjectedStop::Panic => assert!(
                 catch_unwind(AssertUnwindSafe(|| {
                     fixture.walker(&budget).unwrap().finish()
                 }))
