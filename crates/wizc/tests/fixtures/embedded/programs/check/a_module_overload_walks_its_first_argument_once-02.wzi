@@ -1,0 +1,9 @@
+import shapes
+
+fn h(text: String) -> Int {
+    1
+}
+
+fn main() {
+    let _ = shapes.g(h(1), 2)
+}

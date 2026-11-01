@@ -1714,6 +1714,20 @@ fn an_overloaded_module_function_is_not_a_value() {
 }
 
 #[test]
+fn a_module_overload_walks_its_first_argument_once() {
+    let shapes = include_str!(
+        "fixtures/embedded/programs/check/a_module_overload_walks_its_first_argument_once-01.wzi"
+    );
+    let main = include_str!(
+        "fixtures/embedded/programs/check/a_module_overload_walks_its_first_argument_once-02.wzi"
+    );
+    assert_eq!(
+        imported_module_codes(("shapes", shapes), main),
+        ["type-mismatch"]
+    );
+}
+
+#[test]
 fn opaque_copy_contract_is_checked_at_the_declaration() {
     let source = include_str!(
         "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-01.wzi"

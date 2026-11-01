@@ -18,6 +18,7 @@ struct Named {
     args: Vec<ast::Arg>,
     span: Span,
     first: usize,
+    scope: Scope,
     expected: Option<Ty>,
 }
 
@@ -144,6 +145,7 @@ impl<'budget> Walk<'budget> {
             };
             let value = args[first].value;
             let by_ref = args[first].by_ref;
+            let scope = walk.transaction(checker, true)?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
             walk.named_first(Named {
@@ -153,6 +155,7 @@ impl<'budget> Walk<'budget> {
                 args,
                 span,
                 first,
+                scope,
                 expected,
             })?;
             if by_ref {
@@ -270,9 +273,11 @@ impl<'budget> Walk<'budget> {
                 args,
                 span,
                 first,
+                scope,
                 expected,
             } = state;
             if matches!(checker.shallow(&first_ty)?, Ty::Error) {
+                walk.commit(checker, scope)?;
                 walk.result(materialize::error_type(walk.budget)?)?;
                 walk.ignored_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
@@ -283,11 +288,13 @@ impl<'budget> Walk<'budget> {
                 UnresolvedCall::Function(&name),
                 span,
             )? {
+                walk.commit(checker, scope)?;
                 walk.result(never)?;
                 walk.unreached_arguments(materialize::without_arg(checker.budget, args, first)?)?;
                 return Ok(());
             }
             if !checker.is_resolved(&first_ty)? {
+                walk.commit(checker, scope)?;
                 let message = checker.unresolved_call(UnresolvedCall::Function(&name))?;
                 checker.error("cannot-infer", span, message)?;
                 walk.result(materialize::error_type(walk.budget)?)?;
@@ -309,9 +316,11 @@ impl<'budget> Walk<'budget> {
             let result = (|| {
                 match found.functions() {
                     [id] => {
+                        walk.rollback(checker, scope)?;
                         walk.function_call(expr, CallTarget::Fn(*id), args, None, span, expected)?;
                     }
                     [] => {
+                        walk.commit(checker, scope)?;
                         refuse_named_overload(checker, &first_ty, &name, span)?;
                         walk.result(materialize::error_type(walk.budget)?)?;
                         walk.ignored_arguments(materialize::without_arg(
@@ -321,6 +330,7 @@ impl<'budget> Walk<'budget> {
                         )?)?;
                     }
                     _ => {
+                        walk.commit(checker, scope)?;
                         checker.error(
                             "ambiguous-call",
                             span,

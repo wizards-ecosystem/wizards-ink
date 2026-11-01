@@ -1,0 +1,7 @@
+pub fn g(first: Int, second: Int) -> Int {
+    first + second
+}
+
+pub fn g(first: String, second: Int) -> Int {
+    second
+}
