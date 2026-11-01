@@ -54,7 +54,7 @@ impl Recording {
         self.profile
     }
 
-    pub(super) fn matrix_parts(
+    pub(super) fn from_matrix_parts(
         seed: u64,
         profile: ExecutionProfile,
         decisions: Vec<usize>,
@@ -532,7 +532,7 @@ impl SimulationDriver {
         self.divergence.as_deref()
     }
 
-    fn fault(&mut self, operation: &str, request: HostRequest) -> Option<io::Error> {
+    fn record_host_request(&mut self, operation: &str, request: HostRequest) -> Option<io::Error> {
         let count = self.host_counts.entry(operation.to_string()).or_default();
         *count += 1;
         self.host_occurrences.push(HostOccurrence {
@@ -584,11 +584,11 @@ impl SimulationDriver {
 
     fn finish_host<T: fmt::Debug>(
         &mut self,
-        request: &str,
+        operation: &str,
         result: io::Result<T>,
     ) -> io::Result<T> {
         self.host_result(&result);
-        self.event(format!("{request}=>{}", io_result(&result)));
+        self.event(format!("{operation}=>{}", io_result(&result)));
         result
     }
 
@@ -678,7 +678,7 @@ impl SimulationDriver {
                 })
     }
 
-    fn file_ancestor(&self, path: &str) -> bool {
+    fn has_file_ancestor(&self, path: &str) -> bool {
         let mut parent = path;
         while let Some((prefix, _)) = parent.rsplit_once('/') {
             if self.files.contains_key(prefix) {
@@ -693,14 +693,19 @@ impl SimulationDriver {
         if self.is_directory(path) {
             return Err(io::Error::new(io::ErrorKind::IsADirectory, path));
         }
-        if self.file_ancestor(path) {
+        if self.has_file_ancestor(path) {
             return Err(io::Error::new(io::ErrorKind::NotADirectory, path));
         }
         Ok(())
     }
 
-    fn read_file(&mut self, request: &str, host: HostRequest, path: &str) -> io::Result<Vec<u8>> {
-        if let Some(error) = self.fault(request, host) {
+    fn read_file(
+        &mut self,
+        operation: &str,
+        request: HostRequest,
+        path: &str,
+    ) -> io::Result<Vec<u8>> {
+        if let Some(error) = self.record_host_request(operation, request) {
             return Err(error);
         }
         self.refuse_non_file(path)?;
@@ -712,12 +717,12 @@ impl SimulationDriver {
 
     fn write_file(
         &mut self,
-        request: &str,
-        host: HostRequest,
+        operation: &str,
+        request: HostRequest,
         path: String,
         bytes: &[u8],
     ) -> io::Result<()> {
-        if let Some(error) = self.fault(request, host) {
+        if let Some(error) = self.record_host_request(operation, request) {
             return Err(error);
         }
         self.refuse_non_file(&path)?;
@@ -732,7 +737,7 @@ impl SimulationDriver {
     }
 
     fn list_directory(&self, path: &str) -> io::Result<Vec<String>> {
-        if self.files.contains_key(path) || self.file_ancestor(path) {
+        if self.files.contains_key(path) || self.has_file_ancestor(path) {
             return Err(io::Error::new(io::ErrorKind::NotADirectory, path));
         }
         if !self.is_directory(path) {
@@ -788,41 +793,41 @@ impl RuntimeDriver for SimulationDriver {
     }
 
     fn stdout(&mut self, text: &str) -> io::Result<()> {
-        let host = HostRequest::Stdout {
+        let request = HostRequest::Stdout {
             text: text.to_string(),
         };
-        let request = host.operation();
-        let result = if let Some(error) = self.fault(&request, host) {
+        let operation = request.operation();
+        let result = if let Some(error) = self.record_host_request(&operation, request) {
             Err(error)
         } else {
             self.stdout.push_str(text);
             Ok(())
         };
-        self.finish_host(&request, result)
+        self.finish_host(&operation, result)
     }
 
     fn stderr(&mut self, text: &str) -> io::Result<()> {
-        let host = HostRequest::Stderr {
+        let request = HostRequest::Stderr {
             text: text.to_string(),
         };
-        let request = host.operation();
-        let result = if let Some(error) = self.fault(&request, host) {
+        let operation = request.operation();
+        let result = if let Some(error) = self.record_host_request(&operation, request) {
             Err(error)
         } else {
             self.stderr.push_str(text);
             Ok(())
         };
-        self.finish_host(&request, result)
+        self.finish_host(&operation, result)
     }
 
     fn read_line(&mut self) -> io::Result<Option<String>> {
-        let host = HostRequest::ReadLine;
-        let request = host.operation();
-        let result = match self.fault(&request, host) {
+        let request = HostRequest::ReadLine;
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
             Some(error) => Err(error),
             None => Ok(self.stdin.pop_front().map(trim_line_end)),
         };
-        self.finish_host(&request, result)
+        self.finish_host(&operation, result)
     }
 
     fn args(&mut self) -> &[String] {
@@ -838,49 +843,51 @@ impl RuntimeDriver for SimulationDriver {
 
     fn fs_read_text(&mut self, path: &str) -> io::Result<String> {
         let path = Self::normalized_path(path);
-        let host = HostRequest::ReadText { path: path.clone() };
-        let request = host.operation();
-        let result = self.read_file(&request, host, &path).and_then(|bytes| {
-            String::from_utf8(bytes).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "stream did not contain valid UTF-8",
-                )
-            })
-        });
-        self.finish_host(&request, result)
+        let request = HostRequest::ReadText { path: path.clone() };
+        let operation = request.operation();
+        let result = self
+            .read_file(&operation, request, &path)
+            .and_then(|bytes| {
+                String::from_utf8(bytes).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "stream did not contain valid UTF-8",
+                    )
+                })
+            });
+        self.finish_host(&operation, result)
     }
 
     fn fs_write_text(&mut self, path: &str, text: &str) -> io::Result<()> {
         let path = Self::normalized_path(path);
-        let host = HostRequest::WriteText {
+        let request = HostRequest::WriteText {
             path: path.clone(),
             text: text.to_string(),
         };
-        let request = host.operation();
-        let result = self.write_file(&request, host, path, text.as_bytes());
-        self.finish_host(&request, result)
+        let operation = request.operation();
+        let result = self.write_file(&operation, request, path, text.as_bytes());
+        self.finish_host(&operation, result)
     }
 
     fn fs_read_bytes(&mut self, path: &str) -> io::Result<Vec<u8>> {
         let path = Self::normalized_path(path);
-        let host = HostRequest::ReadBytes { path: path.clone() };
-        let request = host.operation();
-        let result = self.read_file(&request, host, &path);
+        let request = HostRequest::ReadBytes { path: path.clone() };
+        let operation = request.operation();
+        let result = self.read_file(&operation, request, &path);
         self.host_result(&result);
-        self.event(format!("{request}=>{}", bytes_result(&result)));
+        self.event(format!("{operation}=>{}", bytes_result(&result)));
         result
     }
 
     fn fs_write_bytes(&mut self, path: &str, bytes: &[u8]) -> io::Result<()> {
         let path = Self::normalized_path(path);
-        let host = HostRequest::WriteBytes {
+        let request = HostRequest::WriteBytes {
             path: path.clone(),
             bytes: bytes.to_vec(),
         };
-        let request = host.operation();
-        let result = self.write_file(&request, host, path, bytes);
-        self.finish_host(&request, result)
+        let operation = request.operation();
+        let result = self.write_file(&operation, request, path, bytes);
+        self.finish_host(&operation, result)
     }
 
     fn fs_exists(&mut self, path: &str) -> bool {
@@ -892,13 +899,13 @@ impl RuntimeDriver for SimulationDriver {
 
     fn fs_list_dir(&mut self, path: &str) -> io::Result<Vec<String>> {
         let path = Self::normalized_path(path);
-        let host = HostRequest::ListDirectory { path: path.clone() };
-        let request = host.operation();
-        let result = match self.fault(&request, host) {
+        let request = HostRequest::ListDirectory { path: path.clone() };
+        let operation = request.operation();
+        let result = match self.record_host_request(&operation, request) {
             Some(error) => Err(error),
             None => self.list_directory(&path),
         };
-        self.finish_host(&request, result)
+        self.finish_host(&operation, result)
     }
 
     fn now_ms(&mut self) -> i64 {

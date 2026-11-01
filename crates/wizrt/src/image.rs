@@ -245,7 +245,7 @@ impl Body {
         })
     }
 
-    pub fn params(&self) -> u32 {
+    pub fn parameter_count(&self) -> u32 {
         self.parameters.len() as u32
     }
 
@@ -330,7 +330,7 @@ impl Image {
         imports
     }
 
-    pub fn validate(&self) -> Result<(), ValidationError> {
+    fn validate(&self) -> Result<(), ValidationError> {
         let mut instruction_count = 0_usize;
         let mut validation_cells = 0_usize;
         for body in &self.bodies {
@@ -503,7 +503,7 @@ impl Image {
                 .bodies
                 .get(target as usize)
                 .ok_or(ValidationError::BodyOutOfBounds { body, pc })?
-                .params(),
+                .parameter_count(),
             Callee::Builtin(_) => Builtin::ARITY,
         };
         if count != arity {

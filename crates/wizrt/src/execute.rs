@@ -128,9 +128,7 @@ pub struct ResourceLimit {
 }
 
 impl ResourceLimit {
-    pub const fn budget(&self) -> &'static str {
-        "guest-call-depth"
-    }
+    pub const BUDGET: &'static str = "guest-call-depth";
 }
 
 impl fmt::Display for ResourceLimit {
@@ -138,7 +136,7 @@ impl fmt::Display for ResourceLimit {
         write!(
             formatter,
             "resource limit reached: {} (limit {}, attempted {})",
-            self.budget(),
+            Self::BUDGET,
             self.limit,
             self.attempted,
         )?;
@@ -300,7 +298,7 @@ fn dispatch<P: Platform>(
 
     loop {
         budget.step().map_err(ExecutionError::Trap)?;
-        let instruction = fetch(image, &mut frames)?;
+        let instruction = next_instruction(image, &mut frames)?;
         match instruction {
             I::Nop => {}
             I::Int { dst, value } => set(&mut frames, dst, Value::Int(value))?,
@@ -450,7 +448,10 @@ fn blank_registers(count: u32) -> Result<Vec<Value>, Trap> {
 }
 
 #[inline]
-fn fetch<E>(image: &Image, frames: &mut [Frame]) -> Result<Instruction, ExecutionError<E>> {
+fn next_instruction<E>(
+    image: &Image,
+    frames: &mut [Frame],
+) -> Result<Instruction, ExecutionError<E>> {
     let frame = frames
         .last_mut()
         .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
@@ -638,7 +639,7 @@ fn call_body<E>(
         .bodies()
         .get(body as usize)
         .ok_or(ExecutionError::Trap(Trap::InvalidState))?;
-    if target.params() != count {
+    if target.parameter_count() != count {
         return Err(ExecutionError::Trap(Trap::InvalidState));
     }
     let end = arguments

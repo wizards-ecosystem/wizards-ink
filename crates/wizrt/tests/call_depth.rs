@@ -88,7 +88,7 @@ fn finite_calls_admit_entry_reuse_returned_depth_and_attribute_refusal() {
             match (expected_failure, result) {
                 (Some(expected), Err(ExecutionError::ResourceLimit(actual))) => {
                     assert_eq!(actual, expected);
-                    assert_eq!(actual.budget(), "guest-call-depth");
+                    assert_eq!(wizrt::ResourceLimit::BUDGET, "guest-call-depth");
                 }
                 (None, Ok(_)) => {}
                 (_, actual) => panic!("unexpected limit {limit} result: {actual:?}"),

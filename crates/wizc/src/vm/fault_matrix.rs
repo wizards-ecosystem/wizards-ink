@@ -733,7 +733,9 @@ fn recording(
             operation: bounds::text(event.operation.as_str())?.into(),
         });
     }
-    Ok(Recording::matrix_parts(seed, profile, decisions, effects))
+    Ok(Recording::from_matrix_parts(
+        seed, profile, decisions, effects,
+    ))
 }
 
 fn normalized_path(path: String) -> Result<String, WorldError> {

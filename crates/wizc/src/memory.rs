@@ -117,8 +117,8 @@ struct BodyScan<'scan> {
     session: &'scan Session,
     program: &'scan Program,
     body: &'scan Body,
-    index: usize,
-    is_copy_plan: bool,
+    module_index: usize,
+    copy_plan: bool,
 }
 
 impl BodyScan<'_> {
@@ -137,7 +137,7 @@ impl BodyScan<'_> {
                 }
                 Op::Call(_, callee, _, _, writebacks) => {
                     self.push_threaded(callee, *writebacks as usize, &mut decisions)?;
-                    if !self.is_copy_plan {
+                    if !self.copy_plan {
                         self.push_general(*span, general, &mut decisions)?;
                     }
                 }
@@ -188,7 +188,7 @@ impl BodyScan<'_> {
             return Ok(());
         };
         let thunk = &self.program.bodies[target.0 as usize];
-        let names = capture_names(self.session, self.index, thunk);
+        let names = capture_names(self.session, self.module_index, thunk);
         for (capture, (source, declaration)) in self.program.captures[captures as usize]
             .iter()
             .zip(&thunk.captures)
@@ -263,7 +263,7 @@ impl BodyScan<'_> {
     ) -> Result<Decision, ExplainError> {
         Ok(Decision {
             kind,
-            place: self.session.text_of(self.index, span)?,
+            place: self.session.text_of(self.module_index, span)?,
             hops: self.program.paths[path as usize]
                 .iter()
                 .filter(|proj| !matches!(proj, Proj::Slice(..)))
@@ -271,7 +271,7 @@ impl BodyScan<'_> {
             callee: None,
             reason: None,
             crossing: None,
-            at: self.session.location_of(self.index, span)?,
+            at: self.session.location_of(self.module_index, span)?,
         })
     }
 }
@@ -304,18 +304,18 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
         if world.is_prelude(body.module) || derived.contains(&body_index) {
             continue;
         }
-        let Some(index) = session.index_of_module(body.module) else {
+        let Some(module_index) = session.index_of_module(body.module) else {
             continue;
         };
-        if session.modules[index].is_standard() {
+        if session.modules[module_index].is_standard() {
             continue;
         }
         let scan = BodyScan {
             session,
             program: &program,
             body,
-            index,
-            is_copy_plan: program.copy_of.contains_key(&BodyId(body_index as u32)),
+            module_index,
+            copy_plan: program.copy_of.contains_key(&BodyId(body_index as u32)),
         };
         let decisions = scan.decisions(&mut general)?;
         if decisions.is_empty() {
@@ -323,7 +323,7 @@ pub fn explain(session: &Session) -> Result<Vec<FnMemory>, ExplainError> {
         }
         reports.push(FnMemory {
             function: body.name.clone(),
-            at: session.location_of(index, body.span)?,
+            at: session.location_of(module_index, body.span)?,
             decisions,
         });
     }
@@ -402,12 +402,12 @@ fn assignment(body: &Body, pc: usize, reg: u32) -> Option<(usize, Op)> {
 }
 
 /// Where each capture of a spawned body is first named in it.
-fn capture_names(session: &Session, index: usize, thunk: &Body) -> Vec<Option<Span>> {
+fn capture_names(session: &Session, module_index: usize, thunk: &Body) -> Vec<Option<Span>> {
     let mut names = vec![None; thunk.captures.len()];
     let Some((module, site)) = thunk.site else {
         return names;
     };
-    let ast = session.modules[index].ast();
+    let ast = session.modules[module_index].ast();
     let tables = session.checked.tables(module);
     let closure = ast.closure_expr(site);
     let within = |inner: Span, outer: Span| outer.start <= inner.start && inner.end <= outer.end;

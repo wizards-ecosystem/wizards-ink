@@ -201,7 +201,7 @@ fn allowance_rejection_streams_one_bounded_answer() {
 
     let measured = CompilerRequest::new(CompilerProfile::default());
     assert_eq!(
-        prepare_allowance_rejection(&measured, &withheld).unwrap(),
+        prepare_allowance_text(&measured, &withheld).unwrap(),
         expected
     );
     let usage = measured.usage();
@@ -209,10 +209,7 @@ fn allowance_rejection_streams_one_bounded_answer() {
     measured.try_publish().unwrap();
 
     let exact = CompilerRequest::new(exact_profile(usage));
-    assert_eq!(
-        prepare_allowance_rejection(&exact, &withheld).unwrap(),
-        expected
-    );
+    assert_eq!(prepare_allowance_text(&exact, &withheld).unwrap(), expected);
     assert_eq!(exact.usage(), usage);
     exact.try_publish().unwrap();
 
@@ -220,14 +217,14 @@ fn allowance_rejection_streams_one_bounded_answer() {
         answer_bytes: usage.answer_bytes - 1,
         ..usage
     }));
-    let error = prepare_allowance_rejection(&one_under, &withheld).unwrap_err();
+    let error = prepare_allowance_text(&one_under, &withheld).unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.try_publish(), Err(error));
 
     let cancelled = CompilerRequest::new(CompilerProfile::default());
     assert!(cancelled.cancel_handle().cancel());
     assert_eq!(
-        prepare_allowance_rejection(&cancelled, &withheld),
+        prepare_allowance_text(&cancelled, &withheld),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.try_publish(), Err(CompilerError::Cancelled));
@@ -243,7 +240,7 @@ fn vm_compile_rejection_is_bounded_and_invalidates_on_display_panic() {
     }
     let measured = CompilerRequest::new(CompilerProfile::default());
     assert_eq!(
-        prepare_vm_compile_rejection(&measured, &"invalid bytecode").unwrap(),
+        prepare_vm_compile_text(&measured, &"invalid bytecode").unwrap(),
         "error: invalid bytecode"
     );
     let usage = measured.usage();
@@ -252,7 +249,7 @@ fn vm_compile_rejection_is_bounded_and_invalidates_on_display_panic() {
 
     let exact = CompilerRequest::new(exact_profile(usage));
     assert_eq!(
-        prepare_vm_compile_rejection(&exact, &"invalid bytecode").unwrap(),
+        prepare_vm_compile_text(&exact, &"invalid bytecode").unwrap(),
         "error: invalid bytecode"
     );
     assert_eq!(exact.usage(), usage);
@@ -262,13 +259,13 @@ fn vm_compile_rejection_is_bounded_and_invalidates_on_display_panic() {
         answer_bytes: usage.answer_bytes - 1,
         ..usage
     }));
-    let error = prepare_vm_compile_rejection(&one_under, &"invalid bytecode").unwrap_err();
+    let error = prepare_vm_compile_text(&one_under, &"invalid bytecode").unwrap_err();
     assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
     assert_eq!(one_under.try_publish(), Err(error));
 
     let panicked = CompilerRequest::new(CompilerProfile::default());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _ = prepare_vm_compile_rejection(&panicked, &PanickingDisplay);
+        let _ = prepare_vm_compile_text(&panicked, &PanickingDisplay);
     }));
     assert!(result.is_err());
     assert_eq!(panicked.try_publish(), Err(CompilerError::Invalidated));

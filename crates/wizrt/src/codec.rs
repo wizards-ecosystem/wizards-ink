@@ -164,7 +164,7 @@ pub fn encode(image: &Image) -> Result<Vec<u8>, EncodeError> {
         bytes.extend_from_slice(string.as_bytes());
     }
     for body in image.bodies() {
-        push_u32(&mut bytes, body.params());
+        push_u32(&mut bytes, body.parameter_count());
         push_u32(&mut bytes, body.registers());
         bytes.push(encode_value_type(body.result()));
         for parameter in body.parameter_types() {

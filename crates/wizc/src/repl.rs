@@ -37,7 +37,7 @@ pub struct Repl {
     clause: String,
     /// One seed per session, so a session drawing from `std.random` replays the same way.
     seed: u64,
-    /// The narrowing at launch `run` applies to `main`, applied to every entry.
+    /// The narrowing at launch `wzi run` applies to `main`, applied to every entry.
     allowance: Allowance,
     profile: ExecutionProfile,
     last_failure: Option<Panic>,
@@ -142,7 +142,7 @@ impl Repl {
         prepare_repl_source_answer(request, text, formatted)
     }
 
-    /// Compiles as one use of `db`, so the check reads the analyses
+    /// A compile as one use of `db`, so the check reads the analyses
     /// `repl_modules` made instead of computing them again.
     fn compile_with(
         &self,
@@ -181,18 +181,22 @@ impl Repl {
             return self.add_item(entry, request, db);
         }
         // The compiler's `unused-result` complaint marks an expression, whose value gets shown.
-        match self.add(&[entry.to_string()], request, db)? {
-            EntryAnswer::Prepared(Answer::Rejected(why)) if why.code == Some("unused-result") => {
+        match self.run_statements(&[entry.to_string()], request, db)? {
+            EntryAnswer::Prepared(Answer::Rejected(rejection))
+                if rejection.code == Some("unused-result") =>
+            {
                 self.values += 1;
                 let name = format!("_result{}", self.values);
                 let bind = format!("let {name} = {entry}");
-                match self.add(
+                match self.run_statements(
                     &[bind.clone(), format!("print(\"{{{name}}}\")")],
                     request,
                     db,
                 )? {
                     // No text form: keep the binding and say nothing.
-                    EntryAnswer::Prepared(Answer::Rejected(_)) => self.add(&[bind], request, db),
+                    EntryAnswer::Prepared(Answer::Rejected(_)) => {
+                        self.run_statements(&[bind], request, db)
+                    }
                     answer => Ok(answer),
                 }
             }
@@ -265,18 +269,18 @@ impl Repl {
         request: &CompilerRequest,
         db: &RootDatabase,
     ) -> Result<EntryAnswer, CompilerError> {
-        let kept = self.items.len();
+        let kept_items = self.items.len();
         self.items.push(entry.to_string());
         let (built, declarations) =
-            match self.prepare_candidate(request, db, kept, self.statements.len()) {
+            match self.prepare_candidate(request, db, kept_items, self.statements.len()) {
                 Ok(prepared) => prepared,
                 Err(error) => {
-                    self.items.truncate(kept);
+                    self.items.truncate(kept_items);
                     return refused_entry(error);
                 }
             };
         if let Err(error) = request.try_publish() {
-            self.items.truncate(kept);
+            self.items.truncate(kept_items);
             return Err(error);
         }
         self.closure_declarations = declarations;
@@ -285,19 +289,19 @@ impl Repl {
         Ok(EntryAnswer::Published(Answer::Quiet))
     }
 
-    fn add(
+    fn run_statements(
         &mut self,
         entries: &[String],
         request: &CompilerRequest,
         db: &RootDatabase,
     ) -> Result<EntryAnswer, CompilerError> {
-        let before = self.statements.len();
+        let kept_statements = self.statements.len();
         self.statements.extend(entries.iter().cloned());
         let (built, declarations) =
-            match self.prepare_candidate(request, db, self.items.len(), before) {
+            match self.prepare_candidate(request, db, self.items.len(), kept_statements) {
                 Ok(prepared) => prepared,
                 Err(error) => {
-                    self.statements.truncate(before);
+                    self.statements.truncate(kept_statements);
                     return refused_entry(error);
                 }
             };
@@ -312,7 +316,7 @@ impl Repl {
         } = built;
         let units: Vec<ModuleUnit<'_>> = modules.iter().map(ModuleData::unit).collect();
         let published = self
-            .first_new_instruction(renamed.as_ref(), before, &clause, &spans, request)
+            .first_new_instruction(renamed.as_ref(), kept_statements, &clause, &spans, request)
             .and_then(|from| {
                 request.try_publish()?;
                 Ok(from)
@@ -320,7 +324,7 @@ impl Repl {
         let from = match published {
             Ok(from) => from,
             Err(error) => {
-                self.statements.truncate(before);
+                self.statements.truncate(kept_statements);
                 return Err(error);
             }
         };
@@ -336,7 +340,7 @@ impl Repl {
         let outcome = match self.resume_session(&program, &checked, main, from, &transcript) {
             Ok(outcome) => outcome,
             Err(error) => {
-                self.statements.truncate(before);
+                self.statements.truncate(kept_statements);
                 return Ok(EntryAnswer::Published(Answer::Rejected(Rejection::bare(
                     format!("error: {error}"),
                 ))));
@@ -356,7 +360,7 @@ impl Repl {
                 }
             }
             Err(panic) => {
-                self.statements.truncate(before);
+                self.statements.truncate(kept_statements);
                 let report = format!("{printed}{}", render_panic(&panic, &units));
                 self.last_failure = Some(*panic);
                 Answer::Panicked(report)
@@ -436,7 +440,7 @@ impl Repl {
         let ground = &inferred.effects.fns[inferred_main.0 as usize].ground;
         let withheld = self.allowance.missing(&inferred.world, ground);
         if !withheld.is_empty() {
-            let text = prepare_allowance_rejection(request, &withheld)?;
+            let text = prepare_allowance_text(request, &withheld)?;
             return Err(Rejection::bare(text).into());
         }
         let clause = inferred
@@ -450,10 +454,10 @@ impl Repl {
         &self,
         request: &CompilerRequest,
         db: &RootDatabase,
-        items: usize,
-        statements: usize,
+        kept_items: usize,
+        kept_statements: usize,
     ) -> Result<(Built, Vec<RetainedClosureDeclaration>), CompileError> {
-        let built = self.prepare_entry(request, db, items, statements)?;
+        let built = self.prepare_entry(request, db, kept_items, kept_statements)?;
         let declarations =
             prepare_closure_declarations(request, &self.closure_declarations, &built.program)?;
         Ok((built, declarations))
@@ -470,7 +474,7 @@ impl Repl {
     fn first_new_instruction(
         &self,
         renamed: Option<&Renamed>,
-        before: usize,
+        kept_statements: usize,
         clause: &str,
         spans: &[crate::span::Span],
         request: &CompilerRequest,
@@ -478,7 +482,8 @@ impl Repl {
         let (items, statements) = renamed.map_or((&self.items, &self.statements), |renamed| {
             (&renamed.items, &renamed.statements)
         });
-        let start = Self::offset_of_with_request(items, statements, before, clause, request)?;
+        let start =
+            Self::offset_of_with_request(items, statements, kept_statements, clause, request)?;
         Ok(spans.iter().position(|span| span.start >= start))
     }
 
@@ -510,14 +515,15 @@ impl Repl {
         &self,
         request: &CompilerRequest,
         db: &RootDatabase,
-        items: usize,
-        statements: usize,
+        kept_items: usize,
+        kept_statements: usize,
     ) -> Result<Built, CompileError> {
         match self.compile(request, db) {
-            Err(CompileError::Rejected(mut report)) => {
-                let replacement = self.take_over(&report, items, statements, request, db);
-                report.retire_taken_with_request(request)?;
-                replacement?.ok_or(CompileError::Rejected(report))
+            Err(CompileError::Rejected(mut rejection)) => {
+                let replacement =
+                    self.take_over(&rejection, kept_items, kept_statements, request, db);
+                rejection.retire_taken_with_request(request)?;
+                replacement?.ok_or(CompileError::Rejected(rejection))
             }
             result => result,
         }
@@ -542,33 +548,33 @@ impl Repl {
         })
     }
 
-    /// Renames what held a taken name before this entry; `None` leaves the original refusal standing.
+    /// A build with what held a taken name before this entry renamed; `None` leaves the original refusal standing.
     fn take_over(
         &self,
-        report: &Rejection,
-        items: usize,
-        statements: usize,
+        rejection: &Rejection,
+        kept_items: usize,
+        kept_statements: usize,
         request: &CompilerRequest,
         db: &RootDatabase,
     ) -> Result<Option<Built>, CompilerError> {
-        let Some(taken) = report.taken.as_deref() else {
+        let Some(taken) = rejection.taken.as_deref() else {
             return Ok(None);
         };
         let fresh = self.fresh_name(taken, request, db)?;
         let result = (|| {
             let mut renamed_items = self.items.clone();
             let mut renamed_statements = self.statements.clone();
-            for text in renamed_items[..items]
+            for text in renamed_items[..kept_items]
                 .iter_mut()
-                .chain(renamed_statements[..statements].iter_mut())
+                .chain(renamed_statements[..kept_statements].iter_mut())
             {
                 *text = rename(text, taken, &fresh, request, db)?;
             }
             let mut built =
                 match self.compile_with(&renamed_items, &renamed_statements, request, db) {
                     Ok(built) => built,
-                    Err(CompileError::Rejected(mut report)) => {
-                        report.retire_taken_with_request(request)?;
+                    Err(CompileError::Rejected(mut rejection)) => {
+                        rejection.retire_taken_with_request(request)?;
                         return Ok(None);
                     }
                     Err(CompileError::Compiler(error)) => return Err(error),
@@ -703,7 +709,7 @@ impl From<CompileError> for ReplError {
     fn from(error: CompileError) -> Self {
         match error {
             CompileError::Compiler(error) => Self::Compiler(error),
-            CompileError::Rejected(error) => Self::Rejected(error),
+            CompileError::Rejected(rejection) => Self::Rejected(rejection),
         }
     }
 }
@@ -718,7 +724,7 @@ impl fmt::Display for ReplError {
                 write!(formatter, "unknown effect `{effect}`")
             }
             Self::Compiler(error) => error.fmt(formatter),
-            Self::Rejected(error) => error.fmt(formatter),
+            Self::Rejected(rejection) => rejection.fmt(formatter),
         }
     }
 }
@@ -737,8 +743,8 @@ impl From<CompilerError> for CompileError {
 }
 
 impl From<Rejection> for CompileError {
-    fn from(error: Rejection) -> Self {
-        Self::Rejected(error)
+    fn from(rejection: Rejection) -> Self {
+        Self::Rejected(rejection)
     }
 }
 
@@ -759,18 +765,18 @@ enum EntryAnswer {
 
 #[must_use = "keep the prepared module collection alive until its last use"]
 struct PreparedReplModules {
-    values: Vec<ModuleData>,
+    modules: Vec<ModuleData>,
 }
 
 impl PreparedReplModules {
-    fn new(request: &CompilerRequest, values: Vec<ModuleData>) -> Result<Self, CompilerError> {
+    fn new(request: &CompilerRequest, modules: Vec<ModuleData>) -> Result<Self, CompilerError> {
         let retirement = request.poll().and_then(|()| {
-            project::charge_module_data_collection_retirement_walk(request, &values)
+            project::charge_module_data_collection_retirement_walk(request, &modules)
         });
         match retirement {
-            Ok(()) => Ok(Self { values }),
+            Ok(()) => Ok(Self { modules }),
             Err(error) => {
-                drop(values);
+                drop(modules);
                 Err(error)
             }
         }
@@ -781,7 +787,7 @@ impl std::ops::Deref for PreparedReplModules {
     type Target = [ModuleData];
 
     fn deref(&self) -> &Self::Target {
-        &self.values
+        &self.modules
     }
 }
 
@@ -888,7 +894,7 @@ pub fn run(
         match repl.feed_with_request(entry, &current_request, &current_db) {
             Ok(Answer::Quiet) => {}
             Ok(Answer::Printed(text)) => write!(output, "{text}")?,
-            Ok(Answer::Rejected(report)) => writeln!(output, "{report}")?,
+            Ok(Answer::Rejected(rejection)) => writeln!(output, "{rejection}")?,
             Ok(Answer::Panicked(report)) => writeln!(output, "{report}")?,
             Err(error) => write_compiler_error(output, &error)?,
         }
@@ -1010,7 +1016,7 @@ fn compile_main(
     let program = match vm::compile(checked, &units) {
         Ok(program) => program,
         Err(error) => {
-            let text = prepare_vm_compile_rejection(request, &error)?;
+            let text = prepare_vm_compile_text(request, &error)?;
             return Err(Rejection::bare(text).into());
         }
     };
@@ -1025,7 +1031,7 @@ fn compile_main(
 
 fn refused_entry(error: CompileError) -> Result<EntryAnswer, CompilerError> {
     match error {
-        CompileError::Rejected(report) => Ok(EntryAnswer::Prepared(Answer::Rejected(report))),
+        CompileError::Rejected(rejection) => Ok(EntryAnswer::Prepared(Answer::Rejected(rejection))),
         CompileError::Compiler(error) => Err(error),
     }
 }
@@ -1098,7 +1104,7 @@ fn render_repl_diagnostics<'diagnostics>(
     source.retire_with_request().and(rendered)
 }
 
-fn prepare_allowance_rejection(
+fn prepare_allowance_text(
     request: &CompilerRequest,
     withheld: &[String],
 ) -> Result<String, CompilerError> {
@@ -1153,7 +1159,7 @@ fn prepare_closure_declarations(
     Ok(declarations.into_inner())
 }
 
-/// Rewrites every identifier spelled `from`, holes included; coarser than resolution, and `fresh_name` keeps it safe.
+/// `entry` with every identifier spelled `from` rewritten, holes included; coarser than resolution, and `fresh_name` keeps it safe.
 fn rename(
     entry: &str,
     from: &str,
@@ -1309,7 +1315,7 @@ fn is_significant(kind: TokenKind) -> bool {
     )
 }
 
-fn prepare_vm_compile_rejection(
+fn prepare_vm_compile_text(
     request: &CompilerRequest,
     error: &impl std::fmt::Display,
 ) -> Result<String, CompilerError> {
@@ -1341,7 +1347,7 @@ fn refuse_changed_declarations(
             });
         if !compatible {
             let text =
-                prepare_vm_compile_rejection(request, &"a retained closure's declaration changed")?;
+                prepare_vm_compile_text(request, &"a retained closure's declaration changed")?;
             return Err(Rejection::bare(text).into());
         }
     }
