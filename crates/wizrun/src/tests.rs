@@ -11,8 +11,7 @@ enum Event {
     Eof,
 }
 
-/// A reader that follows a finite script and refuses any read past its
-/// end, so a retry that should not happen fails now instead of spinning.
+/// A reader that refuses any read past its script, so an unwanted retry fails instead of spinning.
 struct Scripted {
     events: VecDeque<Event>,
     reads: usize,

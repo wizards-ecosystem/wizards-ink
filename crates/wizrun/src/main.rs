@@ -24,14 +24,10 @@ impl wizrt::Platform for Host {
 fn main() -> ExitCode {
     let mut arguments = std::env::args_os();
     let _program = arguments.next();
-    let Some(path) = arguments.next().map(PathBuf::from) else {
+    let (Some(path), None) = (arguments.next().map(PathBuf::from), arguments.next()) else {
         eprintln!("usage: wizrun <artifact>");
         return ExitCode::from(2);
     };
-    if arguments.next().is_some() {
-        eprintln!("usage: wizrun <artifact>");
-        return ExitCode::from(2);
-    }
     let bytes = match read_artifact(&path) {
         Ok(bytes) => bytes,
         Err(error) => {
