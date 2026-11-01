@@ -190,7 +190,7 @@ pub(super) fn publish(
     document_uris: &mut HashMap<String, String>,
     versions: &mut HashMap<String, i64>,
     published_uris: &mut HashMap<String, String>,
-) -> std::io::Result<bool> {
+) -> std::io::Result<()> {
     let prepared = copy_document_maps(request, document_uris, versions).and_then(|staged| {
         prepare_documents(
             request,
@@ -201,13 +201,9 @@ pub(super) fn publish(
         )
     });
     match prepared {
-        Ok(prepared) => {
-            prepared.commit(out, document_uris, versions, published_uris)?;
-            Ok(true)
-        }
+        Ok(prepared) => prepared.commit(out, document_uris, versions, published_uris),
         Err(failure) => {
-            publish_notification_failure(out, request, "diagnostics were not published", failure)?;
-            Ok(false)
+            publish_notification_failure(out, request, "diagnostics were not published", failure)
         }
     }
 }

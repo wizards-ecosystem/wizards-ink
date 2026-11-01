@@ -363,3 +363,80 @@ fn initialize_accepts_a_workspace_folder_when_legacy_roots_are_absent() {
         Ok(Some(expected.to_string()))
     );
 }
+
+#[test]
+fn a_failed_first_publication_leaves_the_session_usable() {
+    let root =
+        std::env::temp_dir().join(format!("wzi-lsp-failed-publication-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("src")).expect("project source directory");
+    let entry = root.join("src/main.wzi");
+    let broken = format!("fn main() {{\n{}}}\n", "    print(\"hi\")\n".repeat(300));
+    std::fs::write(&entry, broken).expect("broken project entry");
+    let uri = to_uri(&entry.to_string_lossy());
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": { "rootPath": root.to_string_lossy() },
+    });
+    let mut first = Vec::new();
+    crate::lsp::run(
+        std::io::Cursor::new(frame(std::slice::from_ref(&initialize))),
+        &mut first,
+    )
+    .expect("clean end of input");
+    let header = find(&first, b"\r\n\r\n").expect("the initialize reply");
+    let input = frame(&script(&[
+        &[
+            initialize,
+            json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }),
+            json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didOpen",
+                "params": {
+                    "textDocument": {
+                        "uri": uri,
+                        "languageId": "wizzy",
+                        "version": 1,
+                        "text": "fn main() {}\n",
+                    },
+                },
+            }),
+            json!({
+                "jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
+                "params": {
+                    "textDocument": { "uri": uri },
+                    "position": { "line": 0, "character": 0 },
+                },
+            }),
+        ],
+        &bye(),
+    ]));
+    let mut output = Vec::new();
+    crate::lsp::run_with_profile(
+        profile(
+            CompilerLimits::V1.work,
+            CompilerLimits::V1.storage,
+            (first.len() - header - 4) as u64,
+        ),
+        std::io::Cursor::new(input),
+        &mut output,
+    )
+    .expect("a clean shutdown");
+    let out = unframe(&output);
+    assert!(
+        out.iter().any(|message| {
+            message["method"] == json!("window/showMessage")
+                && message["params"]["message"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("diagnostics were not published"))
+        }),
+        "the failed publication is reported: {out:?}"
+    );
+    assert_eq!(
+        publishes(&out, "main.wzi").expect("the opened document publishes")["params"]["diagnostics"],
+        json!([])
+    );
+    assert!(reply(&out, 2).get("error").is_none(), "{out:?}");
+}

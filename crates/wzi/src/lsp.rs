@@ -204,15 +204,15 @@ impl<'out> Server<'out> {
                 ),
             );
         }
-        self.client_initialized = publish(
+        self.client_initialized = true;
+        publish(
             request,
             &mut self.service,
             self.out,
             &mut self.document_uris,
             &mut self.versions,
             &mut self.published_uris,
-        )?;
-        Ok(())
+        )
     }
 
     fn did_open(&mut self, request: &CompilerRequest, params: &Value) -> std::io::Result<()> {
