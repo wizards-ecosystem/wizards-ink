@@ -181,7 +181,7 @@ impl<'input> Walk<'input> {
                 checker.reserve_param(false, checker.copy_ty(ty)?)
             })?;
             for ((param, ty), root) in params.iter().zip(&param_tys).zip(roots) {
-                checker.bind_binder_pattern(param.pattern, ty, false, true, Some(root))?;
+                checker.bind_binder_pattern(param.pat, ty, false, true, Some(root))?;
             }
             // The scopes around where a closure is written say nothing about where it is called.
             let outer_scopes = std::mem::take(&mut checker.scope_depth);
@@ -198,8 +198,8 @@ impl<'input> Walk<'input> {
             })?;
             walk.infer(body, None)?;
             for param in params.iter().rev() {
-                if !is_plain_name(&checker.ast.pat(param.pattern).kind) {
-                    walk.rejected_pattern_children(param.pattern)?;
+                if !is_plain_name(&checker.ast.pat(param.pat).kind) {
+                    walk.rejected_pattern_children(param.pat)?;
                 }
             }
             Ok(())
@@ -521,17 +521,15 @@ impl Walk<'_> {
             for (param, ty) in function.params.iter().zip(&params) {
                 checker.budget.work(1)?;
                 let root = checker.reserve_param(param.inout, checker.copy_ty(ty)?)?;
-                if (param.inout || param.read)
-                    && !is_plain_name(&checker.ast.pat(param.pattern).kind)
-                {
+                if (param.inout || param.read) && !is_plain_name(&checker.ast.pat(param.pat).kind) {
                     let (code, message) = if param.read {
                         ("read-pattern", READ_PATTERN)
                     } else {
                         ("inout-pattern", INOUT_PATTERN)
                     };
-                    checker.error(code, checker.ast.pat(param.pattern).span, message)?;
+                    checker.error(code, checker.ast.pat(param.pat).span, message)?;
                 }
-                checker.bind_binder_pattern(param.pattern, ty, false, true, Some(root))?;
+                checker.bind_binder_pattern(param.pat, ty, false, true, Some(root))?;
             }
             let expected = if checker.names_numeric_domain(&return_type)? {
                 Some(checker.copy_ty(&return_type)?)
@@ -559,8 +557,8 @@ impl Walk<'_> {
                 } else {
                     retire::finish(checker.budget, ty, Ok(()))?;
                 }
-                if !is_plain_name(&checker.ast.pat(param.pattern).kind) {
-                    walk.rejected_pattern_children(param.pattern)?;
+                if !is_plain_name(&checker.ast.pat(param.pat).kind) {
+                    walk.rejected_pattern_children(param.pat)?;
                 }
             }
             Ok(())

@@ -725,12 +725,12 @@ impl World {
         for (index, param) in def.params.iter().enumerate() {
             meter.work(1)?;
             let ty = self.lower_parameter_type(meter, scope, param.ty, param.inout, output)?;
-            let pattern = scope.module.pat(param.pattern);
+            let pattern = scope.module.pat(param.pat);
             let label = param_label(meter, pattern)?;
             let value = materialize::record(meter, || {
                 Ok(ParamSig {
                     label,
-                    pattern: param.pattern,
+                    pattern: param.pat,
                     inout: param.inout,
                     read: param.read,
                     ty,

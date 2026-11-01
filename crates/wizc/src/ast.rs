@@ -386,7 +386,7 @@ pub struct RejectedFunction {
 
 #[derive(Clone, Debug)]
 pub struct Param {
-    pub pattern: PatId,
+    pub pat: PatId,
     pub inout: bool,
     pub read: bool,
     pub ty: TypeId,
@@ -552,7 +552,7 @@ pub struct Block {
 
 #[derive(Clone, Debug)]
 pub struct ClosureParam {
-    pub pattern: PatId,
+    pub pat: PatId,
     pub ty: Option<TypeId>,
 }
 

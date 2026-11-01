@@ -213,10 +213,10 @@ impl<'budget> Checker<'budget, '_> {
         for (index, param) in params.iter().enumerate() {
             self.budget.work(1)?;
             let value = self.actual_or_unknown(state.actuals, index)?;
-            env = self.bind_pattern(module, param.pattern, value, env, work.state.suspensions)?;
-            if self.pattern_is_callable(module, param.pattern)? {
+            env = self.bind_pattern(module, param.pat, value, env, work.state.suspensions)?;
+            if self.pattern_is_callable(module, param.pat)? {
                 let callable = self.callable_or_unknown(state.callable_actuals, index)?;
-                env = self.bind_callable_pattern(module, param.pattern, callable, env)?;
+                env = self.bind_callable_pattern(module, param.pat, callable, env)?;
             }
         }
         let caller = work.enter(module, work.owner, env);
@@ -236,7 +236,7 @@ impl<'budget> Checker<'budget, '_> {
             },
         )?;
         work.expr(self.budget, body)?;
-        let patterns = params.iter().rev().map(|param| param.pattern);
+        let patterns = params.iter().rev().map(|param| param.pat);
         self.defer_param_cleanups(module, patterns, work)
     }
 }

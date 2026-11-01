@@ -296,7 +296,7 @@ impl<'budget> Recovery<'budget> {
                     if let Some(default) = param.default {
                         frontier.push(budget, Step::Expr(default))?;
                     }
-                    frontier.push(budget, Step::Bind(param.pattern, PatternRole::Let))?;
+                    frontier.push(budget, Step::Bind(param.pat, PatternRole::Let))?;
                 }
             }
             ast::StmtKind::Let {
@@ -410,7 +410,7 @@ impl<'budget> Recovery<'budget> {
                     if let Some(ty) = param.ty {
                         frontier.mark(budget, self.recovery_type_missing(ty)?)?;
                     }
-                    frontier.push(budget, Step::Bind(param.pattern, PatternRole::Let))?;
+                    frontier.push(budget, Step::Bind(param.pat, PatternRole::Let))?;
                 }
             }
             _ => {

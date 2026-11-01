@@ -146,7 +146,10 @@ fn a_closure_parameter_with_a_rejected_pattern_cuts_the_input_short() {
     let closure = append_expr(
         &mut ast,
         ExprKind::Closure {
-            params: vec![ast::ClosureParam { pattern, ty: None }],
+            params: vec![ast::ClosureParam {
+                pat: pattern,
+                ty: None,
+            }],
             return_type: None,
             body,
         },
@@ -198,7 +201,7 @@ fn lexical_recovery_observes_declarations_before_and_after_each_shadowing_scope(
         &mut ast,
         ExprKind::Closure {
             params: vec![ast::ClosureParam {
-                pattern: parameter_pat,
+                pat: parameter_pat,
                 ty: None,
             }],
             return_type: None,

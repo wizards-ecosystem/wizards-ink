@@ -358,7 +358,7 @@ impl Compiler<'_> {
             closure: Some(expr),
             patterns: match &self.ast(module).expr(expr).kind {
                 ast::ExprKind::Closure { params, .. } => {
-                    params.iter().map(|param| param.pattern).collect()
+                    params.iter().map(|param| param.pat).collect()
                 }
                 _ => Vec::new(),
             },

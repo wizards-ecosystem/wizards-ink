@@ -786,12 +786,12 @@ impl<'budget> Walk<'budget, '_> {
         let depth = self.depth;
         for param in params {
             self.budget.work(1)?;
-            let carried = if self.pat_carries(param.pattern)? {
+            let carried = if self.pat_carries(param.pat)? {
                 depth
             } else {
                 0
             };
-            self.bind(param.pattern, Mode::Let, carried)?;
+            self.bind(param.pat, Mode::Let, carried)?;
         }
         self.steps.push(|| Step::LeaveClosure(region))?;
         self.steps.push(|| Step::Expr(body))?;

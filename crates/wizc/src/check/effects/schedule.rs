@@ -499,7 +499,7 @@ impl<'budget> Walk<'budget> {
         if let ExprKind::Closure { params, .. } = &self.ast.expr(expr).kind {
             for param in params {
                 self.budget.work(1)?;
-                let span = self.ast.pat(param.pattern).span;
+                let span = self.ast.pat(param.pat).span;
                 pending.push(|| Step::Abandon(span))?;
             }
         }

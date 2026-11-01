@@ -921,7 +921,7 @@ fn copied_entries(
             {
                 for param in params {
                     budget.work(1)?;
-                    walk(budget, ast, Node::Pat(param.pattern), |node| {
+                    walk(budget, ast, Node::Pat(param.pat), |node| {
                         visitor.visit(node)
                     })?;
                 }

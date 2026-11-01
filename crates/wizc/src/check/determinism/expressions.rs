@@ -582,13 +582,13 @@ impl<'budget> Checker<'budget, '_> {
         let mut env = self.closure_env(module, expr, work.env)?;
         for param in params {
             self.budget.work(1)?;
-            let site = Site::new(module, self.ast(module).pat(param.pattern).span);
+            let site = Site::new(module, self.ast(module).pat(param.pat).span);
             self.budget.lookup(4)?;
-            let value = match self.tables(module).pat_tys.get(&param.pattern) {
+            let value = match self.tables(module).pat_tys.get(&param.pat) {
                 Some(ty) => self.external_value(ty, site)?,
                 None => None,
             };
-            env = self.bind_pattern(module, param.pattern, value, env, work.state.suspensions)?;
+            env = self.bind_pattern(module, param.pat, value, env, work.state.suspensions)?;
         }
         let caller = work.enter(module, work.owner, env);
         work.state.returns = self
@@ -596,7 +596,7 @@ impl<'budget> Checker<'budget, '_> {
             .return_frame_push(self.budget, work.state.returns)?;
         work.defer(self.budget, Frame::ClosureDone { caller })?;
         work.expr(self.budget, body)?;
-        let patterns = params.iter().rev().map(|param| param.pattern);
+        let patterns = params.iter().rev().map(|param| param.pat);
         self.defer_param_cleanups(module, patterns, work)
     }
 

@@ -438,7 +438,7 @@ fn codec_signature(
         params.push(materialize::record(meter, || {
             Ok(ParamSig {
                 label,
-                pattern: param.pattern,
+                pattern: param.pat,
                 inout: wanted.inout,
                 read: wanted.read,
                 ty: owned,

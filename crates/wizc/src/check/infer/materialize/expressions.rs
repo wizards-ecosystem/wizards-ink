@@ -120,7 +120,7 @@ pub(in crate::check::infer) fn copy_expr_kind(
             params: sequence(budget, params, |value| {
                 record(budget)?;
                 Ok(ast::ClosureParam {
-                    pattern: value.pattern,
+                    pat: value.pat,
                     ty: value.ty,
                 })
             })?,
@@ -284,7 +284,7 @@ fn copy_rejected_function(
         params: sequence(budget, &function.params, |param| {
             record(budget)?;
             Ok(ast::Param {
-                pattern: param.pattern,
+                pat: param.pat,
                 inout: param.inout,
                 read: param.read,
                 ty: param.ty,

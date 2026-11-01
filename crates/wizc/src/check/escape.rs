@@ -194,7 +194,7 @@ impl Walk<'_> {
             ExprKind::Block(block) => self.block(block, boundary, pending)?,
             ExprKind::Closure { params, body, .. } => {
                 pending.push(|| Step::Expr(*body, true))?;
-                pending.extend(params.iter().rev().map(|param| Step::Bind(param.pattern)))?;
+                pending.extend(params.iter().rev().map(|param| Step::Bind(param.pat)))?;
             }
             ExprKind::Spawn(inner) => pending.push(|| Step::Expr(*inner, true))?,
             ExprKind::Try(inner) | ExprKind::Scope { body: inner, .. } => {
@@ -338,7 +338,7 @@ pub(super) fn nonescaping_params_in(
         budget.work(1)?;
         found.try_push_with(budget, || {
             let producer = prepare_transfer::<bool>(budget)?;
-            let value = match plain_binder_name(budget, module, param.pattern)? {
+            let value = match plain_binder_name(budget, module, param.pat)? {
                 None => false,
                 Some(name) => {
                     let mut walk = Walk {

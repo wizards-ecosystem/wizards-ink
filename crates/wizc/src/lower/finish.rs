@@ -65,7 +65,7 @@ impl Lowerer<'_, '_, '_> {
                 let pattern = children.next().expect("the parameter pattern").pat();
                 let ty = children.next().map(Built::ty);
                 self.meter.nodes(1)?;
-                Built::ClosureParam(ClosureParam { pattern, ty })
+                Built::ClosureParam(ClosureParam { pat: pattern, ty })
             }
             Role::FunctionParams => {
                 Built::FunctionParams(collect(self.meter, children.map(Built::function_param))?)
@@ -344,7 +344,7 @@ impl Lowerer<'_, '_, '_> {
         let read = self.has(node, T::Ident)?;
         self.meter.nodes(1)?;
         Ok(Param {
-            pattern,
+            pat: pattern,
             inout,
             read,
             ty,

@@ -157,7 +157,7 @@ fn push_statement_children<'ast>(
                 if let Some(default) = parameter.default {
                     push(budget, pending, Node::Expr(default))?;
                 }
-                push(budget, pending, Node::Pat(parameter.pattern))?;
+                push(budget, pending, Node::Pat(parameter.pat))?;
             }
         }
     }

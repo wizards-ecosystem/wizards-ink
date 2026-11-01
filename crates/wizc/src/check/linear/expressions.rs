@@ -323,8 +323,8 @@ impl<'budget> Walk<'budget> {
         self.open_block()?;
         for param in params {
             self.budget.work(1)?;
-            self.bind_pattern(param.pattern)?;
-            self.discard_pattern(param.pattern, self.ast.pat(param.pattern).span)?;
+            self.bind_pattern(param.pat)?;
+            self.discard_pattern(param.pat, self.ast.pat(param.pat).span)?;
         }
         if spawned {
             for (index, _) in captures.iter().enumerate() {

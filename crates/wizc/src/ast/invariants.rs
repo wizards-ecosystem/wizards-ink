@@ -91,7 +91,7 @@ impl ArenaCheck<'_> {
 
     fn params(&self, params: &[Param]) -> Result<bool, CompilerError> {
         for param in params {
-            if !self.pat_in_bounds(param.pattern)? || !self.type_in_bounds(param.ty)? {
+            if !self.pat_in_bounds(param.pat)? || !self.type_in_bounds(param.ty)? {
                 return Ok(false);
             }
             if let Some(default) = param.default
@@ -308,7 +308,7 @@ impl ArenaCheck<'_> {
                 ..
             } => {
                 for param in params {
-                    if !self.pattern_before(pattern_bounds, param.pattern, index)?
+                    if !self.pattern_before(pattern_bounds, param.pat, index)?
                         || !self.optional_type(param.ty)?
                     {
                         return Ok(false);
@@ -401,7 +401,7 @@ impl ArenaCheck<'_> {
                         return Ok(false);
                     }
                     for param in &function.params {
-                        if !self.pattern_before(pattern_bounds, param.pattern, index)? {
+                        if !self.pattern_before(pattern_bounds, param.pat, index)? {
                             return Ok(false);
                         }
                     }

@@ -761,7 +761,7 @@ impl Machine<'_, '_> {
             frame.entry_drops = Some(OwnedDrop::parameters(param_count));
         } else {
             for (index, param) in params.into_iter().enumerate() {
-                self.bind_parameter(&mut frame, index, param.pattern, &mut bound);
+                self.bind_parameter(&mut frame, index, param.pat, &mut bound);
             }
         }
         self.frames.push(frame);

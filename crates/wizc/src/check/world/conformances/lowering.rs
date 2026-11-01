@@ -803,13 +803,13 @@ impl World {
                     ),
                 )?;
             }
-            let pattern = scope.module.pat(param.pattern);
+            let pattern = scope.module.pat(param.pat);
             let label = param_label(meter, pattern)?;
             let lent = matches!(ty, Ty::Fn(..));
             let value = materialize::record(meter, || {
                 Ok(ParamSig {
                     label,
-                    pattern: param.pattern,
+                    pattern: param.pat,
                     inout: param.inout,
                     read: param.read,
                     ty,
