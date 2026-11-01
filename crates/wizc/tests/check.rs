@@ -1833,6 +1833,19 @@ fn a_misspelled_method_suggests_from_the_receiver_home() {
 }
 
 #[test]
+fn a_refused_call_still_checks_its_arguments() {
+    let shapes = include_str!(
+        "fixtures/embedded/programs/check/a_refused_call_still_checks_its_arguments-01.wzi"
+    );
+    let main = include_str!(
+        "fixtures/embedded/programs/check/a_refused_call_still_checks_its_arguments-02.wzi"
+    );
+    let codes = imported_module_codes(("shapes", shapes), main);
+    assert_eq!(code_count(&codes, "unknown-name"), 7, "{codes:?}");
+    assert_eq!(code_count(&codes, "unused-binding"), 0, "{codes:?}");
+}
+
+#[test]
 fn opaque_copy_contract_is_checked_at_the_declaration() {
     let source = include_str!(
         "fixtures/embedded/programs/check/opaque_copy_contract_is_checked_at_the_declaration-01.wzi"

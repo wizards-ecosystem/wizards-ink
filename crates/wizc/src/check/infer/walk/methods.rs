@@ -178,7 +178,7 @@ impl<'budget> Walk<'budget> {
                         name.text
                     ),
                 )?;
-                return self.result(materialize::error_type(self.budget)?);
+                return self.abandon_call(materialize::copy_args(checker.budget, args)?);
             }
             None => {}
         }
@@ -220,7 +220,7 @@ impl<'budget> Walk<'budget> {
                     span,
                     format_args!("`{module_name}.{}` is not a function", name.text),
                 )?;
-                self.result(materialize::error_type(self.budget)?)
+                self.abandon_call(materialize::copy_args(checker.budget, args)?)
             }
             None => {
                 checker.error(
@@ -228,7 +228,7 @@ impl<'budget> Walk<'budget> {
                     span,
                     format_args!("module `{module_name}` has no `{}`", name.text),
                 )?;
-                self.result(materialize::error_type(self.budget)?)
+                self.abandon_call(materialize::copy_args(checker.budget, args)?)
             }
         }
     }
@@ -254,7 +254,7 @@ impl<'budget> Walk<'budget> {
             )?;
             checker.budget.work(1)?;
             drop(enum_name);
-            return self.result(materialize::error_type(self.budget)?);
+            return self.abandon_call(materialize::copy_args(checker.budget, args)?);
         };
         self.variant_call(
             expr,

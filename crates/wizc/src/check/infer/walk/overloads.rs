@@ -87,7 +87,7 @@ impl<'budget> Walk<'budget> {
             } else {
                 refuse_overload_without_first(checker, &state.name, span)?;
                 walk.commit(checker, scope)?;
-                walk.result(materialize::error_type(walk.budget)?)?;
+                walk.abandon_call(materialize::copy_args(checker.budget, &state.call.args)?)?;
             }
 
             Ok(())
@@ -337,6 +337,11 @@ impl<'budget> Walk<'budget> {
                             format_args!("`{name}` matches more than one function in that module"),
                         )?;
                         walk.result(materialize::error_type(walk.budget)?)?;
+                        walk.ignored_arguments(materialize::without_arg(
+                            checker.budget,
+                            args,
+                            first,
+                        )?)?;
                     }
                 }
                 Ok(())

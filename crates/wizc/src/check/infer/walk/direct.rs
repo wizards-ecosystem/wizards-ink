@@ -250,7 +250,7 @@ impl<'budget> Walk<'budget> {
                     span,
                     format_args!("`{name}` is constructed with `{name}.Variant(...)`"),
                 )?;
-                self.result(materialize::error_type(self.budget)?)?;
+                self.abandon_call(args)?;
             }
             Resolved::Value(NameRes::Const(_), _) if checker.const_mode => {
                 self.result(checker.const_call_error(span)?)?;
