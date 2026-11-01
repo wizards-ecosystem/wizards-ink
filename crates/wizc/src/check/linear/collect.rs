@@ -320,7 +320,7 @@ fn schedule_children(
         ExprKind::Match {
             scrutinee, arms, ..
         } => schedule_match(budget, *scrutinee, arms, pending)?,
-        ExprKind::Block(block) => schedule_block(budget, block, pending)?,
+        ExprKind::Block(block) => schedule_block(budget, ast, block, pending)?,
         ExprKind::Missing(items) | ExprKind::List(items) | ExprKind::Tuple(items) => {
             for item in items.iter().rev() {
                 budget.work(1)?;
@@ -404,6 +404,7 @@ fn schedule_match(
 
 fn schedule_block(
     budget: &dyn Budget,
+    ast: &ast::Module,
     block: &ast::Block,
     pending: &mut Pending<ExprId>,
 ) -> Result<()> {
@@ -412,19 +413,57 @@ fn schedule_block(
     }
     for statement in block.statements.iter().rev() {
         budget.work(1)?;
-        schedule_statement(budget, statement, pending)?;
+        schedule_statement(budget, ast, statement, pending)?;
     }
     Ok(())
 }
 
+// A target's place spine is written, never owned, so it takes no temp.
+fn schedule_assign_target(
+    budget: &dyn Budget,
+    ast: &ast::Module,
+    target: ExprId,
+    pending: &mut Pending<ExprId>,
+) -> Result<()> {
+    if matches!(ast.expr(target).kind, ExprKind::Name(_)) {
+        return Ok(());
+    }
+    let mut spine = Pending::new(budget)?;
+    spine.push(budget, || target)?;
+    while let Some(place) = spine.pop(budget)? {
+        budget.work(1)?;
+        match &ast.expr(place).kind {
+            ExprKind::Name(_) => {}
+            ExprKind::Field { base, .. } => spine.push(budget, || *base)?,
+            ExprKind::Index { base, index } => {
+                pending.push(budget, || *index)?;
+                spine.push(budget, || *base)?;
+            }
+            ExprKind::Tuple(items) => {
+                for item in items {
+                    budget.work(1)?;
+                    spine.push(budget, || *item)?;
+                }
+            }
+            _ => pending.push(budget, || place)?,
+        }
+    }
+    spine.finish(budget)
+}
+
 fn schedule_statement(
     budget: &dyn Budget,
+    ast: &ast::Module,
     statement: &ast::Stmt,
     pending: &mut Pending<ExprId>,
 ) -> Result<()> {
     match &statement.kind {
         StmtKind::RejectedFunction(_) => {}
-        StmtKind::Let { value, .. } | StmtKind::Assign { value, .. } | StmtKind::Expr(value) => {
+        StmtKind::Let { value, .. } | StmtKind::Expr(value) => {
+            pending.push(budget, || *value)?;
+        }
+        StmtKind::Assign { target, value, .. } => {
+            schedule_assign_target(budget, ast, *target, pending)?;
             pending.push(budget, || *value)?;
         }
         StmtKind::Loop(loop_) => match loop_ {

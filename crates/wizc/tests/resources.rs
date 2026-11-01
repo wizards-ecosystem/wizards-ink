@@ -1294,6 +1294,45 @@ fn a_callee_return_does_not_commit_its_callers_iteration() {
 }
 
 #[test]
+fn a_resource_made_inside_an_assignment_target_is_closed() {
+    let declarations = "struct Holder { ledger: Ledger, n: Int }
+fn make(name: String) -> Holder uses io { Holder(ledger: Ledger(name: name), n: 0) }
+fn apply(f: fn() -> Int uses io) -> Int uses io { f() }
+";
+    everywhere(
+        &format!(
+            "{declarations}fn main() uses io {{
+var xs = [1, 2]
+var n = 0
+xs[make(\"direct\").n] = 3
+xs[apply(fn() -> Int {{ make(\"closure\").n }})] = 4
+(xs[make(\"tuple\").n], n) = (5, 6)
+print(\"{{xs[0]}} {{n}}\")
+}}
+"
+        ),
+        "closed direct
+closed closure
+closed tuple
+5 6
+",
+        None,
+    );
+    everywhere(
+        &format!(
+            "{declarations}fn main() uses io {{
+var xs = [1, 2]
+xs[make(\"direct\").n + 9] = 3
+}}
+"
+        ),
+        "closed direct
+",
+        Some("panic: index 9"),
+    );
+}
+
+#[test]
 fn a_field_read_borrows_without_consuming() {
     clean(include_str!(
         "fixtures/embedded/programs/resources/a_field_read_borrows_without_consuming-01.wzi"
