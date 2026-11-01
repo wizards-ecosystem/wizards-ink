@@ -353,6 +353,8 @@ struct ReturnFrame {
 #[derive(Clone, Copy)]
 struct SiteStackNode {
     site: Site,
+    breaks: EnvId,
+    continues: EnvId,
     parent: SiteStackId,
 }
 

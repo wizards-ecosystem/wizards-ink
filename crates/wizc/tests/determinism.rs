@@ -677,6 +677,104 @@ fn main() {
 }
 
 #[test]
+fn a_loop_exit_holds_what_each_break_and_continue_held() {
+    let rejected = r#"
+fn go() -> Bool {
+    true
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        loop {
+            c = a
+            if go() {
+                break
+            }
+            c = b
+        }
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let rejected_2 = r#"
+fn go() -> Bool {
+    true
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        for _ in 0..2 {
+            c = a
+            if go() {
+                break
+            }
+            c = b
+        }
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
+    let rejected_3 = r#"
+fn go() -> Bool {
+    true
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        let _ = spawn a.send(1)
+        var i = 0
+        while i < 3 {
+            i += 1
+            c.send(2)
+            c = a
+            if go() {
+                continue
+            }
+            c = b
+        }
+    }
+}
+"#;
+    assert_eq!(codes(rejected_3), ["nondeterministic-channel"]);
+    let accepted = r#"
+fn go() -> Bool {
+    true
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = a
+        loop {
+            c = b
+            if go() {
+                break
+            }
+            c = a
+        }
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

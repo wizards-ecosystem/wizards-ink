@@ -19,11 +19,17 @@ impl<'budget> Checker<'budget, '_> {
             ExprKind::Hole => {
                 work.value = self.workspace.value_unknown(self.budget)?;
             }
-            ExprKind::Break
-            | ExprKind::Continue
-            | ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::Bool(_) => work.value = None,
+            ExprKind::Break => {
+                self.workspace
+                    .loop_add_break(self.budget, work.state.loops, work.env)?;
+                work.value = None;
+            }
+            ExprKind::Continue => {
+                self.workspace
+                    .loop_add_continue(self.budget, work.state.loops, work.env)?;
+                work.value = None;
+            }
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => work.value = None,
             ExprKind::Name(_) => work.value = self.name_value(module, expr, work.env)?,
             ExprKind::Return(value) => {
                 work.defer(self.budget, Frame::ReturnMerge)?;

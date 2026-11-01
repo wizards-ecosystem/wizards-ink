@@ -92,7 +92,12 @@ impl<'paths> Workspace<'paths> {
         site: Site,
     ) -> Result<SiteStackId, CompilerError> {
         self.site_stacks
-            .push_shallow(budget, || SiteStackNode { site, parent })
+            .push_shallow(budget, || SiteStackNode {
+                site,
+                breaks: None,
+                continues: None,
+                parent,
+            })
             .map(Some)
     }
 
@@ -102,6 +107,48 @@ impl<'paths> Workspace<'paths> {
 
     pub(in crate::check::determinism) fn site_stack_pop(&self, stack: SiteStackId) -> SiteStackId {
         stack.and_then(|id| self.site_stacks.values[id].parent)
+    }
+
+    pub(in crate::check::determinism) fn loop_add_break(
+        &mut self,
+        budget: &dyn Budget,
+        stack: SiteStackId,
+        env: EnvId,
+    ) -> Result<(), CompilerError> {
+        if let Some(id) = stack {
+            let merged = self.env_merge(budget, self.site_stacks.values[id].breaks, env)?;
+            self.site_stacks.values[id].breaks = merged;
+        }
+        Ok(())
+    }
+
+    pub(in crate::check::determinism) fn loop_add_continue(
+        &mut self,
+        budget: &dyn Budget,
+        stack: SiteStackId,
+        env: EnvId,
+    ) -> Result<(), CompilerError> {
+        if let Some(id) = stack {
+            let merged = self.env_merge(budget, self.site_stacks.values[id].continues, env)?;
+            self.site_stacks.values[id].continues = merged;
+        }
+        Ok(())
+    }
+
+    pub(in crate::check::determinism) fn loop_breaks(&self, stack: SiteStackId) -> EnvId {
+        stack.and_then(|id| self.site_stacks.values[id].breaks)
+    }
+
+    pub(in crate::check::determinism) fn loop_continues(&self, stack: SiteStackId) -> EnvId {
+        stack.and_then(|id| self.site_stacks.values[id].continues)
+    }
+
+    pub(in crate::check::determinism) fn loop_clear_exits(&mut self, stack: SiteStackId) {
+        if let Some(id) = stack {
+            let node = &mut self.site_stacks.values[id];
+            node.breaks = None;
+            node.continues = None;
+        }
     }
 
     pub(in crate::check::determinism) fn fn_stack_contains(

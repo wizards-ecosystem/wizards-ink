@@ -131,32 +131,19 @@ impl<'budget> Checker<'budget, '_> {
         turn: LoopTurn,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        let mut breaks = self.workspace.loop_breaks(work.state.loops);
+        self.join_continues(work)?;
         if iter.inout {
-            self.budget.lookup(4)?;
-            let Some(PatRes::Binding(binder)) =
-                self.tables(work.module).pattern_resolutions.get(&iter.pat)
-            else {
-                return Err(self.budget.stop_error(CompilerError::Invalidated));
-            };
-            let value = self
-                .workspace
-                .env_local(self.budget, work.env, *binder)?
-                .flatten();
-            let path = self
-                .workspace
-                .path_prepend(self.budget, Projection::ANY_ELEMENT, None)?;
-            let updated = self
-                .workspace
-                .value_replace(self.budget, iterable_value, path, value)?;
-            if !self.assign_place(work.module, iter.iterable, updated, &mut work.env)? {
-                return Err(self.budget.stop_error(CompilerError::Invalidated));
+            work.env = self.write_back_element(iter, iterable_value, work.env, work.module)?;
+            if breaks.is_some() {
+                breaks = self.write_back_element(iter, iterable_value, breaks, work.module)?;
             }
         }
         work.env = self
             .workspace
             .env_merge(self.budget, work.env, turn.entry)?;
         if self.loop_settled(turn, work.env, work)? {
-            return Ok(());
+            return self.join_breaks(breaks, work);
         }
         let number = turn.number + 1;
         self.iter_turn(iter, iterable_value, number, work)
@@ -190,14 +177,17 @@ impl<'budget> Checker<'budget, '_> {
         after_condition: EnvId,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        let breaks = self.workspace.loop_breaks(work.state.loops);
+        let continues = self.workspace.loop_continues(work.state.loops);
         let head = self
             .workspace
             .env_merge(self.budget, work.env, turn.entry)?;
+        let head = self.workspace.env_merge(self.budget, head, continues)?;
         if self.loop_settled(turn, head, work)? {
             work.env = self
                 .workspace
                 .env_merge(self.budget, work.env, after_condition)?;
-            return Ok(());
+            return self.join_breaks(breaks, work);
         }
         let turn = self.loop_turn(turn.number + 1, work);
         work.defer(
@@ -217,10 +207,16 @@ impl<'budget> Checker<'budget, '_> {
         turn: LoopTurn,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        let breaks = self.workspace.loop_breaks(work.state.loops);
+        let continues = self.workspace.loop_continues(work.state.loops);
         let head = self
             .workspace
             .env_merge(self.budget, work.env, turn.entry)?;
+        let head = self.workspace.env_merge(self.budget, head, continues)?;
         if self.loop_settled(turn, head, work)? {
+            if breaks.is_some() {
+                work.env = breaks;
+            }
             return Ok(());
         }
         let turn = self.loop_turn(turn.number + 1, work);
@@ -277,6 +273,53 @@ impl<'budget> Checker<'budget, '_> {
             }
         }
         Ok(())
+    }
+
+    fn join_continues(&mut self, work: &mut Traversal<'budget>) -> Result<(), CompilerError> {
+        let continues = self.workspace.loop_continues(work.state.loops);
+        if continues.is_some() {
+            work.env = self.workspace.env_merge(self.budget, work.env, continues)?;
+        }
+        Ok(())
+    }
+
+    fn join_breaks(
+        &mut self,
+        breaks: EnvId,
+        work: &mut Traversal<'budget>,
+    ) -> Result<(), CompilerError> {
+        if breaks.is_some() {
+            work.env = self.workspace.env_merge(self.budget, work.env, breaks)?;
+        }
+        Ok(())
+    }
+
+    fn write_back_element(
+        &mut self,
+        iter: IterLoop,
+        iterable_value: ValueId,
+        mut env: EnvId,
+        module: ModuleId,
+    ) -> Result<EnvId, CompilerError> {
+        self.budget.lookup(4)?;
+        let Some(PatRes::Binding(binder)) = self.tables(module).pattern_resolutions.get(&iter.pat)
+        else {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        };
+        let value = self
+            .workspace
+            .env_local(self.budget, env, *binder)?
+            .flatten();
+        let path = self
+            .workspace
+            .path_prepend(self.budget, Projection::ANY_ELEMENT, None)?;
+        let updated = self
+            .workspace
+            .value_replace(self.budget, iterable_value, path, value)?;
+        if !self.assign_place(module, iter.iterable, updated, &mut env)? {
+            return Err(self.budget.stop_error(CompilerError::Invalidated));
+        }
+        Ok(env)
     }
 
     fn defer_place_indexes(
@@ -354,7 +397,12 @@ impl<'budget> Checker<'budget, '_> {
         Ok(false)
     }
 
-    fn loop_turn(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
+    fn loop_turn(&mut self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
+        self.workspace.loop_clear_exits(work.state.loops);
+        self.flow_mark(number, work)
+    }
+
+    pub(super) fn flow_mark(&self, number: u32, work: &Traversal<'budget>) -> LoopTurn {
         LoopTurn {
             entry: work.env,
             number,
