@@ -111,10 +111,10 @@ struct Compiler<'checked> {
 
 impl<'checked> Compiler<'checked> {
     fn module(&self) -> ModuleId {
-        self.current_frame().module
+        self.frame().module
     }
 
-    fn current_frame(&self) -> &FrameBuilder {
+    fn frame(&self) -> &FrameBuilder {
         self.frames.last().expect("a body is being compiled")
     }
 
@@ -131,17 +131,17 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn ownership(&self) -> crate::check::Ownership<'checked> {
-        let frame = self.current_frame();
+        let frame = self.frame();
         self.checked.ownership(frame.module, frame.copy_variant)
     }
 
-    fn frame(&mut self) -> &mut FrameBuilder {
+    fn frame_mut(&mut self) -> &mut FrameBuilder {
         self.frames.last_mut().expect("a body is being compiled")
     }
 
     /// A spawned body's linear captures live in the slots they moved into.
     fn capture_root(&self, index: u32) -> Root {
-        let frame = self.current_frame();
+        let frame = self.frame();
         match frame
             .entry_captures
             .iter()
@@ -244,11 +244,7 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn dispose_residue(&mut self, slot: Reg, moved: Vec<Vec<u32>>, span: Span) {
-        let plan = self.intern_plan(CleanupPlan::scope(vec![CleanupDrop { slot, moved }]));
-        let mark = self.mark();
-        let result = self.temp();
-        self.emit(Op::Cleanup(result, plan), span);
-        self.release(mark);
+        self.emit_cleanup(vec![CleanupDrop { slot, moved }], span);
     }
 
     fn is_float(&self, expr: ExprId) -> bool {
@@ -283,21 +279,21 @@ impl<'checked> Compiler<'checked> {
         }
     }
 
-    /// Closes the resources a path leaves behind, newest first ([`crate::check::linear`]).
     fn abandon_unless_block(&mut self, expr: ExprId) {
         if !matches!(self.ast(self.module()).expr(expr).kind, ExprKind::Block(_)) {
             self.abandon(self.expr_span(expr));
         }
     }
 
+    /// Closes the resources a path leaves behind, newest first ([`crate::check::linear`]).
     fn abandon(&mut self, at: Span) {
-        let open = self.frame().scopes.len() as u32;
+        let open = self.frame_mut().scopes.len() as u32;
         self.leave_scopes(at, open);
     }
 
     /// Each scope above `depth` closes after what it acquired and before what it found live.
     fn leave_scopes(&mut self, at: Span, depth: u32) {
-        let open = self.frame().scopes.len();
+        let open = self.frame_mut().scopes.len();
         let Some(drops) = self.ownership().drops(at) else {
             for _ in depth as usize..open {
                 self.emit(Op::ScopeExit, at);
@@ -306,18 +302,12 @@ impl<'checked> Compiler<'checked> {
         };
         // A body with a Copy counterpart keeps the same instructions in both for the coverage fold.
         let counterpart = self
-            .frame()
+            .frame_mut()
             .lexical_fn
             .is_some_and(|function| self.checked.copy_bounds(function).is_some());
-        let mut entries: Vec<CleanupDrop> = drops
-            .iter()
-            .map(|drop| CleanupDrop {
-                slot: drop.slot,
-                moved: drop.moved.clone(),
-            })
-            .collect();
+        let mut entries: Vec<CleanupDrop> = drops.iter().map(CleanupDrop::from).collect();
         for scope in (depth as usize..open).rev() {
-            let found = self.frame().scopes[scope].clone();
+            let found = self.frame_mut().scopes[scope].clone();
             let (inner, outer): (Vec<_>, Vec<_>) = entries
                 .into_iter()
                 .partition(|drop| !found.contains(&drop.slot));
@@ -333,8 +323,8 @@ impl<'checked> Compiler<'checked> {
     fn emit_cleanup(&mut self, entries: Vec<CleanupDrop>, at: Span) {
         let cleanup = self.intern_plan(CleanupPlan::scope(entries));
         let mark = self.mark();
-        let arg = self.temp();
-        self.emit(Op::Cleanup(arg, cleanup), at);
+        let scratch = self.temp();
+        self.emit(Op::Cleanup(scratch, cleanup), at);
         self.release(mark);
     }
 
@@ -358,17 +348,14 @@ impl<'checked> Compiler<'checked> {
                 .into_iter()
                 .flatten()
                 .filter(|drop| (Some(drop.slot) == result) == discard)
-                .map(|drop| CleanupDrop {
-                    slot: drop.slot,
-                    moved: drop.moved.clone(),
-                }),
+                .map(CleanupDrop::from),
         );
         if entries.is_empty() {
             return;
         }
         let cleanup = self.intern_plan(CleanupPlan::scope(entries));
         let mark = self.mark();
-        let arg = self.temp();
+        let scratch = self.temp();
         if !discard && ownership.linear_expr(expr) {
             let continuation = self.scope_plan(at);
             let mut remaining = self.program.cleanups[continuation as usize].entries.clone();
@@ -386,9 +373,9 @@ impl<'checked> Compiler<'checked> {
                 }
             }
             let pending = self.intern_plan(CleanupPlan::pending_call(active, resume));
-            self.emit_planned(Op::Cleanup(arg, cleanup), at, pending);
+            self.emit_planned(Op::Cleanup(scratch, cleanup), at, pending);
         } else {
-            self.emit(Op::Cleanup(arg, cleanup), at);
+            self.emit(Op::Cleanup(scratch, cleanup), at);
         }
         self.release(mark);
     }
@@ -408,7 +395,7 @@ impl<'checked> Compiler<'checked> {
 
     fn commit_active_inout(&mut self, span: Span) {
         let commits: Vec<InoutCommit> = self
-            .frame()
+            .frame_mut()
             .loops
             .iter()
             .rev()

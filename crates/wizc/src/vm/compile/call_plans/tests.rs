@@ -2,7 +2,7 @@ use super::*;
 
 use crate::ast::ExprKind;
 use crate::check::CallTarget;
-use crate::vm::code::{Callee, OwnershipClass, Place, PlanKind, Root};
+use crate::vm::code::{Callee, Mode as OperandMode, OwnershipClass, Place, PlanKind, Root};
 use crate::vm::compile::compile;
 
 #[test]

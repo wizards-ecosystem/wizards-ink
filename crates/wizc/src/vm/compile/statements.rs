@@ -133,7 +133,7 @@ impl Compiler<'_> {
                         ty = &parts[*field as usize];
                     }
                     let ownership =
-                        this.ownership_class(this.module(), ty, &this.current_frame().param_bounds);
+                        this.ownership_class(this.module(), ty, &this.frame().param_bounds);
                     let source_path = this.intern_path(source_path);
                     let span = this.ast(this.module()).expr(target).span;
                     this.abandon_residue(target, root, path);

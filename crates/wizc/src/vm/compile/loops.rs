@@ -16,7 +16,7 @@ struct ForLoop {
     limit: Reg,
     item: Reg,
     collection: Reg,
-    is_range: bool,
+    range: bool,
     tombstoned: bool,
     linear: bool,
     span: Span,
@@ -60,7 +60,7 @@ impl Compiler<'_> {
         let collection_ownership = self.ownership_class(
             module,
             &Ty::List(Box::new(element_ty)),
-            &self.current_frame().param_bounds,
+            &self.frame().param_bounds,
         );
         let for_loop = InoutFor {
             pat,
@@ -81,7 +81,7 @@ impl Compiler<'_> {
     fn for_loop(&mut self, pat: PatId, iterable: ExprId, body: ExprId, span: Span) {
         let module = self.module();
         let literal_range = matches!(self.ast(module).expr(iterable).kind, ExprKind::Range { .. });
-        let is_range = matches!(
+        let range = matches!(
             self.tables(module).expr_tys.get(&iterable),
             Some(Ty::Struct(id, _)) if *id == self.checked.world.range
         );
@@ -102,12 +102,12 @@ impl Compiler<'_> {
             limit,
             item,
             collection,
-            is_range,
+            range,
             tombstoned,
             linear,
             span,
         };
-        if !is_range {
+        if !range {
             self.after_expr(iterable, collection, move |this| {
                 this.emit(Op::Int(index, 0), span);
                 this.emit(Op::IterLen(limit, collection), span);
@@ -201,7 +201,7 @@ impl Compiler<'_> {
 
         let top = self.here();
         let exit = self.emit(Op::JumpIfIntGe(index, limit, 0), span);
-        let ownership = self.current_frame().slot_ownership[binder as usize];
+        let ownership = self.frame().slot_ownership[binder as usize];
         self.note_ownership(binder, ownership);
         self.set_scalar_hint(binder, element_scalar);
         let acquisition = self.here() as usize;
@@ -210,7 +210,7 @@ impl Compiler<'_> {
             span,
         );
 
-        self.frame()
+        self.frame_mut()
             .acquisitions
             .push(crate::vm::memory::Acquisition {
                 pc: acquisition,
@@ -245,7 +245,7 @@ impl Compiler<'_> {
             limit,
             item,
             collection,
-            is_range,
+            range,
             tombstoned,
             linear,
             span,
@@ -276,7 +276,7 @@ impl Compiler<'_> {
         }
         let ty = &self.tables(module).pat_tys[&pat];
         self.declare_value(item, module, ty);
-        if is_range {
+        if range {
             self.emit(
                 Op::Assign(item, Operand::local(index, OperandMode::Copy)),
                 span,
@@ -353,8 +353,8 @@ impl Compiler<'_> {
     }
 
     fn enter_loop(&mut self, inout: Option<InoutCommit>) {
-        let scopes = self.frame().scopes.len() as u32;
-        self.frame().loops.push(LoopContext {
+        let scopes = self.frame_mut().scopes.len() as u32;
+        self.frame_mut().loops.push(LoopContext {
             scopes,
             breaks: Vec::new(),
             continues: Vec::new(),
@@ -364,7 +364,7 @@ impl Compiler<'_> {
 
     fn leave_loop_body(&mut self, body: ExprId) -> LoopContext {
         self.abandon_unless_block(body);
-        self.frame().loops.pop().expect("loop")
+        self.frame_mut().loops.pop().expect("loop")
     }
 
     fn patch_loop_jumps(&mut self, context: LoopContext, breaks_to: u32, continues_to: u32) {

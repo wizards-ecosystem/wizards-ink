@@ -32,9 +32,9 @@ impl<'checked> Compiler<'checked> {
                         self.end_diverging(dst, node.span, call);
                     }
                     self.set_scalar_hint(dst, scalar);
-                    *self.frame().result_contexts.entry(dst).or_default() += 1;
+                    *self.frame_mut().result_contexts.entry(dst).or_default() += 1;
                     self.defer(move |this| {
-                        let contexts = &mut this.frame().result_contexts;
+                        let contexts = &mut this.frame_mut().result_contexts;
                         let count = contexts
                             .get_mut(&dst)
                             .expect("an expression result context");
@@ -54,7 +54,7 @@ impl<'checked> Compiler<'checked> {
     /// `dst` keeps the class the paths that write it declare.
     pub(super) fn end_diverging(&mut self, dst: Reg, span: Span, terminate: bool) {
         let declared = self
-            .frame()
+            .frame_mut()
             .ownership
             .get(dst as usize)
             .copied()
@@ -120,7 +120,7 @@ impl<'checked> Compiler<'checked> {
     ) {
         let span = self.expr_span(expr);
         let ty = &self.tables(self.module()).expr_tys[&expr];
-        let class = self.ownership_class(self.module(), ty, &self.current_frame().param_bounds);
+        let class = self.ownership_class(self.module(), ty, &self.frame().param_bounds);
         self.note_ownership(dst, class);
         self.place_of(
             expr,

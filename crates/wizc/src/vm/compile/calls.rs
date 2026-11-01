@@ -113,9 +113,8 @@ impl<'checked> Compiler<'checked> {
         self.move_error_into_window(operand, value, window, &error_ty, span);
         let converted = self.temp();
         let target_ownership = self.declare_value(converted, module, &target_ty);
-        let table = self.program.intern_writebacks(Vec::new());
-        self.call_conversion(expr, resolution.target, converted, window, table, span);
-        self.wrap_converted_error(converted, target_ownership, table, span)
+        self.call_conversion(expr, resolution.target, converted, window, span);
+        self.wrap_converted_error(converted, target_ownership, span)
     }
 
     pub(super) fn call_value(
@@ -258,7 +257,7 @@ impl<'checked> Compiler<'checked> {
             }
             CallTarget::Requirement { bound, .. } => {
                 let lexical = self
-                    .frame()
+                    .frame_mut()
                     .lexical_fn
                     .expect("a requirement has a named lexical witness owner");
                 self.checked.world.fn_info(lexical).witnesses[bound as usize].args[0].clone()
@@ -311,7 +310,6 @@ impl<'checked> Compiler<'checked> {
         target: CallTarget,
         converted: Reg,
         window: Reg,
-        table: u32,
         span: Span,
     ) {
         let module = self.module();
@@ -322,13 +320,13 @@ impl<'checked> Compiler<'checked> {
                     None => 0,
                 };
                 let pc = self.emit_pending(
-                    Op::Call(converted, Callee::Fn(id), window, 1 + passed, table),
+                    Op::Call(converted, Callee::Fn(id), window, 1 + passed, 0),
                     span,
                     &[],
                 );
-                let from_copy = self.current_frame().copy_variant.is_some();
+                let from_copy = self.frame().copy_variant.is_some();
                 if self.checked.copy_call(module, expr, from_copy) {
-                    self.frame().copy_calls.push(pc as u32);
+                    self.frame_mut().copy_calls.push(pc as u32);
                 }
             }
             CallTarget::Requirement {
@@ -340,7 +338,7 @@ impl<'checked> Compiler<'checked> {
                     dst: converted,
                     window,
                     count: 1,
-                    table,
+                    table: 0,
                     span,
                 };
                 self.call_through_bound(call, interface, requirement, bound, &[]);
@@ -353,7 +351,6 @@ impl<'checked> Compiler<'checked> {
         &mut self,
         converted: Reg,
         target_ownership: OwnershipClass,
-        table: u32,
         span: Span,
     ) -> Reg {
         let wrapped = self.temps(1);
@@ -373,7 +370,7 @@ impl<'checked> Compiler<'checked> {
         );
         let result = self.checked.world.result;
         self.emit_pending(
-            Op::Call(error, Callee::Variant(result, 1), wrapped, 1, table),
+            Op::Call(error, Callee::Variant(result, 1), wrapped, 1, 0),
             span,
             &[],
         );
@@ -390,7 +387,7 @@ impl<'checked> Compiler<'checked> {
     ) {
         let count = values.len() as u32;
         let start = self.temps(count);
-        let mut pending = self.call_plan(expr);
+        let mut pending = self.pre_call_drops(expr);
         for (index, value) in values.into_iter().enumerate() {
             self.seat_call_arg(&mut pending, start + index as u32, value, true, span);
         }
@@ -596,7 +593,7 @@ impl<'checked> Compiler<'checked> {
             self.emit_pending(Op::Load(index, operand), span, pending)
         };
         let hint = self
-            .frame()
+            .frame_mut()
             .scalar_hints
             .get(dst as usize)
             .copied()
@@ -632,13 +629,13 @@ impl<'checked> Compiler<'checked> {
             state.span,
             state.read_temps,
         );
-        let mut pending = self.call_plan(expr);
+        let mut pending = self.pre_call_drops(expr);
         let copy = match state.resolution.target {
             CallTarget::Fn(id)
                 if self.checked.copy_call(
                     self.module(),
                     expr,
-                    self.current_frame().copy_variant.is_some(),
+                    self.frame().copy_variant.is_some(),
                 ) =>
             {
                 Some(id)
@@ -693,8 +690,7 @@ impl<'checked> Compiler<'checked> {
             .iter()
             .find(|fact| fact.param == param)
             .expect("a checked inout source");
-        let ownership =
-            self.ownership_class(state.module, &fact.ty, &self.current_frame().param_bounds);
+        let ownership = self.ownership_class(state.module, &fact.ty, &self.frame().param_bounds);
         state.writebacks.push(Writeback {
             param,
             ownership,
@@ -742,7 +738,7 @@ impl<'checked> Compiler<'checked> {
     }
 
     fn dictionary_root(&mut self, bound: u32) -> Root {
-        match self.frame().dictionaries {
+        match self.frame_mut().dictionaries {
             Some(first) => Root::Local(first + bound),
             None => Root::Capture(bound),
         }
@@ -757,13 +753,13 @@ impl<'checked> Compiler<'checked> {
         let checked = self.checked;
         let world = &checked.world;
         let lexical = self
-            .current_frame()
+            .frame()
             .lexical_fn
             .expect("a requirement has a named lexical witness owner");
         let witness = &world.fn_info(lexical).witnesses[bound as usize];
         let mut substitution = witness.args.clone();
         substitution.push(Ty::Param(witness.param));
-        let bounds = &self.current_frame().param_bounds;
+        let bounds = &self.frame().param_bounds;
         let params: Vec<ParamDecl> = world.interface_info(interface).requirements
             [requirement as usize]
             .params
@@ -1044,7 +1040,7 @@ impl<'checked> Compiler<'checked> {
                 InoutMode::Move => OperandMode::Move,
             };
         }
-        self.program.intern_writebacks(writebacks)
+        self.program.push_writebacks(writebacks)
     }
 
     fn emit_call(
@@ -1092,7 +1088,7 @@ impl<'checked> Compiler<'checked> {
                 pending,
             );
             if copy.is_some() {
-                self.frame().copy_calls.push(pc as u32);
+                self.frame_mut().copy_calls.push(pc as u32);
             }
         }
     }

@@ -87,7 +87,7 @@ impl<'checked> Compiler<'checked> {
                 ast::PatKind::Or(parts) => {
                     if self.pattern_binds(pat) {
                         let selector = self.temp();
-                        self.frame().pattern_alternatives.insert(pat, selector);
+                        self.frame_mut().pattern_alternatives.insert(pat, selector);
                         self.emit(Op::Int(selector, 0), span);
                     }
                     pending.extend(parts.iter().rev().copied());
@@ -108,14 +108,14 @@ impl<'checked> Compiler<'checked> {
         let discarded = self.ast(self.module()).pat(pat).span;
         let end = self.here() as usize;
         for pc in start..end {
-            if let Op::Store(local_place!(reg), source) = self.current_frame().code[pc]
+            if let Op::Store(local_place!(reg), source) = self.frame().code[pc]
                 && source.place
                     != (Place {
                         root: Root::Local(reg),
                         path: 0,
                     })
             {
-                self.frame()
+                self.frame_mut()
                     .acquisitions
                     .push(crate::vm::memory::Acquisition {
                         pc,
@@ -254,7 +254,7 @@ impl<'checked> Compiler<'checked> {
             }
             ast::PatKind::Or(alternatives) => {
                 if let Some(&first) = alternatives.first() {
-                    let selector = self.current_frame().pattern_alternatives.get(&pat).copied();
+                    let selector = self.frame().pattern_alternatives.get(&pat).copied();
                     walk.pending.push(Step::Alternative(Alternative {
                         alternatives,
                         index: 0,
@@ -285,7 +285,7 @@ impl<'checked> Compiler<'checked> {
         let ty = self.tables(module).pat_tys.get(&pat);
         let scalar = ty.and_then(scalar_type);
         let ownership = ty.map_or(OwnershipClass::None, |ty| {
-            self.ownership_class(module, ty, &self.current_frame().param_bounds)
+            self.ownership_class(module, ty, &self.frame().param_bounds)
         });
         self.note_ownership(part, ownership);
         self.set_scalar_hint(part, scalar);
@@ -481,7 +481,7 @@ impl<'checked> Compiler<'checked> {
             if self.checked.world.struct_info(id).resource {
                 self.decompose_resource(pat, value, id, span);
             }
-            if self.current_frame().ownership[value as usize] == Some(OwnershipClass::Linear) {
+            if self.frame().ownership[value as usize] == Some(OwnershipClass::Linear) {
                 let moved = fields
                     .iter()
                     .filter(|(_, pat)| self.ownership().linear_pat(*pat))
@@ -510,7 +510,7 @@ impl<'checked> Compiler<'checked> {
             return;
         }
         if let Some(&first) = alternatives.first() {
-            let selector = self.current_frame().pattern_alternatives[&pat];
+            let selector = self.frame().pattern_alternatives[&pat];
             let skip = (alternatives.len() > 1).then(|| self.selector_skip(selector, 0, span));
             walk.pending.push(Step::BindAlternative(BindAlternative {
                 alternatives,
@@ -599,7 +599,7 @@ impl<'checked> Compiler<'checked> {
         let Some(Ty::Struct(_, args)) = self.tables(module).pat_tys.get(&pat) else {
             unreachable!("a checked struct pattern has its nominal type")
         };
-        let bounds = &self.current_frame().param_bounds;
+        let bounds = &self.frame().param_bounds;
         let product_fields = self
             .checked
             .world

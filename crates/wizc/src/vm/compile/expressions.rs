@@ -76,7 +76,7 @@ impl Compiler<'_> {
             ExprKind::Scope { body, .. } => self.scope_expr(expr, body, dst, span),
             ExprKind::Break => {
                 let jump = self.leave_loop_scopes(span);
-                self.frame()
+                self.frame_mut()
                     .loops
                     .last_mut()
                     .expect("a loop")
@@ -85,7 +85,7 @@ impl Compiler<'_> {
             }
             ExprKind::Continue => {
                 let jump = self.leave_loop_scopes(span);
-                self.frame()
+                self.frame_mut()
                     .loops
                     .last_mut()
                     .expect("a loop")
@@ -123,7 +123,7 @@ impl Compiler<'_> {
         // A diverging expression writes no value, so it keeps any class declared for `dst`.
         if diverges || matches!(ty, Some(Ty::Never)) {
             if self
-                .frame()
+                .frame_mut()
                 .ownership
                 .get(dst as usize)
                 .copied()
@@ -134,7 +134,7 @@ impl Compiler<'_> {
             }
         } else {
             let ownership = ty.map_or(OwnershipClass::None, |ty| {
-                self.ownership_class(module, ty, &self.current_frame().param_bounds)
+                self.ownership_class(module, ty, &self.frame().param_bounds)
             });
             self.note_ownership(dst, ownership);
         }
@@ -361,7 +361,7 @@ impl Compiler<'_> {
 
     fn closure_expr(&mut self, expr: ExprId, dst: Reg, span: Span) {
         let module = self.module();
-        let copy_variant = self.current_frame().copy_variant;
+        let copy_variant = self.frame().copy_variant;
         let body = self.closure_body(module, expr, copy_variant);
         let info = self.tables(module).closures.get(&expr);
         let escaping = info.is_some_and(|closure| closure.escaping);
@@ -392,7 +392,7 @@ impl Compiler<'_> {
             .iter()
             .enumerate()
             .map(|(index, root)| {
-                let frame = self.current_frame();
+                let frame = self.frame();
                 let ownership = match *root {
                     Root::Local(slot) => frame.slot_ownership[slot as usize],
                     Root::Capture(index) => frame.captures[index as usize].ownership,
@@ -424,7 +424,7 @@ impl Compiler<'_> {
                 }
             })
             .collect();
-        let captures = self.program.intern_captures(sources);
+        let captures = self.program.push_captures(sources);
         self.emit(Op::Closure(dst, body, captures), span);
     }
 
@@ -440,7 +440,9 @@ impl Compiler<'_> {
     fn spawn_expr(&mut self, thunk: ExprId, dst: Reg, span: Span) {
         let mark = self.mark();
         self.after_temp(thunk, move |this, closure| {
-            if this.frame().ownership.get(closure as usize) == Some(&Some(OwnershipClass::Linear)) {
+            if this.frame_mut().ownership.get(closure as usize)
+                == Some(&Some(OwnershipClass::Linear))
+            {
                 // A refused child leaves what it took with the closure.
                 let resume = this.scope_plan(span);
                 let mut entries = vec![CleanupDrop::intact(closure)];
@@ -463,15 +465,15 @@ impl Compiler<'_> {
             .map(|drop| drop.slot)
             .collect();
         self.emit(Op::ScopeEnter, span);
-        self.frame().scopes.push(entry);
+        self.frame_mut().scopes.push(entry);
         self.after_expr(body, dst, move |this| {
-            this.frame().scopes.pop();
+            this.frame_mut().scopes.pop();
             this.emit(Op::ScopeExit, span);
         });
     }
 
     fn leave_loop_scopes(&mut self, span: Span) -> usize {
-        let depth = self.frame().loops.last().expect("a loop").scopes;
+        let depth = self.frame_mut().loops.last().expect("a loop").scopes;
         self.leave_scopes(span, depth);
         self.emit(Op::Jump(0), span)
     }

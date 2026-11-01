@@ -1,32 +1,23 @@
 use crate::ast::ExprId;
 use crate::span::Span;
-use crate::vm::code::{CleanupDrop, CleanupPlan, Mode as OperandMode, Op, Operand, Reg};
+use crate::vm::code::{CleanupDrop, CleanupPlan, Op, Operand, Reg};
 
-use super::Compiler;
+use super::{Compiler, moved_or_copied};
 
 impl Compiler<'_> {
-    pub(super) fn call_plan(&self, expr: ExprId) -> Vec<CleanupDrop> {
+    pub(super) fn pre_call_drops(&self, expr: ExprId) -> Vec<CleanupDrop> {
         self.ownership()
             .pre_call_drops(expr)
             .into_iter()
             .flatten()
-            .map(|drop| CleanupDrop {
-                slot: drop.slot,
-                moved: drop.moved.clone(),
-            })
+            .map(CleanupDrop::from)
             .collect()
     }
 
     pub(super) fn writeback_plan(&mut self, expr: ExprId, ordinal: u32) -> u32 {
         let ownership = self.ownership();
         let entries = match ownership.writeback_drops(expr, ordinal) {
-            Some(drops) => drops
-                .iter()
-                .map(|drop| CleanupDrop {
-                    slot: drop.slot,
-                    moved: drop.moved.clone(),
-                })
-                .collect(),
+            Some(drops) => drops.iter().map(CleanupDrop::from).collect(),
             // A call after a statement that diverged is compiled but never reached.
             None if ownership.pre_call_drops(expr).is_none() => Vec::new(),
             None => panic!("checked writeback delivery state"),
@@ -46,23 +37,17 @@ impl Compiler<'_> {
 
     /// The checker's unwind plan at `span`, entry zero when it names none.
     pub(super) fn scope_plan(&mut self, span: Span) -> u32 {
-        if let Some(plan) = self.frame().span_plans.get(&span) {
+        if let Some(plan) = self.frame_mut().span_plans.get(&span) {
             return *plan;
         }
         let plan = match self.ownership().unwind_drops(span) {
             Some(drops) => {
-                let entries = drops
-                    .iter()
-                    .map(|drop| CleanupDrop {
-                        slot: drop.slot,
-                        moved: drop.moved.clone(),
-                    })
-                    .collect();
+                let entries = drops.iter().map(CleanupDrop::from).collect();
                 self.intern_plan(CleanupPlan::scope(entries))
             }
             None => 0,
         };
-        self.frame().span_plans.insert(span, plan);
+        self.frame_mut().span_plans.insert(span, plan);
         plan
     }
 
@@ -84,12 +69,8 @@ impl Compiler<'_> {
             return;
         }
         let owned = pending.iter().any(|drop| drop.slot == src);
-        let op = if owned || move_value {
-            Op::Assign(dst, Operand::local(src, OperandMode::Move))
-        } else {
-            Op::Assign(dst, Operand::local(src, OperandMode::Copy))
-        };
-        self.emit_pending(op, span, pending);
+        let mode = moved_or_copied(owned || move_value);
+        self.emit_pending(Op::Assign(dst, Operand::local(src, mode)), span, pending);
         for drop in pending {
             if drop.slot == src {
                 drop.slot = dst;

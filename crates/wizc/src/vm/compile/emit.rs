@@ -1,4 +1,4 @@
-use crate::ast::{self};
+use crate::ast;
 use crate::check::types::{ModuleId, Ty};
 use crate::numeric::{Exact, FixedInt, FloatKind, IntKind, RawFloat};
 use crate::span::Span;
@@ -42,7 +42,7 @@ impl Compiler<'_> {
                 self.note_ownership(dst, ownership);
             }
         }
-        let frame = self.frame();
+        let frame = self.frame_mut();
         frame.code.push(op);
         frame.failure_metadata.instructions.push(Vec::new());
         frame.spans.push(span);
@@ -64,7 +64,7 @@ impl Compiler<'_> {
 
     pub(super) fn failure_site(&mut self, kind: FailureSiteKind, span: Span) -> FailureSiteId {
         let module = self.module();
-        self.frame().failure_metadata.source(kind, module, span)
+        self.frame_mut().failure_metadata.source(kind, module, span)
     }
 
     pub(super) fn failure_probe(
@@ -73,15 +73,15 @@ impl Compiler<'_> {
         site: FailureSiteId,
         phase: FailureProbePhase,
     ) {
-        self.frame().failure_metadata.instructions[pc].push(FailureProbe { site, phase });
+        self.frame_mut().failure_metadata.instructions[pc].push(FailureProbe { site, phase });
     }
 
     pub(super) fn here(&mut self) -> u32 {
-        self.frame().code.len() as u32
+        self.frame_mut().code.len() as u32
     }
 
     pub(super) fn patch(&mut self, at: usize, target: u32) {
-        let frame = self.frame();
+        let frame = self.frame_mut();
         match &mut frame.code[at] {
             Op::Jump(t)
             | Op::JumpIfFalse(_, t)
@@ -93,11 +93,11 @@ impl Compiler<'_> {
     }
 
     pub(super) fn mark(&mut self) -> u32 {
-        self.frame().next_temp
+        self.frame_mut().next_temp
     }
 
     pub(super) fn release(&mut self, mark: u32) {
-        self.frame().next_temp = mark;
+        self.frame_mut().next_temp = mark;
     }
 
     pub(super) fn temp(&mut self) -> Reg {
@@ -106,7 +106,7 @@ impl Compiler<'_> {
 
     /// A run of `count` consecutive registers, for a call's argument window.
     pub(super) fn temps(&mut self, count: u32) -> Reg {
-        let frame = self.frame();
+        let frame = self.frame_mut();
         let start = frame.next_temp;
         frame.next_temp += count;
         frame.max_reg = frame.max_reg.max(frame.next_temp);
@@ -123,7 +123,7 @@ impl Compiler<'_> {
     }
 
     pub(super) fn set_scalar_hint(&mut self, reg: Reg, ty: Option<ScalarType>) {
-        let frame = self.frame();
+        let frame = self.frame_mut();
         frame
             .scalar_hints
             .resize(frame.max_reg.max(reg + 1) as usize, None);
@@ -131,20 +131,20 @@ impl Compiler<'_> {
     }
 
     pub(super) fn clear_scalar_hint(&mut self, reg: Reg) {
-        if let Some(hint) = self.frame().scalar_hints.get_mut(reg as usize) {
+        if let Some(hint) = self.frame_mut().scalar_hints.get_mut(reg as usize) {
             *hint = None;
         }
     }
 
     pub(super) fn declare_value(&mut self, reg: Reg, module: ModuleId, ty: &Ty) -> OwnershipClass {
-        let ownership = self.ownership_class(module, ty, &self.current_frame().param_bounds);
+        let ownership = self.ownership_class(module, ty, &self.frame().param_bounds);
         self.note_ownership(reg, ownership);
         self.set_scalar_hint(reg, scalar_type(ty));
         ownership
     }
 
     pub(super) fn note_ownership(&mut self, reg: Reg, ownership: OwnershipClass) {
-        let frame = self.frame();
+        let frame = self.frame_mut();
         frame
             .ownership
             .resize(frame.max_reg.max(reg + 1) as usize, None);
@@ -198,7 +198,7 @@ impl Compiler<'_> {
     }
 
     fn take_scalar_hint(&mut self, reg: Reg) -> Option<Option<ScalarType>> {
-        self.frame()
+        self.frame_mut()
             .scalar_hints
             .get_mut(reg as usize)
             .and_then(Option::take)
@@ -282,7 +282,7 @@ impl Compiler<'_> {
                     OperandMode::Copy | OperandMode::Borrow | OperandMode::Move
                 ),
             ) => {
-                let ownership = self.frame().captures[src as usize].ownership;
+                let ownership = self.frame_mut().captures[src as usize].ownership;
                 self.note_scalar_type(dst, hinted_scalar);
                 self.note_ownership(dst, ownership);
             }
@@ -312,8 +312,13 @@ impl Compiler<'_> {
         if scalar_result.is_some() || assigned.is_none() || matches!(op, Op::Store(..)) {
             OwnershipClass::None
         } else {
-            let known = assigned
-                .and_then(|reg| self.frame().ownership.get(reg as usize).copied().flatten());
+            let known = assigned.and_then(|reg| {
+                self.frame_mut()
+                    .ownership
+                    .get(reg as usize)
+                    .copied()
+                    .flatten()
+            });
             match (op, known) {
                 (
                     Op::Assign(
@@ -364,7 +369,7 @@ impl Compiler<'_> {
 
     fn note_scalar_type(&mut self, reg: Reg, ty: Option<ScalarType>) {
         self.note_scalar(reg, ty.is_some());
-        let frame = self.frame();
+        let frame = self.frame_mut();
         frame
             .scalar_types
             .resize(frame.max_reg.max(reg + 1) as usize, ScalarState::Unknown);
@@ -392,7 +397,7 @@ impl Compiler<'_> {
     }
 
     fn note_scalar(&mut self, reg: Reg, scalar: bool) {
-        let frame = self.frame();
+        let frame = self.frame_mut();
         frame
             .scalar
             .resize(frame.max_reg.max(reg + 1) as usize, None);

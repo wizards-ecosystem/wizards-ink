@@ -39,7 +39,6 @@ pub(super) enum Pending {
         module: ModuleId,
         body: ExprId,
         bounds_key: ExprId,
-        params: u32,
         lexical_fn: Option<FnId>,
         copy_variant: Option<FnId>,
     },
@@ -78,7 +77,6 @@ impl Compiler<'_> {
                 module: info.module,
                 body: info.body,
                 bounds_key: info.body,
-                params: 0,
                 lexical_fn: None,
                 copy_variant: None,
             });
@@ -92,7 +90,6 @@ impl Compiler<'_> {
                 module: info.module,
                 body: info.value,
                 bounds_key: info.value,
-                params: 0,
                 lexical_fn: None,
                 copy_variant: None,
             });
@@ -146,7 +143,7 @@ impl Compiler<'_> {
         if let Some(general) = general {
             self.program.copy_of.insert(id, general);
         }
-        let lexical_fn = self.frame().lexical_fn;
+        let lexical_fn = self.frame_mut().lexical_fn;
         self.pending.push(Pending::Closure {
             id,
             module,
@@ -187,7 +184,6 @@ impl Compiler<'_> {
             module,
             body: expr,
             bounds_key,
-            params: 0,
             lexical_fn,
             copy_variant,
         });
@@ -207,16 +203,15 @@ impl Compiler<'_> {
             scalar: Vec::new(),
             scalar_types: Vec::new(),
             scalar_results: Vec::new(),
-            result_ownership: Vec::new(),
             result_scalar: None,
-
+            result_ownership: Vec::new(),
             unwind: Vec::new(),
             reuse_capacity: 0,
-            copy_calls: Vec::new(),
-            retires_argument: false,
             cells: Vec::new(),
             code: Vec::new(),
             spans: Vec::new(),
+            copy_calls: Vec::new(),
+            retires_argument: false,
         });
         BodyId(self.program.bodies.len() as u32 - 1)
     }
@@ -229,12 +224,11 @@ impl Compiler<'_> {
                 module,
                 body,
                 bounds_key,
-                params,
                 lexical_fn,
                 copy_variant,
             } => (
                 id,
-                self.body_plan(module, body, bounds_key, params, lexical_fn, copy_variant),
+                self.body_plan(module, body, bounds_key, lexical_fn, copy_variant),
             ),
             Pending::Closure {
                 id,
@@ -297,7 +291,6 @@ impl Compiler<'_> {
         module: ModuleId,
         body: ExprId,
         bounds_key: ExprId,
-        params: u32,
         lexical_fn: Option<FnId>,
         copy_variant: Option<FnId>,
     ) -> BodyPlan {
@@ -312,7 +305,7 @@ impl Compiler<'_> {
             body,
             info_key: body,
             bounds_key,
-            params: self.body_params(module, body, params, copy_variant),
+            params: Vec::new(),
             dictionaries: None,
             lexical_fn,
             copy_variant,
@@ -384,27 +377,6 @@ impl Compiler<'_> {
         self.finish_body(id, plan);
     }
 
-    fn body_params(
-        &self,
-        module: ModuleId,
-        body: ExprId,
-        params: u32,
-        copy_variant: Option<FnId>,
-    ) -> Vec<ParamDecl> {
-        let Some(info) = self.tables(module).bodies.get(&body) else {
-            return Vec::new();
-        };
-        let bounds = self.copy_bounds(copy_variant).unwrap_or(&info.param_bounds);
-        info.slot_tys
-            .iter()
-            .take(params as usize)
-            .map(|ty| ParamDecl {
-                mode: ParamMode::ByValue,
-                ownership: self.ownership_class(module, ty, bounds),
-            })
-            .collect()
-    }
-
     fn new_frame(&self, id: BodyId, plan: &BodyPlan) -> FrameBuilder {
         let BodyPlan {
             module,
@@ -470,7 +442,6 @@ impl Compiler<'_> {
                         .collect()
                 })
                 .unwrap_or_default(),
-
             unwind: Vec::new(),
             span_plans: HashMap::new(),
             acquisitions: Vec::new(),
@@ -501,7 +472,7 @@ impl Compiler<'_> {
 
     fn move_entry_captures(&mut self, span: Span) {
         let mut moved_in = Vec::new();
-        for (capture, slot) in self.frame().entry_captures.clone() {
+        for (capture, slot) in self.frame_mut().entry_captures.clone() {
             let plan =
                 self.intern_plan(CleanupPlan::scope(moved_in.iter().rev().cloned().collect()));
             self.emit_planned(

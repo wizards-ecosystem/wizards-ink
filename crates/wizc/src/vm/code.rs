@@ -218,6 +218,15 @@ pub struct CleanupDrop {
     pub moved: Vec<Vec<u32>>,
 }
 
+impl From<&crate::check::linear::Drop> for CleanupDrop {
+    fn from(drop: &crate::check::linear::Drop) -> Self {
+        Self {
+            slot: drop.slot,
+            moved: drop.moved.clone(),
+        }
+    }
+}
+
 impl CleanupDrop {
     pub(crate) const fn intact(slot: u32) -> Self {
         Self {
@@ -857,12 +866,12 @@ impl Program {
         self.specs.len() as u32 - 1
     }
 
-    pub(super) fn intern_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
+    pub(super) fn push_captures(&mut self, captures: Vec<CaptureSrc>) -> u32 {
         self.captures.push(captures);
         self.captures.len() as u32 - 1
     }
 
-    pub(super) fn intern_writebacks(&mut self, writebacks: Vec<Writeback>) -> u32 {
+    pub(super) fn push_writebacks(&mut self, writebacks: Vec<Writeback>) -> u32 {
         if writebacks.is_empty() {
             return 0;
         }

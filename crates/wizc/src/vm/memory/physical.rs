@@ -657,7 +657,7 @@ fn apply_vacancy_claim(
         for (writeback, state) in writebacks.iter_mut().zip(returns) {
             writeback.return_plan = decorate_plan(program, plans, writeback.return_plan, &state);
         }
-        let table = program.intern_writebacks(writebacks);
+        let table = program.push_writebacks(writebacks);
         if let Op::Call(_, _, _, _, current) = &mut program.bodies[index].code[pc] {
             *current = table;
         }

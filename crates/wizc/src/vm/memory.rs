@@ -364,7 +364,7 @@ fn strengthen_inout_seating(program: &mut Program) {
                 "inout seating relation"
             );
         }
-        let table = program.intern_writebacks(entries);
+        let table = program.push_writebacks(entries);
         if let Op::Call(_, _, _, _, current) = &mut program.bodies[body].code[pc] {
             *current = table;
         }
