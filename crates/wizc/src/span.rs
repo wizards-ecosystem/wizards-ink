@@ -9,7 +9,7 @@ impl Span {
         Self { start, end }
     }
 
-    /// Answers `0` for a span whose end precedes its start: subtracting would abort the process instead of rendering a poor excerpt.
+    /// The byte length, `0` for a span whose end precedes its start.
     pub fn len(&self) -> u32 {
         self.end.saturating_sub(self.start)
     }

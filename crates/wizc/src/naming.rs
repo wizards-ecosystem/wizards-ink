@@ -18,8 +18,8 @@ struct Rendering {
 }
 
 pub fn is_canonical(name: &str, class: NameClass) -> bool {
-    let result: Result<_, Infallible> = canonical(name, class, &mut |_| Ok(()));
-    result.unwrap_or_else(|never| match never {})
+    let canonical: Result<_, Infallible> = canonical(name, class, &mut |_| Ok(()));
+    canonical.unwrap_or_else(|never| match never {})
 }
 
 pub(super) fn is_canonical_in(
@@ -28,13 +28,13 @@ pub(super) fn is_canonical_in(
     class: NameClass,
 ) -> Result<bool, CompilerError> {
     budget.poll()?;
-    let result = canonical(name, class, &mut |work| budget.work(work))?;
+    let canonical = canonical(name, class, &mut |work| budget.work(work))?;
     budget.poll()?;
-    Ok(result)
+    Ok(canonical)
 }
 
 pub fn canonicalize(name: &str, class: NameClass) -> Option<String> {
-    let result: Result<_, Infallible> = render(
+    let rendered: Result<_, Infallible> = render(
         name,
         class,
         &mut |_| Ok(()),
@@ -48,7 +48,7 @@ pub fn canonicalize(name: &str, class: NameClass) -> Option<String> {
             Ok(())
         },
     );
-    result.unwrap_or_else(|never| match never {})
+    rendered.unwrap_or_else(|never| match never {})
 }
 
 pub(super) fn canonicalize_in(
@@ -57,7 +57,7 @@ pub(super) fn canonicalize_in(
     class: NameClass,
 ) -> Result<Option<String>, CompilerError> {
     budget.poll()?;
-    let result = render(
+    let rendered = render(
         name,
         class,
         &mut |work| budget.work(work),
@@ -76,7 +76,7 @@ pub(super) fn canonicalize_in(
         },
     )?;
     budget.poll()?;
-    Ok(result)
+    Ok(rendered)
 }
 
 fn canonical<E>(

@@ -1,5 +1,5 @@
 //! The `uses`-clause merge driver ([docs/design/tooling.md]): a three-way set merge of each clause.
-//! Any other difference declines to git: a driver that guesses at real code is worse than none.
+//! Any other difference declines to git.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

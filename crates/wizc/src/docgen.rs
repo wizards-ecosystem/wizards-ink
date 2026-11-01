@@ -85,7 +85,7 @@ pub enum Visibility {
     IncludingPrivate,
 }
 
-/// One self-contained HTML page of every public item, with no assets and no scripts.
+/// One self-contained HTML page of every item the visibility admits, with no assets and no scripts.
 pub fn render(session: &Session, visibility: Visibility) -> String {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("docs.render");
@@ -124,7 +124,7 @@ pub fn render(session: &Session, visibility: Visibility) -> String {
     page
 }
 
-/// Every documented item of every module the visibility admits.
+/// Every item of every module the visibility admits.
 pub fn collect(session: &Session, visibility: Visibility) -> Vec<Module> {
     #[cfg(feature = "stack-profile")]
     crate::stack_profile::sample("docs.collect");
@@ -191,27 +191,27 @@ fn module_entries(
     private: bool,
 ) -> Vec<Entry> {
     let world = &session.checked.world;
-    let documented = |name: &str, public: bool| !name.is_empty() && (public || private);
+    let listed = |name: &str, public: bool| !name.is_empty() && (public || private);
     let mut entries = Vec::new();
     entries.extend(
         world
             .structs
             .iter()
-            .filter(|info| info.module == id && documented(&info.name, info.public))
+            .filter(|info| info.module == id && listed(&info.name, info.public))
             .map(|info| struct_entry(world, info, private)),
     );
     entries.extend(
         world
             .enums
             .iter()
-            .filter(|info| info.module == id && documented(&info.name, info.public))
+            .filter(|info| info.module == id && listed(&info.name, info.public))
             .map(|info| enum_entry(world, info, private)),
     );
     entries.extend(
         world
             .interfaces
             .iter()
-            .filter(|info| info.module == id && documented(&info.name, info.public))
+            .filter(|info| info.module == id && listed(&info.name, info.public))
             .map(|info| interface_entry(world, module, info)),
     );
     entries.extend(
@@ -221,7 +221,7 @@ fn module_entries(
             .enumerate()
             .filter(|(position, info)| {
                 info.module == id
-                    && documented(&info.name, info.public)
+                    && listed(&info.name, info.public)
                     && !world.is_derived(FnId(*position as u32))
             })
             .map(|(position, info)| {
@@ -232,7 +232,7 @@ fn module_entries(
         world
             .consts
             .iter()
-            .filter(|info| info.module == id && documented(&info.name, info.public))
+            .filter(|info| info.module == id && listed(&info.name, info.public))
             .map(|info| {
                 entry_without_authority("let", &info.name, String::new(), Vec::new(), &info.docs)
             }),
@@ -367,7 +367,7 @@ fn interface_entry(world: &World, module: &ModuleData, info: &InterfaceInfo) -> 
     )
 }
 
-fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, found: &FnEffects) -> Entry {
+fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, effects: &FnEffects) -> Entry {
     let names = show_with(world, &info.generic_names);
     let patterns: Vec<&str> = info
         .params
@@ -389,7 +389,7 @@ fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, found: &FnEffects
             .chain([("result", &info.return_type)]),
     );
     let returned = return_suffix(&info.return_type, &names);
-    let inferred = effect_paths(world, &found.ground);
+    let inferred = effect_paths(world, &effects.ground);
     let declared = info
         .uses_span
         .map(|_| effect_paths(world, &info.declared_effects));
@@ -410,7 +410,7 @@ fn fn_entry(world: &World, module: &ModuleData, info: &FnInfo, found: &FnEffects
         inferred,
         declared,
         reserved,
-        unknown: found.unknown,
+        unknown: effects.unknown,
         function_types,
         docs: info.docs.clone(),
     }
