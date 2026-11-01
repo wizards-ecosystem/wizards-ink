@@ -14,7 +14,7 @@ use crate::compiler_control::materialize::{
 use crate::db::phase::scan::character;
 use crate::span::Span;
 
-use super::finalize::{named, plural_in, push_node};
+use super::primitives::{named, plural_in, push_node};
 use super::{CheckResult, Checker, materialize};
 
 type SharedBindings = Option<Rc<Vec<(String, u32)>>>;

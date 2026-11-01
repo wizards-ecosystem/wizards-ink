@@ -1,14 +1,18 @@
-use crate::ast::{self, ExprId, PatId};
+use crate::ast::{self, ExprId, ExprKind, PatId};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire::{Transferred, finish, reject_owner};
 use crate::check::types::{InterfaceId, PrepaidTy, Row, Ty};
 use crate::check::world::Evidence;
 use crate::check::{BodyInfo, CallRes, ClosureInfo, IndexKind, InoutSource, PatRes};
-use crate::compiler_control::materialize::reserve_vec;
+use crate::compiler_control::materialize::{
+    Budget, format_text, reserve_next, reserve_vec, text_eq,
+};
 use crate::diagnostics::Diagnostic;
 use crate::span::Span;
 
-use super::{CheckResult, Checker, PendingInout, materialize, obligations, resources};
+use super::{
+    CheckResult, Checker, OpaqueNominal, PendingInout, materialize, obligations, resources,
+};
 
 impl Checker<'_> {
     pub(super) fn fresh(&mut self) -> CheckResult<Ty> {
@@ -586,4 +590,147 @@ impl Checker<'_> {
         producer.publish(|| root)?;
         Ok(())
     }
+}
+
+pub(super) fn absent_value_in(
+    budget: &dyn Budget,
+    name: &str,
+) -> CheckResult<Option<&'static str>> {
+    for spelling in ["null", "nil", "undefined"] {
+        budget.work(1)?;
+        if name.len() != spelling.len() {
+            continue;
+        }
+        let mut same = true;
+        for index in 0..name.len() {
+            budget.work(2)?;
+            if !name.as_bytes()[index].eq_ignore_ascii_case(&spelling.as_bytes()[index]) {
+                same = false;
+                break;
+            }
+        }
+        if same {
+            return Ok(Some(
+                ". Wizzy has no null: an absent value is `None`, and a type that may be absent is `Option<T>`",
+            ));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn contains_nominal_in(
+    budget: &dyn Budget,
+    ty: &Ty,
+    wanted: OpaqueNominal,
+) -> CheckResult<bool> {
+    let mut pending = Vec::new();
+    let mut capacity = 0;
+    push(budget, &mut pending, &mut capacity, ty)?;
+    while let Some(ty) = pending.pop() {
+        budget.work(1)?;
+        match ty {
+            Ty::Struct(id, _) if matches!(wanted, OpaqueNominal::Struct(wanted) if *id == wanted) =>
+            {
+                return Ok(true);
+            }
+            Ty::Enum(id, _) if matches!(wanted, OpaqueNominal::Enum(wanted) if *id == wanted) => {
+                return Ok(true);
+            }
+            _ => {
+                for child in ty.children() {
+                    push(budget, &mut pending, &mut capacity, child)?;
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+pub(super) fn push_node<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> CheckResult<()> {
+    budget.work(1)?;
+    budget.nodes(1)?;
+    reserve_next(budget, values, capacity)?;
+    values.push(value);
+    Ok(())
+}
+
+pub(super) fn push<T>(
+    budget: &dyn Budget,
+    values: &mut Vec<T>,
+    capacity: &mut u64,
+    value: T,
+) -> CheckResult<()> {
+    budget.work(1)?;
+    reserve_next(budget, values, capacity)?;
+    values.push(value);
+    Ok(())
+}
+
+pub(super) fn named<T>(
+    budget: &dyn Budget,
+    values: &[(String, T)],
+    wanted: &str,
+) -> CheckResult<Option<usize>> {
+    for (index, (name, _)) in values.iter().enumerate() {
+        budget.work(1)?;
+        if text_eq(budget, name, wanted)? {
+            return Ok(Some(index));
+        }
+    }
+    Ok(None)
+}
+
+pub(super) fn reserved_in(budget: &dyn Budget, name: &str) -> CheckResult<bool> {
+    budget.lookup(name.len() as u64)?;
+    Ok(matches!(
+        crate::syntax::token::keyword(name),
+        Some(crate::syntax::token::TokenKind::Reserved)
+    ))
+}
+
+pub(super) fn const_allowed(kind: &ExprKind) -> bool {
+    matches!(
+        kind,
+        ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Name(_)
+            | ExprKind::Unary { .. }
+            | ExprKind::Binary { .. }
+            | ExprKind::Chain { .. }
+            | ExprKind::Range { .. }
+            | ExprKind::Tuple(_)
+            | ExprKind::List(_)
+            | ExprKind::MapLit(_)
+            | ExprKind::Call { .. }
+            | ExprKind::MethodCall { .. }
+            | ExprKind::Field { .. }
+            | ExprKind::Missing(_)
+    )
+}
+
+pub(super) fn plural_in(budget: &dyn Budget, count: usize, noun: &str) -> CheckResult<String> {
+    budget.work(1)?;
+    format_text(
+        budget,
+        format_args!("{count} {noun}{}", if count == 1 { "" } else { "s" }),
+    )
+}
+
+pub(super) fn ordinal_in(budget: &dyn Budget, count: usize) -> CheckResult<String> {
+    budget.work(2)?;
+    let suffix = match (count % 10, count % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format_text(budget, format_args!("{count}{suffix}"))
 }

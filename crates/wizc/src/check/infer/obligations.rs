@@ -1,19 +1,23 @@
-use crate::ast;
+use crate::ast::{self, ExprId, ExprKind};
 use crate::check::traits::{self, Trait, TraitSet};
+use crate::check::transaction::copy::BeforeImage;
 use crate::check::transaction::retire::{
     Publication, Retirement, Transferred, add, finish, prepare_transfer, try_admit_fixed,
 };
 use crate::check::transaction::{Append, Appended, ControlledSnapshot, Snapshot, TransferredVec};
 use crate::check::types::materialize::Controlled;
 use crate::check::types::{
-    EnumId, InterfaceId, ModuleId, StructId, Ty, Unifier, WithParams, display_prepaid_in,
+    BuiltinId, EnumId, InterfaceId, ModuleId, StructId, Ty, Unifier, WithParams, display_prepaid_in,
 };
-use crate::check::world::{BoundScope, BoundWitness, Entailment, World};
+use crate::check::world::{BoundScope, BoundWitness, Entailment, TypeLoweringScope, World};
 use crate::compiler_control::materialize::{Budget, append_text, copy_text, format_text, text_eq};
 use crate::compiler_control::{CompilerError, diagnostics as controlled_diagnostics};
 use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
+use super::finalize::retire_ty;
+use super::primitives::push;
+use super::{CheckResult, Checker, materialize};
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum Demand {
     Discarded,
@@ -1097,6 +1101,243 @@ impl ControlledSnapshot<Obligations> for Appended {
 
 pub(super) fn may_discard(ty: &Ty) -> bool {
     ty.is_unit() || matches!(ty, Ty::Never | Ty::Error)
+}
+
+impl Checker<'_> {
+    pub(super) fn require(
+        &mut self,
+        ty: &Ty,
+        wanted: Trait,
+        span: Span,
+        why: impl AsRef<str>,
+    ) -> CheckResult<()> {
+        let ty = self.copy_ty(ty)?;
+        self.push_bound_obligation(ty, span, wanted, why.as_ref())
+    }
+
+    pub(super) fn instantiate(&mut self, bounds: &[TraitSet], what: &str) -> CheckResult<Vec<Ty>> {
+        let args = self.fresh_many(bounds.len())?;
+        let span = self.span_hint;
+        self.require_bounds(&args, bounds, what, span)?;
+        Ok(args)
+    }
+
+    pub(super) fn call_type_args(&self, expr: ExprId) -> CheckResult<Vec<ast::TypeId>> {
+        self.budget.work(1)?;
+        match &self.ast.expr(expr).kind {
+            ExprKind::Call { type_args, .. } | ExprKind::MethodCall { type_args, .. } => {
+                materialize::sequence(self.budget, type_args, |id| Ok(*id))
+            }
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    pub(super) fn instantiate_for_call(
+        &mut self,
+        expr: ExprId,
+        bounds: &[TraitSet],
+        what: &str,
+        span: Span,
+    ) -> CheckResult<Vec<Ty>> {
+        let written = self.call_type_args(expr)?;
+        if written.is_empty() {
+            return self.instantiate(bounds, what);
+        }
+        let found = written.len();
+        let mut args = Vec::new();
+        let mut capacity = 0;
+        for arg in written {
+            self.budget.work(1)?;
+            let ty = self.lower_type(arg)?;
+            push(self.budget, &mut args, &mut capacity, ty)?;
+        }
+        if found != bounds.len() {
+            self.budget.work(40)?;
+            self.error(
+                "type-arity",
+                span,
+                format_text(
+                    self.budget,
+                    format_args!(
+                        "`{what}` takes {} type argument{}, found {found}",
+                        bounds.len(),
+                        if bounds.len() == 1 { "" } else { "s" }
+                    ),
+                )?,
+            )?;
+            for ty in args.iter().skip(bounds.len()) {
+                retire_ty(self.budget, ty)?;
+            }
+            args.truncate(bounds.len());
+            let remaining = bounds.len().saturating_sub(args.len());
+            for ty in self.fresh_many(remaining)? {
+                push(self.budget, &mut args, &mut capacity, ty)?;
+            }
+        }
+        self.require_bounds(&args, bounds, what, span)?;
+        Ok(args)
+    }
+
+    pub(super) fn builtin_bounds(&self, id: BuiltinId) -> CheckResult<Vec<TraitSet>> {
+        self.world.builtin_param_bounds_in(id, self.budget)
+    }
+
+    fn require_bounds(
+        &mut self,
+        args: &[Ty],
+        bounds: &[TraitSet],
+        what: &str,
+        span: Span,
+    ) -> CheckResult<()> {
+        for (arg, wanted) in args.iter().zip(bounds) {
+            self.budget.work(1)?;
+            for &wanted in wanted {
+                self.budget.work(1)?;
+                self.require(
+                    arg,
+                    wanted,
+                    span,
+                    format_text(self.budget, format_args!("`{what}` needs it"))?,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn lower_type(&mut self, ty: ast::TypeId) -> CheckResult<Ty> {
+        if let Some(lookups) = self.lookup_dependencies {
+            lookups.type_tree(
+                self.budget,
+                self.module_id,
+                self.ast,
+                ty,
+                &self.generic_names,
+            )?;
+        }
+        let generics = self.generic_names.copy_in(self.budget)?;
+        let world = self.world;
+        let bounds = self.param_bounds.copy_in(self.budget)?;
+        // A bare function type written in a body leaves its row to inference.
+        let (lowered, diagnostics) = world.lower_type(
+            self.budget,
+            TypeLoweringScope {
+                module_id: self.module_id,
+                module: self.ast,
+                generics: &generics,
+                bounds: &bounds,
+            },
+            ty,
+            &mut || self.fresh_row(),
+        )?;
+        self.extend_diagnostics(diagnostics)?;
+        Ok(lowered)
+    }
+
+    pub(super) fn already_failed(&self, span: Span) -> CheckResult<bool> {
+        for diagnostic in &self.tables.diagnostics {
+            self.budget.work(1)?;
+            if diagnostic.severity == crate::diagnostics::Severity::Error
+                && ((span.start <= diagnostic.span.start && diagnostic.span.end <= span.end)
+                    || (diagnostic.span.start <= span.start && span.end <= diagnostic.span.end))
+            {
+                return Ok(true);
+            }
+        }
+        self.holds_a_mark(span)
+    }
+
+    pub(super) fn holds_a_mark(&self, span: Span) -> CheckResult<bool> {
+        for expr in &self.ast.exprs {
+            self.budget.work(1)?;
+            if matches!(expr.kind, ExprKind::Missing(_))
+                && span.start <= expr.span.start
+                && expr.span.end <= span.end
+            {
+                return Ok(true);
+            }
+            if let ExprKind::Block(block) = &expr.kind {
+                for statement in &block.statements {
+                    self.budget.work(1)?;
+                    if matches!(statement.kind, ast::StmtKind::RejectedFunction(_))
+                        && span.start <= statement.span.start
+                        && statement.span.end <= span.end
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        for pat in &self.ast.pats {
+            self.budget.work(1)?;
+            if matches!(pat.kind, ast::PatKind::Missing(_))
+                && span.start <= pat.span.start
+                && pat.span.end <= span.end
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a type is a variable a hole's type or a hole root holds.
+    pub(super) fn hole_open(&self, ty: &Ty) -> CheckResult<bool> {
+        let Ty::Var(var) = self.shallow(ty)? else {
+            return Ok(false);
+        };
+        for root in self
+            .holes_found
+            .iter()
+            .map(|(_, ty)| ty)
+            .chain(self.hole_roots.iter())
+        {
+            self.budget.work(1)?;
+            if self.unifier.occurs_in(var, root, self.budget)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// An overloaded call is unreached if its selecting operand has a hole's type, is `Never`, or diverges.
+    pub(super) fn unreached_call(
+        &mut self,
+        selecting: ExprId,
+        first: &Ty,
+        call: UnresolvedCall<'_>,
+        span: Span,
+    ) -> CheckResult<Option<Ty>> {
+        if self.hole_open(first)? {
+            let message = self.unresolved_call(call)?;
+            return self.unreached(first, span, &message).map(Some);
+        }
+        if matches!(self.shallow(first)?, Ty::Never)
+            || crate::check::diverges(&self.tables, self.ast, selecting)
+        {
+            return materialize::never_type(self.budget).map(Some);
+        }
+        Ok(None)
+    }
+
+    pub(super) fn unresolved_call(&self, call: UnresolvedCall<'_>) -> CheckResult<String> {
+        let (subject, name) = match call {
+            UnresolvedCall::Function(name) => ("the type here", name),
+            UnresolvedCall::Method(name) => ("the receiver's type", name),
+        };
+        format_text(
+            self.budget,
+            format_args!("{subject} isn't known yet, so `{name}` can't be resolved: annotate it"),
+        )
+    }
+}
+
+pub(super) const UNKNOWN_HERE: &str = "the type here isn't known yet: annotate it";
+
+pub(super) const UNKNOWN_ITERABLE: &str = "what this loop iterates isn't known yet: annotate it";
+
+#[derive(Clone, Copy)]
+pub(super) enum UnresolvedCall<'text> {
+    Function(&'text str),
+    Method(&'text str),
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 use crate::ast::{ExprId, ExprKind};
 use crate::check::IndexKind;
-use crate::check::infer::finalize::UNKNOWN_HERE;
+use crate::check::infer::obligations::UNKNOWN_HERE;
 use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::transaction::retire;
 use crate::check::types::Ty;

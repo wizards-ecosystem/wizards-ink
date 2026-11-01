@@ -1,6 +1,6 @@
 use crate::ast::{self, BinOp, ExprId, ExprKind, StrPart, UnOp};
-use crate::check::infer::finalize::const_allowed;
 use crate::check::infer::obligations::Operator;
+use crate::check::infer::primitives::const_allowed;
 use crate::check::infer::{CheckResult, Checker, MethodSyntax, materialize};
 use crate::check::traits::Trait;
 use crate::check::transaction::retire;

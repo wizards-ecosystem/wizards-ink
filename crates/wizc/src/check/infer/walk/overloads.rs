@@ -1,6 +1,6 @@
 use crate::ast::{self, ExprId};
-use crate::check::infer::finalize::UnresolvedCall;
 use crate::check::infer::names::FirstLabel;
+use crate::check::infer::obligations::UnresolvedCall;
 use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::types::{BuiltinId, FnId, Ty};
 use crate::check::world::{ReceiverUse, UfcsSelection};

@@ -1,7 +1,7 @@
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId};
 use crate::check::exhaust;
 use crate::check::infer::obligations::{self, Operator};
-use crate::check::infer::{CheckResult, Checker, finalize, is_plain_name, materialize, rejected};
+use crate::check::infer::{CheckResult, Checker, is_plain_name, materialize, primitives, rejected};
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
 use crate::compiler_control::materialize::{format_text, reserve_vec};
@@ -692,13 +692,13 @@ fn missing_pattern_children(checker: &Checker<'_>, pat: PatId) -> CheckResult<Ve
     let mut capacity = 0;
     let mut children = Vec::new();
     let mut child_capacity = 0;
-    finalize::push(checker.budget, &mut pending, &mut capacity, pat)?;
+    primitives::push(checker.budget, &mut pending, &mut capacity, pat)?;
     while let Some(pat) = pending.pop() {
         checker.budget.work(1)?;
         match &checker.ast.pat(pat).kind {
             ast::PatKind::Missing(retained) => {
                 for child in retained {
-                    finalize::push(
+                    primitives::push(
                         checker.budget,
                         &mut children,
                         &mut child_capacity,
@@ -710,14 +710,14 @@ fn missing_pattern_children(checker: &Checker<'_>, pat: PatId) -> CheckResult<Ve
             | ast::PatKind::Tuple(parts)
             | ast::PatKind::Or(parts) => {
                 for child in parts.iter().rev() {
-                    finalize::push(checker.budget, &mut pending, &mut capacity, *child)?;
+                    primitives::push(checker.budget, &mut pending, &mut capacity, *child)?;
                 }
             }
             ast::PatKind::Path {
                 args: Some(args), ..
             } => {
                 for arg in args.args.iter().rev() {
-                    finalize::push(checker.budget, &mut pending, &mut capacity, arg.pat)?;
+                    primitives::push(checker.budget, &mut pending, &mut capacity, arg.pat)?;
                 }
             }
             _ => {}

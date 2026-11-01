@@ -8,8 +8,8 @@ use crate::numeric::{Exact, FloatKind, IntKind};
 use crate::span::Span;
 
 use super::exclusivity::{AccessPath, Exclusivity};
-use super::finalize::{UNKNOWN_ITERABLE, named};
-use super::obligations::Operator;
+use super::obligations::{Operator, UNKNOWN_ITERABLE};
+use super::primitives::named;
 use super::{CheckResult, Checker, Mutability, Resolved, materialize, walk};
 
 impl Checker<'_> {

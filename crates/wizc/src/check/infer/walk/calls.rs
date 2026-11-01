@@ -1,5 +1,5 @@
 use crate::ast::{self, ExprId};
-use crate::check::infer::finalize::ordinal_in;
+use crate::check::infer::primitives::ordinal_in;
 use crate::check::infer::{CallReceiver, CheckResult, Checker, MethodReceiver, materialize};
 use crate::check::types::{BuiltinId, FnId, InterfaceId, Ty};
 use crate::check::world::Builtin;

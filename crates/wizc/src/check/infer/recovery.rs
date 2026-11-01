@@ -11,7 +11,7 @@ use crate::compiler_control::materialize::{Budget, copy_text, reserve_set};
 use crate::span::Span;
 
 use super::CheckResult;
-use super::finalize::push_node;
+use super::primitives::push_node;
 
 pub(super) struct Recovered {
     pub(super) missing: bool,

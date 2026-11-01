@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use crate::ast::{self, ExprId, ExprKind};
-use crate::check::infer::finalize::named;
+use crate::check::infer::primitives::named;
 use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::types::{EnumId, StructId, Ty};
 use crate::check::{ArgSource, CallRes, CallTarget};

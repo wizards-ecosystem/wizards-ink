@@ -1,6 +1,6 @@
 use crate::ast::{self, ExprId, ExprKind};
 use crate::check::CallTarget;
-use crate::check::infer::finalize::UnresolvedCall;
+use crate::check::infer::obligations::UnresolvedCall;
 use crate::check::infer::probes::ProbeOutcome;
 use crate::check::infer::{
     CallReceiver, CheckResult, Checker, MethodSyntax, Resolved, materialize,

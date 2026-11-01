@@ -8,7 +8,8 @@ use crate::compiler_control::materialize::{
 };
 use crate::span::Span;
 
-use super::finalize::{UNKNOWN_HERE, absent_value_in, contains_nominal_in, named, reserved_in};
+use super::obligations::UNKNOWN_HERE;
+use super::primitives::{absent_value_in, contains_nominal_in, named, reserved_in};
 use super::suggestions::{BorrowedCandidate, BorrowedCandidates};
 use super::{CheckResult, Checker, OpaqueNominal, Resolved, materialize};
 

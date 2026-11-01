@@ -4,7 +4,7 @@ use std::fmt;
 
 use crate::ast::{self, ExprKind};
 use crate::check::infer::CheckerInput;
-use crate::check::infer::finalize::{ordinal_in, plural_in};
+use crate::check::infer::primitives::{ordinal_in, plural_in};
 use crate::check::infer::probes::ProbeViability;
 use crate::check::infer::resources::TableStorage;
 use crate::check::infer::tests::append_expr;
