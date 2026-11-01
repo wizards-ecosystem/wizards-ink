@@ -5,6 +5,7 @@ use crate::api::retirement::retire_definition;
 use crate::api::{Definition, HoleContext, Location, module_id};
 use crate::ast;
 use crate::check::types::{FnId, ModuleId, StructId, Ty};
+use crate::check::world::ValueDef;
 use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
@@ -20,7 +21,7 @@ use super::{
     retire_scalar_collection, retire_ty,
 };
 
-impl Projection<'_, '_> {
+impl<'session> Projection<'session, '_> {
     pub(in crate::api) fn locate(
         &mut self,
         index: usize,
@@ -511,23 +512,29 @@ impl Projection<'_, '_> {
         })
     }
 
+    pub(super) fn visible_value(
+        &self,
+        index: usize,
+        name: &str,
+    ) -> Result<Option<&'session ValueDef>, CompilerError> {
+        let meter = self.meter();
+        let world = &self.session.checked.world;
+        meter.lookup(u64_len(meter, name.len())?)?;
+        if let Some(definition) = world.module(module_id(index)).values.get(name) {
+            return Ok(Some(definition));
+        }
+        meter.lookup(u64_len(meter, name.len())?)?;
+        Ok(world.prelude_values.get(name))
+    }
+
     fn named_definition(
         &mut self,
         index: usize,
         name: &str,
     ) -> Result<Option<Definition>, CompilerError> {
         let meter = self.request.control();
-        let world = &self.session.checked.world;
-        let module = world.module(module_id(index));
-        meter.lookup(u64_len(meter, name.len())?)?;
-        let definition = if let Some(definition) = module.values.get(name) {
-            definition
-        } else {
-            meter.lookup(u64_len(meter, name.len())?)?;
-            let Some(definition) = world.prelude_values.get(name) else {
-                return Ok(None);
-            };
-            definition
+        let Some(definition) = self.visible_value(index, name)? else {
+            return Ok(None);
         };
         meter.work(1)?;
         let Some(id) = definition

@@ -1,8 +1,9 @@
 use crate::api::{Fit, HoleAt, Symbol, SymbolKind, module_id};
 use crate::check::types::{FnId, Row, Ty};
+use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
-    Budget, admit_aggregate_owner, copy_owned_text, push_prepaid, text_eq,
+    Budget, admit_aggregate_owner, copy_owned_text, push_prepaid, u64_len,
 };
 
 use super::callables::copy_callable_facts;
@@ -180,35 +181,36 @@ impl Projection<'_, '_> {
                 found
             }
             SymbolKind::Function => {
-                let mut found = None;
-                for function in &world.fns {
-                    meter.work(1)?;
-                    if text_eq(meter, &function.name, &symbol.name)? {
-                        found = Some(self.function_ty(
+                let functions = match self.visible_value(index, &symbol.name)? {
+                    Some(ValueDef::Fns(functions)) => Some(functions),
+                    _ => {
+                        meter.lookup(u64_len(meter, symbol.name.len())?)?;
+                        world.prelude_fns.get(&symbol.name)
+                    }
+                };
+                meter.work(1)?;
+                match functions.and_then(|functions| functions.first()) {
+                    Some(id) => {
+                        let function = world.fn_info(*id);
+                        Some(self.function_ty(
                             function.params.iter().map(|parameter| &parameter.ty),
                             &function.return_type,
                             Row::Uses(world.declared_row_in(meter, &function.declared_effects)?),
-                        )?);
-                        break;
+                        )?)
                     }
+                    None => None,
                 }
-                found
             }
-            SymbolKind::Constant => {
-                let mut found = None;
-                for (position, constant) in world.consts.iter().enumerate() {
+            SymbolKind::Constant => match self.visible_value(index, &symbol.name)? {
+                Some(ValueDef::Const(id)) => {
                     meter.work(1)?;
-                    if text_eq(meter, &constant.name, &symbol.name)? {
-                        meter.work(1)?;
-                        let Some(ty) = self.session.checked.const_tys.get(position) else {
-                            return Err(meter.stop_error(CompilerError::Invalidated));
-                        };
-                        found = Some(copy_owned_ty(meter, ty)?);
-                        break;
-                    }
+                    let Some(ty) = self.session.checked.const_tys.get(id.0 as usize) else {
+                        return Err(meter.stop_error(CompilerError::Invalidated));
+                    };
+                    Some(copy_owned_ty(meter, ty)?)
                 }
-                found
-            }
+                _ => None,
+            },
             SymbolKind::Variant => {
                 let Some((id, variant)) = self.bare_variant(module_id(index), &symbol.name)? else {
                     return Ok(None);

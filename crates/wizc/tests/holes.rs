@@ -1645,3 +1645,32 @@ fn prefix_queries_leave_the_rehearsal_project_as_a_checker_that_never_asked() {
         "a request prepared against revision 0 is refused once the session moves past it"
     );
 }
+
+#[test]
+fn a_fit_is_typed_by_the_name_this_module_sees() {
+    let modules = vec![
+        project::analyze_source(
+            "other",
+            "other.wzi",
+            include_str!("fixtures/embedded/programs/holes/a_fit_comes_from_this_module-01.wzi")
+                .to_string(),
+        )
+        .unwrap(),
+        project::analyze_source(
+            "main",
+            "main.wzi",
+            include_str!("fixtures/embedded/programs/holes/a_fit_comes_from_this_module-02.wzi")
+                .to_string(),
+        )
+        .unwrap(),
+    ];
+    let session = Session::from_modules(modules, 1).unwrap();
+    let holes = session.holes().unwrap();
+    let fits: Vec<(&str, &str)> = holes[0]
+        .fits
+        .iter()
+        .map(|fit| (fit.text.as_str(), fit.kind))
+        .collect();
+    assert!(fits.contains(&("helper()", "refine")), "{fits:?}");
+    assert!(fits.contains(&("limit", "exact")), "{fits:?}");
+}
