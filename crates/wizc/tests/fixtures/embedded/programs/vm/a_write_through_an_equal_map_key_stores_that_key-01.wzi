@@ -1,0 +1,30 @@
+struct P {
+    v: Int
+}
+
+fn first() -> Map<Int, Int> {
+    [1: 1, 2: 2]
+}
+
+fn second() -> Map<Int, Int> {
+    [2: 2, 1: 1]
+}
+
+fn bump(list: inout List<Int>) {
+    list.push(1)
+}
+
+fn main() uses io {
+    var plain: Map<Map<Int, Int>, Int> = [first(): 0]
+    plain[second()] = 4
+    print("{plain}")
+    var indexed: Map<Map<Int, Int>, List<Int>> = [first(): [0]]
+    indexed[second()][0] = 5
+    print("{indexed}")
+    var fielded: Map<Map<Int, Int>, P> = [first(): P(v: 0)]
+    fielded[second()].v = 5
+    print("{fielded}")
+    var lent: Map<Map<Int, Int>, List<Int>> = [first(): [0]]
+    bump(&lent[second()])
+    print("{lent}")
+}

@@ -2378,6 +2378,27 @@ fn a_map_used_as_a_key_keeps_its_order() {
     );
 }
 
+#[test]
+fn a_write_through_an_equal_map_key_stores_that_key() {
+    let source = include_str!(
+        "fixtures/embedded/programs/vm/a_write_through_an_equal_map_key_stores_that_key-01.wzi"
+    );
+    assert_eq!(
+        agree("a write through an equal key", source),
+        "[[2: 2, 1: 1]: 4]
+[[2: 2, 1: 1]: [5]]
+[[2: 2, 1: 1]: P(v: 5)]
+[[2: 2, 1: 1]: [0, 1]]
+"
+    );
+    let missing = include_str!(
+        "fixtures/embedded/programs/vm/a_write_through_an_equal_map_key_stores_that_key-02.wzi"
+    );
+    let (walked, vm) = both(main_module(missing), vec!["main.wzi".to_string()]);
+    assert!(walked.1.contains("no value for this key"), "{walked:?}");
+    assert_eq!(vm, walked, "the backends disagree");
+}
+
 /// `n == 0` is an ordinary length, while two slice bounds are positions the author picked in one sequence.
 #[test]
 fn an_empty_range_is_empty_and_a_backwards_slice_is_not() {

@@ -1007,17 +1007,20 @@ impl<'checked> Interp<'checked> {
             }
             (Proj::Key(key), Value::Map(map)) => {
                 let map = map.make_mut();
-                if !map.contains(key) {
-                    if rest.is_empty()
-                        && let Some(value) = new.take()
-                    {
-                        let _ = map.insert(key.clone(), value);
-                        return Ok(None);
-                    }
-                    return Err(self.panic_at(module, span, "no value for this key"));
+                if rest.is_empty()
+                    && let Some(value) = new.take()
+                {
+                    return Ok(map.insert(key.clone(), value));
                 }
-                let slot = map.get_mut(key).expect("just checked");
-                self.swap_projected(slot, rest, new, module, span)
+                let writing = new.is_some();
+                let Some((stored, slot)) = map.entry_mut(key) else {
+                    return Err(self.panic_at(module, span, "no value for this key"));
+                };
+                let swapped = self.swap_projected(slot, rest, new, module, span)?;
+                if writing {
+                    *stored = key.clone();
+                }
+                Ok(swapped)
             }
             (Proj::Slice(range), Value::List(items)) => {
                 let (start, end) = self.slice_bounds(range, items.len(), module, span)?;

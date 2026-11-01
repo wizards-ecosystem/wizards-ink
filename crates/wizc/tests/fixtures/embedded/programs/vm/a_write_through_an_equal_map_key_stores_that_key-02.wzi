@@ -1,0 +1,4 @@
+fn main() {
+    var nested: Map<Int, List<Int>> = [1: [0]]
+    nested[2][0] = 5
+}

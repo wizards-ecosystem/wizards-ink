@@ -66,6 +66,11 @@ impl WzMap {
         self.entries[at].as_mut().map(|(_, value)| value)
     }
 
+    pub(crate) fn entry_mut(&mut self, key: &MapKey) -> Option<(&mut MapKey, &mut Value)> {
+        let at = *self.index.get(key)?;
+        self.entries[at].as_mut().map(|(key, value)| (key, value))
+    }
+
     pub fn insert(&mut self, key: MapKey, value: Value) -> Option<Value> {
         if let Some(&at) = self.index.get(&key) {
             let entry = self.entries[at].as_mut().expect("an indexed entry is live");
