@@ -137,23 +137,10 @@ pub(super) fn forward<D: Clone + PartialEq>(
                 .collect();
             for (successor, incoming) in outgoing {
                 let retreating = position[successor] <= position[last];
-                let changed = match &mut fixpoint.entries[successor] {
-                    Some(current) => {
-                        #[cfg(debug_assertions)]
-                        let before = current.clone();
-                        let changed = join(successor, retreating, current, &incoming);
-                        #[cfg(debug_assertions)]
-                        assert!(
-                            changed == (*current != before),
-                            "native join reports its actual change"
-                        );
-                        changed
-                    }
-                    slot @ None => {
-                        *slot = Some(incoming);
-                        true
-                    }
-                };
+                let slot = &mut fixpoint.entries[successor];
+                let changed = join_entry(slot, incoming, |current, incoming| {
+                    join(successor, retreating, current, incoming)
+                });
                 if changed {
                     pending[successor] = true;
                     again |= retreating;
@@ -290,6 +277,26 @@ fn reverse_postorder(body: &Body) -> Vec<usize> {
     }
     order.reverse();
     order
+}
+
+fn join_entry<D: Clone + PartialEq>(
+    slot: &mut Option<D>,
+    incoming: D,
+    join: impl FnOnce(&mut D, &D) -> bool,
+) -> bool {
+    let Some(current) = slot else {
+        *slot = Some(incoming);
+        return true;
+    };
+    #[cfg(debug_assertions)]
+    let before = current.clone();
+    let changed = join(current, &incoming);
+    #[cfg(debug_assertions)]
+    assert!(
+        changed == (*current != before),
+        "native join reports its actual change"
+    );
+    changed
 }
 
 #[cfg(test)]

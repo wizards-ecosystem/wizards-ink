@@ -94,7 +94,7 @@ pub(super) fn emit_tree_project(
         .collect::<Vec<_>>();
     let nested = if nested_candidates.len() <= 4 {
         let schema = builder.ins().ushr_imm_u(handle, 32);
-        let mut nested = builder.ins().iconst(types::I32, u32::MAX as i64);
+        let mut nested = builder.ins().iconst(types::I32, i64::from(u32::MAX));
         for (candidate, target) in nested_candidates {
             let same = builder
                 .ins()
@@ -111,7 +111,7 @@ pub(super) fn emit_tree_project(
     };
     let has_nested = builder
         .ins()
-        .icmp_imm_s(IntCC::NotEqual, nested, u32::MAX as i64);
+        .icmp_imm_s(IntCC::NotEqual, nested, i64::from(u32::MAX));
     let project_nested = builder.create_block();
     let project_field = builder.create_block();
     let joined = builder.create_block();
@@ -120,7 +120,7 @@ pub(super) fn emit_tree_project(
         .brif(has_nested, project_nested, &[], project_field, &[]);
 
     builder.switch_to_block(project_nested);
-    let root = builder.ins().band_imm_u(handle, u32::MAX as i64);
+    let root = builder.ins().band_imm_u(handle, i64::from(u32::MAX));
     let nested = builder.ins().uextend(types::I64, nested);
     let nested = builder.ins().ishl_imm_u(nested, 32);
     let value = builder.ins().bor(root, nested);
@@ -154,10 +154,10 @@ pub(super) fn emit_field_path_helper(
     let fields = builder.ins().symbol_value(pointer, data);
     let args = [
         context.state,
-        builder.ins().iconst(types::I32, dst as i64),
-        builder.ins().iconst(types::I32, src as i64),
+        builder.ins().iconst(types::I32, i64::from(dst)),
+        builder.ins().iconst(types::I32, i64::from(src)),
         fields,
-        builder.ins().iconst(types::I32, count as i64),
+        builder.ins().iconst(types::I32, i64::from(count)),
         builder
             .ins()
             .iconst(types::I32, i64::from(mode == OperandMode::Move)),
@@ -233,7 +233,7 @@ pub(super) fn emit_tree_construct_schema(
         .ins()
         .load(types::I64, IMMUTABLE_MEMORY, view, TREE_ENABLED);
     let enabled = builder.ins().icmp_imm_s(IntCC::NotEqual, enabled, 0);
-    let next_field_len = builder.ins().iadd_imm_s(field_len, count as i64);
+    let next_field_len = builder.ins().iadd_imm_s(field_len, i64::from(count));
     let field_room = builder.ins().icmp(
         IntCC::UnsignedLessThanOrEqual,
         next_field_len,
@@ -268,7 +268,7 @@ pub(super) fn emit_tree_construct_schema(
     builder.switch_to_block(fast);
     emit_tree_field_stores(builder, regs, view, field_len, next_field_len, start, count);
     let root = if count == 0 {
-        builder.ins().iconst(types::I64, u32::MAX as i64)
+        builder.ins().iconst(types::I64, i64::from(u32::MAX))
     } else {
         field_len
     };
@@ -425,7 +425,12 @@ pub(super) fn emit_is_variant(
         pc,
         &[dst, src],
         context.helpers.is_variant,
-        &[dst as i64, src as i64, id.0 as i64, variant as i64],
+        &[
+            i64::from(dst),
+            i64::from(src),
+            i64::from(id.0),
+            i64::from(variant),
+        ],
     );
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(joined);
@@ -474,7 +479,7 @@ fn tree_field_pointer(
             .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS)
     });
     let start = builder.ins().ireduce(types::I32, handle);
-    let index = builder.ins().iadd_imm_s(start, field as i64);
+    let index = builder.ins().iadd_imm_s(start, i64::from(field));
     let index = resize_integer(builder, index, pointer);
     let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
     builder.ins().iadd(fields, offset)
@@ -533,11 +538,11 @@ fn emit_tree_construct_helper(
     let args = [
         state,
         regs.base,
-        builder.ins().iconst(types::I32, body.registers as i64),
-        builder.ins().iconst(types::I32, dst as i64),
-        builder.ins().iconst(types::I32, start as i64),
-        builder.ins().iconst(types::I32, count as i64),
-        builder.ins().iconst(types::I32, schema as i64),
+        builder.ins().iconst(types::I32, i64::from(body.registers)),
+        builder.ins().iconst(types::I32, i64::from(dst)),
+        builder.ins().iconst(types::I32, i64::from(start)),
+        builder.ins().iconst(types::I32, i64::from(count)),
+        builder.ins().iconst(types::I32, i64::from(schema)),
     ];
     let affected: Vec<_> = std::iter::once(dst).chain(start..start + count).collect();
     emit_register_helper_call(

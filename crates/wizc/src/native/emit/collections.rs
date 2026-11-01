@@ -54,7 +54,7 @@ pub(super) fn emit_clone_object(
         pc,
         &object_aliases(context, pc, &[dst, src]),
         helpers.clone_object,
-        &[dst as i64, src as i64],
+        &[i64::from(dst), i64::from(src)],
     );
 }
 
@@ -168,12 +168,7 @@ pub(super) fn emit_int_list_check(
     let (index, out_of_bounds) = emit_list_index(builder, regs, sign, pc, index, len);
     fallback_if(builder, regs, out_of_bounds, exit, pc);
 
-    let data = builder
-        .ins()
-        .load(pointer, MemFlagsData::trusted(), view, VIEW_DATA);
-    let index = resize_integer(builder, index, pointer);
-    let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
-    (view, builder.ins().iadd(data, offset))
+    (view, emit_view_element(builder, pointer, view, index))
 }
 
 pub(super) fn emit_int_list_read(
@@ -187,7 +182,6 @@ pub(super) fn emit_int_list_read(
     let EmitContext {
         state,
         regs,
-        sign,
         guarded_lists,
         helpers,
         kinds,
@@ -200,21 +194,13 @@ pub(super) fn emit_int_list_read(
             pc,
             &[dst, src, index],
             helpers.list_read,
-            &[dst as i64, src as i64, index as i64, 1],
+            &[i64::from(dst), i64::from(src), i64::from(index), 1],
         );
         return;
     }
     if let Some(owner) = guarded_lists[pc] {
-        let view = regs.value(builder, owner);
         let pointer = builder.func.dfg.value_type(state);
-        let view = resize_integer(builder, view, pointer);
-        let data = builder
-            .ins()
-            .load(pointer, MemFlagsData::trusted(), view, VIEW_DATA);
-        let index = regs.value(builder, index);
-        let index = resize_integer(builder, index, pointer);
-        let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
-        let element = builder.ins().iadd(data, offset);
+        let element = emit_guarded_element(builder, regs, pointer, owner, index);
         let value = builder
             .ins()
             .load(types::I64, MemFlagsData::trusted(), element, 0);
@@ -244,23 +230,11 @@ pub(super) fn emit_int_list_read(
     builder.ins().brif(valid, candidate, &[], slow, &[]);
 
     builder.switch_to_block(candidate);
-    let view = regs.value(builder, src);
-    let pointer = builder.func.dfg.value_type(state);
-    let view = resize_integer(builder, view, pointer);
-    let len = builder
-        .ins()
-        .load(types::I64, MemFlagsData::trusted(), view, VIEW_LEN);
-    let (index_value, out_of_bounds) = emit_list_index(builder, regs, sign, pc, index, len);
-    let ready = builder.ins().icmp_imm_s(IntCC::Equal, out_of_bounds, 0);
-    builder.ins().brif(ready, fast, &[], slow, &[]);
+    let (view, index_value) = emit_list_bounds_branch(builder, context, pc, src, index, fast, slow);
 
     builder.switch_to_block(fast);
-    let data = builder
-        .ins()
-        .load(pointer, MemFlagsData::trusted(), view, VIEW_DATA);
-    let offset = resize_integer(builder, index_value, pointer);
-    let offset = builder.ins().imul_imm_s(offset, size_of::<i64>() as i64);
-    let element = builder.ins().iadd(data, offset);
+    let pointer = builder.func.dfg.value_type(state);
+    let element = emit_view_element(builder, pointer, view, index_value);
     let value = builder
         .ins()
         .load(types::I64, MemFlagsData::trusted(), element, 0);
@@ -274,7 +248,7 @@ pub(super) fn emit_int_list_read(
         pc,
         &[dst, src, index],
         helpers.list_read,
-        &[dst as i64, src as i64, index as i64, 0],
+        &[i64::from(dst), i64::from(src), i64::from(index), 0],
     );
     builder.ins().jump(joined, &[]);
 
@@ -292,7 +266,6 @@ pub(super) fn emit_int_list_write(
     let EmitContext {
         state,
         regs,
-        sign,
         guarded_lists,
         helpers,
         kinds,
@@ -308,7 +281,7 @@ pub(super) fn emit_int_list_write(
             pc,
             &object_aliases(context, pc, &[root, index, value]),
             helpers.list_write,
-            &[root as i64, index as i64, value as i64],
+            &[i64::from(root), i64::from(index), i64::from(value)],
         );
         builder.ins().jump(joined, &[]);
     };
@@ -322,22 +295,9 @@ pub(super) fn emit_int_list_write(
         builder.ins().brif(unique, fast, &[], slow, &[]);
 
         builder.switch_to_block(fast);
-        let view = regs.value(builder, owner);
         let pointer = builder.func.dfg.value_type(state);
-        let view = resize_integer(builder, view, pointer);
-        let data = builder
-            .ins()
-            .load(pointer, MemFlagsData::trusted(), view, VIEW_DATA);
-        let index = regs.value(builder, index);
-        let index = resize_integer(builder, index, pointer);
-        let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
-        let element = builder.ins().iadd(data, offset);
-        let new_value = regs.value(builder, value);
-        builder
-            .ins()
-            .store(MemFlagsData::trusted(), new_value, element, 0);
-        regs.clear(builder, value);
-        builder.ins().jump(joined, &[]);
+        let element = emit_guarded_element(builder, regs, pointer, owner, index);
+        emit_element_store(builder, regs, element, value, joined);
 
         builder.switch_to_block(slow);
         write_helper(builder);
@@ -363,29 +323,13 @@ pub(super) fn emit_int_list_write(
     builder.ins().brif(valid, candidate, &[], slow, &[]);
 
     builder.switch_to_block(candidate);
-    let view = regs.value(builder, root);
-    let pointer = builder.func.dfg.value_type(state);
-    let view = resize_integer(builder, view, pointer);
-    let len = builder
-        .ins()
-        .load(types::I64, MemFlagsData::trusted(), view, VIEW_LEN);
-    let (index_value, out_of_bounds) = emit_list_index(builder, regs, sign, pc, index, len);
-    let ready = builder.ins().icmp_imm_s(IntCC::Equal, out_of_bounds, 0);
-    builder.ins().brif(ready, fast, &[], slow, &[]);
+    let (view, index_value) =
+        emit_list_bounds_branch(builder, context, pc, root, index, fast, slow);
 
     builder.switch_to_block(fast);
-    let data = builder
-        .ins()
-        .load(pointer, MemFlagsData::trusted(), view, VIEW_DATA);
-    let offset = resize_integer(builder, index_value, pointer);
-    let offset = builder.ins().imul_imm_s(offset, size_of::<i64>() as i64);
-    let element = builder.ins().iadd(data, offset);
-    let new_value = regs.value(builder, value);
-    builder
-        .ins()
-        .store(MemFlagsData::trusted(), new_value, element, 0);
-    regs.clear(builder, value);
-    builder.ins().jump(joined, &[]);
+    let pointer = builder.func.dfg.value_type(state);
+    let element = emit_view_element(builder, pointer, view, index_value);
+    emit_element_store(builder, regs, element, value, joined);
 
     builder.switch_to_block(slow);
     write_helper(builder);
@@ -400,14 +344,7 @@ pub(super) fn emit_int_map_write(
     key: Reg,
     value: Reg,
 ) {
-    let EmitContext {
-        state,
-        regs,
-        sign,
-        helpers,
-        kinds,
-        ..
-    } = context;
+    let EmitContext { state, regs, .. } = context;
     let slow = builder.create_block();
     let candidate = builder.create_block();
     let dense = builder.create_block();
@@ -418,17 +355,7 @@ pub(super) fn emit_int_map_write(
     let fast_done = builder.create_block();
     let joined = builder.create_block();
 
-    let tag = regs.tag(builder, root);
-    let mut supported = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_OBJECT);
-    for (reg, kind) in [(key, ScalarKind::Int), (value, ScalarKind::Int)] {
-        if kinds[reg as usize] != Some(kind) {
-            let tag = regs.tag(builder, reg);
-            let scalar = builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag());
-            supported = builder.ins().band(supported, scalar);
-        }
-    }
+    let supported = emit_int_map_supported(builder, context, root, key, value);
     builder.ins().brif(supported, candidate, &[], slow, &[]);
 
     builder.switch_to_block(candidate);
@@ -439,15 +366,7 @@ pub(super) fn emit_int_map_write(
         .ins()
         .load(types::I64, MemFlagsData::trusted(), view, VIEW_LEN);
     let key_value = regs.value(builder, key);
-    let negative = builder
-        .ins()
-        .icmp_imm_s(IntCC::SignedLessThan, key_value, 0);
-    let past_dense = builder
-        .ins()
-        .icmp(IntCC::UnsignedGreaterThan, key_value, len);
-    let invalid = builder.ins().bor(negative, past_dense);
-    let ready = builder.ins().icmp_imm_s(IntCC::Equal, invalid, 0);
-    builder.ins().brif(ready, dense, &[], slow, &[]);
+    emit_dense_key_branch(builder, key_value, len, dense, slow);
 
     builder.switch_to_block(dense);
     let data = builder
@@ -494,18 +413,7 @@ pub(super) fn emit_int_map_write(
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(slow);
-    let capacity = sign
-        .upper_bound_at(pc, key)
-        .and_then(|maximum| maximum.checked_add(1))
-        .unwrap_or(0);
-    emit_state_helper_call(
-        builder,
-        context,
-        pc,
-        &object_aliases(context, pc, &[root, key, value]),
-        helpers.map_write,
-        &[root as i64, key as i64, value as i64, capacity as i64],
-    );
+    emit_int_map_write_helper(builder, context, pc, [root, key, value]);
     builder.ins().jump(joined, &[]);
 
     builder.switch_to_block(joined);
@@ -595,7 +503,12 @@ pub(super) fn emit_int_list_push(
         pc,
         &object_aliases(context, pc, &[dst, list, value, writeback]),
         helpers.list_push,
-        &[dst as i64, list as i64, value as i64, writeback as i64],
+        &[
+            i64::from(dst),
+            i64::from(list),
+            i64::from(value),
+            i64::from(writeback),
+        ],
     );
     builder.ins().jump(joined, &[]);
 
@@ -662,9 +575,25 @@ pub(super) fn emit_release_register(
     regs.clear(builder, reg);
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(slow);
-    emit_state_helper_call(builder, context, pc, &[reg], helpers.release, &[reg as i64]);
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &[reg],
+        helpers.release,
+        &[i64::from(reg)],
+    );
     builder.ins().jump(joined, &[]);
     builder.switch_to_block(joined);
+}
+
+/// One comparison per tag, emitted in order.
+pub(super) fn emit_tags_equal<const N: usize>(
+    builder: &mut FunctionBuilder<'_>,
+    tag: Value,
+    tags: [i64; N],
+) -> [Value; N] {
+    tags.map(|expected| builder.ins().icmp_imm_s(IntCC::Equal, tag, expected))
 }
 
 /// The operands and every live register holding the same object, which the helper retags in memory.
@@ -680,55 +609,45 @@ fn object_aliases(context: EmitContext<'_>, pc: usize, operands: &[Reg]) -> Vec<
 }
 
 fn emit_borrow_source_classes(builder: &mut FunctionBuilder<'_>, tag: Value) -> BorrowClasses {
-    let object = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OBJECT);
-    let borrowed = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_BORROWED);
-    let int_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_OBJECT);
-    let int_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_BORROWED);
-    let shared_int_object =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
-    let shared_int_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_BORROWED);
-    let map_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_OBJECT);
-    let map_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_BORROWED);
-    let shared_map_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_MAP_OBJECT);
-    let shared_map_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_MAP_BORROWED);
-    let packed_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_PACKED_OBJECT);
-    let packed_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_PACKED_BORROWED);
-    let shared_packed_object =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_PACKED_OBJECT);
-    let shared_packed_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_PACKED_BORROWED);
-    let tree_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
-    let tree_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
+    let [
+        object,
+        borrowed,
+        int_object,
+        int_borrowed,
+        shared_int_object,
+        shared_int_borrowed,
+        map_object,
+        map_borrowed,
+        shared_map_object,
+        shared_map_borrowed,
+        packed_object,
+        packed_borrowed,
+        shared_packed_object,
+        shared_packed_borrowed,
+        tree_object,
+        tree_borrowed,
+    ] = emit_tags_equal(
+        builder,
+        tag,
+        [
+            SLOT_OBJECT,
+            SLOT_BORROWED,
+            SLOT_INT_LIST_OBJECT,
+            SLOT_INT_LIST_BORROWED,
+            SLOT_SHARED_INT_LIST_OBJECT,
+            SLOT_SHARED_INT_LIST_BORROWED,
+            SLOT_INT_MAP_OBJECT,
+            SLOT_INT_MAP_BORROWED,
+            SLOT_SHARED_INT_MAP_OBJECT,
+            SLOT_SHARED_INT_MAP_BORROWED,
+            SLOT_PACKED_OBJECT,
+            SLOT_PACKED_BORROWED,
+            SLOT_SHARED_PACKED_OBJECT,
+            SLOT_SHARED_PACKED_BORROWED,
+            SLOT_TREE_OBJECT,
+            SLOT_TREE_BORROWED,
+        ],
+    );
     let object_like = builder.ins().bor(object, borrowed);
     let int_list = builder.ins().bor(int_object, int_borrowed);
     let shared_int_list = builder.ins().bor(shared_int_object, shared_int_borrowed);
@@ -810,21 +729,122 @@ fn emit_list_index(
     len: Value,
 ) -> (Value, Value) {
     let value = regs.value(builder, index);
-    let out_of_bounds = match sign.upper_bound_at(pc, index) {
-        Some(maximum) => {
-            builder
-                .ins()
-                .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, len, maximum as i64)
-        }
-        None => {
-            let negative = builder.ins().icmp_imm_s(IntCC::SignedLessThan, value, 0);
-            let past_end = builder
-                .ins()
-                .icmp(IntCC::UnsignedGreaterThanOrEqual, value, len);
-            builder.ins().bor(negative, past_end)
-        }
+    let out_of_bounds = if let Some(maximum) = sign.upper_bound_at(pc, index) {
+        builder
+            .ins()
+            .icmp_imm_s(IntCC::UnsignedLessThanOrEqual, len, maximum as i64)
+    } else {
+        let negative = builder.ins().icmp_imm_s(IntCC::SignedLessThan, value, 0);
+        let past_end = builder
+            .ins()
+            .icmp(IntCC::UnsignedGreaterThanOrEqual, value, len);
+        builder.ins().bor(negative, past_end)
     };
     (value, out_of_bounds)
+}
+
+fn emit_view_element(
+    builder: &mut FunctionBuilder<'_>,
+    pointer: Type,
+    view: Value,
+    index: Value,
+) -> Value {
+    let data = builder
+        .ins()
+        .load(pointer, MemFlagsData::trusted(), view, VIEW_DATA);
+    emit_element_at(builder, pointer, data, index)
+}
+
+fn emit_guarded_element(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    pointer: Type,
+    owner: Reg,
+    index: Reg,
+) -> Value {
+    let view = regs.value(builder, owner);
+    let view = resize_integer(builder, view, pointer);
+    let data = builder
+        .ins()
+        .load(pointer, MemFlagsData::trusted(), view, VIEW_DATA);
+    let index = regs.value(builder, index);
+    emit_element_at(builder, pointer, data, index)
+}
+
+/// Branches to `fast` when `index` is in bounds of the list view in `object`, returning that view and the index.
+fn emit_list_bounds_branch(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    object: Reg,
+    index: Reg,
+    fast: Block,
+    slow: Block,
+) -> (Value, Value) {
+    let EmitContext {
+        state, regs, sign, ..
+    } = context;
+    let view = regs.value(builder, object);
+    let pointer = builder.func.dfg.value_type(state);
+    let view = resize_integer(builder, view, pointer);
+    let len = builder
+        .ins()
+        .load(types::I64, MemFlagsData::trusted(), view, VIEW_LEN);
+    let (index_value, out_of_bounds) = emit_list_index(builder, regs, sign, pc, index, len);
+    let ready = builder.ins().icmp_imm_s(IntCC::Equal, out_of_bounds, 0);
+    builder.ins().brif(ready, fast, &[], slow, &[]);
+    (view, index_value)
+}
+
+fn emit_element_store(
+    builder: &mut FunctionBuilder<'_>,
+    regs: &NativeRegisters,
+    element: Value,
+    value: Reg,
+    joined: Block,
+) {
+    let new_value = regs.value(builder, value);
+    builder
+        .ins()
+        .store(MemFlagsData::trusted(), new_value, element, 0);
+    regs.clear(builder, value);
+    builder.ins().jump(joined, &[]);
+}
+
+fn emit_int_map_supported(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    root: Reg,
+    key: Reg,
+    value: Reg,
+) -> Value {
+    let EmitContext { regs, kinds, .. } = context;
+    let tag = regs.tag(builder, root);
+    let mut supported = builder
+        .ins()
+        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_OBJECT);
+    for (reg, kind) in [(key, ScalarKind::Int), (value, ScalarKind::Int)] {
+        if kinds[reg as usize] != Some(kind) {
+            let tag = regs.tag(builder, reg);
+            let scalar = builder.ins().icmp_imm_s(IntCC::Equal, tag, kind.tag());
+            supported = builder.ins().band(supported, scalar);
+        }
+    }
+    supported
+}
+
+fn emit_dense_key_branch(
+    builder: &mut FunctionBuilder<'_>,
+    key: Value,
+    len: Value,
+    dense: Block,
+    slow: Block,
+) {
+    let negative = builder.ins().icmp_imm_s(IntCC::SignedLessThan, key, 0);
+    let past_dense = builder.ins().icmp(IntCC::UnsignedGreaterThan, key, len);
+    let invalid = builder.ins().bor(negative, past_dense);
+    let ready = builder.ins().icmp_imm_s(IntCC::Equal, invalid, 0);
+    builder.ins().brif(ready, dense, &[], slow, &[]);
 }
 
 fn emit_map_append(
@@ -868,4 +888,41 @@ fn emit_map_append(
         .ins()
         .store(MemFlagsData::trusted(), dirty, view, VIEW_DIRTY);
     builder.ins().jump(fast_done, &[]);
+}
+
+fn emit_int_map_write_helper(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    pc: usize,
+    [root, key, value]: [Reg; 3],
+) {
+    let capacity = context
+        .sign
+        .upper_bound_at(pc, key)
+        .and_then(|maximum| maximum.checked_add(1))
+        .unwrap_or(0);
+    emit_state_helper_call(
+        builder,
+        context,
+        pc,
+        &object_aliases(context, pc, &[root, key, value]),
+        context.helpers.map_write,
+        &[
+            i64::from(root),
+            i64::from(key),
+            i64::from(value),
+            capacity as i64,
+        ],
+    );
+}
+
+fn emit_element_at(
+    builder: &mut FunctionBuilder<'_>,
+    pointer: Type,
+    data: Value,
+    index: Value,
+) -> Value {
+    let index = resize_integer(builder, index, pointer);
+    let offset = builder.ins().imul_imm_s(index, size_of::<i64>() as i64);
+    builder.ins().iadd(data, offset)
 }

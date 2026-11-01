@@ -956,20 +956,7 @@ fn scalar_closure_plans(
             .bodies
             .iter()
             .zip(body_kinds)
-            .flat_map(|(outer, kinds)| {
-                outer
-                    .code
-                    .iter()
-                    .copied()
-                    .enumerate()
-                    .filter_map(|(pc, op)| match op {
-                        Op::Closure(_, body, captures) => {
-                            scalar_closure_plan(outer, kinds, pc, body, captures, program)
-                                .map(|plan| ((body.0, captures), Rc::new(plan)))
-                        }
-                        _ => None,
-                    })
-            })
+            .flat_map(|(outer, kinds)| body_closure_plans(outer, kinds, program))
             .collect(),
     )
 }
@@ -1047,10 +1034,7 @@ fn prepare_body(
         });
     let capture_kinds = native_capture_kinds(body);
     let capture_preloads = native_capture_preloads(body);
-    let complete = scalar_complete
-        && capture_kinds
-            .as_ref()
-            .is_some_and(|captures| captures.is_empty());
+    let complete = scalar_complete && capture_kinds.as_ref().is_some_and(Vec::is_empty);
     let closure_complete = scalar_complete
         && capture_kinds
             .as_ref()
@@ -1179,7 +1163,7 @@ fn compile_prepared_bodies(
                 module,
                 helpers,
                 observe,
-                BodyCompile {
+                &BodyCompile {
                     id: BodyId(index as u32),
                     function,
                     direct_functions,
@@ -1276,9 +1260,28 @@ fn native_isa() -> Result<cranelift::codegen::isa::OwnedTargetIsa, String> {
         .set("enable_verifier", "true")
         .map_err(|error| error.to_string())?;
     cranelift::native::builder()
-        .map_err(|error| error.to_string())?
+        .map_err(ToString::to_string)?
         .finish(settings::Flags::new(flags))
         .map_err(|error| error.to_string())
+}
+
+fn body_closure_plans<'program>(
+    outer: &'program Body,
+    kinds: &'program [Option<ScalarKind>],
+    program: &'program Program,
+) -> impl Iterator<Item = ((u32, u32), Rc<ScalarClosurePlan>)> + use<'program> {
+    outer
+        .code
+        .iter()
+        .copied()
+        .enumerate()
+        .filter_map(|(pc, op)| match op {
+            Op::Closure(_, body, captures) => {
+                scalar_closure_plan(outer, kinds, pc, body, captures, program)
+                    .map(|plan| ((body.0, captures), Rc::new(plan)))
+            }
+            _ => None,
+        })
 }
 
 fn body_entries(

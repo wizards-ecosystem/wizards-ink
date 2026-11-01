@@ -12,14 +12,15 @@ use super::objects::{
 use super::state::{NativeState, owned_tag};
 use super::tasks::NativeScalarTask;
 use super::{
-    HELPER_FALLBACK, HELPER_SUCCESS, NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit, NativeProgram,
-    NativeTrap, NativeTrapKind, SLOT_BORROWED, SLOT_INT_LIST_BORROWED, SLOT_INT_LIST_OBJECT,
-    SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE, SLOT_PACKED_BORROWED,
-    SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED, SLOT_SHARED_INT_LIST_OBJECT,
-    SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT, SLOT_SHARED_PACKED_BORROWED,
-    SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT, SLOT_UNINIT, STATUS_CALL,
-    STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF, STATUS_INVALID_PC, STATUS_SPAWN,
-    STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarKind, count_transition, direct_stack_floor, stack,
+    CompiledBody, HELPER_FALLBACK, HELPER_SUCCESS, NATIVE_MACHINE_DEPTH, NativeChunk, NativeExit,
+    NativeProgram, NativeTrap, NativeTrapKind, SLOT_BORROWED, SLOT_INT_LIST_BORROWED,
+    SLOT_INT_LIST_OBJECT, SLOT_INT_MAP_BORROWED, SLOT_INT_MAP_OBJECT, SLOT_OBJECT, SLOT_OPAQUE,
+    SLOT_PACKED_BORROWED, SLOT_PACKED_OBJECT, SLOT_SHARED_INT_LIST_BORROWED,
+    SLOT_SHARED_INT_LIST_OBJECT, SLOT_SHARED_INT_MAP_BORROWED, SLOT_SHARED_INT_MAP_OBJECT,
+    SLOT_SHARED_PACKED_BORROWED, SLOT_SHARED_PACKED_OBJECT, SLOT_TREE_BORROWED, SLOT_TREE_OBJECT,
+    SLOT_UNINIT, STATUS_CALL, STATUS_FINISHED, STATUS_GUARD_FAILED, STATUS_HANDOFF,
+    STATUS_INVALID_PC, STATUS_SPAWN, STATUS_VM_FALLBACK, STATUS_YIELDED, ScalarKind,
+    count_transition, direct_stack_floor, stack,
 };
 
 impl NativeProgram {
@@ -62,45 +63,7 @@ impl NativeProgram {
                     ..NativeExit::default()
                 }
             } else {
-                let mut exit = NativeExit {
-                    pc: state.pc,
-                    fuel: remaining,
-                    ..NativeExit::default()
-                };
-                state.task_profile = depth.profile();
-                let mut windows = self.machine_windows.borrow_mut();
-                if windows.is_empty() {
-                    windows.resize(self.machine_stride * NATIVE_MACHINE_DEPTH as usize, 0);
-                }
-                let limit = depth.profile().max_call_depth();
-                state.call_allowance = limit
-                    .saturating_sub(depth.active())
-                    .min(NATIVE_MACHINE_DEPTH);
-                // Generated code bounds its window writes only by the allowance.
-                debug_assert!(
-                    state.call_allowance as usize * self.machine_stride <= windows.len(),
-                    "each admitted direct call has a register window"
-                );
-                let here = 0_u8;
-                let here = std::hint::black_box(&raw const here) as usize;
-                state.stack_floor =
-                    direct_stack_floor(here, stack::stack_low_below(here), self.stack_reserve);
-                state.machine_base = windows.as_mut_ptr();
-                // SAFETY: JIT-only. One past this compiled entry's borrowed window buffer.
-                state.machine_end = unsafe { state.machine_base.add(windows.len()) };
-                state.machine_stride = self.machine_stride;
-                let registers = state.registers.as_mut_ptr();
-                let state_ptr = std::ptr::from_mut(&mut *state);
-                // SAFETY: JIT-only. `entry` has the `NativeFn` ABI and stays executable
-                // through `self._module`; all three pointers name live,
-                // exclusively accessed storage for this call, and the window
-                // buffer stays borrowed until it returns.
-                unsafe { (compiled.entry)(state_ptr, registers, &mut exit) };
-                state.machine_base = std::ptr::null_mut();
-                state.machine_end = std::ptr::null_mut();
-                drop(windows);
-                state.admit_staged_calls(depth)?;
-                exit
+                self.enter_machine(compiled, state, depth, remaining)?
             };
             let active = state.body;
             let compiled = self.compiled(active)?;
@@ -109,18 +72,10 @@ impl NativeProgram {
             match exit.status {
                 STATUS_CALL => {
                     count_transition(|count| count.call_exits += 1);
-                    let target = BodyId(exit.target);
-                    let callee = self.compiled(target)?;
-                    state.enter_call(&exit, callee.registers);
-                    match depth.admit() {
-                        Ok(owner) => state.ownership = Some(CallOwnership::Guest(owner)),
-                        Err(refusal) => {
-                            state.ownership = Some(CallOwnership::Refused);
-                            return Ok((
-                                self.refused_call(refusal, task, active, exit.pc, target),
-                                remaining,
-                            ));
-                        }
+                    if let Some(refused) =
+                        self.enter_call_exit(state, depth, task, active, &exit)?
+                    {
+                        return Ok((refused, remaining));
                     }
                     remaining -= 1;
                     continue;
@@ -153,39 +108,124 @@ impl NativeProgram {
                     ));
                 }
             }
-            if let Some(kind) = NativeTrapKind::from_raw(exit.trap) {
-                return Ok((
-                    NativeChunk::Trapped(NativeTrap {
-                        body: BodyId(exit.trap_body),
-                        pc: exit.pc,
-                        kind,
-                    }),
-                    remaining,
-                ));
+            if let Some(chunk) = Self::finished_chunk(compiled, state, depth, active, &exit)? {
+                return Ok((chunk, remaining));
             }
-            if exit.trap != 0 {
-                return Err(format!(
-                    "body {} returned unknown native trap {}",
-                    active.0, exit.trap
-                ));
-            }
-            if exit.kind as i64 == SLOT_UNINIT || exit.kind as i64 == SLOT_OPAQUE {
-                return Ok((NativeChunk::VmFallback, remaining));
-            }
-            if state.finish_call(exit.value, exit.kind as i64, depth) {
-                continue;
-            }
-            let Some(kind) = ScalarKind::from_tag(exit.kind as i64) else {
-                return Ok((NativeChunk::VmFallback, remaining));
-            };
-            if compiled.result.is_some_and(|expected| expected != kind) {
-                return Err(format!(
-                    "body {} returned a different native scalar kind",
-                    active.0
-                ));
-            }
-            return Ok((NativeChunk::Returned(kind.decode(exit.value)), remaining));
         }
+    }
+
+    #[inline]
+    fn enter_machine(
+        &self,
+        compiled: &CompiledBody,
+        state: &mut NativeState,
+        depth: &mut CallDepth,
+        fuel: u32,
+    ) -> Result<NativeExit, String> {
+        let mut exit = NativeExit {
+            pc: state.pc,
+            fuel,
+            ..NativeExit::default()
+        };
+        state.task_profile = depth.profile();
+        let mut windows = self.machine_windows.borrow_mut();
+        if windows.is_empty() {
+            windows.resize(self.machine_stride * NATIVE_MACHINE_DEPTH as usize, 0);
+        }
+        let limit = depth.profile().max_call_depth();
+        state.call_allowance = limit
+            .saturating_sub(depth.active())
+            .min(NATIVE_MACHINE_DEPTH);
+        // Generated code bounds its window writes only by the allowance.
+        debug_assert!(
+            state.call_allowance as usize * self.machine_stride <= windows.len(),
+            "each admitted direct call has a register window"
+        );
+        let here = 0_u8;
+        let here = std::hint::black_box(&raw const here) as usize;
+        state.stack_floor =
+            direct_stack_floor(here, stack::stack_low_below(here), self.stack_reserve);
+        state.machine_base = windows.as_mut_ptr();
+        // SAFETY: JIT-only. One past this compiled entry's borrowed window buffer.
+        state.machine_end = unsafe { state.machine_base.add(windows.len()) };
+        state.machine_stride = self.machine_stride;
+        let registers = state.registers.as_mut_ptr();
+        let state_ptr = std::ptr::from_mut(&mut *state);
+        // SAFETY: JIT-only. `entry` has the `NativeFn` ABI and stays executable
+        // through `self._module`; all three pointers name live,
+        // exclusively accessed storage for this call, and the window
+        // buffer stays borrowed until it returns.
+        unsafe { (compiled.entry)(state_ptr, registers, &raw mut exit) };
+        state.machine_base = std::ptr::null_mut();
+        state.machine_end = std::ptr::null_mut();
+        drop(windows);
+        state.admit_staged_calls(depth)?;
+        Ok(exit)
+    }
+
+    /// The chunk that ends a refused call; `None` when the callee's frame was entered.
+    fn enter_call_exit(
+        &self,
+        state: &mut NativeState,
+        depth: &mut CallDepth,
+        task: TaskKey,
+        active: BodyId,
+        exit: &NativeExit,
+    ) -> Result<Option<NativeChunk>, String> {
+        let target = BodyId(exit.target);
+        let callee = self.compiled(target)?;
+        state.enter_call(exit, callee.registers);
+        match depth.admit() {
+            Ok(owner) => {
+                state.ownership = Some(CallOwnership::Guest(owner));
+                Ok(None)
+            }
+            Err(refusal) => {
+                state.ownership = Some(CallOwnership::Refused);
+                Ok(Some(
+                    self.refused_call(refusal, task, active, exit.pc, target),
+                ))
+            }
+        }
+    }
+
+    /// The chunk for a finished body; `None` when a returning frame continues in its caller.
+    fn finished_chunk(
+        compiled: &CompiledBody,
+        state: &mut NativeState,
+        depth: &mut CallDepth,
+        active: BodyId,
+        exit: &NativeExit,
+    ) -> Result<Option<NativeChunk>, String> {
+        if let Some(kind) = NativeTrapKind::from_raw(exit.trap) {
+            return Ok(Some(NativeChunk::Trapped(NativeTrap {
+                body: BodyId(exit.trap_body),
+                pc: exit.pc,
+                kind,
+            })));
+        }
+        if exit.trap != 0 {
+            return Err(format!(
+                "body {} returned unknown native trap {}",
+                active.0, exit.trap
+            ));
+        }
+        if i64::from(exit.kind) == SLOT_UNINIT || i64::from(exit.kind) == SLOT_OPAQUE {
+            return Ok(Some(NativeChunk::VmFallback));
+        }
+        if state.finish_call(exit.value, i64::from(exit.kind), depth) {
+            return Ok(None);
+        }
+        let Some(kind) = ScalarKind::from_tag(i64::from(exit.kind)) else {
+            return Ok(Some(NativeChunk::VmFallback));
+        };
+        if compiled.result.is_some_and(|expected| expected != kind) {
+            return Err(format!(
+                "body {} returned a different native scalar kind",
+                active.0
+            ));
+        }
+        Ok(Some(NativeChunk::Returned(kind.decode(exit.value))))
     }
 
     fn refused_call(
@@ -247,7 +287,8 @@ impl NativeState {
         });
         self.body = BodyId(exit.target);
         self.pc = 0;
-        self.summary = (exit.kind != SLOT_UNINIT as u32).then_some((exit.value, exit.kind as i64));
+        self.summary =
+            (exit.kind != SLOT_UNINIT as u32).then_some((exit.value, i64::from(exit.kind)));
     }
 
     pub(super) fn finish_call(

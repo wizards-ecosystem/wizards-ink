@@ -199,7 +199,7 @@ pub(super) fn initialized_offset(reg: Reg) -> i32 {
 }
 
 pub(super) fn register_offset(reg: Reg) -> i32 {
-    i32::try_from(reg as i64 * size_of::<i64>() as i64 * 2)
+    i32::try_from(i64::from(reg) * size_of::<i64>() as i64 * 2)
         .expect("a body register offset fits i32")
 }
 
@@ -250,7 +250,7 @@ fn emit_value_op(
                 pc,
                 &[dst],
                 helpers.list_new,
-                &[dst as i64],
+                &[i64::from(dst)],
             );
         }
         Op::Closure(dst, body, captures) => emit_state_helper_call(
@@ -259,7 +259,7 @@ fn emit_value_op(
             pc,
             &native_regs(op, program),
             helpers.closure,
-            &[dst as i64, body.0 as i64, captures as i64],
+            &[i64::from(dst), i64::from(body.0), i64::from(captures)],
         ),
         Op::Spawn(dst, src) => emit_spawn(builder, context, pc, dst, src),
         Op::IterLen(dst, src) => emit_state_helper_call(
@@ -268,7 +268,7 @@ fn emit_value_op(
             pc,
             &[dst, src],
             helpers.iter_len,
-            &[dst as i64, src as i64],
+            &[i64::from(dst), i64::from(src)],
         ),
         Op::IterElem(dst, local_operand!(src, OperandMode::Copy), at) => emit_state_helper_call(
             builder,
@@ -276,7 +276,7 @@ fn emit_value_op(
             pc,
             &[dst, src, at],
             helpers.iter_element,
-            &[dst as i64, src as i64, at as i64],
+            &[i64::from(dst), i64::from(src), i64::from(at)],
         ),
         Op::IsVariant(dst, src, id, variant) => {
             emit_is_variant(builder, context, pc, dst, src, id, variant);
@@ -297,7 +297,7 @@ fn emit_vm_exit(
     regs.spill_fuel(builder, exit);
     let pc = builder.ins().iconst(types::I32, pc as i64);
     store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, status as i64);
+    let status = builder.ins().iconst(types::I32, i64::from(status));
     store_exit(builder, exit, EXIT_STATUS, status);
     regs.return_control(builder);
 }
@@ -402,7 +402,7 @@ fn emit_register_helper_call(
     let status = builder.inst_results(call)[0];
     let failed = builder
         .ins()
-        .icmp_imm_s(IntCC::NotEqual, status, HELPER_SUCCESS as i64);
+        .icmp_imm_s(IntCC::NotEqual, status, i64::from(HELPER_SUCCESS));
     fallback_if(builder, regs, failed, exit, pc);
     regs.reload(builder, affected.iter().copied());
 }
@@ -441,7 +441,7 @@ fn trap_if(
     store_exit(builder, exit, EXIT_TRAP, kind);
     let pc = builder.ins().iconst(types::I32, pc as i64);
     store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, STATUS_FINISHED as i64);
+    let status = builder.ins().iconst(types::I32, i64::from(STATUS_FINISHED));
     store_exit(builder, exit, EXIT_STATUS, status);
     regs.return_control(builder);
     builder.switch_to_block(continued);

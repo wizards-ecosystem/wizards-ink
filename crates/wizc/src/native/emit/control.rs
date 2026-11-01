@@ -124,7 +124,7 @@ pub(super) fn emit_finish_return(
     let kind = regs.tag(builder, reg);
     let kind = builder.ins().ireduce(types::I32, kind);
     store_exit(builder, exit, EXIT_KIND, kind);
-    let status = builder.ins().iconst(types::I32, STATUS_FINISHED as i64);
+    let status = builder.ins().iconst(types::I32, i64::from(STATUS_FINISHED));
     store_exit(builder, exit, EXIT_STATUS, status);
     regs.return_control(builder);
 }
@@ -146,15 +146,15 @@ pub(super) fn emit_spawn(
     regs.spill(builder, [dst, src]);
     let args = [
         state,
-        builder.ins().iconst(types::I32, dst as i64),
-        builder.ins().iconst(types::I32, src as i64),
+        builder.ins().iconst(types::I32, i64::from(dst)),
+        builder.ins().iconst(types::I32, i64::from(src)),
         builder.ins().iconst(types::I32, pc as i64),
     ];
     let call = builder.ins().call(helpers.spawn, &args);
     let status = builder.inst_results(call)[0];
     let refused = builder
         .ins()
-        .icmp_imm_s(IntCC::NotEqual, status, HELPER_SUCCESS as i64);
+        .icmp_imm_s(IntCC::NotEqual, status, i64::from(HELPER_SUCCESS));
     let handed = builder.create_block();
     let started = builder.create_block();
     builder.set_cold_block(handed);
@@ -165,9 +165,9 @@ pub(super) fn emit_spawn(
     regs.spill_fuel(builder, exit);
     for (offset, value) in [
         (EXIT_PC, pc as i64),
-        (EXIT_DST, dst as i64),
-        (EXIT_START, src as i64),
-        (EXIT_STATUS, STATUS_SPAWN as i64),
+        (EXIT_DST, i64::from(dst)),
+        (EXIT_START, i64::from(src)),
+        (EXIT_STATUS, i64::from(STATUS_SPAWN)),
     ] {
         let value = builder.ins().iconst(types::I32, value);
         store_exit(builder, exit, offset, value);
@@ -239,9 +239,9 @@ fn emit_backedge(
     builder.switch_to_block(yielded);
     regs.spill_live(builder, live);
     regs.spill_fuel(builder, exit);
-    let pc = builder.ins().iconst(types::I32, target_pc as i64);
+    let pc = builder.ins().iconst(types::I32, i64::from(target_pc));
     store_exit(builder, exit, EXIT_PC, pc);
-    let status = builder.ins().iconst(types::I32, STATUS_YIELDED as i64);
+    let status = builder.ins().iconst(types::I32, i64::from(STATUS_YIELDED));
     store_exit(builder, exit, EXIT_STATUS, status);
     regs.return_control(builder);
 

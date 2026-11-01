@@ -47,7 +47,6 @@ pub(super) fn emit_call(
     let EmitContext {
         state, regs, exit, ..
     } = context;
-    let pointer = builder.func.dfg.value_type(state);
     let kinds = &context.direct_parameter_kinds[target.0 as usize];
     emit_argument_checks(builder, context, call);
     emit_arena_check(builder, context, call);
@@ -61,23 +60,7 @@ pub(super) fn emit_call(
         )
     });
     let fuel = regs.fuel(builder);
-    let admitted = builder
-        .ins()
-        .icmp_imm_u(IntCC::UnsignedGreaterThan, allowance, 0);
-    let fueled = builder
-        .ins()
-        .icmp_imm_u(IntCC::UnsignedGreaterThan, fuel, 1);
-    let dst_tag = regs.tag(builder, dst);
-    let dst_owns = emit_owns_heap_value(builder, dst_tag);
-    let dst_free = builder.ins().icmp_imm_s(IntCC::Equal, dst_owns, 0);
-    let floor = builder
-        .ins()
-        .load(pointer, MemFlagsData::trusted(), state, STATE_STACK_FLOOR);
-    let stack = builder.ins().get_stack_pointer(pointer);
-    let roomy = builder.ins().icmp(IntCC::UnsignedGreaterThan, stack, floor);
-    let direct = builder.ins().band(admitted, fueled);
-    let direct = builder.ins().band(direct, dst_free);
-    let direct = builder.ins().band(direct, roomy);
+    let direct = emit_machine_call_permitted(builder, context, allowance, fuel, dst);
     let machine = builder.create_block();
     let trampoline = builder.create_block();
     builder.ins().brif(direct, machine, &[], trampoline, &[]);
@@ -109,7 +92,7 @@ pub(super) fn emit_call(
     let &[value, metadata] = builder.inst_results(inst) else {
         unreachable!("a direct call entry returns a value and its metadata")
     };
-    let tag = builder.ins().band_imm_u(metadata, u32::MAX as i64);
+    let tag = builder.ins().band_imm_u(metadata, i64::from(u32::MAX));
     let left = builder.ins().ushr_imm_u(metadata, 32);
     let left = builder.ins().ireduce(types::I32, left);
     let stopped = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
@@ -226,6 +209,34 @@ fn emit_arena_check(builder: &mut FunctionBuilder<'_>, context: EmitContext<'_>,
     }
 }
 
+fn emit_machine_call_permitted(
+    builder: &mut FunctionBuilder<'_>,
+    context: EmitContext<'_>,
+    allowance: Value,
+    fuel: Value,
+    dst: Reg,
+) -> Value {
+    let EmitContext { state, regs, .. } = context;
+    let pointer = builder.func.dfg.value_type(state);
+    let admitted = builder
+        .ins()
+        .icmp_imm_u(IntCC::UnsignedGreaterThan, allowance, 0);
+    let fueled = builder
+        .ins()
+        .icmp_imm_u(IntCC::UnsignedGreaterThan, fuel, 1);
+    let dst_tag = regs.tag(builder, dst);
+    let dst_owns = emit_owns_heap_value(builder, dst_tag);
+    let dst_free = builder.ins().icmp_imm_s(IntCC::Equal, dst_owns, 0);
+    let floor = builder
+        .ins()
+        .load(pointer, MemFlagsData::trusted(), state, STATE_STACK_FLOOR);
+    let stack = builder.ins().get_stack_pointer(pointer);
+    let roomy = builder.ins().icmp(IntCC::UnsignedGreaterThan, stack, floor);
+    let direct = builder.ins().band(admitted, fueled);
+    let direct = builder.ins().band(direct, dst_free);
+    builder.ins().band(direct, roomy)
+}
+
 fn emit_trampoline_call(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
@@ -327,19 +338,20 @@ fn emit_staged_call(
     let arguments = [
         state,
         regs.base,
-        builder.ins().iconst(types::I32, regs.body_id.0 as i64),
+        builder.ins().iconst(types::I32, i64::from(regs.body_id.0)),
         builder
             .ins()
-            .iconst(types::I32, context.body.registers as i64),
+            .iconst(types::I32, i64::from(context.body.registers)),
         builder.ins().iconst(types::I32, pc as i64),
-        builder.ins().iconst(types::I32, dst as i64),
-        builder.ins().iconst(types::I32, start as i64),
-        builder.ins().iconst(types::I32, count as i64),
+        builder.ins().iconst(types::I32, i64::from(dst)),
+        builder.ins().iconst(types::I32, i64::from(start)),
+        builder.ins().iconst(types::I32, i64::from(count)),
         window,
-        builder.ins().iconst(types::I32, target.0 as i64),
-        builder
-            .ins()
-            .iconst(types::I32, context.program.body(target).registers as i64),
+        builder.ins().iconst(types::I32, i64::from(target.0)),
+        builder.ins().iconst(
+            types::I32,
+            i64::from(context.program.body(target).registers),
+        ),
         builder
             .ins()
             .iconst(types::I32, i64::from(!regs.direct_entry)),
@@ -394,12 +406,12 @@ fn emit_request(
     store_exit(builder, exit, EXIT_VALUE, value);
     for (offset, value) in [
         (EXIT_PC, pc as i64),
-        (EXIT_DST, dst as i64),
-        (EXIT_START, start as i64),
-        (EXIT_COUNT, count as i64),
-        (EXIT_TARGET, target.0 as i64),
+        (EXIT_DST, i64::from(dst)),
+        (EXIT_START, i64::from(start)),
+        (EXIT_COUNT, i64::from(count)),
+        (EXIT_TARGET, i64::from(target.0)),
         (EXIT_KIND, tag),
-        (EXIT_STATUS, STATUS_CALL as i64),
+        (EXIT_STATUS, i64::from(STATUS_CALL)),
     ] {
         let value = builder.ins().iconst(types::I32, value);
         store_exit(builder, exit, offset, value);

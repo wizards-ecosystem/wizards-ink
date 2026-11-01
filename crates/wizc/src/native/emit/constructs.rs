@@ -104,18 +104,23 @@ pub(super) fn emit_call_op(
                 .ok_or_else(|| format!("instruction {pc} has an invalid argument run"))?;
             emit_int_list_push(builder, context, pc, dst, writeback, value, writeback);
         }
-        Op::Call(dst, Callee::Builtin(id), _, 0, 0)
-            if is_builtin(program, id, &Builtin::MapNew) =>
-        {
-            emit_state_helper_call(builder, context, pc, &[dst], helpers.map_new, &[dst as i64]);
+        Op::Call(dst, Callee::Builtin(id), _, 0, 0) if is_builtin(program, id, Builtin::MapNew) => {
+            emit_state_helper_call(
+                builder,
+                context,
+                pc,
+                &[dst],
+                helpers.map_new,
+                &[i64::from(dst)],
+            );
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0)
-            if is_builtin(program, id, &Builtin::CountOnes) =>
+            if is_builtin(program, id, Builtin::CountOnes) =>
         {
             emit_count_ones(builder, context, dst, start);
         }
         Op::Call(dst, Callee::Builtin(id), start, 1, 0)
-            if is_builtin(program, id, &Builtin::TaskJoin) =>
+            if is_builtin(program, id, Builtin::TaskJoin) =>
         {
             emit_state_helper_call(
                 builder,
@@ -123,7 +128,7 @@ pub(super) fn emit_call_op(
                 pc,
                 &[dst, start],
                 helpers.task_join,
-                &[dst as i64, start as i64],
+                &[i64::from(dst), i64::from(start)],
             );
         }
         _ => return Err(lost_scalar_eligibility(pc)),
@@ -159,11 +164,11 @@ pub(super) fn emit_variant_construct(
         &affected,
         context.helpers.construct_enum,
         &[
-            dst as i64,
-            start as i64,
-            count as i64,
-            id.0 as i64,
-            variant as i64,
+            i64::from(dst),
+            i64::from(start),
+            i64::from(count),
+            i64::from(id.0),
+            i64::from(variant),
         ],
     );
 }
@@ -213,10 +218,10 @@ pub(super) fn emit_fused_pair(
         builder,
         state,
         &[
-            fused.final_dst as i64,
-            fused.source as i64,
-            fused.first_dst as i64,
-            fused.intermediate as i64,
+            i64::from(fused.final_dst),
+            i64::from(fused.source),
+            i64::from(fused.first_dst),
+            i64::from(fused.intermediate),
             first_tag,
             first_id,
             first_variant,
@@ -289,13 +294,13 @@ fn emit_fused_struct(
         &affected,
         context.helpers.construct_project,
         &[
-            fused.project as i64,
-            fused.construct as i64,
-            fused.local as i64,
-            start as i64,
-            count as i64,
-            id.0 as i64,
-            fused.field as i64,
+            i64::from(fused.project),
+            i64::from(fused.construct),
+            i64::from(fused.local),
+            i64::from(start),
+            i64::from(count),
+            i64::from(id.0),
+            i64::from(fused.field),
         ],
     );
     if let Some(shuffle) = fused.shuffle {
@@ -330,7 +335,12 @@ fn emit_struct_construct(
         pc,
         &affected,
         context.helpers.construct_struct,
-        &[dst as i64, start as i64, count as i64, id.0 as i64],
+        &[
+            i64::from(dst),
+            i64::from(start),
+            i64::from(count),
+            i64::from(id.0),
+        ],
     );
 }
 
@@ -389,18 +399,17 @@ fn emit_pair_append(
     builder: &mut FunctionBuilder<'_>,
     context: EmitContext<'_>,
     fused: FusedAggregatePair,
-    append: PackedAppend,
-) {
-    let (first_tag, first_id, first_variant) = encode_packed_kind(fused.first);
-    let (second_tag, second_id, second_variant) = encode_packed_kind(fused.second);
-    let EmitContext { state, regs, .. } = context;
-    let PackedAppend {
+    PackedAppend {
         view,
         view_pointer,
         len,
         root,
         next_len,
-    } = append;
+    }: PackedAppend,
+) {
+    let (first_tag, first_id, first_variant) = encode_packed_kind(fused.first);
+    let (second_tag, second_id, second_variant) = encode_packed_kind(fused.second);
+    let EmitContext { state, regs, .. } = context;
     let pointer = builder.func.dfg.value_type(state);
     let data = builder
         .ins()

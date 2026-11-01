@@ -234,17 +234,17 @@ fn reachable_instructions(successors: &[Vec<usize>]) -> Vec<bool> {
 
 fn staging_op(body: &Body, program: &Program, pc: usize, op: Op) -> bool {
     match op {
+        Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+            call_only_stages(body, program, pc, callee, start, count)
+        }
         Op::Int(..)
         | Op::Float(..)
         | Op::Bool(..)
         | Op::Unit(..)
         | Op::Release(..)
         | Op::Jump(..)
-        | Op::Return(..) => true,
-        Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
-            call_only_stages(body, program, pc, callee, start, count)
-        }
-        Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _) => true,
+        | Op::Return(..)
+        | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, _) => true,
         Op::Load(_, local_operand!(_, path, OperandMode::Borrow))
             if path_is_empty(program, path) =>
         {

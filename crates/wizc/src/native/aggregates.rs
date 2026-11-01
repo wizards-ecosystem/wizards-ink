@@ -716,7 +716,7 @@ impl TreeAggregate {
         Some(fields_to_append)
     }
 
-    pub(super) fn import_packed(arena: TreeArena, value: PackedAggregate) -> Option<Self> {
+    pub(super) fn import_packed(arena: &TreeArena, value: &PackedAggregate) -> Option<Self> {
         let mut root: Option<Self> = None;
         for kind in value.kind_chain().into_iter().rev() {
             let schema = Self::simple_schema(
@@ -927,12 +927,6 @@ enum RebuildStep {
 impl NativeObject {
     pub(super) fn sync(&mut self, view: NativeView) {
         match self {
-            Self::Guest(_)
-            | Self::OptionalInt { .. }
-            | Self::Tree(_)
-            | Self::ScalarClosure(_)
-            | Self::ScalarTask(_)
-            | Self::TaskList(_) => {}
             Self::IntList(list) if view.dirty != 0 => {
                 let len = usize::try_from(view.len).expect("native list length fits the host");
                 let values = list.values_mut().expect("dirty native lists are unique");
@@ -947,16 +941,22 @@ impl NativeObject {
                     unsafe { values.set_len(len) };
                 }
             }
-            Self::IntList(_) => {}
             Self::IntMap(map) if view.dirty != 0 => {
-                map.sync(usize::try_from(view.len).expect("native map length fits the host"))
+                map.sync(usize::try_from(view.len).expect("native map length fits the host"));
             }
-            Self::IntMap(_) => {}
             Self::Packed(value) if view.dirty != 0 => value.sync(
                 usize::try_from(view.len).expect("packed aggregate length fits the host"),
                 usize::try_from(view.root).expect("packed aggregate root fits the host"),
             ),
-            Self::Packed(_) => {}
+            Self::IntList(_)
+            | Self::IntMap(_)
+            | Self::Packed(_)
+            | Self::Guest(_)
+            | Self::OptionalInt { .. }
+            | Self::Tree(_)
+            | Self::ScalarClosure(_)
+            | Self::ScalarTask(_)
+            | Self::TaskList(_) => {}
         }
     }
 }

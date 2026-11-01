@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use cranelift::codegen::cursor::{Cursor, FuncCursor};
 use cranelift::codegen::ir::{
-    BlockArg, FuncRef, Function, GlobalValue, GlobalValueData, Inst, InstructionData, MemFlagsData,
-    Opcode, UserFuncName, ValueDef,
+    BlockArg, DataFlowGraph, FuncRef, Function, GlobalValue, GlobalValueData, Inst,
+    InstructionData, MemFlagsData, Opcode, UserFuncName, ValueDef,
 };
 use cranelift::frontend::Switch;
 use cranelift::jit::JITModule;
@@ -243,7 +243,7 @@ pub(super) fn compile_body(
     module: &mut JITModule,
     helpers: &NativeHelpers,
     observe: &mut dyn FnMut(BodyId, &Function),
-    plan: BodyCompile<'_>,
+    plan: &BodyCompile<'_>,
 ) -> Result<CompiledFunction, String> {
     let BodyCompile {
         id: body_id,
@@ -251,8 +251,8 @@ pub(super) fn compile_body(
         direct_entry,
         direct_parameter_kinds,
         ..
-    } = plan;
-    let analysis = analyze_body(&plan)?;
+    } = *plan;
+    let analysis = analyze_body(plan)?;
     let guard_regions = guard_regions(&analysis.list_guards);
     let pointer = module.target_config().pointer_type();
     let signature = if direct_entry {
@@ -267,10 +267,10 @@ pub(super) fn compile_body(
     let mut context = module.make_context();
     context.func.signature = signature;
     context.func.name = UserFuncName::user(0, id.as_u32());
-    let field_paths = declare_field_paths(module, &mut context.func, &plan)?;
+    let field_paths = declare_field_paths(module, &mut context.func, plan)?;
     let mut function_context = cranelift::frontend::FunctionBuilderContext::new();
     let builder = FunctionBuilder::new(&mut context.func, &mut function_context);
-    let handoffs = emit_function(builder, module, helpers, &plan, analysis, &field_paths)?;
+    let handoffs = emit_function(builder, module, helpers, plan, analysis, &field_paths)?;
     remove_trivial_block_params(&mut context.func);
     observe(body_id, &context.func);
     module
@@ -453,23 +453,13 @@ fn emit_function(
         (params[1], params[2])
     };
     let allowance = direct_entry.then(|| params[2]);
-    let regs = NativeRegisters::new(
+    let regs = entry_registers(
         &mut builder,
-        NativeRegisterInit {
-            base: register_base,
-            exit,
-            body_id,
-            count: body.registers,
-            published: analysis.published,
-            unwind: analysis.unwind,
-            direct_entry: direct_entry.then(|| DirectEntry {
-                fuel: params[1],
-                arguments: &params[3..params.len() - 2],
-                kinds: &direct_parameter_kinds[body_id.0 as usize],
-            }),
-        },
+        plan,
+        (analysis.published, analysis.unwind),
+        &params,
+        (register_base, exit),
     );
-    let spill_at = &regs.published;
     let helper_refs = declare_helper_refs(module, helpers, &mut builder);
     let direct_functions = declare_direct_functions(module, plan.direct_functions, &mut builder);
     let emit = EmitContext {
@@ -492,7 +482,7 @@ fn emit_function(
         tree_results: plan.tree_results,
         guarded_returns: plan.guarded_returns,
         kinds: plan.kinds,
-        spill_at,
+        spill_at: &regs.published,
         fused_structs: &analysis.fused.structs,
         fused_pairs: &analysis.fused.pairs,
         fused_tree_wrappers: &analysis.fused.tree_wrappers,
@@ -543,51 +533,10 @@ fn remove_trivial_block_params(function: &mut Function) {
             };
             let params = function.dfg.block_params(block).to_vec();
             for (index, param) in params.into_iter().enumerate().rev() {
-                let dfg = &function.dfg;
-                let mut single = None;
-                let trivial = incoming.iter().all(|&(inst, edge)| {
-                    let call = dfg.insts[inst]
-                        .branch_destination(&dfg.jump_tables, &dfg.exception_tables)[edge];
-                    let Some(BlockArg::Value(argument)) = call.args(&dfg.value_lists).nth(index)
-                    else {
-                        return false;
-                    };
-                    let argument = dfg.resolve_aliases(argument);
-                    if argument == param {
-                        return true;
-                    }
-                    let source = match dfg.value_def(argument) {
-                        ValueDef::Result(inst, 0) => match dfg.insts[inst] {
-                            InstructionData::UnaryImm {
-                                opcode: Opcode::Iconst,
-                                imm,
-                            } => Source::Constant(imm.bits()),
-                            _ => Source::Value(argument),
-                        },
-                        _ => Source::Value(argument),
-                    };
-                    *single.get_or_insert(source) == source
-                });
-                let Some(source) = single.filter(|_| trivial) else {
+                let Some(source) = single_incoming_source(function, incoming, index, param) else {
                     continue;
                 };
-                for &(inst, edge) in incoming {
-                    let dfg = &mut function.dfg;
-                    dfg.insts[inst]
-                        .branch_destination_mut(&mut dfg.jump_tables, &mut dfg.exception_tables)
-                        [edge]
-                        .remove(index, &mut dfg.value_lists);
-                }
-                let ty = function.dfg.value_type(param);
-                function.dfg.remove_block_param(param);
-                let replacement = match source {
-                    Source::Value(value) => value,
-                    Source::Constant(bits) => FuncCursor::new(function)
-                        .at_first_insertion_point(block)
-                        .ins()
-                        .iconst(ty, bits),
-                };
-                function.dfg.change_to_alias(param, replacement);
+                remove_block_param(function, block, incoming, index, param, source);
                 changed = true;
             }
         }
@@ -673,23 +622,24 @@ fn published_registers(
     preserved: &[Vec<bool>],
     initialized: &[Option<Vec<bool>>],
 ) -> Vec<Vec<bool>> {
+    let is_inout = |reg: usize| {
+        body.params
+            .get(reg)
+            .is_some_and(|param| param.mode == crate::vm::code::ParamMode::Inout)
+    };
     let live_in = crate::vm::memory::live_in(program, body);
     live_in
         .iter()
         .zip(preserved)
-        .enumerate()
-        .map(|(pc, (live, preserved))| {
+        .zip(initialized)
+        .map(|((live, preserved), initialized)| {
             live.iter()
                 .zip(preserved)
                 .enumerate()
                 .map(|(reg, (live, preserved))| {
-                    *live
-                        || *preserved
-                        || (body
-                            .params
-                            .get(reg)
-                            .is_some_and(|param| param.mode == crate::vm::code::ParamMode::Inout)
-                            && initialized[pc].as_ref().is_some_and(|state| state[reg]))
+                    let initialized_inout =
+                        || is_inout(reg) && initialized.as_ref().is_some_and(|state| state[reg]);
+                    *live || *preserved || initialized_inout()
                 })
                 .collect()
         })
@@ -750,6 +700,38 @@ fn emit_tree_fields_load(builder: &mut FunctionBuilder<'_>, state: Value, pointe
     builder
         .ins()
         .load(pointer, MemFlagsData::trusted(), view, TREE_FIELDS)
+}
+
+fn entry_registers(
+    builder: &mut FunctionBuilder<'_>,
+    plan: &BodyCompile<'_>,
+    (published, unwind): (Vec<Vec<bool>>, Vec<Vec<bool>>),
+    params: &[Value],
+    (base, exit): (Value, Value),
+) -> NativeRegisters {
+    let BodyCompile {
+        id: body_id,
+        direct_entry,
+        body,
+        direct_parameter_kinds,
+        ..
+    } = *plan;
+    NativeRegisters::new(
+        builder,
+        NativeRegisterInit {
+            base,
+            exit,
+            body_id,
+            count: body.registers,
+            published,
+            unwind,
+            direct_entry: direct_entry.then(|| DirectEntry {
+                fuel: params[1],
+                arguments: &params[3..params.len() - 2],
+                kinds: &direct_parameter_kinds[body_id.0 as usize],
+            }),
+        },
+    )
 }
 
 fn declare_helper_refs(
@@ -833,7 +815,9 @@ fn emit_entry_dispatch(
         dispatch.emit(builder, pc, invalid);
 
         builder.switch_to_block(invalid);
-        let status = builder.ins().iconst(types::I32, STATUS_INVALID_PC as i64);
+        let status = builder
+            .ins()
+            .iconst(types::I32, i64::from(STATUS_INVALID_PC));
         store_exit(builder, exit, EXIT_STATUS, status);
         regs.return_control(builder);
     }
@@ -991,6 +975,57 @@ fn incoming_edges(function: &Function) -> HashMap<Block, Vec<(Inst, usize)>> {
     edges
 }
 
+/// What every edge passes for the parameter, ignoring the parameter passed to itself.
+fn single_incoming_source(
+    function: &Function,
+    incoming: &[(Inst, usize)],
+    index: usize,
+    param: Value,
+) -> Option<Source> {
+    let dfg = &function.dfg;
+    let mut single = None;
+    let trivial = incoming.iter().all(|&(inst, edge)| {
+        let call =
+            dfg.insts[inst].branch_destination(&dfg.jump_tables, &dfg.exception_tables)[edge];
+        let Some(BlockArg::Value(argument)) = call.args(&dfg.value_lists).nth(index) else {
+            return false;
+        };
+        let argument = dfg.resolve_aliases(argument);
+        if argument == param {
+            return true;
+        }
+        let source = argument_source(dfg, argument);
+        *single.get_or_insert(source) == source
+    });
+    single.filter(|_| trivial)
+}
+
+fn remove_block_param(
+    function: &mut Function,
+    block: Block,
+    incoming: &[(Inst, usize)],
+    index: usize,
+    param: Value,
+    source: Source,
+) {
+    for &(inst, edge) in incoming {
+        let dfg = &mut function.dfg;
+        dfg.insts[inst].branch_destination_mut(&mut dfg.jump_tables, &mut dfg.exception_tables)
+            [edge]
+            .remove(index, &mut dfg.value_lists);
+    }
+    let ty = function.dfg.value_type(param);
+    function.dfg.remove_block_param(param);
+    let replacement = match source {
+        Source::Value(value) => value,
+        Source::Constant(bits) => FuncCursor::new(function)
+            .at_first_insertion_point(block)
+            .ins()
+            .iconst(ty, bits),
+    };
+    function.dfg.change_to_alias(param, replacement);
+}
+
 fn fuse_list_reads(
     plan: &BodyCompile<'_>,
     covered: &mut [bool],
@@ -1066,12 +1101,11 @@ fn block_leaders(plan: &BodyCompile<'_>, analysis: &BodyAnalysis) -> Vec<bool> {
                 leaders[target as usize] = true;
                 leaders[pc + 1] = true;
             }
-            Op::Return(_) | Op::Panic(_) | Op::Unreachable => {
-                if let Some(leader) = leaders.get_mut(pc + 1) {
-                    *leader = true;
-                }
-            }
-            Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0) | Op::Spawn(..) => {
+            Op::Return(_)
+            | Op::Panic(_)
+            | Op::Unreachable
+            | Op::Call(_, Callee::Fn(_) | Callee::Dictionary(_), _, _, 0)
+            | Op::Spawn(..) => {
                 if let Some(leader) = leaders.get_mut(pc + 1) {
                     *leader = true;
                 }
@@ -1123,4 +1157,16 @@ fn iconst_value(function: &Function, value: Value) -> Option<i64> {
         },
         _ => None,
     }
+}
+
+fn argument_source(dfg: &DataFlowGraph, argument: Value) -> Source {
+    if let ValueDef::Result(inst, 0) = dfg.value_def(argument)
+        && let InstructionData::UnaryImm {
+            opcode: Opcode::Iconst,
+            imm,
+        } = dfg.insts[inst]
+    {
+        return Source::Constant(imm.bits());
+    }
+    Source::Value(argument)
 }

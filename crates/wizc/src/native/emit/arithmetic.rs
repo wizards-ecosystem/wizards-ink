@@ -43,7 +43,7 @@ pub(in crate::native) fn native_number(program: &Program, index: u32) -> Option<
 pub(in crate::native) fn native_numeric(numeric: crate::vm::code::Numeric) -> bool {
     match numeric.kind {
         NumKind::Raw(_) => numeric.op != NumOp::Rem,
-        kind => ScalarType::of(kind).is_some(),
+        kind @ NumKind::Int(_) => ScalarType::of(kind).is_some(),
     }
 }
 
@@ -101,13 +101,13 @@ pub(super) fn emit_arithmetic_op(
     let regs = context.regs;
     match op {
         Op::AddInt(dst, a, b) => {
-            emit_checked_int(builder, context, pc, dst, (a, b), CheckedOp::Add)
+            emit_checked_int(builder, context, pc, dst, (a, b), CheckedOp::Add);
         }
         Op::SubInt(dst, a, b) => {
-            emit_checked_int(builder, context, pc, dst, (a, b), CheckedOp::Sub)
+            emit_checked_int(builder, context, pc, dst, (a, b), CheckedOp::Sub);
         }
         Op::MulInt(dst, a, b) => {
-            emit_checked_int(builder, context, pc, dst, (a, b), CheckedOp::Mul)
+            emit_checked_int(builder, context, pc, dst, (a, b), CheckedOp::Mul);
         }
         Op::AddIntImm(dst, src, immediate) => {
             emit_checked_imm(builder, context, pc, dst, (src, immediate), CheckedOp::Add);
@@ -219,7 +219,7 @@ fn emit_checked_imm(
                 .sign
                 .upper_bound_at(pc, src)
                 .and_then(|bound| combine(bound, immediate))
-                .is_some_and(|bound| bound <= i64::MAX as u64)
+                .is_some_and(|bound| i64::try_from(bound).is_ok())
         })
     };
     let proven = match op {
@@ -281,7 +281,7 @@ fn emit_div_imm(
         } else {
             let shift = builder
                 .ins()
-                .iconst(types::I64, magnitude.trailing_zeros() as i64);
+                .iconst(types::I64, i64::from(magnitude.trailing_zeros()));
             let quotient = builder.ins().sshr(adjusted, shift);
             if immediate < 0 {
                 if immediate == -1 {
@@ -380,21 +380,9 @@ fn emit_numeric(
     let wide = kind.bits() == 64;
     let mut outside = None;
     let value = match numeric.op {
-        NumOp::Add | NumOp::Sub | NumOp::Mul if wide && kind.signed() => {
-            let (value, overflow) = match numeric.op {
-                NumOp::Add => builder.ins().sadd_overflow(lhs, rhs()),
-                NumOp::Sub => builder.ins().ssub_overflow(lhs, rhs()),
-                _ => builder.ins().smul_overflow(lhs, rhs()),
-            };
-            outside = Some(overflow);
-            value
-        }
         NumOp::Add | NumOp::Sub | NumOp::Mul if wide => {
-            let (value, overflow) = match numeric.op {
-                NumOp::Add => builder.ins().uadd_overflow(lhs, rhs()),
-                NumOp::Sub => builder.ins().usub_overflow(lhs, rhs()),
-                _ => builder.ins().umul_overflow(lhs, rhs()),
-            };
+            let (value, overflow) =
+                emit_wide_overflowing(builder, numeric.op, kind.signed(), lhs, rhs());
             outside = Some(overflow);
             value
         }
@@ -412,20 +400,9 @@ fn emit_numeric(
         NumOp::Div | NumOp::Rem => {
             let zero = builder.ins().icmp_imm_s(IntCC::Equal, rhs(), 0);
             fallback_if(builder, regs, zero, exit, pc);
-            if kind.signed() {
-                let value = if numeric.op == NumOp::Div {
-                    builder.ins().sdiv(lhs, rhs())
-                } else {
-                    builder.ins().srem(lhs, rhs())
-                };
-                let canonical = canonical_word(builder, kind, value);
-                outside = Some(builder.ins().icmp(IntCC::NotEqual, canonical, value));
-                value
-            } else if numeric.op == NumOp::Div {
-                builder.ins().udiv(lhs, rhs())
-            } else {
-                builder.ins().urem(lhs, rhs())
-            }
+            let (value, range_check) = emit_division(builder, numeric.op, kind, lhs, rhs());
+            outside = range_check;
+            value
         }
         NumOp::BitAnd => builder.ins().band(lhs, rhs()),
         NumOp::BitOr => builder.ins().bor(lhs, rhs()),
@@ -637,17 +614,16 @@ fn emit_raw(
         builder.ins().bitcast(float, MemFlagsData::new(), bits)
     };
     let lhs = load(builder, a);
-    let value = match op {
-        NumOp::Neg => builder.ins().fneg(lhs),
-        _ => {
-            let rhs = load(builder, b.expect("a binary operand"));
-            match op {
-                NumOp::Add => builder.ins().fadd(lhs, rhs),
-                NumOp::Sub => builder.ins().fsub(lhs, rhs),
-                NumOp::Mul => builder.ins().fmul(lhs, rhs),
-                NumOp::Div => builder.ins().fdiv(lhs, rhs),
-                _ => unreachable!("only arithmetic lowers on a raw float"),
-            }
+    let value = if op == NumOp::Neg {
+        builder.ins().fneg(lhs)
+    } else {
+        let rhs = load(builder, b.expect("a binary operand"));
+        match op {
+            NumOp::Add => builder.ins().fadd(lhs, rhs),
+            NumOp::Sub => builder.ins().fsub(lhs, rhs),
+            NumOp::Mul => builder.ins().fmul(lhs, rhs),
+            NumOp::Div => builder.ins().fdiv(lhs, rhs),
+            _ => unreachable!("only arithmetic lowers on a raw float"),
         }
     };
     let nan = builder.ins().fcmp(FloatCC::Unordered, value, value);
@@ -664,6 +640,24 @@ fn emit_raw(
     store_reg(builder, regs, dst, bits, ScalarKind::Raw(kind));
 }
 
+/// The result and its overflow flag.
+fn emit_wide_overflowing(
+    builder: &mut FunctionBuilder<'_>,
+    op: NumOp,
+    signed: bool,
+    lhs: Value,
+    rhs: Value,
+) -> (Value, Value) {
+    match (op, signed) {
+        (NumOp::Add, true) => builder.ins().sadd_overflow(lhs, rhs),
+        (NumOp::Sub, true) => builder.ins().ssub_overflow(lhs, rhs),
+        (_, true) => builder.ins().smul_overflow(lhs, rhs),
+        (NumOp::Add, false) => builder.ins().uadd_overflow(lhs, rhs),
+        (NumOp::Sub, false) => builder.ins().usub_overflow(lhs, rhs),
+        (_, false) => builder.ins().umul_overflow(lhs, rhs),
+    }
+}
+
 fn canonical_word(builder: &mut FunctionBuilder<'_>, kind: IntKind, value: Value) -> Value {
     let narrow = match kind.bits() {
         8 => types::I8,
@@ -676,6 +670,30 @@ fn canonical_word(builder: &mut FunctionBuilder<'_>, kind: IntKind, value: Value
         builder.ins().sextend(types::I64, low)
     } else {
         builder.ins().uextend(types::I64, low)
+    }
+}
+
+/// The quotient or remainder, and for a signed kind whether it left the kind's range.
+fn emit_division(
+    builder: &mut FunctionBuilder<'_>,
+    op: NumOp,
+    kind: IntKind,
+    lhs: Value,
+    rhs: Value,
+) -> (Value, Option<Value>) {
+    if kind.signed() {
+        let value = if op == NumOp::Div {
+            builder.ins().sdiv(lhs, rhs)
+        } else {
+            builder.ins().srem(lhs, rhs)
+        };
+        let canonical = canonical_word(builder, kind, value);
+        let outside = builder.ins().icmp(IntCC::NotEqual, canonical, value);
+        (value, Some(outside))
+    } else if op == NumOp::Div {
+        (builder.ins().udiv(lhs, rhs), None)
+    } else {
+        (builder.ins().urem(lhs, rhs), None)
     }
 }
 

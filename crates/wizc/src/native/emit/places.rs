@@ -14,7 +14,7 @@ use crate::vm::code::{
 
 use super::collections::{
     borrow_reg, emit_clone_object, emit_int_list_check, emit_int_list_read, emit_int_list_write,
-    emit_int_map_write,
+    emit_int_map_write, emit_tags_equal,
 };
 use super::trees::{
     direct_scalar_kind_at, emit_field_path_helper, emit_tree_field_is_scalar, emit_tree_project,
@@ -38,7 +38,7 @@ pub(super) fn emit_place_op(
     match op {
         Op::Load(_, operand!(Root::Capture(_), 0, OperandMode::Copy)) => {}
         Op::Load(dst, local_operand!(src, OperandMode::Borrow)) => {
-            emit_borrow_load(builder, context, pc, dst, src)
+            emit_borrow_load(builder, context, pc, dst, src);
         }
         Op::CheckPlace(Root::Local(_), path) if path_is_empty(program, path) => {}
         Op::CheckPlace(Root::Local(root), path) => {
@@ -72,7 +72,7 @@ pub(super) fn emit_place_op(
             emit_list_element_load(builder, context, pc, dst, src, index);
         }
         Op::Load(dst, local_operand!(src, path, mode)) if path != 0 => {
-            emit_field_load(builder, context, pc, dst, src, path, mode)?
+            emit_field_load(builder, context, pc, dst, src, path, mode)?;
         }
         _ => return Err(lost_scalar_eligibility(pc)),
     }
@@ -130,42 +130,37 @@ fn copy_reg(
     let uninitialized = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_UNINIT);
     let opaque = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OPAQUE);
     let unsupported = builder.ins().bor(uninitialized, opaque);
-    let object = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_OBJECT);
-    let borrowed = builder.ins().icmp_imm_s(IntCC::Equal, tag, SLOT_BORROWED);
-    let int_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_OBJECT);
-    let int_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_LIST_BORROWED);
-    let shared_int_object =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_OBJECT);
-    let shared_int_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_LIST_BORROWED);
-    let int_map_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_OBJECT);
-    let int_map_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_INT_MAP_BORROWED);
-    let shared_int_map_object =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_MAP_OBJECT);
-    let shared_int_map_borrowed =
-        builder
-            .ins()
-            .icmp_imm_s(IntCC::Equal, tag, SLOT_SHARED_INT_MAP_BORROWED);
-    let tree_object = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_OBJECT);
-    let tree_borrowed = builder
-        .ins()
-        .icmp_imm_s(IntCC::Equal, tag, SLOT_TREE_BORROWED);
+    let [
+        object,
+        borrowed,
+        int_object,
+        int_borrowed,
+        shared_int_object,
+        shared_int_borrowed,
+        int_map_object,
+        int_map_borrowed,
+        shared_int_map_object,
+        shared_int_map_borrowed,
+        tree_object,
+        tree_borrowed,
+    ] = emit_tags_equal(
+        builder,
+        tag,
+        [
+            SLOT_OBJECT,
+            SLOT_BORROWED,
+            SLOT_INT_LIST_OBJECT,
+            SLOT_INT_LIST_BORROWED,
+            SLOT_SHARED_INT_LIST_OBJECT,
+            SLOT_SHARED_INT_LIST_BORROWED,
+            SLOT_INT_MAP_OBJECT,
+            SLOT_INT_MAP_BORROWED,
+            SLOT_SHARED_INT_MAP_OBJECT,
+            SLOT_SHARED_INT_MAP_BORROWED,
+            SLOT_TREE_OBJECT,
+            SLOT_TREE_BORROWED,
+        ],
+    );
     let object = builder.ins().bor(object, int_object);
     let object = builder.ins().bor(object, shared_int_object);
     let object = builder.ins().bor(object, int_map_object);
@@ -242,7 +237,12 @@ fn emit_read_path(
         pc,
         &[dst, src, key],
         context.helpers.map_read,
-        &[dst as i64, src as i64, key as i64, option.0 as i64],
+        &[
+            i64::from(dst),
+            i64::from(src),
+            i64::from(key),
+            i64::from(option.0),
+        ],
     );
     Ok(())
 }

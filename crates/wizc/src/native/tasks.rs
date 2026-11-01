@@ -124,16 +124,13 @@ impl NativeScalarTask {
             state: NativeTaskState::Cancelled,
             materialized: None,
         };
-        let index = match arena_ref.free.pop() {
-            Some(index) => {
-                arena_ref.entries[index] = Some(entry);
-                index
-            }
-            None => {
-                let index = arena_ref.entries.len();
-                arena_ref.entries.push(Some(entry));
-                index
-            }
+        let index = if let Some(index) = arena_ref.free.pop() {
+            arena_ref.entries[index] = Some(entry);
+            index
+        } else {
+            let index = arena_ref.entries.len();
+            arena_ref.entries.push(Some(entry));
+            index
         };
         drop(arena_ref);
         Self {

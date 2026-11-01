@@ -162,7 +162,7 @@ fn transfer(body: &Body, program: &Program, pc: usize, input: &[u64]) -> Vec<u64
         Op::Assign(dst, local_operand!(src, OperandMode::Copy))
         | Op::Load(dst, local_operand!(src, OperandMode::Copy | OperandMode::Borrow))
         | Op::Store(local_place!(dst), local_operand!(src, OperandMode::Copy)) => {
-            state[dst as usize] = input[src as usize]
+            state[dst as usize] = input[src as usize];
         }
         Op::Assign(dst, local_operand!(src, OperandMode::Move))
         | Op::Load(dst, local_operand!(src, OperandMode::Move))

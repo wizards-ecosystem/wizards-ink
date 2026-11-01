@@ -132,9 +132,8 @@ pub(super) fn direct_tree_read_only(program: &Program, direct_bodies: &[bool]) -
                 Op::Call(_, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), _, _, _) => program
                     .call_body(body, pc, callee)
                     .is_none_or(|target| !read_only[target.0 as usize]),
-                Op::Call(..) => true,
+                Op::Call(..) | Op::Spawn(..) => true,
                 Op::CallDefault(_, body) => !read_only[body.0 as usize],
-                Op::Spawn(..) => true,
                 _ => false,
             }
         })
@@ -241,68 +240,64 @@ pub(super) fn op_is_native(
         return false;
     }
     let local = |reg: Reg| !body.cells.contains(&reg);
-    plain_op_is_native(op, program)
-        || match op {
-            Op::Cleanup(dst, plan) => {
-                local(dst)
-                    && program.cleanups[plan as usize].vacancies.is_empty()
-                    && program.cleanups[plan as usize]
-                        .entries
-                        .iter()
-                        .all(|drop| local(drop.slot))
-            }
-            Op::Load(..) => load_is_native(op, body, kinds, program),
-            Op::Store(
-                local_place!(dst),
-                local_operand!(_, OperandMode::Copy | OperandMode::Move),
-            ) => local(dst),
-            Op::CheckPlace(Root::Local(root), path) => {
-                local(root)
-                    && (path_is_empty(program, path)
-                        || list_index(program, path).is_some_and(local))
-            }
-            Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => {
-                local(dst)
-                    && local(src)
-                    && (list_index(program, path).is_some_and(local)
-                        || (map_key(program, path).is_some_and(local)
-                            && map_read_option(body, pc, dst).is_some()))
-            }
-            Op::WritePath(local_place!(root, path), local_operand!(value, OperandMode::Move)) => {
-                local(root)
-                    && local(value)
-                    && (list_index(program, path).is_some_and(local)
-                        || map_key(program, path).is_some_and(local))
-            }
-            Op::List(dst, _, 0) => local(dst),
-            Op::Closure(dst, closure, captures) => {
-                local(dst)
-                    && scalar_closure_plan(body, kinds, pc, closure, captures, program).is_some()
-            }
-            Op::Spawn(dst, src) | Op::IterLen(dst, src) => local(dst) && local(src),
-            Op::IterElem(dst, local_operand!(src, OperandMode::Copy), index) => {
-                local(dst) && local(src) && local(index)
-            }
-            Op::VariantRef(dst, id, variant) => {
-                local(dst) && program.enum_variant_arity(id, variant) == Some(0)
-            }
-            Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
-                local(dst) && window_is_local(body, start, count)
-            }
-            Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
-                local(dst)
-                    && window_is_local(body, start, count)
-                    && program
-                        .call_body(body, pc, callee)
-                        .is_some_and(|target| direct_bodies[target.0 as usize])
-            }
-            Op::Call(_, Callee::Builtin(_), _, _, _) => {
-                builtin_call_is_native(op, body, kinds, program)
-            }
-            Op::IsVariant(dst, src, _, _) => local(dst) && local(src),
-            Op::Return(reg) => direct_body || kinds.get(reg as usize).is_some_and(Option::is_some),
-            _ => false,
+    if plain_op_is_native(op, program) {
+        return true;
+    }
+    match op {
+        Op::Cleanup(dst, plan) => {
+            let plan = &program.cleanups[plan as usize];
+            local(dst)
+                && plan.vacancies.is_empty()
+                && plan.entries.iter().all(|drop| local(drop.slot))
         }
+        Op::Load(..) => load_is_native(op, body, kinds, program),
+        Op::Store(local_place!(dst), local_operand!(_, OperandMode::Copy | OperandMode::Move))
+        | Op::List(dst, _, 0) => local(dst),
+        Op::CheckPlace(Root::Local(root), path) => {
+            local(root)
+                && (path_is_empty(program, path) || list_index(program, path).is_some_and(local))
+        }
+        Op::ReadPath(dst, local_operand!(src, path, OperandMode::Copy)) => {
+            local(dst)
+                && local(src)
+                && (list_index(program, path).is_some_and(local)
+                    || (map_key(program, path).is_some_and(local)
+                        && map_read_option(body, pc, dst).is_some()))
+        }
+        Op::WritePath(local_place!(root, path), local_operand!(value, OperandMode::Move)) => {
+            local(root)
+                && local(value)
+                && (list_index(program, path).is_some_and(local)
+                    || map_key(program, path).is_some_and(local))
+        }
+        Op::Closure(dst, closure, captures) => {
+            local(dst) && scalar_closure_plan(body, kinds, pc, closure, captures, program).is_some()
+        }
+        Op::Spawn(dst, src) | Op::IterLen(dst, src) | Op::IsVariant(dst, src, _, _) => {
+            local(dst) && local(src)
+        }
+        Op::IterElem(dst, local_operand!(src, OperandMode::Copy), index) => {
+            local(dst) && local(src) && local(index)
+        }
+        Op::VariantRef(dst, id, variant) => {
+            local(dst) && program.enum_variant_arity(id, variant) == Some(0)
+        }
+        Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
+            local(dst) && window_is_local(body, start, count)
+        }
+        Op::Call(dst, callee @ (Callee::Fn(_) | Callee::Dictionary(_)), start, count, 0) => {
+            local(dst)
+                && window_is_local(body, start, count)
+                && program
+                    .call_body(body, pc, callee)
+                    .is_some_and(|target| direct_bodies[target.0 as usize])
+        }
+        Op::Call(_, Callee::Builtin(_), _, _, _) => {
+            builtin_call_is_native(op, body, kinds, program)
+        }
+        Op::Return(reg) => direct_body || kinds.get(reg as usize).is_some_and(Option::is_some),
+        _ => false,
+    }
 }
 
 pub(super) fn native_capture_preloads(body: &Body) -> Option<Vec<(Reg, usize)>> {
@@ -479,7 +474,7 @@ fn terminal_tail(body: &Body, pc: usize) -> bool {
             Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
                 if src == message =>
             {
-                message = dst
+                message = dst;
             }
             _ => return false,
         }

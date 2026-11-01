@@ -138,6 +138,8 @@ impl NativeState {
         tree_schema_tags: Rc<[Vec<u8>]>,
         tree_field_pool: &Rc<RefCell<TreeFieldPool>>,
     ) -> Self {
+        let schemas = tree_schemas.as_ptr();
+        let schema_len = tree_schemas.len() as u64;
         let mut state = Self {
             root_body: body,
             body,
@@ -148,7 +150,7 @@ impl NativeState {
             register_pool: Vec::new(),
             task_arena: None,
             tree_arena: TreeArena {
-                schemas: Rc::clone(&tree_schemas),
+                schemas: tree_schemas,
                 schema_tags: tree_schema_tags,
                 storage: Rc::new(RefCell::new(TreeStorage::new(tree_field_pool))),
             },
@@ -156,8 +158,8 @@ impl NativeState {
                 fields: std::ptr::null_mut(),
                 field_len: 0,
                 field_capacity: 0,
-                schemas: tree_schemas.as_ptr(),
-                schema_len: tree_schemas.len() as u64,
+                schemas,
+                schema_len,
                 enabled: u64::from(!crate::interp::heap::tracking()),
             },
             registers: vec![
@@ -394,16 +396,13 @@ impl NativeState {
             return (value.handle, SLOT_TREE_OBJECT);
         }
         let tag = object.slot_tag();
-        let handle = match self.free_objects.pop() {
-            Some(handle) => {
-                self.objects[handle] = Some(object);
-                handle
-            }
-            None => {
-                let handle = self.objects.len();
-                self.objects.push(Some(object));
-                handle
-            }
+        let handle = if let Some(handle) = self.free_objects.pop() {
+            self.objects[handle] = Some(object);
+            handle
+        } else {
+            let handle = self.objects.len();
+            self.objects.push(Some(object));
+            handle
         };
         let mut view = self.objects[handle]
             .as_mut()
@@ -416,7 +415,7 @@ impl NativeState {
             self.views.push(Box::new(view));
         }
         let value = if view_tag(tag) {
-            self.views[handle].as_mut() as *mut NativeView as usize as i64
+            std::ptr::from_mut::<NativeView>(self.views[handle].as_mut()) as usize as i64
         } else {
             handle as i64
         };
@@ -707,7 +706,7 @@ impl NativeState {
     ) {
         let owned_tag = owned[usize::from(!unique)];
         let borrowed_tag = borrowed[usize::from(!unique)];
-        let view = self.views[handle].as_mut() as *mut NativeView as usize as i64;
+        let view = std::ptr::from_mut::<NativeView>(self.views[handle].as_mut()) as usize as i64;
         let retag = |registers: &mut [i64]| {
             for slot in registers.as_chunks_mut::<2>().0.iter_mut() {
                 if slot[0] != view {
@@ -776,9 +775,7 @@ impl NativeState {
             return Some(TreeField::aggregate(handle));
         }
         let aggregate = match self.take_native_object(reg)? {
-            NativeObject::Packed(value) => {
-                TreeAggregate::import_packed(self.tree_arena.clone(), value)?
-            }
+            NativeObject::Packed(value) => TreeAggregate::import_packed(&self.tree_arena, &value)?,
             NativeObject::Tree(value) => {
                 TreeAggregate::import_tree(self.tree_arena.clone(), value)?
             }

@@ -472,20 +472,7 @@ fn guarded_summary(
             },
         )
         .collect::<Vec<_>>();
-    conditions.retain(|condition| {
-        condition.expected
-            || !matches!(
-                &condition.predicate,
-                DirectPredicate::Variant { param, id, variant }
-                    if positive_variants.iter().any(
-                        |(positive_param, positive_id, positive_variant)| {
-                            param == positive_param
-                                && id == positive_id
-                                && variant != positive_variant
-                        }
-                    )
-            )
-    });
+    conditions.retain(|condition| condition.expected || !implied_by(condition, &positive_variants));
     let summary = DirectGuardedReturn {
         conditions,
         path_conditions,
@@ -494,19 +481,10 @@ fn guarded_summary(
     let safe_negative_variants = summary.conditions.iter().all(|condition| {
         condition.expected
             || !matches!(condition.predicate, DirectPredicate::Variant { .. })
-            || summary.conditions.iter().any(|positive| {
-                positive.expected
-                    && matches!(
-                        (&condition.predicate, &positive.predicate),
-                        (
-                            DirectPredicate::Variant { param, .. },
-                            DirectPredicate::Variant {
-                                param: positive,
-                                ..
-                            }
-                        ) if param == positive
-                    )
-            })
+            || summary
+                .conditions
+                .iter()
+                .any(|positive| positive.expected && same_variant_param(condition, positive))
     });
     safe_negative_variants.then_some(summary)
 }
@@ -601,6 +579,27 @@ fn scalar_shuffle(
         && !body.cells.contains(&dst)
         && !body.cells.contains(&src)
         && scalar_kind_at(body, program, kinds, pc, src).is_some()
+}
+
+fn implied_by(condition: &DirectCondition, positive_variants: &[(u32, EnumId, u32)]) -> bool {
+    let DirectPredicate::Variant { param, id, variant } = &condition.predicate else {
+        return false;
+    };
+    positive_variants
+        .iter()
+        .any(|(positive_param, positive_id, positive_variant)| {
+            param == positive_param && id == positive_id && variant != positive_variant
+        })
+}
+
+fn same_variant_param(condition: &DirectCondition, other: &DirectCondition) -> bool {
+    matches!(
+        (&condition.predicate, &other.predicate),
+        (
+            DirectPredicate::Variant { param, .. },
+            DirectPredicate::Variant { param: other, .. }
+        ) if param == other
+    )
 }
 
 fn scalar_eq(left: DirectAbstract, right: DirectAbstract) -> Option<DirectPredicate> {

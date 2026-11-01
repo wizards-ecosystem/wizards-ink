@@ -54,27 +54,9 @@ impl NativeRegisters {
             let value_var = builder.declare_var(types::I64);
             let tag_var = builder.declare_var(types::I64);
             let (value, tag) = match (&direct_entry, &mut arguments) {
-                (Some(entry), Some(arguments)) => match entry.kinds.get(reg as usize) {
-                    Some(kind) => {
-                        let value = arguments.next().expect("a direct argument per parameter");
-                        let tag = match kind {
-                            DirectParameterKind::Scalar(kind) => {
-                                builder.ins().iconst(types::I64, kind.tag())
-                            }
-                            DirectParameterKind::Tree => {
-                                builder.ins().iconst(types::I64, SLOT_TREE_OBJECT)
-                            }
-                            DirectParameterKind::Tagged => {
-                                arguments.next().expect("a tagged direct argument")
-                            }
-                        };
-                        (value, tag)
-                    }
-                    None => (
-                        builder.ins().iconst(types::I64, 0),
-                        builder.ins().iconst(types::I64, SLOT_UNINIT),
-                    ),
-                },
+                (Some(entry), Some(arguments)) => {
+                    initial_direct_register(builder, entry.kinds.get(reg as usize), arguments)
+                }
                 _ => (
                     builder.ins().load(
                         types::I64,
@@ -133,7 +115,7 @@ impl NativeRegisters {
         self.spill_fuel(builder, exit);
         let pc_value = builder.ins().iconst(types::I32, pc as i64);
         store_exit(builder, exit, EXIT_PC, pc_value);
-        let status = builder.ins().iconst(types::I32, STATUS_HANDOFF as i64);
+        let status = builder.ins().iconst(types::I32, i64::from(STATUS_HANDOFF));
         store_exit(builder, exit, EXIT_STATUS, status);
         self.return_control(builder);
         builder.switch_to_block(continued);
@@ -247,7 +229,7 @@ impl NativeRegisters {
     }
 
     pub(super) fn store_trap_body(&self, builder: &mut FunctionBuilder<'_>, exit: Value) {
-        let body = builder.ins().iconst(types::I32, self.body_id.0 as i64);
+        let body = builder.ins().iconst(types::I32, i64::from(self.body_id.0));
         store_exit(builder, exit, EXIT_TRAP_BODY, body);
     }
 
@@ -325,18 +307,25 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
                     .map(|drop| drop.slot),
             )
             .collect(),
-        Op::Int(dst, _) | Op::Float(dst, _) | Op::Bool(dst, _) | Op::Unit(dst) => vec![dst],
-        unary!(dst, src) => vec![dst, src],
-        Op::Release(reg) => vec![reg],
-        Op::List(dst, _, 0) => vec![dst],
+        Op::Int(reg, _)
+        | Op::Float(reg, _)
+        | Op::Bool(reg, _)
+        | Op::Unit(reg)
+        | Op::List(reg, _, 0)
+        | Op::VariantRef(reg, _, _)
+        | Op::Release(reg)
+        | Op::JumpIfFalse(reg, _)
+        | Op::JumpIfTrue(reg, _)
+        | Op::IncrementInt(reg, _)
+        | Op::Return(reg) => vec![reg],
+        unary!(dst, src)
+        | Op::Spawn(dst, src)
+        | Op::IterLen(dst, src)
+        | Op::IsVariant(dst, src, _, _) => vec![dst, src],
         Op::Closure(dst, _, captures) => std::iter::once(dst)
             .chain(closure_snapshot_regs(program, captures))
             .collect(),
-        Op::Spawn(dst, src) => vec![dst, src],
-        Op::IterLen(dst, src) => vec![dst, src],
         Op::IterElem(dst, local_operand!(src, OperandMode::Copy), at) => vec![dst, src, at],
-        Op::VariantRef(dst, _, _) => vec![dst],
-        Op::IsVariant(dst, src, _, _) => vec![dst, src],
         Op::AddInt(dst, a, b)
         | Op::SubInt(dst, a, b)
         | Op::MulInt(dst, a, b)
@@ -353,21 +342,16 @@ pub(super) fn native_regs(op: Op, program: &Program) -> Vec<Reg> {
         | Op::Le(dst, a, b)
         | Op::Gt(dst, a, b)
         | Op::Ge(dst, a, b) => vec![dst, a, b],
-        Op::Jump(_) => Vec::new(),
-        Op::JumpIfFalse(reg, _)
-        | Op::JumpIfTrue(reg, _)
-        | Op::IncrementInt(reg, _)
-        | Op::Return(reg) => vec![reg],
         Op::JumpIfIntGe(value, limit, _) => vec![value, limit],
         _ => Vec::new(),
     }
 }
 
-pub(super) fn is_builtin(program: &Program, id: BuiltinId, kind: &Builtin) -> bool {
+pub(super) fn is_builtin(program: &Program, id: BuiltinId, kind: Builtin) -> bool {
     program
         .builtins
         .get(id.0 as usize)
-        .map(|builtin| &builtin.kind)
+        .map(|builtin| builtin.kind)
         == Some(kind)
 }
 
@@ -483,27 +467,45 @@ pub(super) fn abnormal_cleanup_publication(
     Ok(publication)
 }
 
+fn initial_direct_register(
+    builder: &mut FunctionBuilder<'_>,
+    kind: Option<&DirectParameterKind>,
+    arguments: &mut std::iter::Copied<std::slice::Iter<'_, Value>>,
+) -> (Value, Value) {
+    let Some(kind) = kind else {
+        return (
+            builder.ins().iconst(types::I64, 0),
+            builder.ins().iconst(types::I64, SLOT_UNINIT),
+        );
+    };
+    let value = arguments.next().expect("a direct argument per parameter");
+    let tag = match kind {
+        DirectParameterKind::Scalar(kind) => builder.ins().iconst(types::I64, kind.tag()),
+        DirectParameterKind::Tree => builder.ins().iconst(types::I64, SLOT_TREE_OBJECT),
+        DirectParameterKind::Tagged => arguments.next().expect("a tagged direct argument"),
+    };
+    (value, tag)
+}
+
 fn place_op_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
         Op::Load(dst, local_operand!(src, path, _)) if path != 0 => std::iter::once(dst)
             .chain(std::iter::once(src))
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
-        Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
-            vec![dst, src]
-        }
-        Op::Load(
+        Op::Assign(dst, local_operand!(src, OperandMode::Copy | OperandMode::Move))
+        | Op::Load(
             dst,
             local_operand!(
                 src,
                 OperandMode::Copy | OperandMode::Borrow | OperandMode::Move
             ),
-        ) => vec![dst, src],
-        Op::Load(dst, operand!(Root::Capture(_), 0, OperandMode::Copy)) => vec![dst],
-        Op::Store(
+        )
+        | Op::Store(
             local_place!(dst),
             local_operand!(src, OperandMode::Copy | OperandMode::Move),
         ) => vec![dst, src],
+        Op::Load(dst, operand!(Root::Capture(_), 0, OperandMode::Copy)) => vec![dst],
         Op::CheckPlace(Root::Local(root), path) => std::iter::once(root)
             .chain(path_regs(program, path).into_iter().flatten())
             .collect(),
@@ -523,14 +525,11 @@ fn place_op_regs(op: Op, program: &Program) -> Vec<Reg> {
 
 fn call_regs(op: Op, program: &Program) -> Vec<Reg> {
     match op {
-        Op::Call(dst, Callee::Struct(_), start, count, 0) => {
-            std::iter::once(dst).chain(start..start + count).collect()
-        }
-        Op::Call(dst, Callee::Variant(_, _), start, count, 0) => {
+        Op::Call(dst, Callee::Struct(_) | Callee::Variant(_, _), start, count, 0) => {
             std::iter::once(dst).chain(start..start + count).collect()
         }
         Op::Call(dst, Callee::Builtin(id), start, 2, writebacks)
-            if is_builtin(program, id, &Builtin::ListPush) =>
+            if is_builtin(program, id, Builtin::ListPush) =>
         {
             std::iter::once(dst)
                 .chain(start.checked_add(1))
@@ -552,8 +551,9 @@ fn closure_snapshot_regs(program: &Program, captures: u32) -> impl Iterator<Item
         .into_iter()
         .flatten()
         .filter_map(|source| match source {
-            CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Copy))
-            | CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Move)) => Some(*reg),
+            CaptureSrc::Snapshot(local_operand!(reg, OperandMode::Copy | OperandMode::Move)) => {
+                Some(*reg)
+            }
             _ => None,
         })
 }
@@ -589,13 +589,13 @@ fn assignment_owns(body: &Body, op: Op, dst: Reg, input: &[bool]) -> bool {
         | binary!(_, _, _)
         | unary!(_, _)
         | Op::IncrementInt(..)
-        | Op::IterLen(..) => false,
+        | Op::IterLen(..)
+        | Op::Load(_, operand!(_, 0, OperandMode::Borrow)) => false,
         Op::Assign(_, local_operand!(src, OperandMode::Copy | OperandMode::Move))
         | Op::Load(_, local_operand!(src, OperandMode::Copy | OperandMode::Move))
         | Op::Store(_, local_operand!(src, OperandMode::Copy | OperandMode::Move)) => {
             input[src as usize]
         }
-        Op::Load(_, operand!(_, 0, OperandMode::Borrow)) => false,
         _ => !body.scalar[dst as usize],
     }
 }
@@ -604,8 +604,13 @@ fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) 
     match op {
         Op::Assign(_, local_operand!(src, OperandMode::Move))
         | Op::Load(_, local_operand!(src, OperandMode::Move))
-        | Op::Store(_, local_operand!(src, OperandMode::Move)) => state[src as usize] = false,
-        Op::Release(reg) => state[reg as usize] = false,
+        | Op::Store(_, local_operand!(src, OperandMode::Move))
+        | Op::Release(src)
+        | Op::Spawn(_, src)
+        | Op::Some(_, local_operand!(src, OperandMode::Move))
+        | Op::WritePath(Place { root: _, path: _ }, local_operand!(src, OperandMode::Move)) => {
+            state[src as usize] = false;
+        }
         Op::List(_, start, count) | Op::Tuple(_, start, count) => {
             for reg in start..start + count {
                 state[reg as usize] = false;
@@ -623,15 +628,8 @@ fn release_consumed(body: &Body, program: &Program, op: Op, state: &mut [bool]) 
                 }
             }
         }
-        Op::Spawn(_, src) => state[src as usize] = false,
-        Op::Some(_, local_operand!(src, OperandMode::Move)) => {
-            state[src as usize] = false;
+        Op::Call(_, Callee::Builtin(id), _, 1, 0) if is_builtin(program, id, Builtin::TaskJoin) => {
         }
-        Op::WritePath(Place { root: _, path: _ }, local_operand!(src, OperandMode::Move)) => {
-            state[src as usize] = false
-        }
-        Op::Call(_, Callee::Builtin(id), _, 1, 0)
-            if is_builtin(program, id, &Builtin::TaskJoin) => {}
         Op::Call(_, _, start, count, writebacks) => {
             for reg in start..start + count {
                 state[reg as usize] = false;
