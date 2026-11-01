@@ -10,8 +10,8 @@ use super::replies::{
     prepare_modern_tool_response, publish_modern_tool_error, reply_modern, write_error,
 };
 use super::{
-    CLOSE_WORKSPACE, Incoming, MODERN_PROTOCOL, TOOL_LIST_TTL_MS, Workspaces, has_cursor,
-    tool_invocation, tools, valid_id,
+    CLOSE_WORKSPACE, Incoming, MAX_WORKSPACES, MODERN_PROTOCOL, TOOL_LIST_TTL_MS, Workspaces,
+    has_cursor, tool_invocation, tools, valid_id,
 };
 
 const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
@@ -27,15 +27,14 @@ pub(super) enum ModernMetadataError {
 pub(super) fn dispatch_modern(
     profile: CompilerProfile,
     out: &mut dyn Write,
-    incoming: Incoming<'_>,
+    id: Value,
+    method: &str,
+    params: Option<&serde_json::Map<String, Value>>,
     workspaces: &mut Workspaces,
 ) -> std::io::Result<()> {
-    let Some(id) = incoming.id else {
-        return Ok(());
-    };
-    match incoming.method {
-        "server/discover" => reply_modern(out, Some(id), discover_result()),
-        "tools/list" if has_cursor(incoming.params) => write_error(
+    match method {
+        "server/discover" => reply_modern(out, id, discover_result()),
+        "tools/list" if has_cursor(params) => write_error(
             out,
             id,
             INVALID_PARAMS,
@@ -43,20 +42,15 @@ pub(super) fn dispatch_modern(
         ),
         "tools/list" => reply_modern(
             out,
-            Some(id),
+            id,
             json!({
                 "tools": tools(true),
                 "ttlMs": TOOL_LIST_TTL_MS,
                 "cacheScope": "public",
             }),
         ),
-        "tools/call" => dispatch_modern_tool_call(profile, out, id, incoming.params, workspaces),
-        _ => write_error(
-            out,
-            id,
-            METHOD_NOT_FOUND,
-            format!("no method `{}`", incoming.method),
-        ),
+        "tools/call" => dispatch_modern_tool_call(profile, out, id, params, workspaces),
+        _ => write_error(out, id, METHOD_NOT_FOUND, format!("no method `{method}`")),
     }
 }
 
@@ -80,8 +74,8 @@ pub(super) fn is_modern_attempt(incoming: &Incoming<'_>) -> bool {
     .any(|name| meta.contains_key(*name))
 }
 
-pub(super) fn has_modern_protocol_field(incoming: &Incoming<'_>) -> bool {
-    meta_field(incoming.params)
+pub(super) fn has_modern_protocol_field(params: Option<&serde_json::Map<String, Value>>) -> bool {
+    meta_field(params)
         .and_then(Value::as_object)
         .is_some_and(|meta| meta.contains_key(PROTOCOL_VERSION_KEY))
 }
@@ -150,10 +144,11 @@ fn discover_result() -> Value {
     json!({
         "supportedVersions": [MODERN_PROTOCOL],
         "capabilities": { "tools": { "listChanged": false } },
-        "instructions": "Call `open` to create an explicit workspace, pass its \
-                         `workspace` handle to every program query, and call \
-                         `closeWorkspace` when finished. Up to 32 workspaces may be \
-                         open in one compiler process.",
+        "instructions": format!(
+            "Call `open` to create an explicit workspace, pass its `workspace` handle to every \
+             program query, and call `closeWorkspace` when finished. Up to {MAX_WORKSPACES} \
+             workspaces may be open in one compiler process."
+        ),
         "ttlMs": TOOL_LIST_TTL_MS,
         "cacheScope": "public",
     })

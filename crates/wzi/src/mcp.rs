@@ -11,9 +11,13 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use wizc::compiler_control::{CompilerError, CompilerProfile, CompilerRequest};
 
-use crate::compiler::{checked_sum, request_capacity, request_size, scalar_retirement_work};
+use crate::compiler::{
+    admit_scalar_collection_owner, admit_scalar_owner, checked_sum, request_capacity, request_size,
+    scalar_retirement_work,
+};
 use crate::queries::{
-    ParamRule, ParamType, QUERIES, Query, QueryAnswer, QueryError, Service, request_error,
+    ParamRule, ParamType, QUERIES, Query, QueryAnswer, QueryError, Service, prepare_query_answer,
+    request_error,
 };
 use crate::wire::{
     INVALID_PARAMS, INVALID_REQUEST, Line, MAX_MESSAGE_BYTES, METHOD_NOT_FOUND, NOT_INITIALIZED,
@@ -34,8 +38,10 @@ const LEGACY_PROTOCOL: &str = "2025-11-25";
 const TOOL_LIST_TTL_MS: u64 = 3_600_000;
 const MAX_WORKSPACES: usize = 32;
 const CLOSE_WORKSPACE: &str = "closeWorkspace";
+const WORKSPACE_KEY: &str = "workspace";
+const HANDLE_BYTES: usize = 35;
 
-const LEGACY_PROTOCOLS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const LEGACY_PROTOCOLS: &[&str] = &[LEGACY_PROTOCOL, "2025-06-18", "2025-03-26", "2024-11-05"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
@@ -57,7 +63,7 @@ struct Incoming<'method> {
     params: Option<&'method serde_json::Map<String, Value>>,
 }
 
-struct Session {
+struct Connection {
     profile: CompilerProfile,
     phase: Phase,
     era: WireEra,
@@ -65,7 +71,7 @@ struct Session {
     workspaces: Workspaces,
 }
 
-impl Session {
+impl Connection {
     fn new(profile: CompilerProfile, workspaces: Workspaces) -> Self {
         Self {
             profile,
@@ -76,7 +82,7 @@ impl Session {
         }
     }
 
-    fn handle(&mut self, out: &mut dyn Write, incoming: Incoming<'_>) -> std::io::Result<()> {
+    fn answer(&mut self, out: &mut dyn Write, incoming: Incoming<'_>) -> std::io::Result<()> {
         if incoming.method == "notifications/cancelled" {
             return write_request_error(
                 out,
@@ -122,16 +128,17 @@ impl Session {
         out: &mut dyn Write,
         incoming: Incoming<'_>,
     ) -> std::io::Result<()> {
-        let Some(id) = incoming.id.clone() else {
+        let Incoming { id, method, params } = incoming;
+        let Some(id) = id else {
             return Ok(());
         };
-        match validate_modern_metadata(incoming.params) {
+        match validate_modern_metadata(params) {
             Ok(()) => {
                 self.era = WireEra::Modern;
-                dispatch_modern(self.profile, out, incoming, &mut self.workspaces)
+                dispatch_modern(self.profile, out, id, method, params, &mut self.workspaces)
             }
             Err(ModernMetadataError::Invalid(message)) => {
-                if has_modern_protocol_field(&incoming) {
+                if has_modern_protocol_field(params) {
                     self.era = WireEra::Modern;
                 }
                 write_error(out, id, INVALID_PARAMS, message)
@@ -249,7 +256,7 @@ impl Workspaces {
             let mut bytes = [0_u8; 16];
             fill(&mut bytes)?;
             let handle = encode_handle(request, bytes)?;
-            if self.handle_is_unique(request, &handle)? {
+            if self.is_unused_handle(request, &handle)? {
                 return Ok(handle);
             }
         }
@@ -277,14 +284,14 @@ impl Workspaces {
         }
     }
 
-    fn handle_is_unique(
+    fn is_unused_handle(
         &self,
         request: &CompilerRequest,
         handle: &str,
     ) -> Result<bool, CompilerError> {
         for workspace in &self.open {
             request.work(1)?;
-            request.lookup(35)?;
+            request.lookup(HANDLE_BYTES as u64)?;
             if workspace.handle == handle {
                 return Ok(false);
             }
@@ -311,9 +318,9 @@ impl Workspaces {
                 format_args!("`closeWorkspace` accepts only `workspace`"),
             ));
         }
-        request.lookup(9)?;
+        request.lookup(WORKSPACE_KEY.len() as u64)?;
         let handle = arguments
-            .get("workspace")
+            .get(WORKSPACE_KEY)
             .and_then(Value::as_str)
             .ok_or_else(|| {
                 request_error(
@@ -325,7 +332,7 @@ impl Workspaces {
         let shifted = request_size(request, self.open.len() - index)?;
         let retirement = workspace_retirement_work(request, &self.open[index])?;
         request.work(checked_sum(request, shifted, retirement)?)?;
-        let response = crate::queries::prepare_query_answer(request, QueryAnswer::Closed, prepare)?;
+        let response = prepare_query_answer(request, QueryAnswer::Closed, prepare)?;
         request.try_publish()?;
         self.open.remove(index);
         Ok(response)
@@ -345,9 +352,9 @@ impl Workspaces {
                 format_args!("`{name}` parameters must be an object"),
             )
         })?;
-        request.lookup(9)?;
+        request.lookup(WORKSPACE_KEY.len() as u64)?;
         let handle = object
-            .get("workspace")
+            .get(WORKSPACE_KEY)
             .and_then(Value::as_str)
             .ok_or_else(|| {
                 request_error(request, format_args!("`{name}` needs a string `workspace`"))
@@ -510,13 +517,13 @@ fn prepare_opened_workspace<'request, R>(
     let mut copied_capacity = 0;
     for file in files {
         if copied.is_empty() {
-            crate::compiler::admit_scalar_collection_owner(request)?;
+            admit_scalar_collection_owner(request)?;
         }
-        crate::compiler::admit_scalar_owner(request)?;
+        admit_scalar_owner(request)?;
         let file = request.copy_temporary_text(file)?;
         request.push_vec(&mut copied, &mut copied_capacity, file)?;
     }
-    crate::queries::prepare_query_answer(
+    prepare_query_answer(
         request,
         QueryAnswer::Files {
             files: copied,
@@ -530,14 +537,14 @@ fn encode_handle(request: &CompilerRequest, bytes: [u8; 16]) -> Result<String, C
     const HEX: &[u8; 16] = b"0123456789abcdef";
 
     request.work(3)?;
-    let mut encoded = [b'0'; 35];
+    let mut encoded = [b'0'; HANDLE_BYTES];
     encoded[..3].copy_from_slice(b"ws_");
     for (index, byte) in bytes.into_iter().enumerate() {
         request.work(1)?;
         encoded[3 + index * 2] = HEX[usize::from(byte >> 4)];
         encoded[4 + index * 2] = HEX[usize::from(byte & 0x0f)];
     }
-    request.work(35)?;
+    request.work(HANDLE_BYTES as u64)?;
     let encoded =
         std::str::from_utf8(&encoded).map_err(|_| request.fail(CompilerError::AllocationFailed))?;
     request.copy_text(encoded)
@@ -562,7 +569,7 @@ fn run_with_limits(
     out: &mut dyn Write,
     message_limit: usize,
 ) -> std::io::Result<()> {
-    let mut session = Session::new(profile, workspaces);
+    let mut connection = Connection::new(profile, workspaces);
     loop {
         let line = match crate::wire::read_line_with_limit(input, message_limit)? {
             Line::Bytes(line) => line,
@@ -600,7 +607,7 @@ fn run_with_limits(
                 continue;
             }
         };
-        session.handle(out, incoming)?;
+        connection.answer(out, incoming)?;
     }
 }
 

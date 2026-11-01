@@ -98,11 +98,11 @@ struct PrettyJson<'value, T: ?Sized>(&'value T);
 impl<T: serde::Serialize + ?Sized> fmt::Display for PrettyJson<'_, T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut writer = Utf8FormatWriter::new(formatter);
-        let result = self
+        let serialized = self
             .0
             .serialize(&mut serde_json::Serializer::pretty(&mut writer))
             .map_err(|_| fmt::Error);
-        result.and_then(|()| writer.finish())
+        serialized.and_then(|()| writer.finish())
     }
 }
 
@@ -200,7 +200,7 @@ pub(super) fn publish_legacy_tool_error(
         id,
         error,
         |error| prepare_legacy_tool_error(request, id, error),
-        reply_legacy,
+        |out, id, result| reply_legacy(out, Some(id), result),
     )
 }
 
@@ -283,14 +283,7 @@ pub(super) fn reply_legacy(
     )
 }
 
-pub(super) fn reply_modern(
-    out: &mut dyn Write,
-    id: Option<Value>,
-    result: Value,
-) -> std::io::Result<()> {
-    let Some(id) = id else {
-        return Ok(());
-    };
+pub(super) fn reply_modern(out: &mut dyn Write, id: Value, result: Value) -> std::io::Result<()> {
     write_line(out, &modern_payload(&id, result)?)
 }
 
@@ -372,12 +365,12 @@ fn publish_tool_error(
     id: &Value,
     error: QueryError,
     prepare: impl FnOnce(&QueryError) -> Result<String, QueryError>,
-    reply: fn(&mut dyn Write, Option<Value>, Value) -> std::io::Result<()>,
+    reply: fn(&mut dyn Write, Value, Value) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let prepared = publish_when_prepared(request, prepare_query_error(request, error, prepare));
     match prepared {
         Ok(payload) => write_line(out, &payload),
-        Err(refusal) => reply(out, Some(id.clone()), tool_error(&refusal)),
+        Err(refusal) => reply(out, id.clone(), tool_error(&refusal)),
     }
 }
 
