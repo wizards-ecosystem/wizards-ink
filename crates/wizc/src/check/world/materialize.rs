@@ -146,6 +146,18 @@ pub(in crate::check::world) fn signature<M: Producer>(
     })
 }
 
+pub(in crate::check::world) fn push<M: Producer>(
+    meter: &M,
+    output: &mut Vec<BuiltinSig>,
+    capacity: &mut u64,
+    sig: BuiltinSig,
+) -> Result<(), M::Error> {
+    meter.work(1)?;
+    meter.grow(output, capacity, 1)?;
+    output.push(sig);
+    Ok(())
+}
+
 pub(in crate::check::world) fn record<M: Producer, T>(
     meter: &M,
     make: impl FnOnce() -> Result<T, M::Error>,

@@ -460,8 +460,13 @@ pub(super) fn is_std_builtin(kind: Builtin) -> bool {
             | Builtin::FsExists
             | Builtin::FsListDir
             | Builtin::EnvArgs
+            | Builtin::EnvVar
             | Builtin::IoReadLine
             | Builtin::IoEprint
+            | Builtin::TimeNowMs
+            | Builtin::TimeSleepMs
+            | Builtin::RandomInt
+            | Builtin::RandomFloat
     )
 }
 

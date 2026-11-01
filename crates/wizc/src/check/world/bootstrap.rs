@@ -49,6 +49,15 @@ use super::resources::ResourceShapes;
 use super::storage::{ModuleStorage, WorldStorage};
 use super::{BuiltinSig, ModuleInfo, TypeDef, ValueDef, World};
 
+const RANGE: StructId = StructId(0);
+const CAPS: StructId = StructId(1);
+const UTF8_ERROR: StructId = StructId(2);
+const OPTION: EnumId = EnumId(0);
+const RESULT: EnumId = EnumId(1);
+const PARSE_ERROR: EnumId = EnumId(2);
+const FS_ERROR: EnumId = EnumId(3);
+const DESC: EnumId = EnumId(4);
+
 const PRELUDE_BUILTINS: &[&str] = &[
     "print",
     "List",
@@ -335,14 +344,14 @@ fn build<M: WorldProducer>(meter: &M) -> Result<World, M::Error> {
         prelude_fns: dictionary(meter)?,
         prelude_module: None,
         json_module: None,
-        range: StructId(0),
-        caps: StructId(1),
-        utf8_error: StructId(2),
-        option: EnumId(0),
-        result: EnumId(1),
-        parse_error: EnumId(2),
-        fs_error: EnumId(3),
-        desc: EnumId(4),
+        range: RANGE,
+        caps: CAPS,
+        utf8_error: UTF8_ERROR,
+        option: OPTION,
+        result: RESULT,
+        parse_error: PARSE_ERROR,
+        fs_error: FS_ERROR,
+        desc: DESC,
         resource_shapes: ResourceShapes::empty(meter)?,
         trait_tables: traits::TableCache::unsettled(meter)?,
         storage,
@@ -392,11 +401,11 @@ fn prelude_values<M: Producer>(
         }
     }
     for (name, id, variant) in [
-        ("Some", EnumId(0), 0),
-        ("None", EnumId(0), 1),
-        ("Ok", EnumId(1), 0),
-        ("Err", EnumId(1), 1),
-        ("Desc", EnumId(4), 0),
+        ("Some", OPTION, 0),
+        ("None", OPTION, 1),
+        ("Ok", RESULT, 0),
+        ("Err", RESULT, 1),
+        ("Desc", DESC, 0),
     ] {
         meter.work(1)?;
         storage
@@ -429,7 +438,7 @@ fn modules<M: Producer>(
                 B::FsExists,
                 B::FsListDir,
             ],
-            &[("Error", TypeDef::Enum(EnumId(3)))],
+            &[("Error", TypeDef::Enum(FS_ERROR))],
         )?,
         module(meter, builtins, "env", &[B::EnvArgs, B::EnvVar], &[])?,
         module(meter, builtins, "io", &[B::IoReadLine, B::IoEprint], &[])?,

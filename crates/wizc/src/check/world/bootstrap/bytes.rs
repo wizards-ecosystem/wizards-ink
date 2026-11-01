@@ -1,10 +1,14 @@
 use crate::bytes::{ENCODED, Operation, orders};
-use crate::check::types::{EnumId, StructId, Ty};
+use crate::check::types::Ty;
 use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
 use crate::numeric::{IntKind, Target};
 
-use crate::check::world::materialize::{WorldProducer, leaf, nominal, signature, tuple, unary};
+use crate::check::world::materialize::{
+    WorldProducer, leaf, nominal, push, signature, tuple, unary,
+};
+
+use super::{OPTION, RESULT, UTF8_ERROR};
 
 /// `Bytes`: construction, `Byte` access, encoded numbers and checked UTF-8 ([ADR-0134]).
 pub(super) fn append<M: WorldProducer>(
@@ -13,19 +17,79 @@ pub(super) fn append<M: WorldProducer>(
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
     use Builtin as B;
-    let option = EnumId(0);
-    let result = EnumId(1);
-    let utf8_error = StructId(2);
     let bytes = || leaf(meter, || Ty::Bytes);
     let byte = || leaf(meter, || Ty::Fixed(IntKind::U8));
-    append_sequence![meter, &mut *output, &mut *capacity; signature(meter, "Bytes", 0, sequence![meter; ], bytes()?, B::BytesNew)?,
-signature(meter, "len", 0, sequence![meter; bytes()?], leaf(meter, || Ty::Int)?, B::BytesLen)?,
-signature(meter, "get", 0, sequence![meter; bytes()?, leaf(meter, || Ty::Int)?], nominal(meter, option, sequence![meter; byte()?], Ty::Enum)?, B::BytesGet)?,
-signature(meter, "push", 0, sequence![meter; bytes()?, byte()?], tuple(meter, sequence![meter; ])?, B::BytesPush)?,
-signature(meter, "concat", 0, sequence![meter; bytes()?, bytes()?], bytes()?, B::BytesConcat)?,
-signature(meter, "to_bytes", 0, sequence![meter; unary(meter, byte()?, Ty::List)?], bytes()?, B::ListToBytes)?,
-signature(meter, "encode_utf8", 0, sequence![meter; leaf(meter, || Ty::Str)?], bytes()?, B::StrEncodeUtf8)?,
-signature(meter, "decode_utf8", 0, sequence![meter; bytes()?], nominal(meter, result, sequence![meter; leaf(meter, || Ty::Str)?, nominal(meter, utf8_error, sequence![meter; ], Ty::Struct)?], Ty::Enum)?, B::BytesDecodeUtf8)?];
+    append_sequence![
+        meter,
+        &mut *output,
+        &mut *capacity;
+        signature(meter, "Bytes", 0, sequence![meter; ], bytes()?, B::BytesNew)?,
+        signature(
+            meter,
+            "len",
+            0,
+            sequence![meter; bytes()?],
+            leaf(meter, || Ty::Int)?,
+            B::BytesLen
+        )?,
+        signature(
+            meter,
+            "get",
+            0,
+            sequence![meter; bytes()?, leaf(meter, || Ty::Int)?],
+            nominal(meter, OPTION, sequence![meter; byte()?], Ty::Enum)?,
+            B::BytesGet
+        )?,
+        signature(
+            meter,
+            "push",
+            0,
+            sequence![meter; bytes()?, byte()?],
+            tuple(meter, sequence![meter; ])?,
+            B::BytesPush
+        )?,
+        signature(
+            meter,
+            "concat",
+            0,
+            sequence![meter; bytes()?, bytes()?],
+            bytes()?,
+            B::BytesConcat
+        )?,
+        signature(
+            meter,
+            "to_bytes",
+            0,
+            sequence![meter; unary(meter, byte()?, Ty::List)?],
+            bytes()?,
+            B::ListToBytes
+        )?,
+        signature(
+            meter,
+            "encode_utf8",
+            0,
+            sequence![meter; leaf(meter, || Ty::Str)?],
+            bytes()?,
+            B::StrEncodeUtf8
+        )?,
+        signature(
+            meter,
+            "decode_utf8",
+            0,
+            sequence![meter; bytes()?],
+            nominal(
+                meter,
+                RESULT,
+                sequence![
+                    meter;
+                    leaf(meter, || Ty::Str)?,
+                    nominal(meter, UTF8_ERROR, sequence![meter; ], Ty::Struct)?
+                ],
+                Ty::Enum
+            )?,
+            B::BytesDecodeUtf8
+        )?
+    ];
 
     for target in ENCODED {
         let value = || {
@@ -45,7 +109,7 @@ signature(meter, "decode_utf8", 0, sequence![meter; bytes()?], nominal(meter, re
                         name,
                         0,
                         sequence![meter; bytes()?, leaf(meter, || Ty::Int)?],
-                        nominal(meter, option, sequence![meter; value()?], Ty::Enum)?,
+                        nominal(meter, OPTION, sequence![meter; value()?], Ty::Enum)?,
                         kind,
                     )?,
                     Operation::Write => signature(
@@ -65,9 +129,7 @@ signature(meter, "decode_utf8", 0, sequence![meter; bytes()?], nominal(meter, re
                         kind,
                     )?,
                 };
-                meter.work(1)?;
-                meter.grow(output, capacity, 1)?;
-                output.push(sig);
+                push(meter, output, capacity, sig)?;
             }
         }
     }

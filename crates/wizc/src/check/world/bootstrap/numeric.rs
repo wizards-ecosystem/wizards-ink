@@ -1,10 +1,12 @@
+use crate::check::types::Ty;
 use crate::check::types::materialize::Producer;
-use crate::check::types::{EnumId, Ty};
 use crate::check::world::BuiltinSig;
 use crate::check::world::builtins::Builtin;
 use crate::numeric::{Family, FloatKind, IntKind, IntOp, Target};
 
-use crate::check::world::materialize::{WorldProducer, leaf, nominal, signature, vector};
+use crate::check::world::materialize::{WorldProducer, leaf, nominal, push, signature, vector};
+
+use super::OPTION;
 
 /// The fixed-width and raw IEEE surface: one signature per domain, so the argument selects the overload ([ADR-0134]).
 pub(super) fn append<M: WorldProducer>(
@@ -58,7 +60,6 @@ fn integer_operations<M: WorldProducer>(
     capacity: &mut u64,
 ) -> Result<(), M::Error> {
     use Builtin as B;
-    let option = EnumId(0);
     for kind in IntKind::ALL {
         let value = Target::Int(kind);
         let count = Target::Int(IntKind::I64);
@@ -83,7 +84,7 @@ fn integer_operations<M: WorldProducer>(
                     _ => types(meter, &[value, value])?,
                 };
                 let return_type = match family {
-                    Family::Checked => nominal(meter, option, types(meter, &[value])?, Ty::Enum)?,
+                    Family::Checked => nominal(meter, OPTION, types(meter, &[value])?, Ty::Enum)?,
                     Family::Wrapping | Family::Saturating => ty(meter, value)?,
                 };
                 let sig = signature(
@@ -180,7 +181,7 @@ fn checked_conversion<M: WorldProducer>(
     to: Target,
 ) -> Result<(), M::Error> {
     let kind = Builtin::Convert { to, checked: true };
-    let return_type = nominal(meter, EnumId(0), types(meter, &[to])?, Ty::Enum)?;
+    let return_type = nominal(meter, OPTION, types(meter, &[to])?, Ty::Enum)?;
     let sig = signature(meter, name, 0, types(meter, &[from])?, return_type, kind)?;
     push(meter, output, capacity, sig)
 }
@@ -202,16 +203,4 @@ fn ty<M: Producer>(meter: &M, target: Target) -> Result<Ty, M::Error> {
         Target::Float => Ty::Float,
         Target::Raw(kind) => Ty::Raw(kind),
     })
-}
-
-fn push<M: Producer>(
-    meter: &M,
-    output: &mut Vec<BuiltinSig>,
-    capacity: &mut u64,
-    sig: BuiltinSig,
-) -> Result<(), M::Error> {
-    meter.work(1)?;
-    meter.grow(output, capacity, 1)?;
-    output.push(sig);
-    Ok(())
 }
