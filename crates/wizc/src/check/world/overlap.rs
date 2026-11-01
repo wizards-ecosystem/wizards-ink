@@ -74,7 +74,7 @@ impl World {
         earlier: &FnInfo,
         later: &FnInfo,
     ) -> Result<(), M::Error> {
-        // Two functions one block names alike are reported as earlier duplicate implementation.
+        // Two functions one block names alike are reported as a duplicate implementation.
         if earlier.conformance.is_some() && earlier.conformance == later.conformance {
             return Ok(());
         }
@@ -102,7 +102,7 @@ impl World {
                 &[
                     "`",
                     &later.name,
-                    "` already takes earlier first parameter this one could also match",
+                    "` already takes a first parameter this one could also match",
                 ],
             )?
         };
@@ -112,7 +112,7 @@ impl World {
             "duplicate-name",
             later.name_span,
             format_args!("{why}"),
-            format_args!("two functions share earlier name only when no single argument fits both"),
+            format_args!("two functions share a name only when no single argument fits both"),
             Applicability::MaybeIncorrect,
             earlier.name_span,
             format_args!("{other}"),
@@ -130,7 +130,7 @@ impl World {
         else {
             return materialize::text(
                 meter,
-                "this one: earlier name carries several functions only when earlier first parameter tells them apart",
+                "this one: a name carries several functions only when a first parameter tells them apart",
             );
         };
         let mine = meter.type_text(
@@ -185,7 +185,7 @@ pub(super) fn overlaps_with<M: Producer>(
     while !pending.is_empty() {
         meter.work(1)?;
         meter.poll()?;
-        let (left, right) = pending.pop().expect("left pending overlap pair");
+        let (left, right) = pending.pop().expect("a pending overlap pair");
         let (left_side, left) = settle(meter, left, &bound)?;
         let (right_side, right) = settle(meter, right, &bound)?;
         match (left, right) {

@@ -34,6 +34,8 @@ ROOT = Path(__file__).resolve().parent.parent
 TESTS = (
     "interp::heap::",
     "interp::value::tests::list_window_laws_ignore_hidden_storage_and_handle_aliasing",
+    "check::types::unifier::tests::"
+    "controlled_unification_preserves_left_to_right_parent_mismatch_and_probe_isolation",
     "native::continuation::",
     "native::helpers::tests::",
     "native::tests::",

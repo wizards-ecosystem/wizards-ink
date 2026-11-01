@@ -779,15 +779,50 @@ fn sweep_stops<S>(
     }
 }
 
-fn checked_codes(source: &str) -> Vec<&'static str> {
+fn checked_diagnostics(source: &str) -> Vec<Diagnostic> {
     let lowered = crate::lower::lower(source).unwrap();
     assert_eq!(lowered.diagnostics, vec![]);
     let checked = crate::check::check_program(&[("main".to_owned(), &lowered.module)], 0).unwrap();
     checked
         .module_tables()
         .iter()
-        .flat_map(|tables| tables.diagnostics.iter().map(|diagnostic| diagnostic.code))
+        .flat_map(|tables| tables.diagnostics.iter().cloned())
         .collect()
+}
+
+fn checked_codes(source: &str) -> Vec<&'static str> {
+    checked_diagnostics(source)
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect()
+}
+
+#[test]
+fn an_overload_clash_says_which_first_parameter_collides() {
+    for (source, message, label) in [
+        (
+            "fn f(x: Int) {}\nfn f(y: Int) {}\n",
+            "`f` already takes a first parameter this one could also match",
+            "this one takes Int too",
+        ),
+        (
+            "fn f() {}\nfn f() {}\n",
+            "`f` is already defined, and takes no parameters",
+            "this one: a name carries several functions only when a first parameter tells them apart",
+        ),
+    ] {
+        let diagnostics = checked_diagnostics(source);
+        let clash = diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.code == "duplicate-name")
+            .expect("a duplicate-name diagnostic");
+        assert_eq!(clash.message, message);
+        assert_eq!(
+            clash.fixits[0].message,
+            "two functions share a name only when no single argument fits both"
+        );
+        assert_eq!(clash.labels[0].message, label);
+    }
 }
 
 #[test]
