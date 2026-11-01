@@ -340,13 +340,13 @@ impl Session {
             .with_positions(file, |positions| positions.utf16_offset(line, column))
     }
 
-    /// The reverse of [Session::offset_of].
+    /// The reverse of [`Session::offset_of`].
     pub fn at(&self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
         self.view()
             .with_positions(file, |positions| positions.scalar_at(offset))
     }
 
-    /// The reverse of [Session::offset_of_utf16].
+    /// The reverse of [`Session::offset_of_utf16`].
     pub fn at_utf16(&self, file: &str, offset: u32) -> Result<Option<At>, CompilerError> {
         self.view().at_utf16(file, offset)
     }

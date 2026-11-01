@@ -373,71 +373,6 @@ fn difference<T>(
     Ok(output)
 }
 
-fn selected_declaration(
-    meter: &CompilerControl,
-    view: ProgramView<'_>,
-    module: usize,
-    offset: u32,
-) -> Result<Option<usize>, CompilerError> {
-    let mut selected = None;
-    for (index, info) in view.checked.world.fns.iter().enumerate() {
-        meter.work(1)?;
-        if info.module.0 as usize != module + crate::check::world::STD_MODULES
-            || info.conformance.is_some()
-            || !matches!(info.site, ast::ItemId::Item(_))
-            || offset < info.name_span.start
-            || offset >= info.name_span.end
-        {
-            continue;
-        }
-        if selected.is_some() {
-            selected = None;
-            break;
-        }
-        selected = Some(index);
-    }
-    Ok(selected)
-}
-
-fn transition_declaration(
-    view: ProgramView<'_>,
-    request: &CompilerRequest,
-    module: usize,
-    index: usize,
-) -> Result<TransitionDeclaration, CompilerError> {
-    let meter = request.control();
-    projection::Projection::run_view(view, request, |projection| {
-        let info = &view.checked.world.fns[index];
-        let summary = &view.checked.effects.fns[index];
-        admit_aggregate_owner(meter)?;
-        Ok(TransitionDeclaration {
-            module: copy_owned_text(meter, &view.modules[module].name)?,
-            name: copy_owned_text(meter, &info.name)?,
-            is_pub: info.public,
-            declared_at: projection.locate(module, info.name_span)?,
-            callable: projection.function_facts(FnId(index as u32))?,
-            ground: atoms(request, view, &summary.ground)?,
-            effective_bound: atoms(
-                request,
-                view,
-                if info.uses_span.is_some() {
-                    &info.declared_effects
-                } else {
-                    &summary.ground
-                },
-            )?,
-            forwarding_positions: copy_positions(request, summary.params.iter().copied())?,
-            cleanup_positions: copy_positions(request, summary.cleanup_params.iter().copied())?,
-            nonescaping_positions: copy_positions(
-                request,
-                info.params.iter().enumerate().filter_map(|(index, param)| {
-                    (matches!(param.ty, Ty::Fn(..)) && param.nonescaping).then_some(index as u32)
-                }),
-            )?,
-        })
-    })
-}
-
 fn analyze_transition(
     request: &CompilerRequest,
     source_pair: TransitionSourcePair,
@@ -515,6 +450,213 @@ fn analyze_transition(
     }))
 }
 
+fn selected_declaration(
+    meter: &CompilerControl,
+    view: ProgramView<'_>,
+    module: usize,
+    offset: u32,
+) -> Result<Option<usize>, CompilerError> {
+    let mut selected = None;
+    for (index, info) in view.checked.world.fns.iter().enumerate() {
+        meter.work(1)?;
+        if info.module.0 as usize != module + crate::check::world::STD_MODULES
+            || info.conformance.is_some()
+            || !matches!(info.site, ast::ItemId::Item(_))
+            || offset < info.name_span.start
+            || offset >= info.name_span.end
+        {
+            continue;
+        }
+        if selected.is_some() {
+            selected = None;
+            break;
+        }
+        selected = Some(index);
+    }
+    Ok(selected)
+}
+
+fn transition_declaration(
+    view: ProgramView<'_>,
+    request: &CompilerRequest,
+    module: usize,
+    index: usize,
+) -> Result<TransitionDeclaration, CompilerError> {
+    let meter = request.control();
+    projection::Projection::run_view(view, request, |projection| {
+        let info = &view.checked.world.fns[index];
+        let summary = &view.checked.effects.fns[index];
+        admit_aggregate_owner(meter)?;
+        Ok(TransitionDeclaration {
+            module: copy_owned_text(meter, &view.modules[module].name)?,
+            name: copy_owned_text(meter, &info.name)?,
+            is_pub: info.public,
+            declared_at: projection.locate(module, info.name_span)?,
+            callable: projection.function_facts(FnId(index as u32))?,
+            ground: atoms(request, view, &summary.ground)?,
+            effective_bound: atoms(
+                request,
+                view,
+                if info.uses_span.is_some() {
+                    &info.declared_effects
+                } else {
+                    &summary.ground
+                },
+            )?,
+            forwarding_positions: copy_positions(request, summary.params.iter().copied())?,
+            cleanup_positions: copy_positions(request, summary.cleanup_params.iter().copied())?,
+            nonescaping_positions: copy_positions(
+                request,
+                info.params.iter().enumerate().filter_map(|(index, param)| {
+                    (matches!(param.ty, Ty::Fn(..)) && param.nonescaping).then_some(index as u32)
+                }),
+            )?,
+        })
+    })
+}
+
+fn old_and_new<'declaration, T>(
+    selected: Option<(
+        &'declaration TransitionDeclaration,
+        &'declaration TransitionDeclaration,
+    )>,
+    rows: impl Fn(&'declaration TransitionDeclaration) -> &'declaration [T],
+) -> (&'declaration [T], &'declaration [T]) {
+    selected.map_or((&[], &[]), |(old, new)| (rows(old), rows(new)))
+}
+
+fn authority_delta(
+    request: &CompilerRequest,
+    before: &[NominalAuthority],
+    after: &[NominalAuthority],
+    complete: bool,
+) -> Result<AuthorityDelta, CompilerError> {
+    let meter = request.control();
+    let added = difference(
+        request,
+        after,
+        before,
+        |left, right| nominal_eq(meter, left, right),
+        |row| copy_atom(request, row),
+    )?;
+    let removed = difference(
+        request,
+        before,
+        after,
+        |left, right| nominal_eq(meter, left, right),
+        |row| copy_atom(request, row),
+    )?;
+    let change = if complete {
+        match (added.is_empty(), removed.is_empty()) {
+            (true, true) => AuthorityChange::Unchanged,
+            (false, true) => AuthorityChange::Increased,
+            (true, false) => AuthorityChange::Decreased,
+            (false, false) => AuthorityChange::Mixed,
+        }
+    } else {
+        AuthorityChange::Incomplete
+    };
+    admit_aggregate_owner(meter)?;
+    Ok(AuthorityDelta {
+        complete,
+        change,
+        added,
+        removed,
+    })
+}
+
+fn ceiling_delta(bound: AuthorityDelta) -> CeilingDelta {
+    CeilingDelta {
+        complete: bound.complete,
+        change: match bound.change {
+            AuthorityChange::Unchanged => CeilingChange::Unchanged,
+            AuthorityChange::Increased => CeilingChange::Widened,
+            AuthorityChange::Decreased => CeilingChange::Narrowed,
+            AuthorityChange::Mixed => CeilingChange::Mixed,
+            AuthorityChange::Incomplete => CeilingChange::Incomplete,
+        },
+        added: bound.added,
+        removed: bound.removed,
+    }
+}
+
+fn position_delta(
+    request: &CompilerRequest,
+    before: &[u32],
+    after: &[u32],
+    complete: bool,
+) -> Result<PositionDelta, CompilerError> {
+    let equal = |a: &u32, b: &u32| Ok(a == b);
+    let copy = |row: &u32| Ok(*row);
+    let added = difference(request, after, before, equal, copy)?;
+    let removed = difference(request, before, after, equal, copy)?;
+    admit_aggregate_owner(request.control())?;
+    Ok(PositionDelta {
+        complete,
+        added,
+        removed,
+    })
+}
+
+fn behavior_delta(
+    request: &CompilerRequest,
+    old: &[String],
+    new: &[String],
+    complete: bool,
+) -> Result<TextDelta, CompilerError> {
+    let meter = request.control();
+    let added = difference(
+        request,
+        new,
+        old,
+        |left, right| text_eq(meter, left, right),
+        |row| copy_owned_text(meter, row),
+    )?;
+    let removed = difference(
+        request,
+        old,
+        new,
+        |left, right| text_eq(meter, left, right),
+        |row| copy_owned_text(meter, row),
+    )?;
+    admit_aggregate_owner(meter)?;
+    Ok(TextDelta {
+        complete,
+        added,
+        removed,
+    })
+}
+
+fn provenance_delta(
+    request: &CompilerRequest,
+    old: &[CaptureOrigin],
+    new: &[CaptureOrigin],
+    complete: bool,
+) -> Result<OriginDelta, CompilerError> {
+    let meter = request.control();
+    let origin_eq = |left: &CaptureOrigin, right: &CaptureOrigin| {
+        Ok(text_eq(meter, &left.module, &right.module)?
+            && text_eq(meter, &left.effect, &right.effect)?
+            && text_eq(meter, &left.provenance, &right.provenance)?)
+    };
+    let origin_copy = |row: &CaptureOrigin| {
+        admit_aggregate_owner(meter)?;
+        Ok(CaptureOrigin {
+            module: copy_owned_text(meter, &row.module)?,
+            effect: copy_owned_text(meter, &row.effect)?,
+            provenance: copy_owned_text(meter, &row.provenance)?,
+        })
+    };
+    let added = difference(request, new, old, origin_eq, origin_copy)?;
+    let removed = difference(request, old, new, origin_eq, origin_copy)?;
+    admit_aggregate_owner(meter)?;
+    Ok(OriginDelta {
+        complete,
+        added,
+        removed,
+    })
+}
+
 fn public_compatibility_of(
     selected: Option<(&TransitionDeclaration, &TransitionDeclaration)>,
     complete: bool,
@@ -529,6 +671,28 @@ fn public_compatibility_of(
     } else {
         PublicCompatibility::Compatible
     }
+}
+
+fn written_clause_changed(
+    meter: &CompilerControl,
+    selected: Option<(&TransitionDeclaration, &TransitionDeclaration)>,
+) -> Result<bool, CompilerError> {
+    let mut written_changed = false;
+    if let Some((old, new)) = selected {
+        written_changed = old.callable.declared.is_some() != new.callable.declared.is_some();
+        if let Some((old, new)) = old
+            .callable
+            .declared
+            .as_ref()
+            .zip(new.callable.declared.as_ref())
+        {
+            written_changed |= old.len() != new.len();
+            for (old, new) in old.iter().zip(new) {
+                written_changed |= !text_eq(meter, old, new)?;
+            }
+        }
+    }
+    Ok(written_changed)
 }
 
 fn delta_changed<T>(added: &[T], removed: &[T]) -> bool {
@@ -634,168 +798,31 @@ fn copy_positions(
     Ok(output)
 }
 
-fn old_and_new<'declaration, T>(
-    selected: Option<(
-        &'declaration TransitionDeclaration,
-        &'declaration TransitionDeclaration,
-    )>,
-    rows: impl Fn(&'declaration TransitionDeclaration) -> &'declaration [T],
-) -> (&'declaration [T], &'declaration [T]) {
-    selected.map_or((&[], &[]), |(old, new)| (rows(old), rows(new)))
-}
-
-fn authority_delta(
-    request: &CompilerRequest,
-    before: &[NominalAuthority],
-    after: &[NominalAuthority],
-    complete: bool,
-) -> Result<AuthorityDelta, CompilerError> {
-    let meter = request.control();
-    let added = difference(
-        request,
-        after,
-        before,
-        |left, right| nominal_eq(meter, left, right),
-        |row| copy_atom(request, row),
-    )?;
-    let removed = difference(
-        request,
-        before,
-        after,
-        |left, right| nominal_eq(meter, left, right),
-        |row| copy_atom(request, row),
-    )?;
-    let change = if !complete {
-        AuthorityChange::Incomplete
-    } else {
-        match (added.is_empty(), removed.is_empty()) {
-            (true, true) => AuthorityChange::Unchanged,
-            (false, true) => AuthorityChange::Increased,
-            (true, false) => AuthorityChange::Decreased,
-            (false, false) => AuthorityChange::Mixed,
-        }
-    };
-    admit_aggregate_owner(meter)?;
-    Ok(AuthorityDelta {
-        complete,
-        change,
-        added,
-        removed,
-    })
-}
-
-fn ceiling_delta(bound: AuthorityDelta) -> CeilingDelta {
-    CeilingDelta {
-        complete: bound.complete,
-        change: match bound.change {
-            AuthorityChange::Unchanged => CeilingChange::Unchanged,
-            AuthorityChange::Increased => CeilingChange::Widened,
-            AuthorityChange::Decreased => CeilingChange::Narrowed,
-            AuthorityChange::Mixed => CeilingChange::Mixed,
-            AuthorityChange::Incomplete => CeilingChange::Incomplete,
-        },
-        added: bound.added,
-        removed: bound.removed,
-    }
-}
-
-fn position_delta(
-    request: &CompilerRequest,
-    before: &[u32],
-    after: &[u32],
-    complete: bool,
-) -> Result<PositionDelta, CompilerError> {
-    let equal = |a: &u32, b: &u32| Ok(a == b);
-    let copy = |row: &u32| Ok(*row);
-    let added = difference(request, after, before, equal, copy)?;
-    let removed = difference(request, before, after, equal, copy)?;
-    admit_aggregate_owner(request.control())?;
-    Ok(PositionDelta {
-        complete,
-        added,
-        removed,
-    })
-}
-
-fn behavior_delta(
-    request: &CompilerRequest,
-    old: &[String],
-    new: &[String],
-    complete: bool,
-) -> Result<TextDelta, CompilerError> {
-    let meter = request.control();
-    let added = difference(
-        request,
-        new,
-        old,
-        |left, right| text_eq(meter, left, right),
-        |row| copy_owned_text(meter, row),
-    )?;
-    let removed = difference(
-        request,
-        old,
-        new,
-        |left, right| text_eq(meter, left, right),
-        |row| copy_owned_text(meter, row),
-    )?;
-    admit_aggregate_owner(meter)?;
-    Ok(TextDelta {
-        complete,
-        added,
-        removed,
-    })
-}
-
-fn provenance_delta(
-    request: &CompilerRequest,
-    old: &[CaptureOrigin],
-    new: &[CaptureOrigin],
-    complete: bool,
-) -> Result<OriginDelta, CompilerError> {
-    let meter = request.control();
-    let origin_eq = |left: &CaptureOrigin, right: &CaptureOrigin| {
-        Ok(text_eq(meter, &left.module, &right.module)?
-            && text_eq(meter, &left.effect, &right.effect)?
-            && text_eq(meter, &left.provenance, &right.provenance)?)
-    };
-    let origin_copy = |row: &CaptureOrigin| {
-        admit_aggregate_owner(meter)?;
-        Ok(CaptureOrigin {
-            module: copy_owned_text(meter, &row.module)?,
-            effect: copy_owned_text(meter, &row.effect)?,
-            provenance: copy_owned_text(meter, &row.provenance)?,
-        })
-    };
-    let added = difference(request, new, old, origin_eq, origin_copy)?;
-    let removed = difference(request, old, new, origin_eq, origin_copy)?;
-    admit_aggregate_owner(meter)?;
-    Ok(OriginDelta {
-        complete,
-        added,
-        removed,
-    })
-}
-
-fn written_clause_changed(
-    meter: &CompilerControl,
-    selected: Option<(&TransitionDeclaration, &TransitionDeclaration)>,
+fn nominal_eq(
+    budget: &dyn Budget,
+    left: &NominalAuthority,
+    right: &NominalAuthority,
 ) -> Result<bool, CompilerError> {
-    let mut written_changed = false;
-    if let Some((old, new)) = selected {
-        written_changed = old.callable.declared.is_some() != new.callable.declared.is_some();
-        if let Some((old, new)) = old
-            .callable
-            .declared
-            .as_ref()
-            .zip(new.callable.declared.as_ref())
-        {
-            written_changed |= old.len() != new.len();
-            for (old, new) in old.iter().zip(new) {
-                written_changed |= !text_eq(meter, old, new)?;
-            }
-        }
-    }
-    Ok(written_changed)
+    Ok(text_eq(budget, &left.module, &right.module)?
+        && optional_text_eq(budget, left.file.as_deref(), right.file.as_deref())?
+        && text_eq(budget, &left.effect, &right.effect)?)
+}
+
+fn copy_atom(
+    request: &CompilerRequest,
+    row: &NominalAuthority,
+) -> Result<NominalAuthority, CompilerError> {
+    let meter = request.control();
+    admit_aggregate_owner(meter)?;
+    Ok(NominalAuthority {
+        module: copy_owned_text(meter, &row.module)?,
+        file: row
+            .file
+            .as_deref()
+            .map(|file| copy_owned_text(meter, file))
+            .transpose()?,
+        effect: copy_owned_text(meter, &row.effect)?,
+    })
 }
 
 fn push_value<T>(
@@ -827,33 +854,6 @@ fn optional_text_eq(
         (None, None) => Ok(true),
         _ => Ok(false),
     }
-}
-
-fn nominal_eq(
-    budget: &dyn Budget,
-    left: &NominalAuthority,
-    right: &NominalAuthority,
-) -> Result<bool, CompilerError> {
-    Ok(text_eq(budget, &left.module, &right.module)?
-        && optional_text_eq(budget, left.file.as_deref(), right.file.as_deref())?
-        && text_eq(budget, &left.effect, &right.effect)?)
-}
-
-fn copy_atom(
-    request: &CompilerRequest,
-    row: &NominalAuthority,
-) -> Result<NominalAuthority, CompilerError> {
-    let meter = request.control();
-    admit_aggregate_owner(meter)?;
-    Ok(NominalAuthority {
-        module: copy_owned_text(meter, &row.module)?,
-        file: row
-            .file
-            .as_deref()
-            .map(|file| copy_owned_text(meter, file))
-            .transpose()?,
-        effect: copy_owned_text(meter, &row.effect)?,
-    })
 }
 
 #[cfg(test)]

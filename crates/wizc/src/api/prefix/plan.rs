@@ -673,17 +673,16 @@ fn fill_slots(
             meter.work(u64_len(meter, expected.len())?)?;
             let literal = literal_for(slot, &expected);
             retire_owned_text(meter, expected)?;
-            let fill = match literal {
-                Some(literal) => Some(copy_owned_text(meter, literal)?),
-                None => {
-                    let Some((hole, ty)) = projection.written_hole(file, start + 1)? else {
-                        return Ok(Err(NO_SKELETON));
-                    };
-                    projection::retire_ty(meter, &ty)?;
-                    let fill = exact_fit(meter, &hole.fits);
-                    hole.retire_with_request(request)?;
-                    fill?
-                }
+            let fill = if let Some(literal) = literal {
+                Some(copy_owned_text(meter, literal)?)
+            } else {
+                let Some((hole, ty)) = projection.written_hole(file, start + 1)? else {
+                    return Ok(Err(NO_SKELETON));
+                };
+                projection::retire_ty(meter, &ty)?;
+                let fill = exact_fit(meter, &hole.fits);
+                hole.retire_with_request(request)?;
+                fill?
             };
             let Some(fill) = fill else {
                 return Ok(Err(NO_FILL));

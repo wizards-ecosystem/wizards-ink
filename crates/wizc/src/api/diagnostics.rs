@@ -304,7 +304,11 @@ fn same_diagnostic(
     Ok(true)
 }
 
-fn same_scalar<T: Eq>(budget: &dyn Budget, left: T, right: T) -> Result<bool, CompilerError> {
+fn same_scalar<T: Copy + Eq>(
+    budget: &dyn Budget,
+    left: T,
+    right: T,
+) -> Result<bool, CompilerError> {
     budget.work(1)?;
     Ok(left == right)
 }

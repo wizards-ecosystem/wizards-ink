@@ -99,13 +99,12 @@ impl Projection<'_, '_> {
             ValueDef::Fns(functions) if functions.len() == 1 => {
                 Some(self.function_facts(functions[0])?)
             }
-            ValueDef::Fns(_) => Some(self.empty_callable(true, None)?),
             ValueDef::Builtins(ids) if ids.len() == 1 => {
                 let facts = self.builtin_facts(ids[0])?;
                 effects = copy_selected_texts(meter, facts.inferred.iter().map(String::as_str))?;
                 Some(facts)
             }
-            ValueDef::Builtins(_) => Some(self.empty_callable(true, None)?),
+            ValueDef::Fns(_) | ValueDef::Builtins(_) => Some(self.empty_callable(true, None)?),
             ValueDef::Const(id) => {
                 let ty = self
                     .session
@@ -351,7 +350,7 @@ impl Projection<'_, '_> {
             }
         }
         meter.sort(u64_len(meter, variant_names.len())?, variant_key_bytes)?;
-        variant_names.sort();
+        variant_names.sort_unstable();
         let mut previous = None;
         for name in &variant_names {
             meter.work(1)?;

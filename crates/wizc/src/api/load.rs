@@ -293,38 +293,6 @@ impl Session {
         })
     }
 
-    fn push_candidate_files<E: From<CompilerError>>(
-        &self,
-        request: &CompilerRequest,
-        db: &Database,
-        changed: &mut impl FnMut(usize, &ModuleData) -> Result<Option<CandidateModule>, E>,
-        files: &mut Vec<ModuleFile>,
-        capacity: &mut u64,
-    ) -> Result<(), E> {
-        let meter = request.control();
-        for (index, module) in self.modules.iter().enumerate() {
-            meter.work(1)?;
-            let file = match changed(index, module)? {
-                Some(CandidateModule { name, path, source }) => {
-                    let file = project::module_input(
-                        request,
-                        db,
-                        &name,
-                        &path,
-                        source,
-                        module.is_standard(),
-                    )?;
-                    retire_owned_text(meter, name)?;
-                    retire_owned_text(meter, path)?;
-                    file
-                }
-                None => self.module_files[index],
-            };
-            request.push_vec(files, capacity, file)?;
-        }
-        Ok(())
-    }
-
     pub(super) fn assemble(
         request: &CompilerRequest,
         role: AnalysisRole,
@@ -385,6 +353,38 @@ impl Session {
         };
         let (modules, entry) = loaded?;
         Self::assemble_loaded_database(request, inputs, modules, entry, true)
+    }
+
+    fn push_candidate_files<E: From<CompilerError>>(
+        &self,
+        request: &CompilerRequest,
+        db: &Database,
+        changed: &mut impl FnMut(usize, &ModuleData) -> Result<Option<CandidateModule>, E>,
+        files: &mut Vec<ModuleFile>,
+        capacity: &mut u64,
+    ) -> Result<(), E> {
+        let meter = request.control();
+        for (index, module) in self.modules.iter().enumerate() {
+            meter.work(1)?;
+            let file = match changed(index, module)? {
+                Some(CandidateModule { name, path, source }) => {
+                    let file = project::module_input(
+                        request,
+                        db,
+                        &name,
+                        &path,
+                        source,
+                        module.is_standard(),
+                    )?;
+                    retire_owned_text(meter, name)?;
+                    retire_owned_text(meter, path)?;
+                    file
+                }
+                None => self.module_files[index],
+            };
+            request.push_vec(files, capacity, file)?;
+        }
+        Ok(())
     }
 
     fn assemble_database(

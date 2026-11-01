@@ -379,32 +379,6 @@ fn session_without_modules_retirement_work(
     session_fields_retirement_work(request, session, 1)
 }
 
-fn session_fields_retirement_work(
-    request: &CompilerRequest,
-    session: &Session,
-    mut work: u64,
-) -> Result<u64, CompilerError> {
-    work = add_work(request, work, scalar_retirement_work(request)?)?;
-    work = add_work(request, work, scalar_retirement_work(request)?)?;
-    work = add_work(
-        request,
-        work,
-        scalar_vec_retirement_work(request, &session.module_files)?,
-    )?;
-    work = add_work(
-        request,
-        work,
-        active_and_spare_retirement_work(request, session.versions.has_spare())?,
-    )?;
-    work = add_work(
-        request,
-        work,
-        scalar_vec_retirement_work(request, &session.revisions)?,
-    )?;
-    work = add_work(request, work, scalar_retirement_work(request)?)?;
-    add_work(request, work, role_retirement_work(request)?)
-}
-
 /// The larger of what a commit retires (a module input, the modules, the tables, a revision) and
 /// what a dropped candidate retires (those and its index).
 fn edited_publication_work(
@@ -474,9 +448,43 @@ fn module_vec_retirement_work(
     Ok(work)
 }
 
+fn session_fields_retirement_work(
+    request: &CompilerRequest,
+    session: &Session,
+    mut work: u64,
+) -> Result<u64, CompilerError> {
+    work = add_work(request, work, scalar_retirement_work(request)?)?;
+    work = add_work(request, work, scalar_retirement_work(request)?)?;
+    work = add_work(
+        request,
+        work,
+        scalar_vec_retirement_work(request, &session.module_files)?,
+    )?;
+    work = add_work(
+        request,
+        work,
+        active_and_spare_retirement_work(request, session.versions.has_spare())?,
+    )?;
+    work = add_work(
+        request,
+        work,
+        scalar_vec_retirement_work(request, &session.revisions)?,
+    )?;
+    work = add_work(request, work, scalar_retirement_work(request)?)?;
+    add_work(request, work, role_retirement_work(request)?)
+}
+
 fn scalar_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
     request.work(1)?;
     Ok(1)
+}
+
+fn module_retirement_work(
+    request: &CompilerRequest,
+    _module: &ModuleData,
+) -> Result<u64, CompilerError> {
+    request.work(9)?;
+    Ok(9)
 }
 
 /// An active owner and an optional spare one, each one scalar.
@@ -493,14 +501,6 @@ fn active_and_spare_retirement_work(
 fn role_retirement_work(request: &CompilerRequest) -> Result<u64, CompilerError> {
     request.work(3)?;
     Ok(3)
-}
-
-fn module_retirement_work(
-    request: &CompilerRequest,
-    _module: &ModuleData,
-) -> Result<u64, CompilerError> {
-    request.work(9)?;
-    Ok(9)
 }
 
 fn option_handle_retirement_work(

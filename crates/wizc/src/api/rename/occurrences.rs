@@ -291,7 +291,7 @@ impl Session {
         occurrences: &mut Occurrences,
         interfaces: &mut Bucket<TypeId>,
     ) -> Result<(), CompilerError> {
-        self.collect_generic_declarations(budget, index, generics, occurrences)?;
+        collect_generic_declarations(budget, index, generics, occurrences)?;
         self.collect_bounds(budget, index, generics, occurrences, interfaces)
     }
 
@@ -668,26 +668,6 @@ impl Session {
             return Ok(Some(Identity::Module(target)));
         }
         self.imported_interface(budget, import)
-    }
-
-    fn collect_generic_declarations(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        generics: &[ast::GenericParam],
-        occurrences: &mut Occurrences,
-    ) -> Result<(), CompilerError> {
-        for generic in generics {
-            budget.work(1)?;
-            push_declaration(
-                budget,
-                occurrences,
-                Identity::Generic(index, generic.name.span),
-                index,
-                generic.name.span,
-            )?;
-        }
-        budget.poll()
     }
 
     fn collect_bounds(
@@ -1355,6 +1335,25 @@ fn push_reference(
         Role::Token,
         false,
     )
+}
+
+fn collect_generic_declarations(
+    budget: &dyn Budget,
+    index: usize,
+    generics: &[ast::GenericParam],
+    occurrences: &mut Occurrences,
+) -> Result<(), CompilerError> {
+    for generic in generics {
+        budget.work(1)?;
+        push_declaration(
+            budget,
+            occurrences,
+            Identity::Generic(index, generic.name.span),
+            index,
+            generic.name.span,
+        )?;
+    }
+    budget.poll()
 }
 
 fn terminal_name_span(expr: &ast::Expr) -> Option<Span> {

@@ -9,14 +9,15 @@ use crate::check::{CallTarget, NameRes, PatRes};
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, COLLECTION_ELEMENT_RETIREMENT_WORK, admit_aggregate_owner, admit_collection_growth,
-    append_owned_text, copy_owned_text, format_owned_text, push_prepaid, reserve_set,
-    retire_collection, text_eq, u64_len,
+    append_owned_text, copy_owned_text, format_owned_text, push_prepaid, reserve_set, text_eq,
+    u64_len,
 };
 use crate::span::Span;
 
 use super::texts::{append_temporary_text, fit_name, insert_text, retire_string_set};
 use super::{
-    Projection, pop_slot, push_slot, retire_hash_set_structure, retire_scalar_collection, retire_ty,
+    Projection, pop_slot, push_slot, retire_empty_collection, retire_hash_set_structure,
+    retire_scalar_collection, retire_ty,
 };
 
 impl Projection<'_, '_> {
@@ -64,33 +65,6 @@ impl Projection<'_, '_> {
             start,
             end,
         })
-    }
-
-    fn positions_slot(&mut self, index: usize) -> Result<usize, CompilerError> {
-        let meter = self.request.control();
-        for (slot, (module, _)) in self.positions.iter().enumerate() {
-            meter.work(1)?;
-            if *module == index {
-                return Ok(slot);
-            }
-        }
-        meter.work(1)?;
-        let source = self
-            .session
-            .modules
-            .get(index)
-            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
-            .source
-            .as_str();
-        let positions = Index::new(meter, source)?;
-        let slot = self.positions.len();
-        push_prepaid(
-            meter,
-            &mut self.positions,
-            &mut self.positions_capacity,
-            (index, positions),
-        )?;
-        Ok(slot)
     }
 
     pub(super) fn openable(
@@ -220,12 +194,7 @@ impl Projection<'_, '_> {
             }
             retire_scalar_collection(meter, &nested)?;
         }
-        retire_collection(
-            meter,
-            std::iter::empty::<()>(),
-            pending_capacity != 0,
-            |_, _| Ok(()),
-        )?;
+        retire_empty_collection(meter, pending_capacity)?;
         meter.poll()
     }
 
@@ -432,6 +401,33 @@ impl Projection<'_, '_> {
         Ok(result)
     }
 
+    fn positions_slot(&mut self, index: usize) -> Result<usize, CompilerError> {
+        let meter = self.request.control();
+        for (slot, (module, _)) in self.positions.iter().enumerate() {
+            meter.work(1)?;
+            if *module == index {
+                return Ok(slot);
+            }
+        }
+        meter.work(1)?;
+        let source = self
+            .session
+            .modules
+            .get(index)
+            .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?
+            .source
+            .as_str();
+        let positions = Index::new(meter, source)?;
+        let slot = self.positions.len();
+        push_prepaid(
+            meter,
+            &mut self.positions,
+            &mut self.positions_capacity,
+            (index, positions),
+        )?;
+        Ok(slot)
+    }
+
     fn referenced_types(&self, ty: &Ty) -> Result<Vec<StructId>, CompilerError> {
         let meter = self.meter();
         let mut output = Vec::new();
@@ -504,12 +500,7 @@ impl Projection<'_, '_> {
                 | Ty::Var(_) => {}
             }
         }
-        retire_collection(
-            meter,
-            std::iter::empty::<()>(),
-            pending_capacity != 0,
-            |_, _| Ok(()),
-        )?;
+        retire_empty_collection(meter, pending_capacity)?;
         retire_hash_set_structure(meter, seen_capacity, seen.len())?;
         meter.poll()?;
         Ok(output)
@@ -540,15 +531,14 @@ impl Projection<'_, '_> {
         let world = &self.session.checked.world;
         let module = world.module(module_id(index));
         meter.lookup(u64_len(meter, name.len())?)?;
-        let definition = match module.values.get(name) {
-            Some(definition) => definition,
-            None => {
-                meter.lookup(u64_len(meter, name.len())?)?;
-                let Some(definition) = world.prelude_values.get(name) else {
-                    return Ok(None);
-                };
-                definition
-            }
+        let definition = if let Some(definition) = module.values.get(name) {
+            definition
+        } else {
+            meter.lookup(u64_len(meter, name.len())?)?;
+            let Some(definition) = world.prelude_values.get(name) else {
+                return Ok(None);
+            };
+            definition
         };
         meter.work(1)?;
         let Some(id) = definition

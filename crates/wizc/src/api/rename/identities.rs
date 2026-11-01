@@ -56,17 +56,13 @@ impl Session {
                 .variant_labels(variant)
                 .get(field as usize)
                 .map(|name| (name.as_str(), NameClass::Snake)),
-            Identity::Generic(index, span) => Some((
+            Identity::Generic(index, span) | Identity::Interface(index, span) => Some((
                 span.text(&self.modules[index].source),
                 NameClass::UpperCamel,
             )),
             Identity::Binding(index, span) => {
                 Some((span.text(&self.modules[index].source), NameClass::Binder))
             }
-            Identity::Interface(index, span) => Some((
-                span.text(&self.modules[index].source),
-                NameClass::UpperCamel,
-            )),
             Identity::Requirement(interface, requirement) => world
                 .interface_info(interface)
                 .requirements
@@ -300,28 +296,6 @@ impl Session {
             .map(|(_, binding)| Identity::ImportBinding(index, binding.span)))
     }
 
-    fn bound_import(
-        &self,
-        budget: &dyn Budget,
-        index: usize,
-        name: &str,
-    ) -> Result<Option<(&ast::Import, &ast::Name)>, CompilerError> {
-        for item in self.modules[index].lowered.module.written_items() {
-            budget.work(1)?;
-            let ast::Item::Import(import) = item else {
-                continue;
-            };
-            let Some(binding) = import.bound_name() else {
-                continue;
-            };
-            if text_eq(budget, &binding.text, name)? {
-                return Ok(Some((import, binding)));
-            }
-        }
-        budget.poll()?;
-        Ok(None)
-    }
-
     pub(super) fn local_interface(
         &self,
         budget: &dyn Budget,
@@ -445,7 +419,7 @@ impl Session {
             &self.checked.world.module(module_id(budget, index)?).types,
             name,
         )
-        .map(|definition| definition.copied())
+        .map(Option::<&_>::copied)
     }
 
     pub(super) fn import_target(
@@ -459,7 +433,7 @@ impl Session {
             &self.checked.world.module(module_id(budget, index)?).imports,
             name,
         )
-        .map(|target| target.copied())
+        .map(Option::<&_>::copied)
     }
 
     pub(super) fn parameter_identity(
@@ -566,6 +540,28 @@ impl Session {
         }
         budget.poll()?;
         Ok(best.map(|(id, _)| id))
+    }
+
+    fn bound_import(
+        &self,
+        budget: &dyn Budget,
+        index: usize,
+        name: &str,
+    ) -> Result<Option<(&ast::Import, &ast::Name)>, CompilerError> {
+        for item in self.modules[index].lowered.module.written_items() {
+            budget.work(1)?;
+            let ast::Item::Import(import) = item else {
+                continue;
+            };
+            let Some(binding) = import.bound_name() else {
+                continue;
+            };
+            if text_eq(budget, &binding.text, name)? {
+                return Ok(Some((import, binding)));
+            }
+        }
+        budget.poll()?;
+        Ok(None)
     }
 }
 

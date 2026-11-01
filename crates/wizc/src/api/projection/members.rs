@@ -194,64 +194,6 @@ impl Projection<'_, '_> {
         finish_scalar_buffer(meter, projections, capacity, result)
     }
 
-    fn place_root_type(
-        &self,
-        index: usize,
-        mut expression: ExprId,
-        projections: &mut Vec<ExprId>,
-        capacity: &mut u64,
-    ) -> Result<Option<Ty>, CompilerError> {
-        let meter = self.meter();
-        let module = &self.session.modules[index].lowered.module;
-        let tables = &self.session.checked.module_tables[index];
-        loop {
-            meter.work(1)?;
-            match &module.expr(expression).kind {
-                ast::ExprKind::Name(name) => {
-                    let at = module.expr(expression).span.start;
-                    meter.lookup(4)?;
-                    if let Some(ty) = tables.expr_tys.get(&expression) {
-                        return copy_owned_ty(meter, ty).map(Some);
-                    }
-                    let Some(binding) = self.session.binding_at(self, index, name, at)? else {
-                        return Ok(None);
-                    };
-                    return copy_owned_ty(meter, &binding.ty).map(Some);
-                }
-                ast::ExprKind::Field {
-                    base,
-                    optional: false,
-                    ..
-                }
-                | ast::ExprKind::Index { base, .. } => {
-                    push_slot(meter, projections, capacity, expression)?;
-                    expression = *base;
-                }
-                _ => {
-                    meter.lookup(4)?;
-                    let Some(ty) = tables.expr_tys.get(&expression) else {
-                        return Ok(None);
-                    };
-                    return copy_owned_ty(meter, ty).map(Some);
-                }
-            }
-        }
-    }
-
-    fn field_projection_type(&self, ty: &Ty, name: &str) -> Result<Option<Ty>, CompilerError> {
-        let meter = self.meter();
-        let Ty::Struct(id, args) = ty else {
-            return Ok(None);
-        };
-        for (field, field_ty) in &self.session.checked.world.struct_info(*id).fields {
-            meter.work(1)?;
-            if text_eq(meter, field, name)? {
-                return instantiate_owned_ty(meter, field_ty, args).map(Some);
-            }
-        }
-        Ok(None)
-    }
-
     pub(crate) fn copy_ty(&self, ty: &Ty) -> Result<Ty, CompilerError> {
         copy_owned_ty(self.meter(), ty)
     }
@@ -534,58 +476,6 @@ impl Projection<'_, '_> {
         sort_symbols(meter, output)
     }
 
-    fn public_value_symbol(
-        &mut self,
-        name: &str,
-        definition: &ValueDef,
-    ) -> Result<Option<Symbol>, CompilerError> {
-        let world = &self.session.checked.world;
-        match definition {
-            ValueDef::Fns(functions) => self.public_function_symbol(functions),
-            ValueDef::Const(id) if world.const_info(*id).public => {
-                self.value_symbol(name, definition).map(Some)
-            }
-            ValueDef::Variant(id, _)
-                if {
-                    let info = world.enum_info(*id);
-                    info.public && !info.opaque
-                } =>
-            {
-                self.value_symbol(name, definition).map(Some)
-            }
-            ValueDef::Builtins(_) | ValueDef::Const(_) | ValueDef::Variant(_, _) => Ok(None),
-        }
-    }
-
-    fn public_function_symbol(
-        &mut self,
-        functions: &[FnId],
-    ) -> Result<Option<Symbol>, CompilerError> {
-        let meter = self.request.control();
-        let world = &self.session.checked.world;
-        let mut visible = None;
-        for id in functions {
-            meter.work(1)?;
-            if world.fn_info(*id).public {
-                visible = Some(*id);
-                break;
-            }
-        }
-        let Some(id) = visible else {
-            return Ok(None);
-        };
-        let mut symbol = self.function_member(id)?;
-        if functions.len() != 1 {
-            let facts = symbol
-                .callable
-                .take()
-                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
-            crate::api::retirement::retire_callable(meter, &facts)?;
-            symbol.callable = Some(self.empty_callable(true, None)?);
-        }
-        Ok(Some(symbol))
-    }
-
     pub(super) fn append_dot_candidates(
         &mut self,
         module: ModuleId,
@@ -653,10 +543,7 @@ impl Projection<'_, '_> {
                 self.append_dot_candidates(
                     module,
                     name,
-                    DotReceiver {
-                        ty: receiver.ty,
-                        usage: receiver.usage,
-                    },
+                    receiver,
                     caller_bounds,
                     output,
                     capacity,
@@ -668,6 +555,64 @@ impl Projection<'_, '_> {
         finish_collection(meter, names, allocated, result, |meter, text| {
             retire_text(meter, text)
         })
+    }
+
+    fn place_root_type(
+        &self,
+        index: usize,
+        mut expression: ExprId,
+        projections: &mut Vec<ExprId>,
+        capacity: &mut u64,
+    ) -> Result<Option<Ty>, CompilerError> {
+        let meter = self.meter();
+        let module = &self.session.modules[index].lowered.module;
+        let tables = &self.session.checked.module_tables[index];
+        loop {
+            meter.work(1)?;
+            match &module.expr(expression).kind {
+                ast::ExprKind::Name(name) => {
+                    let at = module.expr(expression).span.start;
+                    meter.lookup(4)?;
+                    if let Some(ty) = tables.expr_tys.get(&expression) {
+                        return copy_owned_ty(meter, ty).map(Some);
+                    }
+                    let Some(binding) = self.session.binding_at(self, index, name, at)? else {
+                        return Ok(None);
+                    };
+                    return copy_owned_ty(meter, &binding.ty).map(Some);
+                }
+                ast::ExprKind::Field {
+                    base,
+                    optional: false,
+                    ..
+                }
+                | ast::ExprKind::Index { base, .. } => {
+                    push_slot(meter, projections, capacity, expression)?;
+                    expression = *base;
+                }
+                _ => {
+                    meter.lookup(4)?;
+                    let Some(ty) = tables.expr_tys.get(&expression) else {
+                        return Ok(None);
+                    };
+                    return copy_owned_ty(meter, ty).map(Some);
+                }
+            }
+        }
+    }
+
+    fn field_projection_type(&self, ty: &Ty, name: &str) -> Result<Option<Ty>, CompilerError> {
+        let meter = self.meter();
+        let Ty::Struct(id, args) = ty else {
+            return Ok(None);
+        };
+        for (field, field_ty) in &self.session.checked.world.struct_info(*id).fields {
+            meter.work(1)?;
+            if text_eq(meter, field, name)? {
+                return instantiate_owned_ty(meter, field_ty, args).map(Some);
+            }
+        }
+        Ok(None)
     }
 
     fn struct_value_ty(&self, id: StructId) -> Result<Ty, CompilerError> {
@@ -736,6 +681,29 @@ impl Projection<'_, '_> {
         Ok((owner == module).then_some(definition))
     }
 
+    fn public_value_symbol(
+        &mut self,
+        name: &str,
+        definition: &ValueDef,
+    ) -> Result<Option<Symbol>, CompilerError> {
+        let world = &self.session.checked.world;
+        match definition {
+            ValueDef::Fns(functions) => self.public_function_symbol(functions),
+            ValueDef::Const(id) if world.const_info(*id).public => {
+                self.value_symbol(name, definition).map(Some)
+            }
+            ValueDef::Variant(id, _)
+                if {
+                    let info = world.enum_info(*id);
+                    info.public && !info.opaque
+                } =>
+            {
+                self.value_symbol(name, definition).map(Some)
+            }
+            ValueDef::Builtins(_) | ValueDef::Const(_) | ValueDef::Variant(_, _) => Ok(None),
+        }
+    }
+
     fn generic_args(&self, count: u32) -> Result<Vec<Ty>, CompilerError> {
         let meter = self.meter();
         let mut args = Vec::new();
@@ -747,6 +715,35 @@ impl Projection<'_, '_> {
         }
         meter.poll()?;
         Ok(args)
+    }
+
+    fn public_function_symbol(
+        &mut self,
+        functions: &[FnId],
+    ) -> Result<Option<Symbol>, CompilerError> {
+        let meter = self.request.control();
+        let world = &self.session.checked.world;
+        let mut visible = None;
+        for id in functions {
+            meter.work(1)?;
+            if world.fn_info(*id).public {
+                visible = Some(*id);
+                break;
+            }
+        }
+        let Some(id) = visible else {
+            return Ok(None);
+        };
+        let mut symbol = self.function_member(id)?;
+        if functions.len() != 1 {
+            let facts = symbol
+                .callable
+                .take()
+                .ok_or_else(|| meter.stop_error(CompilerError::Invalidated))?;
+            crate::api::retirement::retire_callable(meter, &facts)?;
+            symbol.callable = Some(self.empty_callable(true, None)?);
+        }
+        Ok(Some(symbol))
     }
 }
 

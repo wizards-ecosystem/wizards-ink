@@ -747,8 +747,7 @@ impl Session {
             let message = format_owned_text(
                 meter,
                 format_args!(
-                    "cannot rename {} to {} because the destination exists",
-                    old_file, new_file
+                    "cannot rename {old_file} to {new_file} because the destination exists"
                 ),
             )?;
             let failure = failure_owned(meter, "rename-destination-exists", message);

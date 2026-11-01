@@ -199,22 +199,7 @@ impl Ranges {
         }
         budget.sort(u64_len(budget, values.len())?, 8)?;
         values.sort_by_key(|node| (node.span.start, node.item));
-        fn ends(budget: &dyn Budget, values: &mut [RangeNode]) -> Result<u32, CompilerError> {
-            if values.is_empty() {
-                return Ok(0);
-            }
-            budget.work(1)?;
-            let middle = values.len() / 2;
-            let (left, rest) = values.split_at_mut(middle);
-            let (node, right) = rest.split_first_mut().expect("nonempty interval tree");
-            node.end = node
-                .span
-                .end
-                .max(ends(budget, left)?)
-                .max(ends(budget, right)?);
-            Ok(node.end)
-        }
-        ends(budget, &mut values)?;
+        fill_interval_ends(budget, &mut values)?;
         budget.poll()?;
         Ok(Self(values))
     }
@@ -445,6 +430,22 @@ fn at(position: SourcePosition) -> At {
         line: position.line,
         column: position.column,
     }
+}
+
+fn fill_interval_ends(budget: &dyn Budget, values: &mut [RangeNode]) -> Result<u32, CompilerError> {
+    if values.is_empty() {
+        return Ok(0);
+    }
+    budget.work(1)?;
+    let middle = values.len() / 2;
+    let (left, rest) = values.split_at_mut(middle);
+    let (node, right) = rest.split_first_mut().expect("nonempty interval tree");
+    node.end = node
+        .span
+        .end
+        .max(fill_interval_ends(budget, left)?)
+        .max(fill_interval_ends(budget, right)?);
+    Ok(node.end)
 }
 
 #[cfg(test)]

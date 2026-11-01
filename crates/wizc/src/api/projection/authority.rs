@@ -2,6 +2,7 @@ use crate::api::retirement::RetireWithRequest;
 use crate::api::{CallableFacts, FnEffects};
 use crate::check::effects::EffectSet;
 use crate::check::types::FnId;
+use crate::check::world::ValueDef;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, admit_aggregate_owner, copy_owned_text, format_owned_text, push_prepaid,
@@ -54,7 +55,7 @@ impl Projection<'_, '_> {
             .module(self.session.checked.entry)
             .values
             .get("main")
-            .and_then(|def| def.sole_fn());
+            .and_then(ValueDef::sole_fn);
         for (index, info) in world.fns.iter().enumerate() {
             meter.work(1)?;
             if info.public || main.is_some_and(|id| id.0 as usize == index) {
@@ -89,7 +90,7 @@ impl Projection<'_, '_> {
             .module(self.session.checked.entry)
             .values
             .get("main")
-            .and_then(|def| def.sole_fn());
+            .and_then(ValueDef::sole_fn);
         let mut ground = EffectSet::new_in(meter)?;
         let mut declarations = Vec::new();
         let mut capacity = 0;
@@ -121,11 +122,12 @@ impl Projection<'_, '_> {
         } else {
             for (index, info) in world.fns.iter().enumerate() {
                 meter.work(1)?;
-                if if matches!(kind, ManifestKind::Program) {
-                    !main.is_some_and(|id| id.0 as usize == index)
+                let selected = if matches!(kind, ManifestKind::Program) {
+                    main.is_some_and(|id| id.0 as usize == index)
                 } else {
-                    !info.public
-                } {
+                    info.public
+                };
+                if !selected {
                     continue;
                 }
                 let summary = self

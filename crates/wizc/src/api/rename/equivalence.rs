@@ -459,57 +459,6 @@ fn same_module_tables(
     )
 }
 
-fn same_tables(
-    budget: &dyn Budget,
-    before: &crate::check::ModuleTables,
-    after: &crate::check::ModuleTables,
-    errored: bool,
-) -> Result<bool, CompilerError> {
-    Ok(
-        same_scalar_map(budget, &before.name_resolutions, &after.name_resolutions)?
-            && same_calls(budget, &before.call_resolutions, &after.call_resolutions)?
-            && same_scalar_map(budget, &before.marked_names, &after.marked_names)?
-            && same_map(
-                budget,
-                &before.call_type_args,
-                &after.call_type_args,
-                |budget, before, after| same_ty_slice(budget, before, after),
-            )?
-            && same_map(
-                budget,
-                &before.dictionaries,
-                &after.dictionaries,
-                |budget, before, after| same_iter(budget, before.iter(), after.iter()),
-            )?
-            && same_scalar_map(budget, &before.field_resolutions, &after.field_resolutions)?
-            && same_patterns(
-                budget,
-                &before.pattern_resolutions,
-                &after.pattern_resolutions,
-            )?
-            && same_scalar_map(budget, &before.index_kind, &after.index_kind)?
-            && same_scalar_map(budget, &before.iter_slots, &after.iter_slots)?
-            && same_scalar_map(budget, &before.opt_flatten, &after.opt_flatten)?
-            && same_set(budget, &before.float_exprs, &after.float_exprs)?
-            && same_set(budget, &before.hole_owed, &after.hole_owed)?
-            && same_map(budget, &before.linear_exprs, &after.linear_exprs, same_ty)?
-            && same_map(budget, &before.linear_pats, &after.linear_pats, same_ty)?
-            && same_map(
-                budget,
-                &before.fn_flows,
-                &after.fn_flows,
-                |budget, before, after| {
-                    budget.work(before.work() as u64)?;
-                    Ok(before == after)
-                },
-            )?
-            && same_map(budget, &before.expr_tys, &after.expr_tys, same_ty)?
-            && same_map(budget, &before.pat_tys, &after.pat_tys, same_ty)?
-            && same_bodies(budget, &before.bodies, &after.bodies, errored)?
-            && same_closures(budget, &before.closures, &after.closures)?,
-    )
-}
-
 fn same_structs(
     budget: &dyn Budget,
     before: &[crate::check::world::StructInfo],
@@ -593,7 +542,7 @@ fn same_consts(
     })
 }
 
-fn same_scalar<T: PartialEq>(
+fn same_scalar<T: Copy + PartialEq>(
     budget: &dyn Budget,
     before: T,
     after: T,
@@ -652,6 +601,137 @@ fn same_each<T>(
         }
     }
     Ok(true)
+}
+
+fn same_tables(
+    budget: &dyn Budget,
+    before: &crate::check::ModuleTables,
+    after: &crate::check::ModuleTables,
+    errored: bool,
+) -> Result<bool, CompilerError> {
+    Ok(
+        same_scalar_map(budget, &before.name_resolutions, &after.name_resolutions)?
+            && same_calls(budget, &before.call_resolutions, &after.call_resolutions)?
+            && same_scalar_map(budget, &before.marked_names, &after.marked_names)?
+            && same_map(
+                budget,
+                &before.call_type_args,
+                &after.call_type_args,
+                |budget, before, after| same_ty_slice(budget, before, after),
+            )?
+            && same_map(
+                budget,
+                &before.dictionaries,
+                &after.dictionaries,
+                |budget, before, after| same_iter(budget, before.iter(), after.iter()),
+            )?
+            && same_scalar_map(budget, &before.field_resolutions, &after.field_resolutions)?
+            && same_patterns(
+                budget,
+                &before.pattern_resolutions,
+                &after.pattern_resolutions,
+            )?
+            && same_scalar_map(budget, &before.index_kind, &after.index_kind)?
+            && same_scalar_map(budget, &before.iter_slots, &after.iter_slots)?
+            && same_scalar_map(budget, &before.opt_flatten, &after.opt_flatten)?
+            && same_set(budget, &before.float_exprs, &after.float_exprs)?
+            && same_set(budget, &before.hole_owed, &after.hole_owed)?
+            && same_map(budget, &before.linear_exprs, &after.linear_exprs, same_ty)?
+            && same_map(budget, &before.linear_pats, &after.linear_pats, same_ty)?
+            && same_map(
+                budget,
+                &before.fn_flows,
+                &after.fn_flows,
+                |budget, before, after| {
+                    budget.work(before.work() as u64)?;
+                    Ok(before == after)
+                },
+            )?
+            && same_map(budget, &before.expr_tys, &after.expr_tys, same_ty)?
+            && same_map(budget, &before.pat_tys, &after.pat_tys, same_ty)?
+            && same_bodies(budget, &before.bodies, &after.bodies, errored)?
+            && same_closures(budget, &before.closures, &after.closures)?,
+    )
+}
+
+fn same_trait_bounds(
+    budget: &dyn Budget,
+    before: &[crate::check::traits::TraitSet],
+    after: &[crate::check::traits::TraitSet],
+) -> Result<bool, CompilerError> {
+    same_slice(budget, before, after, |budget, before, after| {
+        same_iter(budget, before.iter(), after.iter())
+    })
+}
+
+fn same_fields(
+    budget: &dyn Budget,
+    before: &[(String, Ty)],
+    after: &[(String, Ty)],
+) -> Result<bool, CompilerError> {
+    same_slice(budget, before, after, |budget, (_, before), (_, after)| {
+        same_ty(budget, before, after)
+    })
+}
+
+fn same_variants(
+    budget: &dyn Budget,
+    before: &[(String, Vec<Ty>)],
+    after: &[(String, Vec<Ty>)],
+) -> Result<bool, CompilerError> {
+    same_slice(budget, before, after, |budget, (_, before), (_, after)| {
+        same_ty_slice(budget, before, after)
+    })
+}
+
+fn same_params(
+    budget: &dyn Budget,
+    before: &[crate::check::world::ParamSig],
+    after: &[crate::check::world::ParamSig],
+) -> Result<bool, CompilerError> {
+    same_slice(budget, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.inout, after.inout)?
+            && same_scalar(budget, before.read, after.read)?
+            && same_ty(budget, &before.ty, &after.ty)?
+            && same_scalar(budget, before.default, after.default)?
+            && same_scalar(budget, before.nonescaping, after.nonescaping)?)
+    })
+}
+
+fn same_ty(budget: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, CompilerError> {
+    let mut pending = Vec::new();
+    let mut capacity = 0;
+    push_slot(budget, &mut pending, &mut capacity, (before, after))?;
+    let compared = (|| -> Result<bool, CompilerError> {
+        while !pending.is_empty() {
+            budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
+            let (before, after) = pending
+                .pop()
+                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+            budget.work(1)?;
+            if !same_ty_head(budget, &mut pending, &mut capacity, before, after)? {
+                return Ok(false);
+            }
+        }
+        budget.poll()?;
+        Ok(true)
+    })();
+    finish_owned(budget, pending, compared, |budget, pending| {
+        charge_collection_retirement_walk(budget, capacity, pending.len())
+    })
+}
+
+fn same_optional_ty(
+    budget: &dyn Budget,
+    before: Option<&Ty>,
+    after: Option<&Ty>,
+) -> Result<bool, CompilerError> {
+    budget.work(1)?;
+    match (before, after) {
+        (Some(before), Some(after)) => same_ty(budget, before, after),
+        (None, None) => Ok(true),
+        _ => Ok(false),
+    }
 }
 
 fn same_scalar_map<K: Eq + Hash + SemanticKey, V: PartialEq>(
@@ -787,26 +867,42 @@ fn same_set<T: Eq + Hash + SemanticKey>(
     Ok(true)
 }
 
-fn same_ty(budget: &dyn Budget, before: &Ty, after: &Ty) -> Result<bool, CompilerError> {
-    let mut pending = Vec::new();
-    let mut capacity = 0;
-    push_slot(budget, &mut pending, &mut capacity, (before, after))?;
-    let compared = (|| -> Result<bool, CompilerError> {
-        while !pending.is_empty() {
-            budget.work(COLLECTION_ELEMENT_RETIREMENT_WORK)?;
-            let (before, after) = pending
-                .pop()
-                .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-            budget.work(1)?;
-            if !same_ty_head(budget, &mut pending, &mut capacity, before, after)? {
-                return Ok(false);
+fn same_bodies(
+    budget: &dyn Budget,
+    before: &HashMap<ExprId, crate::check::BodyInfo>,
+    after: &HashMap<ExprId, crate::check::BodyInfo>,
+    errored: bool,
+) -> Result<bool, CompilerError> {
+    same_map(budget, before, after, |budget, before, after| {
+        let same_slots = if errored {
+            if !same_scalar(budget, before.slots <= after.slots, true)?
+                || before.slot_tys.len() > after.slot_tys.len()
+            {
+                false
+            } else {
+                same_ty_slice(
+                    budget,
+                    &before.slot_tys,
+                    &after.slot_tys[..before.slot_tys.len()],
+                )?
             }
-        }
-        budget.poll()?;
-        Ok(true)
-    })();
-    finish_owned(budget, pending, compared, |budget, pending| {
-        charge_collection_retirement_walk(budget, capacity, pending.len())
+        } else {
+            same_scalar(budget, before.slots, after.slots)?
+                && same_ty_slice(budget, &before.slot_tys, &after.slot_tys)?
+        };
+        Ok(same_slots && same_set(budget, &before.cells, &after.cells)?)
+    })
+}
+
+fn same_closures(
+    budget: &dyn Budget,
+    before: &HashMap<ExprId, crate::check::ClosureInfo>,
+    after: &HashMap<ExprId, crate::check::ClosureInfo>,
+) -> Result<bool, CompilerError> {
+    same_map(budget, before, after, |budget, before, after| {
+        Ok(same_scalar(budget, before.escaping, after.escaping)?
+            && same_iter(budget, before.captures.iter(), after.captures.iter())?
+            && same_set(budget, &before.capture_cells, &after.capture_cells)?)
     })
 }
 
@@ -881,102 +977,6 @@ fn same_ty_head<'ty>(
             )?;
             Ok(true)
         }
-        _ => Ok(false),
-    }
-}
-
-fn same_bodies(
-    budget: &dyn Budget,
-    before: &HashMap<ExprId, crate::check::BodyInfo>,
-    after: &HashMap<ExprId, crate::check::BodyInfo>,
-    errored: bool,
-) -> Result<bool, CompilerError> {
-    same_map(budget, before, after, |budget, before, after| {
-        let same_slots = if errored {
-            if !same_scalar(budget, before.slots <= after.slots, true)?
-                || before.slot_tys.len() > after.slot_tys.len()
-            {
-                false
-            } else {
-                same_ty_slice(
-                    budget,
-                    &before.slot_tys,
-                    &after.slot_tys[..before.slot_tys.len()],
-                )?
-            }
-        } else {
-            same_scalar(budget, before.slots, after.slots)?
-                && same_ty_slice(budget, &before.slot_tys, &after.slot_tys)?
-        };
-        Ok(same_slots && same_set(budget, &before.cells, &after.cells)?)
-    })
-}
-
-fn same_closures(
-    budget: &dyn Budget,
-    before: &HashMap<ExprId, crate::check::ClosureInfo>,
-    after: &HashMap<ExprId, crate::check::ClosureInfo>,
-) -> Result<bool, CompilerError> {
-    same_map(budget, before, after, |budget, before, after| {
-        Ok(same_scalar(budget, before.escaping, after.escaping)?
-            && same_iter(budget, before.captures.iter(), after.captures.iter())?
-            && same_set(budget, &before.capture_cells, &after.capture_cells)?)
-    })
-}
-
-fn same_trait_bounds(
-    budget: &dyn Budget,
-    before: &[crate::check::traits::TraitSet],
-    after: &[crate::check::traits::TraitSet],
-) -> Result<bool, CompilerError> {
-    same_slice(budget, before, after, |budget, before, after| {
-        same_iter(budget, before.iter(), after.iter())
-    })
-}
-
-fn same_fields(
-    budget: &dyn Budget,
-    before: &[(String, Ty)],
-    after: &[(String, Ty)],
-) -> Result<bool, CompilerError> {
-    same_slice(budget, before, after, |budget, (_, before), (_, after)| {
-        same_ty(budget, before, after)
-    })
-}
-
-fn same_variants(
-    budget: &dyn Budget,
-    before: &[(String, Vec<Ty>)],
-    after: &[(String, Vec<Ty>)],
-) -> Result<bool, CompilerError> {
-    same_slice(budget, before, after, |budget, (_, before), (_, after)| {
-        same_ty_slice(budget, before, after)
-    })
-}
-
-fn same_params(
-    budget: &dyn Budget,
-    before: &[crate::check::world::ParamSig],
-    after: &[crate::check::world::ParamSig],
-) -> Result<bool, CompilerError> {
-    same_slice(budget, before, after, |budget, before, after| {
-        Ok(same_scalar(budget, before.inout, after.inout)?
-            && same_scalar(budget, before.read, after.read)?
-            && same_ty(budget, &before.ty, &after.ty)?
-            && same_scalar(budget, before.default, after.default)?
-            && same_scalar(budget, before.nonescaping, after.nonescaping)?)
-    })
-}
-
-fn same_optional_ty(
-    budget: &dyn Budget,
-    before: Option<&Ty>,
-    after: Option<&Ty>,
-) -> Result<bool, CompilerError> {
-    budget.work(1)?;
-    match (before, after) {
-        (Some(before), Some(after)) => same_ty(budget, before, after),
-        (None, None) => Ok(true),
         _ => Ok(false),
     }
 }

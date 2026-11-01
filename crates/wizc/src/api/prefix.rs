@@ -770,42 +770,42 @@ fn retire_shape(budget: &dyn Budget, shape: &Shape) -> Result<(), CompilerError>
 }
 
 fn expects_operand(kind: TokenKind) -> bool {
-    use TokenKind::*;
     matches!(
         kind,
-        Plus | Minus
-            | Star
-            | Slash
-            | Percent
-            | Eq
-            | EqEq
-            | BangEq
-            | Lt
-            | LtEq
-            | Gt
-            | GtEq
-            | Bang
-            | AmpAmp
-            | PipePipe
-            | PlusEq
-            | MinusEq
-            | StarEq
-            | SlashEq
-            | PercentEq
-            | QuestionQuestion
-            | FatArrow
-            | Comma
-            | LParen
-            | LBracket
-            | Return
-            | In
-            | If
-            | While
-            | Try
-            | Assert
-            | HoleOpen
-            | DotDot
-            | DotDotEq
+        TokenKind::Plus
+            | TokenKind::Minus
+            | TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Percent
+            | TokenKind::Eq
+            | TokenKind::EqEq
+            | TokenKind::BangEq
+            | TokenKind::Lt
+            | TokenKind::LtEq
+            | TokenKind::Gt
+            | TokenKind::GtEq
+            | TokenKind::Bang
+            | TokenKind::AmpAmp
+            | TokenKind::PipePipe
+            | TokenKind::PlusEq
+            | TokenKind::MinusEq
+            | TokenKind::StarEq
+            | TokenKind::SlashEq
+            | TokenKind::PercentEq
+            | TokenKind::QuestionQuestion
+            | TokenKind::FatArrow
+            | TokenKind::Comma
+            | TokenKind::LParen
+            | TokenKind::LBracket
+            | TokenKind::Return
+            | TokenKind::In
+            | TokenKind::If
+            | TokenKind::While
+            | TokenKind::Try
+            | TokenKind::Assert
+            | TokenKind::HoleOpen
+            | TokenKind::DotDot
+            | TokenKind::DotDotEq
     )
 }
 

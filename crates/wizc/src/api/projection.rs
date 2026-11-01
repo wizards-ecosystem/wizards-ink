@@ -248,6 +248,7 @@ impl<'session, 'request> Projection<'session, 'request> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct DotReceiver<'ty> {
     pub(super) ty: &'ty Ty,
     pub(super) usage: ReceiverUse,
@@ -542,18 +543,14 @@ fn type_retirement_work(
     while let Some((ty, substitute)) = pop_slot(budget, &mut pending)? {
         budget.work(1)?;
         if substitute && let Ty::Param(index) = ty {
-            match arguments.and_then(|values| values.get(*index as usize)) {
-                Some(argument) => {
-                    push_slot(budget, &mut pending, &mut capacity, (argument, false))?;
-                    continue;
-                }
-                None => {
-                    retirement = retirement
-                        .checked_add(1)
-                        .ok_or_else(|| budget.overflow_error())?;
-                    continue;
-                }
+            if let Some(argument) = arguments.and_then(|values| values.get(*index as usize)) {
+                push_slot(budget, &mut pending, &mut capacity, (argument, false))?;
+            } else {
+                retirement = retirement
+                    .checked_add(1)
+                    .ok_or_else(|| budget.overflow_error())?;
             }
+            continue;
         }
         let containers = ty_containers(ty);
         retirement = retirement
@@ -561,9 +558,7 @@ fn type_retirement_work(
             .ok_or_else(|| budget.overflow_error())?;
         push_ty_children(budget, ty, substitute, &mut pending, &mut capacity)?;
     }
-    retire_collection(budget, std::iter::empty::<()>(), capacity != 0, |_, _| {
-        Ok(())
-    })?;
+    retire_empty_collection(budget, capacity)?;
     Ok(retirement)
 }
 
@@ -648,6 +643,12 @@ fn push_ty_children<'ty>(
         | Ty::Var(_) => {}
     }
     Ok(())
+}
+
+fn retire_empty_collection(budget: &dyn Budget, capacity: u64) -> Result<(), CompilerError> {
+    retire_collection(budget, std::iter::empty::<()>(), capacity != 0, |_, ()| {
+        Ok(())
+    })
 }
 
 fn display_owned_type(

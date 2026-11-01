@@ -128,33 +128,6 @@ impl ProgramView<'_> {
         }
     }
 
-    fn mutable_name(
-        &self,
-        projection: &projection::Projection<'_, '_>,
-        index: usize,
-        expr: ExprId,
-        name: &str,
-    ) -> Result<bool, CompilerError> {
-        let meter = projection.meter();
-        let module = &self.modules[index].lowered.module;
-        let tables = &self.checked.module_tables[index];
-        let at = module.expr(expr).span.start;
-        meter.lookup(4)?;
-        let result = match tables.name_resolutions.get(&expr) {
-            Some(NameRes::Local(_)) => self.binding_assignable(projection, index, name, at)?,
-            Some(NameRes::Capture(capture)) => {
-                self.mutable_capture(projection, index, name, at, *capture)?
-            }
-            None => {
-                !enclosed_by_closure(meter, module, tables, at)?
-                    && self.binding_assignable(projection, index, name, at)?
-            }
-            _ => false,
-        };
-        meter.poll()?;
-        Ok(result)
-    }
-
     pub(super) fn binding_at(
         &self,
         projection: &projection::Projection<'_, '_>,
@@ -181,6 +154,33 @@ impl ProgramView<'_> {
         }
         meter.poll()?;
         Ok(found)
+    }
+
+    fn mutable_name(
+        &self,
+        projection: &projection::Projection<'_, '_>,
+        index: usize,
+        expr: ExprId,
+        name: &str,
+    ) -> Result<bool, CompilerError> {
+        let meter = projection.meter();
+        let module = &self.modules[index].lowered.module;
+        let tables = &self.checked.module_tables[index];
+        let at = module.expr(expr).span.start;
+        meter.lookup(4)?;
+        let result = match tables.name_resolutions.get(&expr) {
+            Some(NameRes::Local(_)) => self.binding_assignable(projection, index, name, at)?,
+            Some(NameRes::Capture(capture)) => {
+                self.mutable_capture(projection, index, name, at, *capture)?
+            }
+            None => {
+                !enclosed_by_closure(meter, module, tables, at)?
+                    && self.binding_assignable(projection, index, name, at)?
+            }
+            _ => false,
+        };
+        meter.poll()?;
+        Ok(result)
     }
 
     fn binding_assignable(
@@ -596,19 +596,18 @@ impl ProgramView<'_> {
         }
         let info = self.checked.world.module(module_id(index));
         charge_name_lookup(meter, &qualifier.name)?;
-        let definition = match info.types.get(&qualifier.name).copied() {
-            Some(definition) => Some(definition),
-            None => {
-                charge_name_lookup(meter, &qualifier.name)?;
-                if info.values.contains_key(&qualifier.name) {
-                    return Ok(None);
-                }
-                charge_name_lookup(meter, &qualifier.name)?;
-                if info.imports.contains_key(&qualifier.name) {
-                    return Ok(None);
-                }
-                self.prelude_enum(meter, &qualifier.name)?
+        let definition = if let Some(definition) = info.types.get(&qualifier.name).copied() {
+            Some(definition)
+        } else {
+            charge_name_lookup(meter, &qualifier.name)?;
+            if info.values.contains_key(&qualifier.name) {
+                return Ok(None);
             }
+            charge_name_lookup(meter, &qualifier.name)?;
+            if info.imports.contains_key(&qualifier.name) {
+                return Ok(None);
+            }
+            self.prelude_enum(meter, &qualifier.name)?
         };
         Ok(match definition {
             Some(TypeDef::Enum(id)) => Some(id),
