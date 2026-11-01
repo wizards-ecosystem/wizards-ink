@@ -325,3 +325,43 @@ fn main() {{
         }
     }
 }
+
+#[test]
+fn only_a_collection_or_a_true_cycle_makes_a_send_large() {
+    let declarations = "struct Point { x: Int, y: Int }\nstruct Pair { a: Point, b: Point }\nstruct Wrap<T> { value: T }\nstruct Tree { next: Option<Tree> }\nstruct Growing<T> { next: Option<Growing<Wrap<T>>> }\nstruct Holder { first: Point, items: List<Int>, second: Point }\n";
+    for (ty, value, large) in [
+        (
+            "Pair",
+            "Pair(a: Point(x: 1, y: 2), b: Point(x: 3, y: 4))",
+            false,
+        ),
+        ("Wrap<Wrap<Int>>", "Wrap(value: Wrap(value: 1))", false),
+        ("Option<Option<Point>>", "None", false),
+        ("Tree", "Tree(next: None)", true),
+        ("Growing<Int>", "Growing(next: None)", true),
+        (
+            "Holder",
+            "Holder(first: Point(x: 1, y: 2), items: [], second: Point(x: 3, y: 4))",
+            true,
+        ),
+    ] {
+        let source = format!(
+            "{declarations}fn main() {{\nlet sender = channel<{ty}>(1)\nlet sent: {ty} = {value}\nsender.send(sent)\nsender.send(sent)\n}}\n"
+        );
+        let modules = crate::project::with_prelude(vec![
+            crate::project::analyze_source("main", "main.wzi", source).unwrap(),
+        ])
+        .unwrap();
+        let checked = crate::project::check_modules(&modules, 0).unwrap();
+        let diagnostics = &checked.module_tables()[0].diagnostics;
+        let errors = diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.severity == Severity::Error)
+            .collect::<Vec<_>>();
+        assert!(errors.is_empty(), "{ty}: {errors:?}");
+        let warned = diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "large-send");
+        assert_eq!(warned, large, "{ty}");
+    }
+}

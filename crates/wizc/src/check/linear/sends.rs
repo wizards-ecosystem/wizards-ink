@@ -1,7 +1,7 @@
 //! The `large-send` lint ([ADR-0132]) on channel sends that may copy an unbounded value.
 
 use crate::ast::{ExprId, ExprKind};
-use crate::check::transaction::retire;
+use crate::check::transaction::retire::{self, FixedRetirement, Retirement};
 use crate::check::types::{Ty, with_display_in};
 use crate::check::world::Builtin;
 use crate::check::{ArgSource, CallTarget};
@@ -11,13 +11,38 @@ use crate::diagnostics::Severity;
 use super::storage::Result;
 use super::{Walk, owned_vec, pop_scalar, push_scalar};
 
+/// A nominal type under scan: its arguments, and the frame they and its enclosing nominals belong to.
+#[derive(Clone, Copy)]
+struct ScanFrame<'budget> {
+    nominal: Option<(bool, u32)>,
+    args: &'budget [Ty],
+    parent: usize,
+}
+
+impl FixedRetirement for ScanFrame<'_> {
+    const RETIREMENT_WORK: u64 = 1;
+}
+
+impl Retirement for ScanFrame<'_> {
+    fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64> {
+        budget.work(1)?;
+        Ok(1)
+    }
+}
+
+enum Nominal {
+    Recursive,
+    AlreadyScanned,
+    Entered(usize),
+}
+
 struct TypeScan<'budget> {
     budget: &'budget dyn Budget,
     seen: Vec<(bool, u32)>,
     seen_capacity: u64,
     pending: Vec<(&'budget Ty, usize)>,
     pending_capacity: u64,
-    frames: Vec<(&'budget [Ty], usize)>,
+    frames: Vec<ScanFrame<'budget>>,
     frame_capacity: u64,
 }
 
@@ -31,24 +56,37 @@ impl<'budget> TypeScan<'budget> {
         )
     }
 
-    fn enter_unseen(
-        &mut self,
-        key: (bool, u32),
-        args: &'budget [Ty],
-        frame: usize,
-    ) -> Result<Option<usize>> {
-        if self.seen.contains(&key) {
-            return Ok(None);
+    fn enter(&mut self, key: (bool, u32), args: &'budget [Ty], frame: usize) -> Result<Nominal> {
+        let mut enclosing = frame;
+        while let Some(entry) = self.frames.get(enclosing) {
+            self.budget.work(1)?;
+            if entry.nominal == Some(key) {
+                return Ok(Nominal::Recursive);
+            }
+            enclosing = entry.parent;
         }
-        push_scalar(self.budget, &mut self.seen, &mut self.seen_capacity, || key)?;
+        // Without arguments a nominal reads the same on every path, and a cycle through it shows on the first.
+        if args.is_empty() {
+            for seen in &self.seen {
+                self.budget.work(1)?;
+                if *seen == key {
+                    return Ok(Nominal::AlreadyScanned);
+                }
+            }
+            push_scalar(self.budget, &mut self.seen, &mut self.seen_capacity, || key)?;
+        }
         let inner = self.frames.len();
         push_scalar(
             self.budget,
             &mut self.frames,
             &mut self.frame_capacity,
-            || (args, frame),
+            || ScanFrame {
+                nominal: Some(key),
+                args,
+                parent: frame,
+            },
         )?;
-        Ok(Some(inner))
+        Ok(Nominal::Entered(inner))
     }
 }
 
@@ -126,10 +164,14 @@ impl<'budget> Walk<'budget> {
 
     /// Whether a value of `ty` can hold any number of values: a collection, `Bytes`, or a nominal type with one.
     fn unbounded(&self, ty: &'budget Ty) -> Result<bool> {
-        let mut frames: Vec<(&'budget [Ty], usize)> = owned_vec(self.budget)?;
+        let mut frames: Vec<ScanFrame<'budget>> = owned_vec(self.budget)?;
         let mut frame_capacity = 0;
         push_scalar(self.budget, &mut frames, &mut frame_capacity, || {
-            (&[][..], usize::MAX)
+            ScanFrame {
+                nominal: None,
+                args: &[],
+                parent: usize::MAX,
+            }
         })?;
         let pending = owned_vec(self.budget)?;
         let seen = owned_vec(self.budget)?;
@@ -162,7 +204,7 @@ impl<'budget> Walk<'budget> {
                     }
                 }
                 Ty::Param(index) => {
-                    let (args, parent) = scan.frames[frame];
+                    let ScanFrame { args, parent, .. } = scan.frames[frame];
                     if let Some(arg) = args.get(*index as usize) {
                         scan.queue(arg, parent)?;
                     }
@@ -172,11 +214,14 @@ impl<'budget> Walk<'budget> {
                     if info.opaque && info.module != self.module {
                         continue;
                     }
-                    let Some(inner) = scan.enter_unseen((true, id.0), args, frame)? else {
-                        return Ok(true);
-                    };
-                    for (_, field) in &info.fields {
-                        scan.queue(field, inner)?;
+                    match scan.enter((true, id.0), args, frame)? {
+                        Nominal::Recursive => return Ok(true),
+                        Nominal::AlreadyScanned => {}
+                        Nominal::Entered(inner) => {
+                            for (_, field) in &info.fields {
+                                scan.queue(field, inner)?;
+                            }
+                        }
                     }
                 }
                 Ty::Enum(id, args) => {
@@ -184,11 +229,14 @@ impl<'budget> Walk<'budget> {
                     if info.opaque && info.module != self.module {
                         continue;
                     }
-                    let Some(inner) = scan.enter_unseen((false, id.0), args, frame)? else {
-                        return Ok(true);
-                    };
-                    for part in info.variants.iter().flat_map(|(_, payload)| payload) {
-                        scan.queue(part, inner)?;
+                    match scan.enter((false, id.0), args, frame)? {
+                        Nominal::Recursive => return Ok(true),
+                        Nominal::AlreadyScanned => {}
+                        Nominal::Entered(inner) => {
+                            for part in info.variants.iter().flat_map(|(_, payload)| payload) {
+                                scan.queue(part, inner)?;
+                            }
+                        }
                     }
                 }
                 _ => {}
