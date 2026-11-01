@@ -159,7 +159,7 @@ impl Parser<'_, '_, '_> {
 
     fn at_read_mode(&self) -> Result<bool, CompilerError> {
         Ok(self.at(T::Ident)?
-            && self.text_is(self.current_text()?, "read")?
+            && self.spelled(self.current_text()?, "read")?
             && matches!(self.nth(1)?, T::Ident | T::Fn | T::LParen))
     }
 
@@ -198,7 +198,7 @@ impl Parser<'_, '_, '_> {
 
     /// `fn +(...)` or `fn operator==(...)`, then read without a name so the body is still checked.
     fn operator_name(&mut self) -> Result<bool, CompilerError> {
-        let named = self.at(T::Ident)? && self.text_is(self.current_text()?, "operator")?;
+        let named = self.at(T::Ident)? && self.spelled(self.current_text()?, "operator")?;
         let at = usize::from(named);
         let mut end = at;
         while is_operator_token(self.nth(end)?) {
@@ -227,7 +227,7 @@ impl Parser<'_, '_, '_> {
     /// A bound, written as a type; a missing one is reported without taking the `>` or `+` after it.
     fn bound(&mut self) -> Result<(), CompilerError> {
         if matches!(self.nth(0)?, T::Gt | T::Plus) {
-            return self.err_here("expected-type", format_args!("expected a type"));
+            return self.error_here("expected-type", format_args!("expected a type"));
         }
         self.type_ref()?;
         Ok(())

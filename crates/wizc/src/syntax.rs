@@ -8,8 +8,8 @@ pub mod token;
 pub mod tree;
 
 pub use diagnostics::diagnostics;
-pub(super) use diagnostics::diagnostics_with_budget;
-pub(super) use diagnostics::visit_with_budget;
+pub(super) use diagnostics::diagnostics_in;
+pub(super) use diagnostics::visit_in;
 
 use std::sync::Arc;
 

@@ -261,7 +261,7 @@ impl Parser<'_, '_, '_> {
             && !self.at(T::RBrace)?
             && !self.at_eof()?
         {
-            self.err_here(
+            self.error_here(
                 "expected",
                 format_args!("expected a newline or `,` between match arms"),
             )?;

@@ -144,14 +144,14 @@ impl TreeBuilder<'_, '_, '_> {
 }
 
 impl Parser<'_, '_, '_> {
-    pub(super) fn text_is(&self, text: &str, expected: &str) -> Result<bool, CompilerError> {
+    pub(super) fn spelled(&self, text: &str, word: &str) -> Result<bool, CompilerError> {
         self.meter.work(1)?;
-        if text.len() != expected.len() {
+        if text.len() != word.len() {
             return Ok(false);
         }
         for index in 0..text.len() {
             self.meter.work(1)?;
-            if text.as_bytes()[index] != expected.as_bytes()[index] {
+            if text.as_bytes()[index] != word.as_bytes()[index] {
                 return Ok(false);
             }
         }

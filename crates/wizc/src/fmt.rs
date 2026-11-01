@@ -340,7 +340,7 @@ fn format_file_in(
         meter.work(u64::from(!source.is_empty()))?;
         return Ok(copy_owned_text(meter, source)?);
     }
-    let diagnostics = crate::syntax::diagnostics_with_budget(meter, &lexed, &parsed)?;
+    let diagnostics = crate::syntax::diagnostics_in(meter, &lexed, &parsed)?;
     if !diagnostics.is_empty() {
         return Err(FormatError::Diagnostics(diagnostics));
     }

@@ -261,7 +261,7 @@ impl Projection<'_, '_> {
         }
         let module = &self.view.modules[index];
         let mut marked = false;
-        crate::syntax::visit_with_budget(meter, &module.lexed, &module.parsed, |diagnostic| {
+        crate::syntax::visit_in(meter, &module.lexed, &module.parsed, |diagnostic| {
             meter.work(1)?;
             marked |= diagnostic.severity == crate::diagnostics::Severity::Error
                 && diagnostic.span.start < owner.span.end

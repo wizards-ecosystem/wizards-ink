@@ -405,7 +405,7 @@ impl Session {
         let overlaps = |span: Span, other: Span| span.start < other.end && other.start < span.end;
         let mut header = false;
         let mut imports = false;
-        crate::syntax::visit_with_budget(meter, &module.lexed, &module.parsed, |diagnostic| {
+        crate::syntax::visit_in(meter, &module.lexed, &module.parsed, |diagnostic| {
             meter.work(1)?;
             if diagnostic.severity == crate::diagnostics::Severity::Error {
                 header |= overlaps(diagnostic.span, Span::new(item.start, body.start + 1));

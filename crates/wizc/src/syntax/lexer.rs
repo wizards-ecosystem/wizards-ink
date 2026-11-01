@@ -12,8 +12,8 @@ pub struct Lexed {
 
 // Spec 08: holes nest. At `Hole` depth 0 a `}` closes the hole and a `:` starts a format spec.
 enum Frame {
-    /// Opened by a `\"` inside a hole, a mistake already reported; only such a string closes on `\"`.
     Str {
+        /// Opened by a `\"` inside a hole, a mistake already reported; only such a string closes on `\"`.
         from_escape: bool,
         multiline: bool,
         /// `raw"..."`: no escapes, no holes, no brace doubling.
@@ -30,7 +30,7 @@ enum Frame {
 
 /// Where a hidden character sat, which decides what the fix-it can offer.
 #[derive(Clone, Copy)]
-enum Hides {
+enum HiddenIn {
     Text,
     RawText,
     Comment,
@@ -198,11 +198,16 @@ impl<'source> Lexer<'source, '_, '_> {
                 Some(character) => {
                     let at = self.position;
                     self.bump()?;
-                    if hidden(character).is_some() {
+                    if let Some(found) = hidden(character) {
                         self.hidden_character(
                             at,
                             character,
-                            if raw { Hides::RawText } else { Hides::Text },
+                            found,
+                            if raw {
+                                HiddenIn::RawText
+                            } else {
+                                HiddenIn::Text
+                            },
                         )?;
                     }
                 }
@@ -287,8 +292,8 @@ impl<'source> Lexer<'source, '_, '_> {
             '\'' if self.quoted_label(start)? => {}
             '@' | '#' if self.attribute(start, character)? => {}
             '@' | '#' | '$' | '\'' | '`' | '\\' => self.closed_punctuation(start, character)?,
-            _ if hidden(character).is_some() => {
-                self.hidden_character(start, character, Hides::Code)?;
+            _ if let Some(found) = hidden(character) => {
+                self.hidden_character(start, character, found, HiddenIn::Code)?;
                 self.emit(TokenKind::Error, start)?;
             }
             _ => self.invalid_character(start, character)?,
@@ -419,9 +424,9 @@ impl<'source> Lexer<'source, '_, '_> {
         &mut self,
         start: u32,
         character: char,
-        hides: Hides,
+        (what, does): (&str, &str),
+        hidden_in: HiddenIn,
     ) -> Result<(), CompilerError> {
-        let (what, does) = hidden(character).expect("only called on a hidden character");
         let span = Span::new(start, self.position);
         self.meter.work(1)?;
         let escape = self
@@ -437,8 +442,8 @@ impl<'source> Lexer<'source, '_, '_> {
             ),
         )?;
         let mut fixit_capacity = 0;
-        match hides {
-            Hides::Text => {
+        match hidden_in {
+            HiddenIn::Text => {
                 self.meter.work(1)?;
                 self.meter.fixit(
                     &mut diagnostic,
@@ -448,21 +453,21 @@ impl<'source> Lexer<'source, '_, '_> {
                     Applicability::MachineApplicable,
                 )?;
             }
-            Hides::RawText => self.meter.fixit(
+            HiddenIn::RawText => self.meter.fixit(
                 &mut diagnostic,
                 &mut fixit_capacity,
                 format_args!("a raw string has no escapes: write `{escape}` in a plain string"),
                 [],
                 Applicability::MaybeIncorrect,
             )?,
-            Hides::Comment => self.meter.fixit(
+            HiddenIn::Comment => self.meter.fixit(
                 &mut diagnostic,
                 &mut fixit_capacity,
                 format_args!("remove it, or name it in words"),
                 [(span, String::new())],
                 Applicability::MaybeIncorrect,
             )?,
-            Hides::Code => {}
+            HiddenIn::Code => {}
         }
         self.push_diagnostic(diagnostic)
     }
@@ -475,8 +480,8 @@ impl<'source> Lexer<'source, '_, '_> {
         {
             let at = self.position;
             self.bump()?;
-            if hidden(character).is_some() {
-                self.hidden_character(at, character, Hides::Comment)?;
+            if let Some(found) = hidden(character) {
+                self.hidden_character(at, character, found, HiddenIn::Comment)?;
             }
         }
         self.emit(
@@ -608,8 +613,8 @@ impl<'source> Lexer<'source, '_, '_> {
             return self.radix_number(start, prefix);
         }
         self.digits()?;
-        let mut is_float = self.peek()? == Some('.') && matches!(self.peek2()?, Some('0'..='9'));
-        if is_float {
+        let mut float = self.peek()? == Some('.') && matches!(self.peek2()?, Some('0'..='9'));
+        if float {
             self.bump()?;
             self.digits()?;
         }
@@ -619,10 +624,10 @@ impl<'source> Lexer<'source, '_, '_> {
                 self.bump()?;
             }
             self.digits()?;
-            is_float = true;
+            float = true;
         }
         self.emit(
-            if is_float {
+            if float {
                 TokenKind::Float
             } else {
                 TokenKind::Int

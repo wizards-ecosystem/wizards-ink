@@ -262,7 +262,7 @@ impl<'source> Parser<'source, '_, '_> {
         if self.reported_too_deep {
             return Ok(());
         }
-        self.err_here("expected", format_args!("expected {}", token_name(kind)))?;
+        self.error_here("expected", format_args!("expected {}", token_name(kind)))?;
         Ok(())
     }
 
@@ -360,7 +360,7 @@ impl<'source> Parser<'source, '_, '_> {
         self.flush_right_at(0)
     }
 
-    fn err_here(
+    fn error_here(
         &mut self,
         code: &'static str,
         message: std::fmt::Arguments<'_>,
@@ -377,7 +377,7 @@ impl<'source> Parser<'source, '_, '_> {
         code: &'static str,
         message: std::fmt::Arguments<'_>,
     ) -> Result<MarkClosed, CompilerError> {
-        self.err_here(code, message)?;
+        self.error_here(code, message)?;
         let mark = self.open()?;
         if !self.at_eof()? && !is_closer(self.nth(0)?) {
             self.advance()?;
@@ -422,12 +422,12 @@ impl<'source> Parser<'source, '_, '_> {
         let text = self.current_text()?;
         let span = self.current_span()?;
         for (word, code, message) in REFUSED_WORDS {
-            if self.text_is(text, word)? {
+            if self.spelled(text, word)? {
                 return self.meter.diagnostic(code, span, format_args!("{message}"));
             }
         }
         for (word, purpose) in DECIDED_WORDS {
-            if self.text_is(text, word)? {
+            if self.spelled(text, word)? {
                 return self.meter.diagnostic(
                     "reserved-word",
                     span,

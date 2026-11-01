@@ -47,7 +47,7 @@ impl Parser<'_, '_, '_> {
                     ty = self.close(optional, OptionalType)?;
                 }
                 if self.at(T::QuestionQuestion)? {
-                    self.err_here(
+                    self.error_here(
                         "optional-type-nesting",format_args!("`??` is the or-else operator, not two optional-type suffixes: write the outer layer as `Option<T?>`"),
                     )?;
                     self.advance()?;
@@ -157,12 +157,12 @@ impl Parser<'_, '_, '_> {
     fn pointer_type(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         if self.at(T::Star)? {
-            self.err_here(
+            self.error_here(
                             "no-pointers",
                             format_args!("Wizzy has no pointer types: a parameter the function changes is written `name: inout T`, and foreign memory stays behind a component boundary or a generated native binding (ADR-0128)"),
                         )?;
         } else {
-            self.err_here(
+            self.error_here(
                             "no-pointers",
                             format_args!("Wizzy has no reference types: a parameter the function changes is written `name: inout T`, and every other value is passed as itself"),
                         )?;
@@ -170,8 +170,8 @@ impl Parser<'_, '_, '_> {
         self.advance()?;
         while matches!(self.nth(0)?, T::Star | T::Amp)
             || (self.at(T::Ident)?
-                && (self.text_is(self.current_text()?, "const")?
-                    || self.text_is(self.current_text()?, "mut")?)
+                && (self.spelled(self.current_text()?, "const")?
+                    || self.spelled(self.current_text()?, "mut")?)
                 && matches!(
                     self.nth(1)?,
                     T::Ident | T::LParen | T::Fn | T::Star | T::Amp

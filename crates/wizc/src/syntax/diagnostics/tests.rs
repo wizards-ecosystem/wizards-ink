@@ -84,10 +84,10 @@ fn rejected_hole_diagnostics_end_before_the_following_statement() {
     assert_eq!(diagnostics[0].fixits[0].edits.len(), 1);
     assert_eq!(diagnostics[0].fixits[0].edits[0].replacement, "{{");
     let control = control(CompilerLimits::V1);
-    let metered = diagnostics_with_budget(&control, &lexed, &parsed).unwrap();
+    let metered = diagnostics_in(&control, &lexed, &parsed).unwrap();
     assert_eq!(metered, diagnostics);
     let mut visited = Vec::new();
-    visit_with_budget(&control, &lexed, &parsed, |diagnostic| {
+    visit_in(&control, &lexed, &parsed, |diagnostic| {
         visited.push(diagnostic.code);
         Ok(())
     })
@@ -190,10 +190,7 @@ fn collectors_preserve_stable_order_complete_payloads_and_hole_boundaries() {
         ..CompilerLimits::V1
     });
     assert_eq!(diagnostics(&lexed, &parsed), expected);
-    assert_eq!(
-        diagnostics_with_budget(&meter, &lexed, &parsed).unwrap(),
-        expected
-    );
+    assert_eq!(diagnostics_in(&meter, &lexed, &parsed).unwrap(), expected);
     assert_eq!(meter.usage().diagnostics, 0);
     assert_eq!((lexed, parsed), original);
 }
@@ -213,7 +210,7 @@ fn exact_projection_limits_refuse_the_whole_answer_after_partial_preparation() {
             diagnostics: 0,
             ..CompilerLimits::V1
         });
-        let answer = diagnostics_with_budget(&meter, &lexed, &parsed);
+        let answer = diagnostics_in(&meter, &lexed, &parsed);
         if succeeds {
             assert_eq!(answer.unwrap(), expected);
             assert_eq!(
@@ -230,16 +227,13 @@ fn exact_projection_limits_refuse_the_whole_answer_after_partial_preparation() {
             assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
             assert!(meter.usage().storage >= 96);
             assert_eq!(meter.try_publish(), Err(error.clone()));
-            assert_eq!(diagnostics_with_budget(&meter, &lexed, &parsed), Err(error));
+            assert_eq!(diagnostics_in(&meter, &lexed, &parsed), Err(error));
         }
         assert_eq!(meter.usage().diagnostics, 0);
         assert_eq!(diagnostics(&lexed, &parsed), expected);
     }
     let fresh = control(CompilerLimits::V1);
-    assert_eq!(
-        diagnostics_with_budget(&fresh, &lexed, &parsed).unwrap(),
-        expected
-    );
+    assert_eq!(diagnostics_in(&fresh, &lexed, &parsed).unwrap(), expected);
 }
 
 #[test]
@@ -248,7 +242,7 @@ fn cancellation_rejects_empty_and_fully_prepared_projections() {
     assert!(cancelled.cancel_handle().cancel());
     let (empty_lexed, empty_parsed) = fixture(Vec::new(), Vec::new(), Vec::new());
     assert_eq!(
-        diagnostics_with_budget(&cancelled, &empty_lexed, &empty_parsed),
+        diagnostics_in(&cancelled, &empty_lexed, &empty_parsed),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(cancelled.usage(), CompilerUsage::default());
@@ -260,7 +254,7 @@ fn cancellation_rejects_empty_and_fully_prepared_projections() {
     );
     let meter = CancelAtSort(control(CompilerLimits::V1));
     assert_eq!(
-        diagnostics_with_budget(&meter, &lexed, &parsed),
+        diagnostics_in(&meter, &lexed, &parsed),
         Err(CompilerError::Cancelled)
     );
     assert_eq!(
@@ -274,7 +268,7 @@ fn cancellation_rejects_empty_and_fully_prepared_projections() {
     assert_eq!(meter.0.try_publish(), Err(CompilerError::Cancelled));
     let fresh = control(CompilerLimits::V1);
     assert_eq!(
-        diagnostics_with_budget(&fresh, &lexed, &parsed).unwrap(),
+        diagnostics_in(&fresh, &lexed, &parsed).unwrap(),
         diagnostics(&lexed, &parsed)
     );
 }

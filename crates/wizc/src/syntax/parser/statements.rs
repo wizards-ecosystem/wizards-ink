@@ -145,7 +145,7 @@ impl Parser<'_, '_, '_> {
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         if !self.at_statement_end()? {
-            self.err_here(
+            self.error_here(
                 "expected",
                 format_args!("expected a newline to end the statement"),
             )?;
@@ -196,7 +196,7 @@ impl Parser<'_, '_, '_> {
                     Step::Statement(Frame::AssertMessage(mark)),
                 ])?;
             }
-            T::Reserved if self.text_is(self.current_text()?, "do")? => {
+            T::Reserved if self.spelled(self.current_text()?, "do")? => {
                 work.emit(self.reserved_error()?)?;
             }
             _ => {
@@ -221,14 +221,14 @@ impl Parser<'_, '_, '_> {
         if inout {
             if self.at(T::Amp)? {
                 if !self.flush_right()? {
-                    self.err_here(
+                    self.error_here(
                         "amp-spacing",
                         format_args!("`&` must be flush against the collection it mutates"),
                     )?;
                 }
                 self.advance()?;
             } else {
-                self.err_here(
+                self.error_here(
                     "inout-needs-ref",
                     format_args!("mutating iteration needs `&` before its collection place"),
                 )?;
@@ -261,14 +261,14 @@ impl Parser<'_, '_, '_> {
             && !is_closer(self.nth(0)?)
         {
             if kind == ContinueStmt {
-                self.err_here(
+                self.error_here(
                     "no-loop-values",
                     format_args!(
                         "`continue` carries no value: it starts the next pass of the nearest loop"
                     ),
                 )?;
             } else {
-                self.err_here(
+                self.error_here(
                             "no-loop-values",
                             format_args!("`break` carries no value: a loop is a statement, so assign a `var` declared before the loop, or `return` the value from a function that holds the loop"),
                         )?;
@@ -288,7 +288,7 @@ impl Parser<'_, '_, '_> {
         self.advance()?;
         work.schedule([Step::Parse(Rule::Block), Step::Close(mark, WhileStmt)])?;
         if self.at(T::LBrace)? {
-            self.err_here(
+            self.error_here(
                 "while-needs-condition",
                 format_args!(
                     "`while` needs a `Bool` condition or `let PAT = EXPR` before its block"
@@ -306,7 +306,7 @@ impl Parser<'_, '_, '_> {
         self.advance()?;
         work.push(Step::Statement(Frame::LoopBody(mark)))?;
         if !self.at(T::LBrace)? {
-            self.err_here(
+            self.error_here(
                 "loop-has-condition",
                 format_args!(
                     "`loop` takes no condition: use `while condition` for a pre-test loop"

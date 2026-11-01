@@ -199,7 +199,7 @@ impl Parser<'_, '_, '_> {
         let saved = self.set_newlines(false)?;
         self.skip_newlines()?;
         if self.at(T::Colon)? {
-            self.err_here(
+            self.error_here(
                 "map-entry-needs-a-key",
                 format_args!("a map entry needs a key before `:`; an empty map is `Map<K, V>()`"),
             )?;
@@ -313,7 +313,7 @@ impl Parser<'_, '_, '_> {
         if self.at(T::Amp)? && !self.raw_pointer_ahead()? {
             let reference = self.open()?;
             if !self.flush_right()? {
-                self.err_here(
+                self.error_here(
                     "amp-spacing",
                     format_args!("`&` must be flush against the argument it mutates"),
                 )?;

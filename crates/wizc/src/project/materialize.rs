@@ -18,8 +18,7 @@ impl ModuleData {
         budget: &dyn Budget,
         mut visit: impl FnMut(&'module_data Diagnostic) -> Result<(), CompilerError>,
     ) -> Result<usize, CompilerError> {
-        let mut count =
-            crate::syntax::visit_with_budget(budget, &self.lexed, &self.parsed, &mut visit)?;
+        let mut count = crate::syntax::visit_in(budget, &self.lexed, &self.parsed, &mut visit)?;
         budget.work(1)?;
         if count == 0 {
             for diagnostic in &self.lowered.diagnostics {
@@ -38,7 +37,7 @@ impl ModuleData {
         &self,
         budget: &dyn Budget,
     ) -> Result<Vec<Diagnostic>, CompilerError> {
-        let mut found = crate::syntax::diagnostics_with_budget(budget, &self.lexed, &self.parsed)?;
+        let mut found = crate::syntax::diagnostics_in(budget, &self.lexed, &self.parsed)?;
         budget.work(1)?;
         if found.is_empty() {
             let mut capacity = 0;

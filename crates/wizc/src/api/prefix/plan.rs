@@ -302,7 +302,7 @@ impl Session {
         for (module, tables) in self.modules.iter().zip(&self.checked.module_tables) {
             meter.work(1)?;
             flagged |= !tables.diagnostics.is_empty() || !tables.holes.is_empty();
-            crate::syntax::visit_with_budget(meter, &module.lexed, &module.parsed, |_| {
+            crate::syntax::visit_in(meter, &module.lexed, &module.parsed, |_| {
                 flagged = true;
                 Ok(())
             })?;

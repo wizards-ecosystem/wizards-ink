@@ -27,7 +27,7 @@ impl Parser<'_, '_, '_> {
             if self.at(T::Fn)? {
                 self.requirement_item()?;
             } else {
-                self.err_here(
+                self.error_here(
                     "expected-requirement",
                     format_args!(
                         "an interface holds function signatures: `fn name(value: Self) -> Type`"
@@ -46,7 +46,7 @@ impl Parser<'_, '_, '_> {
     pub(super) fn conform_item(&mut self) -> Result<(), CompilerError> {
         let mark = self.open()?;
         if self.at(T::Pub)? {
-            self.err_here(
+            self.error_here(
                 "pub-conformance",
                 format_args!("a conformance has no visibility: it holds wherever its type and interface can be named"),
             )?;
@@ -58,10 +58,10 @@ impl Parser<'_, '_, '_> {
         self.path_rest()?;
         self.optional_generic_params()?;
         self.close(target, ConformTarget)?;
-        if self.at(T::Ident)? && self.text_is(self.current_text()?, "to")? {
+        if self.at(T::Ident)? && self.spelled(self.current_text()?, "to")? {
             self.advance()?;
         } else {
-            self.err_here(
+            self.error_here(
                 "expected",
                 format_args!("expected `to` and the interface: `conform Point to Describe`"),
             )?;
@@ -76,7 +76,7 @@ impl Parser<'_, '_, '_> {
             if self.at(T::Fn)? || (self.at(T::Pub)? && self.nth(1)? == T::Fn) {
                 self.fn_item()?;
             } else {
-                self.err_here(
+                self.error_here(
                     "expected-implementation",
                     format_args!("a `conform` block holds the functions that implement its interface's requirements"),
                 )?;
@@ -99,7 +99,7 @@ impl Parser<'_, '_, '_> {
             let before = self.position;
             self.item()?;
             if !self.at(T::Newline)? && !self.at_eof()? {
-                self.err_here(
+                self.error_here(
                     "expected",
                     format_args!("expected a newline after this item"),
                 )?;
@@ -133,7 +133,7 @@ impl Parser<'_, '_, '_> {
             self.uses_clause()?;
         }
         if self.at(T::LBrace)? {
-            self.err_here(
+            self.error_here(
                 "requirement-body",
                 format_args!(
                     "a requirement is a signature: each `conform` block supplies its body"
@@ -166,7 +166,7 @@ impl Parser<'_, '_, '_> {
 
     fn end_member(&mut self, missing: std::fmt::Arguments<'_>) -> Result<(), CompilerError> {
         if !self.at_member_end()? {
-            self.err_here("expected", missing)?;
+            self.error_here("expected", missing)?;
             self.sync_to_member()?;
         }
         Ok(())
@@ -174,10 +174,10 @@ impl Parser<'_, '_, '_> {
 
     fn item(&mut self) -> Result<(), CompilerError> {
         let after_pub = usize::from(self.at(T::Pub)?);
-        let has_opaque = self.nth(after_pub)? == T::Opaque;
-        let kind = self.nth(after_pub + usize::from(has_opaque))?;
-        if has_opaque && !matches!(kind, T::Struct | T::Resource | T::Enum) {
-            self.err_here(
+        let opaque = self.nth(after_pub)? == T::Opaque;
+        let kind = self.nth(after_pub + usize::from(opaque))?;
+        if opaque && !matches!(kind, T::Struct | T::Resource | T::Enum) {
+            self.error_here(
                 "opaque-item",
                 format_args!("`opaque` seals a `struct`, `enum`, or `resource` representation"),
             )?;
@@ -219,7 +219,7 @@ impl Parser<'_, '_, '_> {
                 self.close(mark, ErrorTree)?;
             }
             _ => {
-                self.err_here(
+                self.error_here(
                     "expected-item",
                     format_args!("expected an item: `import`, `struct`, `enum`, `interface`, `conform`, `fn`, `let`, or `test`"),
                 )?;
@@ -337,7 +337,7 @@ impl Parser<'_, '_, '_> {
         if self.at(T::StringOpen)? {
             self.string_expr()?;
         } else {
-            self.err_here("expected", format_args!("expected a test name string"))?;
+            self.error_here("expected", format_args!("expected a test name string"))?;
         }
         if self.at_past_newlines(T::LBrace)? {
             self.skip_newlines()?;
@@ -411,7 +411,7 @@ impl Parser<'_, '_, '_> {
 
     fn end_field(&mut self, missing: std::fmt::Arguments<'_>) -> Result<(), CompilerError> {
         if !self.at(T::Newline)? && !self.at(T::Comma)? && !self.at(T::RBrace)? {
-            self.err_here("expected", missing)?;
+            self.error_here("expected", missing)?;
             self.sync_to_newline()?;
         }
         Ok(())
@@ -447,7 +447,7 @@ impl Parser<'_, '_, '_> {
         if self.at(T::StringOpen)? {
             self.string_expr()?;
         } else {
-            self.err_here(
+            self.error_here(
                 "expected",
                 format_args!("expected the field's external name as a string after `as`"),
             )?;

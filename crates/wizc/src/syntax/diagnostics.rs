@@ -1,14 +1,14 @@
 use std::convert::Infallible;
 
+use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{
     Budget, RetirementPermit, admit_collection_growth, reserve_vec,
 };
-use crate::compiler_control::{CompilerError, diagnostics as materialize};
 use crate::diagnostics::Diagnostic;
 
 use super::{lexer::Lexed, parser::Parsed};
 
-pub(crate) fn diagnostics_with_budget(
+pub(crate) fn diagnostics_in(
     budget: &dyn Budget,
     lexed: &Lexed,
     parsed: &Parsed,
@@ -27,7 +27,7 @@ pub(crate) fn diagnostics_with_budget(
             admit_collection_growth(budget, capacity, required)?;
             reserve_vec(budget, collected, &mut capacity, required)?;
             let slot = RetirementPermit::new(budget, 1)?;
-            let diagnostic = materialize::copy(budget, diagnostic)?;
+            let diagnostic = crate::compiler_control::diagnostics::copy(budget, diagnostic)?;
             collected.push(slot.create(|| diagnostic).into_inner());
             Ok(())
         },
@@ -50,7 +50,7 @@ pub(crate) fn diagnostics_with_budget(
     Ok(collected)
 }
 
-pub(crate) fn visit_with_budget<'lexed>(
+pub(crate) fn visit_in<'lexed>(
     budget: &dyn Budget,
     lexed: &'lexed Lexed,
     parsed: &'lexed Parsed,
@@ -80,7 +80,7 @@ pub(crate) fn visit_with_budget<'lexed>(
 
 /// Source-ordered syntax diagnostics, excluding lexical complaints inside retracted holes.
 pub fn diagnostics(lexed: &Lexed, parsed: &Parsed) -> Vec<Diagnostic> {
-    let result: Result<_, Infallible> = collect(
+    let collected: Result<_, Infallible> = collect(
         lexed,
         parsed,
         |_| Ok(()),
@@ -90,7 +90,7 @@ pub fn diagnostics(lexed: &Lexed, parsed: &Parsed) -> Vec<Diagnostic> {
         },
         |_| Ok(()),
     );
-    result.unwrap_or_else(|never| match never {})
+    collected.unwrap_or_else(|never| match never {})
 }
 
 fn collect<E>(
