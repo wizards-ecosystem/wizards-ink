@@ -84,6 +84,7 @@ impl ConfinedSourceRoot {
         })
     }
 
+    #[expect(clippy::unused_self, reason = "every root owns the same two paths")]
     pub(crate) fn retirement_work_with_request(
         &self,
         request: &CompilerRequest,

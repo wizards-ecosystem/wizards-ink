@@ -94,7 +94,7 @@ impl Builder<'_> {
                     _ => {}
                 },
                 SignificantChild::Node(node) if self.tree.kind(node) == N::UsesClause => {
-                    row = Some(node)
+                    row = Some(node);
                 }
                 SignificantChild::Node(node) if arrow.is_some() => return_type = Some(node),
                 SignificantChild::Node(node) => params.push(self.budget, node)?,

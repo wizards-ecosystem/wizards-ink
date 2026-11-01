@@ -68,6 +68,10 @@ impl Target {
 /// A name the program does not contain anywhere and `taken` does not hold, so it can neither capture a read nor be captured.
 fn fresh(pieces: &[Piece], stem: &str, taken: &[String]) -> String {
     let program = assemble(pieces);
+    #[expect(
+        clippy::maybe_infinite_iter,
+        reason = "a finite program leaves some number free"
+    )]
     (0..)
         .map(|number| format!("{stem}{number}"))
         .find(|name| !program.contains(name.as_str()) && !taken.contains(name))
@@ -157,7 +161,7 @@ fn independent(first: &Piece, second: &Piece) -> bool {
     match (first.item, second.item) {
         (true, true) => true,
         (false, false) => {
-            !reads_any(second, &first.binds) && !(effectful(first) && effectful(second))
+            !(reads_any(second, &first.binds) || effectful(first) && effectful(second))
         }
         _ => false,
     }
@@ -390,6 +394,7 @@ pub(super) fn extract(pieces: &[Piece], run: &[usize]) -> Option<Vec<Piece>> {
     Some(rewritten)
 }
 
+#[expect(clippy::unnecessary_wraps, reason = "every chooser takes this shape")]
 pub(super) fn choose_dead_branch(pieces: &[Piece], rng: &mut impl Choices) -> Option<Target> {
     let statements = statements(pieces);
     let at = statements

@@ -199,12 +199,11 @@ impl Projection<'_, '_> {
                             None
                         } else {
                             meter.lookup(key_bytes)?;
-                            match world.prelude_values.get(name) {
-                                Some(ValueDef::Fns(functions)) => Some(functions),
-                                _ => {
-                                    meter.lookup(key_bytes)?;
-                                    world.prelude_fns.get(name)
-                                }
+                            if let Some(ValueDef::Fns(functions)) = world.prelude_values.get(name) {
+                                Some(functions)
+                            } else {
+                                meter.lookup(key_bytes)?;
+                                world.prelude_fns.get(name)
                             }
                         }
                     }

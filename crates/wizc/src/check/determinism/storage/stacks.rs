@@ -343,29 +343,25 @@ impl Workspace<'_> {
         budget: &dyn Budget,
         walk: FinishedWalk,
     ) -> Result<(), CompilerError> {
-        let index = match self.finished_walk(budget, walk.function, walk.activation)? {
-            Some((index, found)) => {
-                self.finished_walks.values[index] = FinishedWalk {
-                    previous: found.previous,
-                    ..walk
-                };
-                index
-            }
-            None => {
-                let index = self.finished_walks.values.len();
-                let previous =
-                    self.finished_heads
-                        .get(budget, self.finished_root, walk.function.0)?;
-                self.finished_walks
-                    .push_shallow(budget, || FinishedWalk { previous, ..walk })?;
-                self.finished_root = self.finished_heads.insert(
-                    budget,
-                    self.finished_root,
-                    walk.function.0,
-                    index,
-                )?;
-                index
-            }
+        let index = if let Some((index, found)) =
+            self.finished_walk(budget, walk.function, walk.activation)?
+        {
+            self.finished_walks.values[index] = FinishedWalk {
+                previous: found.previous,
+                ..walk
+            };
+            index
+        } else {
+            let index = self.finished_walks.values.len();
+            let previous = self
+                .finished_heads
+                .get(budget, self.finished_root, walk.function.0)?;
+            self.finished_walks
+                .push_shallow(budget, || FinishedWalk { previous, ..walk })?;
+            self.finished_root =
+                self.finished_heads
+                    .insert(budget, self.finished_root, walk.function.0, index)?;
+            index
         };
         if walk.memo {
             self.finished_log.push_shallow(budget, || index)?;

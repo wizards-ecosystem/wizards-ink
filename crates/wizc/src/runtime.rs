@@ -1046,6 +1046,10 @@ fn bytes_result(result: &io::Result<Vec<u8>>) -> String {
     }
 }
 
+#[expect(
+    clippy::unnecessary_debug_formatting,
+    reason = "the name is not Unicode, so its escapes show it"
+)]
 fn directory_entry_name(name: std::ffi::OsString) -> io::Result<String> {
     name.into_string().map_err(|name| {
         io::Error::new(

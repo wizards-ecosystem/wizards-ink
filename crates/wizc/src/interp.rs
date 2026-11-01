@@ -368,8 +368,8 @@ pub(super) fn main_outcome(
             }
         }
         Ok(_) => RunOutcome::exited(0),
-        Err(panic) => match panic.cause.termination() {
-            Some(requested) => {
+        Err(panic) => {
+            if let Some(requested) = panic.cause.termination() {
                 let cleanup_failed = suppressed_causes(&panic).any(|failure| {
                     failure.cause.termination().is_none() && !failure.cause.is_cancellation()
                 });
@@ -386,15 +386,14 @@ pub(super) fn main_outcome(
                     failure_detail: Some(*panic),
                     ..RunOutcome::exited(code)
                 }
-            }
-            None => {
+            } else {
                 let failure = render_panic(&panic, units);
                 RunOutcome {
                     failure_detail: Some(*panic),
                     ..RunOutcome::failed(failure)
                 }
             }
-        },
+        }
     };
     driver.finish();
     outcome

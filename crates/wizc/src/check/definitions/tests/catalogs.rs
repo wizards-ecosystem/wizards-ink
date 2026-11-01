@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write;
 
 use crate::check::definitions::components;
 
@@ -106,9 +107,10 @@ fn capture_evaluation_transaction(
 #[test]
 fn a_pattern_name_snapshot_charges_for_every_type_in_scope() {
     let work_with = |types: usize| {
-        let declarations: String = (0..types)
-            .map(|index| format!("struct S{index} {{ value: Int }}\n"))
-            .collect();
+        let mut declarations = String::new();
+        for index in 0..types {
+            writeln!(declarations, "struct S{index} {{ value: Int }}").unwrap();
+        }
         let modules = project::with_prelude(vec![
             project::analyze_source(
                 "main",

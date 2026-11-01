@@ -298,15 +298,12 @@ impl<'budget> Checker<'budget, '_> {
             return Err(self.budget.stop_error(CompilerError::Invalidated));
         };
         let Some(next) = arms.get(state.arm) else {
-            match state.merged {
-                Some(merged) => {
-                    work.env = merged;
-                    work.diverged = false;
-                }
-                None => {
-                    work.env = state.original;
-                    work.diverged = true;
-                }
+            if let Some(merged) = state.merged {
+                work.env = merged;
+                work.diverged = false;
+            } else {
+                work.env = state.original;
+                work.diverged = true;
             }
             work.value = self.workspace.value_join_list(self.budget, state.values)?;
             return Ok(());

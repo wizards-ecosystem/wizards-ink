@@ -606,7 +606,7 @@ fn readable_directory(
                 request.poll()?;
                 return Ok(readable);
             }
-            Err(Errno::INTR) => continue,
+            Err(Errno::INTR) => {}
             Err(error) => return Err(EntryError::Io(std::io::Error::from(error))),
         }
     }

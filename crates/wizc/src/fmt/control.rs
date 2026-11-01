@@ -193,7 +193,7 @@ impl Builder<'_> {
                     self.push_token(&mut state.parts, token)?;
                 }
                 SignificantChild::Node(child) if Some(index) == state.last_block => {
-                    state.body = Some(child)
+                    state.body = Some(child);
                 }
                 SignificantChild::Node(child) => {
                     if !state.flush_next {

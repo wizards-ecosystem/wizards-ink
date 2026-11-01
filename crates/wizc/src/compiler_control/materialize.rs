@@ -21,10 +21,12 @@ impl RetirementPermit {
         Ok(Self(()))
     }
 
+    #[expect(clippy::unused_self, reason = "consuming the permit is the point")]
     pub(crate) fn create<T>(self, make: impl FnOnce() -> T) -> Prepaid<T> {
         Prepaid(make())
     }
 
+    #[expect(clippy::unused_self, reason = "consuming the permit is the point")]
     pub(crate) fn try_create<T, E>(
         self,
         make: impl FnOnce() -> Result<T, E>,

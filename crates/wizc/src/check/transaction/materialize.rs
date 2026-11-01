@@ -10,6 +10,10 @@ use super::map_storage::{MapStorage, RestoreCredit};
 use super::retire::Retirement;
 
 pub(super) trait Reservation<T> {
+    #[expect(
+        clippy::unnecessary_box_returns,
+        reason = "the box is the prepaid allocation"
+    )]
     fn write(self, value: T) -> Box<T>;
 }
 

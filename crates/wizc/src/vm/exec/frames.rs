@@ -395,6 +395,10 @@ impl Vm<'_> {
         }
     }
 
+    #[cfg_attr(
+        target_family = "wasm",
+        expect(clippy::unused_self, reason = "only a native slot carries a variant")
+    )]
     pub(super) fn native_variant_difference(&self, base: usize, a: Reg, b: Reg) -> Option<bool> {
         #[cfg(not(target_family = "wasm"))]
         fn tag(slot: &Slot) -> Option<(crate::check::types::EnumId, u32)> {

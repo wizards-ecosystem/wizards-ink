@@ -163,6 +163,7 @@ fn open_directory_for_sync(directory: &Path) -> std::io::Result<Option<std::fs::
 }
 
 #[cfg(not(unix))]
+#[expect(clippy::unnecessary_wraps, reason = "the signature Unix needs")]
 fn open_directory_for_sync(_directory: &Path) -> std::io::Result<Option<std::fs::File>> {
     Ok(None)
 }

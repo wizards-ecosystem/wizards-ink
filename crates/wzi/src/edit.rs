@@ -66,6 +66,14 @@ impl DirectoryClaim {
         }
     }
 
+    #[cfg_attr(
+        not(unix),
+        expect(
+            clippy::unused_self,
+            clippy::unnecessary_wraps,
+            reason = "only Unix syncs the identity file"
+        )
+    )]
     fn sync_identity(&self) -> std::io::Result<()> {
         #[cfg(unix)]
         self.identity.as_file().sync_all()?;

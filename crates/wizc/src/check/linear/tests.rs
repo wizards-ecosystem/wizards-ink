@@ -796,7 +796,7 @@ fn capture_rejection_observes_exact_limits_and_every_stop() {
         assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
     }
     assert_every_stop(&exercise, || {
-        assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before)
+        assert_eq!(LinearSnapshot::of(&checked.module_tables[0]), before);
     });
 }
 

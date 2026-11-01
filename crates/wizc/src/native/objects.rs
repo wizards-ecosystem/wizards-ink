@@ -74,6 +74,10 @@ impl NativeObject {
             Self::Packed(value) => {
                 let len = value.nodes().len();
                 let root = value.root;
+                #[expect(
+                    clippy::cast_ptr_alignment,
+                    reason = "emitted code reads a packed node at its own width"
+                )]
                 let (data, capacity) = match value.nodes_mut() {
                     Some(nodes) => (nodes.as_mut_ptr().cast::<i64>(), nodes.capacity()),
                     None => (value.nodes().as_ptr().cast_mut().cast::<i64>(), len),

@@ -787,6 +787,11 @@ impl Session {
 
 #[cfg(target_family = "wasm")]
 impl Session {
+    #[expect(
+        clippy::unused_self,
+        clippy::unnecessary_wraps,
+        reason = "the signature a confined session needs"
+    )]
     fn inspect_destination(
         &self,
         _request: &CompilerRequest,

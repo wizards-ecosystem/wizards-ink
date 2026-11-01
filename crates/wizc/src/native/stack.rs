@@ -45,8 +45,8 @@ fn query() -> Option<(usize, usize)> {
         let mut base = std::ptr::null_mut();
         let mut size = 0;
         let mut guard = 0;
-        let stack = libc::pthread_attr_getstack(attr, &mut base, &mut size);
-        let guarded = libc::pthread_attr_getguardsize(attr, &mut guard);
+        let stack = libc::pthread_attr_getstack(attr, &raw mut base, &raw mut size);
+        let guarded = libc::pthread_attr_getguardsize(attr, &raw mut guard);
         libc::pthread_attr_destroy(attr);
         let low = base as usize;
         (stack == 0 && guarded == 0 && low != 0).then(|| (low + guard, low + size))

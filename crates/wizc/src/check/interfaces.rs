@@ -1479,10 +1479,10 @@ fn assert_stops_cleanly(
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(&budget)));
             match (stop, result) {
                 (InjectedStop::Error, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Invalidated)
+                    assert_eq!(error, CompilerError::Invalidated);
                 }
                 (InjectedStop::Cancel, Ok(Err(error))) => {
-                    assert_eq!(error, CompilerError::Cancelled)
+                    assert_eq!(error, CompilerError::Cancelled);
                 }
                 (InjectedStop::Panic, Err(_)) => {}
                 _ => panic!("an unexpected outcome at {admission} {index}"),

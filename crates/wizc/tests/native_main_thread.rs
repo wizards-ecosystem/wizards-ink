@@ -133,7 +133,7 @@ fn main_stack_low() -> Option<usize> {
         }
         let mut base = std::ptr::null_mut();
         let mut size = 0;
-        let stack = libc::pthread_attr_getstack(attr, &mut base, &mut size);
+        let stack = libc::pthread_attr_getstack(attr, &raw mut base, &raw mut size);
         libc::pthread_attr_destroy(attr);
         (stack == 0 && !base.is_null()).then(|| base as usize + 32 * 1024)
     }

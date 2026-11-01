@@ -515,12 +515,12 @@ fn catalogue_solutions_pass_both_backends() {
                 Ok((walked.tests, compiled.tests))
             })
             .join();
+        let Ok(outcome) = outcome else {
+            panic!("{label}: compiler or backend panicked");
+        };
         let (walked, compiled) = match outcome {
-            Ok(Ok(tests)) => tests,
-            Ok(Err(diagnostics)) => {
-                panic!("{label}: rejected:\n{}", diagnostics.join("\n"));
-            }
-            Err(_) => panic!("{label}: compiler or backend panicked"),
+            Ok(tests) => tests,
+            Err(diagnostics) => panic!("{label}: rejected:\n{}", diagnostics.join("\n")),
         };
         assert!(!walked.is_empty(), "{label} has no tests");
         assert_eq!(walked, compiled, "{label}: backend test results differ");

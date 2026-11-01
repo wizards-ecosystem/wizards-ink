@@ -8,6 +8,10 @@ use super::budget::Budget;
 pub(crate) struct BoxReservation<T>(Box<MaybeUninit<T>>);
 
 impl<T> BoxReservation<T> {
+    #[expect(
+        clippy::unnecessary_box_returns,
+        reason = "the box is the prepaid allocation"
+    )]
     pub(crate) fn write(self, value: T) -> Box<T> {
         Box::write(self.0, value)
     }

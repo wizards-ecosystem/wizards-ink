@@ -7,6 +7,10 @@ use crate::image::{MAX_ARTIFACT_BYTES, MAX_ITEMS};
 use crate::{Builtin, Callee, DecodeError, Image, Instruction, decode};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[expect(
+    clippy::struct_field_names,
+    reason = "each field is a maximum, read by an accessor of that name"
+)]
 pub struct ExecutionLimits {
     max_steps: u64,
     max_frames: usize,

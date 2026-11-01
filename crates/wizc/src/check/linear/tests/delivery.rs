@@ -1,4 +1,5 @@
 use super::*;
+use std::fmt::Write;
 
 fn checked_without_errors(source: String) -> crate::check::Checked {
     let modules = crate::project::with_prelude(vec![
@@ -374,15 +375,17 @@ fn a_send_scan_of_a_deep_generic_type_stays_within_the_budget() {
         )
     };
     let depth = 64;
-    let pair_lets = (1..=depth)
-        .map(|n| format!("let p{n} = Pair(a: p{}, b: p{})\n", n - 1, n - 1))
-        .collect::<String>();
+    let mut pair_lets = String::new();
+    for n in 1..=depth {
+        writeln!(pair_lets, "let p{n} = Pair(a: p{}, b: p{})", n - 1, n - 1).unwrap();
+    }
     let mut rejoining = String::from("struct Leaf<T> { value: T }\n");
     let mut below = String::from("Leaf");
     for level in 0..12 {
-        rejoining.push_str(&format!(
+        let _ = write!(
+            rejoining,
             "struct Left{level}<T> {{ next: {below}<T> }}\nstruct Right{level}<T> {{ next: {below}<T> }}\nstruct Both{level}<T> {{ left: Left{level}<T>, right: Right{level}<T> }}\n"
-        ));
+        );
         below = format!("Both{level}");
     }
     for (source, large) in [

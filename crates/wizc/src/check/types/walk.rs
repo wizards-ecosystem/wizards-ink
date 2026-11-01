@@ -45,6 +45,7 @@ impl PrepaidTy {
 struct TyPermit;
 
 impl TyPermit {
+    #[expect(clippy::unused_self, reason = "consuming the permit is the point")]
     fn write(self, value: Ty) -> PrepaidTy {
         PrepaidTy(value)
     }
@@ -159,6 +160,10 @@ fn rebuild_prepaid<'ty, M: Producer>(
 }
 
 /// The same row, which a rebuilt function type carries over.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a rebuild's row step can fail; this one never does"
+)]
 pub(super) fn copy_row<E>(row: &Row) -> Result<Row, E> {
     Ok(row.clone())
 }

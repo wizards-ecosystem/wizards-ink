@@ -50,7 +50,7 @@ pub(crate) struct AdmissionBudget {
 impl AdmissionBudget {
     pub(crate) fn new(target: Option<(usize, InjectedStop)>) -> Self {
         Self {
-            control: CompilerControl::new(Default::default()),
+            control: CompilerControl::new(CompilerProfile::default()),
             target,
             admissions: Cell::new(0),
             admitted: RefCell::new(Vec::new()),

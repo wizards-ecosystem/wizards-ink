@@ -282,6 +282,13 @@ pub(super) fn scalar_compare<M: Materializer, T: Ord>(
     Ok(left.cmp(right))
 }
 
+#[cfg_attr(
+    not(target_family = "wasm"),
+    expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "a sort hands its comparison references"
+    )
+)]
 pub(super) fn origin_compare<M: Materializer>(
     meter: &M,
     left: &CaptureOrigin,

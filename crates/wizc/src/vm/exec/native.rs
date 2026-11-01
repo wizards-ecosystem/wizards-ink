@@ -474,7 +474,7 @@ impl Vm<'_> {
             Ok(prepared) => prepared,
             Err(mut failure) => {
                 self.export_state(index, state);
-                failure.stack = self.stack.as_ref().clone();
+                failure.stack.clone_from(self.stack.as_ref());
                 return Err(failure);
             }
         };

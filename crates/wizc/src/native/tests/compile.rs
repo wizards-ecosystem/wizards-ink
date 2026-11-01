@@ -667,9 +667,9 @@ fn a_projection_is_tagged_by_what_it_produces_not_by_its_destination() {
     node.unwind = vec![0; 6];
     node.spans = vec![Span::new(0, 0); 6];
     let node = &program.bodies[1];
-    assert!(
-        scalar_kind_at(node, &program, &register_kinds(node, &program), 4, 2)
-            == Some(ScalarType::Int)
+    assert_eq!(
+        scalar_kind_at(node, &program, &register_kinds(node, &program), 4, 2),
+        Some(ScalarType::Int)
     );
 
     let native = NativeProgram::compile(&program).expect("compile projection");

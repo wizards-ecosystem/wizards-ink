@@ -168,7 +168,7 @@ pub(super) fn exact_contents(file: &std::fs::File, expected: &[u8]) -> std::io::
 
     let mut file = file;
     file.seek(std::io::SeekFrom::Start(0))?;
-    let mut actual = [0; 64 * 1024];
+    let mut actual = vec![0; 64 * 1024];
     let mut matches = true;
     for expected in expected.chunks(actual.len()) {
         match file.read_exact(&mut actual[..expected.len()]) {
