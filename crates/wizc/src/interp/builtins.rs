@@ -1,18 +1,17 @@
-//! The prelude and `std` primitives, shared by every backend.
-//!
-//! A builtin talks to its host through [`Host`] rather than to one evaluator,
-//! so the tree-walker and the bytecode VM run byte-for-byte the same `print`,
-//! the same `parse_int`, and the same collection operations.
+//! The prelude and `std` primitives, shared by every backend through [`Host`].
 
 mod bytes;
+
+use std::cmp::Ordering;
+use std::collections::VecDeque;
 
 use crate::ast::BinOp;
 use crate::check::types::ModuleId;
 use crate::check::world::{Builtin, World};
 use crate::interp::Panic;
 use crate::interp::value::{
-    Heap, MapKey, Value, WzList, byte_slice_string, checked_float, compare_values, float_binary,
-    render_debug, slice_string,
+    Heap, MapKey, Value, WzBytes, WzList, WzMap, WzSet, WzString, byte_slice_string, checked_float,
+    compare_values, float_binary, render_debug, repeat_text, slice_string, values_equal,
 };
 use crate::numeric::{
     Family, FixedInt, FloatKind, IntFault, IntKind, IntOp, RawFloat, Target, overflow_message,
@@ -100,6 +99,41 @@ impl BuiltinArgs {
         self.values.swap_remove(index)
     }
 
+    fn int(&self, index: usize) -> i64 {
+        let Value::Int(value) = self.values[index] else {
+            unreachable!("a checked Int argument")
+        };
+        value
+    }
+
+    fn variant(&self, index: usize) -> u32 {
+        let Value::Enum { variant, .. } = self.values[index] else {
+            unreachable!("a checked enum argument")
+        };
+        variant
+    }
+
+    fn text(&self, index: usize) -> &WzString {
+        let Value::Str(text) = &self.values[index] else {
+            unreachable!("a checked Str argument")
+        };
+        text
+    }
+
+    fn bytes(&self, index: usize) -> &WzBytes {
+        let Value::Bytes(bytes) = &self.values[index] else {
+            unreachable!("a checked Bytes argument")
+        };
+        bytes
+    }
+
+    fn list(&self, index: usize) -> &WzList {
+        let Value::List(items) = &self.values[index] else {
+            unreachable!("a checked List argument")
+        };
+        items
+    }
+
     fn retained(self, retain: &[bool]) -> Vec<OwnedValue> {
         let Some(params) = self.params else {
             return Vec::new();
@@ -135,8 +169,7 @@ impl std::ops::IndexMut<usize> for BuiltinArgs {
 }
 
 impl dyn Host + '_ {
-    /// Runs one builtin. Returns the result plus, for inout builtins, the new
-    /// value of the first argument (written back to the caller's place).
+    /// One builtin's result plus, for inout builtins, the first argument's new value.
     pub fn builtin(
         &mut self,
         kind: Builtin,
@@ -196,82 +229,81 @@ impl dyn Host + '_ {
         let plain = |value: Value| Ok((value, None));
         match kind {
             B::ListNew => plain(Value::List(WzList::new(Vec::new()))),
-            B::MapNew => plain(Value::Map(
-                Heap::new(crate::interp::value::WzMap::default()),
-            )),
-            B::SetNew => plain(Value::Set(
-                Heap::new(crate::interp::value::WzSet::default()),
-            )),
-            B::DequeNew => plain(Value::Deque(Heap::new(std::collections::VecDeque::new()))),
+            B::MapNew => plain(Value::Map(Heap::new(WzMap::default()))),
+            B::SetNew => plain(Value::Set(Heap::new(WzSet::default()))),
+            B::DequeNew => plain(Value::Deque(Heap::new(VecDeque::new()))),
             B::Print => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
+                let text = args.text(0);
                 self.driver()
-                    .stdout(&format!("{s}\n"))
-                    .map_err(|e| self.panic_at(module, span, format!("stdout failed: {e}")))?;
+                    .stdout(&format!("{text}\n"))
+                    .map_err(|error| {
+                        self.panic_at(module, span, format!("stdout failed: {error}"))
+                    })?;
                 plain(Value::unit())
             }
             B::Panic => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
-                Err(self.panic_at(module, span, s.to_string()))
+                let text = args.text(0);
+                Err(self.panic_at(module, span, text.to_string()))
             }
             B::Sqrt => {
-                let Value::Float(f) = args[0] else {
-                    unreachable!()
+                let Value::Float(float) = args[0] else {
+                    unreachable!("a checked Float argument")
                 };
-                let value = checked_float(f.sqrt()).map_err(|()| {
-                    self.panic_at(module, span, format!("sqrt has no real result for {f:?}"))
+                let value = checked_float(float.sqrt()).map_err(|()| {
+                    self.panic_at(
+                        module,
+                        span,
+                        format!("sqrt has no real result for {float:?}"),
+                    )
                 })?;
                 plain(Value::Float(value))
             }
             B::AbsInt => {
-                let n = args[0].as_integer().expect("an integer argument");
-                match n.checked_abs() {
-                    Some(v) => plain(Value::integer(v)),
-                    None => Err(self.panic_at(module, span, overflow_message(n.kind(), "`abs`"))),
+                let number = args[0].as_integer().expect("an integer argument");
+                match number.checked_abs() {
+                    Some(value) => plain(Value::integer(value)),
+                    None => {
+                        Err(self.panic_at(module, span, overflow_message(number.kind(), "`abs`")))
+                    }
                 }
             }
             B::AbsFloat => {
-                let Value::Float(f) = args[0] else {
-                    unreachable!()
+                let Value::Float(float) = args[0] else {
+                    unreachable!("a checked Float argument")
                 };
                 plain(Value::Float(
-                    checked_float(f.abs()).expect("the absolute value of a finite Float is finite"),
+                    checked_float(float.abs())
+                        .expect("the absolute value of a finite Float is finite"),
                 ))
             }
             B::MinInt | B::MaxInt => {
-                let a = args[0].as_integer().expect("an integer argument");
-                let b = args[1].as_integer().expect("an integer argument");
-                let first = match a.compare(b) {
-                    std::cmp::Ordering::Greater => kind == B::MaxInt,
-                    std::cmp::Ordering::Less => kind == B::MinInt,
-                    std::cmp::Ordering::Equal => true,
+                let left = args[0].as_integer().expect("an integer argument");
+                let right = args[1].as_integer().expect("an integer argument");
+                let first = match left.compare(right) {
+                    Ordering::Greater => kind == B::MaxInt,
+                    Ordering::Less => kind == B::MinInt,
+                    Ordering::Equal => true,
                 };
-                plain(Value::integer(if first { a } else { b }))
+                plain(Value::integer(if first { left } else { right }))
             }
             B::MinFloat | B::MaxFloat => {
-                // Select only on a strict difference, so an equal first
-                // argument keeps its representation, including zero's sign.
-                let (Value::Float(a), Value::Float(b)) = (&args[0], &args[1]) else {
-                    unreachable!()
+                // Only a strict difference selects, so an equal first argument keeps zero's sign.
+                let (Value::Float(left), Value::Float(right)) = (&args[0], &args[1]) else {
+                    unreachable!("checked Float and Float arguments")
                 };
-                let v = match (kind, compare_values(self.world().desc, &args[0], &args[1])) {
-                    (B::MinFloat, std::cmp::Ordering::Greater)
-                    | (B::MaxFloat, std::cmp::Ordering::Less) => *b,
-                    _ => *a,
+                let value = match (kind, compare_values(self.world().desc, &args[0], &args[1])) {
+                    (B::MinFloat, Ordering::Greater) | (B::MaxFloat, Ordering::Less) => *right,
+                    _ => *left,
                 };
                 plain(Value::Float(
-                    checked_float(v).expect("min and max return one finite operand"),
+                    checked_float(value).expect("min and max return one finite operand"),
                 ))
             }
             B::Convert { to, checked } => {
                 let source = &args[0];
                 let answer = match (to, source) {
-                    (Target::Int(kind), Value::Float(f)) => {
-                        FixedInt::from_float(kind, *f).map(Value::integer)
+                    (Target::Int(kind), Value::Float(float)) => {
+                        FixedInt::from_float(kind, *float).map(Value::integer)
                     }
                     (Target::Int(kind), _) => source
                         .as_integer()
@@ -283,8 +315,8 @@ impl dyn Host + '_ {
                         checked_float(source.as_integer().expect("an integer source").to_f64())
                             .expect("every integer converts to a finite Float"),
                     )),
-                    (Target::Raw(kind), Value::Float(f)) => {
-                        Some(Value::Raw(RawFloat::from_finite(kind, *f)))
+                    (Target::Raw(kind), Value::Float(float)) => {
+                        Some(Value::Raw(RawFloat::from_finite(kind, *float)))
                     }
                     (Target::Raw(kind), Value::Raw(raw)) => Some(Value::Raw(raw.convert(kind))),
                     (Target::Raw(_), _) => unreachable!("only a float converts into a raw float"),
@@ -295,7 +327,7 @@ impl dyn Host + '_ {
                     (None, true) => plain(self.builtin_none()),
                     (None, false) => {
                         let shown = match source {
-                            Value::Float(f) => format!("Float value {f}"),
+                            Value::Float(float) => format!("Float value {float}"),
                             Value::Raw(raw) => format!("{} value {raw}", raw.kind().name()),
                             _ => {
                                 let value = source.as_integer().expect("an integer source");
@@ -312,25 +344,25 @@ impl dyn Host + '_ {
             }
             B::BitAnd | B::BitOr | B::BitXor => {
                 let (Value::Int(left), Value::Int(right)) = (&args[0], &args[1]) else {
-                    unreachable!()
+                    unreachable!("checked Int and Int arguments")
                 };
                 let value = match kind {
                     B::BitAnd => left & right,
                     B::BitOr => left | right,
                     B::BitXor => left ^ right,
-                    _ => unreachable!(),
+                    _ => unreachable!("a bitwise builtin"),
                 };
                 plain(Value::Int(value))
             }
             B::BitNot => {
                 let Value::Int(value) = args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Int argument")
                 };
                 plain(Value::Int(!value))
             }
             B::Shl | B::Shr => {
                 let (Value::Int(value), Value::Int(count)) = (&args[0], &args[1]) else {
-                    unreachable!()
+                    unreachable!("checked Int and Int arguments")
                 };
                 let shift = u32::try_from(*count)
                     .ok()
@@ -381,7 +413,7 @@ impl dyn Host + '_ {
             }
             B::ToBits => {
                 let Value::Raw(raw) = args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Raw argument")
                 };
                 plain(Value::integer(raw.bits_value()))
             }
@@ -396,7 +428,7 @@ impl dyn Host + '_ {
             }
             B::TotalKey => {
                 let Value::Raw(raw) = args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Raw argument")
                 };
                 plain(Value::integer(raw.total_key()))
             }
@@ -409,8 +441,8 @@ impl dyn Host + '_ {
             | B::CheckedMulFloat
             | B::CheckedDivFloat
             | B::CheckedRemFloat => {
-                let (Value::Float(a), Value::Float(b)) = (&args[0], &args[1]) else {
-                    unreachable!()
+                let (Value::Float(left), Value::Float(right)) = (&args[0], &args[1]) else {
+                    unreachable!("checked Float and Float arguments")
                 };
                 let op = match kind {
                     B::CheckedAddFloat => BinOp::Add,
@@ -419,187 +451,138 @@ impl dyn Host + '_ {
                     B::CheckedDivFloat => BinOp::Div,
                     _ => BinOp::Rem,
                 };
-                plain(self.checked_float_value(float_binary(op, *a, *b).ok()))
+                plain(self.checked_float_value(float_binary(op, *left, *right).ok()))
             }
             B::CheckedSqrt => {
-                let Value::Float(f) = args[0] else {
-                    unreachable!()
+                let Value::Float(float) = args[0] else {
+                    unreachable!("a checked Float argument")
                 };
-                plain(self.checked_float_value(checked_float(f.sqrt()).ok()))
+                plain(self.checked_float_value(checked_float(float.sqrt()).ok()))
             }
 
             B::ListPush => {
-                let x = args.pop().expect("arg");
-                let Value::List(mut items) = args.pop().expect("arg") else {
-                    unreachable!()
+                let element = args.pop().expect("an argument");
+                let Value::List(mut items) = args.pop().expect("an argument") else {
+                    unreachable!("a checked List argument")
                 };
-                items.push(x);
+                items.push(element);
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListPop => {
-                let Value::List(mut items) = args.pop().expect("arg") else {
-                    unreachable!()
+                let Value::List(mut items) = args.pop().expect("an argument") else {
+                    unreachable!("a checked List argument")
                 };
                 let popped = items.pop();
-                let result = match popped {
-                    Some(v) => self.some_value(v),
+                let answer = match popped {
+                    Some(value) => self.some_value(value),
                     None => self.builtin_none(),
                 };
-                Ok((result, Some(Value::List(items))))
+                Ok((answer, Some(Value::List(items))))
             }
             B::ListLen => {
                 let Value::List(items) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked List argument")
                 };
                 plain(Value::Int(items.len() as i64))
             }
             B::ListContains => {
                 let Value::List(items) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked List argument")
                 };
-                let found = items
-                    .iter()
-                    .any(|v| crate::interp::value::values_equal(v, &args[1]));
+                let found = items.iter().any(|value| values_equal(value, &args[1]));
                 plain(Value::Bool(found))
             }
             B::ListSort => {
                 let Value::List(mut items) = args.swap_remove(0) else {
-                    unreachable!()
+                    unreachable!("a checked List argument")
                 };
                 let desc = self.world().desc;
                 items.sort_by(|left, right| compare_values(desc, left, right));
                 Ok((Value::unit(), Some(Value::List(items))))
             }
             B::ListConcat => {
-                let Value::List(right) = args.pop().expect("arg") else {
-                    unreachable!()
+                let Value::List(right) = args.pop().expect("an argument") else {
+                    unreachable!("a checked List argument")
                 };
-                let Value::List(left) = args.pop().expect("arg") else {
-                    unreachable!()
+                let Value::List(left) = args.pop().expect("an argument") else {
+                    unreachable!("a checked List argument")
                 };
                 plain(Value::List(left.concat(right)))
             }
             B::ListIndexOf => {
                 let Value::List(items) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked List argument")
                 };
-                let found = items
-                    .iter()
-                    .position(|v| crate::interp::value::values_equal(v, &args[1]));
-                plain(self.checked_int(found.map(|at| at as i64)))
+                let found = items.iter().position(|value| values_equal(value, &args[1]));
+                plain(self.checked_int(found.map(|index| index as i64)))
             }
-            B::ListInsertionPoint => {
-                let Value::List(items) = &args[0] else {
-                    unreachable!()
-                };
-                let desc = self.world().desc;
-                let (mut low, mut high) = (0usize, items.len());
-                while low < high {
-                    let mid = low + (high - low) / 2;
-                    if compare_values(desc, &items[mid], &args[1]) == std::cmp::Ordering::Less {
-                        low = mid + 1;
-                    } else {
-                        high = mid;
-                    }
-                }
-                plain(Value::Int(low as i64))
-            }
+            B::ListInsertionPoint => plain(self.list_insertion_point(args)),
             B::ListSorted => {
                 let Value::List(mut items) = args.swap_remove(0) else {
-                    unreachable!()
+                    unreachable!("a checked List argument")
                 };
                 let desc = self.world().desc;
                 items.sort_by(|left, right| compare_values(desc, left, right));
                 plain(Value::List(items))
             }
-            B::ListMin | B::ListMax => {
-                let Value::List(items) = &args[0] else {
-                    unreachable!()
-                };
-                let desc = self.world().desc;
-                let wanted = if kind == B::ListMin {
-                    std::cmp::Ordering::Less
-                } else {
-                    std::cmp::Ordering::Greater
-                };
-                // Ties keep the earliest element, which is what `min` and
-                // `max` on two arguments already do.
-                let found = items.iter().fold(None::<&Value>, |best, item| match best {
-                    Some(best) if compare_values(desc, item, best) != wanted => Some(best),
-                    _ => Some(item),
-                });
-                plain(
-                    found
-                        .cloned()
-                        .map_or_else(|| self.builtin_none(), |value| self.some_value(value)),
-                )
-            }
+            B::ListMin | B::ListMax => plain(self.list_extreme(kind, args)),
             B::ListSwap => {
-                let Value::Int(j) = args[2] else {
-                    unreachable!()
+                let Value::Int(second) = args[2] else {
+                    unreachable!("a checked Int argument")
                 };
-                let Value::Int(i) = args[1] else {
-                    unreachable!()
+                let Value::Int(first) = args[1] else {
+                    unreachable!("a checked Int argument")
                 };
                 let Value::List(items) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked List argument")
                 };
                 let len = items.len();
-                let valid = |n: i64| usize::try_from(n).ok().filter(|&n| n < len);
-                match (valid(i), valid(j)) {
-                    (Some(a), Some(b)) => {
+                let valid =
+                    |number: i64| usize::try_from(number).ok().filter(|&number| number < len);
+                match (valid(first), valid(second)) {
+                    (Some(left), Some(right)) => {
                         let Value::List(items) = &mut args[0] else {
-                            unreachable!()
+                            unreachable!("a checked List argument")
                         };
-                        items.swap(a, b);
+                        items.swap(left, right);
                         let Value::List(items) = args.swap_remove(0) else {
-                            unreachable!()
+                            unreachable!("a checked List argument")
                         };
                         Ok((Value::unit(), Some(Value::List(items))))
                     }
                     _ => Err(self.panic_at(
                         module,
                         span,
-                        format!("swap({i}, {j}) is out of bounds (length {len})"),
+                        format!("swap({first}, {second}) is out of bounds (length {len})"),
                     )),
                 }
             }
             B::ListGet => {
-                let Value::Int(i) = args[1] else {
-                    unreachable!()
+                let Value::Int(index) = args[1] else {
+                    unreachable!("a checked Int argument")
                 };
                 let Value::List(items) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked List argument")
                 };
-                let result = usize::try_from(i).ok().and_then(|i| items.get(i).cloned());
-                plain(match result {
-                    Some(v) => self.some_value(v),
+                let answer = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| items.get(index).cloned());
+                plain(match answer {
+                    Some(value) => self.some_value(value),
                     None => self.builtin_none(),
                 })
             }
-            B::ListJoin => {
-                let (Value::List(items), Value::Str(sep)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                let parts: Vec<&str> = items
-                    .iter()
-                    .map(|v| match v {
-                        Value::Str(s) => s.as_ref(),
-                        _ => unreachable!("join element type survived checking"),
-                    })
-                    .collect();
-                plain(Value::str(parts.join(sep.as_ref())))
-            }
+            B::ListJoin => plain(joined_list(args)),
 
             B::MapLen => {
                 let Value::Map(map) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Map argument")
                 };
                 plain(Value::Int(map.len() as i64))
             }
             B::MapContainsKey => {
                 let Value::Map(map) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Map argument")
                 };
                 let key = MapKey::of(&args[1]).expect("key type survived checking");
                 plain(Value::Bool(map.contains(&key)))
@@ -607,35 +590,35 @@ impl dyn Host + '_ {
             B::MapRemove => {
                 let key = MapKey::of(&args[1]).expect("key type survived checking");
                 let Value::Map(mut map) = args.swap_remove(0) else {
-                    unreachable!()
+                    unreachable!("a checked Map argument")
                 };
                 let removed = map.make_mut().remove(&key);
-                let result = match removed {
-                    Some(v) => self.some_value(v),
+                let answer = match removed {
+                    Some(value) => self.some_value(value),
                     None => self.builtin_none(),
                 };
-                Ok((result, Some(Value::Map(map))))
+                Ok((answer, Some(Value::Map(map))))
             }
             B::MapKeys => {
                 let Value::Map(map) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Map argument")
                 };
                 plain(Value::List(WzList::new(
-                    map.iter().map(|(k, _)| k.to_value()).collect(),
+                    map.iter().map(|(key, _)| key.to_value()).collect(),
                 )))
             }
             B::MapValues => {
                 let Value::Map(map) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Map argument")
                 };
                 plain(Value::List(WzList::new(
-                    map.iter().map(|(_, v)| v.clone()).collect(),
+                    map.iter().map(|(_, value)| value.clone()).collect(),
                 )))
             }
 
             B::MapFirst => {
                 let Value::Map(map) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Map argument")
                 };
                 let found = map.iter().next().map(|(key, value)| {
                     Value::Tuple(Heap::new(vec![key.to_value(), value.clone()]))
@@ -645,7 +628,7 @@ impl dyn Host + '_ {
             B::SetAdd => {
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
                 let Value::Set(mut set) = args.swap_remove(0) else {
-                    unreachable!()
+                    unreachable!("a checked Set argument")
                 };
                 set.make_mut().insert(element);
                 Ok((Value::unit(), Some(Value::Set(set))))
@@ -653,54 +636,30 @@ impl dyn Host + '_ {
             B::SetRemove => {
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
                 let Value::Set(mut set) = args.swap_remove(0) else {
-                    unreachable!()
+                    unreachable!("a checked Set argument")
                 };
                 let removed = set.make_mut().remove(&element);
                 Ok((Value::Bool(removed), Some(Value::Set(set))))
             }
             B::SetLen => {
                 let Value::Set(set) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Set argument")
                 };
                 plain(Value::Int(set.len() as i64))
             }
             B::SetContains => {
                 let Value::Set(set) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Set argument")
                 };
                 let element = MapKey::of(&args[1]).expect("set element type survived checking");
                 plain(Value::Bool(set.contains(&element)))
             }
-            B::SetUnion | B::SetIntersect | B::SetDifference => {
-                let (Value::Set(left), Value::Set(right)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                let mut result = crate::interp::value::WzSet::default();
-                match kind {
-                    B::SetUnion => {
-                        for element in left.iter().chain(right.iter()) {
-                            result.insert(element.clone());
-                        }
-                    }
-                    B::SetIntersect => {
-                        for element in left.iter().filter(|element| right.contains(element)) {
-                            result.insert(element.clone());
-                        }
-                    }
-                    B::SetDifference => {
-                        for element in left.iter().filter(|element| !right.contains(element)) {
-                            result.insert(element.clone());
-                        }
-                    }
-                    _ => unreachable!(),
-                }
-                plain(Value::Set(Heap::new(result)))
-            }
+            B::SetUnion | B::SetIntersect | B::SetDifference => plain(set_algebra(kind, args)),
 
             B::DequePushFront | B::DequePushBack => {
-                let element = args.pop().expect("arg");
-                let Value::Deque(mut deque) = args.pop().expect("arg") else {
-                    unreachable!()
+                let element = args.pop().expect("an argument");
+                let Value::Deque(mut deque) = args.pop().expect("an argument") else {
+                    unreachable!("a checked Deque argument")
                 };
                 if kind == B::DequePushFront {
                     deque.make_mut().push_front(element);
@@ -710,20 +669,21 @@ impl dyn Host + '_ {
                 Ok((Value::unit(), Some(Value::Deque(deque))))
             }
             B::DequePopFront | B::DequePopBack => {
-                let Value::Deque(mut deque) = args.pop().expect("arg") else {
-                    unreachable!()
+                let Value::Deque(mut deque) = args.pop().expect("an argument") else {
+                    unreachable!("a checked Deque argument")
                 };
                 let popped = if kind == B::DequePopFront {
                     deque.make_mut().pop_front()
                 } else {
                     deque.make_mut().pop_back()
                 };
-                let result = popped.map_or_else(|| self.builtin_none(), |v| self.some_value(v));
-                Ok((result, Some(Value::Deque(deque))))
+                let answer =
+                    popped.map_or_else(|| self.builtin_none(), |value| self.some_value(value));
+                Ok((answer, Some(Value::Deque(deque))))
             }
             B::DequeFront | B::DequeBack => {
                 let Value::Deque(deque) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Deque argument")
                 };
                 let found = if kind == B::DequeFront {
                     deque.front()
@@ -738,72 +698,17 @@ impl dyn Host + '_ {
             }
             B::DequeLen => {
                 let Value::Deque(deque) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Deque argument")
                 };
                 plain(Value::Int(deque.len() as i64))
             }
 
             B::HeapNew => plain(Value::Heap(Heap::new(Vec::new()))),
-            B::HeapPush => {
-                let value = args.pop().expect("arg");
-                let Value::Heap(mut items) = args.pop().expect("arg") else {
-                    unreachable!()
-                };
-                let desc = self.world().desc;
-                let heap = items.make_mut();
-                heap.push(value);
-                let mut at = heap.len() - 1;
-                while at > 0 {
-                    let parent = (at - 1) / 2;
-                    if compare_values(desc, &heap[at], &heap[parent]) != std::cmp::Ordering::Less {
-                        break;
-                    }
-                    heap.swap(at, parent);
-                    at = parent;
-                }
-                Ok((Value::unit(), Some(Value::Heap(items))))
-            }
-            B::HeapPop => {
-                let Value::Heap(mut items) = args.pop().expect("arg") else {
-                    unreachable!()
-                };
-                let desc = self.world().desc;
-                let heap = items.make_mut();
-                let smallest = if heap.is_empty() {
-                    None
-                } else {
-                    let last = heap.len() - 1;
-                    heap.swap(0, last);
-                    let taken = heap.pop();
-                    let mut at = 0;
-                    loop {
-                        let (left, right) = (2 * at + 1, 2 * at + 2);
-                        let mut least = at;
-                        for child in [left, right] {
-                            if child < heap.len()
-                                && compare_values(desc, &heap[child], &heap[least])
-                                    == std::cmp::Ordering::Less
-                            {
-                                least = child;
-                            }
-                        }
-                        if least == at {
-                            break;
-                        }
-                        heap.swap(at, least);
-                        at = least;
-                    }
-                    taken
-                };
-                let result = match smallest {
-                    Some(value) => self.some_value(value),
-                    None => self.builtin_none(),
-                };
-                Ok((result, Some(Value::Heap(items))))
-            }
+            B::HeapPush => self.heap_push(args),
+            B::HeapPop => self.heap_pop(args),
             B::HeapPeek => {
                 let Value::Heap(items) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Heap argument")
                 };
                 plain(
                     items
@@ -814,25 +719,23 @@ impl dyn Host + '_ {
             }
             B::HeapLen => {
                 let Value::Heap(items) = &args[0] else {
-                    unreachable!()
+                    unreachable!("a checked Heap argument")
                 };
                 plain(Value::Int(items.len() as i64))
             }
             B::StrLen => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
+                let Value::Str(text) = &args[0] else {
+                    unreachable!("a checked Str argument")
                 };
-                plain(Value::Int(s.chars().count() as i64))
+                plain(Value::Int(text.chars().count() as i64))
             }
             B::StrByteCount => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
-                plain(Value::Int(s.len() as i64))
+                let text = args.text(0);
+                plain(Value::Int(text.len() as i64))
             }
             B::StrSlice | B::StrByteSlice => {
                 let (Value::Str(text), range) = (&args[0], &args[1]) else {
-                    unreachable!()
+                    unreachable!("a checked Str argument")
                 };
                 let sliced = if kind == B::StrSlice {
                     slice_string(text, range, self.world().range)
@@ -843,154 +746,88 @@ impl dyn Host + '_ {
                 plain(sliced)
             }
             B::StrChars => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
+                let text = args.text(0);
                 plain(Value::List(WzList::new(
-                    s.chars().map(Value::character).collect(),
+                    text.chars().map(Value::character).collect(),
                 )))
             }
-            B::StrCodePoint => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
-                let mut chars = s.chars();
-                let (Some(c), None) = (chars.next(), chars.next()) else {
-                    return Err(self.panic_at(
-                        module,
-                        span,
-                        format!(
-                            "code_point expects one character, found {}",
-                            s.chars().count()
-                        ),
-                    ));
-                };
-                plain(Value::Int(i64::from(c as u32)))
-            }
+            B::StrCodePoint => self.str_code_point(args, module, span),
             B::IntCharacter => {
-                let Value::Int(n) = args[0] else {
-                    unreachable!()
-                };
-                let found = u32::try_from(n).ok().and_then(char::from_u32);
-                plain(match found {
-                    Some(c) => self.some_value(Value::character(c)),
-                    None => self.builtin_none(),
-                })
+                let number = args.int(0);
+                let found = u32::try_from(number).ok().and_then(char::from_u32);
+                plain(self.option_value(found.map(Value::character)))
             }
-            B::StrRepeat => {
-                let (Value::Str(s), Value::Int(count)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                if *count < 0 {
-                    return Err(self.panic_at(
-                        module,
-                        span,
-                        format!("repeat count {count} is negative"),
-                    ));
-                }
-                let times = usize::try_from(*count)
-                    .map_err(|_| self.panic_at(module, span, "repeat result is too large"))?;
-                let repeated = super::value::repeat_text(s, times)
-                    .map_err(|message| self.panic_at(module, span, message))?;
-                plain(Value::str(repeated))
-            }
+            B::StrRepeat => self.str_repeat(args, module, span),
             B::StrIsAsciiDigit
             | B::StrIsAsciiAlpha
             | B::StrIsAsciiAlphanumeric
-            | B::StrIsAsciiSpace => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
-                // Non-empty and every character, which is `str.isdigit()`'s
-                // shape: total, so no predicate has to panic.
-                let holds = |c: char| match kind {
-                    B::StrIsAsciiDigit => c.is_ascii_digit(),
-                    B::StrIsAsciiAlpha => c.is_ascii_alphabetic(),
-                    B::StrIsAsciiAlphanumeric => c.is_ascii_alphanumeric(),
-                    _ => c == ' ' || c == '\t' || c == '\n' || c == '\r',
-                };
-                plain(Value::Bool(!s.is_empty() && s.chars().all(holds)))
-            }
+            | B::StrIsAsciiSpace => plain(ascii_class(kind, args)),
             B::StrLines => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
+                let text = args.text(0);
                 plain(Value::List(WzList::new(
-                    s.lines().map(Value::str).collect(),
+                    text.lines().map(Value::str).collect(),
                 )))
             }
             B::StrSplit => {
-                let (Value::Str(s), Value::Str(sep)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                if sep.is_empty() {
+                let text = args.text(0);
+                let separator = args.text(1);
+                if separator.is_empty() {
                     return Err(self.panic_at(module, span, "split separator must not be empty"));
                 }
                 plain(Value::List(WzList::new(
-                    s.split(sep.as_ref()).map(Value::str).collect(),
+                    text.split(separator.as_ref()).map(Value::str).collect(),
                 )))
             }
             B::StrTrim => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
-                plain(Value::str(s.trim()))
+                let text = args.text(0);
+                plain(Value::str(text.trim()))
             }
             B::StrContains => {
-                let (Value::Str(s), Value::Str(sub)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                plain(Value::Bool(s.contains(sub.as_ref())))
+                let text = args.text(0);
+                let needle = args.text(1);
+                plain(Value::Bool(text.contains(needle.as_ref())))
             }
             B::StrStartsWith => {
-                let (Value::Str(s), Value::Str(p)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                plain(Value::Bool(s.starts_with(p.as_ref())))
+                let text = args.text(0);
+                let affix = args.text(1);
+                plain(Value::Bool(text.starts_with(affix.as_ref())))
             }
             B::StrEndsWith => {
-                let (Value::Str(s), Value::Str(p)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                plain(Value::Bool(s.ends_with(p.as_ref())))
+                let text = args.text(0);
+                let affix = args.text(1);
+                plain(Value::Bool(text.ends_with(affix.as_ref())))
             }
             B::StrReplace => {
-                let (Value::Str(s), Value::Str(from), Value::Str(to)) =
-                    (&args[0], &args[1], &args[2])
-                else {
-                    unreachable!()
-                };
-                plain(Value::str(s.replace(from.as_ref(), to.as_ref())))
+                let text = args.text(0);
+                let from = args.text(1);
+                let to = args.text(2);
+                plain(Value::str(text.replace(from.as_ref(), to.as_ref())))
             }
             B::StrToUpper => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
-                plain(Value::str(s.to_uppercase()))
+                let text = args.text(0);
+                plain(Value::str(text.to_uppercase()))
             }
             B::StrToLower => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
-                plain(Value::str(s.to_lowercase()))
+                let text = args.text(0);
+                plain(Value::str(text.to_lowercase()))
             }
             B::StrParseInt => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
-                plain(match s.parse::<i64>() {
-                    Ok(n) => self.ok_value(Value::Int(n)),
-                    Err(_) => self.err_value(self.parse_error(s)),
+                let text = args.text(0);
+                plain(match text.parse::<i64>() {
+                    Ok(number) => self.ok_value(Value::Int(number)),
+                    Err(_) => self.err_value(self.parse_error(text)),
                 })
             }
             B::StrParseFloat => {
-                let Value::Str(s) = &args[0] else {
-                    unreachable!()
-                };
+                let text = args.text(0);
                 plain(
-                    match s.parse::<f64>().ok().and_then(|f| checked_float(f).ok()) {
-                        Some(f) => self.ok_value(Value::Float(f)),
-                        None => self.err_value(self.parse_error(s)),
+                    match text
+                        .parse::<f64>()
+                        .ok()
+                        .and_then(|float| checked_float(float).ok())
+                    {
+                        Some(float) => self.ok_value(Value::Float(float)),
+                        None => self.err_value(self.parse_error(text)),
                     },
                 )
             }
@@ -1008,38 +845,22 @@ impl dyn Host + '_ {
             | B::FsWriteBytes => self.bytes_builtin(kind, args, module, span),
 
             B::OptUnwrap => {
-                let Value::Enum { variant, .. } = &args[0] else {
-                    unreachable!()
-                };
-                if *variant == 0 {
-                    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
-                        unreachable!()
-                    };
-                    let value = std::mem::replace(&mut payload.make_mut()[0], Value::unit());
-                    plain(value)
+                if args.variant(0) == 0 {
+                    plain(take_payload(args))
                 } else {
                     Err(self.panic_at(module, span, "unwrap on None"))
                 }
             }
-            B::OptUnwrapOr => {
-                let Value::Enum { variant, .. } = &args[0] else {
-                    unreachable!()
-                };
-                if *variant == 0 {
-                    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
-                        unreachable!()
-                    };
-                    let value = std::mem::replace(&mut payload.make_mut()[0], Value::unit());
-                    plain(value)
+            B::OptUnwrapOr | B::ResUnwrapOr => {
+                if args.variant(0) == 0 {
+                    plain(take_payload(args))
                 } else {
                     plain(args.pop().expect("fallback argument"))
                 }
             }
             B::OptIsSome | B::OptIsNone => {
-                let Value::Enum { variant, .. } = &args[0] else {
-                    unreachable!()
-                };
-                let is_some = *variant == 0;
+                let variant = args.variant(0);
+                let is_some = variant == 0;
                 plain(Value::Bool(if kind == B::OptIsSome {
                     is_some
                 } else {
@@ -1047,75 +868,45 @@ impl dyn Host + '_ {
                 }))
             }
             B::ResUnwrap => {
-                let Value::Enum {
-                    variant, payload, ..
-                } = &args[0]
-                else {
-                    unreachable!()
-                };
-                if *variant == 0 {
-                    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
-                        unreachable!()
-                    };
-                    let value = std::mem::replace(&mut payload.make_mut()[0], Value::unit());
-                    plain(value)
+                if args.variant(0) == 0 {
+                    plain(take_payload(args))
                 } else {
+                    let Value::Enum { payload, .. } = &args[0] else {
+                        unreachable!("a checked enum argument")
+                    };
                     let shown = render_debug(&payload[0], self.world());
                     Err(self.panic_at(module, span, format!("unwrap on Err({shown})")))
                 }
             }
-            B::ResUnwrapOr => {
-                let Value::Enum { variant, .. } = &args[0] else {
-                    unreachable!()
-                };
-                if *variant == 0 {
-                    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
-                        unreachable!()
-                    };
-                    let value = std::mem::replace(&mut payload.make_mut()[0], Value::unit());
-                    plain(value)
-                } else {
-                    plain(args.pop().expect("fallback argument"))
-                }
-            }
             B::ResIsOk | B::ResIsErr => {
-                let Value::Enum { variant, .. } = &args[0] else {
-                    unreachable!()
-                };
-                let is_ok = *variant == 0;
+                let variant = args.variant(0);
+                let is_ok = variant == 0;
                 plain(Value::Bool(if kind == B::ResIsOk { is_ok } else { !is_ok }))
             }
 
             B::FsReadText => {
-                let Value::Str(path) = &args[0] else {
-                    unreachable!()
-                };
+                let path = args.text(0);
                 plain(match self.driver().fs_read_text(path.as_ref()) {
                     Ok(text) => self.ok_value(Value::str(text)),
-                    Err(e) => self.err_value(self.fs_error(&e, path)),
+                    Err(error) => self.err_value(self.fs_error(&error, path)),
                 })
             }
             B::FsWriteText => {
-                let (Value::Str(path), Value::Str(text)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
+                let path = args.text(0);
+                let text = args.text(1);
                 plain(
                     match self.driver().fs_write_text(path.as_ref(), text.as_ref()) {
                         Ok(()) => self.ok_value(Value::unit()),
-                        Err(e) => self.err_value(self.fs_error(&e, path)),
+                        Err(error) => self.err_value(self.fs_error(&error, path)),
                     },
                 )
             }
             B::FsExists => {
-                let Value::Str(path) = &args[0] else {
-                    unreachable!()
-                };
+                let path = args.text(0);
                 plain(Value::Bool(self.driver().fs_exists(path.as_ref())))
             }
             B::FsListDir => {
-                let Value::Str(path) = &args[0] else {
-                    unreachable!()
-                };
+                let path = args.text(0);
                 plain(match self.driver().fs_list_dir(path.as_ref()) {
                     Ok(names) => self.ok_value(Value::List(WzList::new(
                         names.into_iter().map(Value::str).collect(),
@@ -1130,42 +921,21 @@ impl dyn Host + '_ {
                 )))
             }
             B::EnvVar => {
-                let Value::Str(name) = &args[0] else {
-                    unreachable!()
-                };
-                match self.driver().env_var(name.as_ref()) {
-                    Some(value) => plain(self.some_value(Value::str(value))),
-                    None => plain(self.builtin_none()),
-                }
+                let name = args.text(0);
+                let value = self.driver().env_var(name.as_ref());
+                plain(self.option_value(value.map(Value::str)))
             }
             B::TimeNowMs => plain(Value::Int(self.driver().now_ms())),
             B::TimeSleepMs => {
-                let Value::Int(ms) = args[0] else {
-                    unreachable!()
-                };
-                if ms < 0 {
+                let millis = args.int(0);
+                if millis < 0 {
                     return Err(self.panic_at(module, span, "sleep_ms needs a duration >= 0"));
                 }
-                self.driver().sleep_ms(ms as u64);
+                self.driver().sleep_ms(millis as u64);
                 plain(Value::unit())
             }
-            B::RandomInt => {
-                let (Value::Int(low), Value::Int(high)) = (&args[0], &args[1]) else {
-                    unreachable!()
-                };
-                if low > high {
-                    return Err(self.panic_at(
-                        module,
-                        span,
-                        format!("random.int needs low <= high, got {low} and {high}"),
-                    ));
-                }
-                let span_len = (*high as i128 - *low as i128 + 1) as u128;
-                let draw = (self.driver().entropy() as u128) % span_len;
-                plain(Value::Int((*low as i128 + draw as i128) as i64))
-            }
-            // Scheduling lives in the machine, not in a host call: only the VM
-            // can park the caller. The tree-walker is the frozen v0.1 backend.
+            B::RandomInt => self.random_int(args, module, span),
+            // Only the VM can park the caller.
             B::TaskJoin | B::ChanNew | B::ChanSend | B::ChanReceive | B::ChanClose => {
                 Err(self.panic_at(module, span, crate::interp::VM_ONLY))
             }
@@ -1180,29 +950,16 @@ impl dyn Host + '_ {
             B::IoReadLine => match self.driver().read_line() {
                 Ok(None) => plain(self.builtin_none()),
                 Ok(Some(line)) => plain(self.some_value(Value::str(line))),
-                Err(e) => Err(self.panic_at(module, span, format!("stdin failed: {e}"))),
+                Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
             },
             B::IoEprint => {
-                let Value::Str(text) = &args[0] else {
-                    unreachable!()
-                };
+                let text = args.text(0);
                 self.driver().stderr(text).map_err(|error| {
                     self.panic_at(module, span, format!("stderr failed: {error}"))
                 })?;
                 plain(Value::unit())
             }
-            B::Exit => {
-                let Value::Int(code) = args[0] else {
-                    unreachable!()
-                };
-                let code = u8::try_from(code).map_err(|_| {
-                    self.panic_at(module, span, format!("invalid exit code {code}"))
-                })?;
-                self.driver().request_exit(code);
-                let mut reason = self.panic_at(module, span, format!("exit({code})"));
-                reason.cause = crate::execution::FailureCause::Termination(code);
-                Err(reason)
-            }
+            B::Exit => self.exit(args, module, span),
         }
     }
 
@@ -1212,16 +969,121 @@ impl dyn Host + '_ {
 
     fn checked_float_value(&self, answer: Option<f64>) -> Value {
         match answer {
-            Some(v) => self.some_value(Value::Float(v)),
+            Some(value) => self.some_value(Value::Float(value)),
             None => self.builtin_none(),
         }
     }
 
     fn checked_int(&self, answer: Option<i64>) -> Value {
         match answer {
-            Some(v) => self.some_value(Value::Int(v)),
+            Some(value) => self.some_value(Value::Int(value)),
             None => self.builtin_none(),
         }
+    }
+
+    fn list_insertion_point(&self, args: &BuiltinArgs) -> Value {
+        let items = args.list(0);
+        let desc = self.world().desc;
+        let (mut low, mut high) = (0usize, items.len());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if compare_values(desc, &items[mid], &args[1]) == Ordering::Less {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        Value::Int(low as i64)
+    }
+
+    fn list_extreme(&self, kind: Builtin, args: &BuiltinArgs) -> Value {
+        let items = args.list(0);
+        let desc = self.world().desc;
+        let wanted = if kind == Builtin::ListMin {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        };
+        // Ties keep the earliest element, as two-argument `min` and `max` do.
+        let found = items.iter().fold(None::<&Value>, |best, item| match best {
+            Some(best) if compare_values(desc, item, best) != wanted => Some(best),
+            _ => Some(item),
+        });
+        self.option_value(found.cloned())
+    }
+
+    fn heap_push(&self, args: &mut BuiltinArgs) -> RawOutcome {
+        let value = args.pop().expect("an argument");
+        let Value::Heap(mut items) = args.pop().expect("an argument") else {
+            unreachable!("a checked Heap argument")
+        };
+        let desc = self.world().desc;
+        let heap = items.make_mut();
+        heap.push(value);
+        let mut index = heap.len() - 1;
+        while index > 0 {
+            let parent = (index - 1) / 2;
+            if compare_values(desc, &heap[index], &heap[parent]) != Ordering::Less {
+                break;
+            }
+            heap.swap(index, parent);
+            index = parent;
+        }
+        Ok((Value::unit(), Some(Value::Heap(items))))
+    }
+
+    fn heap_pop(&self, args: &mut BuiltinArgs) -> RawOutcome {
+        let Value::Heap(mut items) = args.pop().expect("an argument") else {
+            unreachable!("a checked Heap argument")
+        };
+        let desc = self.world().desc;
+        let heap = items.make_mut();
+        let smallest = if heap.is_empty() {
+            None
+        } else {
+            let last = heap.len() - 1;
+            heap.swap(0, last);
+            let taken = heap.pop();
+            sift_down(heap, desc);
+            taken
+        };
+        Ok((self.option_value(smallest), Some(Value::Heap(items))))
+    }
+
+    fn str_code_point(&self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
+        let text = args.text(0);
+        let mut chars = text.chars();
+        let (Some(character), None) = (chars.next(), chars.next()) else {
+            return Err(self.panic_at(
+                module,
+                span,
+                format!(
+                    "code_point expects one character, found {}",
+                    text.chars().count()
+                ),
+            ));
+        };
+        Ok((Value::Int(i64::from(character as u32)), None))
+    }
+
+    fn option_value(&self, value: Option<Value>) -> Value {
+        match value {
+            Some(value) => self.some_value(value),
+            None => self.builtin_none(),
+        }
+    }
+
+    fn str_repeat(&self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
+        let text = args.text(0);
+        let count = args.int(1);
+        if count < 0 {
+            return Err(self.panic_at(module, span, format!("repeat count {count} is negative")));
+        }
+        let times = usize::try_from(count)
+            .map_err(|_| self.panic_at(module, span, "repeat result is too large"))?;
+        let repeated =
+            repeat_text(text, times).map_err(|message| self.panic_at(module, span, message))?;
+        Ok((Value::str(repeated), None))
     }
 
     fn ok_value(&self, value: Value) -> Value {
@@ -1259,6 +1121,109 @@ impl dyn Host + '_ {
             variant,
             payload: Heap::new(vec![Value::str(detail)]),
         }
+    }
+
+    fn random_int(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
+        let low = args.int(0);
+        let high = args.int(1);
+        if low > high {
+            return Err(self.panic_at(
+                module,
+                span,
+                format!("random.int needs low <= high, got {low} and {high}"),
+            ));
+        }
+        let span_len = (high as i128 - low as i128 + 1) as u128;
+        let draw = (self.driver().entropy() as u128) % span_len;
+        Ok((Value::Int((low as i128 + draw as i128) as i64), None))
+    }
+
+    fn exit(&mut self, args: &BuiltinArgs, module: ModuleId, span: Span) -> RawOutcome {
+        let code = args.int(0);
+        let code = u8::try_from(code)
+            .map_err(|_| self.panic_at(module, span, format!("invalid exit code {code}")))?;
+        self.driver().request_exit(code);
+        let mut reason = self.panic_at(module, span, format!("exit({code})"));
+        reason.cause = crate::execution::FailureCause::Termination(code);
+        Err(reason)
+    }
+}
+
+fn joined_list(args: &BuiltinArgs) -> Value {
+    let items = args.list(0);
+    let separator = args.text(1);
+    let parts: Vec<&str> = items
+        .iter()
+        .map(|value| match value {
+            Value::Str(text) => text.as_ref(),
+            _ => unreachable!("join element type survived checking"),
+        })
+        .collect();
+    Value::str(parts.join(separator.as_ref()))
+}
+
+fn set_algebra(kind: Builtin, args: &BuiltinArgs) -> Value {
+    let (Value::Set(left), Value::Set(right)) = (&args[0], &args[1]) else {
+        unreachable!("checked Set and Set arguments")
+    };
+    let mut members = WzSet::default();
+    match kind {
+        Builtin::SetUnion => {
+            for element in left.iter().chain(right.iter()) {
+                members.insert(element.clone());
+            }
+        }
+        Builtin::SetIntersect => {
+            for element in left.iter().filter(|element| right.contains(element)) {
+                members.insert(element.clone());
+            }
+        }
+        Builtin::SetDifference => {
+            for element in left.iter().filter(|element| !right.contains(element)) {
+                members.insert(element.clone());
+            }
+        }
+        _ => unreachable!("only set algebra reaches set_algebra"),
+    }
+    Value::Set(Heap::new(members))
+}
+
+// Non-empty and every character, so no predicate has to panic.
+fn ascii_class(kind: Builtin, args: &BuiltinArgs) -> Value {
+    let text = args.text(0);
+    let holds = |character: char| match kind {
+        Builtin::StrIsAsciiDigit => character.is_ascii_digit(),
+        Builtin::StrIsAsciiAlpha => character.is_ascii_alphabetic(),
+        Builtin::StrIsAsciiAlphanumeric => character.is_ascii_alphanumeric(),
+        _ => character == ' ' || character == '\t' || character == '\n' || character == '\r',
+    };
+    Value::Bool(!text.is_empty() && text.chars().all(holds))
+}
+
+fn take_payload(args: &mut BuiltinArgs) -> Value {
+    let Value::Enum { mut payload, .. } = args.swap_remove(0) else {
+        unreachable!("a checked enum argument")
+    };
+    std::mem::replace(&mut payload.make_mut()[0], Value::unit())
+}
+
+fn sift_down(heap: &mut [Value], desc: crate::check::types::EnumId) {
+    let mut index = 0;
+    loop {
+        let (left, right) = (2 * index + 1, 2 * index + 2);
+        let mut least = index;
+        for child in [left, right] {
+            if child < heap.len()
+                && compare_values(desc, &heap[child], &heap[least]) == Ordering::Less
+            {
+                least = child;
+            }
+        }
+        if least == index {
+            break;
+        }
+        heap.swap(index, least);
+        index = least;
     }
 }
 
