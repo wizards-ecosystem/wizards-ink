@@ -757,3 +757,11 @@ fn a_hole_keeps_the_newlines_a_block_needs_between_statements() {
         "fn f(callback: fn(Int) -> Int) -> String {\n    \"{callback(\n        fn(value) {\n            let copy = value\n            copy + 1\n        },\n    )}\"\n}\n"
     );
 }
+
+#[test]
+fn a_commented_hole_writes_its_line_endings_as_lf() {
+    let canonical = "fn main() {\n    let s = \"a{ // c\n    1}\"\n}\n";
+    for ending in ["\n", "\r\n", "\r"] {
+        assert_eq!(idempotent(&canonical.replace('\n', ending)), canonical);
+    }
+}

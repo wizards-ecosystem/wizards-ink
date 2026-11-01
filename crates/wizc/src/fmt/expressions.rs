@@ -72,10 +72,9 @@ impl Builder<'_> {
                     self.lexed.tokens[last].span.end,
                 );
                 self.advance_past(last);
-                let text = span.text(self.source);
+                let text = normalize_line_endings(self.meter, span.text(self.source))?;
                 let doc = if multiline {
-                    self.arena
-                        .verbatim_block(normalize_line_endings(self.meter, text)?)?
+                    self.arena.verbatim_block(text)?
                 } else {
                     self.arena.text(text)?
                 };
