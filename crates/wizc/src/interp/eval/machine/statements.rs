@@ -558,7 +558,7 @@ impl Machine<'_, '_> {
 
     pub(super) fn read_place(&mut self, place: &Place) -> Flow<Value> {
         let frame = self.frames.last().expect("active frame");
-        self.interp.place_read(frame, place)
+        self.interp.read_place(frame, place)
     }
 
     pub(super) fn write_place(
@@ -567,12 +567,12 @@ impl Machine<'_, '_> {
         value: Value,
     ) -> Result<(), (Box<Signal>, Value)> {
         let frame = self.frames.last_mut().expect("active frame");
-        self.interp.place_write(frame, place, value)
+        self.interp.write_place(frame, place, value)
     }
 
     pub(super) fn take_place(&mut self, place: &Place) -> Flow<Value> {
         let frame = self.frames.last_mut().expect("active frame");
-        self.interp.place_take(frame, place)
+        self.interp.take_place(frame, place)
     }
 
     fn start_statement(&mut self, statement: ast::Stmt) -> Action {

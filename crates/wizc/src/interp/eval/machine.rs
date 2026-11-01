@@ -15,7 +15,7 @@ use crate::execution::CallOwnership;
 use crate::interp::eval::{Flow, Frame, Interp, Place, Proj, Signal, Slot, hole_message};
 use crate::interp::value::{
     Heap, MapKey, Value, WzList, WzMap, checked_float, cleanup_values, format_value, numeric_unary,
-    render_display, slice_list, take_list_slice,
+    render_display, slice_sequence, take_list_slice,
 };
 use crate::interp::{CallAdmission, Panic};
 use crate::numeric::NumOp;
@@ -1404,7 +1404,7 @@ impl<'interp, 'checked> Machine<'interp, 'checked> {
                 Slot::Uninit => unreachable!("slice base temporary is initialized"),
             }
         } else {
-            slice_list(&base, &value, self.interp.world().range)
+            slice_sequence(&base, &value, self.interp.world().range)
         };
         flow_action(result.map_err(|message| self.interp.panic_at(module, span, message)))
     }

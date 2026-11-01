@@ -233,8 +233,8 @@ struct Engine {
     /// Elements each copy-on-write separation copied since a watch last took them.
     separations: Vec<u64>,
     separations_refused: bool,
-    span: u64,
-    next_span: u64,
+    separation_span: u64,
+    next_separation_span: u64,
 }
 
 impl Engine {
@@ -336,8 +336,8 @@ impl SeparationSpan {
     pub(crate) fn begin() -> Self {
         let armed = instruments() & WATCHING != 0;
         let (span, outer) = engine(|engine| {
-            engine.next_span += 1;
-            let span = std::mem::replace(&mut engine.span, engine.next_span);
+            engine.next_separation_span += 1;
+            let span = std::mem::replace(&mut engine.separation_span, engine.next_separation_span);
             let outer = (!engine.separations.is_empty() || engine.separations_refused).then(|| {
                 (
                     std::mem::take(&mut engine.separations),
@@ -361,7 +361,7 @@ impl Drop for SeparationSpan {
     fn drop(&mut self) {
         let outer = self.outer.take();
         let _ = engine(|engine| {
-            engine.span = self.span;
+            engine.separation_span = self.span;
             if let Some((mut separations, refused)) = outer {
                 if separations.try_reserve(engine.separations.len()).is_ok() {
                     separations.append(&mut engine.separations);
@@ -385,7 +385,7 @@ pub(crate) struct SeparationPause {
 impl SeparationPause {
     pub(crate) fn new() -> Self {
         let paused = (instruments() & WATCHING != 0)
-            .then(|| engine(|engine| engine.span))
+            .then(|| engine(|engine| engine.separation_span))
             .flatten();
         if paused.is_some() {
             set_instrument(WATCHING, false);
@@ -400,7 +400,7 @@ impl SeparationPause {
 impl Drop for SeparationPause {
     fn drop(&mut self) {
         if let Some(span) = self.paused
-            && engine(|engine| engine.span) == Some(span)
+            && engine(|engine| engine.separation_span) == Some(span)
         {
             set_instrument(WATCHING, true);
         }
@@ -942,7 +942,7 @@ pub(super) fn defer_values(values: Vec<Value>) -> Result<(), Vec<Value>> {
     }
 }
 
-/// A chunk to retire this turn, and whether it outlived its thread. Orphans go first: nothing else
+/// A chunk to retire this turn, and whether it outlived its task. Orphans go first: nothing else
 /// will ask for them.
 pub(super) fn take_deferred_chunk() -> Option<(Vec<Value>, bool)> {
     let measured = tracking();

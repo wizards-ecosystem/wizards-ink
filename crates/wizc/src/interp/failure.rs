@@ -52,7 +52,7 @@ impl Panic {
     }
 }
 
-fn span(span: Span) -> Value {
+fn span_json(span: Span) -> Value {
     json!({ "start": span.start, "end": span.end })
 }
 
@@ -61,11 +61,11 @@ fn failure_json(failure: &Panic, suppressed: Vec<Value>) -> Value {
         "kind": failure.cause.kind(),
         "message": failure.message,
         "module": failure.module.0,
-        "span": span(failure.span),
+        "span": span_json(failure.span),
         "stack": failure.stack.iter().map(|entry| json!({
             "name": entry.name,
             "module": entry.module.0,
-            "span": span(entry.span),
+            "span": span_json(entry.span),
         })).collect::<Vec<_>>(),
     });
     value["suppressed"] = Value::Array(suppressed);
@@ -81,13 +81,13 @@ fn failure_json(failure: &Panic, suppressed: Vec<Value>) -> Value {
             value["callee"] = json!({
                 "module": limit.callee.module.0,
                 "name": limit.callee.name,
-                "span": span(limit.callee.span),
+                "span": span_json(limit.callee.span),
             });
             value["site"] = match limit.site {
-                FailureSite::Source { module, span: site } => json!({
+                FailureSite::Source { module, span } => json!({
                     "kind": "source",
                     "module": module.0,
-                    "span": span(site),
+                    "span": span_json(span),
                 }),
                 FailureSite::HostEntry => json!({ "kind": "host-entry" }),
             };

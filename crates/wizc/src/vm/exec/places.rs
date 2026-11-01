@@ -1,5 +1,6 @@
 use crate::interp::value::{
-    Capture, Heap, MapKey, Value, ValueProjection, WzBytes, WzList, range_slice_bounds, slice_list,
+    Capture, Heap, MapKey, Value, ValueProjection, WzBytes, WzList, range_slice_bounds,
+    slice_sequence,
 };
 use crate::vm::code::{Place, Proj, Reg, Root};
 
@@ -165,7 +166,7 @@ impl Vm<'_> {
             }
             (Proj::Slice(range), value) => {
                 let range = self.read_reg(base, *range);
-                let sliced = slice_list(value, &range, self.checked.world.range)
+                let sliced = slice_sequence(value, &range, self.checked.world.range)
                     .map_err(|message| self.raise_boxed(module, span, message))?;
                 if rest.is_empty() {
                     Ok(sliced)
@@ -240,7 +241,7 @@ impl Vm<'_> {
                 }
                 (Proj::Slice(range), value) => {
                     let range = self.read_reg(base, *range);
-                    slice_list(value, &range, self.checked.world.range)
+                    slice_sequence(value, &range, self.checked.world.range)
                         .map_err(|message| self.raise_boxed(module, span, message))?
                 }
                 (proj, other) => unreachable!("{proj:?} of {other:?} survived checking"),
@@ -435,9 +436,7 @@ impl Vm<'_> {
             let selected = match proj {
                 Proj::Field(field) => ValueProjection::Field(*field as usize),
                 Proj::Index(reg) => {
-                    let len = value
-                        .selected_list_len(&resolved)
-                        .expect("checked list base");
+                    let len = value.selected_len(&resolved).expect("checked list base");
                     let at = self.read_int(base, *reg);
                     let Some(index) = usize::try_from(at).ok().filter(|index| *index < len) else {
                         return Err(self.raise_boxed(
@@ -452,9 +451,7 @@ impl Vm<'_> {
                     MapKey::of(&self.read_reg(base, *reg)).expect("checked key"),
                 ),
                 Proj::Slice(reg) => {
-                    let len = value
-                        .selected_list_len(&resolved)
-                        .expect("checked slice base");
+                    let len = value.selected_len(&resolved).expect("checked slice base");
                     let (start, end) = self.slice_bounds(base, *reg, len, site)?;
                     ValueProjection::Slice(start, end)
                 }
@@ -624,7 +621,7 @@ impl Vm<'_> {
                     MapKey::of(&self.read_reg(base, *key)).expect("checked key"),
                 ),
                 Proj::Slice(range) => {
-                    let len = root.selected_list_len(&resolved).ok_or_else(invalid)?;
+                    let len = root.selected_len(&resolved).ok_or_else(invalid)?;
                     let (start, end) = self.slice_bounds(base, *range, len, site)?;
                     ValueProjection::Slice(start, end)
                 }

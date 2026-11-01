@@ -1343,7 +1343,7 @@ fn proved_replacement_moves_the_direct_owner_and_preserves_real_aliases() {
             span: modules[0].ast().expr(read).span,
         };
         interp
-            .place_write(&mut frame, &place, Value::List(values))
+            .write_place(&mut frame, &place, Value::List(values))
             .unwrap();
         assert!(matches!(
             &frame.slots[slot as usize],
@@ -1379,7 +1379,7 @@ fn replacement_requires_its_exact_body_and_direct_slot_at_execution() {
             frame.slots[slot as usize] = Slot::Cell(Heap::new(RefCell::new(value)));
         } else {
             frame.slots[slot as usize] = Slot::Direct(value);
-            frame.bounds_key = None;
+            frame.body = None;
         }
         let retains = crate::interp::heap::counters().retains;
         let value = interp.eval_resolved_name(&mut frame, read).unwrap();

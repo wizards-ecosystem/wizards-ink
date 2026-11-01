@@ -694,7 +694,7 @@ impl Machine<'_, '_> {
             .copy_variant
             .and_then(|function| self.interp.checked.copy_bounds(function));
         let bounds = copy.unwrap_or_else(|| {
-            self.frame().bounds_key.map_or(&[][..], |key| {
+            self.frame().body.map_or(&[][..], |key| {
                 self.interp.tables(self.module()).bodies[&key]
                     .param_bounds
                     .as_slice()

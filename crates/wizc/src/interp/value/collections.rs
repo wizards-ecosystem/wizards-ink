@@ -271,7 +271,7 @@ impl HeapPayload for WzSet {
     }
 }
 
-pub(crate) fn slice_list(
+pub(crate) fn slice_sequence(
     value: &Value,
     range: &Value,
     range_id: StructId,

@@ -17,7 +17,7 @@ fn composed_vacancy_windows_mutate_the_unique_backing_in_place() {
         ValueProjection::Slice(1, 5),
         ValueProjection::Slice(1, 3),
     ];
-    assert_eq!(root.selected_list_len(&path), Some(2));
+    assert_eq!(root.selected_len(&path), Some(2));
     let mut selected = path.to_vec();
     selected.push(ValueProjection::Index(0));
     assert!(root.remove_selected_vacancy(&selected));

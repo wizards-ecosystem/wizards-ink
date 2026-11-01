@@ -295,7 +295,7 @@ impl dyn Host + '_ {
                 pc: None,
             }));
         let mut owned = BuiltinArgs::new(args, retain);
-        let outcome = match self.builtin_inner(kind, &mut owned, module, span) {
+        let outcome = match self.evaluate_builtin(kind, &mut owned, module, span) {
             Ok((value, writeback)) => Ok(BuiltinSuccess {
                 value,
                 writeback,
@@ -310,7 +310,7 @@ impl dyn Host + '_ {
         outcome
     }
 
-    pub fn some_value(&self, inner: Value) -> Value {
+    pub(super) fn some_value(&self, inner: Value) -> Value {
         Value::Enum {
             id: self.world().option,
             variant: 0,
@@ -318,7 +318,7 @@ impl dyn Host + '_ {
         }
     }
 
-    pub fn builtin_none(&self) -> Value {
+    pub(super) fn none_value(&self) -> Value {
         Value::Enum {
             id: self.world().option,
             variant: 1,
@@ -326,7 +326,7 @@ impl dyn Host + '_ {
         }
     }
 
-    fn builtin_inner(
+    fn evaluate_builtin(
         &mut self,
         kind: Builtin,
         args: &mut BuiltinArgs,
@@ -843,7 +843,7 @@ impl dyn Host + '_ {
                 ))
             }
             B::IoReadLine => match self.driver().read_line() {
-                Ok(None) => plain(self.builtin_none()),
+                Ok(None) => plain(self.none_value()),
                 Ok(Some(line)) => plain(self.some_value(Value::str(line))),
                 Err(error) => Err(self.panic_at(module, span, format!("stdin failed: {error}"))),
             },
@@ -893,7 +893,7 @@ impl dyn Host + '_ {
         match (answer, checked) {
             (Some(value), false) => Ok(value),
             (Some(value), true) => Ok(self.some_value(value)),
-            (None, true) => Ok(self.builtin_none()),
+            (None, true) => Ok(self.none_value()),
             (None, false) => {
                 let shown = shown_number(source);
                 Err(self.panic_at(
@@ -954,7 +954,7 @@ impl dyn Host + '_ {
                 Ok(self.some_value(Value::integer(value)))
             }
             Ok(Some(value)) => Ok(Value::integer(value)),
-            Ok(None) => Ok(self.builtin_none()),
+            Ok(None) => Ok(self.none_value()),
             Err(IntFault::DivideByZero) => Err(self.panic_at(module, span, "division by zero")),
             Err(IntFault::Overflow) => unreachable!("only `/` can overflow, and it answers"),
         }
@@ -964,7 +964,7 @@ impl dyn Host + '_ {
     fn option_value(&self, value: Option<Value>) -> Value {
         match value {
             Some(value) => self.some_value(value),
-            None => self.builtin_none(),
+            None => self.none_value(),
         }
     }
 
@@ -1125,8 +1125,8 @@ impl dyn Host + '_ {
                 format!("random.int needs low <= high, got {low} and {high}"),
             ));
         }
-        let span_len = (i128::from(high) - i128::from(low) + 1) as u128;
-        let draw = u128::from(self.driver().entropy()) % span_len;
+        let range_width = (i128::from(high) - i128::from(low) + 1) as u128;
+        let draw = u128::from(self.driver().entropy()) % range_width;
         Ok((Value::Int((i128::from(low) + draw as i128) as i64), None))
     }
 

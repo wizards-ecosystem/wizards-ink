@@ -101,7 +101,7 @@ impl dyn Host + '_ {
                     Encoded::Raw(value) => Value::Raw(value),
                 })
             }
-            None => self.builtin_none(),
+            None => self.none_value(),
         }
     }
 

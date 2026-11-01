@@ -54,7 +54,7 @@ impl MapKey {
         while let Some(step) = build.work.pop() {
             match step {
                 BuildStep::Visit(BuildSource::Value(value)) => build.visit_value(value)?,
-                BuildStep::Visit(BuildSource::Node(arena, root)) => build.visit_node(arena, root),
+                BuildStep::Visit(BuildSource::Node(arena, node)) => build.visit_node(arena, node),
                 BuildStep::Finish(shape) => build.finish(shape),
             }
         }
@@ -79,7 +79,7 @@ impl MapKey {
         let mut work = vec![Step::Visit(self.root)];
         while let Some(step) = work.pop() {
             match step {
-                Step::Visit(root) => match &self.arena.nodes[root] {
+                Step::Visit(node) => match &self.arena.nodes[node] {
                     KeyNode::Int(value) => values.push(Value::Int(*value)),
                     KeyNode::Fixed(value) => values.push(Value::Fixed(*value)),
                     KeyNode::Str(value) => values.push(Value::Str(value.clone())),
@@ -90,13 +90,13 @@ impl MapKey {
                     | KeyNode::Deque(items)
                     | KeyNode::Struct(_, items)
                     | KeyNode::Enum(_, _, items) => {
-                        work.push(Step::Finish(root));
+                        work.push(Step::Finish(node));
                         for &item in items.iter().rev() {
                             work.push(Step::Visit(item));
                         }
                     }
                     KeyNode::Map { inserted, .. } => {
-                        work.push(Step::Finish(root));
+                        work.push(Step::Finish(node));
                         for &(_, value) in inserted.iter().rev() {
                             work.push(Step::Visit(value));
                         }
@@ -109,8 +109,8 @@ impl MapKey {
                         values.push(Value::Set(Heap::new(set)));
                     }
                 },
-                Step::Finish(root) => {
-                    let composite = self.finish_composite(root, &mut values);
+                Step::Finish(node) => {
+                    let composite = self.finish_composite(node, &mut values);
                     values.push(composite);
                 }
             }
@@ -126,9 +126,9 @@ impl MapKey {
     }
 
     #[must_use]
-    fn detached_at(&self, root: usize) -> Self {
+    fn detached_at(&self, node: usize) -> Self {
         let mut reachable = HashSet::new();
-        let mut work = vec![root];
+        let mut work = vec![node];
         while let Some(current) = work.pop() {
             if !reachable.insert(current) {
                 continue;
@@ -145,15 +145,15 @@ impl MapKey {
             nodes.push(remap_node(&self.arena.nodes[old], &remap));
             remap.insert(old, new);
         }
-        let root = remap[&root];
+        let root = remap[&node];
         Self {
             arena: Rc::new(KeyArena { nodes }),
             root,
         }
     }
 
-    fn finish_composite(&self, root: usize, values: &mut Vec<Value>) -> Value {
-        match &self.arena.nodes[root] {
+    fn finish_composite(&self, node: usize, values: &mut Vec<Value>) -> Value {
+        match &self.arena.nodes[node] {
             KeyNode::Tuple(items) if items.is_empty() => Value::Unit,
             KeyNode::Tuple(items) => Value::Tuple(Heap::new(take_last(values, items.len()))),
             KeyNode::List(items) => Value::List(WzList::new(take_last(values, items.len()))),
@@ -217,53 +217,37 @@ impl Ord for MapKey {
 impl Hash for MapKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
         let mut work = vec![self.root];
-        while let Some(root) = work.pop() {
-            match &self.arena.nodes[root] {
-                KeyNode::Int(value) => {
-                    0_u8.hash(state);
-                    value.hash(state);
-                }
-                KeyNode::Fixed(value) => {
-                    10_u8.hash(state);
-                    value.hash(state);
-                }
-                KeyNode::Str(value) => {
-                    1_u8.hash(state);
-                    value.hash(state);
-                }
-                KeyNode::Bytes(value) => {
-                    11_u8.hash(state);
-                    value.hash(state);
-                }
-                KeyNode::Bool(value) => {
-                    2_u8.hash(state);
-                    value.hash(state);
-                }
-                KeyNode::Tuple(items) => hash_sequence(3, items, &mut work, state),
-                KeyNode::List(items) => hash_sequence(4, items, &mut work, state),
-                KeyNode::Deque(items) => hash_sequence(5, items, &mut work, state),
+        while let Some(node) = work.pop() {
+            let node = &self.arena.nodes[node];
+            kind(node).hash(state);
+            match node {
+                KeyNode::Int(value) => value.hash(state),
+                KeyNode::Fixed(value) => value.hash(state),
+                KeyNode::Str(value) => value.hash(state),
+                KeyNode::Bytes(value) => value.hash(state),
+                KeyNode::Bool(value) => value.hash(state),
+                KeyNode::Tuple(items)
+                | KeyNode::List(items)
+                | KeyNode::Deque(items)
+                | KeyNode::Set { sorted: items, .. } => hash_sequence(items, &mut work, state),
                 KeyNode::Struct(id, fields) => {
-                    6_u8.hash(state);
                     id.hash(state);
                     fields.len().hash(state);
                     work.extend(fields.iter().rev());
                 }
                 KeyNode::Enum(id, variant, payload) => {
-                    7_u8.hash(state);
                     id.hash(state);
                     variant.hash(state);
                     payload.len().hash(state);
                     work.extend(payload.iter().rev());
                 }
                 KeyNode::Map { sorted, .. } => {
-                    8_u8.hash(state);
                     sorted.len().hash(state);
                     for &(key, value) in sorted.iter().rev() {
                         work.push(value);
                         work.push(key);
                     }
                 }
-                KeyNode::Set { sorted, .. } => hash_sequence(9, sorted, &mut work, state),
             }
         }
     }
@@ -304,27 +288,27 @@ impl<'arena> KeyRef<'arena> {
     }
 
     #[must_use]
-    pub(super) fn child(self, root: usize) -> Self {
+    pub(super) fn child(self, node: usize) -> Self {
         Self {
             arena: self.arena,
-            root,
+            root: node,
         }
     }
 }
 
-pub(super) enum KeyView<'text> {
+pub(super) enum KeyView<'arena> {
     Int(i64),
     Fixed(FixedInt),
-    Str(&'text str),
-    Bytes(&'text WzBytes),
+    Str(&'arena str),
+    Bytes(&'arena WzBytes),
     Bool(bool),
-    Tuple(&'text [usize]),
-    List(&'text [usize]),
-    Deque(&'text [usize]),
-    Struct(u32, &'text [usize]),
-    Enum(u32, u32, &'text [usize]),
-    Map(&'text [(usize, usize)]),
-    Set(&'text [usize]),
+    Tuple(&'arena [usize]),
+    List(&'arena [usize]),
+    Deque(&'arena [usize]),
+    Struct(u32, &'arena [usize]),
+    Enum(u32, u32, &'arena [usize]),
+    Map(&'arena [(usize, usize)]),
+    Set(&'arena [usize]),
 }
 
 enum BuildSource<'value> {
@@ -424,8 +408,8 @@ impl<'source> KeyBuild<'source> {
         }
     }
 
-    fn visit_node(&mut self, arena: &'source KeyArena, root: usize) {
-        match &arena.nodes[root] {
+    fn visit_node(&mut self, arena: &'source KeyArena, node: usize) {
+        match &arena.nodes[node] {
             KeyNode::Int(value) => self.add(KeyNode::Int(*value)),
             KeyNode::Fixed(value) => self.add(KeyNode::Fixed(*value)),
             KeyNode::Str(value) => self.add(KeyNode::Str(value.clone())),
@@ -505,8 +489,8 @@ impl<'source> KeyBuild<'source> {
     }
 }
 
-enum CompareStep<'key_node> {
-    Nodes(&'key_node [KeyNode], usize, &'key_node [KeyNode], usize),
+enum CompareStep<'arena> {
+    Nodes(&'arena [KeyNode], usize, &'arena [KeyNode], usize),
     Lengths(usize, usize),
 }
 
@@ -574,16 +558,16 @@ fn take_last<T>(items: &mut Vec<T>, count: usize) -> Vec<T> {
 
 fn compare_nodes(
     left: &[KeyNode],
-    left_root: usize,
+    left_node: usize,
     right: &[KeyNode],
-    right_root: usize,
+    right_node: usize,
 ) -> Ordering {
-    let mut work = vec![CompareStep::Nodes(left, left_root, right, right_root)];
+    let mut work = vec![CompareStep::Nodes(left, left_node, right, right_node)];
     while let Some(step) = work.pop() {
         let ordering = match step {
             CompareStep::Lengths(left, right) => left.cmp(&right),
-            CompareStep::Nodes(left, left_root, right, right_root) => {
-                compare_pair(&mut work, left, &left[left_root], right, &right[right_root])
+            CompareStep::Nodes(left, left_node, right, right_node) => {
+                compare_pair(&mut work, left, &left[left_node], right, &right[right_node])
             }
         };
         if ordering != Ordering::Equal {
@@ -593,17 +577,16 @@ fn compare_nodes(
     Ordering::Equal
 }
 
-fn hash_sequence<H: Hasher>(tag: u8, items: &[usize], work: &mut Vec<usize>, state: &mut H) {
-    tag.hash(state);
+fn hash_sequence<H: Hasher>(items: &[usize], work: &mut Vec<usize>, state: &mut H) {
     items.len().hash(state);
     work.extend(items.iter().rev());
 }
 
-fn compare_pair<'work>(
-    work: &mut Vec<CompareStep<'work>>,
-    left: &'work [KeyNode],
+fn compare_pair<'arena>(
+    work: &mut Vec<CompareStep<'arena>>,
+    left: &'arena [KeyNode],
     left_node: &KeyNode,
-    right: &'work [KeyNode],
+    right: &'arena [KeyNode],
     right_node: &KeyNode,
 ) -> Ordering {
     let by_kind = kind(left_node).cmp(&kind(right_node));
@@ -690,16 +673,16 @@ fn kind(node: &KeyNode) -> u8 {
     }
 }
 
-fn push_sequence<'work>(
-    work: &mut Vec<CompareStep<'work>>,
-    left: &'work [KeyNode],
+fn push_sequence<'arena>(
+    work: &mut Vec<CompareStep<'arena>>,
+    left: &'arena [KeyNode],
     left_items: &[usize],
-    right: &'work [KeyNode],
+    right: &'arena [KeyNode],
     right_items: &[usize],
 ) {
     work.push(CompareStep::Lengths(left_items.len(), right_items.len()));
-    for (&left_root, &right_root) in left_items.iter().zip(right_items).rev() {
-        work.push(CompareStep::Nodes(left, left_root, right, right_root));
+    for (&left_node, &right_node) in left_items.iter().zip(right_items).rev() {
+        work.push(CompareStep::Nodes(left, left_node, right, right_node));
     }
 }
 

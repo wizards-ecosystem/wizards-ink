@@ -163,13 +163,12 @@ impl<'checked> Interp<'checked> {
                     .map_err(|message| self.panic_at(module, span, message))?
             }
             (op, Value::Int(a), Value::Int(b)) => self.int_binary(op, *a, *b, module, span)?,
-            // Comparison falls through to the derived numeric order.
             (Add | Sub | Mul | Div | Rem, Value::Float(a), Value::Float(b)) => {
                 let value = float_binary(op, *a, *b)
                     .map_err(|message| self.panic_at(module, span, message))?;
                 Value::Float(value)
             }
-
+            // Comparison falls through to the derived numeric order.
             (Lt | Le | Gt | Ge, a, b) => {
                 let ordering = compare_values(self.world().desc, a, b);
                 Value::Bool(match op {
@@ -189,7 +188,6 @@ impl<'checked> Interp<'checked> {
 
     /// A frame for a body the checker walked, sized by what it found there.
     fn new_frame(&self, module: ModuleId, body: ExprId) -> Frame {
-        // Every body the checker walks is recorded, so a missing one is not a body.
         let info = self
             .tables(module)
             .bodies
@@ -206,7 +204,7 @@ impl<'checked> Interp<'checked> {
             });
         Frame {
             module,
-            bounds_key: Some(body),
+            body: Some(body),
             closing,
             slots: (0..info.slots as usize).map(|_| Slot::Uninit).collect(),
             temps: Vec::new(),
@@ -428,15 +426,19 @@ impl<'checked> Interp<'checked> {
                 }
                 true
             }
-            ast::PatKind::LitInt(n) => value
+            ast::PatKind::LitInt(literal) => value
                 .as_integer()
-                .is_some_and(|integer| integer.exact() == n),
-            ast::PatKind::LitBool(b) => matches!(value, Value::Bool(v) if *v == b),
-            ast::PatKind::LitStr(s) => matches!(value, Value::Str(v) if v.as_ref() == s),
+                .is_some_and(|integer| integer.exact() == literal),
+            ast::PatKind::LitBool(literal) => {
+                matches!(value, Value::Bool(held) if *held == literal)
+            }
+            ast::PatKind::LitStr(literal) => {
+                matches!(value, Value::Str(held) if held.as_ref() == literal)
+            }
             ast::PatKind::Range { lo, hi, inclusive } => match value.as_integer() {
-                Some(v) => {
-                    let v = v.exact();
-                    v >= lo && if inclusive { v <= hi } else { v < hi }
+                Some(integer) => {
+                    let exact = integer.exact();
+                    exact >= lo && if inclusive { exact <= hi } else { exact < hi }
                 }
                 None => false,
             },
@@ -448,7 +450,7 @@ impl<'checked> Interp<'checked> {
                     .all(|(pattern, part)| self.match_pattern(frame, *pattern, part)),
                 _ => false,
             },
-            ast::PatKind::Or(alts) => alts
+            ast::PatKind::Or(alternatives) => alternatives
                 .iter()
                 .any(|alternative| self.match_pattern(frame, *alternative, value)),
             ast::PatKind::Path { .. } => self.match_path_pattern(frame, pat, value),
@@ -577,11 +579,11 @@ impl<'checked> Interp<'checked> {
         match resolution {
             NameRes::Local(slot)
                 if matches!(frame.slots.get(slot as usize), Some(Slot::Direct(_)))
-                    && frame.bounds_key.is_some_and(|body| {
+                    && frame.body.is_some_and(|body| {
                         self.checked.replacement_read(module, body, expr, slot)
                     }) =>
             {
-                self.place_take(
+                self.take_place(
                     frame,
                     &Place {
                         root: resolution,
@@ -627,8 +629,8 @@ impl<'checked> Interp<'checked> {
             .captures
             .iter()
             .enumerate()
-            .map(|(i, source)| {
-                let needs_cell = !info.escaping || info.capture_cells.contains(&(i as u32));
+            .map(|(index, source)| {
+                let needs_cell = !info.escaping || info.capture_cells.contains(&(index as u32));
                 match source {
                     CaptureSource::Local(slot) if info.escaping => {
                         escaping_capture(frame.read_slot(*slot), needs_cell)
@@ -755,7 +757,7 @@ impl<'checked> Interp<'checked> {
             .any(|drop| drop.slot == slot)
     }
 
-    fn place_read(&self, frame: &Frame, place: &Place) -> Flow<Value> {
+    fn read_place(&self, frame: &Frame, place: &Place) -> Flow<Value> {
         self.with_place(frame, place, |value| value.owned())
     }
 
@@ -874,7 +876,7 @@ impl<'checked> Interp<'checked> {
         Ok(PlaceValue::Byte(bytes.as_slice()[start + at]))
     }
 
-    fn place_write(
+    fn write_place(
         &mut self,
         frame: &mut Frame,
         place: &Place,
@@ -891,7 +893,7 @@ impl<'checked> Interp<'checked> {
     }
 
     /// Transfers a checked Move place, leaving a hole until successful writeback.
-    fn place_take(&mut self, frame: &mut Frame, place: &Place) -> Flow<Value> {
+    fn take_place(&mut self, frame: &mut Frame, place: &Place) -> Flow<Value> {
         let module = frame.module;
         let mut new = None;
         let taken = self.at_root(frame, place.root, |me, root| {
@@ -913,7 +915,7 @@ impl<'checked> Interp<'checked> {
                     ),
                     Proj::Key(key) => ValueProjection::Key(key.clone()),
                     Proj::Slice(range) => {
-                        let len = root.selected_list_len(&resolved).ok_or_else(|| {
+                        let len = root.selected_len(&resolved).ok_or_else(|| {
                             me.panic_at(module, place.span, "invalid list vacancy")
                         })?;
                         let (start, end) = me.slice_bounds(range, len, module, place.span)?;
@@ -1180,7 +1182,7 @@ impl ConstFailure {
 
 struct Frame {
     module: ModuleId,
-    bounds_key: Option<ExprId>,
+    body: Option<ExprId>,
     closing: bool,
     slots: Vec<Slot>,
     temps: Vec<u32>,
@@ -1199,7 +1201,7 @@ impl Frame {
     fn for_constant(module: ModuleId) -> Self {
         Self {
             module,
-            bounds_key: None,
+            body: None,
             closing: false,
             slots: Vec::new(),
             temps: Vec::new(),

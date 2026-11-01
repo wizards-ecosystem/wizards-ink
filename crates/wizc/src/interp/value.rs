@@ -10,7 +10,7 @@ pub use bytes::WzBytes;
 pub(crate) use cleanup::{argument_plan, cleanup_plan, cleanup_values};
 pub use collections::{WzMap, WzSet};
 pub(crate) use collections::{
-    byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_list,
+    byte_slice_string, iter_advance, iter_element, iter_len, range_slice_bounds, slice_sequence,
     slice_string, take_iter_element, take_list_slice,
 };
 pub(crate) use render::{format_value, repeat_text};
@@ -534,7 +534,7 @@ impl Value {
         self.selected_window(path).is_some()
     }
 
-    pub(crate) fn selected_list_len(&self, path: &[ValueProjection]) -> Option<usize> {
+    pub(crate) fn selected_len(&self, path: &[ValueProjection]) -> Option<usize> {
         let (value, window) = self.selected_window(path)?;
         let len = match value {
             Self::List(items) => items.len(),
@@ -714,7 +714,7 @@ impl Value {
                     window = None;
                 }
                 _ if window.is_none() => {
-                    value = value.selected_ref(std::slice::from_ref(projection))?;
+                    value = value.selected_step(projection)?;
                 }
                 _ => return None,
             }
@@ -735,27 +735,22 @@ impl Value {
         Some(value)
     }
 
-    fn selected_ref(&self, path: &[ValueProjection]) -> Option<&Self> {
-        let mut value = self;
-        for projection in path {
-            value = match (projection, value) {
-                (
-                    ValueProjection::Field(index),
-                    Self::Struct { fields, .. }
-                    | Self::Tuple(fields)
-                    | Self::Enum {
-                        payload: fields, ..
-                    },
-                ) => fields.get(*index)?,
-                (
-                    ValueProjection::Field(index) | ValueProjection::Index(index),
-                    Self::List(items),
-                ) => items.get(*index)?,
-                (ValueProjection::Key(key), Self::Map(map)) => map.get(key)?,
-                _ => return None,
-            };
+    fn selected_step(&self, projection: &ValueProjection) -> Option<&Self> {
+        match (projection, self) {
+            (
+                ValueProjection::Field(index),
+                Self::Struct { fields, .. }
+                | Self::Tuple(fields)
+                | Self::Enum {
+                    payload: fields, ..
+                },
+            ) => fields.get(*index),
+            (ValueProjection::Field(index) | ValueProjection::Index(index), Self::List(items)) => {
+                items.get(*index)
+            }
+            (ValueProjection::Key(key), Self::Map(map)) => map.get(key),
+            _ => None,
         }
-        Some(value)
     }
 }
 
@@ -773,7 +768,7 @@ pub(crate) enum ValueProjection {
     Slice(usize, usize),
 }
 
-/// What a `Task<T>` handle holds. Once the thread is done its slot is gone and the answer is here.
+/// What a `Task<T>` handle holds. Once the task is done its slot is gone and the answer is here.
 #[derive(Debug)]
 pub enum TaskResult {
     Running(TaskKey),
@@ -1324,7 +1319,7 @@ fn pair_up<'value>(
 fn canonical_order(values: &[Value]) -> Vec<&Value> {
     const CANONICAL: EnumId = EnumId(u32::MAX);
     let mut sorted: Vec<&Value> = values.iter().collect();
-    sorted.sort_by(|a, b| compare_values(CANONICAL, a, b));
+    sorted.sort_by(|left, right| compare_values(CANONICAL, left, right));
     sorted
 }
 
