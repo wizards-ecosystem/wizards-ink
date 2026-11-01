@@ -945,4 +945,15 @@ fn a_rejected_named_function_keeps_its_scope_and_hides_nothing_else() {
             "{found:?}"
         );
     }
+    let found = session(include_str!(
+        "fixtures/embedded/syntax-errors/resilience/a_rejected_named_function_keeps_its_scope-03.wzi"
+    ))
+    .diagnostics()
+    .unwrap();
+    assert!(
+        found
+            .iter()
+            .any(|entry| entry.diagnostic.code == "unknown-name"),
+        "{found:?}"
+    );
 }

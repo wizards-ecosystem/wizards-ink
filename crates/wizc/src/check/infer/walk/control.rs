@@ -1,7 +1,7 @@
 use crate::ast::{self, BinOp, ExprId, ExprKind, PatId};
 use crate::check::exhaust;
 use crate::check::infer::obligations::{self, Operator};
-use crate::check::infer::{CheckResult, Checker, finalize, materialize, rejected};
+use crate::check::infer::{CheckResult, Checker, finalize, is_plain_name, materialize, rejected};
 use crate::check::transaction::retire;
 use crate::check::types::Ty;
 use crate::compiler_control::materialize::{format_text, reserve_vec};
@@ -208,6 +208,11 @@ impl<'budget> Walk<'budget> {
                 Ok(())
             })?;
             walk.infer(body, None)?;
+            for param in params.iter().rev() {
+                if !is_plain_name(&checker.ast.pat(param.pattern).kind) {
+                    walk.rejected_pattern_children(param.pattern)?;
+                }
+            }
 
             Ok(())
         })?;
@@ -573,8 +578,7 @@ impl Walk<'_> {
                 checker.budget.work(1)?;
                 let root = checker.reserve_param(param.inout, checker.copy_ty(ty)?)?;
                 if (param.inout || param.read)
-                    && !matches!(&checker.ast.pat(param.pattern).kind,
-                        ast::PatKind::Path { segments, args: None } if segments.len() == 1)
+                    && !is_plain_name(&checker.ast.pat(param.pattern).kind)
                 {
                     let (code, message) = if param.read {
                         ("read-pattern", READ_PATTERN)
@@ -611,9 +615,20 @@ impl Walk<'_> {
                 } else {
                     retire::finish(checker.budget, ty, Ok(()))?;
                 }
+                if !is_plain_name(&checker.ast.pat(param.pattern).kind) {
+                    walk.rejected_pattern_children(param.pattern)?;
+                }
             }
             Ok(())
         })
+    }
+
+    pub(in crate::check::infer) fn rejected_parameter_children(
+        &mut self,
+        pat: PatId,
+    ) -> CheckResult<()> {
+        self.result(materialize::unit_type(self.budget)?)?;
+        self.rejected_pattern_children(pat)
     }
 
     pub(super) fn rejected_pattern_children(&mut self, pat: PatId) -> CheckResult<()> {

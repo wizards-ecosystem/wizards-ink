@@ -1214,6 +1214,19 @@ fn a_diagnostic_names_a_type_parameter_as_written() {
 }
 
 #[test]
+fn a_parameter_pattern_checks_what_it_retained() {
+    let messages = checked_messages(include_str!(
+        "fixtures/embedded/programs/check/a_parameter_pattern_checks_what_it_retained-01.wzi"
+    ));
+    for name in ["missing_a", "missing_b"] {
+        assert!(
+            messages.contains(&format!("cannot find `{name}`")),
+            "{messages:?}"
+        );
+    }
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),

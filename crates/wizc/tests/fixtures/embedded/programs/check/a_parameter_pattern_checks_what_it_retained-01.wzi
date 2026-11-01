@@ -1,0 +1,9 @@
+fn top("a{missing_a}": String) -> Int {
+    1
+}
+
+fn main() {
+    let f = fn("a{missing_b}") { 1 }
+    let _ = f
+    let _ = top("a")
+}

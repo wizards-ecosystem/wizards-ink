@@ -401,15 +401,15 @@ impl<'budget> Recovery<'budget> {
                     frontier.mark(budget, self.recovery_type_missing(*return_type)?)?;
                 }
                 bindings.push_scope(budget)?;
-                for param in params {
+                frontier.push(budget, Step::ExitScope)?;
+                frontier.push(budget, Step::Expr(*body))?;
+                for param in params.iter().rev() {
                     budget.work(1)?;
                     if let Some(ty) = param.ty {
                         frontier.mark(budget, self.recovery_type_missing(ty)?)?;
                     }
-                    self.bind_recovery_pattern(param.pattern, PatternRole::Let, bindings)?;
+                    frontier.push(budget, Step::Bind(param.pattern, PatternRole::Let))?;
                 }
-                frontier.push(budget, Step::ExitScope)?;
-                frontier.push(budget, Step::Expr(*body))?;
             }
             _ => {
                 for child in ast.expression_children_in(budget, expr)?.into_iter().rev() {

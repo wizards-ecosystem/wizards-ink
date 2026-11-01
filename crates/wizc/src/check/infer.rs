@@ -940,19 +940,22 @@ pub(super) fn check_fn_body(input: BodyInput<'_>, fn_id: FnId) -> CheckResult<Mo
     }
     for (param, root) in info.params.iter().zip(roots) {
         budget.work(1)?;
-        if param.inout
-            && !matches!(ast.pat(param.pattern).kind, ast::PatKind::Path { ref segments, args: None } if segments.len() == 1)
-        {
+        let plain_name = is_plain_name(&ast.pat(param.pattern).kind);
+        if param.inout && !plain_name {
             checker.error("inout-pattern", param.span,
                 "an `inout` parameter must be one plain name so its value has one place to write back to")?;
         }
-        if param.read
-            && !matches!(ast.pat(param.pattern).kind, ast::PatKind::Path { ref segments, args: None } if segments.len() == 1)
-        {
+        if param.read && !plain_name {
             checker.error("read-pattern", param.span,
                 "a `read` parameter must be one plain name: taking it apart would move the caller's value")?;
         }
         checker.bind_binder_pattern(param.pattern, &param.ty, false, true, Some(root))?;
+        if !plain_name {
+            let unit = walk::Walk::run(&mut checker, |walk| {
+                walk.rejected_parameter_children(param.pattern)
+            })?;
+            retire::finish(budget, unit, Ok(()))?;
+        }
     }
     for param in &info.params {
         budget.work(1)?;
@@ -974,6 +977,10 @@ pub(super) fn check_fn_body(input: BodyInput<'_>, fn_id: FnId) -> CheckResult<Mo
     }
     checker.pop_body()?;
     checker.finish()
+}
+
+fn is_plain_name(pattern: &ast::PatKind) -> bool {
+    matches!(pattern, ast::PatKind::Path { segments, args: None } if segments.len() == 1)
 }
 
 pub(super) fn check_test_body(

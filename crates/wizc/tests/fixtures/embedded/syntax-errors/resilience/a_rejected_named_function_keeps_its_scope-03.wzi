@@ -1,0 +1,6 @@
+fn outer() -> Int {
+    fn helper("a{missing}": String) -> Int {
+        1
+    }
+    helper("a")
+}

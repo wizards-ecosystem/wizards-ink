@@ -132,6 +132,39 @@ fn descendant_call_summaries_keep_receiver_and_argument_marks_distinct() {
 }
 
 #[test]
+fn a_closure_parameter_with_a_rejected_pattern_cuts_the_input_short() {
+    let control = CompilerControl::new(CompilerProfile::default());
+    let world = World::new();
+    let mut ast = ast::Module::default();
+    let retained = append_expr(&mut ast, ExprKind::Name("outer".to_owned()));
+    let pattern = PatId(ast.pats.len() as u32);
+    ast.pats.push(ast::Pat {
+        kind: ast::PatKind::Missing(vec![retained]),
+        span: Span::new(1, 2),
+    });
+    let body = append_expr(&mut ast, ExprKind::Int(crate::numeric::Exact::from_i64(1)));
+    let closure = append_expr(
+        &mut ast,
+        ExprKind::Closure {
+            params: vec![ast::ClosureParam { pattern, ty: None }],
+            return_type: None,
+            body,
+        },
+    );
+    let mut bindings = Bindings::default();
+    bindings.push_scope(&control).unwrap();
+    let declaration = Span::new(20, 25);
+    bindings
+        .bind(&control, "outer".to_owned(), vec![declaration])
+        .unwrap();
+    let report = Recovery::new(&control, &world, ModuleId(0), &ast)
+        .call(closure, &[argument(closure)], bindings)
+        .unwrap();
+    assert!(report.missing);
+    assert_eq!(report.uses, HashSet::from([declaration]));
+}
+
+#[test]
 fn lexical_recovery_observes_declarations_before_and_after_each_shadowing_scope() {
     let control = CompilerControl::new(CompilerProfile::default());
     let world = World::new();
