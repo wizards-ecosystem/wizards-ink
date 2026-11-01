@@ -316,7 +316,7 @@ exactly that reason.
 Two things make it go away, and neither is a new rule. A `pub` function may reserve the
 effect already, because a public clause is a promise about the future
 ([ADR-0034](../../../docs/decisions/0034-effect-versioning.md)), so this is silent on a
-`pub` signature. And when capability values arrive in v0.3, a capability is a value that
+`pub` signature. And when capability values arrive, a capability is a value that
 performs an effect, which is the primitive that has been missing.
 
 See docs/spec/13-effects.md.",
@@ -2244,8 +2244,8 @@ See docs/spec/05-functions.md.",
 
 It iterates a `List`, `Set`, or `Deque` by element, `Bytes` by `Byte`, a `Map`
 as `(key, value)` pairs in insertion order, or a `Range`. Set order is insertion
-order and Deque order is front to back. Iteration is not a protocol a type can implement in
-v0.1, so those built-in forms are the whole set.
+order and Deque order is front to back. A type cannot make itself iterable by `for`, so those
+built-in forms are the whole set.
 
 See docs/spec/04-expressions-and-control-flow.md.",
     ),
