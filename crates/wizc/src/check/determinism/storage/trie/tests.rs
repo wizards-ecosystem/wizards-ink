@@ -121,14 +121,6 @@ fn batch_seeded() -> (Trie<u32>, TrieRoot<u32>) {
     (trie, root)
 }
 
-fn overlapping_roots() -> (Trie<u32>, TrieRoot<u32>, TrieRoot<u32>) {
-    let budget = unlimited();
-    let mut trie = Trie::new();
-    let left = trie.insert(&budget, TrieRoot::EMPTY, 7, 10).unwrap();
-    let right = trie.insert(&budget, TrieRoot::EMPTY, 7, 20).unwrap();
-    (trie, left, right)
-}
-
 fn seeded() -> (Trie<u32>, TrieRoot<u32>) {
     let budget = unlimited();
     let mut trie = Trie::new();
@@ -160,18 +152,6 @@ fn stopped_batch(stop: InjectedStop, target: usize) {
     assert_eq!(trie.get(&unlimited(), root, 8), Ok(None));
 }
 
-fn stopped_merge_poll(stop: InjectedStop, target: usize) {
-    let (mut trie, left, right) = overlapping_roots();
-    let before = trie.logical_state();
-    let budget = PollBudget::new(Some((target, stop)));
-    let run = || trie.merge_with(&budget, left, right, |_, left, right| Ok(left + right));
-    assert_stopped(stop, run);
-    assert!(budget.triggered.get());
-    assert_eq!(trie.logical_state(), before);
-    assert_eq!(trie.get(&unlimited(), left, 7), Ok(Some(10)));
-    assert_eq!(trie.get(&unlimited(), right, 7), Ok(Some(20)));
-}
-
 fn stopped_batch_admission(stop: InjectedStop, target: usize) {
     let (mut trie, root) = batch_seeded();
     let before = trie.logical_state();
@@ -181,18 +161,6 @@ fn stopped_batch_admission(stop: InjectedStop, target: usize) {
     assert!(budget.triggered.get());
     assert_eq!(trie.logical_state(), before);
     assert_eq!(trie.get(&unlimited(), root, 7), Ok(Some(11)));
-}
-
-fn stopped_merge_admission(stop: InjectedStop, target: usize) {
-    let (mut trie, left, right) = overlapping_roots();
-    let before = trie.logical_state();
-    let budget = WorkAdmissionBudget::new(target, stop);
-    let run = || trie.merge_with(&budget, left, right, |_, left, right| Ok(left + right));
-    assert_stopped(stop, run);
-    assert!(budget.triggered.get());
-    assert_eq!(trie.logical_state(), before);
-    assert_eq!(trie.get(&unlimited(), left, 7), Ok(Some(10)));
-    assert_eq!(trie.get(&unlimited(), right, 7), Ok(Some(20)));
 }
 
 #[test]
@@ -350,65 +318,6 @@ fn invalid_second_root_updates_reject_the_whole_batch() {
 }
 
 #[test]
-fn merging_disjoint_roots_shares_both_subtrees() {
-    let budget = unlimited();
-    let mut trie = Trie::new();
-    let left = trie.insert(&budget, TrieRoot::EMPTY, 0, 10).unwrap();
-    let right = trie.insert(&budget, TrieRoot::EMPTY, u32::MAX, 20).unwrap();
-    let before = trie.logical_state();
-    let merged = trie
-        .merge_with(&budget, left, right, |_, _, _| {
-            panic!("disjoint leaves cannot require a combiner")
-        })
-        .unwrap();
-
-    assert_eq!(trie.logical_state().0 - before.0, 1);
-    assert_eq!(trie.logical_state().2, before.2);
-    let merged_root = trie.branches[merged.branch.unwrap()];
-    assert_eq!(merged_root.zero, trie.branches[left.branch.unwrap()].zero);
-    assert_eq!(merged_root.one, trie.branches[right.branch.unwrap()].one);
-    assert_eq!(trie.get(&budget, merged, 0), Ok(Some(10)));
-    assert_eq!(trie.get(&budget, merged, u32::MAX), Ok(Some(20)));
-}
-
-#[test]
-fn merging_overlaps_combines_once_and_never_assumes_equal_roots_are_idempotent() {
-    let budget = unlimited();
-    let mut trie = Trie::new();
-    let left = trie
-        .insert_sorted(&budget, TrieRoot::EMPTY, &[(0, 1), (7, 10)])
-        .unwrap();
-    let right = trie
-        .insert_sorted(&budget, TrieRoot::EMPTY, &[(7, 20), (9, 3)])
-        .unwrap();
-    let combined = Cell::new(0);
-    let merged = trie
-        .merge_with(&budget, left, right, |key, left, right| {
-            assert_eq!(key, 7);
-            combined.set(combined.get() + 1);
-            Ok(left + right)
-        })
-        .unwrap();
-    assert_eq!(combined.get(), 1);
-    assert_eq!(trie.get(&budget, merged, 0), Ok(Some(1)));
-    assert_eq!(trie.get(&budget, merged, 7), Ok(Some(30)));
-    assert_eq!(trie.get(&budget, merged, 9), Ok(Some(3)));
-
-    let combined = Cell::new(0);
-    let transformed = trie
-        .merge_with(&budget, left, left, |_, left, right| {
-            assert_eq!(left, right);
-            combined.set(combined.get() + 1);
-            Ok(left + 1)
-        })
-        .unwrap();
-    assert_eq!(combined.get(), 2);
-    assert_eq!(trie.get(&budget, transformed, 0), Ok(Some(2)));
-    assert_eq!(trie.get(&budget, transformed, 7), Ok(Some(11)));
-    assert_eq!(trie.get(&budget, left, 7), Ok(Some(10)));
-}
-
-#[test]
 fn exact_and_one_under_limits_never_publish_a_partial_update() {
     let measured = unlimited();
     let mut measured_trie = Trie::new();
@@ -468,45 +377,6 @@ fn batch_exact_and_one_under_limits_preserve_the_target_store() {
         ));
         assert_eq!(trie.logical_state(), before);
         assert_eq!(trie.get(&unlimited(), root, 7), Ok(Some(11)));
-    }
-}
-
-#[test]
-fn merge_exact_and_one_under_limits_preserve_both_roots() {
-    let (mut measured_trie, measured_left, measured_right) = overlapping_roots();
-    let measured = unlimited();
-    measured_trie
-        .merge_with(
-            &measured,
-            measured_left,
-            measured_right,
-            |_, left, right| Ok(left + right),
-        )
-        .unwrap();
-    let usage = measured.usage();
-
-    let (mut exact_trie, exact_left, exact_right) = overlapping_roots();
-    let exact = limited(usage.work, usage.storage);
-    exact_trie
-        .merge_with(&exact, exact_left, exact_right, |_, left, right| {
-            Ok(left + right)
-        })
-        .unwrap();
-    assert_eq!(exact.usage(), usage);
-
-    for budget in [
-        limited(usage.work - 1, usage.storage),
-        limited(usage.work, usage.storage - 1),
-    ] {
-        let (mut trie, left, right) = overlapping_roots();
-        let before = trie.logical_state();
-        assert!(matches!(
-            trie.merge_with(&budget, left, right, |_, left, right| Ok(left + right)),
-            Err(CompilerError::BudgetExceeded { .. })
-        ));
-        assert_eq!(trie.logical_state(), before);
-        assert_eq!(trie.get(&unlimited(), left, 7), Ok(Some(10)));
-        assert_eq!(trie.get(&unlimited(), right, 7), Ok(Some(20)));
     }
 }
 
@@ -579,54 +449,6 @@ fn every_batch_poll_keeps_the_target_unchanged_on_abnormal_exit() {
 }
 
 #[test]
-fn every_merge_poll_keeps_both_roots_unchanged_on_abnormal_exit() {
-    let (mut trie, left, right) = overlapping_roots();
-    let success = PollBudget::new(None);
-    trie.merge_with(&success, left, right, |_, left, right| Ok(left + right))
-        .unwrap();
-    let polls = success.polls.get();
-    assert!(polls > 4);
-
-    for target in 1..=polls {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            stopped_merge_poll(stop, target);
-        }
-    }
-}
-
-#[test]
-fn a_failing_or_panicking_combiner_never_publishes_merge_nodes() {
-    for stop in [
-        InjectedStop::Error,
-        InjectedStop::Cancel,
-        InjectedStop::Panic,
-    ] {
-        let (mut trie, left, right) = overlapping_roots();
-        let before = trie.logical_state();
-        let budget = unlimited();
-        let run = || {
-            trie.merge_with(&budget, left, right, |_, _, _| match stop {
-                InjectedStop::Error => Err(budget.stop_error(CompilerError::Invalidated)),
-                InjectedStop::Cancel => {
-                    budget.cancel_handle().cancel();
-                    budget.poll()?;
-                    unreachable!("a cancelled merge combiner cannot continue")
-                }
-                InjectedStop::Panic => panic!("injected merge combiner panic"),
-            })
-        };
-        assert_stopped(stop, run);
-        assert_eq!(trie.logical_state(), before);
-        assert_eq!(trie.get(&unlimited(), left, 7), Ok(Some(10)));
-        assert_eq!(trie.get(&unlimited(), right, 7), Ok(Some(20)));
-    }
-}
-
-#[test]
 fn every_batch_retirement_admission_precedes_publication() {
     let (mut trie, root) = batch_seeded();
     let success = WorkAdmissionBudget::new(usize::MAX, InjectedStop::Error);
@@ -641,26 +463,6 @@ fn every_batch_retirement_admission_precedes_publication() {
             InjectedStop::Panic,
         ] {
             stopped_batch_admission(stop, target);
-        }
-    }
-}
-
-#[test]
-fn every_merge_retirement_admission_precedes_publication() {
-    let (mut trie, left, right) = overlapping_roots();
-    let success = WorkAdmissionBudget::new(usize::MAX, InjectedStop::Error);
-    trie.merge_with(&success, left, right, |_, left, right| Ok(left + right))
-        .unwrap();
-    let admissions = success.seen.get();
-    assert!(admissions > 2);
-
-    for target in 1..=admissions {
-        for stop in [
-            InjectedStop::Error,
-            InjectedStop::Cancel,
-            InjectedStop::Panic,
-        ] {
-            stopped_merge_admission(stop, target);
         }
     }
 }

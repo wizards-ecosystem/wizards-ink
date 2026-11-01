@@ -507,73 +507,6 @@ impl<T: Copy> Retirement for Plan<T> {
     }
 }
 
-#[cfg(test)]
-struct MergeBuild<'budget, 'plan, T: Copy, F> {
-    budget: &'budget dyn Budget,
-    trie: &'budget Trie<T>,
-    plan: &'plan mut Plan<T>,
-    combine: F,
-}
-
-#[cfg(test)]
-impl<T: Copy, F> MergeBuild<'_, '_, T, F>
-where
-    F: FnMut(u32, T, T) -> Result<T, CompilerError>,
-{
-    fn branches(
-        &mut self,
-        left: Option<usize>,
-        right: Option<usize>,
-        depth: usize,
-        key: u32,
-    ) -> Result<PlanRoot, CompilerError> {
-        let (left_index, right_index) = match (left, right) {
-            (None, right) => return Ok(PlanRoot::existing(right)),
-            (left, None) => return Ok(PlanRoot::existing(left)),
-            (Some(left), Some(right)) => (left, right),
-        };
-        self.budget.work(1)?;
-        let left = self.trie.branch(self.budget, left_index)?;
-        let right = self.trie.branch(self.budget, right_index)?;
-        let last = depth + 1 == LEVELS;
-        let zero = if last {
-            self.leaves(left.zero, right.zero, key)?
-        } else {
-            self.branches(left.zero, right.zero, depth + 1, key)?
-                .child()
-        };
-        let one_key = key | (1u32 << (u32::BITS as usize - depth - 1));
-        let one = if last {
-            self.leaves(left.one, right.one, one_key)?
-        } else {
-            self.branches(left.one, right.one, depth + 1, one_key)?
-                .child()
-        };
-        self.plan.push_branch(self.budget, zero, one)
-    }
-
-    fn leaves(
-        &mut self,
-        left: Option<usize>,
-        right: Option<usize>,
-        key: u32,
-    ) -> Result<PlanChild, CompilerError> {
-        let (left, right) = match (left, right) {
-            (None, None) => return Ok(PlanChild::EMPTY),
-            (Some(index), None) | (None, Some(index)) => {
-                return Ok(PlanChild::existing(Some(index)));
-            }
-            (Some(left), Some(right)) => (left, right),
-        };
-        self.budget.work(1)?;
-        let left = self.trie.leaf(self.budget, left)?;
-        let right = self.trie.leaf(self.budget, right)?;
-        self.budget.poll()?;
-        let value = (self.combine)(key, left, right)?;
-        self.plan.push_leaf(self.budget, value)
-    }
-}
-
 pub(super) struct Trie<T: Copy> {
     branches: Vec<Branch>,
     branch_capacity: u64,
@@ -759,25 +692,6 @@ impl<T: Copy> Trie<T> {
         self.complete_plan_many(budget, plan, built, source_retirement)
     }
 
-    #[cfg(test)]
-    pub(super) fn merge_with(
-        &mut self,
-        budget: &dyn Budget,
-        left: TrieRoot<T>,
-        right: TrieRoot<T>,
-        combine: impl FnMut(u32, T, T) -> Result<T, CompilerError>,
-    ) -> Result<TrieRoot<T>, CompilerError> {
-        let mut plan = Plan::new(budget)?;
-        let built = MergeBuild {
-            budget,
-            trie: self,
-            plan: &mut plan,
-            combine,
-        }
-        .branches(left.branch, right.branch, 0, 0);
-        self.complete_plan(budget, plan, built)
-    }
-
     pub(super) fn for_each(
         &self,
         budget: &dyn Budget,
@@ -841,17 +755,6 @@ impl<T: Copy> Trie<T> {
             }
             Err(error) => plan.finish(budget, Err(error)),
         }
-    }
-
-    #[cfg(test)]
-    fn complete_plan(
-        &mut self,
-        budget: &dyn Budget,
-        plan: Plan<T>,
-        built: Result<PlanRoot, CompilerError>,
-    ) -> Result<TrieRoot<T>, CompilerError> {
-        self.complete_plan_many(budget, plan, built.map(|root| [root]), 0)
-            .map(|roots| roots[0])
     }
 
     fn walk_branch(
@@ -953,14 +856,6 @@ impl<T: Copy> Trie<T> {
                 published
             })
             .into_inner())
-    }
-
-    #[cfg(test)]
-    fn leaf(&self, budget: &dyn Budget, index: usize) -> Result<T, CompilerError> {
-        self.leaves
-            .get(index)
-            .copied()
-            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
     }
 
     fn visit_leaf(
