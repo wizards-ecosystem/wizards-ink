@@ -11,6 +11,7 @@ use crate::compiler_control::materialize::{
 use crate::span::Span;
 
 use super::Walk;
+use super::direct::DirectCall;
 
 struct StructCall {
     expr: ExprId,
@@ -145,14 +146,18 @@ impl<'budget> Walk<'budget> {
 
     pub(super) fn struct_variant_call(
         &mut self,
-        expr: ExprId,
         name: String,
         structure: StructId,
         candidates: Vec<(EnumId, u32)>,
-        args: Vec<ast::Arg>,
-        span: Span,
+        call: DirectCall,
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
+            let DirectCall {
+                expr,
+                args,
+                span,
+                expected,
+            } = call;
             let [variant] = candidates.as_slice() else {
                 walk.result(checker.ambiguous_variant(&name, &candidates, span)?)?;
                 walk.ignored_arguments(args)?;
@@ -160,9 +165,9 @@ impl<'budget> Walk<'budget> {
             };
             let fields = &checker.world.struct_info(structure).fields;
             if has_struct_shape(checker, &args, fields)? {
-                walk.struct_call(expr, structure, args, span, None)?;
+                walk.struct_call(expr, structure, args, span, expected)?;
             } else {
-                walk.variant_call(expr, variant.0, variant.1, args, span, None)?;
+                walk.variant_call(expr, variant.0, variant.1, args, span, expected)?;
             }
 
             Ok(())

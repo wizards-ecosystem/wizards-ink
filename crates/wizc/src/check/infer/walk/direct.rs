@@ -8,11 +8,11 @@ use crate::span::Span;
 
 use super::Walk;
 
-struct DirectCall {
-    expr: ExprId,
-    args: Vec<ast::Arg>,
-    span: Span,
-    expected: Option<Ty>,
+pub(super) struct DirectCall {
+    pub(super) expr: ExprId,
+    pub(super) args: Vec<ast::Arg>,
+    pub(super) span: Span,
+    pub(super) expected: Option<Ty>,
 }
 
 impl<'budget> Walk<'budget> {
@@ -216,7 +216,17 @@ impl<'budget> Walk<'budget> {
                 }
             }
             Resolved::StructVariants(structure, candidates) => {
-                self.struct_variant_call(expr, name, structure, candidates, args, span)?;
+                self.struct_variant_call(
+                    name,
+                    structure,
+                    candidates,
+                    DirectCall {
+                        expr,
+                        args,
+                        span,
+                        expected,
+                    },
+                )?;
             }
             Resolved::Value(NameRes::Builtin(id), _) => {
                 if checker.const_mode {

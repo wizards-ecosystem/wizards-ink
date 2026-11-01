@@ -1164,6 +1164,13 @@ fn a_format_spec_asks_nothing_of_an_unreached_value() {
 }
 
 #[test]
+fn a_struct_sharing_a_variant_name_keeps_the_expected_type() {
+    assert_clean(include_str!(
+        "fixtures/embedded/programs/check/a_struct_sharing_a_variant_name_keeps_the_expected_type-01.wzi"
+    ));
+}
+
+#[test]
 fn non_exhaustive_match_rejected() {
     assert_code(
         include_str!("fixtures/embedded/programs/check/non_exhaustive_match_rejected-01.wzi"),
