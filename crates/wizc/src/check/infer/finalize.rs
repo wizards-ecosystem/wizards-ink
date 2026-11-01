@@ -963,7 +963,8 @@ impl Checker<'_> {
                 format_text(
                     self.budget,
                     format_args!(
-                        "the type here can't be inferred, and `{callee}` needs it to                          choose a conformance to `{interface}`: annotate it"
+                        "the type here can't be inferred, and `{callee}` needs it to \
+                         choose a conformance to `{interface}`: annotate it"
                     ),
                 )?,
             )?;
