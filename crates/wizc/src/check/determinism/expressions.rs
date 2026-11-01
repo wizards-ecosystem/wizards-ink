@@ -117,6 +117,8 @@ impl<'budget> Checker<'budget, '_> {
         }
         self.workspace
             .return_frame_add(self.budget, work.state.returns, work.value)?;
+        self.workspace
+            .return_frame_add_env(self.budget, work.state.returns, work.env)?;
         self.budget.poll()
     }
 
@@ -631,6 +633,8 @@ impl<'budget> Checker<'budget, '_> {
         if work.state.returns.is_some() {
             self.workspace
                 .return_frame_add(self.budget, work.state.returns, returned)?;
+            self.workspace
+                .return_frame_add_env(self.budget, work.state.returns, work.env)?;
         }
         Ok(())
     }

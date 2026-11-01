@@ -512,6 +512,85 @@ fn main() {
 }
 
 #[test]
+fn an_inout_parameter_joins_every_return() {
+    let rejected = r#"
+fn go() -> Bool {
+    true
+}
+
+fn set(c: inout Channel<Int>, a: Channel<Int>, b: Channel<Int>) {
+    c = a
+    if go() {
+        return
+    }
+    c = b
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        set(&c, a, b)
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected), ["nondeterministic-channel"]);
+    let rejected_2 = r#"
+fn may() -> Result<Int, String> {
+    Ok(1)
+}
+
+fn set(c: inout Channel<Int>, a: Channel<Int>, b: Channel<Int>) -> Result<Int, String> {
+    c = a
+    let _ = try may()
+    c = b
+    Ok(0)
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        let _ = set(&c, a, b)
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert_eq!(codes(rejected_2), ["nondeterministic-channel"]);
+    let accepted = r#"
+fn go() -> Bool {
+    true
+}
+
+fn set(c: inout Channel<Int>, a: Channel<Int>, b: Channel<Int>) {
+    c = a
+    if go() {
+        c = b
+        return
+    }
+    c = b
+}
+
+fn main() {
+    scope deterministic {
+        let a: Channel<Int> = channel(4)
+        let b: Channel<Int> = channel(4)
+        var c = b
+        set(&c, a, b)
+        let _ = spawn a.send(1)
+        c.send(2)
+    }
+}
+"#;
+    assert!(codes(accepted).is_empty(), "{:?}", codes(accepted));
+}
+
+#[test]
 fn concrete_callbacks_keep_their_exact_owner_facts() {
     let source = include_str!(
         "fixtures/embedded/programs/determinism/concrete_callbacks_keep_their_exact_owner_facts-01.wzi"

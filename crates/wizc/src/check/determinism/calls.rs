@@ -392,10 +392,16 @@ impl<'budget> Checker<'budget, '_> {
         &mut self,
         work: &mut Traversal<'budget>,
     ) -> Result<(), CompilerError> {
+        let returned_env = self.workspace.return_frame_env(work.state.returns);
         let (returned, parent) = self
             .workspace
             .return_frame_pop(self.budget, work.state.returns)?;
         work.state.returns = parent;
+        if returned_env.is_some() {
+            work.env = self
+                .workspace
+                .env_merge(self.budget, work.env, returned_env)?;
+        }
         work.value = self
             .workspace
             .value_merge(self.budget, work.value, returned)?;

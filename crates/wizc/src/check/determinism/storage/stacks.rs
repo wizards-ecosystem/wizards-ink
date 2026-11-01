@@ -4,7 +4,7 @@ use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{Budget, RetirementPermit};
 
 use super::{
-    CleanupNominal, FnStackId, FnStackNode, NominalStackId, NominalStackNode, ReturnFrame,
+    CleanupNominal, EnvId, FnStackId, FnStackNode, NominalStackId, NominalStackNode, ReturnFrame,
     ReturnStackId, Segment, SiteStackId, SiteStackNode, TrieRoot, TypeRef, TypeStackId,
     TypeStackNode, ValueId, ValueListId, Workspace,
 };
@@ -18,6 +18,7 @@ impl<'paths> Workspace<'paths> {
         self.return_frames
             .push_shallow(budget, || ReturnFrame {
                 values: ValueListId::EMPTY,
+                env: None,
                 parent,
             })
             .map(Some)
@@ -39,6 +40,22 @@ impl<'paths> Workspace<'paths> {
         let values = self.value_list_push(budget, current.values, value)?;
         self.return_frames.values[id].values = values;
         Ok(())
+    }
+
+    pub(in crate::check::determinism) fn return_frame_add_env(
+        &mut self,
+        budget: &dyn Budget,
+        frame: ReturnStackId,
+        env: EnvId,
+    ) -> Result<(), CompilerError> {
+        let id = frame.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        let merged = self.env_merge(budget, self.return_frames.values[id].env, env)?;
+        self.return_frames.values[id].env = merged;
+        Ok(())
+    }
+
+    pub(in crate::check::determinism) fn return_frame_env(&self, frame: ReturnStackId) -> EnvId {
+        frame.and_then(|id| self.return_frames.values[id].env)
     }
 
     pub(in crate::check::determinism) fn return_frame_pop(

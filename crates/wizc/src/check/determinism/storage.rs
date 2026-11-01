@@ -346,6 +346,7 @@ impl retire::Retirement for EnvMergeBuild {
 #[derive(Clone, Copy)]
 struct ReturnFrame {
     values: ValueListId,
+    env: EnvId,
     parent: ReturnStackId,
 }
 
