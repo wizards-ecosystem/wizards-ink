@@ -740,6 +740,6 @@ normalization nor the existing-release comparison permits replacing the rehearse
 The CI matrix in `.github/workflows/ci.yml` runs three operating systems so a platform
 difference appears before a release tag does.
 
-The compiler also builds for `wasm32-unknown-unknown` with its native backend `cfg`'d out,
-which is what a browser playground would need, and CI compiles that target. The playground
-itself is not built.
+The compiler also type-checks for `wasm32-unknown-unknown` with its native backend `cfg`'d
+out, which is what a browser playground would need, and CI runs `cargo clippy` on that target,
+which generates no code. The playground itself is not built.

@@ -113,7 +113,7 @@ value-semantic copies to reclamation accounting, are a decision point in
 ## Engine design
 
 This section is the engine as designed, and each paragraph says where today's runtime
-differs. [What is built today](#what-is-built-today) describes the running engine.
+differs. The [implementation checkpoint](#implementation-checkpoint) describes the running engine.
 
 **Confinement contract.** Non-atomic counts are justified by *green-task*
 confinement, not OS-thread confinement: a green task's objects travel with it when
@@ -173,7 +173,7 @@ event ships as the `copyOnWrite` runtime observation ([cost model](#cost-model))
 2024; Lorenzen's work bridges Perceus and modes), so mode-system results transfer
 directly and a Perceus+modes hybrid is a core-level evolution, never a rewrite.
 
-## What is built today
+## Implementation checkpoint
 
 The VM stores recursive payloads behind raw `Heap<T>` nodes with a count word, runtime
 type tag, and immortal sentinel. WIR-M records Copy, Borrow and Move operands for
@@ -344,9 +344,11 @@ retained runs, not guarantees.
 ## Benchmark gate (must pass before the package boundary)
 
 This is the gate as designed: compare against Go, Nim (ARC and ORC), and Swift. Seven
-committed workloads run today, against Go only, and cover items 1, 2, 3 and 6 with same-frame
-reuse and mixed list/map churn ([benchmark README](../../benchmarks/memory/README.md)). Nim,
-Swift, item 4 and item 7 remain separate work, and item 4 and item 7 cannot run until
+committed workloads run today, against Go only. They run items 1 and 2, part of item 3 (100k
+tasks with no promotion, so no 1M run and no crossover against atomic promotion) and a smaller
+item 6 (a one-million-node drop, not ten million), with same-frame reuse and mixed list/map
+churn ([benchmark README](../../benchmarks/memory/README.md)). Nim, Swift, items 4, 5 and 7 and
+the rest of items 3 and 6 remain separate work, and item 4 and item 7 cannot run until
 `Shared<T>` and a Wasm build exist.
 
 1. **Alloc churn** (binary-trees + list/map workloads): is naive RC + reuse within ~1.5x

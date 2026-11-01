@@ -7,7 +7,8 @@ Wizzy's design gives that question four layers, each answering one part of it: t
 compiler derives what code can do, a running program controls what its parts may do by
 handing them capability values, the launch command controls what the whole program may
 do, and package metadata is computed from all of it rather than written. The first and
-third layers are built; the second and fourth are designed and not built.
+third layers are built. Of the second, only the root capability handed to `main` is built, and
+of the fourth, only the `wzi capabilities` report.
 
 Decision: [ADR-0009](../decisions/0009-layered-authority.md), amended by
 [ADR-0018](../decisions/0018-research-pass-refinements.md) after the research pass
@@ -258,7 +259,8 @@ dependency update that gains authority would be visible before any code runs.
 Each layer answers one question and feeds the next: the compiler derives what a program
 can do (effects), the program controls what its parts may do (capability values), the
 user controls what the whole program may do (launch flags), and the ecosystem sees all of
-it (manifests). The first and third are built, as this page's opening states.
+it (manifests). The first and third are built; the second and fourth are built only as far as
+this page's opening states.
 Foreign code is not an escape hatch from the design:
 [ADR-0128](../decisions/0128-there-are-two-foreign-boundaries.md) gives Wizzy exactly two
 foreign boundaries, a capability-enforced Wasm component and a generated, contract-checked

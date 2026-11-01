@@ -158,8 +158,10 @@ host-callback duration.
   never hard-codes `ai` (or anything else), so new domains extend the system without
   compiler changes. Today every primitive is a compiler builtin with its effects in the
   builtin table, so a declared effect is refused where it is used, with
-  `unperformable-effect`, until capability values give it a primitive. `std.net` does not
-  exist.
+  `unperformable-effect`, until capability values give it a primitive. A `pub` signature is
+  exempt, because a public clause may reserve an effect
+  ([ADR-0034](../decisions/0034-effect-versioning.md)): `effect ai` with
+  `pub fn ask(q: String) -> String uses ai` draws no refusal. `std.net` does not exist.
 - **An effect belongs nominally to the module that declared it.** Equal text in unrelated
   modules is not equal authority. It may be declared once; `pub effect` exports the name,
   and a private one is only nameable where it was written. A local `effect io.extra`

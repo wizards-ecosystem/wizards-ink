@@ -24,8 +24,8 @@ AST (concrete enough for wzi fmt; loses nothing)
    ↓ name resolution, type + effect checking
 WIR-H   high-level typed IR: generics, effects, capabilities, ownership facts,
         pattern matches, structured concurrency, nothing semantic erased
-   ↓ lowering: match compilation, RC insertion + elision + reuse,
-     explicit suspension points
+   ↓ lowering: monomorphization (ahead-of-time backends only; none is built),
+     match compilation, RC insertion + elision + reuse, explicit suspension points
 WIR-M   mid-level: explicit control flow, resolved memory decisions
    ↓
 WIR-L   low-level: bytecode, the portable image, Cranelift input
@@ -37,8 +37,8 @@ side tables; WIR-M is the register `Program`/`Op` representation of
 `crates/wizc/src/vm/code.rs` after the ownership pass in `vm/memory.rs`; WIR-L is what
 leaves that representation for the VM, the portable image, or Cranelift. This page says
 what each level must preserve; [STATUS.md](../../STATUS.md) says what each implements
-today. Generic bodies stay type-erased, so no level monomorphizes, and a WebAssembly input
-to WIR-L is [designed and not built](#wasm-is-designed-and-not-built).
+today. Generic bodies stay type-erased today, so none of the built backends monomorphizes,
+and a WebAssembly input to WIR-L is [designed and not built](#wasm-is-designed-and-not-built).
 
 ### Standard sources
 
@@ -139,8 +139,10 @@ execution.
 
 The tree walker tracks the non-concurrent language as it grows: fixed-width numerics and
 `Bytes` run on it (`crates/wizc/src/interp/builtins/bytes.rs`). It has no scheduler, so a
-program that reaches `spawn` or `scope` stops with the panic "structured concurrency needs
-the bytecode VM: drop `--tree-walk`". The gate reads that refusal and checks the VM ran the
+program that reaches `spawn`, `scope`, `join` or a channel operation stops with the panic
+"structured concurrency needs the bytecode VM: drop `--tree-walk`"; making a channel with no
+`spawn` is enough.
+The gate reads that refusal and checks the VM ran the
 program, so the comparison covers everything both backends implement and skips nothing
 silently.
 Both backends keep guest call frames as data. The tree walker drives the typed AST with
@@ -219,7 +221,7 @@ library functions are Wizzy source in the prelude, so nothing calls back from Ru
 guest body. A native stackful coroutine would be needed only at a host-reentrancy edge, and
 none exists. Scheduler slots are **recycled**: a `Task<T>` handle owns the answer, so a
 retiring task's slot goes back on a free list, and slot storage follows peak live tasks
-rather than total spawns. Channels are reference-counted like any other value.
+rather than total spawns, `tested` in `crates/wizc/src/vm/exec/tests/tasks.rs`. Channels are reference-counted like any other value.
 
 **Cranelift's division of labor.** It contributes register allocation and local
 optimization only; every ownership-aware transform, meaning RC insertion and elision, borrow
@@ -258,8 +260,9 @@ assumptions
 
 ### Wasm is designed and not built
 
-Nothing emits or executes Wasm today: CI compiles `wizc` for `wasm32-unknown-unknown` as a
-target only ([STATUS.md](../../STATUS.md)). The design is this. A VM compiled to Wasm would
+Nothing emits or executes Wasm today: CI runs `cargo clippy` on `wizc` for
+`wasm32-unknown-unknown`, which type-checks it and generates no code
+([STATUS.md](../../STATUS.md)). The design is this. A VM compiled to Wasm would
 run green tasks with no Wasm support at all, because their frames are data. A direct
 ahead-of-time backend would gate on the stack-switching proposal, with Asyncify as
 fallback. Both use linear-memory RC, never WasmGC. Emitted WASI components would carry WIT
@@ -276,9 +279,11 @@ that the compiler owns
   source, module and program version is a record in a generational arena with fixed cells
   for its lex, parse, lower, analyze and check results
   ([ADR-0143](../decisions/0143-the-compiler-owns-its-incremental-state.md)).
-- Parser: hand-written resilient recursive descent (matklad's rust-analyzer recipe). It
-  never panics and always yields a full tree with error nodes, `tested` in
-  `crates/wizc/tests/resilience.rs`.
+- Parser: hand-written resilient recursive descent + Pratt (matklad's rust-analyzer recipe).
+  For a request that completes, it yields a full tree with error nodes and does not panic:
+  `tested` on the named inputs of `crates/wizc/tests/resilience.rs` and fuzzed nightly by
+  `fuzz/fuzz_targets/parser.rs`, neither of which is a proof. An operation over budget,
+  cancelled or unable to allocate publishes no tree ([pass contracts](#pass-contracts)).
 - Query order: those cells run lex, parse, lower, analyze, check, and
   `Session::query_counts` counts each. Inside a check, a definition's body result depends
   on the outlines of what it reads, signatures without bodies, the Kentucky Mule split
@@ -538,7 +543,10 @@ of the frontier integration record measures the two separately.
 Editors and other tools work with incomplete programs. Following Hazel's marked-calculus
 principle, **the checker produces a typed result for every parseable program**: an error
 node gets an error type that unifies with everything, so a mistake does not repeat through
-everything that uses it (`tested` in `crates/wizc/tests/resilience.rs`). `???` is a
+what uses it. That is `tested` for two shapes: a binding with an invalid annotation draws no
+`cannot-infer` (`an_invalid_annotation_settles_its_binding` in `crates/wizc/tests/check.rs`),
+and whatever a hole leaves unknown reports only the hole (`a_hole_never_cascades` in
+`crates/wizc/tests/holes.rs`). `???` is a
 first-class **typed hole**. This is `examples/site/diagnostics/typed_hole.wzi`:
 
 ```wzi
@@ -564,13 +572,15 @@ warning[hole]: `???` here is Int
 examples/site/diagnostics/typed_hole.wzi: ok
 ```
 
-The `holes` query answers with the same type, the clause in force, and candidates. Here
-`in_scope` and `fits` are cut to one entry each and `...` marks the omissions:
+The `holes` query answers with one entry per hole: its location, the same type, the clause in
+force, and candidates. Here `in_scope` and `fits` are cut to one entry each and `...` marks the
+omissions:
 
 ```text
-{"expected":"Int","allowed_effects":["io"],
- "in_scope":[{"name":"default_port","kind":"function","ty":"fn(Bool) -> Int",...},...],
- "fits":[{"text":"default_port(_)","kind":"refine","ty":"fn(Bool) -> Int",...},...],...}
+[{"at":{"file":"examples/site/diagnostics/typed_hole.wzi",...},
+  "expected":"Int","allowed_effects":["io"],
+  "in_scope":[...,{"name":"default_port","kind":"function","ty":"fn(Bool) -> Int",...},...],
+  "fits":[{"text":"default_port(_)","kind":"refine","ty":"fn(Bool) -> Int",...},...]}]
 ```
 
 Hole fits follow the design of GHC's typed holes (`cited`): expected type from
@@ -699,7 +709,7 @@ Every diagnostic is a structured object rendered secondarily as friendly text:
 
 ```text
 Diagnostic { code, severity, span, labels, message,
-             fixits: [{ edit, applicability: MachineApplicable | MaybeIncorrect }] }
+             fixits: [{ message, edits, applicability: MachineApplicable | MaybeIncorrect }] }
 ```
 
 The **applicability** field decides what `wzi fix` may do, as in Rust: only
