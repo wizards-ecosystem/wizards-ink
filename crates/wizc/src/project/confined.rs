@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
@@ -137,7 +137,7 @@ impl ConfinedSourceRoot {
         request.poll().map_err(RelativeWithRequestError::Compiler)?;
         scan_bytes(request.control(), path.as_os_str().len())
             .map_err(RelativeWithRequestError::Compiler)?;
-        if forbidden_windows_path(path) {
+        if forbidden_windows_path(path) || has_parent_component(path) {
             return Err(RelativeWithRequestError::OutsideRoot);
         }
         let absolute = absolute_path_with_request(request, path, &self.ambient_base)?;
@@ -149,7 +149,7 @@ impl ConfinedSourceRoot {
     }
 
     fn relative_path(&self, path: &Path) -> Result<PathBuf, RelativeError> {
-        if forbidden_windows_path(path) {
+        if forbidden_windows_path(path) || has_parent_component(path) {
             return Err(RelativeError::OutsideRoot);
         }
         let absolute = if path.is_absolute() {
@@ -174,7 +174,7 @@ enum RelativeWithRequestError {
 
 #[cfg(windows)]
 fn forbidden_windows_path(path: &Path) -> bool {
-    use std::path::{Component, Prefix};
+    use std::path::Prefix;
 
     match path.components().next() {
         Some(Component::Prefix(prefix)) => match prefix.kind() {
@@ -192,6 +192,11 @@ fn forbidden_windows_path(path: &Path) -> bool {
 #[cfg(not(windows))]
 fn forbidden_windows_path(_path: &Path) -> bool {
     false
+}
+
+fn has_parent_component(path: &Path) -> bool {
+    path.components()
+        .any(|component| matches!(component, Component::ParentDir))
 }
 
 fn absolute_path_with_request(

@@ -115,3 +115,27 @@ fn confined_relative_paths_have_exact_request_boundaries() {
     );
     assert_eq!(cancelled.usage(), CompilerUsage::default());
 }
+
+#[test]
+fn a_parent_component_never_passes_confinement() {
+    let directory = std::env::current_dir().expect("workspace directory");
+    let root = super::ConfinedSourceRoot::open(&directory).expect("confined workspace");
+    for path in [
+        directory.join("..").join("outside.wzi"),
+        directory.join("src").join("..").join("inside.wzi"),
+        std::path::PathBuf::from("..").join("outside.wzi"),
+    ] {
+        assert_eq!(
+            root.admit(&path).unwrap_err().code,
+            "outside-root",
+            "{path:?}"
+        );
+        let request = CompilerRequest::new(CompilerProfile::default());
+        let error = root.admit_with_request(&request, &path).unwrap_err();
+        let CompilerError::Load(load) = &error else {
+            panic!("outside path is a load error: {error:?}")
+        };
+        assert_eq!(load.code, "outside-root", "{path:?}");
+        assert_eq!(request.try_publish(), Err(error.clone()));
+    }
+}
