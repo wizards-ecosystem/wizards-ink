@@ -3,8 +3,10 @@
 #[path = "support/backends.rs"]
 mod backends;
 
-use wizc::interp::{self, ModuleUnit};
-use wizc::project::{self, ModuleData};
+use backends::{modules, units};
+
+use wizc::interp;
+use wizc::project;
 use wizc::vm;
 
 const LEDGER: &str = include_str!("fixtures/embedded/programs/resources/module-01.wzi");
@@ -29,17 +31,6 @@ fn everywhere(body: &str, expected: &str, panic: Option<&str>) {
             None => assert_eq!(launched.failure, None, "{backend}"),
         }
     }
-}
-
-fn units(modules: &[ModuleData]) -> Vec<ModuleUnit<'_>> {
-    modules.iter().map(|module| module.unit()).collect()
-}
-
-fn modules(source: String) -> Vec<ModuleData> {
-    project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source).unwrap(),
-    ])
-    .unwrap()
 }
 
 /// The diagnostics a program produces, as `code: message` lines.

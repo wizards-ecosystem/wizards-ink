@@ -10,12 +10,20 @@ pub(super) struct Launched {
     pub failure: Option<String>,
 }
 
+pub(super) fn units(modules: &[project::ModuleData]) -> Vec<interp::ModuleUnit<'_>> {
+    modules.iter().map(|module| module.unit()).collect()
+}
+
+pub(super) fn modules(source: String) -> Vec<project::ModuleData> {
+    project::with_prelude(vec![
+        project::analyze_source("main", "main.wzi", source).unwrap(),
+    ])
+    .unwrap()
+}
+
 /// A program that checks without errors; warnings are the caller's business.
 pub(super) fn checked(source: &str) -> (Vec<project::ModuleData>, wizc::check::Checked) {
-    let modules = project::with_prelude(vec![
-        project::analyze_source("main", "main.wzi", source.to_owned()).unwrap(),
-    ])
-    .unwrap();
+    let modules = modules(source.to_owned());
     for module in &modules {
         let diagnostics = module.syntax_diagnostics();
         assert!(diagnostics.is_empty(), "{diagnostics:?}\n{source}");
@@ -43,7 +51,7 @@ pub(super) fn launch_everywhere_with(
     let source = source.to_owned();
     std::thread::spawn(move || {
         let (modules, checked) = checked(&source);
-        let units: Vec<_> = modules.iter().map(|module| module.unit()).collect();
+        let units = units(&modules);
         let launch = wizc::authority::Launch::unflagged(&checked);
         let driver = || {
             let mut driver =
