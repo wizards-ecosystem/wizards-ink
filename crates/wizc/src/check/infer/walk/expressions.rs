@@ -103,7 +103,6 @@ impl<'input> Walk<'input> {
             ExprKind::MapLit(entries) => self.map_literal(checker, entries, span, expected)?,
             ExprKind::Tuple(items) => self.tuple(checker, items, expected)?,
         }
-
         Ok(())
     }
 
@@ -115,7 +114,6 @@ impl<'input> Walk<'input> {
             self.discard()?;
             self.infer(child, None)?;
         }
-
         Ok(())
     }
 
@@ -145,9 +143,7 @@ impl<'input> Walk<'input> {
         if let Some(value) = value {
             self.next(|_, walk| {
                 walk.take()?;
-                walk.result(materialize::never_type(walk.budget)?)?;
-
-                Ok(())
+                walk.result(materialize::never_type(walk.budget)?)
             })?;
             self.infer(value, Some(return_type))?;
         } else {
@@ -160,7 +156,6 @@ impl<'input> Walk<'input> {
             retire::finish(budget, return_type, result)?;
             self.result(materialize::never_type(self.budget)?)?;
         }
-
         Ok(())
     }
 
@@ -192,13 +187,10 @@ impl<'input> Walk<'input> {
         } else {
             self.next(move |checker, walk| {
                 let base_ty = walk.take()?;
-                walk.result(checker.field_result(expr, base, base_ty, &name, optional, span)?)?;
-
-                Ok(())
+                walk.result(checker.field_result(expr, base, base_ty, &name, optional, span)?)
             })?;
             self.infer(base, None)?;
         }
-
         Ok(())
     }
 
@@ -211,9 +203,7 @@ impl<'input> Walk<'input> {
     ) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let base_ty = walk.take()?;
-            walk.index(checker, expr, &base_ty, index, false, span)?;
-
-            Ok(())
+            walk.index(checker, expr, &base_ty, index, false, span)
         })?;
         self.infer(base, None)
     }
@@ -227,18 +217,11 @@ impl<'input> Walk<'input> {
             if let StrPart::Hole { expr, format, .. } = part {
                 self.next(move |checker, walk| {
                     let ty = walk.take()?;
-                    checker.push_interpolation_obligation(
-                        ty,
-                        checker.ast.expr(expr).span,
-                        format,
-                    )?;
-
-                    Ok(())
+                    checker.push_interpolation_obligation(ty, checker.ast.expr(expr).span, format)
                 })?;
                 self.infer(expr, None)?;
             }
         }
-
         Ok(())
     }
 
@@ -258,13 +241,10 @@ impl<'input> Walk<'input> {
                     materialize::int_type,
                     checker.ast.expr(bound).span,
                     "a range bound",
-                )?;
-
-                Ok(())
+                )
             })?;
             self.infer(bound, None)?;
         }
-
         Ok(())
     }
 
@@ -334,13 +314,9 @@ impl<'input> Walk<'input> {
                     )?,
                 },
             };
-            walk.result(result)?;
-
-            Ok(())
+            walk.result(result)
         })?;
-        self.infer(operand, hint)?;
-
-        Ok(())
+        self.infer(operand, hint)
     }
 
     fn binary(
@@ -419,17 +395,11 @@ impl<'input> Walk<'input> {
                         span,
                     )?,
                 };
-                walk.result(ty)?;
-
-                Ok(())
+                walk.result(ty)
             })?;
-            walk.infer(rhs, expected)?;
-
-            Ok(())
+            walk.infer(rhs, expected)
         })?;
-        self.infer(lhs, lhs_hint)?;
-
-        Ok(())
+        self.infer(lhs, lhs_hint)
     }
 
     /// Every operand is expected to have the first one's type; a literal first operand takes the second's.
@@ -497,9 +467,7 @@ impl<'input> Walk<'input> {
                             checker.ast.expr(other).span,
                             "the `else` branch",
                         )?;
-                        walk.result(joined)?;
-
-                        Ok(())
+                        walk.result(joined)
                     })?;
                     walk.infer(other, expected)?;
                 } else {
@@ -511,16 +479,11 @@ impl<'input> Walk<'input> {
                     )?;
                     walk.result(materialize::unit_type(walk.budget)?)?;
                 }
-
                 Ok(())
             })?;
-            walk.infer(then_branch, then_expected)?;
-
-            Ok(())
+            walk.infer(then_branch, then_expected)
         })?;
-        self.infer(condition, None)?;
-
-        Ok(())
+        self.infer(condition, None)
     }
 
     fn spawn(
@@ -550,13 +513,9 @@ impl<'input> Walk<'input> {
                 }
                 _ => materialize::error_type(checker.budget)?,
             };
-            walk.result(result)?;
-
-            Ok(())
+            walk.result(result)
         })?;
-        self.closure(thunk, None, true)?;
-
-        Ok(())
+        self.closure(thunk, None, true)
     }
 
     fn scope(
@@ -609,9 +568,7 @@ impl<'input> Walk<'input> {
                 "`try` propagates the error, so the enclosing function must return Result",
             )?;
         }
-        self.result(ok)?;
-
-        Ok(())
+        self.result(ok)
     }
 
     fn list(
@@ -633,7 +590,6 @@ impl<'input> Walk<'input> {
             self.discard()?;
             self.infer(expr, Some(checker.copy_ty(&element)?))?;
         }
-
         Ok(())
     }
 
@@ -656,9 +612,7 @@ impl<'input> Walk<'input> {
             if written {
                 checker.push_map_key_obligation(result_key, span)?;
             }
-            walk.result(ty)?;
-
-            Ok(())
+            walk.result(ty)
         })?;
         for (key_expr, value_expr) in entries.into_iter().rev() {
             self.discard()?;
@@ -666,7 +620,6 @@ impl<'input> Walk<'input> {
             self.discard()?;
             self.infer(key_expr, Some(checker.copy_ty(&key)?))?;
         }
-
         Ok(())
     }
 
@@ -691,14 +644,11 @@ impl<'input> Walk<'input> {
         let start = self.values.len();
         self.next(move |checker, walk| {
             let items = walk.take_many(start)?;
-            walk.result(checker.tuple_type(items)?)?;
-
-            Ok(())
+            walk.result(checker.tuple_type(items)?)
         })?;
         for (expr, expected) in items.into_iter().zip(expects).rev() {
             self.infer(expr, expected)?;
         }
-
         Ok(())
     }
 

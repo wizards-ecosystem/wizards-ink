@@ -125,9 +125,7 @@ impl<'input> Walk<'input> {
                     checker.budget,
                     enumeration,
                     generic_args,
-                )?)?;
-
-                Ok(())
+                )?)
             })?;
             let hints = Rc::new(hints);
             for (index, arg) in args.into_iter().enumerate().rev() {
@@ -137,11 +135,8 @@ impl<'input> Walk<'input> {
                     positional_variant_argument(checker, walk, &arg, expected, &hints)
                 })?;
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     pub(super) fn struct_variant_call(
@@ -169,11 +164,8 @@ impl<'input> Walk<'input> {
             } else {
                 walk.variant_call(expr, variant.0, variant.1, args, span, expected)?;
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     pub(super) fn struct_call(
@@ -225,12 +217,8 @@ impl<'input> Walk<'input> {
                 hints,
                 sources,
                 next: 0,
-            })?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            })
+        })
     }
 
     fn struct_arguments(&mut self, mut state: StructCall) -> CheckResult<()> {
@@ -291,12 +279,8 @@ impl<'input> Walk<'input> {
             }
             walk.struct_arguments(state)?;
             walk.discard()?;
-            walk.argument(value, expected, false)?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            walk.argument(value, expected, false)
+        })
     }
 
     fn finish_struct_call(
@@ -353,9 +337,7 @@ impl<'input> Walk<'input> {
                 materialize::struct_type(checker.budget, id, state.generic_args)?
             }
             _ => unreachable!("a labeled construction builds a struct or a variant"),
-        })?;
-
-        Ok(())
+        })
     }
 }
 

@@ -27,9 +27,7 @@ impl<'input> Walk<'input> {
             checker.pop_scope()?;
             Ok(())
         })?;
-        self.statements(block.statements.into_iter(), block.tail, expected, false)?;
-
-        Ok(())
+        self.statements(block.statements.into_iter(), block.tail, expected, false)
     }
 
     pub(super) fn statement(&mut self, statement: ast::Stmt) -> CheckResult<()> {
@@ -56,9 +54,7 @@ impl<'input> Walk<'input> {
                 }
             }
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     pub(super) fn match_expr(
@@ -98,7 +94,6 @@ impl<'input> Walk<'input> {
                     )?;
                     checker.extend_diagnostics(diagnostics)?;
                 }
-
                 Ok(())
             })?;
             walk.match_arms(
@@ -108,13 +103,9 @@ impl<'input> Walk<'input> {
                 expected,
                 materialize::never_type(checker.budget)?,
                 None,
-            )?;
-
-            Ok(())
+            )
         })?;
-        self.infer(scrutinee, None)?;
-
-        Ok(())
+        self.infer(scrutinee, None)
     }
 
     pub(super) fn closure(
@@ -203,9 +194,7 @@ impl<'input> Walk<'input> {
                 checker.pop_body()?;
 
                 let row = checker.fresh_row()?;
-                walk.result(checker.function_type(param_tys, return_ty, row)?)?;
-
-                Ok(())
+                walk.result(checker.function_type(param_tys, return_ty, row)?)
             })?;
             walk.infer(body, None)?;
             for param in params.iter().rev() {
@@ -213,11 +202,8 @@ impl<'input> Walk<'input> {
                     walk.rejected_pattern_children(param.pattern)?;
                 }
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     fn statements(
@@ -231,9 +217,7 @@ impl<'input> Walk<'input> {
             self.next(move |checker, walk| {
                 let ty = walk.take()?;
                 let diverged = diverged || matches!(checker.shallow(&ty)?, Ty::Never);
-                walk.statements(statements, tail, expected, diverged)?;
-
-                Ok(())
+                walk.statements(statements, tail, expected, diverged)
             })?;
             self.statement(statement)?;
         } else if let Some(tail) = tail {
@@ -245,7 +229,6 @@ impl<'input> Walk<'input> {
                 materialize::unit_type(self.budget)?
             })?;
         }
-
         Ok(())
     }
 
@@ -275,13 +258,9 @@ impl<'input> Walk<'input> {
                 materialize::never_type(checker.budget)?
             } else {
                 materialize::unit_type(checker.budget)?
-            })?;
-
-            Ok(())
+            })
         })?;
-        self.infer(value, expected)?;
-
-        Ok(())
+        self.infer(value, expected)
     }
 
     fn assign_statement(
@@ -298,17 +277,11 @@ impl<'input> Walk<'input> {
             }
             walk.next(|_, walk| {
                 walk.take()?;
-                walk.result(materialize::unit_type(walk.budget)?)?;
-
-                Ok(())
+                walk.result(materialize::unit_type(walk.budget)?)
             })?;
-            walk.infer(value, Some(target_ty))?;
-
-            Ok(())
+            walk.infer(value, Some(target_ty))
         })?;
-        self.assignment_target(target, op.is_some())?;
-
-        Ok(())
+        self.assignment_target(target, op.is_some())
     }
 
     fn expr_statement(&mut self, expr: ExprId) -> CheckResult<()> {
@@ -324,13 +297,9 @@ impl<'input> Walk<'input> {
                 materialize::never_type(checker.budget)?
             } else {
                 materialize::unit_type(checker.budget)?
-            })?;
-
-            Ok(())
+            })
         })?;
-        self.infer(expr, None)?;
-
-        Ok(())
+        self.infer(expr, None)
     }
 
     fn loop_statement(&mut self, kind: &ast::LoopKind) -> CheckResult<()> {
@@ -349,13 +318,10 @@ impl<'input> Walk<'input> {
                         if let Some(held) = held {
                             checker.check_iteration_access(body, &held)?;
                         }
-
                         Ok(())
                     })?;
                     walk.loop_body(body)?;
-                    walk.rejected_pattern_children(pat)?;
-
-                    Ok(())
+                    walk.rejected_pattern_children(pat)
                 })?;
                 if inout {
                     self.place(iterable, true)?;
@@ -372,15 +338,12 @@ impl<'input> Walk<'input> {
                         checker.ast.expr(condition).span,
                         "a `while` condition",
                     )?;
-                    walk.loop_body(body)?;
-
-                    Ok(())
+                    walk.loop_body(body)
                 })?;
                 self.infer(condition, None)?;
             }
             ast::LoopKind::Infinite { body } => self.loop_body(body)?,
         }
-
         Ok(())
     }
 
@@ -396,20 +359,15 @@ impl<'input> Walk<'input> {
             if let Some(message) = message {
                 walk.next(|_, walk| {
                     walk.take()?;
-                    walk.result(materialize::unit_type(walk.budget)?)?;
-
-                    Ok(())
+                    walk.result(materialize::unit_type(walk.budget)?)
                 })?;
                 walk.infer(message, Some(materialize::str_type(checker.budget)?))?;
             } else {
                 walk.result(materialize::unit_type(walk.budget)?)?;
             }
-
             Ok(())
         })?;
-        self.infer(condition, None)?;
-
-        Ok(())
+        self.infer(condition, None)
     }
 
     /// `first` is the first arm's body once checked; an `if let` arm takes the `if` messages.
@@ -466,9 +424,7 @@ impl<'input> Walk<'input> {
                 };
                 checker.pop_scope()?;
                 let first = first.or(Some(arm.body));
-                walk.match_arms(arms, source, scrutinee, expected, result, first)?;
-
-                Ok(())
+                walk.match_arms(arms, source, scrutinee, expected, result, first)
             })?;
             walk.infer(arm.body, body_expected)?;
             if let Some(guard) = arm.guard {
@@ -479,18 +435,12 @@ impl<'input> Walk<'input> {
                         materialize::bool_type,
                         checker.ast.expr(guard).span,
                         "a match guard",
-                    )?;
-
-                    Ok(())
+                    )
                 })?;
                 walk.infer(guard, None)?;
             }
-            walk.rejected_pattern_children(arm.pat)?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            walk.rejected_pattern_children(arm.pat)
+        })
     }
 
     fn loop_body(&mut self, body: ExprId) -> CheckResult<()> {
@@ -505,16 +455,10 @@ impl<'input> Walk<'input> {
                 let ty = walk.take()?;
                 checker.discard_loop_body(body, ty)?;
                 checker.set_loop_depth(checker.body().loop_depth - 1)?;
-                walk.result(materialize::unit_type(walk.budget)?)?;
-
-                Ok(())
+                walk.result(materialize::unit_type(walk.budget)?)
             })?;
-            walk.infer(body, None)?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            walk.infer(body, None)
+        })
     }
 }
 

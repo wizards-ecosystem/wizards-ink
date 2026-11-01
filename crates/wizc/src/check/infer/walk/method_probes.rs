@@ -60,16 +60,10 @@ impl<'input> Walk<'input> {
                 walk.next(move |checker, walk| {
                     finish(checker, walk, result)?;
                     Ok(())
-                })?;
-
-                Ok(())
+                })
             })?;
-            walk.place(expr, false)?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            walk.place(expr, false)
+        })
     }
 
     pub(super) fn contextual_method(
@@ -92,12 +86,8 @@ impl<'input> Walk<'input> {
                 .storage(crate::compiler_control::LOGICAL_SLOT_BYTES)?;
             let finish: ContextDone<'input> =
                 crate::compiler_control::allocation::prepare_box(checker.budget)?.write(finish);
-            walk.contextual_next(input, targets.into_iter(), Vec::new(), 0, finish)?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            walk.contextual_next(input, targets.into_iter(), Vec::new(), 0, finish)
+        })
     }
 
     pub(super) fn method_fallback(
@@ -147,18 +137,11 @@ impl<'input> Walk<'input> {
                             _ => None,
                         };
                         finish(checker, walk, selected)?;
-
                         Ok(())
-                    })?;
-
-                    Ok(())
+                    })
                 },
-            )?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            )
+        })
     }
 
     fn contextual_next(
@@ -190,13 +173,9 @@ impl<'input> Walk<'input> {
                     checker.budget.work(1)?;
                     selected.push(target);
                 }
-                walk.contextual_next(input, targets, selected, selected_capacity, finish)?;
-
-                Ok(())
+                walk.contextual_next(input, targets, selected, selected_capacity, finish)
             },
-        )?;
-
-        Ok(())
+        )
     }
 
     fn contextual_receiver_probe(
@@ -217,7 +196,6 @@ impl<'input> Walk<'input> {
             } else {
                 walk.argument(base, Some(param.ty), param.nonescaping)?;
             }
-
             Ok(())
         })
     }
@@ -274,7 +252,6 @@ fn reject_receiver_mismatch(
                 "receiver mismatch",
             )?;
         }
-
         Ok(())
     })();
     found.finish_in(checker.budget, result)

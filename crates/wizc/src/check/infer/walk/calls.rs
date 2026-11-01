@@ -87,11 +87,8 @@ impl Walk<'_> {
                 walk.discard()?;
                 walk.place(base, true)?;
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     pub(in crate::check::infer) fn function_call(
@@ -142,11 +139,8 @@ impl Walk<'_> {
             if let Some(context) = context {
                 walk.contextual_receiver(context)?;
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     fn function_arguments(&mut self, mut state: FunctionCall) -> CheckResult<()> {
@@ -202,9 +196,7 @@ impl Walk<'_> {
                 if by_ref {
                     walk.next(move |checker, walk| {
                         let ty = walk.take()?;
-                        checker.unify_at(&ty, &expected, span, "this inout argument")?;
-
-                        Ok(())
+                        checker.unify_at(&ty, &expected, span, "this inout argument")
                     })?;
                     walk.place(value, true)?;
                 } else {
@@ -218,16 +210,12 @@ impl Walk<'_> {
                     if mark_extra {
                         checker.mark(&ty)?;
                     }
-
                     Ok(())
                 })?;
                 walk.argument(value, None, false)?;
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     fn contextual_receiver(&mut self, context: ContextualReceiver) -> CheckResult<()> {
@@ -240,16 +228,13 @@ impl Walk<'_> {
         if inout {
             self.next(move |checker, walk| {
                 let ty = walk.take()?;
-                checker.unify_at(&ty, &expected, checker.ast.expr(expr).span, "the receiver")?;
-
-                Ok(())
+                checker.unify_at(&ty, &expected, checker.ast.expr(expr).span, "the receiver")
             })?;
             self.place(expr, true)?;
         } else {
             self.discard()?;
             self.argument(expr, Some(expected), nonescaping)?;
         }
-
         Ok(())
     }
 
@@ -294,12 +279,8 @@ impl Walk<'_> {
             }
             checker.push_call_type_args(expr, generic_args)?;
             // A call result can outgrow its parts by more than a constant ([ADR-0121]).
-            walk.result(checker.bounded_type(return_type, span, "this call's result")?)?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            walk.result(checker.bounded_type(return_type, span, "this call's result")?)
+        })
     }
 }
 
@@ -349,7 +330,6 @@ impl Checker<'_> {
         })?;
         self.budget.work(1)?;
         drop(ordinal);
-
         Ok(())
     }
 
@@ -379,7 +359,6 @@ impl Checker<'_> {
                 self.push_inout_type(expr, index as u32, ty)?;
             }
         }
-
         Ok(())
     }
     fn fn_signature(&mut self, id: FnId, expr: ExprId, span: Span) -> CheckResult<CallSignature> {

@@ -32,9 +32,7 @@ impl<'input> Walk<'input> {
                     walk.next(move |checker, walk| {
                         let base_ty = walk.take()?;
                         let ty = checker.place_field(expr, &base_ty, &name, span)?;
-                        walk.result(ty)?;
-
-                        Ok(())
+                        walk.result(ty)
                     })?;
                     walk.place(base, need_mut)?;
                 }
@@ -45,13 +43,9 @@ impl<'input> Walk<'input> {
                         walk.next(move |checker, walk| {
                             let ty = walk.take()?;
                             checker.push_audit(span, checker.copy_ty(&ty)?)?;
-                            walk.result(ty)?;
-
-                            Ok(())
+                            walk.result(ty)
                         })?;
-                        walk.index(checker, expr, &base_ty, index, true, span)?;
-
-                        Ok(())
+                        walk.index(checker, expr, &base_ty, index, true, span)
                     })?;
                     walk.place(base, need_mut)?;
                 }
@@ -64,11 +58,8 @@ impl<'input> Walk<'input> {
                     walk.result(materialize::error_type(walk.budget)?)?;
                 }
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     pub(super) fn assignment_target(&mut self, target: ExprId, compound: bool) -> CheckResult<()> {
@@ -77,9 +68,7 @@ impl<'input> Walk<'input> {
             walk.next(move |checker, walk| {
                 let ty = walk.take()?;
                 checker.push_expr_ty(target, checker.copy_ty(&ty)?)?;
-                walk.result(ty)?;
-
-                Ok(())
+                walk.result(ty)
             })?;
             match materialize::copy_expr_kind(checker.budget, &checker.ast.expr(target).kind)? {
                 ExprKind::Name(_) => walk.place(target, true)?,
@@ -91,7 +80,6 @@ impl<'input> Walk<'input> {
                         {
                             checker.error("map-compound", span, MAP_COMPOUND)?;
                         }
-
                         Ok(())
                     })?;
                     walk.place(target, true)?;
@@ -120,11 +108,8 @@ impl<'input> Walk<'input> {
                     walk.result(materialize::error_type(walk.budget)?)?;
                 }
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     pub(super) fn index(
@@ -155,9 +140,7 @@ impl<'input> Walk<'input> {
                         value
                     } else {
                         checker.option_of(value)?
-                    })?;
-
-                    Ok(())
+                    })
                 })?;
                 self.infer(index, Some(key))?;
             }
@@ -182,7 +165,6 @@ impl<'input> Walk<'input> {
                 self.result(materialize::error_type(self.budget)?)?;
             }
         }
-
         Ok(())
     }
 

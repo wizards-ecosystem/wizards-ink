@@ -21,7 +21,6 @@ impl<'input> Walk<'input> {
             self.discard()?;
             self.argument(arg.value, None, false)?;
         }
-
         Ok(())
     }
 
@@ -49,7 +48,6 @@ impl<'input> Walk<'input> {
                 walk.argument(arg.value, expected, false)
             })?;
         }
-
         Ok(())
     }
 
@@ -105,16 +103,10 @@ impl<'input> Walk<'input> {
             }
             walk.next(move |_, walk| {
                 let ty = walk.take()?;
-                walk.value_call(expr, ty, args, span)?;
-
-                Ok(())
+                walk.value_call(expr, ty, args, span)
             })?;
-            walk.infer(callee, None)?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            walk.infer(callee, None)
+        })
     }
 
     pub(super) fn value_call(
@@ -163,11 +155,8 @@ impl<'input> Walk<'input> {
                     walk.abandon_call(args)?;
                 }
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     fn named_call(
@@ -301,9 +290,7 @@ impl<'input> Walk<'input> {
                     args: calls::given_args(checker.budget, count)?,
                 },
             )?;
-            walk.result(return_type)?;
-
-            Ok(())
+            walk.result(return_type)
         })?;
         for (index, arg) in args.into_iter().enumerate().rev() {
             let expected = checker.copy_optional_ty(params.get(index))?;
@@ -326,12 +313,9 @@ impl<'input> Walk<'input> {
                     }
                 }
                 walk.discard()?;
-                walk.argument(arg.value, expected, false)?;
-
-                Ok(())
+                walk.argument(arg.value, expected, false)
             })?;
         }
-
         Ok(())
     }
 

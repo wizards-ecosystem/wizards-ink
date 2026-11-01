@@ -79,11 +79,8 @@ impl<'input> Walk<'input> {
                 walk.commit(checker, scope)?;
                 walk.abandon_call(materialize::copy_args(checker.budget, &state.call.args)?)?;
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     pub(super) fn named_overload(
@@ -153,11 +150,8 @@ impl<'input> Walk<'input> {
             } else {
                 walk.argument(value, None, false)?;
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     fn overload_first(&mut self, state: Overload) -> CheckResult<()> {
@@ -224,17 +218,12 @@ impl<'input> Walk<'input> {
                     &known,
                     found,
                     move |checker, walk, selected| {
-                        walk.overload_selected(checker, state, &first_ty, unresolved, selected)?;
-
-                        Ok(())
+                        walk.overload_selected(checker, state, &first_ty, unresolved, selected)
                     },
                 )
             })?;
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     fn named_first(&mut self, state: Named) -> CheckResult<()> {
@@ -313,11 +302,8 @@ impl<'input> Walk<'input> {
                 Ok(())
             })();
             found.finish_in(checker.budget, result)?;
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     /// With `unreached`, the call is never reached and that is its type.
@@ -344,16 +330,13 @@ impl<'input> Walk<'input> {
                 Some(ty) => ty,
                 None => materialize::error_type(walk.budget)?,
             };
-            walk.result(result)?;
-
-            Ok(())
+            walk.result(result)
         })?;
         if never {
             self.unreached_arguments(args)?;
         } else {
             self.ignored_arguments(args)?;
         }
-
         Ok(())
     }
 
@@ -460,9 +443,7 @@ impl<'input> Walk<'input> {
                 )
             }
         })?;
-        self.overload_error_arguments(state, None)?;
-
-        Ok(())
+        self.overload_error_arguments(state, None)
     }
 
     fn overload_builtin(
@@ -556,9 +537,7 @@ impl<'input> Walk<'input> {
                     args: sources,
                 },
             )?;
-            walk.result(return_type)?;
-
-            Ok(())
+            walk.result(return_type)
         })?;
         for arg in args.iter().skip(params.len().max(1)).rev() {
             self.discard()?;
@@ -576,12 +555,9 @@ impl<'input> Walk<'input> {
                     )?;
                 }
                 walk.discard()?;
-                walk.argument(arg.value, Some(param), false)?;
-
-                Ok(())
+                walk.argument(arg.value, Some(param), false)
             })?;
         }
-
         Ok(())
     }
 }

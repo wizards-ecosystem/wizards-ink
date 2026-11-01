@@ -100,16 +100,11 @@ impl<'input> Walk<'input> {
                 walk.method_base(checker, input, None)?;
             } else {
                 walk.map_place_receiver(base, move |checker, walk, place| {
-                    walk.method_base(checker, input, place)?;
-
-                    Ok(())
+                    walk.method_base(checker, input, place)
                 })?;
             }
-
             Ok(())
-        })?;
-
-        Ok(())
+        })
     }
 
     pub(super) fn method_field(&mut self, call: CallInput, index: u32, ty: Ty) -> CheckResult<()> {
@@ -120,12 +115,8 @@ impl<'input> Walk<'input> {
                 ty,
                 materialize::copy_args(checker.budget, &call.args)?,
                 call.span,
-            )?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            )
+        })
     }
 
     pub(super) fn inout_receiver(&mut self, base: ExprId, expected: Ty) -> CheckResult<()> {
@@ -137,9 +128,7 @@ impl<'input> Walk<'input> {
                 checker.ast.expr(base).span,
                 "the receiver",
             )?;
-            walk.result(receiver)?;
-
-            Ok(())
+            walk.result(receiver)
         })?;
         self.place(base, true)
     }
@@ -299,7 +288,6 @@ impl<'input> Walk<'input> {
         } else {
             self.infer(base, None)?;
         }
-
         Ok(())
     }
 
@@ -336,12 +324,8 @@ impl<'input> Walk<'input> {
                 )?)?;
                 return Ok(());
             }
-            walk.method_candidates(checker, state)?;
-
-            Ok(())
-        })?;
-
-        Ok(())
+            walk.method_candidates(checker, state)
+        })
     }
 
     fn method_on_error_receiver(
@@ -379,7 +363,6 @@ impl<'input> Walk<'input> {
                     walk.discard()?;
                     walk.infer(input.base, None)?;
                 }
-
                 Ok(())
             },
         )
@@ -438,9 +421,7 @@ impl<'input> Walk<'input> {
             state.candidates =
                 checker.dot_candidates(&state.input.name.text, &state.receiver_ty)?;
         }
-        self.method_context(checker, state)?;
-
-        Ok(())
+        self.method_context(checker, state)
     }
 
     fn method_map_choices(
@@ -479,17 +460,11 @@ impl<'input> Walk<'input> {
                             state.field_allowed = false;
                             state.candidates = place;
                         }
-                        walk.method_context(checker, state)?;
-
-                        Ok(())
+                        walk.method_context(checker, state)
                     },
-                )?;
-
-                Ok(())
+                )
             },
-        )?;
-
-        Ok(())
+        )
     }
 
     fn method_context(&mut self, checker: &mut Checker<'input>, state: Method) -> CheckResult<()> {
@@ -510,9 +485,7 @@ impl<'input> Walk<'input> {
                 state.receiver_ty = walk.take()?;
                 state.candidates =
                     checker.dot_candidates(&state.input.name.text, &state.receiver_ty)?;
-                walk.method_commit(checker, state)?;
-
-                Ok(())
+                walk.method_commit(checker, state)
             })?;
             match checker.contextual_receiver_expected(target)? {
                 Some(param) if param.inout => self.inout_receiver(base, param.ty)?,
@@ -522,7 +495,6 @@ impl<'input> Walk<'input> {
         } else {
             self.method_commit(checker, state)?;
         }
-
         Ok(())
     }
 
@@ -600,20 +572,15 @@ impl<'input> Walk<'input> {
             self.probe(
                 move |walk| {
                     walk.discard()?;
-                    walk.method_field(call, index, ty)?;
-
-                    Ok(())
+                    walk.method_field(call, index, ty)
                 },
                 move |checker, walk, field_probe| {
-                    walk.method_field_candidates(checker, state, field, Some(field_probe))?;
-
-                    Ok(())
+                    walk.method_field_candidates(checker, state, field, Some(field_probe))
                 },
             )?;
         } else {
             self.method_field_candidates(checker, state, field, None)?;
         }
-
         Ok(())
     }
 
@@ -629,14 +596,11 @@ impl<'input> Walk<'input> {
             let targets =
                 materialize::sequence(checker.budget, &state.candidates, |target| Ok(*target))?;
             self.candidates(input, targets, false, move |checker, walk, probes| {
-                walk.method_choice(checker, state, field, field_probe.as_ref(), &probes)?;
-
-                Ok(())
+                walk.method_choice(checker, state, field, field_probe.as_ref(), &probes)
             })?;
         } else {
             self.method_choice(checker, state, field, field_probe.as_ref(), &[])?;
         }
-
         Ok(())
     }
 }

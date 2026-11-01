@@ -59,13 +59,9 @@ impl<'input> Walk<'input> {
                     state.candidates =
                         materialize::sequence(checker.budget, &[target], |target| Ok(*target))?;
                 }
-                walk.method_selected(checker, state, field)?;
-
-                Ok(())
+                walk.method_selected(checker, state, field)
             },
-        )?;
-
-        Ok(())
+        )
     }
 
     fn ambiguous_field_call(
@@ -109,9 +105,7 @@ impl<'input> Walk<'input> {
             })?
         };
         checker.push_diagnostic(diagnostic)?;
-        checker.record_ambiguous_holes(args)?;
-
-        Ok(())
+        checker.record_ambiguous_holes(args)
     }
 
     fn method_selected(
@@ -175,16 +169,13 @@ impl<'input> Walk<'input> {
                 self.result(materialize::error_type(self.budget)?)?;
             }
         }
-
         Ok(())
     }
 
     fn finish_method_call(&mut self, expr: ExprId, optional: bool) -> CheckResult<()> {
         self.next(move |checker, walk| {
             let ty = walk.take()?;
-            walk.result(checker.finish_method_result(expr, optional, ty)?)?;
-
-            Ok(())
+            walk.result(checker.finish_method_result(expr, optional, ty)?)
         })
     }
 
@@ -247,9 +238,7 @@ impl<'input> Walk<'input> {
             Ok(())
         })?;
         self.result(materialize::error_type(self.budget)?)?;
-        self.ignored_arguments(materialize::copy_args(checker.budget, &input.call.args)?)?;
-
-        Ok(())
+        self.ignored_arguments(materialize::copy_args(checker.budget, &input.call.args)?)
     }
 }
 
