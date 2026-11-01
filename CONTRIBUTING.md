@@ -13,10 +13,21 @@ for vulnerabilities, follow [SECURITY.md](SECURITY.md).
 
 ## Getting set up
 
-Install [rustup](https://rustup.rs/). The checked-in
-[rust-toolchain.toml](rust-toolchain.toml) selects the exact compiler, components and
-targets used by CI and releases. Cargo metadata declares Rust 1.95 as the consumer floor;
-CI checks the complete target set on that version separately.
+You need four things:
+
+- [rustup](https://rustup.rs/). The checked-in
+  [rust-toolchain.toml](rust-toolchain.toml) selects the exact compiler, components and
+  targets used by CI and releases. Cargo metadata declares Rust 1.95 as the consumer floor;
+  CI checks the complete target set on that version separately.
+- A system linker, which rustup does not install:
+  on Linux, `cc` from your distribution's `build-essential` or `gcc` package; on macOS,
+  `xcode-select --install`; on Windows, the MSVC build tools the rustup installer offers,
+  or MinGW with the `x86_64-pc-windows-gnu` host.
+  Without one, `cargo build --locked` stops with ``error: linker `cc` not found``
+  (`link.exe` on Windows); install it and run the command again.
+- Python 3.13, which CI pins at 3.13.7, for `scripts/check.py` and the script tests.
+- Node 24.20.0 and pnpm 11.25.0 for the agent reference and site checks that
+  `scripts/check.py` runs; [site/README.md](site/README.md#local-development) has the setup.
 
 On Windows, choose a shallow checkout path. For a deeper path, enable Git's long-path
 support before cloning with `git config --global core.longpaths true`; this changes
@@ -38,7 +49,8 @@ For documentation, read [docs/writing.md](docs/writing.md) and run the
 A check runs at the least frequent moment that still gives its signal in time
 ([ADR-0148](docs/decisions/0148-checks-run-in-tiers-and-rows-are-declared-in-batches.md)).
 Cheap checks run constantly so that a lot of code can land between the expensive ones, and
-nobody waits on the expensive ones.
+nobody waits on the expensive ones. A lane, named in the table below, is a set of repository
+paths one contributor may write ([docs/lanes.md](docs/lanes.md)).
 
 `python scripts/check.py` runs the commit tier for the paths changed since `main`;
 `--tier merge` runs the merge tier for those paths
@@ -46,7 +58,9 @@ nobody waits on the expensive ones.
 `--dry-run` prints either without running it. A tier
 that passed is stamped against the exact tree state and is not run again until the tree
 changes. On Linux, `python scripts/nightly.py` runs the nightly tier at a clean `HEAD` and
-writes a manifest with the digest of every retained report, which a declaration cites.
+writes a manifest with the digest of every retained report, which a declaration cites. That
+script is the authority for the nightly tier: it runs unattended on the laptop Linux runner,
+outside Actions, and `scripts/test_nightly.py` holds its jobs to the scheduled jobs in `ci.yml`.
 The Miri and sanitizer jobs use the nightly toolchain `nightly-2026-09-01`, named in
 `ci.yml` and `scripts/nightly.py`; moving it is a change of its own, and the next nightly
 run is its evidence.
@@ -54,21 +68,22 @@ run is its evidence.
 | Tier | When | What | Takes |
 | --- | --- | --- | --- |
 | Writing | After each batch of edits | `cargo check` on the crate, and the unit tests of the module being changed, for example `cargo test -p wizc --lib check::infer` | Seconds |
-| Commit | Every commit | `cargo fmt --all`; `cargo clippy -p <crate> --all-targets --locked -- -D warnings` for each touched crate; the touched modules' unit tests and the integration test files that cover the change or that its acceptance names, for example `cargo test -p wizc --test vm` | Minutes |
+| Commit | Every commit | `cargo fmt --all -- --check`; `cargo clippy -p <crate> --all-targets --locked -- -D warnings` for each touched crate; the touched modules' unit tests and the integration test files that cover the change or that its acceptance names, for example `cargo test -p wizc --test vm` | Minutes |
 | Merge | Once, before a lane's work merges to `main` | What the changed tracked paths need: the full suite below for a source change or any path no class names; the site workflow's blocking steps for a documentation or site change, with the documentation tests when the full suite does not run; the script tests, the lane check and the agent reference check every time | Minutes for a scoped run, about an hour for the full suite |
-| Nightly | Unattended on the Linux runner | The scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, AddressSanitizer, and soak, plus coverage | Overnight |
+| Nightly | Unattended on the laptop Linux runner | `scripts/nightly.py`, which runs the scheduled jobs in [CI](.github/workflows/ci.yml): compiler-memory, fuzz, Miri, AddressSanitizer, and soak, plus coverage | Overnight |
 
 The full suite, from the repository root:
 
 ```sh
-cargo fmt --all
+cargo fmt --all -- --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo clippy --all-targets --features stack-profile --locked -- -D warnings
 cargo clippy -p wizc --target wasm32-unknown-unknown --locked -- -D warnings
 cargo test --locked
 ```
 
-Each must succeed. The feature-enabled Clippy command checks the G-020 measurement
+Each must succeed; `cargo fmt --all` without `-- --check` rewrites the files instead of
+reporting them. The feature-enabled Clippy command checks the G-020 measurement
 runner, which `--all-targets` alone does not build; the WebAssembly Clippy command checks
 the code paths that compile only without the native backend. For a source change,
 `python scripts/check.py --tier merge` runs these five, the script tests, the lane check,
@@ -79,7 +94,9 @@ packaging, WebAssembly compilation, dependency advisory and license checks, and 
 acceptance examples. Its ordinary Linux jobs and the [site build](.github/workflows/site.yml)
 select `[self-hosted, Linux, X64, wizzy-ci]`, currently `The-Wizards-Wand` on Debian 12.
 The test matrix names this member `linux-x64`; Windows and macOS use GitHub-hosted
-runners. Coverage and scheduled nightly jobs select GitHub-hosted Linux runners.
+runners. Coverage and the scheduled nightly jobs in `ci.yml` select GitHub-hosted Linux
+runners. No hosted runner has executed the nightly jobs, so they supply no evidence
+([M1 declaration](docs/research/milestone-declarations-2026-10-29.md)).
 [STATUS.md](STATUS.md#implemented-and-tested) records which platforms have actually run.
 
 A merge-tier failure blocks the merge. A nightly failure blocks the next declaration and is
@@ -91,7 +108,8 @@ there.
 
 Work reaches `main` once a day, as reviewed pull requests the integrator merges
 ([ADR-0150](docs/decisions/0150-work-reaches-main-daily-by-reviewed-pull-request.md)).
-The integrator is the only contributor who updates `main`
+The integrator is the owner, or the contributor the owner names in
+[docs/lanes.md](docs/lanes.md), and is the only contributor who updates `main`
 ([GOVERNANCE.md](GOVERNANCE.md#delegation)).
 
 1. **Work in your own checkout.** Each contributor has their own worktree or clone on their
@@ -192,10 +210,9 @@ self-verification, not an independent gate. CI runs those tests, but does not ev
 task contracts or attach branch-protection or approval rules. When hosted CI is
 unavailable, run the same commands locally and report their outcomes.
 
-After a context reset or in a new session, reread the original objective, base, paths,
-and acceptance before editing. Only an explicit owner revision, with a new digest,
-changes the contract; an agent does not widen its paths, rewrite its objective, or
-advance its base.
+When you return to a task, reread the original objective, base, paths, and acceptance
+before editing. Only an explicit owner revision, with a new digest, changes the contract;
+a contributor does not widen a task's paths, rewrite its objective, or advance its base.
 
 ### Change receipt
 
@@ -216,14 +233,17 @@ and enforces nothing.
 
 ## How decisions get made
 
-Every design fork is **decided**, not left open. The rules:
+Every design fork is **decided**, or deferred with a named event that decides it. The
+rules:
 
-1. **No open questions in the docs.** A doc either records a decision or it doesn't
-   ship. "We'll see" is not a design.
+1. **A document records a decision.** A design with an unresolved fork does not ship in the
+   docs. A choice deferred on purpose goes in the roadmap's
+   [decision points](ROADMAP.md#decision-points), with the event that decides it and the
+   record that owns it.
 2. **Every decision gets a record** in [docs/decisions/](docs/decisions/), numbered,
    dated, `Status: accepted`, stating the problem, the decision, the rationale, and
    what evidence would justify revisiting it.
-3. **Decisions are revisitable, not relitigable.** To change one, open a superseding
+3. **A decision changes only through a superseding record.** To change one, open a superseding
    ADR that cites *new evidence* (a benchmark, a prototype, real programs that hurt).
    Taste alone doesn't reopen a decision.
 4. **Design from programs inward.** A proposal that changes syntax or semantics must
@@ -232,8 +252,7 @@ Every design fork is **decided**, not left open. The rules:
 5. **The feature subtraction rubric** ([docs/vision.md](docs/vision.md#feature-subtraction-rubric))
    scores every proposal on thesis contribution, real-program demand, soundness surface,
    compiler complexity, runtime trusted-base growth, interaction count, tooling burden,
-   migration cost, and the deletion alternative. Favor deletion: a smaller coherent
-   language beats a pile of interesting ideas.
+   migration cost, and the deletion alternative. Favor deletion.
 6. **The subtraction gate.** A proposal answers "If Wizzy never ships this, does its
    reason to exist materially weaken?" A feature with no accepted program cannot enter an
    active milestone. The active scope is the milestone map in
@@ -298,7 +317,7 @@ Markdown one way and requires every Markdown file to be routed or explicitly exc
 Authored site pages teach and navigate; generated pages are never edited by hand.
 
 Edit the owner, update the acceptance or evidence its roadmap row names, and regenerate
-the views. A session needs no new audit, handoff, or plan file. Add a dated research record
+the views. A change needs no new audit, handoff, or plan file. Add a dated research record
 only for durable evidence with no existing home, and index it with its disposition.
 
 ## Doc style

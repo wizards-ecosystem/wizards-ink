@@ -142,4 +142,5 @@ manual steps and approvals. Repository CI cannot perform the external account se
 
 Add package, playground, news, binary-install, and release-download pages only when the
 underlying systems and public artifacts exist. Enable Discussions only after deciding
-its moderation and ownership; the current community page uses contributions and issues.
+its moderation and ownership; the current community page routes people to the contribution
+process and the support path.

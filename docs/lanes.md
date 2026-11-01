@@ -21,8 +21,8 @@ The **integrator**, the only contributor who updates `main`
 owner, or the contributor the owner names here for a round. Naming a contributor here
 delegates that role.
 
-For the M1 completion round the integrator was the contributor working that round under the
-owner's account, and was the release delegate
+For the M1 completion round the owner named one contributor integrator, working under the
+owner's account, and that contributor was the release delegate
 [ADR-0167](decisions/0167-the-integrator-declares-m1-rows-as-release-delegate.md) names for
 M1 declarations. That delegation ended when M1 was declared held on 2026-10-29
 ([declaration](research/milestone-declarations-2026-10-29.md)).

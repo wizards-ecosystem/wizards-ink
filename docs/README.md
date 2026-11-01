@@ -13,7 +13,7 @@ to them instead of becoming another source of truth.
 | Check what works | [STATUS.md](../STATUS.md) | [Program map](../ROADMAP.md#program-map) for accepted work and sequence |
 | Contribute | [CONTRIBUTING.md](../CONTRIBUTING.md) | [Working standards](../AGENTS.md), [governance](../GOVERNANCE.md), then the affected decision and roadmap row |
 | Investigate a decision | [Decision index](decisions/README.md) | The record's rationale and revisit conditions; the [foundation matrix](research/foundation-law-matrix.md) for implementation evidence |
-| Execute a milestone | [Program map](../ROADMAP.md#program-map) | Its acceptance rows, [decision points](../ROADMAP.md#decision-points), [declaration](research/milestone-declarations-2026-09-06.md), and [release gates](launch/readiness.md) |
+| Execute a milestone | [Program map](../ROADMAP.md#program-map) | Its acceptance rows, [decision points](../ROADMAP.md#decision-points), declarations ([M0](research/milestone-declarations-2026-09-06.md), [M1](research/milestone-declarations-2026-10-29.md)), and [release gates](launch/readiness.md) |
 | Review evidence | [Research index](research/README.md) | Follow its lifecycle labels and the record's dated limitations |
 | Write documentation or public copy | [Writing guide](writing.md) | [Claims matrix](launch/claims.md), [positioning](launch/positioning.md), then the canonical owner below |
 
@@ -67,7 +67,7 @@ to it, or teaches around it without restating it.
 | What may be said publicly and with which caveat | [launch/claims.md](launch/claims.md) | Every public surface is checked against its forbidden list |
 | Release gates and their checklists | [launch/readiness.md](launch/readiness.md) | ROADMAP names the gate each milestone closes |
 | Dated evidence: studies, proposals, implementation records, live audits | [research/](research/README.md) | Nonnormative; a record's date is the state it examined, never a current claim |
-| Retained historical evidence | [research/archive/](research/README.md#archive) | Evidence still supporting a decision or claim stays source-bound behind a dated banner; superseded handoffs are deleted after their live obligations reach the canonical owner |
+| Retained historical evidence | [research/archive/](research/README.md#archive) | Evidence still supporting a decision or claim stays source-bound behind a dated banner; superseded working notes are deleted after their live obligations reach the canonical owner |
 | License terms and attribution | [LICENSE-MIT](../LICENSE-MIT), [LICENSE-APACHE](../LICENSE-APACHE), [NOTICE](../NOTICE) | Summaries link to the full texts; crate distribution copies remain byte-identical |
 | Names and logo permissions | [TRADEMARK.md](../TRADEMARK.md) | README and site explanations link to this policy |
 | Contribution and decision authority | [CONTRIBUTING.md](../CONTRIBUTING.md), [GOVERNANCE.md](../GOVERNANCE.md) | Support and community pages route readers to the relevant procedure |
@@ -87,8 +87,8 @@ decision, never by drift.
 
 **Evidence.** Dated studies, measurements and declarations under research/. Keep the
 source revision and limitations of evidence that supports a decision or claim. Delete
-superseded handoffs and obsolete plans once their live obligations have reached the
-canonical owner and their links have been updated; do not retain them as session logs.
+superseded working notes and obsolete plans once their live obligations have reached the
+canonical owner and their links have been updated; do not retain them as a log of work.
 
 **View.** The site, the README's copied blocks, the agent skill's generated reference, and
 the machine-readable exports. Regenerated, never edited by hand.
@@ -110,7 +110,7 @@ the machine-readable exports. Regenerated, never edited by hand.
    the documentation tests (`law.rs`, `thesis.rs`, `program.rs`, `records.rs`, `claims.rs`,
    `links.rs`, `core_law.rs`), `pnpm --dir site check` to stage and verify the site, and
    `node scripts/generate_agent_reference.mjs --check` for the agent reference.
-5. Do not open a new audit, handoff, or plan file for the session. A dated research record
+5. Do not open a new audit, handoff, or plan file for a change. A dated research record
    is warranted only when durable evidence needs a home the owners above do not provide,
    and it enters [research/README.md](research/README.md) with its disposition.
 
