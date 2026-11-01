@@ -877,7 +877,7 @@ pub(super) fn solve(
     pass: Option<&mut AnalysisPass<'_>>,
 ) -> Result<(), CompilerError> {
     budget.work(1)?;
-    if !workspace.struct_shapes.values.is_empty() || !workspace.enum_shapes.values.is_empty() {
+    if workspace.shapes_published() {
         return Err(budget.stop_error(CompilerError::Invalidated));
     }
 

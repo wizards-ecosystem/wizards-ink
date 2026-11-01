@@ -486,9 +486,7 @@ fn child_type<'workspace>(
         TypeRef::Stored(id) => {
             let child = {
                 let ty = workspace
-                    .types
-                    .values
-                    .get(id)
+                    .stored_type(id)
                     .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
                 select_child(ty, child)
                     .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
@@ -657,10 +655,8 @@ fn shape_id(
     shape: Shape,
 ) -> Result<usize, CompilerError> {
     let value = match shape {
-        Shape::Struct(index) => workspace.struct_shapes.values.get(index),
-        Shape::Enum(index) => workspace.enum_shapes.values.get(index),
+        Shape::Struct(index) => workspace.struct_shape(index),
+        Shape::Enum(index) => workspace.enum_shape(index),
     };
-    value
-        .copied()
-        .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+    value.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
 }

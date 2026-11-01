@@ -1,11 +1,16 @@
 mod callables;
 mod canonical;
+mod contexts;
 mod environments;
 mod facts;
 mod lists;
+mod maps;
 mod paths;
+mod reach;
+mod shapes;
 mod stacks;
 mod trie;
+mod types;
 mod values;
 
 pub(super) use crate::check::arena::{Arena, Segment};
@@ -511,11 +516,11 @@ pub(super) struct Workspace<'paths> {
     memberships: Trie<()>,
     type_stacks: Arena<TypeStackNode>,
     nominal_stacks: Arena<NominalStackNode>,
-    pub(super) types: Arena<Ty>,
+    types: Arena<Ty>,
     formula_params: Arena<u32>,
     formulas: Arena<ChannelFormula>,
-    pub(super) struct_shapes: Arena<usize>,
-    pub(super) enum_shapes: Arena<usize>,
+    struct_shapes: Arena<usize>,
+    enum_shapes: Arena<usize>,
     cleanup_leaves: Arena<CleanupLeaf<'paths>>,
     reaches: Arena<bool>,
     reach_edges: Arena<ReachEdge>,
@@ -531,6 +536,11 @@ pub(super) struct Workspace<'paths> {
 }
 
 impl Workspace<'_> {
+    #[cfg(test)]
+    pub(super) fn stored_types(&self) -> &[Ty] {
+        &self.types.values
+    }
+
     #[cfg(test)]
     pub(super) fn local_binding_count(&self) -> usize {
         self.bindings.leaf_count()

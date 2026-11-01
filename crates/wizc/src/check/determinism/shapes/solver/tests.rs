@@ -172,7 +172,7 @@ fn enumeration(name: &str, variants: Vec<Vec<Ty>>) -> EnumInfo {
 }
 
 fn assert_struct_formula(workspace: &Workspace<'_>, index: usize, always: bool, params: &[u32]) {
-    let formula = workspace.formula(workspace.struct_shapes.values[index]);
+    let formula = workspace.formula(workspace.struct_shape(index).unwrap());
     assert_eq!(formula.always, always);
     assert_eq!(workspace.formula_params(formula), params);
 }
@@ -211,8 +211,7 @@ fn workspace_retirement(workspace: &Workspace<'_>) -> u64 {
 }
 
 fn assert_unpublished(workspace: &Workspace<'_>, baseline: u64) {
-    assert!(workspace.struct_shapes.values.is_empty());
-    assert!(workspace.enum_shapes.values.is_empty());
+    assert!(!workspace.shapes_published());
     assert_eq!(workspace_retirement(workspace), baseline);
 }
 
@@ -267,7 +266,8 @@ fn reverse_declaration_chain_wakes_only_transitive_dependents() {
     }
 
     solved(&world, |workspace| {
-        assert_eq!(workspace.struct_shapes.values.len(), 8);
+        assert!(workspace.struct_shape(7).is_some());
+        assert!(workspace.struct_shape(8).is_none());
         for index in 0..8 {
             assert_struct_formula(workspace, index, true, &[]);
         }
@@ -292,7 +292,7 @@ fn cross_kind_cycle_reaches_the_seeded_least_fixed_point() {
 
     solved(&world, |workspace| {
         assert_struct_formula(workspace, 0, true, &[]);
-        let formula = workspace.formula(workspace.enum_shapes.values[0]);
+        let formula = workspace.formula(workspace.enum_shape(0).unwrap());
         assert!(formula.always);
         assert!(workspace.formula_params(formula).is_empty());
     });

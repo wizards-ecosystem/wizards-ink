@@ -76,8 +76,7 @@ fn full_pass_phase_usage(fixture: &mut Fixture) -> (FullPassPhaseUsage, usize) {
         checker.scan().unwrap();
     }
     let scalar_roots = workspace
-        .types
-        .values
+        .stored_types()
         .iter()
         .filter(|ty| {
             matches!(
