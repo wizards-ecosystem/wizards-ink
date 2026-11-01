@@ -6,46 +6,27 @@ use crate::syntax::kind::NodeKind::{
 };
 
 use super::driver::{Rule, Step, Work};
-use super::{MAX_NESTING, MarkOpened, Parser, T};
+use super::{Delimited, MAX_NESTING, MarkOpened, Parser, T};
 
 pub(super) struct ClosureHead {
     mark: MarkOpened,
     params: MarkOpened,
-    saved: bool,
+    saved_newlines: bool,
 }
 
 pub(super) enum Frame {
     If,
-    IfElse {
-        mark: MarkOpened,
-        refusals: u32,
-    },
-    IfClose {
-        mark: MarkOpened,
-        refusals: u32,
-    },
+    IfElse { mark: MarkOpened, refusals: u32 },
+    IfClose { mark: MarkOpened, refusals: u32 },
     RefuseIf,
     RefuseNext,
     RefuseAfter,
     Match,
     MatchBody(MarkOpened),
-    MatchNext {
-        mark: MarkOpened,
-        saved: bool,
-    },
-    MatchAfter {
-        mark: MarkOpened,
-        saved: bool,
-        before: usize,
-    },
-    MatchGuard {
-        mark: MarkOpened,
-        first: usize,
-    },
-    MatchValue {
-        mark: MarkOpened,
-        first: usize,
-    },
+    MatchNext(Delimited),
+    MatchGuard { mark: MarkOpened, first: usize },
+    MatchValue { mark: MarkOpened, first: usize },
+    MatchAfter { delimited: Delimited, before: usize },
     Closure,
     ClosureNext(ClosureHead),
     ClosureType,
@@ -109,10 +90,10 @@ impl Parser<'_, '_, '_> {
             }
             Frame::MatchBody(mark) => {
                 self.expect(T::LBrace)?;
-                let saved = self.set_newlines(true)?;
-                work.push(Step::Control(Frame::MatchNext { mark, saved }))?;
+                let delimited = self.enter_delimited(mark, true)?;
+                work.push(Step::Control(Frame::MatchNext(delimited)))?;
             }
-            Frame::MatchNext { mark, saved } => self.match_next(mark, saved, work)?,
+            Frame::MatchNext(delimited) => self.match_next(delimited, work)?,
             Frame::MatchGuard { mark, first } => {
                 work.push(Step::Control(Frame::MatchValue { mark, first }))?;
                 if self.at(T::If)? {
@@ -125,11 +106,9 @@ impl Parser<'_, '_, '_> {
                 }
             }
             Frame::MatchValue { mark, first } => self.match_value(mark, first, work)?,
-            Frame::MatchAfter {
-                mark,
-                saved,
-                before,
-            } => self.match_after(mark, saved, before, work)?,
+            Frame::MatchAfter { delimited, before } => {
+                self.match_after(delimited, before, work)?;
+            }
             Frame::Closure => self.closure(work)?,
             Frame::ClosureNext(closure) => self.closure_next(closure, work)?,
             Frame::ClosureType => {
@@ -196,13 +175,12 @@ impl Parser<'_, '_, '_> {
 
     fn match_next(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.skip_separators()?;
         if self.at_block_end()? {
-            self.end_delimited(mark, saved, T::RBrace, MatchExpr, work)?;
+            self.end_delimited(delimited, T::RBrace, MatchExpr, work)?;
         } else {
             let before = self.position;
             let arm = self.open()?;
@@ -212,11 +190,7 @@ impl Parser<'_, '_, '_> {
                     mark: arm,
                     first: before,
                 }),
-                Step::Control(Frame::MatchAfter {
-                    mark,
-                    saved,
-                    before,
-                }),
+                Step::Control(Frame::MatchAfter { delimited, before }),
             ])?;
         }
 
@@ -249,8 +223,7 @@ impl Parser<'_, '_, '_> {
 
     fn match_after(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         before: usize,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
@@ -270,7 +243,7 @@ impl Parser<'_, '_, '_> {
         if self.position == before && !self.at_rejected()? {
             self.advance()?;
         }
-        work.push(Step::Control(Frame::MatchNext { mark, saved }))?;
+        work.push(Step::Control(Frame::MatchNext(delimited)))?;
 
         Ok(())
     }
@@ -280,11 +253,11 @@ impl Parser<'_, '_, '_> {
         self.expect(T::Fn)?;
         let params = self.open()?;
         self.expect(T::LParen)?;
-        let saved = self.set_newlines(false)?;
+        let saved_newlines = self.set_newlines(false)?;
         work.push(Step::Control(Frame::ClosureNext(ClosureHead {
             mark,
             params,
-            saved,
+            saved_newlines,
         })))?;
 
         Ok(())
@@ -317,7 +290,7 @@ impl Parser<'_, '_, '_> {
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.expect(T::RParen)?;
-        self.restore_newlines(closure.saved)?;
+        self.restore_newlines(closure.saved_newlines)?;
         self.close(closure.params, ParamList)?;
         work.schedule([
             Step::Parse(Rule::Block),

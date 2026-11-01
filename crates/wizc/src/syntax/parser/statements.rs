@@ -5,26 +5,16 @@ use crate::syntax::kind::NodeKind::{
 };
 
 use super::driver::{Rule, Step, Work};
-use super::{MarkClosed, MarkOpened, Parser, T, is_closer};
+use super::{Delimited, MarkClosed, MarkOpened, Parser, T, is_closer};
 
 pub(super) enum Frame {
     Block,
-    BlockNext {
-        mark: MarkOpened,
-        saved: bool,
-    },
-    BlockAfter {
-        mark: MarkOpened,
-        saved: bool,
-        before: usize,
-    },
+    BlockNext(Delimited),
+    BlockAfter { delimited: Delimited, before: usize },
     Start,
     BindingType(MarkOpened),
     BindingValue(MarkOpened),
-    ForCollection {
-        mark: MarkOpened,
-        inout: bool,
-    },
+    ForCollection { mark: MarkOpened, inout: bool },
     LoopBody(MarkOpened),
     AssertMessage(MarkOpened),
     Assignment(MarkOpened),
@@ -41,15 +31,13 @@ impl Parser<'_, '_, '_> {
             Frame::Block => {
                 let mark = self.open()?;
                 self.expect(T::LBrace)?;
-                let saved = self.set_newlines(true)?;
-                work.push(Step::Statement(Frame::BlockNext { mark, saved }))?;
+                let delimited = self.enter_delimited(mark, true)?;
+                work.push(Step::Statement(Frame::BlockNext(delimited)))?;
             }
-            Frame::BlockNext { mark, saved } => self.block_next(mark, saved, work)?,
-            Frame::BlockAfter {
-                mark,
-                saved,
-                before,
-            } => self.block_after(mark, saved, before, work)?,
+            Frame::BlockNext(delimited) => self.block_next(delimited, work)?,
+            Frame::BlockAfter { delimited, before } => {
+                self.block_after(delimited, before, work)?;
+            }
             Frame::Start => self.statement_start(work)?,
             Frame::BindingType(mark) => {
                 work.push(Step::Statement(Frame::BindingValue(mark)))?;
@@ -116,19 +104,17 @@ impl Parser<'_, '_, '_> {
 
     fn block_next(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.at_block_end()? {
-            self.end_delimited(mark, saved, T::RBrace, Block, work)?;
+            self.end_delimited(delimited, T::RBrace, Block, work)?;
         } else {
             work.schedule([
                 Step::Parse(Rule::Statement),
                 Step::Statement(Frame::BlockAfter {
-                    mark,
-                    saved,
+                    delimited,
                     before: self.position,
                 }),
             ])?;
@@ -139,8 +125,7 @@ impl Parser<'_, '_, '_> {
 
     fn block_after(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         before: usize,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
@@ -157,7 +142,7 @@ impl Parser<'_, '_, '_> {
                 self.advance()?;
             }
         }
-        work.push(Step::Statement(Frame::BlockNext { mark, saved }))?;
+        work.push(Step::Statement(Frame::BlockNext(delimited)))?;
 
         Ok(())
     }

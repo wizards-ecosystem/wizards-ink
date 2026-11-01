@@ -7,17 +7,17 @@ use crate::syntax::kind::NodeKind::{
 use crate::syntax::token::TokenKind;
 
 use super::driver::{Rule, Step, Work};
-use super::{MarkOpened, Parser, T, infix_power};
+use super::{Delimited, Parser, T, infix_power};
 
 pub(super) enum Frame {
     Start { rejected: bool },
     Return,
     Body,
     Parameters,
-    ParameterNext { mark: MarkOpened, saved: bool },
+    ParameterNext(Delimited),
     ParameterType,
     ParameterDefault,
-    ParameterAfter { mark: MarkOpened, saved: bool },
+    ParameterAfter(Delimited),
 }
 
 impl Parser<'_, '_, '_> {
@@ -47,13 +47,13 @@ impl Parser<'_, '_, '_> {
             Frame::Parameters => {
                 let mark = self.open()?;
                 self.expect(T::LParen)?;
-                let saved = self.set_newlines(false)?;
-                work.push(Step::Function(Frame::ParameterNext { mark, saved }))?;
+                let delimited = self.enter_delimited(mark, false)?;
+                work.push(Step::Function(Frame::ParameterNext(delimited)))?;
             }
-            Frame::ParameterNext { mark, saved } => {
+            Frame::ParameterNext(delimited) => {
                 self.skip_newlines()?;
                 if self.at(T::RParen)? || self.at_eof()? {
-                    self.end_delimited(mark, saved, T::RParen, ParamList, work)?;
+                    self.end_delimited(delimited, T::RParen, ParamList, work)?;
                 } else {
                     let parameter = self.open()?;
                     work.schedule([
@@ -61,7 +61,7 @@ impl Parser<'_, '_, '_> {
                         Step::Function(Frame::ParameterType),
                         Step::Function(Frame::ParameterDefault),
                         Step::Close(parameter, Param),
-                        Step::Function(Frame::ParameterAfter { mark, saved }),
+                        Step::Function(Frame::ParameterAfter(delimited)),
                     ])?;
                 }
             }
@@ -78,12 +78,12 @@ impl Parser<'_, '_, '_> {
                     work.push(Step::Parse(Rule::Expression(0)))?;
                 }
             }
-            Frame::ParameterAfter { mark, saved } => {
+            Frame::ParameterAfter(delimited) => {
                 self.skip_newlines()?;
                 if self.eat(T::Comma)? {
-                    work.push(Step::Function(Frame::ParameterNext { mark, saved }))?;
+                    work.push(Step::Function(Frame::ParameterNext(delimited)))?;
                 } else {
-                    self.end_delimited(mark, saved, T::RParen, ParamList, work)?;
+                    self.end_delimited(delimited, T::RParen, ParamList, work)?;
                 }
             }
         }

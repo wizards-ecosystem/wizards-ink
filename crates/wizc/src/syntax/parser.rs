@@ -125,6 +125,11 @@ struct MarkOpened {
     index: usize,
 }
 
+struct Delimited {
+    mark: MarkOpened,
+    saved_newlines: bool,
+}
+
 #[derive(Clone, Copy)]
 struct MarkClosed {
     index: usize,

@@ -4,8 +4,8 @@ use crate::syntax::kind::NodeKind;
 use crate::syntax::kind::NodeKind::{ErrorTree, LetCondition, TypeArgList};
 
 use super::{
-    MAX_NESTING, MarkClosed, MarkOpened, Parser, T, controls, expressions, functions, literals,
-    next_len, patterns, statements, types,
+    Delimited, MAX_NESTING, MarkClosed, MarkOpened, Parser, T, controls, expressions, functions,
+    literals, next_len, patterns, statements, types,
 };
 
 #[derive(Clone, Copy)]
@@ -124,17 +124,28 @@ impl Parser<'_, '_, '_> {
         work.closed()
     }
 
-    pub(super) fn end_delimited(
+    pub(super) fn enter_delimited(
         &mut self,
         mark: MarkOpened,
-        saved: bool,
+        newlines_significant: bool,
+    ) -> Result<Delimited, CompilerError> {
+        let saved_newlines = self.set_newlines(newlines_significant)?;
+        Ok(Delimited {
+            mark,
+            saved_newlines,
+        })
+    }
+
+    pub(super) fn end_delimited(
+        &mut self,
+        delimited: Delimited,
         closer: T,
         kind: NodeKind,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.expect(closer)?;
-        self.restore_newlines(saved)?;
-        work.emit(self.close(mark, kind)?)?;
+        self.restore_newlines(delimited.saved_newlines)?;
+        work.emit(self.close(delimited.mark, kind)?)?;
         Ok(())
     }
 
@@ -192,10 +203,10 @@ impl Parser<'_, '_, '_> {
             Rule::TypeArguments => {
                 let mark = self.open()?;
                 self.expect(T::Lt)?;
-                let saved = self.set_newlines(false)?;
+                let saved_newlines = self.set_newlines(false)?;
                 work.push(Step::Type(types::Frame::List(types::TypeList {
                     mark,
-                    saved,
+                    saved_newlines,
                     kind: TypeArgList,
                 })))?;
             }

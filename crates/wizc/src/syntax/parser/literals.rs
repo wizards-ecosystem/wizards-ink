@@ -7,38 +7,22 @@ use crate::syntax::kind::NodeKind::{
 };
 
 use super::driver::{Rule, Step, Work};
-use super::{Event, MarkClosed, MarkOpened, POSTFIX_POWER, Parser, T, next_len};
+use super::{Delimited, Event, MarkClosed, MarkOpened, POSTFIX_POWER, Parser, T, next_len};
 
 pub(super) enum Frame {
     Parenthesized,
     ParenthesizedNext {
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         tuple: bool,
     },
     Collection,
-    CollectionFirst {
-        mark: MarkOpened,
-        saved: bool,
-    },
-    ListNext {
-        mark: MarkOpened,
-        saved: bool,
-    },
-    MapNext {
-        mark: MarkOpened,
-        saved: bool,
-    },
+    CollectionFirst(Delimited),
+    ListNext(Delimited),
+    MapNext(Delimited),
     MapValue(MarkOpened),
     Arguments,
-    ArgumentNext {
-        mark: MarkOpened,
-        saved: bool,
-    },
-    ArgumentAfter {
-        mark: MarkOpened,
-        saved: bool,
-    },
+    ArgumentNext(Delimited),
+    ArgumentAfter(Delimited),
     String,
     StringNext {
         mark: MarkOpened,
@@ -51,8 +35,8 @@ pub(super) enum Frame {
     Hole {
         mark: MarkOpened,
         brace: Span,
-        saved: bool,
-        before: usize,
+        saved_newlines: bool,
+        diagnostics_kept: usize,
     },
 }
 
@@ -64,14 +48,14 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         match frame {
             Frame::Parenthesized => self.parenthesized(work)?,
-            Frame::ParenthesizedNext { mark, saved, tuple } => {
-                self.parenthesized_next(mark, saved, tuple, work)?;
+            Frame::ParenthesizedNext { delimited, tuple } => {
+                self.parenthesized_next(delimited, tuple, work)?;
             }
 
             Frame::Collection => self.collection(work)?,
-            Frame::CollectionFirst { mark, saved } => self.collection_first(mark, saved, work)?,
-            Frame::ListNext { mark, saved } => self.list_next(mark, saved, work)?,
-            Frame::MapNext { mark, saved } => self.map_next(mark, saved, work)?,
+            Frame::CollectionFirst(delimited) => self.collection_first(delimited, work)?,
+            Frame::ListNext(delimited) => self.list_next(delimited, work)?,
+            Frame::MapNext(delimited) => self.map_next(delimited, work)?,
             Frame::MapValue(mark) => {
                 self.expect(T::Colon)?;
                 self.skip_newlines()?;
@@ -83,16 +67,16 @@ impl Parser<'_, '_, '_> {
             Frame::Arguments => {
                 let mark = self.open()?;
                 self.expect(T::LParen)?;
-                let saved = self.set_newlines(false)?;
-                work.push(Step::Literal(Frame::ArgumentNext { mark, saved }))?;
+                let delimited = self.enter_delimited(mark, false)?;
+                work.push(Step::Literal(Frame::ArgumentNext(delimited)))?;
             }
-            Frame::ArgumentNext { mark, saved } => self.argument_next(mark, saved, work)?,
-            Frame::ArgumentAfter { mark, saved } => {
+            Frame::ArgumentNext(delimited) => self.argument_next(delimited, work)?,
+            Frame::ArgumentAfter(delimited) => {
                 self.skip_newlines()?;
                 if self.eat(T::Comma)? {
-                    work.push(Step::Literal(Frame::ArgumentNext { mark, saved }))?;
+                    work.push(Step::Literal(Frame::ArgumentNext(delimited)))?;
                 } else {
-                    self.end_delimited(mark, saved, T::RParen, ArgList, work)?;
+                    self.end_delimited(delimited, T::RParen, ArgList, work)?;
                 }
             }
             Frame::String => {
@@ -111,9 +95,9 @@ impl Parser<'_, '_, '_> {
             Frame::Hole {
                 mark,
                 brace,
-                saved,
-                before,
-            } => self.hole_end(mark, brace, saved, before, work)?,
+                saved_newlines,
+                diagnostics_kept,
+            } => self.hole_end(mark, brace, saved_newlines, diagnostics_kept, work)?,
         }
         Ok(())
     }
@@ -145,16 +129,15 @@ impl Parser<'_, '_, '_> {
     fn parenthesized(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.advance()?;
-        let saved = self.set_newlines(false)?;
+        let delimited = self.enter_delimited(mark, false)?;
         self.skip_newlines()?;
         if self.at(T::RParen)? {
-            self.end_delimited(mark, saved, T::RParen, TupleExpr, work)?;
+            self.end_delimited(delimited, T::RParen, TupleExpr, work)?;
         } else {
             work.schedule([
                 Step::Parse(Rule::Expression(0)),
                 Step::Literal(Frame::ParenthesizedNext {
-                    mark,
-                    saved,
+                    delimited,
                     tuple: false,
                 }),
             ])?;
@@ -165,8 +148,7 @@ impl Parser<'_, '_, '_> {
 
     fn parenthesized_next(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         mut tuple: bool,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
@@ -177,14 +159,13 @@ impl Parser<'_, '_, '_> {
             if !self.at(T::RParen)? {
                 work.schedule([
                     Step::Parse(Rule::Expression(0)),
-                    Step::Literal(Frame::ParenthesizedNext { mark, saved, tuple }),
+                    Step::Literal(Frame::ParenthesizedNext { delimited, tuple }),
                 ])?;
                 return Ok(());
             }
         }
         self.end_delimited(
-            mark,
-            saved,
+            delimited,
             T::RParen,
             if tuple { TupleExpr } else { ParenExpr },
             work,
@@ -196,20 +177,20 @@ impl Parser<'_, '_, '_> {
     fn collection(&mut self, work: &mut Work<'_, '_>) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.advance()?;
-        let saved = self.set_newlines(false)?;
+        let delimited = self.enter_delimited(mark, false)?;
         self.skip_newlines()?;
         if self.at(T::Colon)? {
             self.error_here(
                 "map-entry-needs-a-key",
                 format_args!("a map entry needs a key before `:`; an empty map is `Map<K, V>()`"),
             )?;
-            self.skip_keyless_map(mark, saved, work)?;
+            self.skip_keyless_map(delimited, work)?;
         } else if self.at(T::RBracket)? {
-            self.end_delimited(mark, saved, T::RBracket, ListExpr, work)?;
+            self.end_delimited(delimited, T::RBracket, ListExpr, work)?;
         } else {
             work.schedule([
                 Step::Parse(Rule::Expression(0)),
-                Step::Literal(Frame::CollectionFirst { mark, saved }),
+                Step::Literal(Frame::CollectionFirst(delimited)),
             ])?;
         }
 
@@ -218,8 +199,7 @@ impl Parser<'_, '_, '_> {
 
     fn collection_first(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
@@ -230,10 +210,10 @@ impl Parser<'_, '_, '_> {
             work.schedule([
                 Step::Parse(Rule::Expression(0)),
                 Step::Close(entry, MapEntry),
-                Step::Literal(Frame::MapNext { mark, saved }),
+                Step::Literal(Frame::MapNext(delimited)),
             ])?;
         } else {
-            work.push(Step::Literal(Frame::ListNext { mark, saved }))?;
+            work.push(Step::Literal(Frame::ListNext(delimited)))?;
         }
 
         Ok(())
@@ -241,8 +221,7 @@ impl Parser<'_, '_, '_> {
 
     fn list_next(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
@@ -251,20 +230,19 @@ impl Parser<'_, '_, '_> {
             if !self.at(T::RBracket)? {
                 work.schedule([
                     Step::Parse(Rule::Expression(0)),
-                    Step::Literal(Frame::ListNext { mark, saved }),
+                    Step::Literal(Frame::ListNext(delimited)),
                 ])?;
                 return Ok(());
             }
         }
-        self.end_delimited(mark, saved, T::RBracket, ListExpr, work)?;
+        self.end_delimited(delimited, T::RBracket, ListExpr, work)?;
 
         Ok(())
     }
 
     fn map_next(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
@@ -275,32 +253,31 @@ impl Parser<'_, '_, '_> {
                 work.schedule([
                     Step::Parse(Rule::Expression(0)),
                     Step::Literal(Frame::MapValue(entry)),
-                    Step::Literal(Frame::MapNext { mark, saved }),
+                    Step::Literal(Frame::MapNext(delimited)),
                 ])?;
                 return Ok(());
             }
         }
-        self.end_delimited(mark, saved, T::RBracket, MapExpr, work)?;
+        self.end_delimited(delimited, T::RBracket, MapExpr, work)?;
 
         Ok(())
     }
 
     fn argument_next(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         self.skip_newlines()?;
         if self.at(T::RParen)? || self.at_eof()? {
-            self.end_delimited(mark, saved, T::RParen, ArgList, work)?;
+            self.end_delimited(delimited, T::RParen, ArgList, work)?;
             return Ok(());
         }
         let argument = self.open()?;
         if self.eat(T::DotDot)? {
             work.schedule([
                 Step::Close(argument, Arg),
-                Step::Literal(Frame::ArgumentAfter { mark, saved }),
+                Step::Literal(Frame::ArgumentAfter(delimited)),
             ])?;
             work.push(Step::Parse(Rule::Expression(0)))?;
             return Ok(());
@@ -308,7 +285,7 @@ impl Parser<'_, '_, '_> {
         self.argument_label()?;
         work.schedule([
             Step::Close(argument, Arg),
-            Step::Literal(Frame::ArgumentAfter { mark, saved }),
+            Step::Literal(Frame::ArgumentAfter(delimited)),
         ])?;
         if self.at(T::Amp)? && !self.raw_pointer_ahead()? {
             let reference = self.open()?;
@@ -345,16 +322,16 @@ impl Parser<'_, '_, '_> {
                 let hole = self.open()?;
                 let brace = self.current_span()?;
                 self.advance()?;
-                let saved = self.set_newlines(false)?;
+                let saved_newlines = self.set_newlines(false)?;
                 self.skip_newlines()?;
-                let before = self.diagnostics.len();
+                let diagnostics_kept = self.diagnostics.len();
                 work.schedule([
                     Step::Parse(Rule::Expression(0)),
                     Step::Literal(Frame::Hole {
                         mark: hole,
                         brace,
-                        saved,
-                        before,
+                        saved_newlines,
+                        diagnostics_kept,
                     }),
                     Step::Literal(Frame::StringAfterHole { mark, rejected }),
                 ])?;
@@ -404,8 +381,8 @@ impl Parser<'_, '_, '_> {
         &mut self,
         mark: MarkOpened,
         brace: Span,
-        saved: bool,
-        before: usize,
+        saved_newlines: bool,
+        diagnostics_kept: usize,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         let formatted = self.at(T::FormatSpec)?;
@@ -414,14 +391,14 @@ impl Parser<'_, '_, '_> {
         }
         let rejected = !self.at(T::HoleClose)?;
         if rejected && !(formatted && self.at(T::HoleRejected)?) {
-            self.unparsed_hole(brace, before)?;
+            self.unparsed_hole(brace, diagnostics_kept)?;
         }
         if rejected && self.at(T::HoleRejected)? {
             self.advance()?;
         } else {
             self.expect(T::HoleClose)?;
         }
-        self.restore_newlines(saved)?;
+        self.restore_newlines(saved_newlines)?;
         work.emit(self.close(
             mark,
             if rejected {
@@ -436,8 +413,7 @@ impl Parser<'_, '_, '_> {
 
     fn skip_keyless_map(
         &mut self,
-        mark: MarkOpened,
-        saved: bool,
+        delimited: Delimited,
         work: &mut Work<'_, '_>,
     ) -> Result<(), CompilerError> {
         let mut depth = 1usize;
@@ -451,11 +427,11 @@ impl Parser<'_, '_, '_> {
             }
             self.advance()?;
         }
-        self.end_delimited(mark, saved, T::RBracket, MapExpr, work)
+        self.end_delimited(delimited, T::RBracket, MapExpr, work)
     }
 
-    fn unparsed_hole(&mut self, brace: Span, before: usize) -> Result<(), CompilerError> {
-        self.discard_diagnostics(before)?;
+    fn unparsed_hole(&mut self, brace: Span, diagnostics_kept: usize) -> Result<(), CompilerError> {
+        self.discard_diagnostics(diagnostics_kept)?;
         let mut depth = 0u32;
         while !self.at_eof()? {
             match self.nth(0)? {

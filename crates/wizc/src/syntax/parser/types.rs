@@ -9,7 +9,7 @@ use super::{MarkClosed, MarkOpened, Parser, T};
 
 pub(super) struct TypeList {
     pub(super) mark: MarkOpened,
-    pub(super) saved: bool,
+    pub(super) saved_newlines: bool,
     pub(super) kind: NodeKind,
 }
 
@@ -76,7 +76,7 @@ impl Parser<'_, '_, '_> {
             }
             Frame::EndList(list) => {
                 self.expect(list.closer())?;
-                self.restore_newlines(list.saved)?;
+                self.restore_newlines(list.saved_newlines)?;
                 if list.kind == FnType {
                     work.push(Step::Type(Frame::FunctionReturn(list.mark)))?;
                     if self.eat(T::Arrow)? {
@@ -106,8 +106,12 @@ impl Parser<'_, '_, '_> {
                 let mark = self.open()?;
                 let kind = if self.eat(T::Fn)? { FnType } else { TupleType };
                 self.expect(T::LParen)?;
-                let saved = self.set_newlines(false)?;
-                work.push(Step::Type(Frame::List(TypeList { mark, saved, kind })))?;
+                let saved_newlines = self.set_newlines(false)?;
+                work.push(Step::Type(Frame::List(TypeList {
+                    mark,
+                    saved_newlines,
+                    kind,
+                })))?;
             }
             T::Ident => {
                 let mark = self.open()?;

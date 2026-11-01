@@ -4,11 +4,10 @@ use crate::syntax::kind::NodeKind::{
 };
 
 use super::driver::{Rule, Step, Work};
-use super::{MarkOpened, Parser, T, next_len};
+use super::{Delimited, MarkOpened, Parser, T, next_len};
 
 pub(super) struct PatternList {
-    mark: MarkOpened,
-    saved: bool,
+    delimited: Delimited,
     arguments: bool,
 }
 
@@ -55,7 +54,7 @@ impl Parser<'_, '_, '_> {
             }
             Frame::EndList(list) => {
                 let kind = if list.arguments { PatArgList } else { TuplePat };
-                self.end_delimited(list.mark, list.saved, T::RParen, kind, work)?;
+                self.end_delimited(list.delimited, T::RParen, kind, work)?;
             }
         }
         Ok(())
@@ -159,10 +158,9 @@ impl Parser<'_, '_, '_> {
     ) -> Result<(), CompilerError> {
         let mark = self.open()?;
         self.advance()?;
-        let saved = self.set_newlines(false)?;
+        let delimited = self.enter_delimited(mark, false)?;
         work.push(Step::Pattern(Frame::List(PatternList {
-            mark,
-            saved,
+            delimited,
             arguments,
         })))
     }
