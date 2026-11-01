@@ -804,45 +804,39 @@ impl<'world> InferencePass<'world> {
         })
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "check.rs passes the key, module and span of each body apart"
-    )]
+    pub(super) fn context<'context>(
+        &self,
+        catalog: &'context outline::Catalog,
+    ) -> BindingContext<'context>
+    where
+        'world: 'context,
+    {
+        BindingContext {
+            world: self.world,
+            catalog,
+            coordinates: self.coordinates,
+            bindings: self.identity,
+        }
+    }
+
     pub(super) fn body(
         &mut self,
         budget: &dyn Budget,
-        catalog: &outline::Catalog,
-        key: &Arc<identity::Identity>,
-        module: usize,
-        span: crate::span::Span,
+        site: BodySite<'_>,
         target: &mut crate::check::ModuleTables,
         storage: &crate::check::infer::TableStorage,
         check: impl FnOnce(&LookupRecorder) -> Result<BodyResult, CompilerError>,
     ) -> Result<(), CompilerError> {
-        self.typed_body(
-            budget,
-            catalog,
-            key,
-            module,
-            span,
-            target,
-            storage,
-            |recorder| check(recorder).map(|body| (None, body)),
-        )
+        self.typed_body(budget, site, target, storage, |recorder| {
+            check(recorder).map(|body| (None, body))
+        })
         .map(|_| ())
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "check.rs passes the key, module and span of each body apart"
-    )]
     pub(super) fn typed_body(
         &mut self,
         budget: &dyn Budget,
-        catalog: &outline::Catalog,
-        key: &Arc<identity::Identity>,
-        module: usize,
-        span: crate::span::Span,
+        site: BodySite<'_>,
         target: &mut crate::check::ModuleTables,
         storage: &crate::check::infer::TableStorage,
         check: impl FnOnce(
@@ -852,13 +846,13 @@ impl<'world> InferencePass<'world> {
             CompilerError,
         >,
     ) -> Result<Option<crate::check::types::PrepaidTy>, CompilerError> {
+        let BodySite {
+            context,
+            module,
+            key,
+            span,
+        } = site;
         let source = self.request.sources[module - crate::check::world::STD_MODULES].text;
-        let context = BindingContext {
-            world: self.world,
-            catalog,
-            coordinates: self.coordinates,
-            bindings: self.identity,
-        };
         if let Some(previous) = self.request.previous
             && let Some(stored) = previous.find(budget, key)?
             && let Some(assembly) = stored.reuse(budget, context, source, span, target, storage)?
@@ -873,12 +867,7 @@ impl<'world> InferencePass<'world> {
         let (ty, body) = check(&recorder)?;
         let stored = body::StoredBody::prepare(
             budget,
-            BodySite {
-                context,
-                module,
-                key,
-                span,
-            },
+            site,
             source,
             body::CheckedBody {
                 body,

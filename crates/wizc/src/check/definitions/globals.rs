@@ -916,7 +916,10 @@ fn sealed<S>(budget: &dyn Budget, build: impl FnOnce() -> S) -> Result<Arc<S>, C
     Ok(handle.create(|| Arc::new(stored)).into_inner())
 }
 
-fn definition_key(catalog: &outline::Catalog, definition: Definition) -> &Arc<identity::Identity> {
+pub(in crate::check) fn definition_key(
+    catalog: &outline::Catalog,
+    definition: Definition,
+) -> &Arc<identity::Identity> {
     match definition {
         Definition::Function(id) => &catalog.keys.functions[id.0 as usize],
         Definition::Test(index) => &catalog.keys.tests[index],

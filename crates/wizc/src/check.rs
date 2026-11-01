@@ -46,7 +46,7 @@ use crate::compiler_control::{CompilerError, CompilerProfile};
 use crate::diagnostics::{Diagnostic, Severity};
 
 use const_graph::ConstGraph;
-use definitions::components::Coordinates;
+use definitions::components::{BindingContext, BodySite, Coordinates};
 use definitions::outline::Catalog;
 use definitions::rebind::Bindings;
 use definitions::{BodyResult, LookupRecorder};
@@ -570,7 +570,7 @@ impl<'request> Recording<'request> {
         current: &'pass mut InferenceArchive,
     ) -> definitions::globals::AnalysisPass<'pass> {
         definitions::globals::AnalysisPass {
-            context: definitions::components::BindingContext {
+            context: BindingContext {
                 world,
                 catalog: &self.catalog,
                 coordinates: &self.coordinates,
@@ -636,12 +636,15 @@ impl Phase<'_> {
             let ty = match bodies {
                 Some(BodyRecording { pass, catalog }) => {
                     let counters = pass.request.counters;
+                    let site = BodySite {
+                        context: pass.context(catalog),
+                        module: module_id.0 as usize,
+                        key: &catalog.keys.constants[index],
+                        span: info.span,
+                    };
                     let ty = pass.typed_body(
                         budget,
-                        catalog,
-                        &catalog.keys.constants[index],
-                        module_id.0 as usize,
-                        info.span,
+                        site,
                         &mut self.tables[table],
                         &self.table_storage[table],
                         |recorder| {
@@ -715,16 +718,15 @@ impl Phase<'_> {
         match bodies {
             Some(BodyRecording { pass, catalog }) => {
                 let counters = pass.request.counters;
-                let key = match definition {
-                    linear::Definition::Function(id) => &catalog.keys.functions[id.0 as usize],
-                    linear::Definition::Test(index) => &catalog.keys.tests[index],
+                let site = BodySite {
+                    context: pass.context(catalog),
+                    module: module_id.0 as usize,
+                    key: definitions::globals::definition_key(catalog, definition),
+                    span,
                 };
                 pass.body(
                     budget,
-                    catalog,
-                    key,
-                    module_id.0 as usize,
-                    span,
+                    site,
                     &mut self.tables[table],
                     &self.table_storage[table],
                     |recorder| {
