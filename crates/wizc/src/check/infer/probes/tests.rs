@@ -1,6 +1,6 @@
 use super::*;
 
-use crate::check::infer::obligations::Requirement;
+use crate::check::infer::obligations::Demand;
 use crate::check::traits::Trait;
 
 struct Fixture {
@@ -21,34 +21,34 @@ impl Fixture {
     fn fresh(&mut self) -> Ty {
         self.unifier.fresh_in(&self.control, &self.storage).unwrap()
     }
-    fn obligation(&mut self, ty: Ty, span: Span, requirement: Requirement) {
+    fn obligation(&mut self, ty: Ty, span: Span, requirement: Demand) {
         let result = match requirement {
-            Requirement::Discarded => self.obligations.push_discarded(
+            Demand::Discarded => self.obligations.push_discarded(
                 ty,
                 span,
                 &self.control,
                 &mut self.obligation_capacity,
             ),
-            Requirement::Interpolation(format) => self.obligations.push_interpolation(
+            Demand::Interpolation(format) => self.obligations.push_interpolation(
                 ty,
                 span,
                 format,
                 &self.control,
                 &mut self.obligation_capacity,
             ),
-            Requirement::MapKey => self.obligations.push_map_key(
+            Demand::MapKey => self.obligations.push_map_key(
                 ty,
                 span,
                 &self.control,
                 &mut self.obligation_capacity,
             ),
-            Requirement::SetElement => self.obligations.push_set_element(
+            Demand::SetElement => self.obligations.push_set_element(
                 ty,
                 span,
                 &self.control,
                 &mut self.obligation_capacity,
             ),
-            Requirement::Bound { wanted, why } => self.obligations.push_bound(
+            Demand::Bound { wanted, why } => self.obligations.push_bound(
                 ty,
                 span,
                 wanted,
@@ -56,7 +56,7 @@ impl Fixture {
                 &self.control,
                 &mut self.obligation_capacity,
             ),
-            Requirement::Interface { interface, why } => self.obligations.push_interface(
+            Demand::Interface { interface, why } => self.obligations.push_interface(
                 ty,
                 span,
                 interface,
@@ -64,14 +64,14 @@ impl Fixture {
                 &self.control,
                 &mut self.obligation_capacity,
             ),
-            Requirement::Operator(operator) => self.obligations.push_operator(
+            Demand::Operator(operator) => self.obligations.push_operator(
                 ty,
                 span,
                 operator,
                 &self.control,
                 &mut self.obligation_capacity,
             ),
-            Requirement::Unreached(message) => self.obligations.push_unreached(
+            Demand::Unreached(message) => self.obligations.push_unreached(
                 ty,
                 span,
                 &message,
@@ -241,7 +241,7 @@ fn prefixes_are_outside_the_probe_and_only_existing_local_uses_escape() {
     fixture.audit.push((span, fresh));
     let fresh = fixture.fresh();
     fixture.holes.push((ExprId(0), fresh));
-    fixture.obligation(Ty::Int, span, Requirement::Discarded);
+    fixture.obligation(Ty::Int, span, Demand::Discarded);
     fixture.expressions.push((ExprId(0), Ty::Error));
     let mut probes = Harness::for_fixture(&fixture);
     probes.enter_candidate();
@@ -252,7 +252,7 @@ fn prefixes_are_outside_the_probe_and_only_existing_local_uses_escape() {
     }
     fixture.expressions.push((ExprId(1), Ty::Int));
     fixture.audit.push((span, Ty::Int));
-    fixture.obligation(Ty::unit(), span, Requirement::Discarded);
+    fixture.obligation(Ty::unit(), span, Demand::Discarded);
     let outcome = fixture.finish(&mut probes, context);
     assert_eq!(
         outcome,
@@ -322,14 +322,14 @@ fn potentiality_keeps_independent_failures_and_missing_input_precedence() {
             "format" => fixture.obligation(
                 Ty::Fn(vec![], Box::new(Ty::Int), crate::check::types::Row::free()),
                 span,
-                Requirement::Interpolation(None),
+                Demand::Interpolation(None),
             ),
-            "discard" => fixture.obligation(Ty::Int, span, Requirement::Discarded),
-            "hash" => fixture.obligation(Ty::Float, span, Requirement::MapKey),
+            "discard" => fixture.obligation(Ty::Int, span, Demand::Discarded),
+            "hash" => fixture.obligation(Ty::Float, span, Demand::MapKey),
             "bound" => fixture.obligation(
                 Ty::Float,
                 span,
-                Requirement::Bound {
+                Demand::Bound {
                     wanted: Trait::Hash,
                     why: "input".to_owned(),
                 },

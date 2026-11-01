@@ -1,11 +1,10 @@
 use crate::ast::{self, ExprId};
 use crate::check::infer::finalize::UnresolvedCall;
 use crate::check::infer::names::FirstLabel;
-use crate::check::infer::{CallReceiver, CheckResult, Checker, materialize};
+use crate::check::infer::{CheckResult, Checker, materialize};
 use crate::check::types::{BuiltinId, FnId, Ty};
 use crate::check::world::{ReceiverUse, UfcsSelection};
 use crate::check::{CallRes, CallTarget};
-use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::{copy_text, format_text, reserve_next, text_eq};
 use crate::span::Span;
 
@@ -26,7 +25,6 @@ struct Named {
 struct Overload {
     call: CallInput,
     name: String,
-    receiver: Option<(ExprId, Ty)>,
     first: Option<usize>,
     scope: Scope,
     expected: Option<Ty>,
@@ -38,7 +36,6 @@ impl<'input> Walk<'input> {
         expr: ExprId,
         name: String,
         args: Vec<ast::Arg>,
-        receiver: Option<(ExprId, Ty)>,
         span: Span,
         expected: Option<Ty>,
     ) -> CheckResult<()> {
@@ -59,26 +56,18 @@ impl<'input> Walk<'input> {
                     }
                 },
             };
-            let scope = walk.transaction(checker, receiver.is_none())?;
+            let scope = walk.transaction(checker, true)?;
             let first_expr = first.map(|index| (args[index].value, args[index].by_ref));
-            let known = receiver
-                .as_ref()
-                .map(|(_, ty)| checker.copy_ty(ty))
-                .transpose()?;
             checker.budget.work(1)?;
             checker.budget.nodes(1)?;
             let state = Overload {
                 call: CallInput::new(checker.budget, expr, args, span)?,
                 name,
-                receiver,
                 first,
                 scope,
                 expected,
             };
-            if let Some(ty) = known {
-                walk.overload_first(state)?;
-                walk.result(ty)?;
-            } else if let Some((expr, by_ref)) = first_expr {
+            if let Some((expr, by_ref)) = first_expr {
                 walk.overload_first(state)?;
                 if by_ref {
                     walk.place(expr, true)?;
@@ -180,9 +169,7 @@ impl<'input> Walk<'input> {
             }
             let unresolved = !checker.is_resolved(&first_ty)?;
             let known = checker.known(&first_ty)?;
-            if state.receiver.is_none()
-                && let Ty::Param(param) = &known
-            {
+            if let Ty::Param(param) = &known {
                 let found = checker.requirement_candidates(&state.name, *param, ReceiverUse::Any)?;
                 if let [target] = found.as_slice() {
                     let target = *target;
@@ -214,34 +201,20 @@ impl<'input> Walk<'input> {
             checker.budget.nodes(2)?;
             let probe = CandidateInput {
                 call: state.call.copy_in(checker.budget)?,
-                receiver: ProbeReceiver::Direct(
-                    state
-                        .receiver
-                        .as_ref()
-                        .map(|(expr, ty)| Ok::<_, CompilerError>((*expr, checker.copy_ty(ty)?)))
-                        .transpose()?,
-                ),
+                receiver: ProbeReceiver::Direct(None),
             };
             let name =
                 copy_text(checker.budget, &state.name)?;
-            let found = if state.receiver.is_some() {
-                checker.world.ufcs_candidates_in(
+            let found = checker
+                .world
+                .direct_receiver_candidates_in(
                     checker.module_id,
                     &state.name,
                     &known,
                     &checker.param_bounds,
                     checker.budget,
                 )?
-            } else {
-                checker.world.direct_receiver_candidates_in(
-                    checker.module_id,
-                    &state.name,
-                    &known,
-                    &checker.param_bounds,
-                    checker.budget,
-                )?
-            }
-            .for_checking();
+                .for_checking();
             let budget = checker.budget;
             found.use_in(budget, |found| {
                 walk.direct_fallback(
@@ -408,18 +381,13 @@ impl<'input> Walk<'input> {
                 expr,
                 CallTarget::Fn(id),
                 materialize::copy_args(checker.budget, &state.call.args)?,
-                state
-                    .receiver
-                    .map(|(expr, ty)| CallReceiver::Known(expr, ty)),
+                None,
                 span,
                 state.expected,
             )?;
             return Ok(());
         }
-        let selecting = match &state.receiver {
-            Some((receiver, _)) => Some(*receiver),
-            None => state.first.map(|index| state.call.args[index].value),
-        };
+        let selecting = state.first.map(|index| state.call.args[index].value);
         if matches!(
             selected,
             UfcsSelection::MultipleFunctions | UfcsSelection::MultipleBuiltins
@@ -512,33 +480,19 @@ impl<'input> Walk<'input> {
         id: BuiltinId,
         first_ty: &Ty,
     ) -> CheckResult<()> {
-        let span = state.call.span;
         let scope = state.scope;
         self.next(move |checker, walk| {
             walk.commit(checker, scope)?;
             Ok(())
         })?;
-        if let Some((expr, ty)) = state.receiver {
-            self.function_call(
-                state.call.expr,
-                CallTarget::Builtin(id),
-                materialize::copy_args(checker.budget, &state.call.args)?,
-                Some(CallReceiver::Known(expr, ty)),
-                span,
-                state.expected,
-            )?;
-        } else {
-            self.builtin_after_first(
-                checker,
-                state.call,
-                &state.name,
-                id,
-                first_ty,
-                state.expected.as_ref(),
-            )?;
-        }
-
-        Ok(())
+        self.builtin_after_first(
+            checker,
+            state.call,
+            &state.name,
+            id,
+            first_ty,
+            state.expected.as_ref(),
+        )
     }
 
     fn builtin_after_first(

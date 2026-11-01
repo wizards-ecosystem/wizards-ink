@@ -189,7 +189,7 @@ impl<'input> Walk<'input> {
             && checker.requirement_called(&name, &args)?
             && !checker.binds_local(&name)?
         {
-            self.overload(expr, name, args, None, span, expected)?;
+            self.overload(expr, name, args, span, expected)?;
             return Ok(None);
         }
         match checker.resolve_call_name(&name)? {
@@ -199,7 +199,7 @@ impl<'input> Walk<'input> {
                 } else if !checker.world.fn_info(id).params.is_empty()
                     && checker.shares_name_with_prelude(&name)?
                 {
-                    self.overload(expr, name, args, None, span, expected)?;
+                    self.overload(expr, name, args, span, expected)?;
                 } else {
                     self.function_call(expr, CallTarget::Fn(id), args, None, span, expected)?;
                 }
@@ -239,7 +239,7 @@ impl<'input> Walk<'input> {
                 if checker.const_mode {
                     self.result(checker.const_call_error(span)?)?;
                 } else {
-                    self.overload(expr, name, args, None, span, expected)?;
+                    self.overload(expr, name, args, span, expected)?;
                 }
             }
             Resolved::StructType(id) => self.struct_call(expr, id, args, span, expected)?,

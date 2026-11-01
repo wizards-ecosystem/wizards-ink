@@ -131,7 +131,7 @@ fn bound_obligation_admits_its_record_and_reason_exactly_once() {
         Obligation {
             ty: Ty::Int,
             span,
-            requirement: Requirement::Bound {
+            demand: Demand::Bound {
                 wanted: Trait::Copy,
                 why,
             },
@@ -277,7 +277,7 @@ fn obligation_settlement_retires_only_the_owned_suffix() {
     assert_eq!(value.len(), 3);
     Appended::restore(&mut value, saved);
     assert_eq!(value.len(), 1);
-    assert!(matches!(value.0[0].requirement, Requirement::Discarded));
+    assert!(matches!(value.0[0].demand, Demand::Discarded));
 }
 
 #[test]
@@ -314,22 +314,22 @@ fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
         })
         .unwrap();
         checker.push_body(main.body, Ty::unit(), false).unwrap();
-        for (index, requirement) in [
-            Requirement::Interpolation(None),
-            Requirement::Bound {
+        for (index, demand) in [
+            Demand::Interpolation(None),
+            Demand::Bound {
                 wanted: Trait::Eq,
-                why: "an existing requirement".into(),
+                why: "an existing demand".into(),
             },
-            Requirement::MapKey,
-            Requirement::Discarded,
-            Requirement::SetElement,
+            Demand::MapKey,
+            Demand::Discarded,
+            Demand::SetElement,
         ]
         .into_iter()
         .enumerate()
         {
             let start = 10 + index as u32;
             checker
-                .push_obligation(Ty::Int, Span::new(start, start + 1), requirement)
+                .push_obligation(Ty::Int, Span::new(start, start + 1), demand)
                 .unwrap();
         }
         checker.span_hint = Span::new(50, 60);
@@ -349,7 +349,7 @@ fn call_lookup_preserves_mixed_obligations_and_discards_only_its_new_bounds() {
         .map(|wanted| Obligation {
             ty: Ty::Var(0),
             span: Span::new(50, 60),
-            requirement: Requirement::Bound {
+            demand: Demand::Bound {
                 wanted,
                 why: "`bounded` needs it".into(),
             },
@@ -479,75 +479,70 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
         ..Default::default()
     };
     let cases = [
-        (Requirement::Discarded, Ty::unit(), vec![], None),
-        (Requirement::Discarded, Ty::Never, vec![], None),
-        (Requirement::Discarded, Ty::Error, vec![], None),
+        (Demand::Discarded, Ty::unit(), vec![], None),
+        (Demand::Discarded, Ty::Never, vec![], None),
+        (Demand::Discarded, Ty::Error, vec![], None),
+        (Demand::Discarded, Ty::Int, vec![], Some("unused-result")),
+        (Demand::Interpolation(None), Ty::Int, vec![], None),
         (
-            Requirement::Discarded,
-            Ty::Int,
-            vec![],
-            Some("unused-result"),
-        ),
-        (Requirement::Interpolation(None), Ty::Int, vec![], None),
-        (
-            Requirement::Interpolation(None),
+            Demand::Interpolation(None),
             Ty::Fn(vec![], Box::new(Ty::Int), crate::check::types::Row::free()),
             vec![],
             Some("not-displayable"),
         ),
-        (Requirement::Interpolation(Some(hex)), Ty::Int, vec![], None),
+        (Demand::Interpolation(Some(hex)), Ty::Int, vec![], None),
         (
-            Requirement::Interpolation(Some(hex)),
+            Demand::Interpolation(Some(hex)),
             Ty::Float,
             vec![],
             Some("bad-format-for-type"),
         ),
         (
-            Requirement::Interpolation(None),
+            Demand::Interpolation(None),
             Ty::Param(0),
             vec![],
             Some("not-displayable"),
         ),
         (
-            Requirement::Interpolation(None),
+            Demand::Interpolation(None),
             Ty::Param(0),
             vec![Trait::Show],
             None,
         ),
-        (Requirement::MapKey, Ty::Int, vec![], None),
-        (Requirement::MapKey, Ty::Float, vec![], Some("map-key-type")),
+        (Demand::MapKey, Ty::Int, vec![], None),
+        (Demand::MapKey, Ty::Float, vec![], Some("map-key-type")),
         (
-            Requirement::SetElement,
+            Demand::SetElement,
             Ty::Float,
             vec![],
             Some("set-element-type"),
         ),
         (
-            Requirement::MapKey,
+            Demand::MapKey,
             Ty::Param(0),
             vec![Trait::Hash],
             Some("map-key-type"),
         ),
         (
-            Requirement::SetElement,
+            Demand::SetElement,
             Ty::Param(0),
             vec![Trait::Hash],
             Some("set-element-type"),
         ),
         (
-            Requirement::MapKey,
+            Demand::MapKey,
             Ty::Param(0),
             vec![Trait::Hash, Trait::Copy],
             None,
         ),
         (
-            Requirement::SetElement,
+            Demand::SetElement,
             Ty::Param(0),
             vec![Trait::Hash, Trait::Copy],
             None,
         ),
         (
-            Requirement::Bound {
+            Demand::Bound {
                 wanted: Trait::Hash,
                 why: "the caller needs it".into(),
             },
@@ -556,7 +551,7 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
             Some("missing-bound"),
         ),
         (
-            Requirement::Bound {
+            Demand::Bound {
                 wanted: Trait::Ord,
                 why: "the caller needs it".into(),
             },
@@ -565,7 +560,7 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
             None,
         ),
         (
-            Requirement::Bound {
+            Demand::Bound {
                 wanted: Trait::Hash,
                 why: "the caller needs it".into(),
             },
@@ -577,7 +572,7 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
     let world = World::new();
     let ast = module();
     let span = Span::new(10, 20);
-    for (requirement, ty, bounds, expected) in cases {
+    for (demand, ty, bounds, expected) in cases {
         let probed_tables = ModuleTables::default();
         let control = CompilerControl::new(CompilerProfile::default());
         let first_storage = TableStorage::default();
@@ -602,7 +597,7 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
         let register = |checker: &mut Checker<'_>| -> crate::check::infer::CheckResult<()> {
             let deferred = checker.fresh()?;
             checker
-                .push_obligation(deferred.clone(), span, requirement.clone())
+                .push_obligation(deferred.clone(), span, demand.clone())
                 .unwrap();
             checker.unify(&deferred, &ty)?.unwrap();
             Ok(())
@@ -613,7 +608,7 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
         assert_eq!(
             outcome.is_possible(),
             expected.is_none(),
-            "{requirement:?}: {ty:?}"
+            "{demand:?}: {ty:?}"
         );
         checker.assert_same(&fresh);
         register(&mut checker).unwrap();
@@ -622,7 +617,7 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
         fresh.pop_body().unwrap();
         let probed_tables = checker.finish().unwrap();
         let fresh_tables = fresh.finish().unwrap();
-        assert_eq!(probed_tables, fresh_tables, "{requirement:?}: {ty:?}");
+        assert_eq!(probed_tables, fresh_tables, "{demand:?}: {ty:?}");
         assert_eq!(
             probed_tables
                 .diagnostics
@@ -630,7 +625,7 @@ fn deferred_requirements_agree_inside_and_outside_a_probe() {
                 .map(|d| d.code)
                 .collect::<Vec<_>>(),
             expected.into_iter().collect::<Vec<_>>(),
-            "{requirement:?}: {ty:?}"
+            "{demand:?}: {ty:?}"
         );
         assert!(probed_tables.diagnostics.iter().all(|d| d.span == span));
     }
@@ -641,13 +636,13 @@ fn a_probe_checks_its_own_obligations_and_restores_inferred_types() {
     crate::check::infer::tests::with_pair(|checker, fresh| {
         for current in [&mut *checker, &mut *fresh] {
             current
-                .push_obligation(Ty::Float, Span::new(1, 3), Requirement::MapKey)
+                .push_obligation(Ty::Float, Span::new(1, 3), Demand::MapKey)
                 .unwrap();
         }
         let outcome = checker
             .probe_call(|candidate| {
                 candidate
-                    .push_obligation(Ty::Int, Span::new(5, 7), Requirement::MapKey)
+                    .push_obligation(Ty::Int, Span::new(5, 7), Demand::MapKey)
                     .unwrap();
                 candidate.unify(&Ty::Var(0), &Ty::Bool)?.unwrap();
                 Ok(())
@@ -658,7 +653,7 @@ fn a_probe_checks_its_own_obligations_and_restores_inferred_types() {
         let outcome = checker
             .probe_call(|candidate| {
                 candidate
-                    .push_obligation(Ty::Var(0), Span::new(5, 7), Requirement::MapKey)
+                    .push_obligation(Ty::Var(0), Span::new(5, 7), Demand::MapKey)
                     .unwrap();
                 candidate.unify(&Ty::Var(0), &Ty::Float)?.unwrap();
                 Ok(())
@@ -696,17 +691,17 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
     let fresh = checker.fresh().unwrap();
     checker.push_audit(Span::new(6, 8), fresh).unwrap();
     for start in [10, 20] {
-        for (offset, requirement) in [
-            Requirement::Bound {
+        for (offset, demand) in [
+            Demand::Bound {
                 wanted: Trait::Hash,
                 why: "needed".into(),
             },
-            Requirement::MapKey,
-            Requirement::Interpolation(Some(ast::FormatSpec {
+            Demand::MapKey,
+            Demand::Interpolation(Some(ast::FormatSpec {
                 kind: Some(ast::FmtKind::HexLower),
                 ..Default::default()
             })),
-            Requirement::Discarded,
+            Demand::Discarded,
         ]
         .into_iter()
         .enumerate()
@@ -716,7 +711,7 @@ fn finalization_keeps_phase_order_and_order_within_each_phase() {
                 .push_obligation(
                     Ty::Float,
                     Span::new(start + offset, start + offset + 1),
-                    requirement,
+                    demand,
                 )
                 .unwrap();
         }
@@ -760,7 +755,7 @@ fn missing_and_potential_inputs_keep_their_existing_precedence() {
         let outcome = checker
             .probe_call(|candidate| {
                 candidate.probes.potential(candidate.budget)?;
-                candidate.push_obligation(Ty::Float, Span::new(10, 20), Requirement::MapKey)?;
+                candidate.push_obligation(Ty::Float, Span::new(10, 20), Demand::MapKey)?;
                 Ok(())
             })
             .unwrap();
@@ -770,7 +765,7 @@ fn missing_and_potential_inputs_keep_their_existing_precedence() {
             .probe_call(|candidate| {
                 candidate.probes.potential(candidate.budget)?;
                 candidate.probes.missing(candidate.budget)?;
-                candidate.push_obligation(Ty::Int, Span::new(10, 20), Requirement::MapKey)?;
+                candidate.push_obligation(Ty::Int, Span::new(10, 20), Demand::MapKey)?;
                 Ok(())
             })
             .unwrap();

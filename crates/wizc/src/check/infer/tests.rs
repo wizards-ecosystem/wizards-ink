@@ -11,7 +11,7 @@ use crate::check::{ArgSource, CallRes, IndexKind, InoutMode, InoutSource, PatRes
 use crate::compiler_control::materialize::doubles::InjectedStop;
 use crate::compiler_control::{CompilerControl, CompilerLimits, CompilerProfile, CompilerUsage};
 
-use super::obligations::Requirement;
+use super::obligations::Demand;
 use super::resources::TableStorage;
 use super::transactions::InferenceTransaction;
 
@@ -261,13 +261,13 @@ pub(super) fn mutate(checker: &mut Checker<'_>, step: usize) {
             checker.push_pat_ty(PatId(0), Ty::Bool).unwrap();
             checker.push_hole(ExprId(0), Ty::Bool).unwrap();
             checker
-                .push_obligation(Ty::Bool, span, Requirement::Interpolation(None))
+                .push_obligation(Ty::Bool, span, Demand::Interpolation(None))
                 .unwrap();
             checker
-                .push_obligation(Ty::Bool, span, Requirement::Discarded)
+                .push_obligation(Ty::Bool, span, Demand::Discarded)
                 .unwrap();
             checker
-                .push_obligation(Ty::Bool, span, Requirement::SetElement)
+                .push_obligation(Ty::Bool, span, Demand::SetElement)
                 .unwrap();
             checker
                 .push_call_type_args(ExprId(0), vec![Ty::Bool])

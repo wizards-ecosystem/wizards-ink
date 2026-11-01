@@ -15,7 +15,7 @@ use crate::diagnostics::{Applicability, Diagnostic, Severity};
 use crate::span::Span;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) enum Requirement {
+pub(super) enum Demand {
     Discarded,
     Interpolation(Option<ast::FormatSpec>),
     MapKey,
@@ -35,7 +35,7 @@ pub(super) enum Requirement {
     Unreached(String),
 }
 
-impl Requirement {
+impl Demand {
     fn phase(&self) -> Phase {
         match self {
             Self::Discarded => Phase::Discarded,
@@ -49,7 +49,7 @@ impl Requirement {
     }
 }
 
-impl Retirement for Requirement {
+impl Retirement for Demand {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(1)?;
         match self {
@@ -159,14 +159,14 @@ impl Phase {
 struct Obligation {
     ty: Ty,
     span: Span,
-    requirement: Requirement,
+    demand: Demand,
 }
 
 impl Retirement for Obligation {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         budget.work(1)?;
         let work = add(budget, 1, self.ty.retirement_work_in(budget)?)?;
-        add(budget, work, self.requirement.retirement_work_in(budget)?)
+        add(budget, work, self.demand.retirement_work_in(budget)?)
     }
 }
 
@@ -189,7 +189,7 @@ impl Obligations {
         budget: &dyn Budget,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
-        self.push_with(ty, span, budget, capacity, || Ok(Requirement::Discarded))
+        self.push_with(ty, span, budget, capacity, || Ok(Demand::Discarded))
     }
 
     pub(super) fn push_interpolation(
@@ -201,7 +201,7 @@ impl Obligations {
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         self.push_with(ty, span, budget, capacity, || {
-            Ok(Requirement::Interpolation(format))
+            Ok(Demand::Interpolation(format))
         })
     }
 
@@ -212,7 +212,7 @@ impl Obligations {
         budget: &dyn Budget,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
-        self.push_with(ty, span, budget, capacity, || Ok(Requirement::MapKey))
+        self.push_with(ty, span, budget, capacity, || Ok(Demand::MapKey))
     }
 
     pub(super) fn push_set_element(
@@ -222,7 +222,7 @@ impl Obligations {
         budget: &dyn Budget,
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
-        self.push_with(ty, span, budget, capacity, || Ok(Requirement::SetElement))
+        self.push_with(ty, span, budget, capacity, || Ok(Demand::SetElement))
     }
 
     pub(super) fn push_operator(
@@ -234,7 +234,7 @@ impl Obligations {
         capacity: &mut u64,
     ) -> Result<(), CompilerError> {
         self.push_with(ty, span, budget, capacity, || {
-            Ok(Requirement::Operator(operator))
+            Ok(Demand::Operator(operator))
         })
     }
 
@@ -248,7 +248,7 @@ impl Obligations {
     ) -> Result<(), CompilerError> {
         budget.nodes(1)?;
         self.push_with(ty, span, budget, capacity, || {
-            Ok(Requirement::Unreached(try_admit_fixed(budget, || {
+            Ok(Demand::Unreached(try_admit_fixed(budget, || {
                 copy_text(budget, message)
             })?))
         })
@@ -265,7 +265,7 @@ impl Obligations {
     ) -> Result<(), CompilerError> {
         budget.nodes(1)?;
         self.push_with(ty, span, budget, capacity, || {
-            Ok(Requirement::Bound {
+            Ok(Demand::Bound {
                 wanted,
                 why: try_admit_fixed(budget, || copy_text(budget, why))?,
             })
@@ -284,7 +284,7 @@ impl Obligations {
     ) -> Result<(), CompilerError> {
         budget.nodes(1)?;
         self.push_with(ty, span, budget, capacity, || {
-            Ok(Requirement::Interface {
+            Ok(Demand::Interface {
                 interface,
                 why: try_admit_fixed(budget, || copy_text(budget, why))?,
             })
@@ -300,8 +300,8 @@ impl Obligations {
             budget.work(1)?;
             assert!(
                 matches!(
-                    obligation.requirement,
-                    Requirement::Bound { .. } | Requirement::Interface { .. }
+                    obligation.demand,
+                    Demand::Bound { .. } | Demand::Interface { .. }
                 ),
                 "a discarded obligation that is a bound or an interface"
             );
@@ -318,7 +318,7 @@ impl Obligations {
     ) -> Result<bool, CompilerError> {
         for obligation in &self.0[start..] {
             context.budget.work(1)?;
-            if obligation.requirement.phase() == phase {
+            if obligation.demand.phase() == phase {
                 let diagnostics = context.evaluate(obligation)?;
                 let accepted = (|| {
                     for diagnostic in diagnostics.as_ref() {
@@ -346,7 +346,7 @@ impl Obligations {
         let mut diagnostics = TransferredVec::new(context.budget)?;
         for obligation in &self.0[start..] {
             context.budget.work(1)?;
-            if obligation.requirement.phase() == phase {
+            if obligation.demand.phase() == phase {
                 let found = context.evaluate(obligation)?;
                 diagnostics.extend(context.budget, found)?;
             }
@@ -360,7 +360,7 @@ impl Obligations {
         span: Span,
         budget: &dyn Budget,
         capacity: &mut u64,
-        make: impl FnOnce() -> Result<Requirement, CompilerError>,
+        make: impl FnOnce() -> Result<Demand, CompilerError>,
     ) -> Result<(), CompilerError> {
         let prepared = match self.0.prepare_push_in(budget, capacity) {
             Ok(prepared) => prepared,
@@ -374,7 +374,7 @@ impl Obligations {
             Ok(Obligation {
                 ty,
                 span,
-                requirement: make()?,
+                demand: make()?,
             })
         })?;
         prepared.publish_transferred(obligation)?;
@@ -426,14 +426,14 @@ impl Context<'_> {
         let ty = self.unifier.resolve_in(&obligation.ty, self.budget)?;
         let span = obligation.span;
         let mut diagnostics = TransferredVec::new(self.budget)?;
-        match &obligation.requirement {
-            Requirement::Discarded => {
+        match &obligation.demand {
+            Demand::Discarded => {
                 self.discarded(&ty, span, &mut diagnostics)?;
             }
-            Requirement::Interpolation(format) => {
+            Demand::Interpolation(format) => {
                 self.interpolation(&ty, format.as_ref(), span, &mut diagnostics)?;
             }
-            Requirement::Operator(operator) => {
+            Demand::Operator(operator) => {
                 if !matches!(ty, Ty::Never | Ty::Error) && !operator.accepts(&ty) {
                     let named = WithParams {
                         names: self.world,
@@ -447,14 +447,14 @@ impl Context<'_> {
                     self.append(&mut diagnostics, diagnostic)?;
                 }
             }
-            Requirement::Unreached(message) => {
+            Demand::Unreached(message) => {
                 if !matches!(ty, Ty::Never | Ty::Error) {
                     let diagnostic =
                         self.error("cannot-infer", span, &copy_text(self.budget, message)?)?;
                     self.append(&mut diagnostics, diagnostic)?;
                 }
             }
-            Requirement::MapKey => {
+            Demand::MapKey => {
                 if let Some(diagnostic) = self.world.require_hashable_key_in(
                     self.budget,
                     self.module,
@@ -466,7 +466,7 @@ impl Context<'_> {
                     self.append(&mut diagnostics, diagnostic)?;
                 }
             }
-            Requirement::SetElement => {
+            Demand::SetElement => {
                 if let Some(diagnostic) = self.world.require_hashable_set_element_in(
                     self.budget,
                     self.module,
@@ -478,10 +478,10 @@ impl Context<'_> {
                     self.append(&mut diagnostics, diagnostic)?;
                 }
             }
-            Requirement::Bound { wanted, why } => {
+            Demand::Bound { wanted, why } => {
                 self.missing_bound(&ty, *wanted, why, span, &mut diagnostics)?;
             }
-            Requirement::Interface { interface, why } => {
+            Demand::Interface { interface, why } => {
                 self.interface_requirement(&ty, *interface, why, span, &mut diagnostics)?;
             }
         }
@@ -653,13 +653,13 @@ impl Context<'_> {
                     }
                     _ => format_text(self.budget, format_args!("`{blamed}` does not"))?,
                 };
-                let requirement = wanted.requirement();
+                let demand = wanted.requirement();
                 self.error(
                     "missing-bound",
                     span,
                     &format_text(
                         self.budget,
-                        format_args!("`{shown}` must {requirement} here: {why}, but {detail}"),
+                        format_args!("`{shown}` must {demand} here: {why}, but {detail}"),
                     )?,
                 )
             })
