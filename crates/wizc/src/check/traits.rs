@@ -1,13 +1,5 @@
-//! The compiler-derived structural traits.
-//!
-//! Wizzy's operators never run user code ([ADR-0021]), so `Show`, `Eq`, `Ord`
-//! `Hash`, `Data`, `Transfer`, and `Copy` are supplied by the compiler and derived **structurally**: a type
-//! has one exactly when everything it is made of has it. There is nothing to
-//! write and nothing to forget, and because derivation is structural, the
-//! answer is the same on every backend.
-//!
-//! They exist as *names* so that generic code can ask for them: a type
-//! parameter supports only what every type supports until its bound says more.
+//! The compiler-derived structural traits: a type has one exactly when everything it is made of has it.
+//! Operators never run user code ([ADR-0021]), so the answer is the same on every backend.
 
 mod blame;
 mod bounds;
@@ -77,8 +69,7 @@ impl Trait {
         bounds::parse_with(name, &Controlled(budget))
     }
 
-    /// Bounds a bound implies: an ordering and a hash both induce equality, so
-    /// `T: Ord` never needs `+ Eq` beside it.
+    /// Bounds a bound implies: an ordering and a hash both induce equality.
     pub fn implied(self) -> &'static [Self] {
         match self {
             Self::Ord | Self::Hash => &[Self::Eq],
@@ -204,23 +195,6 @@ fn blame_with<M: Policy>(
     table.release(meter)?;
     meter.poll()?;
     Ok(result)
-}
-
-#[cfg(test)]
-fn holds(world: &World, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
-    holds_at(world, ModuleId(u32::MAX), ty, wanted, bounds)
-}
-
-#[cfg(test)]
-fn blame(world: &World, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> Option<Ty> {
-    let budget = crate::compiler_control::CompilerControl::new(Default::default());
-    blame_from_in(&budget, world, ModuleId(u32::MAX), ty, wanted, bounds).unwrap()
-}
-
-#[cfg(test)]
-fn holds_at(world: &World, from: ModuleId, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
-    let budget = crate::compiler_control::CompilerControl::new(Default::default());
-    holds_from_in(&budget, world, from, ty, wanted, bounds).unwrap()
 }
 
 #[cfg(test)]

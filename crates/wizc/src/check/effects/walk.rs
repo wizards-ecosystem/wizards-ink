@@ -580,21 +580,6 @@ impl<'budget> Walker<'budget> {
         pending.extend(block.stmts.iter().rev().map(Step::Stmt))
     }
 
-    fn schedule_try(
-        &mut self,
-        expr: ExprId,
-        position: Position,
-        inner: ExprId,
-        pending: &mut Pending<'budget>,
-    ) -> Result<(), CompilerError> {
-        self.budget.lookup(4)?;
-        if let Some(conversion) = self.tables.call_res.get(&expr) {
-            let target = conversion.target;
-            pending.push(|| Step::CallTarget(expr, None, Some(target)))?;
-        }
-        pending.push(|| Step::Expr(inner, position))
-    }
-
     fn schedule_unknown(
         &mut self,
         expr: ExprId,
@@ -618,6 +603,21 @@ impl<'budget> Walker<'budget> {
             self.place_fn_value(expr, position, found)?;
         }
         Ok(())
+    }
+
+    fn schedule_try(
+        &mut self,
+        expr: ExprId,
+        position: Position,
+        inner: ExprId,
+        pending: &mut Pending<'budget>,
+    ) -> Result<(), CompilerError> {
+        self.budget.lookup(4)?;
+        if let Some(conversion) = self.tables.call_res.get(&expr) {
+            let target = conversion.target;
+            pending.push(|| Step::CallTarget(expr, None, Some(target)))?;
+        }
+        pending.push(|| Step::Expr(inner, position))
     }
 
     fn schedule_spawn(
@@ -718,7 +718,6 @@ impl<'budget> Walker<'budget> {
         Ok(row)
     }
 
-    /// Whether a call passes its receiver to an `inout` parameter.
     fn receiver_is_inout(&self, resolved: Option<&CallRes>) -> Result<bool, CompilerError> {
         let Some(resolution) = resolved else {
             return Ok(false);

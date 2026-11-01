@@ -33,24 +33,7 @@ enum Mismatch {
     Wrong,
 }
 
-/// Private clauses describe the current body exactly. Public clauses are
-/// canonical authority ceilings and may reserve unused headroom.
-///
-/// The comparison is against the clause *as written*, not against its
-/// canonical form, so `uses fs.read, fs.write` is corrected to `uses fs` rather
-/// than quietly accepted. One effect set, one spelling, which is what lets
-/// `wzi fmt` and `wzi fix` agree without `wzi fmt` knowing the effect forest.
-/// `effects_erased` says whether any walk erased a function value's effects to
-/// make its type fit. What the analysis knows is then an under-estimate, and an
-/// under-estimate can only ever make a clause look too generous, which is
-/// exactly what happened: `main` calling a closure that prints was told it
-/// claims `io` and never uses it, and offered a fix that deletes a correct
-/// clause. `missing-effect` stays, because an effect the analysis *did* find is
-/// real; `dead-effect` cannot be trusted at all.
-///
-/// It arrives as an argument because it is a fact the walks produced. It used
-/// to be recovered by searching the finished diagnostics for the code the walk
-/// pushes: one pass reading another's prose to learn what it had computed.
+/// Private clauses describe the body exactly; public clauses are canonical ceilings and may reserve headroom.
 pub(super) fn clauses(
     budget: &dyn Budget,
     world: &World,
@@ -97,7 +80,6 @@ pub(super) fn clauses(
     budget.poll()
 }
 
-/// Whether a function's body still has a hole in it.
 pub(super) fn has_hole(
     budget: &dyn Budget,
     tables: &ModuleTables,
@@ -117,9 +99,7 @@ pub(super) fn has_hole(
     Ok(false)
 }
 
-/// Holds each implementation's inferred authority under its requirement's
-/// ceiling, where the conformance is declared: a call through the interface
-/// is checked against the ceiling alone.
+/// Holds each implementation's inferred authority under its requirement's ceiling, where the conformance is declared.
 pub(super) fn ceilings(
     budget: &dyn Budget,
     world: &World,
@@ -220,6 +200,7 @@ fn verify_function(
             } else {
                 public_missing(budget, world, info, ground)?
             }
+        // Against the clause as written, so a long spelling is corrected rather than accepted.
         } else if actual.equal_in(budget, declared)? {
             None
         } else {
@@ -406,6 +387,7 @@ fn private_clause(
         }
     };
     budget.work(1)?;
+    // Erasure under-estimates the body: `dead-effect` cannot be trusted, while a found effect is real.
     if kind == Mismatch::Dead && erased {
         budget.poll()?;
         retire_names(budget, missing)?;

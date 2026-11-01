@@ -156,12 +156,7 @@ impl Budget for PollBudget {
     }
 }
 
-/// A rendezvous whose every wait ends on a signal that no exit path can
-/// skip. The worker announces its arrival and holds; the controller waits
-/// for the arrival or the worker's end, works, and releases through a guard
-/// that fires on a panic as well as on a return, so a failing assertion is
-/// reported instead of leaving a held worker for the scoped join to wait on
-/// forever.
+/// A rendezvous whose waits all end on a signal no exit path can skip, so a failing assertion is reported instead of hanging the scoped join.
 struct Gate {
     state: Mutex<GateState>,
     changed: Condvar,
@@ -196,8 +191,7 @@ impl Gate {
         self.wait_until(|state| state.released);
     }
 
-    /// A worker that finishes without reaching the gate is reported, not
-    /// waited for.
+    /// A worker that finishes without reaching the gate is reported, not waited for.
     fn await_arrival(&self) {
         let state = self.wait_until(|state| state.arrived || state.worker_done);
         assert!(
@@ -232,10 +226,7 @@ impl Drop for WorkerDone<'_> {
     }
 }
 
-/// Holds the first charge a `Table::solve` makes for its own storage, which
-/// is the first charge `TableCache::solve` itself does not make, until the
-/// controller releases it. `fault` makes the held worker panic on release,
-/// which is one of the harness failure paths the harness tests exercise.
+/// Holds the first charge a `Table::solve` makes for its own storage until released; `fault` makes the held worker panic on release.
 struct Gated {
     control: CompilerControl,
     gate: Gate,
@@ -385,9 +376,7 @@ fn solve(cache: &TableCache, world: &World, wanted: Trait) -> Arc<Table> {
     }
 }
 
-/// One controlled interleaving: a gated `Show` solve on a scoped worker,
-/// `during` on the controller once the worker holds at the gate, and the
-/// release on every exit path before the scope joins the worker.
+/// One controlled interleaving: a gated `Show` solve on a scoped worker, `during` on the controller, then the release on every exit path.
 fn while_a_solve_is_held<'env>(
     cache: &'env TableCache,
     world: &'env World,
@@ -410,10 +399,7 @@ fn while_a_solve_is_held<'env>(
     })
 }
 
-/// Asks for a hit on its own scoped thread and waits a bounded time for
-/// the answer. The thread is joined by the enclosing scope after the held
-/// worker is released, so a hit stuck behind the miss reports a timeout
-/// here rather than a hang there.
+/// Asks for a hit on its own scoped thread and waits a bounded time, so a hit stuck behind the miss reports a timeout rather than a hang.
 fn bounded_hit<'scope, 'env>(
     scope: &'scope Scope<'scope, 'env>,
     cache: &'env TableCache,
@@ -428,11 +414,7 @@ fn bounded_hit<'scope, 'env>(
     receiver.recv_timeout(patience).ok()
 }
 
-/// Runs a harness scenario on its own thread and says whether it finished,
-/// panicked, or was still running when the patience ran out. A hung
-/// scenario is abandoned: the process ends with the test run, so the report
-/// is the result and a stuck test process is what this measures against.
-/// The patience is the property: a harness that hangs must be reported.
+/// Runs a scenario on its own thread and says whether it finished, panicked or outlasted the patience; a hung scenario is abandoned.
 fn outcome_of(patience: Duration, scenario: impl FnOnce() + Send + 'static) -> Outcome {
     let (sender, receiver) = mpsc::channel();
     std::thread::spawn(move || {

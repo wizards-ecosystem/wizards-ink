@@ -1,7 +1,6 @@
-use crate::check::types::materialize::Materializer;
-use crate::check::types::materialize::Producer;
+use crate::check::types::materialize::{Materializer, Producer};
 use crate::check::types::{ModuleId, Ty};
-use crate::check::world::World;
+use crate::check::world::{EnumInfo, StructInfo, World};
 
 use super::formula::Formula;
 use super::{Trait, TraitSet};
@@ -44,37 +43,12 @@ impl Table {
             let mut changed = false;
             for index in 0..table.structs.len() {
                 meter.work(1)?;
-                let info = &world.structs[index];
-                let next = if info.opaque && info.module != from {
-                    Formula::new(wanted != Trait::Copy || info.resource, meter)?
-                } else if info.resource && wanted != Trait::Transfer {
-                    Formula::new(true, meter)?
-                } else {
-                    let mut next = Formula::new(false, meter)?;
-                    for (_, ty) in &info.fields {
-                        meter.work(1)?;
-                        next = next.and(table.of(ty, meter)?, meter)?;
-                    }
-                    next
-                };
+                let next = table.struct_formula(&world.structs[index], meter)?;
                 changed |= replace(&mut table.structs[index], next, meter)?;
             }
             for index in 0..table.enums.len() {
                 meter.work(1)?;
-                let info = &world.enums[index];
-                let next = if info.opaque && info.module != from {
-                    Formula::new(wanted != Trait::Copy, meter)?
-                } else {
-                    let mut next = Formula::new(false, meter)?;
-                    for (_, payload) in &info.variants {
-                        meter.work(1)?;
-                        for ty in payload {
-                            meter.work(1)?;
-                            next = next.and(table.of(ty, meter)?, meter)?;
-                        }
-                    }
-                    next
-                };
+                let next = table.enum_formula(&world.enums[index], meter)?;
                 changed |= replace(&mut table.enums[index], next, meter)?;
             }
             meter.poll()?;
@@ -108,6 +82,40 @@ impl Table {
         meter.poll()
     }
 
+    fn struct_formula<M: Producer>(
+        &self,
+        info: &StructInfo,
+        meter: &M,
+    ) -> Result<Formula, M::Error> {
+        if info.opaque && info.module != self.from {
+            return Formula::new(self.wanted != Trait::Copy || info.resource, meter);
+        }
+        if info.resource && self.wanted != Trait::Transfer {
+            return Formula::new(true, meter);
+        }
+        let mut next = Formula::new(false, meter)?;
+        for (_, ty) in &info.fields {
+            meter.work(1)?;
+            next = next.and(self.of(ty, meter)?, meter)?;
+        }
+        Ok(next)
+    }
+
+    fn enum_formula<M: Producer>(&self, info: &EnumInfo, meter: &M) -> Result<Formula, M::Error> {
+        if info.opaque && info.module != self.from {
+            return Formula::new(self.wanted != Trait::Copy, meter);
+        }
+        let mut next = Formula::new(false, meter)?;
+        for (_, payload) in &info.variants {
+            meter.work(1)?;
+            for ty in payload {
+                meter.work(1)?;
+                next = next.and(self.of(ty, meter)?, meter)?;
+            }
+        }
+        Ok(next)
+    }
+
     fn of<M: Producer>(&self, ty: &Ty, meter: &M) -> Result<Formula, M::Error> {
         meter.work(1)?;
         meter.nodes(1)?;
@@ -124,84 +132,8 @@ impl Table {
             let step = walk.steps.pop().expect("a pending trait step");
             meter.work(step.retirement_work())?;
             match step {
-                Step::Merge(count) => {
-                    meter.work(1)?;
-                    let start = walk.values.len() - count;
-                    let mut merged = Formula::new(false, meter)?;
-                    meter.work(2)?;
-                    let mut tail = walk.values.drain(start..);
-                    while tail.len() != 0 {
-                        meter.work(1)?;
-                        merged = merged.and(tail.next().expect("a trait formula"), meter)?;
-                    }
-                    drop(tail);
-                    walk.value(merged, meter)?;
-                }
-                Step::Visit(ty) => {
-                    meter.work(1)?;
-                    match ty {
-                        Ty::Error
-                        | Ty::Never
-                        | Ty::Var(_)
-                        | Ty::Int
-                        | Ty::Bool
-                        | Ty::Str
-                        | Ty::Bytes => {
-                            walk.value(Formula::new(false, meter)?, meter)?;
-                        }
-                        Ty::Float => {
-                            walk.value(Formula::new(self.wanted == Trait::Hash, meter)?, meter)?;
-                        }
-                        Ty::Fixed(_) => walk.value(Formula::new(false, meter)?, meter)?,
-                        // IEEE comparison is not an equivalence or a total order
-                        // ([ADR-0134]).
-                        Ty::Raw(_) => {
-                            let lacks = matches!(self.wanted, Trait::Eq | Trait::Ord | Trait::Hash);
-                            walk.value(Formula::new(lacks, meter)?, meter)?;
-                        }
-                        Ty::Task(inner) if self.wanted == Trait::Copy => {
-                            walk.step(Step::Visit(inner), meter)?;
-                        }
-                        Ty::Fn(..) | Ty::Task(_) | Ty::Chan(_) => {
-                            walk.value(Formula::new(self.wanted != Trait::Copy, meter)?, meter)?;
-                        }
-                        Ty::Map(_, _) if self.wanted == Trait::Ord => {
-                            walk.value(Formula::new(true, meter)?, meter)?;
-                        }
-                        Ty::Map(key, value) => {
-                            walk.step(Step::Merge(2), meter)?;
-                            walk.step(Step::Visit(value), meter)?;
-                            walk.step(Step::Visit(key), meter)?;
-                        }
-                        Ty::Set(_) if self.wanted == Trait::Ord => {
-                            walk.value(Formula::new(true, meter)?, meter)?;
-                        }
-                        Ty::Heap(_) if matches!(self.wanted, Trait::Ord | Trait::Hash) => {
-                            walk.value(Formula::new(true, meter)?, meter)?;
-                        }
-                        Ty::Set(inner) | Ty::List(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
-                            walk.step(Step::Visit(inner), meter)?;
-                        }
-                        Ty::Tuple(parts) => {
-                            walk.step(Step::Merge(parts.len()), meter)?;
-                            for part in parts.iter().rev() {
-                                meter.work(1)?;
-                                walk.step(Step::Visit(part), meter)?;
-                            }
-                        }
-                        Ty::Struct(id, args) => {
-                            meter.work(1)?;
-                            walk.expand(&self.structs[id.0 as usize], args, meter)?;
-                        }
-                        Ty::Enum(id, args) => {
-                            meter.work(1)?;
-                            walk.expand(&self.enums[id.0 as usize], args, meter)?;
-                        }
-                        Ty::Param(index) => {
-                            walk.value(Formula::param(*index, meter)?, meter)?;
-                        }
-                    }
-                }
+                Step::Merge(count) => walk.merge(count, meter)?,
+                Step::Visit(ty) => self.visit(ty, &mut walk, meter)?,
             }
         }
         meter.work(5)?;
@@ -209,6 +141,77 @@ impl Table {
         let formula = walk.values.pop().expect("a complete trait formula");
         walk.prepare_drop(meter)?;
         Ok(formula)
+    }
+
+    fn visit<'ty, M: Producer>(
+        &self,
+        ty: &'ty Ty,
+        walk: &mut Walk<'ty>,
+        meter: &M,
+    ) -> Result<(), M::Error> {
+        meter.work(1)?;
+        match ty {
+            Ty::Error
+            | Ty::Never
+            | Ty::Var(_)
+            | Ty::Int
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::Fixed(_) => {
+                walk.value(Formula::new(false, meter)?, meter)?;
+            }
+            Ty::Float => {
+                walk.value(Formula::new(self.wanted == Trait::Hash, meter)?, meter)?;
+            }
+            // ADR-0134: IEEE comparison is not an equivalence or a total order.
+            Ty::Raw(_) => {
+                let lacks = matches!(self.wanted, Trait::Eq | Trait::Ord | Trait::Hash);
+                walk.value(Formula::new(lacks, meter)?, meter)?;
+            }
+            Ty::Task(inner) if self.wanted == Trait::Copy => {
+                walk.step(Step::Visit(inner), meter)?;
+            }
+            Ty::Fn(..) | Ty::Task(_) | Ty::Chan(_) => {
+                walk.value(Formula::new(self.wanted != Trait::Copy, meter)?, meter)?;
+            }
+            Ty::Map(_, _) if self.wanted == Trait::Ord => {
+                walk.value(Formula::new(true, meter)?, meter)?;
+            }
+            Ty::Map(key, value) => {
+                walk.step(Step::Merge(2), meter)?;
+                walk.step(Step::Visit(value), meter)?;
+                walk.step(Step::Visit(key), meter)?;
+            }
+            Ty::Set(_) if self.wanted == Trait::Ord => {
+                walk.value(Formula::new(true, meter)?, meter)?;
+            }
+            Ty::Heap(_) if matches!(self.wanted, Trait::Ord | Trait::Hash) => {
+                walk.value(Formula::new(true, meter)?, meter)?;
+            }
+            Ty::Set(inner) | Ty::List(inner) | Ty::Deque(inner) | Ty::Heap(inner) => {
+                walk.step(Step::Visit(inner), meter)?;
+            }
+            Ty::Tuple(parts) => {
+                walk.step(Step::Merge(parts.len()), meter)?;
+                for part in parts.iter().rev() {
+                    meter.work(1)?;
+                    walk.step(Step::Visit(part), meter)?;
+                }
+            }
+            Ty::Struct(id, args) => {
+                meter.work(1)?;
+                walk.expand(&self.structs[id.0 as usize], args, meter)?;
+            }
+            Ty::Enum(id, args) => {
+                meter.work(1)?;
+                walk.expand(&self.enums[id.0 as usize], args, meter)?;
+            }
+            Ty::Param(index) => {
+                walk.value(Formula::param(*index, meter)?, meter)?;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -250,6 +253,20 @@ impl<'steps> Walk<'steps> {
         Ok(())
     }
 
+    fn merge<M: Producer>(&mut self, count: usize, meter: &M) -> Result<(), M::Error> {
+        meter.work(1)?;
+        let start = self.values.len() - count;
+        let mut merged = Formula::new(false, meter)?;
+        meter.work(2)?;
+        let mut tail = self.values.drain(start..);
+        while tail.len() != 0 {
+            meter.work(1)?;
+            merged = merged.and(tail.next().expect("a trait formula"), meter)?;
+        }
+        drop(tail);
+        self.value(merged, meter)
+    }
+
     fn expand<M: Producer>(
         &mut self,
         formula: &Formula,
@@ -281,10 +298,7 @@ impl<'steps> Walk<'steps> {
     fn prepare_drop<M: Materializer>(&self, meter: &M) -> Result<(), M::Error> {
         meter.work(4)?;
         for step in &self.steps {
-            meter.work(match step {
-                Step::Visit(_) => 1,
-                Step::Merge(_) => 2,
-            })?;
+            meter.work(step.retirement_work())?;
         }
         meter.work(1)?;
         for formula in &self.values {

@@ -1,5 +1,4 @@
-use crate::check::types::materialize::Materializer;
-use crate::check::types::materialize::Producer;
+use crate::check::types::materialize::{Materializer, Producer};
 
 use super::{Trait, TraitSet};
 

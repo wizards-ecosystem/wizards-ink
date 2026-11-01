@@ -1,6 +1,5 @@
 use crate::check::types::Ty;
-use crate::check::types::materialize::Materializer;
-use crate::check::types::materialize::Producer;
+use crate::check::types::materialize::{Materializer, Producer};
 use crate::check::world::World;
 
 use super::formula::{Key, Ordered};
@@ -67,24 +66,7 @@ impl<'ty> Node<'ty> {
                 meter.nodes(1)?;
                 let next = match self {
                     Self::Borrowed(ty) => Self::borrowed(child(ty, index), meter)?,
-                    Self::Owned(mut ty) => {
-                        let next = match &mut ty {
-                            Ty::List(inner)
-                            | Ty::Deque(inner)
-                            | Ty::Heap(inner)
-                            | Ty::Set(inner) => inner.take(),
-                            Ty::Map(key, value) => {
-                                if index == 0 {
-                                    key.take()
-                                } else {
-                                    value.take()
-                                }
-                            }
-                            Ty::Tuple(parts) => parts.remove(index),
-                            _ => unreachable!("a structural blame child"),
-                        };
-                        Self::owned(next, meter)?
-                    }
+                    Self::Owned(mut ty) => Self::owned(take_child(&mut ty, index), meter)?,
                 };
                 meter.work(1)?;
                 Next::child(next, meter)
@@ -320,6 +302,21 @@ fn retire_parent<M: Policy>(ty: &Ty, selected: usize, meter: &M) -> Result<(), M
         }
     }
     meter.work(1 + containers)
+}
+
+fn take_child(ty: &mut Ty, index: usize) -> Ty {
+    match ty {
+        Ty::List(inner) | Ty::Deque(inner) | Ty::Heap(inner) | Ty::Set(inner) => inner.take(),
+        Ty::Map(key, value) => {
+            if index == 0 {
+                key.take()
+            } else {
+                value.take()
+            }
+        }
+        Ty::Tuple(parts) => parts.remove(index),
+        _ => unreachable!("a structural blame child"),
+    }
 }
 
 #[cfg(test)]

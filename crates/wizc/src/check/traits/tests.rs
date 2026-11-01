@@ -6,6 +6,20 @@ fn world() -> World {
     World::new()
 }
 
+fn holds(world: &World, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
+    holds_at(world, ModuleId(u32::MAX), ty, wanted, bounds)
+}
+
+fn blame(world: &World, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> Option<Ty> {
+    let budget = crate::compiler_control::CompilerControl::new(Default::default());
+    blame_from_in(&budget, world, ModuleId(u32::MAX), ty, wanted, bounds).unwrap()
+}
+
+fn holds_at(world: &World, from: ModuleId, ty: &Ty, wanted: Trait, bounds: &[TraitSet]) -> bool {
+    let budget = crate::compiler_control::CompilerControl::new(Default::default());
+    holds_from_in(&budget, world, from, ty, wanted, bounds).unwrap()
+}
+
 #[test]
 fn scalars_derive_everything_except_a_float_hash() {
     let world = world();

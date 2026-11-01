@@ -76,7 +76,6 @@ fn scalar_solver_and_public_request_have_exact_admission_and_sticky_stops() {
             ..CompilerUsage::default()
         }
     );
-    // The second question finds the solved table on the world.
     assert!(holds_from(&request, &world, ModuleId(0), &Ty::Int, Trait::Hash, &[]).unwrap());
     assert_eq!(
         request.control().usage(),
@@ -293,8 +292,6 @@ fn modules_owning_no_opaque_nominal_share_one_solved_table() {
     let owner = bill(&world, ModuleId(1), &ty);
     let outsider = bill(&world, ModuleId(2), &ty);
     let outsider_again = bill(&world, ModuleId(3), &ty);
-    // The owner and the first outsider each solve a table; later outsiders and
-    // the owner asking again find theirs.
     assert!(owner.storage > outsider_again.storage);
     assert!(outsider.storage > outsider_again.storage);
     assert_eq!(bill(&world, ModuleId(4), &ty), outsider_again);

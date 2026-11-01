@@ -535,6 +535,12 @@ fn key_hash_work<M: Materializer>(
     meter.add(path.len(), if module.is_some() { 5 } else { 1 })
 }
 
+fn copy<M: Materializer>(meter: &M, text: &str) -> Result<String, M::Error> {
+    let mut output = String::new();
+    meter.append(&mut output, &mut 0, text)?;
+    Ok(output)
+}
+
 fn last_dot<M: Materializer>(meter: &M, text: &str) -> Result<Option<usize>, M::Error> {
     for index in (0..text.len()).rev() {
         meter.work(1)?;
@@ -548,10 +554,4 @@ fn last_dot<M: Materializer>(meter: &M, text: &str) -> Result<Option<usize>, M::
 fn owned_copy<M: Producer>(meter: &M, text: &str) -> Result<String, M::Error> {
     meter.prepay_retirement(1)?;
     copy(meter, text)
-}
-
-fn copy<M: Materializer>(meter: &M, text: &str) -> Result<String, M::Error> {
-    let mut output = String::new();
-    meter.append(&mut output, &mut 0, text)?;
-    Ok(output)
 }

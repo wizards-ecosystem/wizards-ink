@@ -23,15 +23,13 @@ pub(super) enum Position {
     PolyArg,
     Callee,
     Bind(usize, u32),
-    /// A value position whose row `fn_flows` records for this expression,
-    /// inherited by the branches that produce its value.
+    /// A value position whose row `fn_flows` records, inherited by the branches that produce its value.
     Flow(ExprId),
     /// A binding whose initializer's row `fn_flows` records.
     BindFlow(usize, u32, ExprId),
     /// A constant's whole value: the constant's type is the row of what reaches it.
     Constant,
-    /// An `&` argument: the callee borrows the place and may write any value its
-    /// parameter's row admits back to it.
+    /// An `&` argument: the callee may write back any value its parameter's row admits.
     Inout,
 }
 
@@ -262,8 +260,7 @@ impl<'budget> Walker<'budget> {
         }
     }
 
-    /// What a default argument of `callee` may do when called, resolved in
-    /// the module that declares the default.
+    /// What a default argument of `callee` may do, resolved in the module that declares it.
     pub(super) fn default_effects(
         &mut self,
         callee: FnId,
@@ -307,9 +304,7 @@ impl<'budget> Walker<'budget> {
         }
     }
 
-    /// What calling a value of a type whose row is `row` may do: the row's
-    /// authority, supplied, with every behavior a stored function value may
-    /// have; or whatever reached the row variable.
+    /// What calling a value of row `row` may do: the row's authority with every behavior, or whatever reached the row variable.
     pub(super) fn row_summary(&self, row: &Row) -> Result<FnEffects, CompilerError> {
         match row {
             Row::Uses(row) => self.supplied_summary(row.effects().iter().copied()),
@@ -344,10 +339,7 @@ impl<'budget> Walker<'budget> {
         })
     }
 
-    /// What a call through an interface bound may do: whatever its
-    /// requirement's ceiling admits, supplied by the caller's type argument,
-    /// and every behavior, because the implementation it reaches is the type
-    /// argument's.
+    /// What a call through a bound may do: its ceiling, supplied, and every behavior, because the implementation is the type argument's.
     pub(super) fn requirement_summary(
         &self,
         interface: InterfaceId,
@@ -495,8 +487,7 @@ impl<'budget> Walker<'budget> {
         self.retire_effects(found)
     }
 
-    /// A function-typed local lent to an `inout` parameter: whatever the
-    /// callee writes back fits the row the two share, so the local may hold it.
+    /// A local lent to an `inout` parameter may hold whatever the callee writes back: it fits the row the two share.
     pub(super) fn lend_slot(&mut self, expr: ExprId) -> Result<(), CompilerError> {
         let tables = self.tables;
         self.budget.lookup(8)?;
@@ -593,8 +584,7 @@ impl<'budget> Walker<'budget> {
             Some(found) if captured => found.captured_in(self.budget),
             Some(found) => found.copy_in(self.budget),
             None => {
-                // Bound by no initializer here: a parameter, whose type's row
-                // says what calling it may do.
+                // Bound by no initializer here: a parameter, whose type's row says what calling it may do.
                 let found = match self.slot_row(scope, slot)? {
                     Some(row) => self.row_summary(&row)?,
                     None => return FnEffects::new_in(self.budget),
@@ -650,8 +640,7 @@ impl<'budget> Walker<'budget> {
         Ok((info.public && !info.declared_effects.is_empty()).then_some(id))
     }
 
-    /// The row of the position `expr` flows into, recorded for it or for the
-    /// expression whose value it produces.
+    /// The row of the position `expr` flows into, recorded for it or for the expression whose value it produces.
     fn flow_row(&self, expr: ExprId, position: Position) -> Result<Option<Row>, CompilerError> {
         self.budget.lookup(4)?;
         if let Some(row) = self.tables.fn_flows.get(&expr) {
@@ -664,9 +653,7 @@ impl<'budget> Walker<'budget> {
         Ok(self.tables.fn_flows.get(&inherited).cloned())
     }
 
-    /// Holds a function value's summary to the row of the position it flows
-    /// into: what it may exercise fits, it forwards nothing it cannot name,
-    /// and nothing about it is unknown.
+    /// Holds a function value to its position's row: it exercises what fits, forwards nothing it cannot name, and nothing about it is unknown.
     fn hold_to_row(
         &mut self,
         expr: ExprId,

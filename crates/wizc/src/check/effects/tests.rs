@@ -46,9 +46,6 @@ fn an_ancestor_absorbs_its_children() {
     assert_eq!(effects.render(&EffectSet::of([fs, read])), "fs");
 }
 
-/// `io` is a real effect a primitive carries. Once someone declares
-/// `io.extra` it is also a namespace, but it must never roll up, or
-/// `uses io.extra` would silently mean `uses io`.
 #[test]
 fn a_declared_effect_never_rolls_up_into_its_own_name() {
     let mut effects = std_effects();
@@ -56,15 +53,12 @@ fn a_declared_effect_never_rolls_up_into_its_own_name() {
     let ask = effects
         .declare_in("ai.ask", ModuleId(6), true)
         .expect("its own namespace");
-    // `ai` is a real effect, not just a namespace, so its only child must
-    // not roll up into it: that would let `uses ai.ask` mean `uses ai`.
     assert_eq!(effects.render(&EffectSet::of([ask])), "ai.ask");
     assert_eq!(effects.render(&EffectSet::of([ai])), "ai");
     assert_ne!(
         effects.canonical(&EffectSet::of([ask])),
         effects.canonical(&EffectSet::of([ai]))
     );
-    // A pure namespace still rolls up.
     let read = effects.lookup("fs.read").unwrap();
     let write = effects.lookup("fs.write").unwrap();
     assert_eq!(effects.render(&EffectSet::of([read, write])), "fs");

@@ -14,9 +14,7 @@ const KEY_BYTES: usize = 8;
 /// A bound function slot: the scope body that owns it and its local index.
 pub(super) type SlotKey = (Option<ExprId>, u32);
 
-/// What every bound function slot is known to do, owned by one walk, and
-/// what every row variable of the walked body holds: the function values
-/// that flowed into it.
+/// What each bound function slot is known to do and what each row variable of the walked body holds.
 #[derive(Debug)]
 pub struct SlotEffects {
     entries: HashMap<SlotKey, FnEffects>,
@@ -82,7 +80,6 @@ impl SlotEffects {
         Ok(found)
     }
 
-    /// What has flowed into the row variable `row` so far.
     pub(crate) fn row_in(
         &self,
         budget: &dyn Budget,
@@ -94,8 +91,7 @@ impl SlotEffects {
         Ok(found)
     }
 
-    /// Folds `found` into what the row variable `row` holds. Reports whether
-    /// it grew.
+    /// Whether folding `found` into the row variable `row` grew it.
     pub(crate) fn absorb_row_in(
         &mut self,
         budget: &dyn Budget,
@@ -117,8 +113,7 @@ impl SlotEffects {
         Ok(grew)
     }
 
-    /// Folds `found` into the slot's summary, creating the slot empty first.
-    /// Reports whether the summary grew.
+    /// Whether folding `found` into the slot, created empty if new, grew its summary.
     pub(crate) fn absorb_in(
         &mut self,
         budget: &dyn Budget,

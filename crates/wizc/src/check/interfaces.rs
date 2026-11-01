@@ -299,8 +299,7 @@ fn refuses(source: &str, code: &str, says: &str) {
     );
 }
 
-/// `source` draws a diagnostic with `code` that says `says`, beside whatever
-/// else the mistake leads to.
+/// `source` draws a diagnostic with `code` that says `says`, beside whatever else the mistake leads to.
 fn reports(source: &str, code: &str, says: &str) {
     let found = errors(&[("main", source)]);
     assert!(
@@ -445,8 +444,7 @@ fn an_interface_takes_no_derived_trait_name() {
     );
 }
 
-/// A parameter named like a type shadows it in the block, so what follows
-/// may draw more; the conformance is what is told why.
+/// A parameter named like a type shadows it in the block, so what follows may draw more.
 #[test]
 fn a_conformance_names_its_types_own_parameters() {
     reports(
@@ -647,8 +645,6 @@ fn an_interface_bound_goes_where_a_call_can_go_through_it() {
     );
 }
 
-/// A call through a bound resolves to the requirement by dot, by name and
-/// with a label.
 #[test]
 fn a_call_on_a_bounded_parameter_reaches_the_requirement() {
     let source = with_describe(
@@ -805,8 +801,6 @@ fn main() {}
     );
 }
 
-/// Hover and definition answer for a call through a bound with the
-/// requirement it reaches.
 #[test]
 fn a_call_through_a_bound_hovers_and_jumps_to_its_requirement() {
     let source = with_describe(
@@ -867,11 +861,7 @@ fn call_at(module: &project::ModuleData, text: &str) -> ExprId {
     ExprId(index as u32)
 }
 
-/// A call to a bounded function records how its types meet each bound: a
-/// conformance followed by what meets the conformance's own bounds, down to
-/// the caller's own dictionary. A closure in a bounded function carries the
-/// function's dictionaries as its first captures, read from the slots after
-/// the function's parameters.
+/// A closure carries its function's dictionaries as its first captures, read from the slots after the parameters.
 #[test]
 fn a_call_records_how_each_bound_is_met() {
     let modules = project::with_prelude(vec![
@@ -913,8 +903,6 @@ fn a_call_records_how_each_bound_is_met() {
     assert!(!closure.escaping);
 }
 
-/// A function with an interface bound, like one with an `inout` parameter,
-/// is called and never passed as a value, by its own name or a module's.
 #[test]
 fn a_function_with_a_bound_is_called_not_passed() {
     refuses(
@@ -969,9 +957,6 @@ fn main() {
     );
 }
 
-/// A bound's type that nothing in the program settles leaves no conformance
-/// to pass, so the call asks for an annotation; written type arguments
-/// settle it.
 #[test]
 fn a_bound_whose_type_nothing_settles_cannot_be_inferred() {
     let source = |call: &str| {
@@ -1013,9 +998,6 @@ fn main() uses io {{
     );
 }
 
-/// Settling how calls meet their bounds is part of the check's measured
-/// budget: the exact budget checks the program, and a unit under on work or
-/// storage, or a cancelled request, gives no result.
 #[test]
 fn dictionaries_are_settled_within_the_checks_budget() {
     let modules = project::with_prelude(vec![
@@ -1071,10 +1053,6 @@ fn dictionaries_are_settled_within_the_checks_budget() {
     assert!(cancelled.try_publish().is_err());
 }
 
-/// A requirement lends a parameter for the call only when it types it as a
-/// function, so a closure passed through a bound for any other parameter is
-/// held to the escaping rules, as it is when the same function is called
-/// directly; and an implementation may keep what it was not lent.
 #[test]
 fn a_parameter_is_lent_only_when_the_requirement_types_it_as_a_function() {
     let through_bound = "interface Registry<Handler> {
@@ -1143,9 +1121,6 @@ fn subscribe<R: Registry<fn(Int) -> Int>>(registry: inout R) {
     assert_eq!(codes(kept), Vec::<&str>::new());
 }
 
-/// A resource's `close` runs on cleanup, where no call chooses a
-/// conformance, so it takes no interface bound: neither one of its own nor
-/// one its conformance gives it.
 #[test]
 fn a_resource_close_takes_no_interface_bound() {
     refuses(
@@ -1199,8 +1174,6 @@ conform Holder<T: Describe> to Closer {
     );
 }
 
-/// A type that holds `Never` is settled, and no conformance has it, so a
-/// bound it must meet is missing rather than left unknown.
 #[test]
 fn a_bound_met_by_a_type_that_holds_never_is_missing() {
     refuses(
@@ -1226,10 +1199,6 @@ fn main() uses io {
     );
 }
 
-/// A conformance declares exactly its type's own parameters, a scalar's
-/// none, so a slip in the header neither stops the checker nor slips a second
-/// conformance of one pair past the overlap check. The refused conformance
-/// holds nowhere, so a call that needs it is told so too.
 #[test]
 fn a_conformance_declares_exactly_its_types_own_parameters() {
     let refused = errors(&[(
@@ -1252,7 +1221,10 @@ fn main() uses io {
         ),
     )]);
     assert_eq!(
-        refused.iter().map(|d| d.code).collect::<Vec<_>>(),
+        refused
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
         ["conformance-target", "missing-bound"],
         "{refused:?}"
     );
@@ -1295,16 +1267,19 @@ fn main() uses io {
     let both = checked(&[("main", main), ("a", first), ("b", second)]);
     let found: Vec<Vec<_>> = both.module_tables()[..3]
         .iter()
-        .map(|table| table.diagnostics.iter().map(|d| d.code).collect())
+        .map(|table| {
+            table
+                .diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code)
+                .collect()
+        })
         .collect();
     assert_eq!(found[0], Vec::<&str>::new(), "{found:?}");
     assert_eq!(found[1], Vec::<&str>::new(), "{found:?}");
     assert_eq!(found[2], ["conformance-target"], "{found:?}");
 }
 
-/// A conformance's derived bounds are judged where the conformance is
-/// declared, so whether `Box<Token>` conforms is one answer: an opaque
-/// `Token` shows no structure outside its module, in its own module too.
 #[test]
 fn whether_a_type_conforms_is_one_answer_in_every_module() {
     let secret = "import lib
@@ -1332,7 +1307,11 @@ fn main() uses io {
 ";
     let asked = checked(&[("main", main), ("lib", BOXES), ("secret", secret)]);
     for (module, table) in asked.module_tables()[..3].iter().enumerate() {
-        let found: Vec<_> = table.diagnostics.iter().map(|d| d.code).collect();
+        let found: Vec<_> = table
+            .diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect();
         let expected: &[&str] = if module == 1 { &[] } else { &["missing-bound"] };
         assert_eq!(found, expected, "module {module}: {:?}", table.diagnostics);
     }
@@ -1355,8 +1334,6 @@ fn main() uses io {
     );
 }
 
-/// Inside a bounded function, a call by a requirement's name with nothing a
-/// requirement could dispatch on resolves as it does anywhere else.
 #[test]
 fn a_call_with_nothing_to_dispatch_on_resolves_by_name_as_anywhere() {
     let shapes = "pub struct Point {
@@ -1395,8 +1372,6 @@ fn main() uses io {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// An imported interface never takes a derived trait's name, so a bound that
-/// names a trait means the trait in every module.
 #[test]
 fn an_imported_interface_takes_no_derived_trait_name() {
     let shapes = "pub interface Describe {
@@ -1409,7 +1384,10 @@ fn main() {}
 ";
     let found = errors(&[("main", main), ("shapes", shapes)]);
     assert_eq!(
-        found.iter().map(|d| d.code).collect::<Vec<_>>(),
+        found
+            .iter()
+            .map(|diagnostic| diagnostic.code)
+            .collect::<Vec<_>>(),
         ["reserved-interface-name"],
         "{found:?}"
     );
@@ -1420,7 +1398,6 @@ fn main() {}
     );
 }
 
-/// An interface requires a name once.
 #[test]
 fn an_interface_requires_each_name_once() {
     refuses(
@@ -1434,9 +1411,7 @@ fn an_interface_requires_each_name_once() {
     );
 }
 
-/// Checking the body of `wrap`, whose call to a bounded function settles a
-/// dictionary from a conformance and `wrap`'s own bound, for an interface
-/// with an argument, with `budget`.
+/// Checking the body of `wrap`, whose call to a bounded function settles a dictionary from a conformance and `wrap`'s own bound, with `budget`.
 fn check_wrap_body(
     budget: &dyn Budget,
     checked: &Checked,
@@ -1461,10 +1436,6 @@ fn check_wrap_body(
     )
 }
 
-/// The check of a bounded body, the settlement of its calls' dictionaries
-/// among it, has an exact bill and refuses a unit under on work or storage;
-/// and an error, a cancellation or a panic at any admission or poll stops it
-/// with that error or that panic, charging nothing after the stop.
 #[test]
 fn a_bounded_body_check_stops_cleanly_at_every_admission_and_poll() {
     let modules = project::with_prelude(vec![
@@ -1549,10 +1520,6 @@ fn tries(module: &project::ModuleData) -> Vec<ExprId> {
         .collect()
 }
 
-/// A `try` whose error differs from its function's records the conversion it
-/// calls as its own call: a conformance's function, with the dictionaries its
-/// conformance's bounds need, or a type parameter's bound. A `try` whose error
-/// is the function's own records nothing, and propagates directly.
 #[test]
 fn a_converting_try_records_the_conversion_it_calls() {
     let modules = project::with_prelude(vec![
@@ -1571,7 +1538,8 @@ fn a_converting_try_records_the_conversion_it_calls() {
         .conformances
         .iter()
         .position(|info| {
-            info.implementations[0].is_some_and(|f| checked.world.fn_info(f).name == "convert")
+            info.implementations[0]
+                .is_some_and(|function| checked.world.fn_info(function).name == "convert")
         })
         .map(|index| ConformanceId(index as u32))
         .expect("the conversion's conformance");
@@ -1596,10 +1564,6 @@ fn a_converting_try_records_the_conversion_it_calls() {
     assert!(!tables.dictionaries.contains_key(&in_settle));
 }
 
-/// The check of a body whose `try` converts, the conversion's settlement
-/// among it, has an exact bill and refuses a unit under on work or storage;
-/// and an error, a cancellation or a panic at any admission or poll stops it
-/// with that error or that panic, charging nothing after the stop.
 #[test]
 fn a_converting_body_check_stops_cleanly_at_every_admission_and_poll() {
     let modules = project::with_prelude(vec![

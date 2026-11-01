@@ -118,8 +118,7 @@ struct Solving<'round, 'counters> {
 }
 
 impl Solving<'_, '_> {
-    /// Whether a call edge appeared, which ends the round: the components no longer hold.
-    fn solve(
+    fn solve_groups(
         &mut self,
         candidates: &[Option<EffectReuse>],
         report: bool,
@@ -836,7 +835,7 @@ fn settle(
             queued: &mut queued,
             progress: &mut *progress,
         }
-        .solve(candidates, report)?;
+        .solve_groups(candidates, report)?;
         retire::finish(budget, components, Ok(()))?;
         retire::finish(budget, slots, Ok(()))?;
         retire::finish(budget, queued, Ok(()))?;
@@ -939,9 +938,7 @@ fn publish_tests(
     Ok(erased)
 }
 
-/// Holds the function values each constant and default argument builds to
-/// the rows of the positions they flow into. Neither exercises authority: a
-/// call through what it built is charged where the call is written.
+/// Constants and defaults exercise no authority: a call through what they built is charged where it is written.
 fn check_initializers(
     inputs: Inputs<'_>,
     tables: &mut [ModuleTables],

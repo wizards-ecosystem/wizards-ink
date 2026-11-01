@@ -2,23 +2,14 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use crate::check::types::ModuleId;
-use crate::check::types::materialize::Materializer;
-use crate::check::types::materialize::Producer;
+use crate::check::types::materialize::{Materializer, Ordinary, Producer, ordinary};
 use crate::check::world::World;
 
 use super::{ALL, Table, Trait};
 
-/// Solved conformance tables, shared across every question asked of a world
-/// whose nominal shapes are settled. While shapes are still changing, every
-/// question solves afresh against the current declarations.
-///
-/// A miss solves outside the memo lock, so a whole-world solve never blocks an
-/// unrelated hit. Two threads may then solve the same key; the second publish
-/// loses and its table is retired, which costs one duplicate solve and keeps one
-/// canonical entry per key.
-///
-/// A table depends on the asking module only through the opaque nominals that
-/// module owns, so every module owning none shares one table per trait.
+type MemoKey = (Trait, Option<ModuleId>);
+
+/// Solved conformance tables, shared once a world's nominal shapes settle; until then each question solves afresh.
 pub(in crate::check) struct TableCache {
     settled: bool,
     opaque_owners: OpaqueOwners,
@@ -49,11 +40,7 @@ impl TableCache {
         meter: &M,
     ) -> Result<Self, M::Error> {
         let domains = meter.add(opaque_owners.len(), 1)?;
-        let mut entries = 0;
-        for _ in ALL {
-            entries = meter.add(entries, domains)?;
-        }
-        let memo = Memo::new(entries, meter)?;
+        let memo = Memo::new(entries_across(domains, meter)?, meter)?;
         meter.nodes(1)?;
         meter.prepay_retirement(2)?;
         let cache = Self {
@@ -70,12 +57,11 @@ impl TableCache {
         self.opaque_owners.prepare_drop(meter)?;
         meter.work(1)?;
         let domains = meter.add(self.opaque_owners.len(), 1)?;
-        let mut maximum = 0;
-        if self.settled {
-            for _ in ALL {
-                maximum = meter.add(maximum, domains)?;
-            }
-        }
+        let maximum = if self.settled {
+            entries_across(domains, meter)?
+        } else {
+            0
+        };
         meter.nodes(1)?;
         meter.prepay_retirement(1)?;
         let mut snapshot = Vec::new();
@@ -125,6 +111,7 @@ impl TableCache {
         }
         let opaque = self.opaque_owners.contains(&from, meter)?;
         meter.prepay_retirement(Memo::key_retirement_work(opaque))?;
+        // A table depends on the asking module only through the opaque nominals it owns.
         let key = (wanted, opaque.then_some(from));
         meter.poll()?;
         meter.work(1)?;
@@ -149,7 +136,6 @@ impl TableCache {
             meter.poll()?;
             meter.work(Memo::key_retirement_work(key.1.is_some()))?;
             meter.poll()?;
-            let _ = key;
             return Solved::shared(table, meter);
         }
         meter.poll()?;
@@ -158,9 +144,10 @@ impl TableCache {
         Solved::shared(table, meter)
     }
 
+    // A miss solves outside the memo lock, so two threads may solve one key: the second publish loses.
     fn publish<M: Producer>(
         &self,
-        key: (Trait, Option<ModuleId>),
+        key: MemoKey,
         table: Table,
         meter: &M,
     ) -> Result<Arc<Table>, M::Error> {
@@ -208,9 +195,7 @@ impl TableCache {
                 meter.work(Memo::entry_retirement_work(&discarded.key))?;
                 meter.work(2)?;
                 meter.poll()?;
-                let MemoEntry { key, table } = discarded;
-                let _ = key;
-                Arc::into_inner(table)
+                Arc::into_inner(discarded.table)
                     .expect("an unpublished trait table")
                     .prepare_drop(meter)?;
                 published
@@ -223,14 +208,12 @@ impl TableCache {
 
 impl Default for TableCache {
     fn default() -> Self {
-        use crate::check::types::materialize::{Ordinary, ordinary};
-
         ordinary(Self::unsettled(&Ordinary))
     }
 }
 
 struct Memo {
-    tables: HashMap<(Trait, Option<ModuleId>), Arc<Table>>,
+    tables: HashMap<MemoKey, Arc<Table>>,
     capacity: u64,
 }
 
@@ -251,16 +234,16 @@ impl Memo {
         3 + usize::from(opaque)
     }
 
-    fn key_lookup_work(key: &(Trait, Option<ModuleId>)) -> usize {
+    fn key_lookup_work(key: &MemoKey) -> usize {
         3 + 4 * usize::from(key.1.is_some())
     }
 
-    fn entry_retirement_work(key: &(Trait, Option<ModuleId>)) -> usize {
+    fn entry_retirement_work(key: &MemoKey) -> usize {
         1 + Self::key_retirement_work(key.1.is_some())
     }
 
     fn prepare_entries_drop<'entries, M: Materializer>(
-        entries: impl Iterator<Item = (&'entries (Trait, Option<ModuleId>), &'entries Arc<Table>)>,
+        entries: impl Iterator<Item = (&'entries MemoKey, &'entries Arc<Table>)>,
         meter: &M,
     ) -> Result<(), M::Error> {
         meter.work(2)?;
@@ -369,7 +352,7 @@ impl Solved {
 }
 
 struct MemoEntry {
-    key: (Trait, Option<ModuleId>),
+    key: MemoKey,
     table: Arc<Table>,
 }
 
@@ -379,6 +362,14 @@ enum Publish {
         published: Arc<Table>,
         discarded: MemoEntry,
     },
+}
+
+fn entries_across<M: Materializer>(domains: usize, meter: &M) -> Result<usize, M::Error> {
+    let mut entries = 0;
+    for _ in ALL {
+        entries = meter.add(entries, domains)?;
+    }
+    Ok(entries)
 }
 
 #[cfg(test)]

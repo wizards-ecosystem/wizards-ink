@@ -38,8 +38,7 @@ pub enum CaptureProvenance {
     Ambient,
     Captured,
     Supplied,
-    /// Held by a function value the function stores, returns or passes into
-    /// a typed position: not exercised by calling the function.
+    /// Held by a function value the function stores, returns or passes into a typed position, and not exercised by calling it.
     Retained,
 }
 

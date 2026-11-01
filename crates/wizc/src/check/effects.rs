@@ -1,25 +1,5 @@
-//! Effects: the static labels a `uses` clause renders.
-//!
-//! The compiler has no built-in effect list ([docs/design/effects.md]). Effects
-//! are *declared*: by the std modules that own the primitives, and by any
-//! module writing `effect ai`. Declaring `fs.read` also declares the namespace
-//! `fs`, which is what makes `uses fs` a rollup of everything under it.
-//!
-//! Dial-3 effect checking: infer what every function really does, then check its
-//! exact private clause or public authority ceiling.
-//!
-//! Inference is set-based and rank-1 (Koka/Flix's shape). A function's effect is
-//! its **ground** set (what its own body and its non-polymorphic callees do)
-//! plus a set of **parameter positions** it forwards: `map(xs, f)` has whatever
-//! effects `f` has, and writes nothing in its signature to say so. Only the
-//! ground set is rendered, which is why a bare-looking higher-order signature is
-//! polymorphic rather than a claim of purity (docs/design/effects.md).
-//!
-//! The rank-1 boundary is where a function value stops being an argument: a
-//! function value that is stored, returned, or otherwise escapes must be
-//! authority-free, because a bare `fn` type in data constrains authority, not
-//! the other behavior facets. Effect rows in types (the
-//! escape hatch for storing an effectful callback) arrive with v0.3.
+//! Effects: the static labels a `uses` clause renders, and the pass that infers and checks them.
+//! Inference is set-based and rank-1: a function's effect is its ground set plus the parameters it forwards, and a function value that escapes must be authority-free.
 
 mod canonical;
 mod registry;
@@ -60,11 +40,9 @@ struct EffectInfo {
     parent: Option<EffectId>,
     children: Vec<EffectId>,
     children_capacity: u64,
-    /// Written by someone, rather than conjured as an ancestor. An effect a
-    /// primitive can actually carry is never rolled up into or out of.
+    /// Written rather than conjured as an ancestor; a declared effect is never rolled up into or out of.
     declared: bool,
-    /// The module that wrote it, and whether that module exported it. `None`
-    /// means the standard library, which every module can name.
+    /// The module that wrote it and whether it exported it; `None` means the standard library, which every module can name.
     owner: Option<(ModuleId, bool)>,
 }
 
@@ -107,14 +85,12 @@ impl Effects {
     }
 }
 
-/// Why a `effect` declaration was refused.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DeclareError {
     /// Already declared in the same module.
     Duplicate,
 }
 
-/// Every function's inferred effects, plus the effects of each test block.
 #[derive(Default, Debug)]
 pub struct EffectAnalysis {
     pub fns: Vec<FnEffects>,
