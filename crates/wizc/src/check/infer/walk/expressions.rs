@@ -700,6 +700,7 @@ impl<'budget> Walk<'budget> {
     }
 
     /// `0xFF & b`: a literal on the left takes the right operand's domain, so the right is checked first.
+    /// A mismatch is still reported on the right, where checking left to right reports it.
     fn literal_left(
         &mut self,
         op: BinOp,

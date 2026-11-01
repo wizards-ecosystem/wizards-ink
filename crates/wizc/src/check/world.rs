@@ -282,6 +282,7 @@ impl World {
     }
 
     /// Searches only the compiler-owned block, because this answers on every `Name.member`.
+    /// `fs.Error` is in that block but belongs to `fs`.
     pub fn prelude_enum(&self, name: &str) -> Option<EnumId> {
         self.enums[..PRELUDE_ENUMS]
             .iter()
