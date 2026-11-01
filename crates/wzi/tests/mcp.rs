@@ -1,9 +1,4 @@
-//! `wzi mcp`: the query service in the shape an agent's client expects.
-//!
-//! The tool list is generated from the same table `wzi serve` advertises, so
-//! the two cannot disagree about what exists. What they can disagree about is
-//! whether calling one works, which is what this checks: every advertised tool,
-//! called for real, on the real binary.
+//! `wzi mcp`: every advertised tool, called for real, on the real binary.
 
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::process::{ChildStdin, ChildStdout, Command, Output, Stdio};
@@ -40,7 +35,7 @@ fn speak(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {line}")))
         .collect()
 }
 
@@ -103,8 +98,7 @@ fn exchange(
 }
 
 fn program(name: &str) -> String {
-    // One directory per test: they run in parallel, and a shared one meant the
-    // first to finish deleted the file the other was still asking about.
+    // One directory per test: they run in parallel.
     let root = std::env::temp_dir().join(format!("wizzy-mcp-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).expect("temp");
@@ -154,105 +148,62 @@ fn modern_stdio_uses_explicit_workspace_state_end_to_end() {
         discovered["result"]["supportedVersions"],
         serde_json::json!(["2026-07-28"])
     );
-    let opened = exchange(
-        &mut input,
-        &mut output,
-        &modern(
-            2,
-            "tools/call",
-            serde_json::json!({ "name": "open", "arguments": { "file": file } }),
-        ),
-    );
+    let mut call_tool = |id, name: &str, arguments| {
+        exchange(
+            &mut input,
+            &mut output,
+            &modern(
+                id,
+                "tools/call",
+                serde_json::json!({ "name": name, "arguments": arguments }),
+            ),
+        )
+    };
+    let opened = call_tool(2, "open", serde_json::json!({ "file": file }));
     let workspace = opened["result"]["structuredContent"]["workspace"]
         .as_str()
         .expect("workspace")
         .to_string();
-    let diagnostics = exchange(
-        &mut input,
-        &mut output,
-        &modern(
-            3,
-            "tools/call",
-            serde_json::json!({
-                "name": "diagnostics",
-                "arguments": { "workspace": workspace },
-            }),
-        ),
+    let prefix_at = |revision: u64| {
+        serde_json::json!({
+            "workspace": workspace,
+            "file": file,
+            "line": 3,
+            "column": 0,
+            "expectedRevision": revision,
+        })
+    };
+    let diagnostics = call_tool(
+        3,
+        "diagnostics",
+        serde_json::json!({ "workspace": workspace }),
     );
     assert_eq!(diagnostics["result"]["isError"], false);
     assert!(diagnostics["result"]["structuredContent"].is_array());
-    let prefix = exchange(
-        &mut input,
-        &mut output,
-        &modern(
-            30,
-            "tools/call",
-            serde_json::json!({
-                "name": "prefixTypability",
-                "arguments": {
-                    "workspace": workspace,
-                    "file": file,
-                    "line": 3,
-                    "column": 0,
-                    "expectedRevision": 0,
-                },
-            }),
-        ),
-    );
+    let prefix = call_tool(30, "prefixTypability", prefix_at(0));
     assert_eq!(prefix["result"]["isError"], false, "{prefix}");
     let answer = &prefix["result"]["structuredContent"];
     assert_eq!(answer["verdict"], "possible", "{answer}");
     assert_eq!(answer["scope"]["revision"], 0);
-    let refused = exchange(
-        &mut input,
-        &mut output,
-        &modern(
-            31,
-            "tools/call",
-            serde_json::json!({
-                "name": "prefixTypability",
-                "arguments": {
-                    "workspace": workspace,
-                    "file": file,
-                    "line": 3,
-                    "column": 0,
-                    "expectedRevision": 7,
-                },
-            }),
-        ),
-    );
+    let refused = call_tool(31, "prefixTypability", prefix_at(7));
     assert_eq!(refused["result"]["isError"], true, "{refused}");
     assert!(
         refused.to_string().contains("compiler-invalidated"),
         "{refused}"
     );
-    let closed = exchange(
-        &mut input,
-        &mut output,
-        &modern(
-            4,
-            "tools/call",
-            serde_json::json!({
-                "name": "closeWorkspace",
-                "arguments": { "workspace": workspace },
-            }),
-        ),
+    let closed = call_tool(
+        4,
+        "closeWorkspace",
+        serde_json::json!({ "workspace": workspace }),
     );
     assert_eq!(
         closed["result"]["structuredContent"],
         serde_json::json!({ "closed": true })
     );
-    let stale = exchange(
-        &mut input,
-        &mut output,
-        &modern(
-            5,
-            "tools/call",
-            serde_json::json!({
-                "name": "diagnostics",
-                "arguments": { "workspace": workspace },
-            }),
-        ),
+    let stale = call_tool(
+        5,
+        "diagnostics",
+        serde_json::json!({ "workspace": workspace }),
     );
     assert_eq!(stale["result"]["isError"], true);
     assert!(
@@ -273,11 +224,89 @@ fn modern_stdio_uses_explicit_workspace_state_end_to_end() {
     let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().expect("parent"));
 }
 
-/// Every tool the server advertises can be called.
-///
-/// A list and an implementation that disagree is the failure mode a generated
-/// list is supposed to prevent, and generating it only guarantees the *names*
-/// match.
+fn required_arguments(
+    tool: &serde_json::Value,
+    name: &str,
+    file: &str,
+    after: &str,
+) -> serde_json::Map<String, serde_json::Value> {
+    let required: Vec<&str> = tool["inputSchema"]["required"]
+        .as_array()
+        .map(|keys| keys.iter().filter_map(|key| key.as_str()).collect())
+        .unwrap_or_default();
+    let mut arguments = serde_json::Map::new();
+    for key in required {
+        let value = match key {
+            "file" => serde_json::json!(file),
+            "line" => serde_json::json!(if name == "rename" { 1 } else { 2 }),
+            "column" => serde_json::json!(if name == "rename" { 8 } else { 10 }),
+            "code" => serde_json::json!("missing-effect"),
+            "new_name" => serde_json::json!("visitor"),
+            "source" => serde_json::json!(after),
+            "expectedRevision" => serde_json::json!(0),
+            "beforeLine" | "afterLine" => serde_json::json!(4),
+            "beforeColumn" | "afterColumn" => serde_json::json!(3),
+            other => panic!("a required argument this test does not know: {other}"),
+        };
+        arguments.insert(key.to_string(), value);
+    }
+    arguments
+}
+
+fn assert_unchanged_transition(
+    transition: &serde_json::Value,
+    file: &str,
+    before: &str,
+    after: &str,
+    declaration_offset: usize,
+) {
+    assert_eq!(transition["assessed"], true);
+    assert_eq!(transition["overall"], "noChange");
+    assert_eq!(transition["source_pair"]["file"], file);
+    assert_eq!(transition["source_pair"]["replacement"], after);
+    assert_eq!(transition["source_pair"]["base_revision"], 0);
+    assert_eq!(
+        transition["source_pair"]["before_offset"],
+        declaration_offset
+    );
+    assert_eq!(
+        transition["source_pair"]["after_offset"],
+        declaration_offset
+    );
+    let context = transition["source_pair"]["context"]
+        .as_array()
+        .expect("retained source context");
+    let original = context
+        .iter()
+        .find(|source| source["file"] == file)
+        .expect("original fixture in context");
+    assert_eq!(original["source"], before);
+    for side in ["before", "after"] {
+        assert_eq!(transition[side]["outcome"], "checked");
+        assert_eq!(transition[side]["inference_complete"], true);
+        assert_eq!(transition[side]["declaration"]["name"], "greeting");
+        assert_eq!(
+            transition[side]["declaration"]["callable"]["inferred"],
+            serde_json::json!(["io"])
+        );
+    }
+    let ground = transition["before"]["declaration"]["ground"]
+        .as_array()
+        .expect("inferred ground authority");
+    assert_eq!(ground.len(), 1);
+    assert_eq!(ground[0]["effect"], "io");
+    assert_eq!(
+        transition["before"]["declaration"]["ground"],
+        transition["after"]["declaration"]["ground"]
+    );
+    for axis in ["exercise", "ceiling", "behavior"] {
+        assert_eq!(transition[axis]["complete"], true);
+        assert_eq!(transition[axis]["added"], serde_json::json!([]));
+        assert_eq!(transition[axis]["removed"], serde_json::json!([]));
+    }
+}
+
+/// Generating the list only guarantees the names match.
 #[test]
 fn every_advertised_tool_can_be_called() {
     let listing = speak(&[
@@ -321,27 +350,7 @@ fn every_advertised_tool_can_be_called() {
         if name == "open" || name == "edit" {
             continue; // already done, and `edit` would replace the program
         }
-        // Fill in whatever the schema says is required.
-        let required: Vec<&str> = tool["inputSchema"]["required"]
-            .as_array()
-            .map(|r| r.iter().filter_map(|v| v.as_str()).collect())
-            .unwrap_or_default();
-        let mut arguments = serde_json::Map::new();
-        for key in required {
-            let value = match key {
-                "file" => serde_json::json!(file),
-                "line" => serde_json::json!(if name == "rename" { 1 } else { 2 }),
-                "column" => serde_json::json!(if name == "rename" { 8 } else { 10 }),
-                "code" => serde_json::json!("missing-effect"),
-                "new_name" => serde_json::json!("visitor"),
-                "source" => serde_json::json!(after),
-                "expectedRevision" => serde_json::json!(0),
-                "beforeLine" | "afterLine" => serde_json::json!(4),
-                "beforeColumn" | "afterColumn" => serde_json::json!(3),
-                other => panic!("a required argument this test does not know: {other}"),
-            };
-            arguments.insert(key.to_string(), value);
-        }
+        let arguments = required_arguments(tool, &name, &file, &after);
         session.push(call(id, &name, serde_json::Value::Object(arguments)));
         names.push((id, name));
         id += 1;
@@ -369,50 +378,7 @@ fn every_advertised_tool_can_be_called() {
         }
         if name == "authorityTransition" {
             let transition = &reply["result"]["structuredContent"];
-            assert_eq!(transition["assessed"], true);
-            assert_eq!(transition["overall"], "noChange");
-            assert_eq!(transition["source_pair"]["file"], file);
-            assert_eq!(transition["source_pair"]["replacement"], after);
-            assert_eq!(transition["source_pair"]["base_revision"], 0);
-            assert_eq!(
-                transition["source_pair"]["before_offset"],
-                declaration_offset
-            );
-            assert_eq!(
-                transition["source_pair"]["after_offset"],
-                declaration_offset
-            );
-            let context = transition["source_pair"]["context"]
-                .as_array()
-                .expect("retained source context");
-            let original = context
-                .iter()
-                .find(|source| source["file"] == file)
-                .expect("original fixture in context");
-            assert_eq!(original["source"], before);
-            for side in ["before", "after"] {
-                assert_eq!(transition[side]["outcome"], "checked");
-                assert_eq!(transition[side]["inference_complete"], true);
-                assert_eq!(transition[side]["declaration"]["name"], "greeting");
-                assert_eq!(
-                    transition[side]["declaration"]["callable"]["inferred"],
-                    serde_json::json!(["io"])
-                );
-            }
-            let ground = transition["before"]["declaration"]["ground"]
-                .as_array()
-                .expect("inferred ground authority");
-            assert_eq!(ground.len(), 1);
-            assert_eq!(ground[0]["effect"], "io");
-            assert_eq!(
-                transition["before"]["declaration"]["ground"],
-                transition["after"]["declaration"]["ground"]
-            );
-            for axis in ["exercise", "ceiling", "behavior"] {
-                assert_eq!(transition[axis]["complete"], true);
-                assert_eq!(transition[axis]["added"], serde_json::json!([]));
-                assert_eq!(transition[axis]["removed"], serde_json::json!([]));
-            }
+            assert_unchanged_transition(transition, &file, &before, &after, declaration_offset);
         }
     }
     assert_eq!(
@@ -422,8 +388,6 @@ fn every_advertised_tool_can_be_called() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// An agent gets the shapes wrong, because it is guessing from a schema it has
-/// only just read. Every wrong guess has to be an answer.
 #[test]
 fn a_tool_called_wrongly_answers_rather_than_dying() {
     let file = program("called-wrongly");
@@ -431,27 +395,20 @@ fn a_tool_called_wrongly_answers_rather_than_dying() {
         initialize(1),
         initialized(),
         rpc(2, "ping", serde_json::json!({})),
-        // A tool that does not exist.
         call(3, "nonsense", serde_json::json!({})),
-        // The right tool with no arguments.
         call(4, "typeAt", serde_json::json!({})),
-        // Arguments of the wrong type.
         call(
             5,
             "typeAt",
             serde_json::json!({ "file": 3, "line": "x", "column": [] }),
         ),
-        // A negative position, which the schema says cannot happen.
         call(
             6,
             "typeAt",
             serde_json::json!({ "file": file, "line": -1, "column": -1 }),
         ),
-        // A tool call with no name at all.
         rpc(7, "tools/call", serde_json::json!({ "arguments": {} })),
-        // A method the server does not have.
         rpc(8, "resources/list", serde_json::json!({})),
-        // Asking about a file nothing opened.
         call(
             9,
             "diagnostics",
@@ -485,8 +442,6 @@ fn a_tool_called_wrongly_answers_rather_than_dying() {
     let _ = std::fs::remove_dir_all(std::path::Path::new(&file).parent().expect("parent"));
 }
 
-/// A model can be steered by what it reads, so a path outside the root is
-/// refused, and `format` never sees it.
 #[test]
 fn a_path_outside_the_root_is_refused_not_read() {
     let file = program("outside");
@@ -568,7 +523,6 @@ fn a_path_outside_the_root_is_refused_not_read() {
     assert!(!text.contains("DEADBEEF"), "{text}");
 }
 
-/// A line that is not JSON is one client's mistake, not the end of the session.
 #[test]
 fn a_malformed_line_is_a_parse_error_and_not_the_end() {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

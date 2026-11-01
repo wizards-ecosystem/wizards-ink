@@ -1,18 +1,10 @@
 //! `wzi merge`: the git merge driver, driven the way git drives it.
-//!
-//! `merge.rs` has tests for the decision; this has tests for the *driver*,
-//! which is the part with consequences. Git hands it four paths, reads the exit
-//! status, and then leaves on disk whatever the driver wrote, so a driver that
-//! exits wrong, or declines without writing anything, hands back a
-//! clean-looking file with one branch's work missing from it. That failure is
-//! silent, and it is the one this file is here to stop.
 
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
 const PURE: &str = "fn work(n: Int) -> Int {\n    n + 1\n}\n";
 
-/// A scratch directory holding the three sides git would pass.
 struct Sides {
     dir: PathBuf,
     base: PathBuf,
@@ -38,8 +30,7 @@ impl Sides {
         }
     }
 
-    /// Exactly what git runs: `wzi merge %O %A %B` with the result written back
-    /// over `%A`.
+    // Exactly what git runs: `wzi merge %O %A %B`, with the result written back over `%A`.
     fn run(&self) -> Output {
         wzi(&[
             "merge",
@@ -75,9 +66,6 @@ fn wzi_without_git(args: &[&str]) -> Output {
         .expect("the toolchain runs")
 }
 
-/// Two sides that added different effects to the same clause is the case this
-/// driver exists for: the union is the answer, and neither side has to
-/// resolve it by hand.
 #[test]
 fn two_sides_that_differ_only_in_effects_are_merged() {
     let sides = Sides::new(
@@ -94,8 +82,7 @@ fn two_sides_that_differ_only_in_effects_are_merged() {
     );
     let merged = sides.ours_now();
     assert!(merged.contains("uses fs.read, io"), "{merged}");
-    // And what it wrote is canonical, so `wzi fmt` will not churn it and the
-    // next merge sees the same bytes on both sides.
+    // Canonical, so `wzi fmt` will not churn it and the next merge sees the same bytes on both sides.
     assert_eq!(
         wizc::fmt::format(&merged).expect("the result formats"),
         merged,
@@ -124,7 +111,6 @@ fn different_public_headroom_is_left_for_a_human() {
     );
 }
 
-/// Identical sides are a merge, whatever else is in them.
 #[test]
 fn identical_sides_need_no_thought() {
     let sides = Sides::new("identical", PURE, PURE, PURE);
@@ -132,11 +118,7 @@ fn identical_sides_need_no_thought() {
     assert_eq!(sides.ours_now(), PURE);
 }
 
-/// Declining is not the same as doing nothing.
-///
-/// Git marks the path unmerged and leaves whatever is on disk, so a driver that
-/// refuses without writing hands back the pre-merge file, which looks clean and
-/// is missing the other branch's work.
+/// Git leaves whatever is on disk, so a driver that writes nothing hands back a clean-looking file.
 #[test]
 fn declining_still_leaves_something_on_disk() {
     let sides = Sides::new(
@@ -152,8 +134,6 @@ fn declining_still_leaves_something_on_disk() {
     );
     let left = sides.ours_now();
     assert!(!left.is_empty(), "it wrote nothing at all");
-    // Both sides' work is reachable: either as conflict markers, or as whatever
-    // `git merge-file` produced.
     assert!(
         left.contains("100") && left.contains("- 7"),
         "one side's work is gone:\n{left}"
@@ -178,7 +158,6 @@ fn ordinary_nonconflicting_changes_fall_back_without_touching_the_target_in_plac
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    // A resolved file is a success whatever route resolved it.
     assert!(
         output.stderr.is_empty(),
         "a clean merge said something was wrong: {}",
@@ -226,8 +205,6 @@ fn a_missing_git_fallback_still_publishes_both_sides() {
     );
 }
 
-/// A side the lexer cannot read is a conflict, not a crash, and the file is
-/// still left with both sides in it.
 #[test]
 fn a_side_that_does_not_lex_is_a_conflict() {
     let sides = Sides::new(
@@ -302,7 +279,6 @@ fn an_explicit_merge_output_link_is_never_followed() {
     );
 }
 
-/// `%A` is where git expects the answer, and a fourth argument overrides it.
 #[test]
 fn the_result_goes_where_it_was_asked_to_go() {
     let sides = Sides::new(
@@ -325,15 +301,12 @@ fn the_result_goes_where_it_was_asked_to_go() {
             .expect("the named file")
             .contains("uses fs.read, io")
     );
-    // And `ours` was left exactly as it was.
     assert!(
         !sides.ours_now().contains("fs.read, io"),
         "it wrote over `ours` as well"
     );
 }
 
-/// A path that is not there is a message and an exit status, not a panic:
-/// during a merge, of all times.
 #[test]
 fn a_missing_side_is_reported() {
     let output = wzi(&["merge", "no-base.wzi", "no-ours.wzi", "no-theirs.wzi"]);
@@ -343,9 +316,6 @@ fn a_missing_side_is_reported() {
     assert!(said.contains("no-base.wzi"), "it did not say which: {said}");
 }
 
-/// The driver is idempotent: merging its own output with either side again
-/// changes nothing. A merge driver that is not is one that fights the next
-/// merge.
 #[test]
 fn merging_the_result_again_changes_nothing() {
     let ours = "fn work(n: Int) -> Int uses io {\n    n + 1\n}\n";

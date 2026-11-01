@@ -1,8 +1,4 @@
 //! The CLI, driven the way a person drives it.
-//!
-//! Every command takes a file, a project directory, or nothing at all, and
-//! the three used to disagree: a `wzi new` project could not be checked, run
-//! or tested, and nothing here noticed because nothing here existed.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -51,7 +47,6 @@ fn assert_no_build_stage(path: &Path) {
     }));
 }
 
-/// A scaffolded project, made the way `wzi new` makes one.
 fn project(name: &str) -> PathBuf {
     let root = std::env::temp_dir().join(format!("wizzy-cli-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -83,15 +78,15 @@ fn authority_transition_uses_one_based_declaration_coordinates_without_writing_s
         "--after-column",
         "8",
     ];
-    let result = wzi(&root, &args);
-    assert!(result.status.success(), "{}", out(&result));
-    assert!(out(&result).contains("Assessment: NoChange"));
-    assert!(out(&result).contains("public authority-bound compatibility: Compatible"));
+    let output = wzi(&root, &args);
+    assert!(output.status.success(), "{}", out(&output));
+    assert!(out(&output).contains("Assessment: NoChange"));
+    assert!(out(&output).contains("public authority-bound compatibility: Compatible"));
     let mut json_args = args.to_vec();
     json_args.push("--json");
-    let result = wzi(&root, &json_args);
-    assert!(result.status.success(), "{}", out(&result));
-    let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    let output = wzi(&root, &json_args);
+    assert!(output.status.success(), "{}", out(&output));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(value["overall"], "noChange");
     assert_eq!(value["source_pair"]["replacement"], after);
     assert_eq!(
@@ -171,14 +166,14 @@ fn authority_transition_distinguishes_growth_decrease_and_widening() {
             "--after-column",
             "8",
         ];
-        let result = wzi(&root, &args);
-        assert!(result.status.success(), "{}", out(&result));
-        assert!(out(&result).contains(text), "{}", out(&result));
+        let output = wzi(&root, &args);
+        assert!(output.status.success(), "{}", out(&output));
+        assert!(out(&output).contains(text), "{}", out(&output));
         let mut json_args = args.to_vec();
         json_args.push("--json");
-        let result = wzi(&root, &json_args);
-        assert!(result.status.success(), "{}", out(&result));
-        let value: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        let output = wzi(&root, &json_args);
+        assert!(output.status.success(), "{}", out(&output));
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(value["assessed"], true);
         assert_eq!(value["overall"], overall);
         assert_eq!(value["public_compatibility"], compatibility);
@@ -546,8 +541,7 @@ fn an_entry_error_is_host_stderr_not_a_guest_exit() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// The predictability study's answer keys are what `wzi run` prints: exit
-/// status, stdout and stderr, byte for byte.
+/// The predictability study's answer keys are what `wzi run` prints, byte for byte.
 #[test]
 fn every_predictability_snippet_runs_as_its_answer_key_says() {
     let study = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/predictability");
@@ -556,7 +550,7 @@ fn every_predictability_snippet_runs_as_its_answer_key_says() {
         let mut stems: Vec<String> = std::fs::read_dir(dir)
             .expect("study directory")
             .map(|entry| entry.expect("entry").path())
-            .filter(|path| path.extension().is_some_and(|e| e == extension))
+            .filter(|path| path.extension().is_some_and(|found| found == extension))
             .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
             .collect();
         stems.sort();
@@ -680,9 +674,6 @@ fn a_missing_file_is_a_message_and_not_a_stack_trace() {
 
 #[test]
 fn fix_applies_a_syntax_fix_before_running_the_program() {
-    // `fix` used to skip any file that did not parse, which is precisely the
-    // file whose fixes are certain: the parser had already written the edit
-    // and printed it, and nothing ever applied it.
     let root = project("fixable");
     let main = root.join("src/main.wzi");
     std::fs::write(
@@ -769,8 +760,7 @@ fn fix_removes_an_alias_that_repeats_the_last_segment_and_keeps_a_rename() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// A bare import binds the module's name, so the canonical module rename
-/// carries the binding and its uses with it.
+/// A bare import binds the module's name, so the rename carries the binding and its uses.
 #[test]
 fn fix_renames_a_module_with_its_implicit_import_binding() {
     let root = project("fix-import-before-names");
@@ -1002,11 +992,6 @@ fn format_rejects_a_directory_without_sources() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// A caller that asked for JSON gets JSON when the tool fails.
-///
-/// It used to get prose on stderr and an empty stdout, so the only way to learn
-/// anything from a failed run was to parse English, which is the one thing the
-/// JSON twin exists to prevent ([docs/design/tooling.md] rule 1).
 #[test]
 fn a_failure_is_reported_in_the_format_that_was_asked_for() {
     let root = project("failure");
@@ -1038,8 +1023,6 @@ fn a_failure_is_reported_in_the_format_that_was_asked_for() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// SARIF has a place for a run that did not happen. A CI consumer that gets
-/// prose instead cannot tell this apart from a clean run.
 #[test]
 fn a_failure_is_a_sarif_run_that_did_not_succeed() {
     let root = project("sarif-failure");
@@ -1057,7 +1040,6 @@ fn a_failure_is_a_sarif_run_that_did_not_succeed() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// Human output is unchanged: prose on stderr, nothing on stdout.
 #[test]
 fn a_failure_without_a_format_flag_is_still_prose_on_stderr() {
     let root = project("failure-human");
@@ -1072,12 +1054,7 @@ fn a_failure_without_a_format_flag_is_still_prose_on_stderr() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// `wzi new ""` scaffolded into the working directory and overwrote whatever
-/// `src/main.wzi` was already there, with exit 0 and no prompt.
-///
-/// `PathBuf::from("")` does not exist, so the "already exists" guard passed,
-/// and `root.join("src")` was just `src`. The other spellings are the same
-/// hole: a name that is not an identifier is not a project name.
+/// `PathBuf::from("")` passes an existence guard and `root.join("src")` is then just `src`.
 #[test]
 fn a_project_name_that_is_not_a_name_is_refused_before_anything_is_written() {
     let root = std::env::temp_dir().join(format!("wizzy-cli-{}-newname", std::process::id()));
@@ -1121,11 +1098,6 @@ fn a_project_name_that_is_not_a_name_is_refused_before_anything_is_written() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// `--format` names what the caller asked for, and `--json` names the twin.
-///
-/// `--format` had a default of `human`, which made a written `--format human`
-/// indistinguishable from an absent one, so `--json --format human` gave JSON,
-/// the opposite of what the comment beside it claimed.
 #[test]
 fn an_explicit_format_wins_over_the_json_twin() {
     let root = project("format");
@@ -1151,10 +1123,7 @@ fn an_explicit_format_wins_over_the_json_twin() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// A path is a URI, and a URI has more reserved characters than the space.
-///
-/// Only spaces were encoded, so a directory named `#hash` truncated the URI at
-/// a fragment and any conformant reader saw a different file.
+/// A directory named `#hash` must not truncate the URI at a fragment.
 #[test]
 fn a_sarif_uri_encodes_every_reserved_character() {
     let root = project("sarif-uri");
@@ -1178,22 +1147,13 @@ fn a_sarif_uri_encodes_every_reserved_character() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// `--allow` and `--deny-all` are the only security surface the CLI has, and
-/// they are tested here rather than only in the library because the failure
-/// mode that matters is a flag parsed and not applied, which every
-/// library-level test would still pass.
-///
-/// The check is exhaustive rather than best-effort: `main` takes no parameters,
-/// so nothing it can reach is outside the effects the compiler proved
-/// ([docs/design/authority.md]). Refusal therefore happens before the program
-/// starts, not when it first tries something.
+/// Tested on the binary because the failure that matters is a flag parsed and not applied.
 #[test]
 fn a_program_cannot_do_what_it_was_not_allowed() {
     let root = project("authority");
     let main = root.join("src/main.wzi");
     std::fs::write(&main, "fn main() uses io {\n    print(\"touched\")\n}\n").expect("write");
 
-    // Granted, by name and by namespace.
     for grant in [vec!["--allow", "io"], vec![]] {
         let mut args = vec!["run"];
         args.extend(grant.iter().copied());
@@ -1202,7 +1162,6 @@ fn a_program_cannot_do_what_it_was_not_allowed() {
         assert!(out(&output).contains("touched"), "{}", out(&output));
     }
 
-    // Refused, and refused *before* it ran: nothing was printed.
     for deny in [vec!["--deny-all"], vec!["--allow", "fs"]] {
         let mut args = vec!["run"];
         args.extend(deny.iter().copied());
@@ -1217,21 +1176,16 @@ fn a_program_cannot_do_what_it_was_not_allowed() {
         assert!(out(&output).contains("io"), "{}", out(&output));
     }
 
-    // A grant that names nothing is a mistake worth stopping for, not a grant
-    // of nothing.
     let output = wzi(&root, &["run", "--allow", "nonsense"]);
     assert_eq!(output.status.code(), Some(1), "{}", out(&output));
     assert!(out(&output).contains("nonsense"), "{}", out(&output));
 
-    // A program that declares nothing runs under `--deny-all`, because there is
-    // nothing to deny.
     std::fs::write(&main, "fn main() {\n    let _ = 1 + 1\n}\n").expect("write");
     let output = wzi(&root, &["run", "--deny-all"]);
     assert!(output.status.success(), "{}", out(&output));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// `wzi test` takes the flags `run` takes and checks them before any test starts.
 #[test]
 fn a_test_block_cannot_do_what_it_was_not_allowed() {
     let root = project("test-authority");
@@ -1274,8 +1228,8 @@ fn a_test_block_cannot_do_what_it_was_not_allowed() {
 
     let output = wzi(&root, &["test", "--deny-all", "--json"]);
     assert_eq!(output.status.code(), Some(1), "{}", out(&output));
-    let answer: serde_json::Value =
-        serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{e}: {}", out(&output)));
+    let answer: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{error}: {}", out(&output)));
     assert_eq!(answer["error"]["code"], "authority-withheld", "{answer}");
 
     let output = wzi(&root, &["test", "--allow", "nonsense"]);
@@ -1367,15 +1321,13 @@ fn an_empty_capability_report_claims_no_authority_not_purity() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// `wzi explain` answers for every code it lists, and says so honestly for one
-/// it does not have.
 #[test]
 fn explain_answers_for_everything_it_lists() {
     let root = project("explain");
     let listed = wzi(&root, &["explain", "--list", "--json"]);
     assert!(listed.status.success(), "{}", out(&listed));
     let codes: Vec<String> = serde_json::from_slice::<Vec<String>>(&listed.stdout)
-        .unwrap_or_else(|e| panic!("a JSON list of codes: {e}\n{}", out(&listed)));
+        .unwrap_or_else(|error| panic!("a JSON list of codes: {error}\n{}", out(&listed)));
     assert!(codes.len() > 10, "only {} codes", codes.len());
 
     for code in &codes {
@@ -1388,21 +1340,13 @@ fn explain_answers_for_everything_it_lists() {
         );
     }
 
-    // And a code with no long form says which, rather than inventing one.
     let output = wzi(&root, &["explain", "no-such-code"]);
     assert_eq!(output.status.code(), Some(1));
     assert!(out(&output).contains("--list"), "{}", out(&output));
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// A fix-it that is not machine-applicable is left alone, and leaving it does
-/// not count as a failure.
-///
-/// `fix` writes a patch unformatted when the patch does not parse yet, because
-/// the next round is what repairs it. Guarding that fallback against a fix-it
-/// that *breaks* a file has to distinguish "still broken" from "broken by
-/// this": `n++` carries a `MaybeIncorrect` fix-it, so `fix` correctly declines
-/// to apply it and correctly leaves a file `wzi fmt` still refuses.
+/// `n++` carries a `MaybeIncorrect` fix-it, so `fix` declines it and the file still fails `wzi fmt`.
 #[test]
 fn fix_leaves_a_maybe_incorrect_fixit_and_still_succeeds() {
     let root = project("maybe");
@@ -1415,20 +1359,12 @@ fn fix_leaves_a_maybe_incorrect_fixit_and_still_succeeds() {
     let output = wzi(&root, &["fix"]);
     assert!(output.status.success(), "{}", out(&output));
     let fixed = std::fs::read_to_string(&main).expect("read");
-    // The certain punctuation fix was applied; the guess was not.
     assert!(!fixed.contains("0;"), "{fixed}");
     assert!(fixed.contains("n++"), "{fixed}");
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// `--json` answers in JSON even when the program does not check.
-///
-/// A caller that asked for JSON and got prose has to parse prose to learn
-/// anything, which is the one thing the twin exists to prevent
-/// (docs/design/tooling.md rule 1). Four commands broke it: `effects` printed
-/// the rendered diagnostics to stdout and then the JSON after them, so the
-/// stream parsed as neither, and `test`, `doc` and `explain-memory` printed
-/// prose and no JSON at all.
+/// [docs/design/tooling.md] rule 1: `effects`, `test`, `doc` and `explain-memory` answer in JSON.
 #[test]
 fn every_json_command_answers_in_json_on_a_broken_program() {
     let root = project("jsonshape");
@@ -1455,7 +1391,6 @@ fn every_json_command_answers_in_json_on_a_broken_program() {
         serde_json::from_str::<serde_json::Value>(&stdout).unwrap_or_else(|error| {
             panic!("`{command} --json` did not emit JSON: {error}\n{stdout}")
         });
-        // And the prose did not leak out alongside it.
         assert!(
             !stdout.contains("error["),
             "`{command} --json` mixed rendered diagnostics into its stdout:\n{stdout}"
@@ -1464,13 +1399,6 @@ fn every_json_command_answers_in_json_on_a_broken_program() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// What a test printed belongs with that test.
-///
-/// Every test used to write to one shared stream, so everything printed
-/// arrived in a single block before any result line, with nothing to say which
-/// test wrote which line, and the results were grouped passes-then-failures,
-/// so the two orders did not even match. Output is captured per test now:
-/// results in source order, and a failure carries what its own test printed.
 #[test]
 fn a_failing_test_carries_its_own_output() {
     let root = project("testoutput");
@@ -1487,7 +1415,6 @@ fn a_failing_test_carries_its_own_output() {
     assert!(!output.status.success(), "{}", out(&output));
     let text = out(&output);
 
-    // Source order, not grouped by outcome.
     let at = |needle: &str| {
         text.find(needle)
             .unwrap_or_else(|| panic!("no {needle:?} in\n{text}"))
@@ -1495,7 +1422,6 @@ fn a_failing_test_carries_its_own_output() {
     assert!(at("test one ... ok") < at("test two ... FAILED"));
     assert!(at("test two ... FAILED") < at("test three ... ok"));
 
-    // The failure carries its own output and nobody else's.
     let section = &text[at("---- two ----")..];
     assert!(section.contains("from two"), "{text}");
     assert!(section.contains("assertion failed: 41 == 42"), "{text}");
@@ -1508,12 +1434,10 @@ fn a_failing_test_carries_its_own_output() {
         "a passing test's output leaked:\n{text}"
     );
 
-    // `--nocapture` is for wanting it anyway.
     let loud = out(&wzi(&root, &["test", "--nocapture"]));
     assert!(loud.contains("from one"), "{loud}");
     assert!(loud.contains("from three"), "{loud}");
 
-    // And the JSON twin is one document carrying both halves per test.
     let json = wzi(&root, &["test", "--json"]);
     let parsed: serde_json::Value =
         serde_json::from_slice(&json.stdout).expect("one JSON document");
@@ -1521,7 +1445,7 @@ fn a_failing_test_carries_its_own_output() {
     let tests = parsed.as_array().expect("an array of tests");
     let two = tests
         .iter()
-        .find(|t| t["test"] == "two")
+        .find(|test| test["test"] == "two")
         .expect("the failing test is in the results");
     assert_eq!(two["passed"], false);
     assert_eq!(
@@ -1532,9 +1456,6 @@ fn a_failing_test_carries_its_own_output() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// `--filter` selects by name, and a filter nothing matches is a failure
-/// rather than a clean run of no tests: the one answer a test command must
-/// never give.
 #[test]
 fn a_filter_selects_tests_by_name() {
     let root = project("filter");
@@ -1577,7 +1498,6 @@ fn a_filter_selects_tests_by_name() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// `--help` is the fact; the site page is prose that drifts.
 #[test]
 fn the_published_cli_reference_lists_exactly_the_commands_that_exist() {
     let help = Command::new(env!("CARGO_BIN_EXE_wzi"))
@@ -1608,9 +1528,6 @@ fn the_published_cli_reference_lists_exactly_the_commands_that_exist() {
     );
 }
 
-/// A summary a hole left unknown is a lower bound. Rendering it as
-/// `authority-free` would present the bound as a proof, and a manifest built
-/// on it must say it may understate.
 #[test]
 fn an_incomplete_summary_is_never_rendered_authority_free() {
     let root = project("incomplete-summary");
@@ -1727,8 +1644,6 @@ fn effects_distinguishes_inferred_authority_from_public_ceilings() {
     let _ = std::fs::remove_dir_all(root.parent().unwrap());
 }
 
-/// The JSON twin of `wzi capabilities` carries the incompleteness reason as
-/// data and fails the same way the human rendering does.
 #[test]
 fn an_incomplete_manifest_answers_in_json_and_fails() {
     let root = project("incomplete-manifest-json");
@@ -1752,7 +1667,6 @@ fn an_incomplete_manifest_answers_in_json_and_fails() {
     let _ = std::fs::remove_dir_all(root.parent().expect("parent"));
 }
 
-/// Constants and `inout` slots carry their rows into every authority report.
 #[test]
 fn constant_callables_and_inout_slots_report_their_rows() {
     const CONSTANTS: &str = include_str!(

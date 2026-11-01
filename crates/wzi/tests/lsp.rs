@@ -1,11 +1,4 @@
 //! The language server, driven the way an editor drives it.
-//!
-//! `wzi lsp`, `wzi serve` and `wzi mcp` are three of the five frontends the
-//! architecture promises ([docs/design/compiler-architecture.md]), and until
-//! this file existed none of them had a test. An editor sends a position for
-//! every keystroke and a cursor can sit anywhere, including places no program
-//! has: past the end of a line, inside a character, on a file the server has
-//! never seen. Each of those has crashed the server at least once.
 
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
@@ -14,7 +7,6 @@ const URI: &str = "file:///main.wzi";
 const TYPES_URI: &str = "file:///types.wzi";
 const PROGRAM: &str = "fn greet(name: String) uses io {\n    print(\"hello, {name}\")\n}\n\nfn main() uses io {\n    greet(\"world\")\n}\n";
 
-/// One conversation with the server, framed the way LSP frames it.
 fn talk(messages: &[serde_json::Value]) -> Output {
     let mut framed = Vec::new();
     for message in messages {
@@ -25,11 +17,7 @@ fn talk(messages: &[serde_json::Value]) -> Output {
     send(&framed)
 }
 
-/// The same, for input that is not well-framed.
-///
-/// Through a file rather than a pipe: a long conversation fills the server's
-/// stdout pipe, and a test that is busy writing is not reading, so both ends
-/// block on each other and nothing ever finishes.
+// Through a file: a long conversation fills the server's stdout pipe while the test is still writing.
 fn send(input: &[u8]) -> Output {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let path = std::env::temp_dir().join(format!(
@@ -50,23 +38,22 @@ fn send(input: &[u8]) -> Output {
     output
 }
 
-/// The bodies of the replies, in order.
 fn replies(output: &Output) -> Vec<serde_json::Value> {
     let text = String::from_utf8_lossy(&output.stdout).to_string();
-    let mut out = Vec::new();
+    let mut bodies = Vec::new();
     let mut rest = text.as_str();
-    while let Some(at) = rest.find("\r\n\r\n") {
-        let header = &rest[..at];
+    while let Some(header_end) = rest.find("\r\n\r\n") {
+        let header = &rest[..header_end];
         let len: usize = header
             .rsplit(' ')
             .next()
-            .and_then(|n| n.trim().parse().ok())
+            .and_then(|length| length.trim().parse().ok())
             .expect("a Content-Length");
-        let body = &rest[at + 4..at + 4 + len];
-        out.push(serde_json::from_str(body).expect("a JSON body"));
-        rest = &rest[at + 4 + len..];
+        let body = &rest[header_end + 4..header_end + 4 + len];
+        bodies.push(serde_json::from_str(body).expect("a JSON body"));
+        rest = &rest[header_end + 4 + len..];
     }
-    out
+    bodies
 }
 
 fn open(uri: &str, text: &str) -> serde_json::Value {
@@ -183,8 +170,6 @@ fn the_server_answers_every_request_it_is_given() {
         .collect();
     assert_eq!(answered, vec![1, 2, 3, 4, 5, 6, 7], "{answered:?}");
 
-    // And it published diagnostics for the document, which is the one thing an
-    // editor does not have to ask for.
     let published = replies(&output)
         .iter()
         .filter(|reply| reply["method"] == "textDocument/publishDiagnostics")
@@ -220,18 +205,11 @@ fn initialize_accepts_vendor_completion_kinds() {
     );
 }
 
-/// A cursor can sit anywhere, and an editor moves it on every keystroke.
-///
-/// Past the end of a line, past the end of the file, inside a character, on a
-/// file the server has never opened: each of these has crashed the server at
-/// least once, and none of them is a mistake the user made.
 #[test]
 fn no_position_crashes_the_server() {
     // Astral characters, so a UTF-16 column and a character column disagree.
     let text = "fn main() uses io {\n    let s = \"\u{1f600}\u{1f600}\u{4e2d}\"\n    print(s)\n}\n";
-    // Every column of the line with the astral characters in it, and the
-    // corners of everything else. Every request reads the same checked query
-    // snapshot, so the sweep also guards repeated positional access.
+    // Every column of the astral line and the corners of everything else, on one checked query snapshot.
     let mut sweep: Vec<(&str, &str, u32, u32)> = (0..44u32)
         .map(|character| ("textDocument/hover", URI, 1, character))
         .collect();
@@ -244,10 +222,8 @@ fn no_position_crashes_the_server() {
             sweep.push((method, URI, line, character));
         }
     }
-    // A file nobody opened.
     sweep.push(("textDocument/hover", "file:///never-opened.wzi", 0, 0));
-    // A burst larger than the server's 64-frame queue is refused as overload
-    // by design, so each session stays well inside it.
+    // The server's 64-frame queue refuses a larger burst as overload, so each session stays inside it.
     for batch in sweep.chunks(32) {
         let mut messages = vec![
             request(1, "initialize", serde_json::json!({})),
@@ -283,13 +259,10 @@ fn no_position_crashes_the_server() {
     }
 }
 
-/// LSP counts columns in UTF-16 code units, and the server says so in its
-/// `initialize` reply. An astral character is two of them and one of
-/// everything else, so a file with one is where the three counts diverge.
+/// An astral character is two UTF-16 units and one of everything else, so the three counts diverge.
 #[test]
 fn a_column_is_a_utf16_code_unit() {
-    // `wrong` starts after two astral emoji: 8 characters, 10 UTF-16 units,
-    // 16 bytes.
+    // `wrong` starts after two astral emoji: 8 characters, 10 UTF-16 units, 16 bytes.
     let text = "fn main() {\n    let x = \"\u{1f600}\u{1f600}\" + wrong\n}\n";
     let output = talk(&[
         request(1, "initialize", serde_json::json!({})),
@@ -312,16 +285,13 @@ fn a_column_is_a_utf16_code_unit() {
         .iter()
         .find(|reply| reply["method"] == "textDocument/publishDiagnostics")
         .expect("diagnostics");
-    // By code rather than by position in the list: which diagnostics a program
-    // draws is not this test's subject, and indexing made it one.
     let first = published["params"]["diagnostics"]
         .as_array()
         .expect("a list")
         .iter()
-        .find(|d| d["code"] == "no-string-plus")
+        .find(|diagnostic| diagnostic["code"] == "no-string-plus")
         .unwrap_or_else(|| panic!("no `no-string-plus`: {published}"));
-    // Everything before the `"` is ASCII, so the start is 12 in all three
-    // counts and says nothing. The end is where they diverge: the diagnostic
+    // The start is 12 in all three counts; the end diverges: the diagnostic
     // covers `"😀😀" + wrong`, which ends 24 characters, 26
     // UTF-16 units and 32 bytes into the line.
     assert_eq!(first["range"]["start"]["line"], 1, "{first}");
@@ -332,7 +302,6 @@ fn a_column_is_a_utf16_code_unit() {
     );
 }
 
-/// Editing replaces the buffer, and the diagnostics follow it.
 #[test]
 fn an_edit_is_rechecked() {
     let broken = "fn main() {\n    let x: Int = \"s\"\n}\n";
@@ -379,8 +348,6 @@ fn an_edit_is_rechecked() {
     );
 }
 
-/// Framing a client got wrong is the client's mistake to hear about, not the
-/// server's to die of.
 #[test]
 fn malformed_framing_is_answered_rather_than_fatal() {
     for (what, input) in [
@@ -409,8 +376,7 @@ fn malformed_framing_is_answered_rather_than_fatal() {
     }
 }
 
-/// A method the server does not implement is a reply, not a silence: a client
-/// waiting on an id it never gets back hangs.
+/// A client waiting on an id it never gets back hangs.
 #[test]
 fn an_unknown_request_still_gets_a_reply() {
     let output = talk(&[
@@ -425,6 +391,29 @@ fn an_unknown_request_still_gets_a_reply() {
         .filter_map(|reply| reply.get("id").and_then(serde_json::Value::as_u64))
         .collect();
     assert!(answered.contains(&2), "no reply to an unknown method");
+}
+
+fn assert_map_duality_details(all: &[serde_json::Value]) {
+    let map_items = all
+        .iter()
+        .find(|reply| reply["id"] == 8)
+        .expect("map completion")["result"]["items"]
+        .as_array()
+        .expect("completion items");
+    let touch_details: Vec<_> = map_items
+        .iter()
+        .filter(|item| item["label"] == "touch")
+        .filter_map(|item| item["detail"].as_str())
+        .collect();
+    assert_eq!(touch_details.len(), 2, "{touch_details:?}");
+    assert!(
+        touch_details.contains(&"fn(Option<List<Int>>) -> Int"),
+        "{touch_details:?}"
+    );
+    assert!(
+        touch_details.contains(&"fn(List<Int>, Int) -> Int"),
+        "{touch_details:?}"
+    );
 }
 
 #[test]
@@ -454,67 +443,26 @@ fn completion_preserves_leading_dot_and_optional_receiver_laws() {
     let local_constructor = after("User.");
     let imported_constructor = after("ImportedUser.");
     let qualified_constructor = after("types.RemoteUser.");
+    let completion = |id, cursor: (u32, u32)| {
+        request(id, "textDocument/completion", at(URI, cursor.0, cursor.1))
+    };
     let output = talk(&[
         request(1, "initialize", serde_json::json!({})),
         initialized(),
         open(TYPES_URI, types),
         open(URI, text),
-        request(2, "textDocument/completion", at(URI, leading.0, leading.1)),
-        request(
-            3,
-            "textDocument/completion",
-            at(URI, optional_prefix.0, optional_prefix.1),
-        ),
-        request(
-            4,
-            "textDocument/completion",
-            at(URI, prelude_enum.0, prelude_enum.1),
-        ),
-        request(
-            5,
-            "textDocument/completion",
-            at(URI, self_named_enum.0, self_named_enum.1),
-        ),
-        request(
-            6,
-            "textDocument/completion",
-            at(URI, empty_members.0, empty_members.1),
-        ),
-        request(
-            7,
-            "textDocument/completion",
-            at(URI, marker_union.0, marker_union.1),
-        ),
-        request(
-            8,
-            "textDocument/completion",
-            at(URI, map_duality.0, map_duality.1),
-        ),
-        request(
-            9,
-            "textDocument/completion",
-            at(URI, nested_field.0, nested_field.1),
-        ),
-        request(
-            10,
-            "textDocument/completion",
-            at(URI, nested_index.0, nested_index.1),
-        ),
-        request(
-            11,
-            "textDocument/completion",
-            at(URI, local_constructor.0, local_constructor.1),
-        ),
-        request(
-            12,
-            "textDocument/completion",
-            at(URI, imported_constructor.0, imported_constructor.1),
-        ),
-        request(
-            13,
-            "textDocument/completion",
-            at(URI, qualified_constructor.0, qualified_constructor.1),
-        ),
+        completion(2, leading),
+        completion(3, optional_prefix),
+        completion(4, prelude_enum),
+        completion(5, self_named_enum),
+        completion(6, empty_members),
+        completion(7, marker_union),
+        completion(8, map_duality),
+        completion(9, nested_field),
+        completion(10, nested_index),
+        completion(11, local_constructor),
+        completion(12, imported_constructor),
+        completion(13, qualified_constructor),
         request(14, "shutdown", serde_json::json!({})),
         serde_json::json!({ "jsonrpc": "2.0", "method": "exit", "params": {} }),
     ]);
@@ -531,77 +479,29 @@ fn completion_preserves_leading_dot_and_optional_receiver_laws() {
             .collect()
     };
 
-    let multiline = labels(2);
-    assert!(multiline.contains(&"describe"), "{multiline:?}");
-    let optional = labels(3);
-    assert!(optional.contains(&"name"), "{optional:?}");
-    assert!(optional.contains(&"describe"), "{optional:?}");
-    assert!(!optional.contains(&"rename"), "{optional:?}");
-    let prelude_enum = labels(4);
-    assert!(prelude_enum.contains(&"None"), "{prelude_enum:?}");
-    assert!(prelude_enum.contains(&"Some"), "{prelude_enum:?}");
-    let self_named_enum = labels(5);
-    assert!(self_named_enum.contains(&"Desc"), "{self_named_enum:?}");
+    for (id, present, absent) in [
+        (2, &["describe"][..], &[][..]),
+        (3, &["name", "describe"], &["rename"]),
+        (4, &["None", "Some"], &[]),
+        (5, &["Desc"], &[]),
+        (7, &["Marker", "Other", "label"], &[]),
+        (9, &["push"], &["len"]),
+        (10, &["push"], &["len"]),
+        (11, &["constructor_kind"], &["name"]),
+        (12, &["remote_kind"], &["name"]),
+        (13, &["remote_kind"], &["name"]),
+    ] {
+        let found = labels(id);
+        for label in present {
+            assert!(found.contains(label), "{id} lacks {label}: {found:?}");
+        }
+        for label in absent {
+            assert!(!found.contains(label), "{id} has {label}: {found:?}");
+        }
+    }
     let empty_members = labels(6);
     assert!(empty_members.is_empty(), "{empty_members:?}");
-    assert!(!empty_members.contains(&"same"), "{empty_members:?}");
-    let marker_union = labels(7);
-    assert!(marker_union.contains(&"Marker"), "{marker_union:?}");
-    assert!(marker_union.contains(&"Other"), "{marker_union:?}");
-    assert!(marker_union.contains(&"label"), "{marker_union:?}");
-    let map_items = all
-        .iter()
-        .find(|reply| reply["id"] == 8)
-        .expect("map completion")["result"]["items"]
-        .as_array()
-        .expect("completion items");
-    let touch_details: Vec<_> = map_items
-        .iter()
-        .filter(|item| item["label"] == "touch")
-        .filter_map(|item| item["detail"].as_str())
-        .collect();
-    assert_eq!(touch_details.len(), 2, "{touch_details:?}");
-    assert!(
-        touch_details.contains(&"fn(Option<List<Int>>) -> Int"),
-        "{touch_details:?}"
-    );
-    assert!(
-        touch_details.contains(&"fn(List<Int>, Int) -> Int"),
-        "{touch_details:?}"
-    );
-    let nested_field = labels(9);
-    assert!(nested_field.contains(&"push"), "{nested_field:?}");
-    assert!(!nested_field.contains(&"len"), "{nested_field:?}");
-    let nested_index = labels(10);
-    assert!(nested_index.contains(&"push"), "{nested_index:?}");
-    assert!(!nested_index.contains(&"len"), "{nested_index:?}");
-    let local_constructor = labels(11);
-    assert!(
-        local_constructor.contains(&"constructor_kind"),
-        "{local_constructor:?}"
-    );
-    assert!(
-        !local_constructor.contains(&"name"),
-        "{local_constructor:?}"
-    );
-    let imported_constructor = labels(12);
-    assert!(
-        imported_constructor.contains(&"remote_kind"),
-        "{imported_constructor:?}"
-    );
-    assert!(
-        !imported_constructor.contains(&"name"),
-        "{imported_constructor:?}"
-    );
-    let qualified_constructor = labels(13);
-    assert!(
-        qualified_constructor.contains(&"remote_kind"),
-        "{qualified_constructor:?}"
-    );
-    assert!(
-        !qualified_constructor.contains(&"name"),
-        "{qualified_constructor:?}"
-    );
+    assert_map_duality_details(&all);
 }
 
 #[test]
@@ -901,8 +801,7 @@ fn home_module_functions_are_dot_members_but_not_bare_overloads() {
     assert!(bare["result"].is_null(), "{bare}");
 }
 
-/// Completion carries the compiler's prefix answer for the text before the
-/// cursor, at the revision the completion was computed against.
+/// The prefix answer is at the revision the completion was computed against.
 #[test]
 fn completion_carries_the_prefix_typability_of_the_text_before_the_cursor() {
     let output = talk(&[

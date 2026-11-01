@@ -1,19 +1,8 @@
 //! `wzi serve`: every query, over the wire, on the real binary.
-//!
-//! `queries.rs` is the layer the CLI, the LSP, the JSON-RPC service and the MCP
-//! server all sit on ([docs/design/tooling.md] rule 2: anything the compiler
-//! knows, a tool can query). It had no test of its own, so a query that
-//! panicked or answered with nonsense would have been found by whichever
-//! frontend happened to call it first.
-//!
-//! One JSON object per line in, one per line out: the shape a shell pipeline
-//! or an agent speaks, so this test speaks it too.
 
 use std::process::{Command, Output, Stdio};
 
-/// One session, line-delimited. Through a file rather than a pipe: a test busy
-/// writing is not reading, and a long enough conversation deadlocks on the
-/// service's stdout.
+// Through a file: a test busy writing is not reading, and a long conversation deadlocks on stdout.
 fn serve(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let path = std::env::temp_dir().join(format!(
@@ -49,7 +38,7 @@ fn serve(lines: &[serde_json::Value]) -> Vec<serde_json::Value> {
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter(|line| !line.trim().is_empty())
-        .map(|line| serde_json::from_str(line).unwrap_or_else(|e| panic!("{e}: {line}")))
+        .map(|line| serde_json::from_str(line).unwrap_or_else(|error| panic!("{error}: {line}")))
         .collect()
 }
 
@@ -57,8 +46,6 @@ fn ask(method: &str, params: serde_json::Value) -> serde_json::Value {
     serde_json::json!({ "id": method, "method": method, "params": params })
 }
 
-/// A program written on disk, so the queries have something real to answer
-/// about.
 fn program() -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let root = std::env::temp_dir().join(format!(
@@ -84,8 +71,7 @@ fn every_query_answers() {
     let file = program();
     let path = file.display().to_string();
     let mut session = vec![ask("open", serde_json::json!({ "file": path }))];
-    // A position inside `u.name`, which is something every position query has
-    // an answer about.
+    // A position inside `u.name`, which every position query has an answer about.
     let at = serde_json::json!({ "file": path, "line": 6, "column": 22 });
     for (query, args) in [
         ("diagnostics", serde_json::json!({})),
@@ -98,7 +84,7 @@ fn every_query_answers() {
         ("definition", at.clone()),
         ("holes", serde_json::json!({})),
         ("fits", at.clone()),
-        ("contextFor", at.clone()),
+        ("contextFor", at),
         (
             "prefixTypability",
             serde_json::json!({ "file": path, "line": 6, "column": 22, "expectedRevision": 0 }),
@@ -121,7 +107,6 @@ fn every_query_answers() {
     }
 
     let replies = serve(&session);
-    // A banner, then one reply per call.
     assert_eq!(
         replies.len(),
         session.len() + 1,
@@ -139,12 +124,11 @@ fn every_query_answers() {
         );
     }
 
-    // And the banner advertises exactly the queries that answered.
     let advertised: Vec<&str> = replies[0]["queries"]
         .as_array()
         .expect("a query list")
         .iter()
-        .map(|q| q["name"].as_str().expect("a name"))
+        .map(|query| query["name"].as_str().expect("a name"))
         .collect();
     for call in &session {
         let name = call["method"].as_str().expect("a name");
@@ -153,12 +137,6 @@ fn every_query_answers() {
     let _ = std::fs::remove_dir_all(file.parent().expect("parent"));
 }
 
-/// Every query, asked with nothing, with the wrong types, and about a position
-/// that is not in the file.
-///
-/// An agent driving this does not know the shapes in advance (finding them out
-/// is what the banner is for) so being asked wrongly is the normal case, and
-/// every one of them has to be an answer rather than a crash.
 #[test]
 fn a_query_asked_wrongly_is_answered_wrongly_and_not_fatally() {
     let file = program();
@@ -187,27 +165,22 @@ fn a_query_asked_wrongly_is_answered_wrongly_and_not_fatally() {
     ];
     let mut session = vec![ask("open", serde_json::json!({ "file": path }))];
     for name in names {
-        // No arguments at all.
         session.push(ask(name, serde_json::json!({})));
-        // Arguments of the wrong type.
         session.push(ask(
             name,
             serde_json::json!({
                 "file": 7, "line": "x", "column": [], "code": {}, "source": false,
             }),
         ));
-        // A position past the end of everything.
         session.push(ask(
             name,
             serde_json::json!({ "file": path, "line": 99999, "column": 99999 }),
         ));
-        // A file the service has never seen.
         session.push(ask(
             name,
             serde_json::json!({ "file": "nowhere.wzi", "line": 0, "column": 0 }),
         ));
     }
-    // And a query that does not exist, and a call that is not an object.
     session.push(ask("nonsense", serde_json::json!({})));
     session.push(serde_json::json!({ "nothing": true }));
 
@@ -228,7 +201,6 @@ fn a_query_asked_wrongly_is_answered_wrongly_and_not_fatally() {
     let _ = std::fs::remove_dir_all(file.parent().expect("parent"));
 }
 
-/// A line that is not JSON, and one that is JSON but not a call.
 #[test]
 fn a_malformed_line_does_not_end_the_session() {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -237,7 +209,6 @@ fn a_malformed_line_does_not_end_the_session() {
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
-    // A broken line in the middle: the call after it still has to be answered.
     std::fs::write(
         &path,
         "{[[[[\n\n[1, 2, 3]\n\"a string\"\n{\"id\": 1, \"method\": \"explained\"}\n",
@@ -262,8 +233,6 @@ fn a_malformed_line_does_not_end_the_session() {
     assert_eq!(reply["ok"], true, "the session ended early: {reply}");
 }
 
-/// The answer names the revision it holds for, and a request prepared against
-/// a revision the service has moved past is refused rather than answered.
 #[test]
 fn prefix_typability_names_its_revision_and_refuses_a_stale_one() {
     let file = program();
@@ -303,8 +272,6 @@ fn prefix_typability_names_its_revision_and_refuses_a_stale_one() {
     let _ = std::fs::remove_dir_all(file.parent().expect("parent"));
 }
 
-/// The manifest a service client reads keeps a declaration's inferred
-/// authority beside its declared ceiling, so reserved headroom stays visible.
 #[test]
 fn capabilities_keep_inferred_authority_beside_the_declared_ceiling() {
     let root =
