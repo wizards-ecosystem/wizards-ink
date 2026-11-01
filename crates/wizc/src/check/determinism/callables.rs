@@ -8,7 +8,7 @@ use super::storage::{
     CallableListId, CallableTarget, CallableValueId, CaptureSnapshot, EnvId, Segment, UnknownKind,
     ValueListId,
 };
-use super::{Checker, Site};
+use super::{Checker, Site, WALK_LIMIT};
 
 impl<'budget> Checker<'budget, '_> {
     pub(super) fn enter_callable(
@@ -203,6 +203,12 @@ impl<'budget> Checker<'budget, '_> {
             return Ok(());
         };
         let body = *body;
+        if work.state.walks >= WALK_LIMIT {
+            self.note_unknown(UnknownKind::Channel, site, work)?;
+            work.value = self.workspace.value_unknown(self.budget)?;
+            return Ok(());
+        }
+        work.state.walks = work.state.walks.saturating_add(1);
         let mut env = self.workspace.env_from_captures(self.budget, captures)?;
         for (index, param) in params.iter().enumerate() {
             self.budget.work(1)?;

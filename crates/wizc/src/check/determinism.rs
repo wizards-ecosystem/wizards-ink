@@ -43,7 +43,7 @@ use storage::{
 /// Walks of one loop body before its channel facts are widened to unknown.
 const LOOP_TURNS: u32 = 8;
 
-/// Walks of named functions in one scope or function scan before a further call is an unknown
+/// Walks of functions and closures in one scope or function scan before a further call is an unknown
 /// channel, so no valid program depends on the compiler budget to end.
 const WALK_LIMIT: u32 = 1 << 14;
 

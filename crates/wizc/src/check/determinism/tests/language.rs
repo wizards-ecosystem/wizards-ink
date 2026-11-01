@@ -60,7 +60,7 @@ fn focused_language_rules_survive_the_flat_resource_control_port() {
 
 #[test]
 fn recursive_walks_are_bounded_across_the_call_path() {
-    const FIXTURES: [(&str, &[&str]); 6] = [
+    const FIXTURES: [(&str, &[&str]); 7] = [
         (
             include_str!(
                 "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-01.wzi"
@@ -94,6 +94,12 @@ fn recursive_walks_are_bounded_across_the_call_path() {
         (
             include_str!(
                 "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-06.wzi"
+            ),
+            &["deterministic-channel-unknown"],
+        ),
+        (
+            include_str!(
+                "../../../../tests/fixtures/embedded/programs/determinism/recursive_walks_are_bounded_across_the_call_path-07.wzi"
             ),
             &["deterministic-channel-unknown"],
         ),
