@@ -1,4 +1,5 @@
 use crate::check::transaction::retire;
+use crate::check::types::Ty;
 use crate::compiler_control::CompilerError;
 use crate::compiler_control::materialize::Budget;
 
@@ -118,6 +119,10 @@ impl<'world> UsefulSearch<'_, 'world> {
             .expect("a type for every pattern column");
         let rows = workspace.expand_heads(budget, rows)?;
         match *workspace.pattern(pattern_head.head) {
+            Pattern::Ctor(..) if matches!(workspace.ty(type_head.head), Ty::Error | Ty::Never) => {
+                workspace.undecided = true;
+                Ok(())
+            }
             Pattern::Or(alternatives) => workspace.push_task(budget, || UsefulTask::TryOr {
                 rows,
                 patterns,

@@ -1,0 +1,6 @@
+fn f() -> Int {
+    match (???, true) {
+        (Some(x), _) => x
+        (None, _) => 0
+    }
+}

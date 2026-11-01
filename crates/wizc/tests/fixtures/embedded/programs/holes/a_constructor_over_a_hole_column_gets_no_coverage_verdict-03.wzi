@@ -1,0 +1,5 @@
+fn wildcards_keep_their_verdict() -> Int {
+    match (???, true) {
+        (_, true) => 1
+    }
+}

@@ -132,6 +132,33 @@ fn a_hole_is_a_warning_not_an_error() {
 }
 
 #[test]
+fn a_constructor_over_a_hole_column_gets_no_coverage_verdict() {
+    for source in [
+        include_str!(
+            "fixtures/embedded/programs/holes/a_constructor_over_a_hole_column_gets_no_coverage_verdict-01.wzi"
+        ),
+        include_str!(
+            "fixtures/embedded/programs/holes/a_constructor_over_a_hole_column_gets_no_coverage_verdict-02.wzi"
+        ),
+    ] {
+        assert_eq!(
+            reported(source)
+                .iter()
+                .map(|(code, _)| *code)
+                .collect::<Vec<_>>(),
+            ["hole"],
+        );
+    }
+    let wildcards = reported(include_str!(
+        "fixtures/embedded/programs/holes/a_constructor_over_a_hole_column_gets_no_coverage_verdict-03.wzi"
+    ));
+    assert!(
+        wildcards.iter().any(|(code, _)| *code == "non-exhaustive"),
+        "{wildcards:?}"
+    );
+}
+
+#[test]
 fn a_hole_takes_the_type_that_belongs_there() {
     let holes = session(PROGRAM).holes().unwrap();
     assert_eq!(holes.len(), 2);

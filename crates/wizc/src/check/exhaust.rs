@@ -429,6 +429,7 @@ struct Workspace<'patterns> {
     texts: Arena<String>,
     witnesses: Arena<Witness>,
     wild: Option<PatternId>,
+    undecided: bool,
 }
 
 impl<'patterns> Workspace<'patterns> {
@@ -455,6 +456,7 @@ impl<'patterns> Workspace<'patterns> {
             texts: Arena::new(),
             witnesses: Arena::new(),
             wild: None,
+            undecided: false,
         })
     }
 
@@ -1182,6 +1184,9 @@ fn check_match_in<'context>(
             normalized,
             ColumnType::Input(scrutinee),
         )?;
+        if workspace.undecided {
+            return workspace.reset_query(budget);
+        }
         let written = matches!(source, ast::MatchSource::Match) || index == 0;
         if !useful.is_useful() && written {
             let diagnostic = retire::diagnostic(
