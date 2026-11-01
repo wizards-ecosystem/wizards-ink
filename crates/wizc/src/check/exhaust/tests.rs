@@ -389,11 +389,17 @@ fn every_owner_poll_handles_error_cancellation_and_panic_through_retirement() {
 fn legal_nested_patterns_preserve_witnesses() {
     std::thread::spawn(|| {
         let depth = 220;
-        let tuple = |leaf: &str| format!("{}{leaf}{}", "(".repeat(depth), ",)".repeat(depth));
+        let tuple = |leaf: &str, rest: &str| {
+            format!(
+                "{}{leaf}{}",
+                "(".repeat(depth),
+                format!(", {rest})").repeat(depth)
+            )
+        };
         let source = format!(
             "fn choose(value: {}) {{\n    match value {{\n        {} => {{}}\n    }}\n}}\n",
-            tuple("Bool"),
-            tuple("true"),
+            tuple("Bool", "Int"),
+            tuple("true", "_"),
         );
         let session = crate::api::Session::from_modules(
             vec![crate::project::analyze_source("main", "main.wzi", source).unwrap()],
@@ -405,7 +411,7 @@ fn legal_nested_patterns_preserve_witnesses() {
             .iter()
             .map(|entry| (entry.diagnostic.code, entry.diagnostic.message.as_str()))
             .collect();
-        let witness = format!("{}false{}", "(".repeat(depth), ")".repeat(depth));
+        let witness = tuple("false", "-9223372036854775808");
         assert_eq!(
             messages,
             [(

@@ -330,7 +330,7 @@ impl Image {
         imports
     }
 
-    fn validate(&self) -> Result<(), ValidationError> {
+    pub fn validate(&self) -> Result<(), ValidationError> {
         let mut instruction_count = 0_usize;
         let mut validation_cells = 0_usize;
         for body in &self.bodies {
