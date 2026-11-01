@@ -102,15 +102,15 @@ fn candidate_input(
     request: &CompilerRequest,
     index: usize,
     module: &ModuleData,
-) -> Result<Option<(String, String, String)>, CompilerError> {
+) -> Result<Option<CandidateModule>, CompilerError> {
     if index != 0 {
         return Ok(None);
     }
-    Ok(Some((
-        copy_temporary_text(request.control(), &module.name)?,
-        copy_temporary_text(request.control(), &module.path)?,
-        copy_temporary_text(request.control(), CANDIDATE_CHANGED)?,
-    )))
+    Ok(Some(CandidateModule {
+        name: copy_temporary_text(request.control(), &module.name)?,
+        path: copy_temporary_text(request.control(), &module.path)?,
+        source: copy_temporary_text(request.control(), CANDIDATE_CHANGED)?,
+    }))
 }
 
 #[test]

@@ -631,13 +631,13 @@ impl Session {
                     if candidate != index {
                         return Ok(None);
                     }
-                    Ok(Some((
-                        copy_temporary_text(meter, &module.name)?,
-                        copy_temporary_text(meter, &module.path)?,
-                        probed
+                    Ok(Some(load::CandidateModule {
+                        name: copy_temporary_text(meter, &module.name)?,
+                        path: copy_temporary_text(meter, &module.path)?,
+                        source: probed
                             .take()
                             .ok_or_else(|| request.fail(CompilerError::Invalidated))?,
-                    )))
+                    }))
                 },
                 |view| ask(&view, file, offset),
             )

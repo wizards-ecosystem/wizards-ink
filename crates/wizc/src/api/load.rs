@@ -60,6 +60,12 @@ impl DatabaseModules {
     }
 }
 
+pub(super) struct CandidateModule {
+    pub(super) name: String,
+    pub(super) path: String,
+    pub(super) source: String,
+}
+
 impl Session {
     /// Opens an entry file and everything it imports.
     pub fn open(entry: &Path) -> Result<Self, CompilerError> {
@@ -234,7 +240,7 @@ impl Session {
         request: &CompilerRequest,
         role: &AnalysisRole,
         entry: usize,
-        mut changed: impl FnMut(usize, &ModuleData) -> Result<Option<(String, String, String)>, E>,
+        mut changed: impl FnMut(usize, &ModuleData) -> Result<Option<CandidateModule>, E>,
         ask: impl FnOnce(ProgramView<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         let meter = request.control();
@@ -267,7 +273,7 @@ impl Session {
                 for (index, module) in self.modules.iter().enumerate() {
                     meter.work(1)?;
                     let file = match changed(index, module)? {
-                        Some((name, path, source)) => {
+                        Some(CandidateModule { name, path, source }) => {
                             let file = project::module_input(
                                 request,
                                 db,

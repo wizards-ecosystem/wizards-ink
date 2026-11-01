@@ -22,6 +22,7 @@ use super::{
     Bucket, FileRename, IDENTITY_KEY_BYTES, Identity, MODULE_KEY_BYTES, RenameError, failure,
     failure_owned,
 };
+use crate::api::load::CandidateModule;
 
 const SEMANTIC_KEY_BYTES: u64 = 4;
 
@@ -87,7 +88,7 @@ impl Session {
         })();
         finish_owned(meter, inputs, validated, |meter, inputs| {
             retire_collection(meter, inputs.iter(), capacity != 0, |meter, input| {
-                if let Some((name, path, source)) = input {
+                if let Some(CandidateModule { name, path, source }) = input {
                     retire_text(meter, name)?;
                     retire_text(meter, path)?;
                     retire_text(meter, source)?;
@@ -103,7 +104,7 @@ impl Session {
         edits: &HashMap<usize, Bucket<TextEdit>>,
         renames: &[FileRename],
         changes: &HashMap<Identity, String>,
-        inputs: &mut Vec<Option<(String, String, String)>>,
+        inputs: &mut Vec<Option<CandidateModule>>,
         capacity: &mut u64,
     ) -> Result<(), RenameError> {
         let meter = request.control();
@@ -129,11 +130,11 @@ impl Session {
                     }
                     None => copy_owned_text(meter, &module.source)?,
                 };
-                Some((
-                    copy_owned_text(meter, name)?,
-                    copy_owned_text(meter, path)?,
+                Some(CandidateModule {
+                    name: copy_owned_text(meter, name)?,
+                    path: copy_owned_text(meter, path)?,
                     source,
-                ))
+                })
             };
             push_slot(meter, inputs, capacity, input)?;
         }
@@ -186,12 +187,12 @@ pub(super) fn renamed_path<'paths>(
 fn virtual_project_entry(
     budget: &dyn Budget,
     modules: &[project::ModuleData],
-    inputs: &[Option<(String, String, String)>],
+    inputs: &[Option<CandidateModule>],
 ) -> Result<Option<usize>, CompilerError> {
     let candidate_path = |index: usize| {
         inputs[index]
             .as_ref()
-            .map_or(modules[index].path.as_str(), |(_, path, _)| path)
+            .map_or(modules[index].path.as_str(), |input| &input.path)
     };
     let mut candidates = Vec::new();
     let mut capacity = 0;
@@ -221,7 +222,7 @@ fn virtual_project_entry(
                 budget,
                 inputs[*index]
                     .as_ref()
-                    .map_or(modules[*index].name.as_str(), |(name, _, _)| name),
+                    .map_or(modules[*index].name.as_str(), |input| &input.name),
                 "main",
             )? {
                 return Ok(Some(*index));

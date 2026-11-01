@@ -14,6 +14,7 @@ use crate::project::ModuleData;
 use crate::span::Span;
 use crate::syntax::token::{Token, TokenKind};
 
+use super::load::CandidateModule;
 use super::{
     At, FileDiagnostic, Fit, HOLE, ProgramView, RetireWithRequest, Session, TransitionProfile,
     copy_temporary_text, projection,
@@ -708,7 +709,7 @@ fn candidate_source(
     module: &ModuleData,
     prefix: &str,
     suffix: &str,
-) -> Result<Option<(String, String, String)>, CompilerError> {
+) -> Result<Option<CandidateModule>, CompilerError> {
     if !selected {
         return Ok(None);
     }
@@ -716,11 +717,11 @@ fn candidate_source(
     let mut source = OwnedText::default();
     source.append(meter, prefix)?;
     source.append(meter, suffix)?;
-    Ok(Some((
-        copy_temporary_text(meter, &module.name)?,
-        copy_temporary_text(meter, &module.path)?,
-        source.into_inner(),
-    )))
+    Ok(Some(CandidateModule {
+        name: copy_temporary_text(meter, &module.name)?,
+        path: copy_temporary_text(meter, &module.path)?,
+        source: source.into_inner(),
+    }))
 }
 
 fn program_is_clean(
