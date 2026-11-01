@@ -172,8 +172,8 @@ impl WorldReuse<'_> {
         entry: usize,
         standard: super::StandardModules,
     ) -> Result<Option<Arc<super::world::World>>, CompilerError> {
-        let prelude = standard.prelude;
         use crate::compiler_control::materialize::text_eq;
+        let prelude = standard.prelude;
         budget.work(1)?;
         let Some(bound) = self.checked.execution_modules() else {
             return Ok(None);

@@ -478,23 +478,16 @@ fn strict_read(
                 ExprKind::Name(_) => {
                     budget.lookup(4)?;
                     budget.lookup(4)?;
-                    if tables.storage_roots.get(&expr) == Some(&StorageRoot { body, slot }) {
-                        if tables.name_resolutions.get(&expr) != Some(&NameRes::Local(slot))
-                            || read.replace(expr).is_some()
-                        {
-                            return Ok(None);
-                        }
-                    } else if tables.name_resolutions.get(&expr) == Some(&NameRes::Local(slot)) {
+                    let root = tables.storage_roots.get(&expr) == Some(&StorageRoot { body, slot });
+                    let local = tables.name_resolutions.get(&expr) == Some(&NameRes::Local(slot));
+                    if root != local || (root && read.replace(expr).is_some()) {
                         return Ok(None);
                     }
                 }
                 ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => {}
                 ExprKind::Str(parts) => {
-                    for part in parts {
-                        budget.work(1)?;
-                        if !matches!(part, ast::StrPart::Text(_)) {
-                            return Ok(None);
-                        }
+                    if !only_text(budget, parts)? {
+                        return Ok(None);
                     }
                 }
                 ExprKind::List(items) | ExprKind::Tuple(items) => {
@@ -860,6 +853,16 @@ fn push_expr_children<'ast>(
         }
     }
     Ok(())
+}
+
+fn only_text(budget: &dyn Budget, parts: &[ast::StrPart]) -> Result<bool> {
+    for part in parts {
+        budget.work(1)?;
+        if !matches!(part, ast::StrPart::Text(_)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 // Every parameter by value: the callee owns its arguments and cannot reach the caller's slot.

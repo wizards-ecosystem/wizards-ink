@@ -905,11 +905,11 @@ pub(in crate::check) fn record<const N: usize>(
     Ok(work)
 }
 
-pub(in crate::check) fn frozen_work(budget: &dyn Budget, work: &u64) -> Result<u64, CompilerError> {
+pub(in crate::check) fn frozen_work(budget: &dyn Budget, work: u64) -> Result<u64, CompilerError> {
     budget.work(1)?;
     work.retirement_work_in(budget)?;
     budget.poll()?;
-    Ok(*work)
+    Ok(work)
 }
 
 pub(in crate::check) fn optional_retirement_work<T: Retirement + ?Sized>(

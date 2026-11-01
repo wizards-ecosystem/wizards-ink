@@ -29,7 +29,7 @@ impl FrozenBodyResult {
             rebinding.tables(&self.tables, &mut tables, storage)?;
             Ok(((), tables))
         })
-        .map(|(_, result)| result)
+        .map(|((), result)| result)
     }
 }
 
@@ -266,7 +266,7 @@ impl StoredBody {
 
 impl retire::Retirement for StoredBody {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::frozen_work(budget, &self.retirement_work)
+        retire::frozen_work(budget, self.retirement_work)
     }
 }
 

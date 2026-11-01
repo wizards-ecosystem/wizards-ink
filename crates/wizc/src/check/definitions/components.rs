@@ -268,19 +268,7 @@ impl ModuleCoordinates {
                     start: relative.start,
                     end: relative.end,
                 };
-                budget.lookup(16)?;
-                let ordinal = counts.get(&group).copied().unwrap_or(0_u32);
-                let next = ordinal
-                    .checked_add(1)
-                    .ok_or_else(|| budget.overflow_error())?;
-                if ordinal == 0 {
-                    budget.nodes(1)?;
-                    let pair = RetirementPermit::new(budget, 3)?;
-                    let (group, next) = pair.create(|| (group, next)).into_inner();
-                    counts.insert(group, next);
-                } else {
-                    *counts.get_mut(&group).expect("existing coordinate ordinal") = next;
-                }
+                let ordinal = next_ordinal(budget, &mut counts, group)?;
                 budget.nodes(2)?;
                 nodes.push(retire::admit(budget, 1, || Node {
                     owner,
@@ -584,4 +572,25 @@ impl Retirement for Arc<CoordinateData> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
         retire::add(budget, 2, self.as_ref().retirement_work_in(budget)?)
     }
+}
+
+fn next_ordinal(
+    budget: &dyn Budget,
+    counts: &mut HashMap<Group, u32>,
+    group: Group,
+) -> Result<u32, CompilerError> {
+    budget.lookup(16)?;
+    let ordinal = counts.get(&group).copied().unwrap_or(0_u32);
+    let next = ordinal
+        .checked_add(1)
+        .ok_or_else(|| budget.overflow_error())?;
+    if ordinal == 0 {
+        budget.nodes(1)?;
+        let pair = RetirementPermit::new(budget, 3)?;
+        let (group, next) = pair.create(|| (group, next)).into_inner();
+        counts.insert(group, next);
+    } else {
+        *counts.get_mut(&group).expect("existing coordinate ordinal") = next;
+    }
+    Ok(ordinal)
 }

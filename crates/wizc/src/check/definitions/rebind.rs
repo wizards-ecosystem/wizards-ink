@@ -215,30 +215,8 @@ impl Rebinding<'_> {
                 severity: value.severity,
                 span: self.span(value.span)?,
                 message: self.text(&value.message)?,
-                labels: self.vector(&value.labels, |label| {
-                    self.owned(|| {
-                        Ok(Label {
-                            span: self.span(label.span)?,
-                            message: self.text(&label.message)?,
-                        })
-                    })
-                })?,
-                fixits: self.vector(&value.fixits, |fixit| {
-                    self.owned(|| {
-                        Ok(FixIt {
-                            message: self.text(&fixit.message)?,
-                            applicability: fixit.applicability,
-                            edits: self.vector(&fixit.edits, |edit| {
-                                self.owned(|| {
-                                    Ok(TextEdit {
-                                        span: self.span(edit.span)?,
-                                        replacement: self.text(&edit.replacement)?,
-                                    })
-                                })
-                            })?,
-                        })
-                    })
-                })?,
+                labels: self.vector(&value.labels, |label| self.label(label))?,
+                fixits: self.vector(&value.fixits, |fixit| self.fixit(fixit))?,
             })
         })
     }
@@ -309,24 +287,12 @@ impl Rebinding<'_> {
         }
         map!(expr, name_resolutions, |value| self
             .scalar(self.name(*value)?));
-        map!(expr, marked_names, |value| self.owned(|| Ok(
-            crate::check::MarkedName {
-                declaration: self.span(value.declaration)?,
-                boundary: self.span(value.boundary)?,
-            }
-        )));
-        map!(expr, storage_roots, |value| self.owned(|| Ok(
-            StorageRoot {
-                body: self.expr(value.body)?,
-                slot: value.slot,
-            }
-        )));
+        map!(expr, marked_names, |value| self.marked_name(value));
+        map!(expr, storage_roots, |value| self.storage_root(*value));
         map!(expr, call_resolutions, |value| self.call(value));
         map!(expr, call_type_args, |value| self
             .vector(value, |ty| self.ty(ty)));
-        map!(expr, dictionaries, |value| self
-            .vector(value, |evidence| self
-                .scalar(self.evidence(*evidence)?)));
+        map!(expr, dictionaries, |value| self.dictionary(value));
         map!(expr, field_resolutions, |value| self.scalar(*value));
         map!(expr, index_kind, |value| self.scalar(*value));
         map!(pat, pattern_resolutions, |value| self.pattern(value));
@@ -606,6 +572,25 @@ impl Rebinding<'_> {
         self.owned(|| copy_text(self.budget, text))
     }
 
+    fn label(&self, value: &Label) -> Result<Label, CompilerError> {
+        self.owned(|| {
+            Ok(Label {
+                span: self.span(value.span)?,
+                message: self.text(&value.message)?,
+            })
+        })
+    }
+
+    fn fixit(&self, value: &FixIt) -> Result<FixIt, CompilerError> {
+        self.owned(|| {
+            Ok(FixIt {
+                message: self.text(&value.message)?,
+                applicability: value.applicability,
+                edits: self.vector(&value.edits, |edit| self.text_edit(edit))?,
+            })
+        })
+    }
+
     fn map<K: Copy + Eq + Hash + Retirement, V>(
         &self,
         source: &HashMap<K, V>,
@@ -633,15 +618,23 @@ impl Rebinding<'_> {
         Ok(())
     }
 
-    fn body(&self, value: &BodyInfo) -> Result<BodyInfo, CompilerError> {
+    fn marked_name(
+        &self,
+        value: &crate::check::MarkedName,
+    ) -> Result<crate::check::MarkedName, CompilerError> {
         self.owned(|| {
-            Ok(BodyInfo {
-                slots: value.slots,
-                slot_tys: self.vector(&value.slot_tys, |ty| self.ty(ty))?,
-                param_bounds: self
-                    .vector(&value.param_bounds, |bounds| bounds.copy_in(self.budget))?,
-                cells: self.slots(&value.cells)?,
-                entry_captures: self.vector(&value.entry_captures, |entry| self.scalar(*entry))?,
+            Ok(crate::check::MarkedName {
+                declaration: self.span(value.declaration)?,
+                boundary: self.span(value.boundary)?,
+            })
+        })
+    }
+
+    fn storage_root(&self, value: StorageRoot) -> Result<StorageRoot, CompilerError> {
+        self.owned(|| {
+            Ok(StorageRoot {
+                body: self.expr(value.body)?,
+                slot: value.slot,
             })
         })
     }
@@ -662,6 +655,23 @@ impl Rebinding<'_> {
                         })
                     })
                 })?,
+            })
+        })
+    }
+
+    fn dictionary(&self, values: &[Evidence]) -> Result<Vec<Evidence>, CompilerError> {
+        self.vector(values, |evidence| self.scalar(self.evidence(*evidence)?))
+    }
+
+    fn body(&self, value: &BodyInfo) -> Result<BodyInfo, CompilerError> {
+        self.owned(|| {
+            Ok(BodyInfo {
+                slots: value.slots,
+                slot_tys: self.vector(&value.slot_tys, |ty| self.ty(ty))?,
+                param_bounds: self
+                    .vector(&value.param_bounds, |bounds| bounds.copy_in(self.budget))?,
+                cells: self.slots(&value.cells)?,
+                entry_captures: self.vector(&value.entry_captures, |entry| self.scalar(*entry))?,
             })
         })
     }
@@ -790,6 +800,15 @@ impl Rebinding<'_> {
             rebound.push(retire::admit(self.budget, 3, || (*field, pat))?);
         }
         Ok(rebound)
+    }
+
+    fn text_edit(&self, value: &TextEdit) -> Result<TextEdit, CompilerError> {
+        self.owned(|| {
+            Ok(TextEdit {
+                span: self.span(value.span)?,
+                replacement: self.text(&value.replacement)?,
+            })
+        })
     }
 
     fn slots(&self, values: &HashSet<u32>) -> Result<HashSet<u32>, CompilerError> {

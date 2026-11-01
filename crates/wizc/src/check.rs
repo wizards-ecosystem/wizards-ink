@@ -167,7 +167,9 @@ impl Checked {
 
     /// The function bodies and calls that run the general plan for every instantiation, with why.
     pub fn copy_declines(&self) -> impl Iterator<Item = (ModuleId, ast::ExprId, Decline)> + '_ {
-        self.copy_plan.iter().flat_map(|plan| plan.declined())
+        self.copy_plan
+            .iter()
+            .flat_map(copy_variants::Plan::declined)
     }
 
     /// The call sites among [`Self::copy_declines`].
@@ -267,7 +269,7 @@ pub struct ModuleTables {
     pub linear_temps: HashMap<ast::ExprId, u32>,
     /// Pattern positions whose type lacks `Copy`.
     pub linear_pats: HashMap<ast::PatId, types::Ty>,
-    /// What each scope exit closes on its way out ([linear::Drops]).
+    /// What each scope exit closes on its way out ([`linear::Drops`]).
     pub drops: linear::Drops,
     /// What a panic at each expression leaves live in its current frame.
     pub unwind_drops: linear::Drops,
@@ -504,19 +506,17 @@ impl<'request> Recording<'request> {
             .map(|inputs| inputs.reuse(budget, world))
             .transpose()?
             .flatten();
-        let (coordinates, bindings) = match reused_coordinates {
-            Some(reused) => reused,
-            None => {
-                let coordinates =
-                    Coordinates::create(budget, world, &catalog.keys, request.sources)?;
-                let bindings = definitions::components::Projection::identity_bindings(
-                    budget,
-                    world,
-                    &coordinates,
-                )?;
-                let bindings = assembly::AssemblyInputs::freeze_bindings(budget, bindings)?;
-                (coordinates, bindings)
-            }
+        let (coordinates, bindings) = if let Some(reused) = reused_coordinates {
+            reused
+        } else {
+            let coordinates = Coordinates::create(budget, world, &catalog.keys, request.sources)?;
+            let bindings = definitions::components::Projection::identity_bindings(
+                budget,
+                world,
+                &coordinates,
+            )?;
+            let bindings = assembly::AssemblyInputs::freeze_bindings(budget, bindings)?;
+            (coordinates, bindings)
         };
         Ok(Self {
             request,
@@ -613,59 +613,9 @@ impl Phase<'_> {
         for id in order {
             let index = id.0 as usize;
             let info = &world.consts[index];
-            let (module_id, value) = (info.module, info.value);
+            let module_id = info.module;
             let table = table_index(module_id);
-            let ast = self.modules[table].1;
-            let types = const_tys.as_ref();
-            let check = |previous: ModuleTables,
-                         storage: &mut infer::TableStorage,
-                         recorder: Option<&LookupRecorder>| {
-                infer::check_const_body(
-                    infer::BodyInput {
-                        budget,
-                        world,
-                        module_id,
-                        ast,
-                        const_tys: types,
-                        tables: previous,
-                        table_storage: storage,
-                        lookups: recorder,
-                    },
-                    ConstId(index as u32),
-                    value,
-                )
-            };
-            let ty = match bodies {
-                Some(BodyRecording { pass, catalog }) => {
-                    let counters = pass.request.counters;
-                    let site = BodySite {
-                        context: pass.context(catalog),
-                        module: module_id.0 as usize,
-                        key: &catalog.keys.constants[index],
-                        span: info.span,
-                    };
-                    let ty = pass.typed_body(
-                        budget,
-                        site,
-                        &mut self.tables[table],
-                        &self.table_storage[table],
-                        |recorder| {
-                            check_recorded(budget, counters, |previous, storage| {
-                                check(previous, storage, Some(recorder))
-                            })
-                            .map(|(ty, body)| (Some(ty), body))
-                        },
-                    )?;
-                    ty.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?
-                }
-                None => {
-                    let (ty, body) = BodyResult::check(budget, |previous, storage| {
-                        check(previous, storage, None)
-                    })?;
-                    body.assemble(budget, &mut self.tables[table], &self.table_storage[table])?;
-                    ty
-                }
-            };
+            let ty = self.constant_type(index, const_tys.as_ref(), bodies)?;
             output::replace_const_type(budget, &mut const_tys.as_mut()[index], ty)?;
             if let Some(BodyRecording { catalog, .. }) = bodies {
                 catalog.replace_constant(budget, world, index, &const_tys.as_ref()[index])?;
@@ -683,6 +633,64 @@ impl Phase<'_> {
             }
         }
         Ok(())
+    }
+
+    fn constant_type(
+        &mut self,
+        index: usize,
+        const_tys: &[Ty],
+        bodies: &mut Option<BodyRecording<'_>>,
+    ) -> Result<types::PrepaidTy, CompilerError> {
+        let (budget, world) = (self.budget, self.world);
+        let info = &world.consts[index];
+        let (module_id, value) = (info.module, info.value);
+        let table = table_index(module_id);
+        let ast = self.modules[table].1;
+        let check = |previous: ModuleTables,
+                     storage: &mut infer::TableStorage,
+                     recorder: Option<&LookupRecorder>| {
+            infer::check_const_body(
+                infer::BodyInput {
+                    budget,
+                    world,
+                    module_id,
+                    ast,
+                    const_tys,
+                    tables: previous,
+                    table_storage: storage,
+                    lookups: recorder,
+                },
+                ConstId(index as u32),
+                value,
+            )
+        };
+        if let Some(BodyRecording { pass, catalog }) = bodies {
+            let counters = pass.request.counters;
+            let site = BodySite {
+                context: pass.context(catalog),
+                module: module_id.0 as usize,
+                key: &catalog.keys.constants[index],
+                span: info.span,
+            };
+            let ty = pass.typed_body(
+                budget,
+                site,
+                &mut self.tables[table],
+                &self.table_storage[table],
+                |recorder| {
+                    check_recorded(budget, counters, |previous, storage| {
+                        check(previous, storage, Some(recorder))
+                    })
+                    .map(|(ty, body)| (Some(ty), body))
+                },
+            )?;
+            ty.ok_or_else(|| budget.stop_error(CompilerError::Invalidated))
+        } else {
+            let (ty, body) =
+                BodyResult::check(budget, |previous, storage| check(previous, storage, None))?;
+            body.assemble(budget, &mut self.tables[table], &self.table_storage[table])?;
+            Ok(ty)
+        }
     }
 
     fn check_definition(
@@ -723,33 +731,30 @@ impl Phase<'_> {
             }
             .map(|checked| ((), checked))
         };
-        match bodies {
-            Some(BodyRecording { pass, catalog }) => {
-                let counters = pass.request.counters;
-                let site = BodySite {
-                    context: pass.context(catalog),
-                    module: module_id.0 as usize,
-                    key: definitions::globals::definition_key(catalog, definition),
-                    span,
-                };
-                pass.body(
-                    budget,
-                    site,
-                    &mut self.tables[table],
-                    &self.table_storage[table],
-                    |recorder| {
-                        check_recorded(budget, counters, |previous, storage| {
-                            check(previous, storage, Some(recorder))
-                        })
-                        .map(|(_, body)| body)
-                    },
-                )
-            }
-            None => {
-                let (_, body) =
-                    BodyResult::check(budget, |previous, storage| check(previous, storage, None))?;
-                body.assemble(budget, &mut self.tables[table], &self.table_storage[table])
-            }
+        if let Some(BodyRecording { pass, catalog }) = bodies {
+            let counters = pass.request.counters;
+            let site = BodySite {
+                context: pass.context(catalog),
+                module: module_id.0 as usize,
+                key: definitions::globals::definition_key(catalog, definition),
+                span,
+            };
+            pass.body(
+                budget,
+                site,
+                &mut self.tables[table],
+                &self.table_storage[table],
+                |recorder| {
+                    check_recorded(budget, counters, |previous, storage| {
+                        check(previous, storage, Some(recorder))
+                    })
+                    .map(|((), body)| body)
+                },
+            )
+        } else {
+            let ((), body) =
+                BodyResult::check(budget, |previous, storage| check(previous, storage, None))?;
+            body.assemble(budget, &mut self.tables[table], &self.table_storage[table])
         }
     }
 

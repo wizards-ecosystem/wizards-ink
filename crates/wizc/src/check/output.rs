@@ -821,15 +821,20 @@ pub(super) fn replace_execution_modules(
     plan: Transferred<super::replacement::Plan>,
     copy_plan: Transferred<super::copy_variants::Plan>,
 ) -> Result<(), CompilerError> {
+    let ExecutionTargets {
+        modules,
+        replacement: replacement_plan,
+        copy,
+    } = targets;
     let prepared = (|| {
         budget.work(1)?;
-        if let Some(previous) = targets.modules.as_ref() {
+        if let Some(previous) = modules.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
-        if let Some(previous) = targets.replacement.as_ref() {
+        if let Some(previous) = replacement_plan.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
-        if let Some(previous) = targets.copy.as_ref() {
+        if let Some(previous) = copy.as_ref() {
             budget.work(previous.retirement_work_in(budget)?)?;
         }
         budget.poll()
@@ -839,9 +844,9 @@ pub(super) fn replace_execution_modules(
         let error = replacement.reject_in(budget, error);
         return Err(plan.reject_in(budget, error));
     }
-    *targets.modules = Some(replacement.into_inner());
-    *targets.replacement = Some(plan.into_inner());
-    *targets.copy = Some(copy_plan.into_inner());
+    *modules = Some(replacement.into_inner());
+    *replacement_plan = Some(plan.into_inner());
+    *copy = Some(copy_plan.into_inner());
     Ok(())
 }
 

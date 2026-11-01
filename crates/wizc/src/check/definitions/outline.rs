@@ -118,63 +118,14 @@ impl Outline {
                 budget.poll()?;
                 let ty = pending[cursor];
                 cursor += 1;
-                let tag = match ty {
-                    Ty::Int => 0,
-                    Ty::Float => 1,
-                    Ty::Bool => 2,
-                    Ty::Str => 3,
-                    Ty::Never => 4,
-                    Ty::Error => 5,
-                    Ty::Tuple(_) => 6,
-                    Ty::List(_) => 7,
-                    Ty::Map(_, _) => 8,
-                    Ty::Set(_) => 9,
-                    Ty::Deque(_) => 10,
-                    Ty::Heap(_) => 11,
-                    Ty::Fn(..) => 12,
-                    Ty::Task(_) => 13,
-                    Ty::Chan(_) => 14,
-                    Ty::Struct(_, _) => 15,
-                    Ty::Enum(_, _) => 16,
-                    Ty::Param(_) => 17,
-                    Ty::Var(_) => 18,
-                    Ty::Fixed(_) => 19,
-                    Ty::Raw(_) => 20,
-                    Ty::Bytes => 21,
-                };
-                self.scalar(budget, tag)?;
+                self.scalar(budget, ty_tag(ty))?;
                 match ty {
-                    Ty::Struct(id, _) => {
-                        budget.lookup(1)?;
-                        let key = structs
-                            .get(id.0 as usize)
-                            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                        self.definition(budget, key)?;
-                    }
-                    Ty::Enum(id, _) => {
-                        budget.lookup(1)?;
-                        let key = enums
-                            .get(id.0 as usize)
-                            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
-                        self.definition(budget, key)?;
-                    }
+                    Ty::Struct(id, _) => self.definition_at(budget, structs, id.0)?,
+                    Ty::Enum(id, _) => self.definition_at(budget, enums, id.0)?,
                     Ty::Param(index) | Ty::Var(index) => self.scalar(budget, u64::from(*index))?,
                     Ty::Fixed(kind) => self.scalar(budget, *kind as u64)?,
                     Ty::Raw(kind) => self.scalar(budget, *kind as u64)?,
-                    Ty::Fn(_, _, row) => match row {
-                        crate::check::types::Row::Forwarded => self.scalar(budget, 0)?,
-                        crate::check::types::Row::Var(index) => {
-                            self.scalar(budget, 1)?;
-                            self.scalar(budget, u64::from(*index))?;
-                        }
-                        crate::check::types::Row::Uses(row) => {
-                            self.scalar(budget, 2)?;
-                            self.count(budget, row.effects().len())?;
-                            for &effect in row.effects() {
-                                self.effect(budget, world, effect)?;
-                            }
-                        }
-                    },
+                    Ty::Fn(_, _, row) => self.row(budget, world, row)?,
                     _ => {}
                 }
                 let mut count = 0_u64;
@@ -525,6 +476,42 @@ impl Outline {
         reserve_vec(budget, &mut self.atoms, &mut self.capacity, needed)?;
         self.atoms.push(atom);
         Ok(())
+    }
+
+    fn definition_at(
+        &mut self,
+        budget: &dyn Budget,
+        keys: &[Arc<Identity>],
+        index: u32,
+    ) -> Result<(), CompilerError> {
+        budget.lookup(1)?;
+        let key = keys
+            .get(index as usize)
+            .ok_or_else(|| budget.stop_error(CompilerError::Invalidated))?;
+        self.definition(budget, key)
+    }
+
+    fn row(
+        &mut self,
+        budget: &dyn Budget,
+        world: &crate::check::world::World,
+        row: &crate::check::types::Row,
+    ) -> Result<(), CompilerError> {
+        match row {
+            crate::check::types::Row::Forwarded => self.scalar(budget, 0),
+            crate::check::types::Row::Var(index) => {
+                self.scalar(budget, 1)?;
+                self.scalar(budget, u64::from(*index))
+            }
+            crate::check::types::Row::Uses(row) => {
+                self.scalar(budget, 2)?;
+                self.count(budget, row.effects().len())?;
+                for &effect in row.effects() {
+                    self.effect(budget, world, effect)?;
+                }
+                Ok(())
+            }
+        }
     }
 
     fn count(&mut self, budget: &dyn Budget, count: usize) -> Result<(), CompilerError> {
@@ -1324,4 +1311,31 @@ pub(super) fn bind_namespace(
     };
     budget.poll()?;
     Ok(owner.create(|| namespace).into_inner())
+}
+
+fn ty_tag(ty: &Ty) -> u64 {
+    match ty {
+        Ty::Int => 0,
+        Ty::Float => 1,
+        Ty::Bool => 2,
+        Ty::Str => 3,
+        Ty::Never => 4,
+        Ty::Error => 5,
+        Ty::Tuple(_) => 6,
+        Ty::List(_) => 7,
+        Ty::Map(_, _) => 8,
+        Ty::Set(_) => 9,
+        Ty::Deque(_) => 10,
+        Ty::Heap(_) => 11,
+        Ty::Fn(..) => 12,
+        Ty::Task(_) => 13,
+        Ty::Chan(_) => 14,
+        Ty::Struct(_, _) => 15,
+        Ty::Enum(_, _) => 16,
+        Ty::Param(_) => 17,
+        Ty::Var(_) => 18,
+        Ty::Fixed(_) => 19,
+        Ty::Raw(_) => 20,
+        Ty::Bytes => 21,
+    }
 }

@@ -263,23 +263,7 @@ impl LookupRecorder {
         module: ModuleId,
         path: &[crate::ast::Name],
     ) -> Result<(), CompilerError> {
-        budget.nodes(2)?;
-        let owner = RetirementPermit::new(budget, 1)?;
-        let mut copied = retire::admit(budget, 1, Vec::new)?;
-        reserve_vec(budget, &mut copied, &mut 0, path.len())?;
-        for name in path {
-            budget.work(1)?;
-            copied.push(owned_text(budget, &name.text)?);
-        }
-        self.push(
-            budget,
-            owner
-                .create(|| Lookup::Type {
-                    module,
-                    path: copied,
-                })
-                .into_inner(),
-        )
+        self.path_lookup(budget, path, |path| Lookup::Type { module, path })
     }
 
     pub(in crate::check) fn type_tree(
@@ -309,16 +293,7 @@ impl LookupRecorder {
                 match &ast.ty(id).kind {
                     crate::ast::TypeRefKind::Missing => {}
                     crate::ast::TypeRefKind::Path { segments, args } => {
-                        let mut generic = false;
-                        if segments.len() == 1 {
-                            for name in generics {
-                                if text_eq(budget, name, &segments[0].text)? {
-                                    generic = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if !generic {
+                        if !names_generic(budget, segments, generics)? {
                             self.type_path(budget, module, segments)?;
                         }
                         for arg in args {
@@ -342,24 +317,7 @@ impl LookupRecorder {
                         if let Some(return_type) = return_type {
                             append(&mut pending, return_type)?;
                         }
-                        if let Some(uses) = uses {
-                            for effect in &uses.effects {
-                                budget.nodes(2)?;
-                                let owner = RetirementPermit::new(budget, 1)?;
-                                let mut path = retire::admit(budget, 1, Vec::new)?;
-                                reserve_vec(budget, &mut path, &mut 0, effect.segments.len())?;
-                                for segment in &effect.segments {
-                                    budget.work(1)?;
-                                    path.push(owned_text(budget, &segment.text)?);
-                                }
-                                self.push(
-                                    budget,
-                                    owner
-                                        .create(|| Lookup::Effect { module, path })
-                                        .into_inner(),
-                                )?;
-                            }
-                        }
+                        self.effect_paths(budget, module, uses.as_ref())?;
                     }
                 }
             }
@@ -397,6 +355,38 @@ impl LookupRecorder {
         reserve_next(budget, &mut values, &mut capacity)?;
         self.capacity.set(capacity);
         values.push(value);
+        Ok(())
+    }
+
+    fn path_lookup(
+        &self,
+        budget: &dyn Budget,
+        names: &[crate::ast::Name],
+        lookup: impl FnOnce(Vec<String>) -> Lookup,
+    ) -> Result<(), CompilerError> {
+        budget.nodes(2)?;
+        let owner = RetirementPermit::new(budget, 1)?;
+        let mut path = retire::admit(budget, 1, Vec::new)?;
+        reserve_vec(budget, &mut path, &mut 0, names.len())?;
+        for name in names {
+            budget.work(1)?;
+            path.push(owned_text(budget, &name.text)?);
+        }
+        self.push(budget, owner.create(|| lookup(path)).into_inner())
+    }
+
+    fn effect_paths(
+        &self,
+        budget: &dyn Budget,
+        module: ModuleId,
+        uses: Option<&crate::ast::UsesClause>,
+    ) -> Result<(), CompilerError> {
+        for effect in uses.iter().flat_map(|uses| &uses.effects) {
+            self.path_lookup(budget, &effect.segments, |path| Lookup::Effect {
+                module,
+                path,
+            })?;
+        }
         Ok(())
     }
 }
@@ -494,7 +484,7 @@ impl StableLookup {
                 *receiver_use,
             )?,
             Self::Interface(key) => {
-                Self::interface_conformances(&mut output, budget, world, catalog, key)?
+                Self::interface_conformances(&mut output, budget, world, catalog, key)?;
             }
             Self::ConstantSignature(key) => {
                 let Some(version) = catalog.find(budget, key)? else {
@@ -517,7 +507,7 @@ impl StableLookup {
                 )?;
             }
             Self::Effect { path, .. } => {
-                Self::effect_path(&mut output, budget, world, module, path)?
+                Self::effect_path(&mut output, budget, world, module, path)?;
             }
             Self::Suggestions { .. } => Self::suggestions(
                 &mut output,
@@ -738,18 +728,14 @@ impl StableLookup {
                 budget.lookup(segment.len() as u64)?;
                 output.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
             } else {
-                match info.imports.get(segment) {
-                    Some(next) => {
-                        current = *next;
-                        output.definition(budget, &keys.modules[current.0 as usize])?;
-                    }
-                    None => {
-                        output.scalar(budget, 0)?;
-                        budget.lookup(segment.len() as u64)?;
-                        output.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
-                        break;
-                    }
-                }
+                let Some(next) = info.imports.get(segment) else {
+                    output.scalar(budget, 0)?;
+                    budget.lookup(segment.len() as u64)?;
+                    output.scalar(budget, u64::from(info.marked_imports.contains(segment)))?;
+                    break;
+                };
+                current = *next;
+                output.definition(budget, &keys.modules[current.0 as usize])?;
             }
         }
         Ok(())
@@ -1364,6 +1350,22 @@ impl Retirement for Dependencies {
             ],
         )
     }
+}
+
+fn names_generic(
+    budget: &dyn Budget,
+    segments: &[crate::ast::Name],
+    generics: &[String],
+) -> Result<bool, CompilerError> {
+    if segments.len() != 1 {
+        return Ok(false);
+    }
+    for name in generics {
+        if text_eq(budget, name, &segments[0].text)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn sorted_entries<'values, V>(

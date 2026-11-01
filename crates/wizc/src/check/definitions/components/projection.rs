@@ -735,14 +735,7 @@ impl Binder<'_> {
         else {
             return Ok(false);
         };
-        let value = Projection::scalar(budget, id)?;
-        let module = Projection::module(
-            budget,
-            self.bindings,
-            &mut self.capacity[0],
-            module,
-            STD_MODULES + source,
-        )?;
+        let (value, module) = self.scalar_in_module(module, source, id)?;
         Projection::insert(
             budget,
             &mut module.exprs,
@@ -769,14 +762,7 @@ impl Binder<'_> {
         else {
             return Ok(false);
         };
-        let value = Projection::scalar(budget, id)?;
-        let module = Projection::module(
-            budget,
-            self.bindings,
-            &mut self.capacity[0],
-            module,
-            STD_MODULES + source,
-        )?;
+        let (value, module) = self.scalar_in_module(module, source, id)?;
         Projection::insert(
             budget,
             &mut module.pats,
@@ -785,6 +771,24 @@ impl Binder<'_> {
             value,
         )?;
         Ok(true)
+    }
+
+    fn scalar_in_module<T>(
+        &mut self,
+        module: usize,
+        source: usize,
+        value: T,
+    ) -> Result<(T, &mut ModuleBinding), CompilerError> {
+        let budget = self.budget;
+        let value = Projection::scalar(budget, value)?;
+        let module = Projection::module(
+            budget,
+            self.bindings,
+            &mut self.capacity[0],
+            module,
+            STD_MODULES + source,
+        )?;
+        Ok((value, module))
     }
 }
 

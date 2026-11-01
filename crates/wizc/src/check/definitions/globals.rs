@@ -12,8 +12,8 @@ use crate::compiler_control::{CompilerError, LOGICAL_SLOT_BYTES};
 
 use super::components::{BindingContext, BodySite, Projection};
 use super::{
-    InferenceArchive, InferenceCounters, RetainedSemanticOwners, body, count_owner, identity,
-    outline, rebind,
+    BodyEntry, InferenceArchive, InferenceCounters, RetainedSemanticOwners, body, count_owner,
+    identity, outline, rebind,
 };
 
 pub(super) type StoredLinear = StoredAnalysis<linear::AnalysisResult>;
@@ -90,7 +90,7 @@ where
         site: BodySite<'_>,
         previous: Option<&Arc<Self>>,
         rebound: impl Fn(&R, &rebind::Rebinding<'_>) -> Result<R, CompilerError>,
-        counters: AnalysisCounters<'_>,
+        counters: &AnalysisCounters<'_>,
         check: impl FnOnce() -> Result<R, CompilerError>,
     ) -> Result<(R, Arc<Self>), CompilerError> {
         if let Some(stored) = previous
@@ -124,7 +124,7 @@ impl<R> StoredAnalysis<R> {
 
 impl<R> Retirement for StoredAnalysis<R> {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::frozen_work(budget, &self.retirement_work)
+        retire::frozen_work(budget, self.retirement_work)
     }
 }
 
@@ -238,7 +238,7 @@ impl StoredEffects {
 
 impl Retirement for StoredEffects {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::frozen_work(budget, &self.retirement_work)
+        retire::frozen_work(budget, self.retirement_work)
     }
 }
 
@@ -383,7 +383,7 @@ impl StoredDiagnostics {
 
 impl Retirement for StoredDiagnostics {
     fn retirement_work_in(&self, budget: &dyn Budget) -> Result<u64, CompilerError> {
-        retire::frozen_work(budget, &self.retirement_work)
+        retire::frozen_work(budget, self.retirement_work)
     }
 }
 
@@ -394,7 +394,7 @@ pub(in crate::check) struct AnalysisPass<'world> {
     pub(in crate::check) counters: &'world InferenceCounters,
 }
 
-impl AnalysisPass<'_> {
+impl<'world> AnalysisPass<'world> {
     pub(in crate::check) fn effects_load(
         &self,
         budget: &dyn Budget,
@@ -726,25 +726,17 @@ impl AnalysisPass<'_> {
         definition: Definition,
         check: impl FnOnce() -> Result<ReachResult, CompilerError>,
     ) -> Result<ReachResult, CompilerError> {
-        let key = definition_key(self.context.catalog, definition);
-        let position = self.current.required_position(budget, key)?;
-        let entry = &self.current.bodies[position];
-        let previous = match self.previous {
-            Some(previous) => previous.unchanged_body(budget, key, entry)?,
-            None => None,
-        };
-        let site = BodySite {
-            context: self.context,
-            module: definition_module(self.context.world, definition),
-            key,
-            span: entry.span,
-        };
+        let AnalysisSite {
+            position,
+            previous,
+            site,
+        } = self.analysis_site(budget, definition)?;
         let (assembly, stored) = StoredReach::reused_or_checked(
             budget,
             site,
             previous.and_then(|previous| previous.reach.as_ref()),
             ReachResult::rebound,
-            AnalysisCounters {
+            &AnalysisCounters {
                 reuses: &self.counters.reach_reuses,
                 executions: &self.counters.reach_executions,
             },
@@ -760,25 +752,17 @@ impl AnalysisPass<'_> {
         definition: Definition,
         check: impl FnOnce() -> Result<linear::AnalysisResult, CompilerError>,
     ) -> Result<linear::AnalysisResult, CompilerError> {
-        let key = definition_key(self.context.catalog, definition);
-        let position = self.current.required_position(budget, key)?;
-        let entry = &self.current.bodies[position];
-        let previous = match self.previous {
-            Some(previous) => previous.unchanged_body(budget, key, entry)?,
-            None => None,
-        };
-        let site = BodySite {
-            context: self.context,
-            module: definition_module(self.context.world, definition),
-            key,
-            span: entry.span,
-        };
+        let AnalysisSite {
+            position,
+            previous,
+            site,
+        } = self.analysis_site(budget, definition)?;
         let (assembly, stored) = StoredLinear::reused_or_checked(
             budget,
             site,
             previous.and_then(|previous| previous.linearity.as_ref()),
             linear::AnalysisResult::rebound,
-            AnalysisCounters {
+            &AnalysisCounters {
                 reuses: &self.counters.linearity_reuses,
                 executions: &self.counters.linearity_executions,
             },
@@ -795,6 +779,36 @@ impl AnalysisPass<'_> {
             &self.context.catalog.keys.enums[shape - self.context.world.structs.len()]
         }
     }
+
+    fn analysis_site(
+        &self,
+        budget: &dyn Budget,
+        definition: Definition,
+    ) -> Result<AnalysisSite<'world>, CompilerError> {
+        let key = definition_key(self.context.catalog, definition);
+        let position = self.current.required_position(budget, key)?;
+        let entry = &self.current.bodies[position];
+        let previous = match self.previous {
+            Some(previous) => previous.unchanged_body(budget, key, entry)?,
+            None => None,
+        };
+        Ok(AnalysisSite {
+            position,
+            previous,
+            site: BodySite {
+                context: self.context,
+                module: definition_module(self.context.world, definition),
+                key,
+                span: entry.span,
+            },
+        })
+    }
+}
+
+struct AnalysisSite<'world> {
+    position: usize,
+    previous: Option<&'world BodyEntry>,
+    site: BodySite<'world>,
 }
 
 impl Retirement for Arc<ShapeFormula> {
