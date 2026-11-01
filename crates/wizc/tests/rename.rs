@@ -945,3 +945,44 @@ fn a_rename_follows_a_match_guard_to_its_arm() {
     assert!(changed.contains("fn first(x: Int"), "{changed}");
     assert!(changed.contains("_ => x"), "{changed}");
 }
+
+#[test]
+fn a_confined_session_admits_and_retires_its_retained_root() {
+    let root = semantic_project();
+    let confined = ConfinedSourceRoot::open(&root).expect("confinement root");
+
+    let ambient_request = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
+    let ambient = Session::open_project_with_request(&ambient_request, &root).unwrap();
+    let measured = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
+    let session =
+        Session::open_project_confined_from_sources_with_request(&measured, &confined, &root, &[])
+            .unwrap();
+    let required = measured.usage();
+    assert!(required.storage > ambient_request.usage().storage);
+
+    let retirement = CompilerRequest::new(CompilerLimits::V1.validate().unwrap());
+    let ambient_work = ambient.retirement_work_with_request(&retirement).unwrap();
+    let confined_work = session.retirement_work_with_request(&retirement).unwrap();
+    assert_eq!(confined_work, ambient_work + 3);
+
+    let exact = CompilerLimits {
+        work: required.work,
+        storage: required.storage,
+        ..CompilerLimits::V1
+    };
+    let request = CompilerRequest::new(exact.validate().unwrap());
+    Session::open_project_confined_from_sources_with_request(&request, &confined, &root, &[])
+        .expect("the exact bill opens");
+    request.try_publish().unwrap();
+
+    let short = CompilerLimits {
+        storage: required.storage - 1,
+        ..CompilerLimits::V1
+    };
+    let request = CompilerRequest::new(short.validate().unwrap());
+    let error =
+        Session::open_project_confined_from_sources_with_request(&request, &confined, &root, &[])
+            .expect_err("one byte short is refused");
+    assert!(matches!(error, CompilerError::BudgetExceeded { .. }));
+    assert_eq!(request.try_publish(), Err(error));
+}

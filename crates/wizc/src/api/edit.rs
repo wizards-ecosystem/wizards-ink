@@ -453,6 +453,14 @@ fn session_fields_retirement_work(
     session: &Session,
     mut work: u64,
 ) -> Result<u64, CompilerError> {
+    #[cfg(not(target_family = "wasm"))]
+    if let Some(confined) = &session.confined {
+        work = add_work(
+            request,
+            work,
+            confined.retirement_work_with_request(request)?,
+        )?;
+    }
     work = add_work(request, work, scalar_retirement_work(request)?)?;
     work = add_work(request, work, scalar_retirement_work(request)?)?;
     work = add_work(

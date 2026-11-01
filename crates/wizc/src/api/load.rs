@@ -204,9 +204,18 @@ impl Session {
             &mut |name, path, source, origin| inputs.analyze(request, name, path, source, origin),
         )?;
         let retained = confined.try_clone_with_request(request)?;
-        let mut session = Self::assemble_loaded_database(request, inputs, modules, entry, true)?;
-        session.confined = Some(retained);
-        Ok(session)
+        match Self::assemble_loaded_database(request, inputs, modules, entry, true) {
+            Ok(mut session) => {
+                session.confined = Some(retained);
+                Ok(session)
+            }
+            Err(error) => {
+                if request.poll().is_ok() {
+                    retained.retirement_work_with_request(request)?;
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Opens one live editor buffer as a standalone program.

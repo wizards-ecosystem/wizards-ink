@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 use cap_std::ambient_authority;
 use cap_std::fs::Dir;
 
+use crate::compiler_control::materialize::{
+    AGGREGATE_RETIREMENT_WORK, admit_aggregate_owner, retire_aggregate_owner,
+};
 use crate::compiler_control::{CompilerError, CompilerRequest};
 
 #[cfg(windows)]
@@ -66,15 +69,28 @@ impl ConfinedSourceRoot {
         &self,
         request: &CompilerRequest,
     ) -> Result<Self, CompilerError> {
+        admit_aggregate_owner(request.control())?;
+        let named = copy_path_with_request(request, &self.named)?;
+        let ambient_base = copy_path_with_request(request, &self.ambient_base)?;
         let directory = self.directory.try_clone().map_err(|error| {
             let error = LoadError::unreadable_with_control(request.control(), &self.named, &error);
             stop_load_error(request, error)
         })?;
         Ok(Self {
-            named: self.named.clone(),
-            ambient_base: self.ambient_base.clone(),
+            named,
+            ambient_base,
             directory,
         })
+    }
+
+    pub(crate) fn retirement_work_with_request(
+        &self,
+        request: &CompilerRequest,
+    ) -> Result<u64, CompilerError> {
+        retire_aggregate_owner(request.control())?;
+        charge_path_retirement_walk(request)?;
+        charge_path_retirement_walk(request)?;
+        Ok(AGGREGATE_RETIREMENT_WORK + 2)
     }
 
     pub(crate) fn inspect_nofollow_with_request(
