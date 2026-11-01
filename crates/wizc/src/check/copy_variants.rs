@@ -128,7 +128,7 @@ struct Variant {
     pats: Vec<PatId>,
     /// The function body, its parameter defaults and its closures, sorted.
     bodies: Vec<ExprId>,
-    analysis: AnalysisResult,
+    analysis: ModuleOutput,
 }
 
 impl Retirement for Variant {
